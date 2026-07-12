@@ -17,9 +17,13 @@ minifb/build/
 00_test-data/
 .agents
 docs
+!docs/
+!docs/superpowers/
 !docs/superpowers/profiles/
 !docs/superpowers/specs/
 !docs/superpowers/plans/
+!docs/superpowers/specs/*.md
+!docs/superpowers/plans/*.md
 mcp/.venv
 myconfig.json
 include/gfx/demo/demo_gfx
@@ -31,4 +35,5 @@ src/patches/
 crates/
 target/
 Cargo.lock
+!editor/Cargo.lock
 raygui.h

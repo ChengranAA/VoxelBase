@@ -1,5 +1,6 @@
 #include <math.h>
-#include "app.h"
+#include "extract/extract.h"
+#include "render/render.h"
 
 /* 5 colormaps: 0=gray, 1=hot, 2=jet, 3=bone, 4=coolwarm */
 
@@ -136,14 +137,18 @@ void render_and_upload(App *app, int force_recreate) {
     render_slice_to_rgba(app->rgba_axial, app->axial_slice,
                          cs->nx, cs->ny, vmin, vmax, cmap);
     for (int si = 0; si < cs->num_segs; si++) {
-        if (cs->segs[si].enabled && cs->segs[si].vol)
+        if (cs->segs[si].enabled && cs->segs[si].vol) {
+            extract_seg_attachment_slices(app, &cs->segs[si]);
             blend_seg_overlay(app->rgba_axial, app->seg_axial_slice,
                               cs->nx, cs->ny, cs->segs[si].opacity, cs->segs[si].label_mask);
+        }
     }
     for (int oi = 0; oi < cs->num_ovls; oi++) {
-        if (cs->ovls[oi].enabled && cs->ovls[oi].vol)
+        if (cs->ovls[oi].enabled && cs->ovls[oi].vol) {
+            extract_ovl_attachment_slices(app, &cs->ovls[oi]);
             blend_ovl_overlay(app->rgba_axial, app->ovl_axial_slice,
                               cs->nx, cs->ny, cs->ovls[oi].threshold, cs->ovls[oi].opacity);
+        }
     }
     upload_texture(&app->tex_axial, app->rgba_axial, cs->nx, cs->ny, force_recreate);
 
@@ -151,14 +156,18 @@ void render_and_upload(App *app, int force_recreate) {
     render_slice_to_rgba(app->rgba_sagittal, app->sagittal_slice,
                          cs->ny, cs->nz, vmin, vmax, cmap);
     for (int si = 0; si < cs->num_segs; si++) {
-        if (cs->segs[si].enabled && cs->segs[si].vol)
+        if (cs->segs[si].enabled && cs->segs[si].vol) {
+            extract_seg_attachment_slices(app, &cs->segs[si]);
             blend_seg_overlay(app->rgba_sagittal, app->seg_sagittal_slice,
                               cs->ny, cs->nz, cs->segs[si].opacity, cs->segs[si].label_mask);
+        }
     }
     for (int oi = 0; oi < cs->num_ovls; oi++) {
-        if (cs->ovls[oi].enabled && cs->ovls[oi].vol)
+        if (cs->ovls[oi].enabled && cs->ovls[oi].vol) {
+            extract_ovl_attachment_slices(app, &cs->ovls[oi]);
             blend_ovl_overlay(app->rgba_sagittal, app->ovl_sagittal_slice,
                               cs->ny, cs->nz, cs->ovls[oi].threshold, cs->ovls[oi].opacity);
+        }
     }
     upload_texture(&app->tex_sagittal, app->rgba_sagittal, cs->ny, cs->nz, force_recreate);
 
@@ -166,14 +175,18 @@ void render_and_upload(App *app, int force_recreate) {
     render_slice_to_rgba(app->rgba_coronal, app->coronal_slice,
                          cs->nx, cs->nz, vmin, vmax, cmap);
     for (int si = 0; si < cs->num_segs; si++) {
-        if (cs->segs[si].enabled && cs->segs[si].vol)
+        if (cs->segs[si].enabled && cs->segs[si].vol) {
+            extract_seg_attachment_slices(app, &cs->segs[si]);
             blend_seg_overlay(app->rgba_coronal, app->seg_coronal_slice,
                               cs->nx, cs->nz, cs->segs[si].opacity, cs->segs[si].label_mask);
+        }
     }
     for (int oi = 0; oi < cs->num_ovls; oi++) {
-        if (cs->ovls[oi].enabled && cs->ovls[oi].vol)
+        if (cs->ovls[oi].enabled && cs->ovls[oi].vol) {
+            extract_ovl_attachment_slices(app, &cs->ovls[oi]);
             blend_ovl_overlay(app->rgba_coronal, app->ovl_coronal_slice,
                               cs->nx, cs->nz, cs->ovls[oi].threshold, cs->ovls[oi].opacity);
+        }
     }
     upload_texture(&app->tex_coronal, app->rgba_coronal, cs->nx, cs->nz, force_recreate);
 }

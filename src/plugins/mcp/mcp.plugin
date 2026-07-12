@@ -2,5 +2,6 @@
 name        = mcp
 hooks       = init, frame, keyboard, shutdown
 params      =
+sources     = mcp_commands.c
 depends     =
 conflicts   = instacorr

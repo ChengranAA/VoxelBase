@@ -5,7 +5,7 @@ INCLUDES = -I../../../../include -I../../../.. -I/opt/homebrew/opt/openblas/incl
 LDLIBS   = -lm -lz -L/opt/homebrew/opt/openblas/lib -lopenblas
 
 BUILD_DIR = ../../../../build/plugins/vbl/worker
-WORKER_SRCS = main.c parser.c types.c ops.c graph.c env.c pool.c
+WORKER_SRCS = main.c parser.c types.c ops.c ops_math.c ops_stats.c ops_spatial.c ops_signal.c graph.c env.c pool.c
 WORKER_OBJS = $(WORKER_SRCS:%.c=$(BUILD_DIR)/vbl_%.o)
 TARGET = $(BUILD_DIR)/vbl-worker
 

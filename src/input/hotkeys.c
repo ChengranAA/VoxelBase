@@ -1,55 +1,16 @@
-#include "app.h"
+#include "input/hotkeys.h"
+#include "app_state.h"
 
 void save_screenshot(App *app);
-void app_init_buffers(App *app);
 
 static int step_size(int dim) { return dim > 0 ? (dim + 99) / 100 : 1; }
 
-static void move_crosshair(App *app, ImageSlot *cs, int nx, int ny, int nz) {
-    if (nx < 0) nx = 0; if (nx >= cs->nx) nx = cs->nx - 1;
-    if (ny < 0) ny = 0; if (ny >= cs->ny) ny = cs->ny - 1;
-    if (nz < 0) nz = 0; if (nz >= cs->nz) nz = cs->nz - 1;
-
-    if (cs->cross_sync) {
-        app->cx = nx; app->cy = ny; app->cz = nz;
-        app->ch_fx = cs->nx > 1 ? (double)nx / cs->nx : 0.5;
-        app->ch_fy = cs->ny > 1 ? (double)ny / cs->ny : 0.5;
-        app->ch_fz = cs->nz > 1 ? (double)nz / cs->nz : 0.5;
-        for (int i = 0; i < app->num_slots; i++)
-            if (app->slots[i].cross_sync) {
-                app->slots[i].cx = (int)(app->ch_fx * app->slots[i].nx + 0.5);
-                app->slots[i].cy = (int)(app->ch_fy * app->slots[i].ny + 0.5);
-                app->slots[i].cz = (int)(app->ch_fz * app->slots[i].nz + 0.5);
-            }
-    } else {
-        cs->cx = nx; cs->cy = ny; cs->cz = nz;
-    }
-    app->dirty_slices = 1;
+static void move_crosshair(App *app, int nx, int ny, int nz) {
+    app_set_crosshair(app, nx, ny, nz);
 }
 
 static void switch_slot(App *app, int new_idx) {
-    int old_idx = app->active_slot;
-    if (new_idx == old_idx) return;
-    ImageSlot *ocs = &app->slots[old_idx];
-    (void)ocs;
-
-    app->active_slot = new_idx;
-    ImageSlot *ns = &app->slots[new_idx];
-
-    if (ns->cross_sync) {
-        app->cx = (int)(app->ch_fx * ns->nx + 0.5);
-        app->cy = (int)(app->ch_fy * ns->ny + 0.5);
-        app->cz = (int)(app->ch_fz * ns->nz + 0.5);
-        if (app->cx >= ns->nx) app->cx = ns->nx - 1;
-        if (app->cy >= ns->ny) app->cy = ns->ny - 1;
-        if (app->cz >= ns->nz) app->cz = ns->nz - 1;
-        if (app->cx < 0) app->cx = 0;
-        if (app->cy < 0) app->cy = 0;
-        if (app->cz < 0) app->cz = 0;
-    }
-
-    app->force_texture_recreate = 1;
-    app->dirty_slices = 1;
+    if (new_idx != app->active_slot) app_select_slot(app, new_idx);
 }
 
 void process_hotkeys(App *app) {
@@ -64,60 +25,59 @@ void process_hotkeys(App *app) {
         app->dirty_slices = 1;
     }
 
-    int old_cx = app->cx, old_cy = app->cy, old_cz = app->cz;
     int step = 1;
     if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) step = 5;
 
     /* Arrow keys */
     if (IsKeyPressed(KEY_RIGHT) || IsKeyPressedRepeat(KEY_RIGHT)) {
-        int nx = app->cx, ny = app->cy, nz = app->cz;
+        int nx, ny, nz; app_get_effective_crosshair(app, &nx, &ny, &nz);
         switch (app->focus) {
         case 0: case 2: if (nx + step < cs->nx) nx += step; break;
         case 1:          if (ny - step >= 0) ny -= step; break;
         }
-        move_crosshair(app, cs, nx, ny, nz);
+        move_crosshair(app, nx, ny, nz);
     }
     if (IsKeyPressed(KEY_LEFT) || IsKeyPressedRepeat(KEY_LEFT)) {
-        int nx = app->cx, ny = app->cy, nz = app->cz;
+        int nx, ny, nz; app_get_effective_crosshair(app, &nx, &ny, &nz);
         switch (app->focus) {
         case 0: case 2: if (nx - step >= 0) nx -= step; break;
         case 1:          if (ny + step < cs->ny) ny += step; break;
         }
-        move_crosshair(app, cs, nx, ny, nz);
+        move_crosshair(app, nx, ny, nz);
     }
     if (IsKeyPressed(KEY_DOWN) || IsKeyPressedRepeat(KEY_DOWN)) {
-        int nx = app->cx, ny = app->cy, nz = app->cz;
+        int nx, ny, nz; app_get_effective_crosshair(app, &nx, &ny, &nz);
         switch (app->focus) {
         case 0:          if (ny - step >= 0) ny -= step; break;
         case 1: case 2:  if (nz - step >= 0) nz -= step; break;
         }
-        move_crosshair(app, cs, nx, ny, nz);
+        move_crosshair(app, nx, ny, nz);
     }
     if (IsKeyPressed(KEY_UP) || IsKeyPressedRepeat(KEY_UP)) {
-        int nx = app->cx, ny = app->cy, nz = app->cz;
+        int nx, ny, nz; app_get_effective_crosshair(app, &nx, &ny, &nz);
         switch (app->focus) {
         case 0:          if (ny + step < cs->ny) ny += step; break;
         case 1: case 2:  if (nz + step < cs->nz) nz += step; break;
         }
-        move_crosshair(app, cs, nx, ny, nz);
+        move_crosshair(app, nx, ny, nz);
     }
 
     /* Page Up/Down */
     if (IsKeyPressed(KEY_PAGE_UP) || IsKeyPressedRepeat(KEY_PAGE_UP)) {
         int s = step_size(app->focus == 1 ? cs->nx : app->focus == 2 ? cs->ny : cs->nz);
-        int nx = app->cx, ny = app->cy, nz = app->cz;
+        int nx, ny, nz; app_get_effective_crosshair(app, &nx, &ny, &nz);
         if (app->focus == 0) nz -= s;
         else if (app->focus == 1) nx -= s;
         else ny -= s;
-        move_crosshair(app, cs, nx, ny, nz);
+        move_crosshair(app, nx, ny, nz);
     }
     if (IsKeyPressed(KEY_PAGE_DOWN) || IsKeyPressedRepeat(KEY_PAGE_DOWN)) {
         int s = step_size(app->focus == 1 ? cs->nx : app->focus == 2 ? cs->ny : cs->nz);
-        int nx = app->cx, ny = app->cy, nz = app->cz;
+        int nx, ny, nz; app_get_effective_crosshair(app, &nx, &ny, &nz);
         if (app->focus == 0) nz += s;
         else if (app->focus == 1) nx += s;
         else ny += s;
-        move_crosshair(app, cs, nx, ny, nz);
+        move_crosshair(app, nx, ny, nz);
     }
 
     /* Tab: cycle focus */
@@ -130,7 +90,6 @@ void process_hotkeys(App *app) {
         int new_idx = (app->active_slot + 1) % app->num_slots;
         switch_slot(app, new_idx);
         cs = &app->slots[app->active_slot];
-        old_cx = app->cx; old_cy = app->cy; old_cz = app->cz;
     }
 
     /* 1-9: direct slot selection */
@@ -138,7 +97,6 @@ void process_hotkeys(App *app) {
         if (IsKeyPressed(KEY_ONE + i) && i < app->num_slots) {
             switch_slot(app, i);
             cs = &app->slots[app->active_slot];
-            old_cx = app->cx; old_cy = app->cy; old_cz = app->cz;
         }
     }
 
@@ -146,7 +104,7 @@ void process_hotkeys(App *app) {
     if (IsKeyPressed(KEY_X) && !(IsKeyDown(KEY_LEFT_SUPER) || IsKeyDown(KEY_RIGHT_SUPER))) {
         cs->cross_sync = !cs->cross_sync;
         if (cs->cross_sync) {
-            cs->cx = app->cx; cs->cy = app->cy; cs->cz = app->cz;
+            app_set_crosshair(app, app->cx, app->cy, app->cz);
         } else {
             app->cx = cs->cx; app->cy = cs->cy; app->cz = cs->cz;
         }
@@ -252,13 +210,13 @@ void process_hotkeys(App *app) {
                 else if (cs->nt > 1) cs->ct = 0;
             } else {
                 int s = step_size(app->focus == 1 ? cs->nx : app->focus == 2 ? cs->ny : cs->nz);
-                int nx = app->cx, ny = app->cy, nz = app->cz;
+                int nx, ny, nz; app_get_effective_crosshair(app, &nx, &ny, &nz);
                 switch (app->focus) {
                 case 0: nz += delta * s; break;
                 case 1: nx += delta * s; break;
                 case 2: ny += delta * s; break;
                 }
-                move_crosshair(app, cs, nx, ny, nz);
+                move_crosshair(app, nx, ny, nz);
             }
         }
     }
@@ -266,12 +224,5 @@ void process_hotkeys(App *app) {
     /* Q / Escape: quit */
     if (IsKeyPressed(KEY_Q) || IsKeyPressed(KEY_ESCAPE)) {
         app->should_close = 1;
-    }
-
-    /* update proportions ONLY if crosshair moved via navigation and synced */
-    if ((app->cx != old_cx || app->cy != old_cy || app->cz != old_cz) && cs->cross_sync) {
-        app->ch_fx = cs->nx > 1 ? (double)app->cx / cs->nx : 0.5;
-        app->ch_fy = cs->ny > 1 ? (double)app->cy / cs->ny : 0.5;
-        app->ch_fz = cs->nz > 1 ? (double)app->cz / cs->nz : 0.5;
     }
 }

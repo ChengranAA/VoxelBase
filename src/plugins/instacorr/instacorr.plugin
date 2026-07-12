@@ -2,5 +2,6 @@
 name        = instacorr
 hooks       = keyboard, mouse_click, slice_override[exclusive], render_overlay[exclusive]
 params      = clip_fraction, smooth_fwhm
+sources     = instacorr_compute.c
 depends     =
 conflicts   = mcp

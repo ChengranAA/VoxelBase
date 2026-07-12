@@ -23,6 +23,7 @@
 #define MAX_DEPS         16
 #define MAX_CONFLICTS    16
 #define MAX_PANELS_DESC  8
+#define MAX_EXTRA_SOURCES 16
 #define PLUGINS_DIR      "src/plugins"
 
 /* ── Plugin descriptor (loaded from .plugin files) ── */
@@ -39,6 +40,8 @@ typedef struct {
     int  conflicts_count;
     char panels[MAX_PANELS_DESC][MAX_NAME];
     int  panels_count;
+    char extra_sources[MAX_EXTRA_SOURCES][MAX_NAME];
+    int  extra_sources_count;
     int  loaded;                   /* 1 = descriptor was found and parsed */
 } PluginDesc;
 
@@ -103,6 +106,12 @@ static int dfs_cycle(int idx, int *visited, int *in_stack) {
 }
 static void emit_makefile(void);
 static void emit_plugins_c(void);
+
+static int is_source_filename(const char *name) {
+    size_t len = strlen(name);
+    return len > 2 && strcmp(name + len - 2, ".c") == 0 &&
+           strchr(name, '/') == NULL && strchr(name, '\\') == NULL;
+}
 
 /* ================================================================ */
 
@@ -363,6 +372,43 @@ static int parse_plugin_file(const char *dirpath, const char *name) {
                 d->panels_count++;
                 token = strtok(NULL, ",");
             }
+        } else if (strcmp(key, "sources") == 0 && strlen(val) > 0) {
+            char *token = strtok(val, ",");
+            while (token) {
+                token = ltrim(token);
+                trim(token);
+                if (!is_source_filename(token)) {
+                    fprintf(stderr, "ERROR: invalid extra source '%s' in '%s'\n", token, path);
+                    fclose(f);
+                    return 1;
+                }
+                char primary_source[MAX_NAME];
+                snprintf(primary_source, sizeof(primary_source), "%s.c", name);
+                if (strcmp(token, primary_source) == 0) {
+                    fprintf(stderr, "ERROR: extra source '%s' duplicates the primary plugin source in '%s'\n",
+                            token, path);
+                    fclose(f);
+                    return 1;
+                }
+                for (int i = 0; i < d->extra_sources_count; i++) {
+                    if (strcmp(token, d->extra_sources[i]) == 0) {
+                        fprintf(stderr, "ERROR: duplicate extra source '%s' in '%s'\n",
+                                token, path);
+                        fclose(f);
+                        return 1;
+                    }
+                }
+                if (d->extra_sources_count >= MAX_EXTRA_SOURCES) {
+                    fprintf(stderr, "ERROR: too many extra sources in '%s' (max %d)\n",
+                            path, MAX_EXTRA_SOURCES);
+                    fclose(f);
+                    return 1;
+                }
+                strncpy(d->extra_sources[d->extra_sources_count], token, MAX_NAME - 1);
+                d->extra_sources[d->extra_sources_count][MAX_NAME - 1] = '\0';
+                d->extra_sources_count++;
+                token = strtok(NULL, ",");
+            }
         }
     }
     fclose(f);
@@ -388,6 +434,17 @@ static int discover_plugins(void) {
             return 1;
         }
         if (parse_plugin_file(PLUGINS_DIR, name) != 0) return 1;
+        PluginDesc *d = &g_descs[g_desc_count];
+        for (int j = 0; j < d->extra_sources_count; j++) {
+            char source_path[512];
+            snprintf(source_path, sizeof(source_path), "%s/%s/%s",
+                     PLUGINS_DIR, name, d->extra_sources[j]);
+            if (stat(source_path, &st) != 0) {
+                fprintf(stderr, "ERROR: plugin '%s' extra source is missing: '%s'\n",
+                        name, source_path);
+                return 1;
+            }
+        }
         g_desc_count++;
     }
     return 0;
@@ -526,8 +583,12 @@ static void emit_makefile(void) {
     }
 
     printf("\nPLUGIN_SRCS =");
-    for (int i = 0; i < g_entry_count; i++)
+    for (int i = 0; i < g_entry_count; i++) {
         printf(" src/plugins/%s/%s.c", g_entries[i].name, g_entries[i].name);
+        PluginDesc *d = find_desc(g_entries[i].name);
+        for (int j = 0; d && j < d->extra_sources_count; j++)
+            printf(" src/plugins/%s/%s", g_entries[i].name, d->extra_sources[j]);
+    }
     printf("\nSRCS += $(PLUGIN_SRCS)\n");
 
     printf("\nPLUGIN_ORDER =");

@@ -1,5 +1,5 @@
 #include <math.h>
-#include "app.h"
+#include "extract/extract.h"
 
 static void extract_axial(float *dst, const float *vol,
                           int nx, int ny, int nz, int z) {
@@ -55,29 +55,34 @@ void extract_slices(App *app) {
 
 void extract_seg_slices(App *app) {
     ImageSlot *cs = &app->slots[app->active_slot];
-    int eff_cx = cs->cross_sync ? app->cx : cs->cx;
-    int eff_cy = cs->cross_sync ? app->cy : cs->cy;
-    int eff_cz = cs->cross_sync ? app->cz : cs->cz;
-
-    /* zero buffers first */
     memset(app->seg_axial_slice, 0, (size_t)cs->nx * cs->ny * sizeof(float));
     memset(app->seg_sagittal_slice, 0, (size_t)cs->ny * cs->nz * sizeof(float));
     memset(app->seg_coronal_slice, 0, (size_t)cs->nx * cs->nz * sizeof(float));
-
-    /* extract each enabled seg */
     for (int si = 0; si < cs->num_segs; si++) {
-        Attachment *seg = &cs->segs[si];
-        if (!seg->enabled || !seg->vol) continue;
-        int snx = seg->nx, sny = seg->ny, snz = seg->nz;
-        float *sv = seg->vol;
+        if (cs->segs[si].enabled && cs->segs[si].vol)
+            extract_seg_attachment_slices(app, &cs->segs[si]);
+    }
+}
+
+void extract_seg_attachment_slices(App *app, const Attachment *seg) {
+    ImageSlot *cs = &app->slots[app->active_slot];
+    int eff_cx = cs->cross_sync ? app->cx : cs->cx;
+    int eff_cy = cs->cross_sync ? app->cy : cs->cy;
+    int eff_cz = cs->cross_sync ? app->cz : cs->cz;
+    memset(app->seg_axial_slice, 0, (size_t)cs->nx * cs->ny * sizeof(float));
+    memset(app->seg_sagittal_slice, 0, (size_t)cs->ny * cs->nz * sizeof(float));
+    memset(app->seg_coronal_slice, 0, (size_t)cs->nx * cs->nz * sizeof(float));
+    if (!seg || !seg->enabled || !seg->vol) return;
+    int snx = seg->nx, sny = seg->ny, snz = seg->nz;
+    const float *sv = seg->vol;
 
         /* axial */
         { int z = eff_cz; z = (z * snz / cs->nz);
           if (z < 0) z = 0; if (z >= snz) z = snz - 1;
           size_t base = (size_t)z * snx * sny;
-          for (int row = 0; row < sny && row < cs->ny; row++) {
+          for (int row = 0; row < cs->ny; row++) {
             int src_y = sny - 1 - (row * sny / cs->ny);
-            for (int col = 0; col < snx && col < cs->nx; col++) {
+            for (int col = 0; col < cs->nx; col++) {
                 int src_x = col * snx / cs->nx;
                 float v = sv[base + (size_t)src_y * snx + src_x];
                 if (v != 0.0f) app->seg_axial_slice[(size_t)row * cs->nx + col] = v;
@@ -87,9 +92,9 @@ void extract_seg_slices(App *app) {
         /* sagittal */
         { int x = eff_cx; x = (x * snx / cs->nx);
           if (x < 0) x = 0; if (x >= snx) x = snx - 1;
-          for (int row = 0; row < snz && row < cs->nz; row++) {
+          for (int row = 0; row < cs->nz; row++) {
             int src_z = snz - 1 - (row * snz / cs->nz);
-            for (int col = 0; col < sny && col < cs->ny; col++) {
+            for (int col = 0; col < cs->ny; col++) {
                 int src_y = sny - 1 - (col * sny / cs->ny);
                 float v = sv[(size_t)x + (size_t)src_y * snx + (size_t)src_z * snx * sny];
                 if (v != 0.0f) app->seg_sagittal_slice[(size_t)row * cs->ny + col] = v;
@@ -99,16 +104,15 @@ void extract_seg_slices(App *app) {
         /* coronal */
         { int y = eff_cy; y = (y * sny / cs->ny);
           if (y < 0) y = 0; if (y >= sny) y = sny - 1;
-          for (int row = 0; row < snz && row < cs->nz; row++) {
+          for (int row = 0; row < cs->nz; row++) {
             int src_z = snz - 1 - (row * snz / cs->nz);
-            for (int col = 0; col < snx && col < cs->nx; col++) {
+            for (int col = 0; col < cs->nx; col++) {
                 int src_x = col * snx / cs->nx;
                 float v = sv[(size_t)src_z * snx * sny + (size_t)y * snx + src_x];
                 if (v != 0.0f) app->seg_coronal_slice[(size_t)row * cs->nx + col] = v;
             }
           }
         }
-    }
 }
 
 void extract_timeseries(App *app) {
@@ -142,38 +146,34 @@ void extract_timeseries(App *app) {
 
 void extract_ovl_slices(App *app) {
     ImageSlot *cs = &app->slots[app->active_slot];
-    int eff_cx = cs->cross_sync ? app->cx : cs->cx;
-    int eff_cy = cs->cross_sync ? app->cy : cs->cy;
-    int eff_cz = cs->cross_sync ? app->cz : cs->cz;
-    if (cs->num_ovls == 0 || !cs->ovls[0].enabled || !cs->ovls[0].vol) {
-        memset(app->ovl_axial_slice, 0,
-               (size_t)cs->nx * cs->ny * sizeof(float));
-        memset(app->ovl_sagittal_slice, 0,
-               (size_t)cs->ny * cs->nz * sizeof(float));
-        memset(app->ovl_coronal_slice, 0,
-               (size_t)cs->nx * cs->nz * sizeof(float));
-        return;
-    }
-
-    /* zero first */
     memset(app->ovl_axial_slice, 0, (size_t)cs->nx * cs->ny * sizeof(float));
     memset(app->ovl_sagittal_slice, 0, (size_t)cs->ny * cs->nz * sizeof(float));
     memset(app->ovl_coronal_slice, 0, (size_t)cs->nx * cs->nz * sizeof(float));
-
-    /* extract each enabled overlay */
     for (int oi = 0; oi < cs->num_ovls; oi++) {
-        Attachment *ovl = &cs->ovls[oi];
-        if (!ovl->enabled || !ovl->vol) continue;
-        int onx = ovl->nx, ony = ovl->ny, onz = ovl->nz;
-        float *ov = ovl->vol;
+        if (cs->ovls[oi].enabled && cs->ovls[oi].vol)
+            extract_ovl_attachment_slices(app, &cs->ovls[oi]);
+    }
+}
+
+void extract_ovl_attachment_slices(App *app, const Attachment *ovl) {
+    ImageSlot *cs = &app->slots[app->active_slot];
+    int eff_cx = cs->cross_sync ? app->cx : cs->cx;
+    int eff_cy = cs->cross_sync ? app->cy : cs->cy;
+    int eff_cz = cs->cross_sync ? app->cz : cs->cz;
+    memset(app->ovl_axial_slice, 0, (size_t)cs->nx * cs->ny * sizeof(float));
+    memset(app->ovl_sagittal_slice, 0, (size_t)cs->ny * cs->nz * sizeof(float));
+    memset(app->ovl_coronal_slice, 0, (size_t)cs->nx * cs->nz * sizeof(float));
+    if (!ovl || !ovl->enabled || !ovl->vol) return;
+    int onx = ovl->nx, ony = ovl->ny, onz = ovl->nz;
+    const float *ov = ovl->vol;
 
         /* axial */
         { int z = eff_cz; z = (z * onz / cs->nz);
           if (z < 0) z = 0; if (z >= onz) z = onz - 1;
           size_t base = (size_t)z * onx * ony;
-          for (int row = 0; row < ony && row < cs->ny; row++) {
+          for (int row = 0; row < cs->ny; row++) {
             int src_y = ony - 1 - (row * ony / cs->ny);
-            for (int col = 0; col < onx && col < cs->nx; col++) {
+            for (int col = 0; col < cs->nx; col++) {
                 int src_x = col * onx / cs->nx;
                 app->ovl_axial_slice[(size_t)row * cs->nx + col] =
                     ov[base + (size_t)src_y * onx + src_x];
@@ -183,9 +183,9 @@ void extract_ovl_slices(App *app) {
         /* sagittal */
         { int x = eff_cx; x = (x * onx / cs->nx);
           if (x < 0) x = 0; if (x >= onx) x = onx - 1;
-          for (int row = 0; row < onz && row < cs->nz; row++) {
+          for (int row = 0; row < cs->nz; row++) {
             int src_z = onz - 1 - (row * onz / cs->nz);
-            for (int col = 0; col < ony && col < cs->ny; col++) {
+            for (int col = 0; col < cs->ny; col++) {
                 int src_y = ony - 1 - (col * ony / cs->ny);
                 app->ovl_sagittal_slice[(size_t)row * cs->ny + col] =
                     ov[(size_t)x + (size_t)src_y * onx + (size_t)src_z * onx * ony];
@@ -195,14 +195,13 @@ void extract_ovl_slices(App *app) {
         /* coronal */
         { int y = eff_cy; y = (y * ony / cs->ny);
           if (y < 0) y = 0; if (y >= ony) y = ony - 1;
-          for (int row = 0; row < onz && row < cs->nz; row++) {
+          for (int row = 0; row < cs->nz; row++) {
             int src_z = onz - 1 - (row * onz / cs->nz);
-            for (int col = 0; col < onx && col < cs->nx; col++) {
+            for (int col = 0; col < cs->nx; col++) {
                 int src_x = col * onx / cs->nx;
                 app->ovl_coronal_slice[(size_t)row * cs->nx + col] =
                     ov[(size_t)src_z * onx * ony + (size_t)y * onx + src_x];
             }
           }
         }
-    }
 }

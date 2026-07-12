@@ -1,5 +1,5 @@
 #include <stdio.h>
-#include "app.h"
+#include "ui/sidebar.h"
 
 /* colormaps (mirrors render.c, without duplicating raylib structs) */
 typedef void (*cmap_fn)(uint8_t *, uint8_t *, uint8_t *, float);
