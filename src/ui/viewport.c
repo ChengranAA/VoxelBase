@@ -34,6 +34,33 @@ static int map_to_voxel(Rectangle bounds, int image_width, int image_height,
     return 1;
 }
 
+Rectangle viewport_navigation_rect(const App *app, int viewport_id, Rectangle cell) {
+    const ImageSlot *slot = &app->slots[app->active_slot];
+    int image_width, image_height;
+
+    switch (viewport_id) {
+    case 0: image_width = slot->nx; image_height = slot->ny; break;
+    case 1: image_width = slot->ny; image_height = slot->nz; break;
+    case 2: image_width = slot->nx; image_height = slot->nz; break;
+    default: return (Rectangle){0, 0, 0, 0};
+    }
+
+    double zoom_level = slot->zoom_sync ? app->zoom : slot->zoom;
+    if (zoom_level <= 1.01) return (Rectangle){0, 0, 0, 0};
+
+    int preview_width = (int)(cell.width * 0.22f);
+    int preview_height = (int)(cell.height * 0.22f);
+    if (preview_width > 80) preview_width = 80;
+    if (preview_height > 80) preview_height = 80;
+    if (preview_width <= 24 || preview_height <= 24)
+        return (Rectangle){0, 0, 0, 0};
+
+    Rectangle preview = {cell.x + cell.width - preview_width - 8,
+                         cell.y + cell.height - preview_height - 8,
+                         preview_width, preview_height};
+    return fit_image(preview, image_width, image_height);
+}
+
 void render_viewport(App *app, int viewport_id, Rectangle cell,
                      Rectangle *out_navigation_rect) {
     ImageSlot *slot = &app->slots[app->active_slot];
@@ -94,15 +121,8 @@ void render_viewport(App *app, int viewport_id, Rectangle cell,
                            fit, (Vector2){0, 0}, 0, WHITE);
             DrawRectangleLinesEx(fit, 2, ORANGE);
 
-            int preview_width = (int)(cell.width * 0.22f);
-            int preview_height = (int)(cell.height * 0.22f);
-            if (preview_width > 80) preview_width = 80;
-            if (preview_height > 80) preview_height = 80;
-            if (preview_width > 24 && preview_height > 24) {
-                Rectangle preview = {cell.x + cell.width - preview_width - 8,
-                                     cell.y + cell.height - preview_height - 8,
-                                     preview_width, preview_height};
-                Rectangle preview_fit = fit_image(preview, image_width, image_height);
+            Rectangle preview_fit = viewport_navigation_rect(app, viewport_id, cell);
+            if (preview_fit.width > 0) {
                 DrawTexturePro(texture, (Rectangle){0, 0, image_width, image_height},
                                preview_fit, (Vector2){0, 0}, 0, WHITE);
                 *out_navigation_rect = preview_fit;

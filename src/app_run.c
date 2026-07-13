@@ -194,13 +194,14 @@ static void scrub_timeseries(App *app, Rectangle panel, int mouse_x, int mouse_y
     ImageSlot *slot = &app->slots[app->active_slot];
     if (slot->nt <= 1 || slot->loaded_t_count < slot->nt || !slot->ts_valid) return;
 
-    int chart_x = (int)panel.x + 12;
-    int chart_width = (int)panel.width - 24;
+    /* Match the drawable plot area in draw_panel(). */
+    int chart_x = (int)panel.x + 16;
+    int chart_width = (int)panel.width - 32;
     int chart_height = 90;
-    int chart_y = (int)panel.y + (int)panel.height - 32 - chart_height;
+    int chart_y = (int)panel.y + (int)panel.height - 100;
     if (mouse_x < chart_x || mouse_x >= chart_x + chart_width ||
         mouse_y < chart_y || mouse_y >= chart_y + chart_height) return;
-    int timepoint = (int)((float)(mouse_x - chart_x) / chart_width * (slot->nt - 1) + 0.5f);
+    int timepoint = (int)((float)(mouse_x - chart_x) / (chart_width - 1) * (slot->nt - 1) + 0.5f);
     if (timepoint < 0) timepoint = 0;
     if (timepoint >= slot->nt) timepoint = slot->nt - 1;
     if (timepoint != slot->ct) {
@@ -232,9 +233,12 @@ static void handle_viewport_input(App *app, const FrameLayout *layout, Vector2 m
     app_get_effective_crosshair(app, &x, &y, &z);
     int navigation_hit = 0;
     if ((slot->zoom_sync ? app->zoom : slot->zoom) > 1.01) {
-        navigation_hit = update_navigation_crosshair(app, layout->nav_axial, 0, mouse, &x, &y, &z) ||
-                         update_navigation_crosshair(app, layout->nav_sagittal, 1, mouse, &x, &y, &z) ||
-                         update_navigation_crosshair(app, layout->nav_coronal, 2, mouse, &x, &y, &z);
+        Rectangle nav_axial = viewport_navigation_rect(app, 0, layout->axial);
+        Rectangle nav_sagittal = viewport_navigation_rect(app, 1, layout->sagittal);
+        Rectangle nav_coronal = viewport_navigation_rect(app, 2, layout->coronal);
+        navigation_hit = update_navigation_crosshair(app, nav_axial, 0, mouse, &x, &y, &z) ||
+                         update_navigation_crosshair(app, nav_sagittal, 1, mouse, &x, &y, &z) ||
+                         update_navigation_crosshair(app, nav_coronal, 2, mouse, &x, &y, &z);
         if (navigation_hit) app_set_crosshair(app, x, y, z);
     }
     if (navigation_hit) return;
@@ -326,7 +330,7 @@ int app_run(App *app) {
         FrameLayout layout = {0};
         calculate_layout(app, &layout);
         handle_panel_tab_input(app, layout.panel, mouse, mouse_pressed);
-        if (mouse_pressed && !sidebar_consumed) scrub_timeseries(app, layout.panel, (int)mouse.x, (int)mouse.y);
+        if (mouse_down && !sidebar_consumed) scrub_timeseries(app, layout.panel, (int)mouse.x, (int)mouse.y);
         if (mouse_down && !sidebar_consumed) handle_viewport_input(app, &layout, mouse);
         rebuild_viewports(app);
         draw_frame(app, &layout);
