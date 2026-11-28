@@ -1,0 +1,24 @@
+[package]
+name = "vb-app"
+description = "VoxelBase viewer: UI-independent viewer state plus the GPUI shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["gui"]
+# The GPUI shell. Disable to test the viewer logic without building GPUI.
+gui = ["dep:gpui", "dep:image", "dep:env_logger", "dep:log"]
+
+[dependencies]
+vb-core.workspace = true
+vb-render = { path = "../vb-render" }
+gpui = { version = "0.2.2", optional = true }
+image = { version = "0.25", default-features = false, optional = true }
+env_logger = { version = "0.11", optional = true }
+log = { version = "0.4", optional = true }
+
+[[bin]]
+name = "voxelbase"
+path = "src/bin/voxelbase.rs"
+required-features = ["gui"]

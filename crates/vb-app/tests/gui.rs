@@ -1,0 +1,282 @@
+//! End-to-end GUI test: the real GPUI window under Xvfb.
+//!
+//! Drives the `voxelbase` binary with synthetic X input and checks that the
+//! three slice panes on screen match what `Viewer` (the same logic, run
+//! offline with the CPU reference renderer) says they should show. This
+//! catches shell bugs such as wrong channel order, scaling, offsets, or
+//! input mapped to the wrong place.
+//!
+//! Needs `Xvfb`, `xdotool` and ImageMagick `import`; enable with
+//! `VB_GUI_TEST=1 cargo test -p vb-app --test gui`. Failing captures are
+//! written to `target/visual-diff/`.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use vb_app::{Layout, Viewer};
+use vb_core::synthetic::mp2rage_phantom;
+use vb_render::Image;
+
+const W: u32 = 800;
+const H: u32 = 600;
+const TOL: u8 = 2;
+const MAX_BAD_FRACTION: f64 = 0.002;
+
+struct Kill(Child);
+impl Drop for Kill {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Session {
+    display: String,
+    window: String,
+    scratch: PathBuf,
+    _app: Kill,
+    _xvfb: Kill,
+}
+
+fn run(cmd: &mut Command) -> String {
+    let out = cmd.output().unwrap_or_else(|e| panic!("{cmd:?}: {e}"));
+    assert!(
+        out.status.success(),
+        "{cmd:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+impl Session {
+    fn start() -> Self {
+        let n = 100 + std::process::id() % 400;
+        let display = format!(":{n}");
+        let scratch = std::env::temp_dir().join(format!("vb-gui-{n}"));
+        std::fs::create_dir_all(&scratch).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        // No Composite: forces a plain 24-bit visual, as on most real X servers.
+        let xvfb = Kill(
+            Command::new("Xvfb")
+                .args([
+                    &display,
+                    "-screen",
+                    "0",
+                    "1024x768x24",
+                    "-extension",
+                    "COMPOSITE",
+                    "-nolisten",
+                    "tcp",
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("Xvfb"),
+        );
+        let socket = PathBuf::from(format!("/tmp/.X11-unix/X{n}"));
+        let t = Instant::now();
+        while !socket.exists() {
+            assert!(t.elapsed() < Duration::from_secs(10), "Xvfb did not start");
+            sleep(Duration::from_millis(50));
+        }
+
+        let app = Kill(
+            Command::new(env!("CARGO_BIN_EXE_voxelbase"))
+                .args(["--size", &format!("{W}x{H}")])
+                .env("DISPLAY", &display)
+                .env("XDG_RUNTIME_DIR", &scratch)
+                .env_remove("WAYLAND_DISPLAY")
+                .stdout(Stdio::null())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .expect("voxelbase"),
+        );
+        let window = run(Command::new("timeout")
+            .args([
+                "20",
+                "xdotool",
+                "search",
+                "--sync",
+                "--onlyvisible",
+                "--name",
+                "^VoxelBase$",
+            ])
+            .env("DISPLAY", &display));
+        let window = window.lines().next().unwrap().to_string();
+        let s = Session {
+            display,
+            window,
+            scratch,
+            _app: app,
+            _xvfb: xvfb,
+        };
+        // Under Xvfb (no window manager) GPUI presents its first frame only
+        // after an input event; move into the info pane, which changes nothing.
+        s.xdotool(&[
+            "mousemove",
+            "--window",
+            &s.window,
+            &format!("{}", W * 3 / 4),
+            &format!("{}", H * 3 / 4),
+        ]);
+        s
+    }
+
+    fn xdotool(&self, args: &[&str]) {
+        run(Command::new("xdotool")
+            .args(args)
+            .env("DISPLAY", &self.display));
+    }
+
+    fn click(&self, x: u32, y: u32) {
+        self.xdotool(&[
+            "mousemove",
+            "--window",
+            &self.window,
+            &x.to_string(),
+            &y.to_string(),
+            "click",
+            "1",
+        ]);
+    }
+
+    fn wheel(&self, x: u32, y: u32, button: u8) {
+        self.xdotool(&[
+            "mousemove",
+            "--window",
+            &self.window,
+            &x.to_string(),
+            &y.to_string(),
+        ]);
+        self.xdotool(&["click", &button.to_string()]);
+    }
+
+    fn key(&self, key: &str) {
+        self.xdotool(&["key", "--window", &self.window, key]);
+    }
+
+    /// Capture the window, retrying until it equals `expected` or time runs out
+    /// (the app needs a moment to process input and present).
+    fn capture_matching(&self, name: &str, expected: &Image) {
+        let path = self.scratch.join(format!("{name}.png"));
+        let t = Instant::now();
+        loop {
+            sleep(Duration::from_millis(250));
+            run(Command::new("import")
+                .args([
+                    "-window",
+                    &self.window,
+                    &format!("PNG32:{}", path.display()),
+                ])
+                .env("DISPLAY", &self.display));
+            let shot = Image::load_png(&path).expect("capture");
+            let result = compare_panes(&shot, expected);
+            if result.is_ok() {
+                return;
+            }
+            if t.elapsed() > Duration::from_secs(8) {
+                save_failure(name, &shot, expected);
+                panic!("{name}: {}", result.unwrap_err());
+            }
+        }
+    }
+}
+
+fn crop(img: &Image, x: u32, y: u32, w: u32, h: u32) -> Image {
+    let mut rgba = Vec::with_capacity((4 * w * h) as usize);
+    for row in y..y + h {
+        let s = (4 * (row * img.width + x)) as usize;
+        rgba.extend_from_slice(&img.rgba[s..s + 4 * w as usize]);
+    }
+    Image {
+        width: w,
+        height: h,
+        rgba,
+    }
+}
+
+fn compare_panes(shot: &Image, expected: &Image) -> Result<(), String> {
+    if (shot.width, shot.height) != (expected.width, expected.height) {
+        return Err(format!(
+            "window is {}x{}, expected {}x{}",
+            shot.width, shot.height, expected.width, expected.height
+        ));
+    }
+    let layout = Layout::new(W, H);
+    for (plane, r) in layout.panes {
+        let d = crop(shot, r.x, r.y, r.w, r.h).diff(&crop(expected, r.x, r.y, r.w, r.h), TOL);
+        if d.bad_fraction() > MAX_BAD_FRACTION {
+            return Err(format!(
+                "{plane:?} pane: {} of {} pixels differ (max {})",
+                d.bad_pixels, d.total_pixels, d.max_delta
+            ));
+        }
+    }
+    // The info pane must show text, i.e. not be a flat colour.
+    let i = layout.info;
+    let info = crop(shot, i.x, i.y, i.w, i.h);
+    if info.rgba.chunks_exact(4).all(|p| p == &info.rgba[..4]) {
+        return Err("info pane is empty".into());
+    }
+    Ok(())
+}
+
+fn save_failure(name: &str, shot: &Image, expected: &Image) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/visual-diff");
+    shot.save_png(dir.join(format!("gui-{name}.actual.png")))
+        .ok();
+    expected
+        .save_png(dir.join(format!("gui-{name}.expected.png")))
+        .ok();
+    if (shot.width, shot.height) == (expected.width, expected.height) {
+        shot.diff_image(expected, TOL)
+            .save_png(dir.join(format!("gui-{name}.diff.png")))
+            .ok();
+    }
+}
+
+#[test]
+fn gui_matches_viewer_logic() {
+    if std::env::var_os("VB_GUI_TEST").is_none() {
+        eprintln!("skipping GUI test (set VB_GUI_TEST=1; needs Xvfb, xdotool, ImageMagick)");
+        return;
+    }
+    let (img, lab) = mp2rage_phantom();
+    let mut model = Viewer::new(img, Some(lab));
+    let layout = Layout::new(W, H);
+    let s = Session::start();
+
+    s.capture_matching("startup", &model.compose_cpu(W, H));
+
+    // Click in the axial pane.
+    let (_, ax) = layout.panes[0];
+    let (cx, cy) = (ax.x + ax.w / 3, ax.y + ax.h / 3);
+    s.click(cx, cy);
+    model.point(&layout, cx as f64, cy as f64);
+    s.capture_matching("click_axial", &model.compose_cpu(W, H));
+
+    // Wheel up twice over the coronal pane.
+    let (_, co) = layout.panes[1];
+    s.wheel(co.x + co.w / 2, co.y + co.h / 2, 4);
+    s.wheel(co.x + co.w / 2, co.y + co.h / 2, 4);
+    model.scroll(
+        &layout,
+        (co.x + co.w / 2) as f64,
+        (co.y + co.h / 2) as f64,
+        2,
+    );
+    s.capture_matching("wheel_coronal", &model.compose_cpu(W, H));
+
+    // Zoom in and hide labels from the keyboard.
+    s.key("plus");
+    model.zoom_by(1.25);
+    s.key("l");
+    model.show_labels = false;
+    s.capture_matching("zoom_hide_labels", &model.compose_cpu(W, H));
+}

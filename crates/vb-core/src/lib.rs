@@ -6,6 +6,7 @@
 pub mod affine;
 pub mod brick;
 pub mod nifti;
+pub mod synthetic;
 pub mod volume;
 
 pub use affine::Affine;

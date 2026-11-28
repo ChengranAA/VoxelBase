@@ -40,7 +40,7 @@ crates/
 ├── vb-store    (计划) Zarr 缓存与多分辨率金字塔
 ├── vb-render   wgpu 无头切片渲染 + CPU 参考实现 + 视觉回归；(计划) brick 缓存、网格显示
 ├── vb-sync     (计划) 协作协议与服务器
-└── vb-app      (计划) GPUI 界面
+└── vb-app      Viewer 状态（布局/交互，无 UI 依赖）+ GPUI 外壳
 ```
 
 原则：`vb-core`、`vb-seg`、`vb-mesh` 不依赖 GPU 和 UI，可以在无头环境里测试，也可以被 CLI、服务器、插件复用。
@@ -133,13 +133,15 @@ StrokeOp {
 - **无显示器 CI**：Linux 上用 Mesa lavapipe（软件 Vulkan）运行
 - 失败时把 actual / expected / diff 三张图写到 `target/visual-diff/`
 - 有意修改后用 `UPDATE_GOLDEN=1` 重新生成
-- GPUI 外壳（布局、面板）计划在 Xvfb 下截图，做同样的回归
+- **端到端 GUI 测试**（`VB_GUI_TEST=1`）：在 Xvfb 下启动真正的 GPUI 窗口，用 xdotool 发送点击、滚轮、按键，每步截取窗口，要求三个切片区域与 `Viewer` 离线渲染逐像素一致（同样的容差），信息面板必须有文字
+- 交互逻辑全部在 `vb_app::Viewer` 里（输入为设备像素），GPUI 只做显示和事件转发，所以逻辑可以单元测试
+- 已知：Xvfb 下（无窗口管理器）GPUI 的第一帧要等到第一个输入事件才呈现，测试启动后先把鼠标移到信息面板上
 
 ## 11. 路线图
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| 0 | 离屏切片渲染 + 视觉回归（**已实现**，vb-render）；GPUI 外壳；Zarr + brick 流式加载 | 进行中 |
+| 0 | 离屏切片渲染 + 视觉回归（**已实现**）；GPUI 外壳 + 端到端 GUI 测试（**已实现**）；Zarr + brick 流式加载 | 进行中 |
 | 1 | 核心 viewer：三视图、斜切片、窗宽窗位、colormap、overlay；场景文档 | 待做 |
 | 2 | 分割：brick label volume、StrokeOp、撤销、智能笔刷、rim 模式 | **核心模型 + 自适应/测地线笔刷 + 边界推拉已实现**（vb-seg） |
 | 3 | 3D QC：增量 Surface Nets、联动、厚度/拓扑 | 待做 |
