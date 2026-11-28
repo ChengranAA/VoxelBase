@@ -1,11 +1,19 @@
-//! Headless wgpu slice renderer.
+//! Headless wgpu slice renderer over a streamed brick pool.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use wgpu::util::DeviceExt;
 
-use vb_core::{Affine, BRICK_VOXELS, BrickCoord, BrickGrid, LabelSource, Volume};
+use vb_core::{
+    Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, BrickSource, Dims, LabelSource,
+    level_dims,
+};
 
 use crate::image::Image;
-use crate::shade::Params;
+use crate::shade::{MAX_LEVELS, Params};
+use crate::streamer::{BrickKey, Streamer};
 use crate::view::View;
 
 #[derive(Debug, thiserror::Error)]
@@ -16,10 +24,10 @@ pub enum GpuError {
     Device(#[from] wgpu::RequestDeviceError),
     #[error("readback failed: {0}")]
     Readback(String),
-    #[error(
-        "volume too large for one storage buffer ({bytes} bytes > {limit}); brick streaming is not implemented yet"
-    )]
-    TooLarge { bytes: u64, limit: u64 },
+    #[error("pyramid has {0} levels; at most {MAX_LEVELS} are supported")]
+    TooManyLevels(u32),
+    #[error("label volume needs {bytes} bytes, more than one storage buffer allows ({limit})")]
+    LabelsTooLarge { bytes: u64, limit: u64 },
 }
 
 /// Device + queue without any window or surface.
@@ -50,6 +58,7 @@ impl GpuContext {
                     required_limits: wgpu::Limits {
                         max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size,
                         max_buffer_size: limits.max_buffer_size,
+                        max_storage_buffers_per_shader_stage: 6,
                         ..wgpu::Limits::downlevel_defaults()
                     },
                     ..Default::default()
@@ -64,29 +73,96 @@ impl GpuContext {
     }
 }
 
-/// Renders 2D views of one intensity volume plus an optional label volume.
+/// Default GPU memory for resident bricks.
+pub const DEFAULT_POOL_BYTES: u64 = 512 << 20;
+
+/// Result of [`SliceRenderer::prepare`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Residency {
+    /// Bricks the current views want that are not on the GPU yet.
+    pub missing: usize,
+    /// Bricks uploaded during this call.
+    pub uploaded: usize,
+}
+
+impl Residency {
+    pub fn complete(&self) -> bool {
+        self.missing == 0
+    }
+}
+
+struct Slot {
+    key: Option<BrickKey>,
+    last_used: u64,
+}
+
+/// Renders 2D views of a multiresolution volume (any [`BrickSource`]) plus
+/// an optional label volume.
 ///
-/// Volumes live in storage buffers (not 3D textures), which avoids the 2048
-/// per-axis texture limit and maps directly onto the planned brick pool.
+/// Only the bricks the current views need live on the GPU, in a fixed-size
+/// pool indexed by per-level page tables. A view samples its wanted level
+/// (chosen from the zoom) and falls back to the finest coarser level that is
+/// resident; the coarsest level is always resident, so something sensible
+/// is always drawn while bricks stream in.
 pub struct SliceRenderer {
     ctx: GpuContext,
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
-    image: wgpu::Buffer,
-    labels: Option<wgpu::Buffer>,
-    dummy_labels: wgpu::Buffer,
-    dims: [u32; 3],
+    source: Arc<dyn BrickSource>,
+    streamer: Streamer,
+    level_dims: Vec<Dims>,
+    page_offsets: Vec<u32>,
+    pool: wgpu::Buffer,
+    page: wgpu::Buffer,
+    slots: Vec<Slot>,
+    resident: HashMap<BrickKey, u32>,
+    pinned: HashSet<BrickKey>,
+    frame: u64,
+    labels: Option<LabelPool>,
+    dummy: wgpu::Buffer,
     affine: Affine,
 }
 
 impl SliceRenderer {
-    pub fn new(ctx: GpuContext, volume: &Volume<f32>) -> Result<Self, GpuError> {
-        let device = &ctx.device;
-        let limit = device.limits().max_storage_buffer_binding_size;
-        let bytes = (volume.data.len() * 4) as u64;
-        if bytes > limit {
-            return Err(GpuError::TooLarge { bytes, limit });
+    /// `pool_bytes` bounds the GPU memory used for intensity bricks.
+    pub fn new(
+        ctx: GpuContext,
+        source: Arc<dyn BrickSource>,
+        pool_bytes: u64,
+    ) -> Result<Self, GpuError> {
+        let n_levels = source.level_count();
+        if n_levels as usize > MAX_LEVELS {
+            return Err(GpuError::TooManyLevels(n_levels));
         }
+        let base = source.base_dims();
+        let level_dims: Vec<Dims> = (0..n_levels).map(|l| level_dims(base, l)).collect();
+        let mut page_offsets = Vec::new();
+        let mut total = 0u32;
+        for d in &level_dims {
+            page_offsets.push(total);
+            total += BrickGrid::new(*d).brick_count() as u32;
+        }
+
+        let device = &ctx.device;
+        let brick_bytes = (BRICK_VOXELS * 4) as u64;
+        let limit = device
+            .limits()
+            .max_storage_buffer_binding_size
+            .min(device.limits().max_buffer_size);
+        let coarsest = BrickGrid::new(level_dims[n_levels as usize - 1]).brick_count() as u64;
+        let slots = (pool_bytes.min(limit) / brick_bytes).max(coarsest + 1);
+        let pool = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("brick pool"),
+            size: slots * brick_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let page = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("page table"),
+            contents: bytemuck::cast_slice(&vec![0u32; total.max(1) as usize]),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
         let module = device.create_shader_module(wgpu::include_wgsl!("slice.wgsl"));
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -113,6 +189,8 @@ impl SliceRenderer {
                 entry(1, storage(true)),
                 entry(2, storage(true)),
                 entry(3, storage(false)),
+                entry(4, storage(true)),
+                entry(5, storage(true)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -128,76 +206,284 @@ impl SliceRenderer {
             compilation_options: Default::default(),
             cache: None,
         });
-        let image = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("image"),
-            contents: bytemuck::cast_slice(&volume.data),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let dummy_labels = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let dummy = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("no-labels"),
             contents: &[0; 4],
             usage: wgpu::BufferUsages::STORAGE,
         });
-        Ok(Self {
+
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
+        let mut r = Self {
             pipeline,
             layout,
-            image,
+            streamer: Streamer::new(source.clone(), threads),
+            affine: source.base_affine(),
+            source,
+            level_dims,
+            page_offsets,
+            pool,
+            page,
+            slots: (0..slots)
+                .map(|_| Slot {
+                    key: None,
+                    last_used: 0,
+                })
+                .collect(),
+            resident: HashMap::new(),
+            pinned: HashSet::new(),
+            frame: 0,
             labels: None,
-            dummy_labels,
-            dims: volume.dims.0,
-            affine: volume.affine,
+            dummy,
             ctx,
-        })
+        };
+        // Pin the coarsest level so every pixel always has a fallback.
+        let top = n_levels - 1;
+        let g = BrickGrid::new(r.level_dims[top as usize]);
+        for i in 0..g.brick_count() {
+            let key = (top, brick_coord(&g, i));
+            let data = r.source.brick(key.0, key.1);
+            r.upload(key, &data);
+            r.pinned.insert(key);
+        }
+        Ok(r)
     }
 
     pub fn adapter_info(&self) -> &wgpu::AdapterInfo {
         &self.ctx.adapter_info
     }
 
-    /// Upload a label volume on the same voxel grid (`None` removes it).
-    ///
-    /// Labels are stored on the GPU as 32³ bricks (u16, two per word), so an
-    /// edit only needs [`SliceRenderer::update_label_bricks`] for the bricks
-    /// it touched.
-    pub fn set_labels(&mut self, labels: Option<&dyn LabelSource>) {
-        self.labels = labels.map(|l| {
-            assert_eq!(l.dims().0, self.dims, "labels must share the image grid");
-            let grid = BrickGrid::new(l.dims());
-            let mut all = vec![0u16; grid.brick_count() * BRICK_VOXELS];
-            for (i, chunk) in all.chunks_exact_mut(BRICK_VOXELS).enumerate() {
-                l.copy_brick(brick_coord(&grid, i), chunk);
-            }
-            self.ctx
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("labels"),
-                    contents: bytemuck::cast_slice(&all),
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                })
-        });
+    pub fn level_count(&self) -> u32 {
+        self.level_dims.len() as u32
     }
 
-    /// Re-upload the given bricks after an edit. No-op without labels.
-    pub fn update_label_bricks(
-        &self,
-        labels: &dyn LabelSource,
-        bricks: impl IntoIterator<Item = BrickCoord>,
-    ) {
-        let Some(buf) = &self.labels else { return };
-        let grid = BrickGrid::new(labels.dims());
-        let mut scratch = vec![0u16; BRICK_VOXELS];
-        for c in bricks {
-            labels.copy_brick(c, &mut scratch);
-            let offset = (grid.brick_index(c) * BRICK_VOXELS * 2) as u64;
-            self.ctx
-                .queue
-                .write_buffer(buf, offset, bytemuck::cast_slice(&scratch));
+    pub fn pool_slots(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Level a view samples: the coarsest whose voxels are still no larger
+    /// than one screen pixel, so zoomed-out views read far fewer bricks.
+    pub fn level_for(&self, view: &View) -> u32 {
+        let voxel = self
+            .affine
+            .spacing()
+            .iter()
+            .cloned()
+            .fold(f64::INFINITY, f64::min);
+        let ratio = view.mm_per_pixel / voxel;
+        let l = if ratio < 2.0 {
+            0
+        } else {
+            ratio.log2().floor() as u32
+        };
+        l.min(self.level_count() - 1)
+    }
+
+    fn params(&self, view: &View, level: u32) -> Params {
+        Params::new(
+            view,
+            self.level_dims[0].0,
+            &self.affine,
+            self.labels.is_some(),
+        )
+        .with_levels(&self.level_dims, level)
+    }
+
+    /// Bricks of `level` that pixels of `view` sample (exactly, using the
+    /// shader's own arithmetic).
+    pub fn needed_bricks(&self, view: &View, level: u32) -> BTreeSet<BrickCoord> {
+        let p = self.params(view, level);
+        let mut out = BTreeSet::new();
+        let mut last = None;
+        for y in 0..view.height {
+            for x in 0..view.width {
+                let c = p.pixel_voxel(x, y);
+                let Some(v0) = p.inside(c) else { continue };
+                let b = BrickCoord::of(p.level_voxel(c, v0, level));
+                if last != Some(b) {
+                    out.insert(b);
+                    last = Some(b);
+                }
+            }
+        }
+        out
+    }
+
+    /// Make the bricks `views` need resident: queue missing ones on the
+    /// background loader and upload whatever has arrived. With `wait`, block
+    /// until everything is resident or `timeout` passes.
+    pub fn prepare(&mut self, views: &[View], wait: Option<Duration>) -> Residency {
+        self.frame += 1;
+        let mut wanted: Vec<BrickKey> = Vec::new();
+        for v in views {
+            let l = self.level_for(v);
+            wanted.extend(self.needed_bricks(v, l).into_iter().map(|c| (l, c)));
+        }
+        let mut seen = HashSet::new();
+        wanted.retain(|k| seen.insert(*k));
+        for k in &wanted {
+            if let Some(&s) = self.resident.get(k) {
+                self.slots[s as usize].last_used = self.frame;
+            }
+        }
+        let mut uploaded = 0;
+        let deadline = wait.map(|d| Instant::now() + d);
+        loop {
+            let missing: Vec<BrickKey> = wanted
+                .iter()
+                .copied()
+                .filter(|k| !self.resident.contains_key(k))
+                .collect();
+            self.streamer.request(missing.iter().copied());
+            let arrived = match deadline {
+                Some(t) if !missing.is_empty() => {
+                    let left = t.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        Vec::new()
+                    } else {
+                        self.streamer.wait(left.min(Duration::from_millis(50)))
+                    }
+                }
+                _ => self.streamer.poll(),
+            };
+            let wanted_now: HashSet<BrickKey> = missing.iter().copied().collect();
+            for (key, data) in arrived {
+                if self.resident.contains_key(&key) {
+                    continue;
+                }
+                // Keep bricks the current views want; drop stale arrivals if the pool is tight.
+                if self.upload(key, &data) {
+                    uploaded += 1;
+                    if !wanted_now.contains(&key) {
+                        // Stale arrival: keep it, but let wanted bricks evict it.
+                        let s = self.resident[&key];
+                        self.slots[s as usize].last_used = self.frame - 1;
+                    }
+                }
+            }
+            let still = wanted
+                .iter()
+                .filter(|k| !self.resident.contains_key(k))
+                .count();
+            let timed_out = deadline.is_none_or(|t| Instant::now() >= t);
+            if still == 0 || timed_out {
+                if still == 0 {
+                    self.streamer.request([]); // nothing left to fetch for these views
+                }
+                return Residency {
+                    missing: still,
+                    uploaded,
+                };
+            }
         }
     }
 
+    /// Put a brick in a free or least-recently-used slot that the current
+    /// frame does not need. Returns false if every slot is in use.
+    fn upload(&mut self, key: BrickKey, data: &[f32]) -> bool {
+        let victim = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| match s.key {
+                None => true,
+                Some(k) => s.last_used < self.frame && !self.pinned.contains(&k),
+            })
+            .min_by_key(|(_, s)| (s.key.is_some(), s.last_used))
+            .map(|(i, _)| i);
+        let Some(i) = victim else { return false };
+        if let Some(old) = self.slots[i].key.take() {
+            self.resident.remove(&old);
+            self.write_page(old, 0);
+        }
+        let q = &self.ctx.queue;
+        q.write_buffer(
+            &self.pool,
+            (i * BRICK_VOXELS * 4) as u64,
+            bytemuck::cast_slice(data),
+        );
+        self.slots[i] = Slot {
+            key: Some(key),
+            last_used: self.frame,
+        };
+        self.resident.insert(key, i as u32);
+        self.write_page(key, i as u32 + 1);
+        true
+    }
+
+    fn write_page(&self, (level, c): BrickKey, value: u32) {
+        let g = BrickGrid::new(self.level_dims[level as usize]);
+        let idx = self.page_offsets[level as usize] as usize + g.brick_index(c);
+        self.ctx
+            .queue
+            .write_buffer(&self.page, (idx * 4) as u64, bytemuck::bytes_of(&value));
+    }
+
+    /// Whether the background loader still has work queued.
+    pub fn loading(&self) -> bool {
+        self.streamer.busy()
+    }
+
+    /// Upload a label volume on the level-0 grid (`None` removes it).
+    ///
+    /// Labels live on the GPU as a sparse pool of 32³ u16 bricks with a page
+    /// table: bricks without any label take no memory, so an empty or
+    /// partial segmentation of a huge volume costs almost nothing. After an
+    /// edit, [`SliceRenderer::update_label_bricks`] re-uploads only the
+    /// touched bricks.
+    pub fn set_labels(&mut self, labels: Option<&dyn LabelSource>) -> Result<(), GpuError> {
+        self.labels = match labels {
+            None => None,
+            Some(l) => {
+                assert_eq!(
+                    l.dims(),
+                    self.level_dims[0],
+                    "labels must share the image grid"
+                );
+                let grid = BrickGrid::new(l.dims());
+                let mut pool = LabelPool::new(&self.ctx, grid);
+                let mut scratch = vec![0u16; BRICK_VOXELS];
+                for i in 0..grid.brick_count() {
+                    let c = brick_coord(&grid, i);
+                    l.copy_brick(c, &mut scratch);
+                    pool.write(&self.ctx, c, &scratch)?;
+                }
+                Some(pool)
+            }
+        };
+        Ok(())
+    }
+
+    /// Re-upload the given label bricks after an edit. No-op without labels.
+    pub fn update_label_bricks(
+        &mut self,
+        labels: &dyn LabelSource,
+        bricks: impl IntoIterator<Item = BrickCoord>,
+    ) -> Result<(), GpuError> {
+        let Some(pool) = &mut self.labels else {
+            return Ok(());
+        };
+        let mut scratch = vec![0u16; BRICK_VOXELS];
+        for c in bricks {
+            labels.copy_brick(c, &mut scratch);
+            pool.write(&self.ctx, c, &scratch)?;
+        }
+        Ok(())
+    }
+
+    /// Label bricks currently on the GPU.
+    pub fn label_bricks(&self) -> usize {
+        self.labels.as_ref().map_or(0, |p| p.used.len())
+    }
+
+    /// Render with whatever is resident (call [`SliceRenderer::prepare`] first).
     pub fn render(&self, view: &View) -> Result<Image, GpuError> {
+        self.render_level(view, self.level_for(view))
+    }
+
+    /// Render sampling `level` (or coarser where `level` is not resident).
+    pub fn render_level(&self, view: &View, level: u32) -> Result<Image, GpuError> {
         let device = &self.ctx.device;
-        let params = Params::new(view, self.dims, &self.affine, self.labels.is_some());
+        let params = self.params(view, level);
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("params"),
             contents: bytemuck::bytes_of(&params),
@@ -216,7 +502,10 @@ impl SliceRenderer {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let labels = self.labels.as_ref().unwrap_or(&self.dummy_labels);
+        let (lab_pool, lab_page) = match &self.labels {
+            Some(p) => (&p.buffer, &p.page),
+            None => (&self.dummy, &self.dummy),
+        };
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("slice"),
             layout: &self.layout,
@@ -227,15 +516,23 @@ impl SliceRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: self.image.as_entire_binding(),
+                    resource: self.pool.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: labels.as_entire_binding(),
+                    resource: lab_pool.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: out.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.page.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: lab_page.as_entire_binding(),
                 },
             ],
         });
@@ -272,7 +569,120 @@ impl SliceRenderer {
     }
 }
 
-fn brick_coord(grid: &BrickGrid, i: usize) -> BrickCoord {
+/// Sparse GPU pool of label bricks (u16, two per word) with a page table
+/// over the level-0 brick grid (0 = no labels in that brick).
+struct LabelPool {
+    buffer: wgpu::Buffer,
+    page: wgpu::Buffer,
+    slots: u32,
+    used: HashMap<usize, u32>,
+    free: Vec<u32>,
+    grid: BrickGrid,
+}
+
+const LABEL_BRICK_BYTES: u64 = (BRICK_VOXELS * 2) as u64;
+
+impl LabelPool {
+    fn new(ctx: &GpuContext, grid: BrickGrid) -> Self {
+        let slots = 64;
+        Self {
+            buffer: Self::alloc(ctx, slots),
+            page: ctx
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("label page table"),
+                    contents: bytemuck::cast_slice(&vec![0u32; grid.brick_count().max(1)]),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                }),
+            slots,
+            used: HashMap::new(),
+            free: (0..slots).rev().collect(),
+            grid,
+        }
+    }
+
+    fn alloc(ctx: &GpuContext, slots: u32) -> wgpu::Buffer {
+        ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("label pool"),
+            size: slots as u64 * LABEL_BRICK_BYTES,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Double the pool (copying what is there), up to the binding limit.
+    fn grow(&mut self, ctx: &GpuContext) -> Result<(), GpuError> {
+        let limit = ctx
+            .device
+            .limits()
+            .max_storage_buffer_binding_size
+            .min(ctx.device.limits().max_buffer_size);
+        let max_slots = (limit / LABEL_BRICK_BYTES) as u32;
+        if self.slots >= max_slots {
+            return Err(GpuError::LabelsTooLarge {
+                bytes: (self.slots as u64 + 1) * LABEL_BRICK_BYTES,
+                limit,
+            });
+        }
+        let new_slots = (self.slots * 2).min(max_slots);
+        let bigger = Self::alloc(ctx, new_slots);
+        let mut enc = ctx.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(
+            &self.buffer,
+            0,
+            &bigger,
+            0,
+            self.slots as u64 * LABEL_BRICK_BYTES,
+        );
+        ctx.queue.submit([enc.finish()]);
+        self.buffer = bigger;
+        self.free.extend((self.slots..new_slots).rev());
+        self.slots = new_slots;
+        Ok(())
+    }
+
+    fn write(&mut self, ctx: &GpuContext, c: BrickCoord, data: &[u16]) -> Result<(), GpuError> {
+        let idx = self.grid.brick_index(c);
+        let empty = data.iter().all(|&l| l == 0);
+        match (self.used.get(&idx).copied(), empty) {
+            (None, true) => {}
+            (Some(slot), true) => {
+                self.used.remove(&idx);
+                self.free.push(slot);
+                ctx.queue
+                    .write_buffer(&self.page, (idx * 4) as u64, bytemuck::bytes_of(&0u32));
+            }
+            (existing, false) => {
+                let slot = match existing {
+                    Some(s) => s,
+                    None => {
+                        if self.free.is_empty() {
+                            self.grow(ctx)?;
+                        }
+                        let s = self.free.pop().expect("grown");
+                        self.used.insert(idx, s);
+                        ctx.queue.write_buffer(
+                            &self.page,
+                            (idx * 4) as u64,
+                            bytemuck::bytes_of(&(s + 1)),
+                        );
+                        s
+                    }
+                };
+                ctx.queue.write_buffer(
+                    &self.buffer,
+                    slot as u64 * LABEL_BRICK_BYTES,
+                    bytemuck::cast_slice(data),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn brick_coord(grid: &BrickGrid, i: usize) -> BrickCoord {
     let [gx, gy, _] = grid.bricks.map(|b| b as usize);
     BrickCoord([
         (i % gx) as u32,
@@ -280,3 +690,5 @@ fn brick_coord(grid: &BrickGrid, i: usize) -> BrickCoord {
         (i / (gx * gy)) as u32,
     ])
 }
+
+const _: () = assert!(BRICK_SIZE == 32);

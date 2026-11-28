@@ -37,7 +37,7 @@ crates/
 ├── vb-core     体数据模型、affine、NIfTI IO、brick 网格、强度统计
 ├── vb-seg      brick 化 label volume、StrokeOp、LWW 合并、个人撤销、智能笔刷
 ├── vb-mesh     (计划) 增量 Surface Nets、厚度/曲率/拓扑检查
-├── vb-store    (计划) Zarr 缓存与多分辨率金字塔
+├── vb-store    Zarr v3 多分辨率 brick 缓存（已实现）
 ├── vb-render   wgpu 无头切片渲染 + CPU 参考实现 + 视觉回归；(计划) brick 缓存、网格显示
 ├── vb-sync     (计划) 协作协议与服务器
 └── vb-app      Viewer 状态（布局/交互，无 UI 依赖）+ GPUI 外壳
@@ -148,11 +148,22 @@ StrokeOp {
 - GPU 标签按 32³ brick、u16 打包存储，编辑只上传脏 brick（64KB/brick）
 - UI 只是原型：外观和布局以后会换成更现代的组件与样式，行为全部在 `vb_app::Viewer`，GPUI 层只做显示和事件转发
 
-## 12. 路线图
+## 12. 大数据：缓存与流式渲染（已实现）
+
+- **转换**：NIfTI 按 32 层一个 slab 流式写入 Zarr v3（chunk = 32³ brick，zstd，全零 chunk 不写），再逐层 2×2×2 均值生成金字塔直到单个 brick。440×440×352（272MB）：0.8 秒，峰值内存 62MB。写入 `.partial` 目录，完成后改名，崩溃不会留下"看似完整"的缓存
+- **兼容**：OME-NGFF `multiscales` 属性，Python `zarr.open_group` 可直接读取（已验证数值一致）
+- **缓存键**：源文件路径 + 大小 + 修改时间；第二次打开 0.2 秒
+- **`BrickSource`**：磁盘 store 与内存金字塔（`MemoryPyramid`）同一接口，应用只有一条渲染路径
+- **GPU**：固定大小 brick 池 + 每层页表；按缩放选层（体素不小于像素的最粗层）；缺 brick 时着色器退到已驻留的更粗层，最粗层常驻；LRU 淘汰，当前帧需要的不淘汰；后台线程读取，每次请求替换队列（滚走的视图不再排队）
+- **标签**：稀疏标签池 + 页表，无标签的 brick 不占显存，池按需翻倍扩容；编辑只上传脏 brick
+- **测试**：GPU 与按层采样的 CPU 参考逐像素一致（各层、粗层回退、小池反复淘汰、磁盘读取、标签池扩容与释放）
+- **局限**：编辑用的 `LabelVolume` 仍在内存中（稀疏，只有有标签的 brick 占内存）；保存时仍生成稠密 NIfTI
+
+## 13. 路线图
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| 0 | 离屏切片渲染 + 视觉回归（**已实现**）；GPUI 外壳 + 端到端 GUI 测试（**已实现**）；Zarr + brick 流式加载 | 进行中 |
+| 0 | 离屏渲染 + 视觉回归；GPUI 外壳 + 端到端 GUI 测试；Zarr + brick 流式加载 | **已完成** |
 | 1 | 核心 viewer：三视图、斜切片、窗宽窗位、colormap、overlay；场景文档 | 待做 |
 | 2 | 分割：brick label volume、StrokeOp、撤销、智能笔刷、rim 模式 | **已接入界面**：笔画实时预览、2D/3D、保留其他标签、撤销重做、保存；GPU 按 brick 增量上传 |
 | 3 | 3D QC：增量 Surface Nets、联动、厚度/拓扑 | 待做 |

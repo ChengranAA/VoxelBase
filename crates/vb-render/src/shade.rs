@@ -1,6 +1,9 @@
 //! Per-pixel shading shared (by construction) with `slice.wgsl`.
 //! Keep the two in lockstep: the GPU output is tested against this.
 
+/// Most pyramid levels a renderer handles (level 0 at 2048³ needs 7).
+pub const MAX_LEVELS: usize = 12;
+
 use crate::view::View;
 use vb_core::Affine;
 
@@ -22,11 +25,26 @@ pub(crate) struct Params {
     pub cross: [i32; 4],
     /// Label brick grid: bricks along x, y, z, unused.
     pub grid: [u32; 4],
+    /// Wanted level, number of levels, unused, unused.
+    pub level: [u32; 4],
+    /// Per level: dims x, y, z, unused.
+    pub ldims: [[u32; 4]; MAX_LEVELS],
+    /// Per level: brick grid x, y, z, offset of the level in the page table.
+    pub lgrid: [[u32; 4]; MAX_LEVELS],
 }
 
 impl Params {
     pub fn new(view: &View, dims: [u32; 3], affine: &Affine, has_labels: bool) -> Self {
         let c = view.crosshair_pixel();
+        let mut ldims = [[0; 4]; MAX_LEVELS];
+        ldims[0] = [dims[0], dims[1], dims[2], 0];
+        let mut lgrid = [[0; 4]; MAX_LEVELS];
+        lgrid[0] = [
+            dims[0].div_ceil(vb_core::BRICK_SIZE),
+            dims[1].div_ceil(vb_core::BRICK_SIZE),
+            dims[2].div_ceil(vb_core::BRICK_SIZE),
+            0,
+        ];
         Self {
             m: view.pixel_to_voxel(affine),
             dims: [dims[0], dims[1], dims[2], has_labels as u32],
@@ -39,7 +57,53 @@ impl Params {
                 dims[2].div_ceil(vb_core::BRICK_SIZE),
                 0,
             ],
+            level: [0, 1, 0, 0],
+            ldims,
+            lgrid,
         }
+    }
+
+    /// Set the pyramid: level dims, page-table offsets and the wanted level.
+    pub fn with_levels(mut self, dims: &[vb_core::Dims], want: u32) -> Self {
+        assert!(dims.len() <= MAX_LEVELS, "too many pyramid levels");
+        let mut offset = 0;
+        for (l, d) in dims.iter().enumerate() {
+            let g = vb_core::BrickGrid::new(*d);
+            self.ldims[l] = [d.0[0], d.0[1], d.0[2], 0];
+            self.lgrid[l] = [g.bricks[0], g.bricks[1], g.bricks[2], offset];
+            offset += g.brick_count() as u32;
+        }
+        self.level = [want.min(dims.len() as u32 - 1), dims.len() as u32, 0, 0];
+        self
+    }
+
+    /// Continuous level-0 voxel coordinate at the centre of pixel `(x, y)`.
+    #[inline]
+    pub fn pixel_voxel(&self, x: u32, y: u32) -> [f32; 3] {
+        let fx = x as f32 + 0.5;
+        let fy = y as f32 + 0.5;
+        [0, 1, 2].map(|a| self.m[0][a] * fx + self.m[1][a] * fy + self.m[2][a])
+    }
+
+    /// Whether the nearest level-0 voxel to `c` is inside the volume.
+    #[inline]
+    pub fn inside(&self, c: [f32; 3]) -> Option<[u32; 3]> {
+        let v = c.map(|x| (x + 0.5).floor());
+        (0..3)
+            .all(|a| v[a] >= 0.0 && v[a] < self.dims[a] as f32)
+            .then(|| v.map(|x| x as u32))
+    }
+
+    /// Nearest voxel of level `l` to continuous level-0 coordinate `c`.
+    #[inline]
+    pub fn level_voxel(&self, c: [f32; 3], vox0: [u32; 3], l: u32) -> [u32; 3] {
+        if l == 0 {
+            return vox0;
+        }
+        let s = (1u32 << l) as f32;
+        let t = (s - 1.0) / 2.0;
+        let d = self.ldims[l as usize];
+        [0, 1, 2].map(|a| ((c[a] - t) / s + 0.5).floor().clamp(0.0, (d[a] - 1) as f32) as u32)
     }
 }
 
@@ -87,21 +151,17 @@ pub(crate) fn shade(
     p: &Params,
     x: u32,
     y: u32,
-    sample: impl Fn([u32; 3]) -> f32,
+    sample: impl Fn([f32; 3], [u32; 3]) -> f32,
     label: impl Fn([u32; 3]) -> u32,
 ) -> u32 {
-    let fx = x as f32 + 0.5;
-    let fy = y as f32 + 0.5;
     let mut c = [0.0f32; 3];
-    let vox = [0, 1, 2].map(|a| (p.m[0][a] * fx + p.m[1][a] * fy + p.m[2][a] + 0.5).floor());
-    let inside = (0..3).all(|a| vox[a] >= 0.0 && vox[a] < p.dims[a] as f32);
-    if inside {
-        let [i, j, k] = vox.map(|v| v as usize);
+    let cont = p.pixel_voxel(x, y);
+    if let Some(vox) = p.inside(cont) {
         let (lo, hi) = (p.window[0], p.window[1]);
-        let t = clamp01((sample([i as u32, j as u32, k as u32]) - lo) / (hi - lo).max(1e-20));
+        let t = clamp01((sample(cont, vox) - lo) / (hi - lo).max(1e-20));
         c = colormap(p.size[2], t);
         if p.dims[3] != 0 {
-            let l = label([i as u32, j as u32, k as u32]);
+            let l = label(vox);
             if l != 0 {
                 c = mix(c, label_color(l), p.window[2]);
             }

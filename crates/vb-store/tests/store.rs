@@ -143,3 +143,26 @@ fn incomplete_store_is_rejected() {
     std::fs::write(&meta, text).unwrap();
     assert!(BrickStore::open(&dst).is_err());
 }
+
+#[test]
+fn memory_pyramid_matches_converted_store() {
+    use vb_core::BrickSource;
+    let dir = scratch("pyramid");
+    let vol = odd_volume();
+    let src = dir.join("odd.nii");
+    nifti::write_volume(&src, &vol).unwrap();
+    let store = convert_nifti(&src, &dir.join("odd.zarr"), |_| {}).unwrap();
+    let mem = vb_store::MemoryPyramid::from_volume(nifti::read_volume(&src).unwrap());
+    assert_eq!(mem.level_count(), store.level_count());
+    for l in 0..mem.level_count() {
+        let g = vb_core::BrickGrid::new(level_dims(mem.base_dims(), l));
+        for bz in 0..g.bricks[2] {
+            for by in 0..g.bricks[1] {
+                for bx in 0..g.bricks[0] {
+                    let c = BrickCoord([bx, by, bz]);
+                    assert_eq!(mem.brick(l, c), store.brick(l, c), "level {l} brick {c:?}");
+                }
+            }
+        }
+    }
+}

@@ -11,13 +11,18 @@
 mod gpu;
 mod image;
 mod shade;
+mod streamer;
 mod view;
 
-pub use gpu::{GpuContext, GpuError, SliceRenderer};
+pub use gpu::{DEFAULT_POOL_BYTES, GpuContext, GpuError, Residency, SliceRenderer};
 pub use image::{Diff, Image, ImageError};
+pub use shade::MAX_LEVELS;
 pub use view::{Colormap, Plane, View};
 
-use vb_core::{IntensitySource, LabelSource};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use vb_core::{BrickCoord, BrickSource, IntensitySource, LabelSource, level_dims};
 
 /// CPU reference renderer. Same math as the GPU shader.
 pub fn render_cpu(
@@ -36,9 +41,43 @@ pub fn render_cpu(
                 &p,
                 x,
                 y,
-                |v| volume.value(v),
+                |_, v| volume.value(v),
                 |v| labels.map_or(0, |l| l.label(v) as u32),
             ));
+        }
+    }
+    Image::from_packed(view.width, view.height, &px)
+}
+
+/// CPU reference for one pyramid level: what the GPU renderer draws when
+/// `level` is fully resident.
+pub fn render_cpu_level(
+    source: &dyn BrickSource,
+    level: u32,
+    labels: Option<&dyn LabelSource>,
+    view: &View,
+) -> Image {
+    let base = source.base_dims();
+    let dims: Vec<_> = (0..source.level_count())
+        .map(|l| level_dims(base, l))
+        .collect();
+    let p = shade::Params::new(view, base.0, &source.base_affine(), labels.is_some())
+        .with_levels(&dims, level);
+    let level = p.level[0];
+    let cache: std::cell::RefCell<HashMap<BrickCoord, Arc<[f32]>>> = Default::default();
+    let sample = |c: [f32; 3], v0: [u32; 3]| {
+        let q = p.level_voxel(c, v0, level);
+        let b = BrickCoord::of(q);
+        let mut cache = cache.borrow_mut();
+        let brick = cache.entry(b).or_insert_with(|| source.brick(level, b));
+        brick[BrickCoord::local_index(q)]
+    };
+    let mut px = Vec::with_capacity((view.width * view.height) as usize);
+    for y in 0..view.height {
+        for x in 0..view.width {
+            px.push(shade::shade(&p, x, y, sample, |v| {
+                labels.map_or(0, |l| l.label(v) as u32)
+            }));
         }
     }
     Image::from_packed(view.width, view.height, &px)

@@ -15,3 +15,4 @@ thiserror.workspace = true
 
 [dev-dependencies]
 vb-seg = { path = "../vb-seg" }
+vb-store = { path = "../vb-store" }

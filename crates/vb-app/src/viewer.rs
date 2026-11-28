@@ -285,6 +285,16 @@ impl Viewer {
         s
     }
 
+    /// The views of all panes for a frame of `width`×`height`.
+    pub fn views(&self, width: u32, height: u32) -> Vec<View> {
+        Layout::new(width, height)
+            .panes
+            .iter()
+            .filter(|(_, r)| r.w > 0 && r.h > 0)
+            .map(|&(plane, r)| self.view(plane, r))
+            .collect()
+    }
+
     /// Render the whole frame. `render` draws one pane (GPU or CPU).
     pub fn compose(
         &self,

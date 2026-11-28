@@ -62,6 +62,41 @@ impl BrickGrid {
     }
 }
 
+/// Dimensions of pyramid level `level` (each level halves every axis, rounding up).
+pub fn level_dims(base: Dims, level: u32) -> Dims {
+    Dims(base.0.map(|d| d.div_ceil(1 << level).max(1)))
+}
+
+/// Affine of pyramid level `level`: voxel `i` at level `l` is centred on
+/// full-resolution coordinate `2^l·i + (2^l−1)/2` (the mean of its children).
+#[allow(clippy::needless_range_loop)]
+pub fn level_affine(base: &crate::Affine, level: u32) -> crate::Affine {
+    let s = (1u64 << level) as f64;
+    let t = (s - 1.0) / 2.0;
+    let m = &base.0;
+    let mut out = *base;
+    for r in 0..3 {
+        for c in 0..3 {
+            out.0[r][c] = m[r][c] * s;
+        }
+        out.0[r][3] = m[r][3] + t * (m[r][0] + m[r][1] + m[r][2]);
+    }
+    out
+}
+
+/// A multiresolution volume readable one brick at a time: an out-of-core
+/// store or an in-memory pyramid. Level 0 is full resolution; every level
+/// is the 2×2×2 mean of the one below, down to a single brick.
+pub trait BrickSource: Send + Sync {
+    fn level_count(&self) -> u32;
+    /// Full-resolution dims.
+    fn base_dims(&self) -> Dims;
+    /// Full-resolution affine.
+    fn base_affine(&self) -> crate::Affine;
+    /// One brick (x fastest, `BRICK_VOXELS` long, zero outside the volume).
+    fn brick(&self, level: u32, c: BrickCoord) -> std::sync::Arc<[f32]>;
+}
+
 /// Anything that can answer "which label is at this voxel" on a brick grid:
 /// a dense label image or a sparse bricked label volume. Renderers read
 /// labels through this so they do not care about the storage.

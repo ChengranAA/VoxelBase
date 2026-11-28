@@ -6344,6 +6344,7 @@ dependencies = [
  "thiserror 2.0.21",
  "vb-core",
  "vb-seg",
+ "vb-store",
  "wgpu",
 ]
 

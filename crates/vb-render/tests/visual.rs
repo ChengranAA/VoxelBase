@@ -11,9 +11,15 @@
 
 use std::path::PathBuf;
 
-use vb_core::{LabelSource, Volume};
-use vb_render::{Colormap, GpuContext, Image, Plane, SliceRenderer, View, render_cpu};
+use std::sync::Arc;
+use std::time::Duration;
+
+use vb_core::{BrickSource, LabelSource, Volume};
+use vb_render::{
+    Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, Plane, SliceRenderer, View, render_cpu,
+};
 use vb_seg::{LabelVolume, Replica, brush};
+use vb_store::MemoryPyramid;
 
 /// Allowed per-channel difference and fraction of pixels allowed to exceed it.
 /// Nearest-neighbour lookups can flip at exact voxel boundaries when a GPU
@@ -111,7 +117,10 @@ fn slice_views_match_reference_and_golden() {
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
     let require_gpu = std::env::var_os("VB_REQUIRE_GPU").is_some();
 
-    let gpu = match GpuContext::headless().and_then(|ctx| SliceRenderer::new(ctx, &img)) {
+    let pyramid: Arc<dyn BrickSource> = Arc::new(MemoryPyramid::from_volume(img.clone()));
+    let mut gpu = match GpuContext::headless()
+        .and_then(|ctx| SliceRenderer::new(ctx, pyramid, DEFAULT_POOL_BYTES))
+    {
         Ok(mut r) => {
             eprintln!(
                 "GPU: {} ({:?})",
@@ -120,7 +129,7 @@ fn slice_views_match_reference_and_golden() {
             );
             // GPU gets the sparse bricked volume, CPU the dense image:
             // also checks that the two storages render identically.
-            r.set_labels(Some(&LabelVolume::from_dense(&lab)));
+            r.set_labels(Some(&LabelVolume::from_dense(&lab))).unwrap();
             Some(r)
         }
         Err(e) if !require_gpu => {
@@ -135,7 +144,12 @@ fn slice_views_match_reference_and_golden() {
         let labels = case.with_labels.then_some(&lab as &dyn LabelSource);
         let cpu = render_cpu(&img, labels, &case.view);
 
-        if let Some(r) = &gpu {
+        if let Some(r) = &mut gpu {
+            assert!(
+                r.prepare(&[case.view], Some(Duration::from_secs(20)))
+                    .complete()
+            );
+            assert_eq!(r.level_for(&case.view), 0);
             // The renderer holds labels; temporarily match the case.
             let gpu_img = if case.with_labels {
                 r.render(&case.view).unwrap()
@@ -180,9 +194,14 @@ fn incremental_label_upload_matches_cpu() {
         eprintln!("skipping: no GPU");
         return;
     };
-    let mut r = SliceRenderer::new(ctx, &img).unwrap();
+    let mut r = SliceRenderer::new(
+        ctx,
+        Arc::new(MemoryPyramid::from_volume(img.clone())),
+        DEFAULT_POOL_BYTES,
+    )
+    .unwrap();
     let mut rep = Replica::new(1, LabelVolume::from_dense(&lab));
-    r.set_labels(Some(&rep.labels));
+    r.set_labels(Some(&rep.labels)).unwrap();
 
     // Paint a sphere of a new label that spans several bricks, plus an erase.
     let c = [40, 50, 40];
@@ -196,13 +215,14 @@ fn incremental_label_upload_matches_cpu() {
     );
     let dirty = rep.labels.take_dirty();
     assert!(dirty.len() > 1);
-    r.update_label_bricks(&rep.labels, dirty);
+    r.update_label_bricks(&rep.labels, dirty).unwrap();
 
     let center = img.affine.apply([40.0, 50.0, 40.0]);
     for plane in [Plane::Axial, Plane::Coronal, Plane::Sagittal] {
         let mut v = View::orthogonal(plane, center, 0.45, 192, 192);
         v.window = (0.0, 3500.0);
         let cpu = render_cpu(&img, Some(&rep.labels), &v);
+        assert!(r.prepare(&[v], Some(Duration::from_secs(20))).complete());
         let gpu = r.render(&v).unwrap();
         check(&format!("incremental_{plane:?}"), "GPU vs CPU", &gpu, &cpu).unwrap();
     }

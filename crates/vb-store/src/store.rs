@@ -176,6 +176,28 @@ impl BrickStore {
     }
 }
 
+impl vb_core::BrickSource for BrickStore {
+    fn level_count(&self) -> u32 {
+        self.levels.len() as u32
+    }
+
+    fn base_dims(&self) -> Dims {
+        self.levels[0].dims
+    }
+
+    fn base_affine(&self) -> Affine {
+        self.levels[0].affine
+    }
+
+    /// I/O errors read as zeros (logged): a damaged chunk must not crash rendering.
+    fn brick(&self, level: u32, c: BrickCoord) -> Arc<[f32]> {
+        self.read_brick(level, c).unwrap_or_else(|e| {
+            eprintln!("vb-store: brick {level}/{:?}: {e}", c.0);
+            vec![0.0; BRICK_VOXELS].into()
+        })
+    }
+}
+
 impl vb_core::IntensitySource for BrickStore {
     fn dims(&self) -> Dims {
         self.levels[0].dims

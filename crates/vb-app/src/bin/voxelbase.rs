@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton,
@@ -14,7 +15,9 @@ use gpui::{
 };
 
 use vb_app::{Button, Layout, Viewer};
-use vb_render::{Colormap, GpuContext, Image, SliceRenderer, View, render_cpu};
+use vb_core::BrickSource;
+use vb_render::{Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, SliceRenderer, View, render_cpu};
+use vb_store::MemoryPyramid;
 
 const USAGE: &str = "\
 usage: voxelbase [IMAGE.nii[.gz]] [options]
@@ -26,6 +29,8 @@ options:
       --cpu              force the CPU renderer
       --screenshot FILE  render the layout to a PNG without opening a window
       --size WxH         window / screenshot size in pixels (default 1200x900)
+      --cache DIR        brick cache directory (default: $VOXELBASE_CACHE,
+                         $XDG_CACHE_HOME/voxelbase or ~/.cache/voxelbase)
       --save FILE        where ctrl+s writes the labels
                          (default: <labels>_edited.nii.gz or labels_edited.nii.gz)
   -h, --help
@@ -47,6 +52,7 @@ struct Args {
     cpu: bool,
     screenshot: Option<PathBuf>,
     save: Option<PathBuf>,
+    cache: Option<PathBuf>,
     size: (u32, u32),
 }
 
@@ -57,6 +63,7 @@ fn parse_args() -> Result<Args, String> {
         cpu: false,
         screenshot: None,
         save: None,
+        cache: None,
         size: (1200, 900),
     };
     let mut it = std::env::args().skip(1);
@@ -68,6 +75,7 @@ fn parse_args() -> Result<Args, String> {
             "--cpu" => a.cpu = true,
             "--screenshot" => a.screenshot = Some(value(&arg)?.into()),
             "--save" => a.save = Some(value(&arg)?.into()),
+            "--cache" => a.cache = Some(value(&arg)?.into()),
             "--size" => {
                 let v = value(&arg)?;
                 let (w, h) = v.split_once('x').ok_or("--size expects WxH")?;
@@ -101,30 +109,54 @@ fn save_path(args: &Args) -> PathBuf {
     }
 }
 
-fn load(args: &Args) -> Result<(vb_core::Volume<f32>, Viewer), String> {
+/// The volume as both a brick source (for the GPU) and an intensity source
+/// (for brushes and status), plus the viewer.
+type Loaded = (Arc<dyn BrickSource>, Viewer);
+
+fn load(args: &Args) -> Result<Loaded, String> {
     let Some(path) = &args.image else {
         if args.labels.is_some() {
             return Err("--labels needs an IMAGE".into());
         }
         let (img, lab) = vb_core::synthetic::mp2rage_phantom();
-        return Ok((img.clone(), Viewer::new(img, Some(lab))));
+        let window = vb_app::auto_window(&img);
+        let pyramid = Arc::new(MemoryPyramid::from_volume(img));
+        return Ok((
+            pyramid.clone(),
+            Viewer::with_source(pyramid, window, Some(lab)),
+        ));
     };
-    let image =
-        vb_core::nifti::read_volume(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // Convert once into the brick cache; later opens reuse it.
+    let mut last = -1i64;
+    let store = vb_store::open_or_convert(path, args.cache.as_deref(), |p| {
+        let pct = (p.fraction() * 100.0) as i64;
+        if pct != last {
+            last = pct;
+            eprint!("\rconverting {} … {pct:3}%", path.display());
+        }
+    })
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    if last >= 0 {
+        eprintln!();
+    }
+    eprintln!("cache: {}", store.root().display());
+    let store = Arc::new(store);
+    let dims = store.base().dims;
     let labels = match &args.labels {
         Some(p) => {
             let l = vb_core::nifti::read_labels(p).map_err(|e| format!("{}: {e}", p.display()))?;
-            if l.dims != image.dims {
+            if l.dims != dims {
                 return Err(format!(
                     "labels {:?} do not match image {:?}",
-                    l.dims.0, image.dims.0
+                    l.dims.0, dims.0
                 ));
             }
             Some(l)
         }
         None => None,
     };
-    Ok((image.clone(), Viewer::new(image, labels)))
+    let window = store.window();
+    Ok((store.clone(), Viewer::with_source(store, window, labels)))
 }
 
 enum Backend {
@@ -133,18 +165,24 @@ enum Backend {
 }
 
 impl Backend {
-    fn new(image: &vb_core::Volume<f32>, viewer: &Viewer, force_cpu: bool) -> Self {
+    fn new(source: Arc<dyn BrickSource>, viewer: &Viewer, force_cpu: bool) -> Self {
         if force_cpu {
             return Backend::Cpu;
         }
-        match GpuContext::headless().and_then(|ctx| SliceRenderer::new(ctx, image)) {
-            Ok(mut r) => {
+        let renderer = GpuContext::headless().and_then(|ctx| {
+            let mut r = SliceRenderer::new(ctx, source, DEFAULT_POOL_BYTES)?;
+            r.set_labels(Some(&viewer.labels()))?;
+            Ok(r)
+        });
+        match renderer {
+            Ok(r) => {
                 eprintln!(
-                    "renderer: GPU {} ({:?})",
+                    "renderer: GPU {} ({:?}), {} levels, {} brick slots",
                     r.adapter_info().name,
-                    r.adapter_info().backend
+                    r.adapter_info().backend,
+                    r.level_count(),
+                    r.pool_slots()
                 );
-                r.set_labels(Some(&viewer.labels()));
                 Backend::Gpu(Box::new(r))
             }
             Err(e) => {
@@ -154,23 +192,30 @@ impl Backend {
         }
     }
 
-    fn frame(&self, viewer: &Viewer, w: u32, h: u32) -> Image {
+    /// Render a frame. With `wait`, block until all bricks are resident.
+    /// Returns the frame and how many bricks are still streaming in.
+    fn frame(&mut self, viewer: &Viewer, w: u32, h: u32, wait: Option<Duration>) -> (Image, usize) {
         match self {
-            Backend::Gpu(r) => viewer.compose(w, h, |v: &View| {
-                r.render(v)
-                    .unwrap_or_else(|_| render_cpu(&*viewer.image, Some(&viewer.labels()), v))
-            }),
-            Backend::Cpu => viewer.compose_cpu(w, h),
+            Backend::Gpu(r) => {
+                let res = r.prepare(&viewer.views(w, h), wait);
+                let img = viewer.compose(w, h, |v: &View| {
+                    r.render(v)
+                        .unwrap_or_else(|_| render_cpu(&*viewer.image, Some(&viewer.labels()), v))
+                });
+                (img, res.missing)
+            }
+            Backend::Cpu => (viewer.compose_cpu(w, h), 0),
         }
     }
 
     /// Push label changes (edits, previews, undo) to the GPU.
-    fn sync_labels(&self, viewer: &mut Viewer) {
+    fn sync_labels(&mut self, viewer: &mut Viewer) {
         let dirty = viewer.take_label_updates();
         if let Backend::Gpu(r) = self
             && !dirty.is_empty()
+            && let Err(e) = r.update_label_bricks(&viewer.labels(), dirty)
         {
-            r.update_label_bricks(&viewer.labels(), dirty);
+            log::error!("labels: {e}");
         }
     }
 }
@@ -195,6 +240,9 @@ struct VoxelBase {
     save_path: PathBuf,
     /// Last save result, shown under the status.
     message: Option<String>,
+    /// Bricks still streaming in for the current frame.
+    streaming: usize,
+    refresh_scheduled: bool,
 }
 
 impl Focusable for VoxelBase {
@@ -267,7 +315,23 @@ impl Render for VoxelBase {
         let h = (f32::from(vp.height) * scale).round().max(1.0) as u32;
         if self.dirty || self.frame.is_none() || (w, h) != self.frame_size {
             self.backend.sync_labels(&mut self.viewer);
-            let frame = to_render_image(self.backend.frame(&self.viewer, w, h));
+            let (img, missing) = self.backend.frame(&self.viewer, w, h, None);
+            self.streaming = missing;
+            if missing > 0 && !self.refresh_scheduled {
+                // Bricks are still streaming in: redraw shortly.
+                self.refresh_scheduled = true;
+                _cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(30))
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.refresh_scheduled = false;
+                        this.changed(cx);
+                    });
+                })
+                .detach();
+            }
+            let frame = to_render_image(img);
             if let Some(old) = self.frame.replace(frame) {
                 window.drop_image(old).ok();
             }
@@ -412,19 +476,22 @@ fn main() -> ExitCode {
             return ExitCode::from(if e.is_empty() { 0 } else { 2 });
         }
     };
-    let (volume, viewer) = match load(&args) {
+    let (source, viewer) = match load(&args) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let backend = Backend::new(&volume, &viewer, args.cpu);
-    drop(volume);
+    let mut backend = Backend::new(source, &viewer, args.cpu);
 
     if let Some(out) = &args.screenshot {
         let (w, h) = args.size;
-        return match backend.frame(&viewer, w, h).save_png(out) {
+        let (img, missing) = backend.frame(&viewer, w, h, Some(Duration::from_secs(120)));
+        if missing > 0 {
+            eprintln!("warning: {missing} bricks did not load in time");
+        }
+        return match img.save_png(out) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -461,6 +528,8 @@ fn main() -> ExitCode {
                             scroll_accum: 0.0,
                             save_path,
                             message: None,
+                            streaming: 0,
+                            refresh_scheduled: false,
                         }
                     })
                 },

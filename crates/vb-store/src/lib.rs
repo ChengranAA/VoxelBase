@@ -15,9 +15,11 @@
 //! * [`BrickStore`]: read bricks (LRU-cached) and single voxels
 
 mod convert;
+mod memory;
 mod store;
 
 pub use convert::{Progress, convert_nifti, default_cache_dir, open_or_convert};
+pub use memory::{MemoryPyramid, downsample};
 pub use store::{BrickStore, LevelInfo};
 
 #[derive(Debug, thiserror::Error)]
@@ -34,24 +36,4 @@ pub enum StoreError {
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
-/// Affine of resolution `level` given the full-resolution affine: voxel
-/// `i` at level `l` is centred on full-resolution coordinate `2^l·i + (2^l−1)/2`.
-#[allow(clippy::needless_range_loop)]
-pub fn level_affine(base: &vb_core::Affine, level: u32) -> vb_core::Affine {
-    let s = (1u64 << level) as f64;
-    let t = (s - 1.0) / 2.0;
-    let m = &base.0;
-    let mut out = *base;
-    for r in 0..3 {
-        for c in 0..3 {
-            out.0[r][c] = m[r][c] * s;
-        }
-        out.0[r][3] = m[r][3] + t * (m[r][0] + m[r][1] + m[r][2]);
-    }
-    out
-}
-
-/// Dimensions of resolution `level`.
-pub fn level_dims(base: vb_core::Dims, level: u32) -> vb_core::Dims {
-    vb_core::Dims(base.0.map(|d| d.div_ceil(1 << level).max(1)))
-}
+pub use vb_core::{level_affine, level_dims};
