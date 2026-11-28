@@ -72,6 +72,13 @@ each other's stroke) are hatched in magenta and counted in the header; `n` jumps
 to the next one, `m` keeps your labels, `h` accepts theirs. A resolution is a
 normal undoable edit.
 
+## Editing
+
+Tools: navigate (v), brush (b), adaptive brush (a), geodesic brush (g), grow /
+shrink a border (o / i), fill (f). `d` toggles 2D/3D, `k` protects other labels,
+`e` erases. Shift+click draws a straight line from the end of the last stroke;
+alt+click picks the label under the pointer.
+
 ## Build
 
 ```sh

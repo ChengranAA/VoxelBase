@@ -86,6 +86,10 @@ pub struct Viewer {
     /// The view last clicked (keyboard focus, highlighted frame).
     pub active_plane: Plane,
     pub(crate) stroke: Option<Stroke>,
+    /// Where the last brush stroke ended, for shift-click lines.
+    pub(crate) line_from: Option<(Plane, [f64; 3])>,
+    /// A message for the user about the last action (e.g. a refused fill).
+    pub notice: Option<String>,
     /// Conflict group under review: (winner, loser).
     pub(crate) conflict_focus: Option<(vb_seg::OpId, vb_seg::OpId)>,
     /// Committed ops not yet sent to collaborators.
@@ -167,6 +171,8 @@ impl Viewer {
             active_plane: Plane::Axial,
             stroke: None,
             conflict_focus: None,
+            line_from: None,
+            notice: None,
             outbox: Vec::new(),
             label_dirty: BTreeSet::new(),
             edit_dirty: BTreeSet::new(),
@@ -226,6 +232,28 @@ impl Viewer {
 
     /// Pointer pressed. Returns whether anything changed.
     pub fn pointer_down(&mut self, layout: &Layout, x: f64, y: f64, button: Button) -> bool {
+        self.pointer_down_with(layout, x, y, button, crate::Mods::default())
+    }
+
+    /// Pointer pressed with modifiers: alt picks the label under the
+    /// pointer, shift draws a straight brush line from the last stroke.
+    pub fn pointer_down_with(
+        &mut self,
+        layout: &Layout,
+        x: f64,
+        y: f64,
+        button: Button,
+        mods: crate::Mods,
+    ) -> bool {
+        if button == Button::Primary && mods.alt {
+            return self.pick_label(layout, x, y);
+        }
+        if button == Button::Primary && mods.shift && self.line_to(layout, x, y) {
+            if let Some((plane, _)) = layout.pane_at(x, y) {
+                self.active_plane = plane;
+            }
+            return true;
+        }
         self.hover = layout.pane_at(x, y).map(|_| (x, y));
         if let Some((plane, _)) = layout.pane_at(x, y) {
             self.active_plane = plane;
@@ -240,7 +268,7 @@ impl Viewer {
     pub fn pointer_move(&mut self, layout: &Layout, x: f64, y: f64, held: Option<Button>) -> bool {
         let old_hover = self.hover;
         self.hover = layout.pane_at(x, y).map(|_| (x, y));
-        let hover_changed = old_hover != self.hover && self.edit.tool != Tool::Navigate;
+        let hover_changed = old_hover != self.hover && self.edit.tool.uses_brush();
         match held {
             Some(Button::Primary) if self.stroke.is_some() => {
                 self.stroke_extend(layout, x, y) || hover_changed
@@ -282,6 +310,12 @@ impl Viewer {
         let inv = self.image.affine().inverse()?;
         let v = inv.apply(p).map(|x| (x + 0.5).floor() as i64);
         self.image.dims().contains(v).then(|| v.map(|x| x as u32))
+    }
+
+    /// Voxel under pane pixel `(x, y)`, if any.
+    pub fn world_at_pixel(&self, layout: &Layout, x: f64, y: f64) -> Option<Voxel> {
+        self.world_at(layout, x, y)
+            .and_then(|(_, w)| self.voxel_at(w))
     }
 
     /// Voxel under the crosshair, if inside the volume.

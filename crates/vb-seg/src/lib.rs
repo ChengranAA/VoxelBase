@@ -6,11 +6,13 @@
 //! * [`brush`]: plain and intensity-adaptive brushes (sizes in mm)
 //! * [`geodesic`]: edge-stopping geodesic brush
 //! * [`boundary`]: local boundary push/pull
+//! * [`fill`]: flood fill of a connected label region
 //!
 //! See `docs/DESIGN.md` §5–6.
 
 pub mod boundary;
 pub mod brush;
+pub mod fill;
 pub mod geodesic;
 pub mod labels;
 pub mod op;

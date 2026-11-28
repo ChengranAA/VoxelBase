@@ -13,7 +13,7 @@ mod session;
 mod viewer;
 
 pub use conflicts::{CONFLICT_COLOR, ConflictGroup};
-pub use edit::{BrushKind, EditSettings, Tool};
+pub use edit::{BrushKind, EditSettings, FILL_LIMIT_3D, Mods, Tool};
 pub use layout::{BACKGROUND, Layout, Rect, chrome};
 pub use session::{Link, Session, SessionOptions};
 pub use vb_seg::Resolution;

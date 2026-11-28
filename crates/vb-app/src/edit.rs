@@ -12,6 +12,7 @@ use vb_core::{BRICK_SIZE, BrickCoord, Dims, LabelSource, Voxel};
 use vb_render::Plane;
 use vb_seg::boundary::{BoundaryNudge, Direction};
 use vb_seg::brush::{self, AdaptiveBrush, rim};
+use vb_seg::fill::{FillResult, FillScope, flood};
 use vb_seg::geodesic::GeodesicBrush;
 use vb_seg::{LabelVolume, StrokeOp};
 
@@ -33,16 +34,31 @@ pub enum Tool {
     Grow,
     /// Pull the active label's border inwards by one voxel.
     Shrink,
+    /// Flood the clicked label's connected region (on the slice, or in 3D).
+    Fill,
+}
+
+/// Largest region a 3D fill may change (larger ones almost always leak).
+pub const FILL_LIMIT_3D: usize = 1 << 24;
+
+/// Modifier keys held when the pointer was pressed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Mods {
+    /// Brush: straight line from where the last stroke ended.
+    pub shift: bool,
+    /// Pick the label under the pointer.
+    pub alt: bool,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
+    pub const ALL: [Tool; 7] = [
         Tool::Navigate,
         Tool::Paint(BrushKind::Sphere),
         Tool::Paint(BrushKind::Adaptive),
         Tool::Paint(BrushKind::Geodesic),
         Tool::Grow,
         Tool::Shrink,
+        Tool::Fill,
     ];
 
     pub fn next(self) -> Tool {
@@ -58,11 +74,13 @@ impl Tool {
             Tool::Paint(BrushKind::Geodesic) => "geodesic brush",
             Tool::Grow => "grow border",
             Tool::Shrink => "shrink border",
+            Tool::Fill => "fill",
         }
     }
 
+    /// Whether the tool has a radius (and shows a brush outline).
     pub fn uses_brush(self) -> bool {
-        self != Tool::Navigate
+        !matches!(self, Tool::Navigate | Tool::Fill)
     }
 }
 
@@ -83,6 +101,8 @@ pub struct EditSettings {
     pub adaptive_k: f64,
     /// Label left behind when Shrink pulls a border back.
     pub shrink_fill: u16,
+    /// Largest region a 3D fill may change.
+    pub fill_limit_3d: usize,
 }
 
 impl Default for EditSettings {
@@ -96,6 +116,7 @@ impl Default for EditSettings {
             overwrite: true,
             adaptive_k: 1.5,
             shrink_fill: rim::GM,
+            fill_limit_3d: FILL_LIMIT_3D,
         }
     }
 }
@@ -111,14 +132,14 @@ impl EditSettings {
             return false;
         }
         match self.tool {
-            Tool::Paint(_) if self.erase => current != self.label,
-            Tool::Paint(_) | Tool::Grow => current != 0 && current != self.label,
+            Tool::Paint(_) | Tool::Fill if self.erase => current != self.label,
+            Tool::Paint(_) | Tool::Fill | Tool::Grow => current != 0 && current != self.label,
             _ => false,
         }
     }
 
     pub fn describe(&self) -> String {
-        let action = if self.erase && matches!(self.tool, Tool::Paint(_)) {
+        let action = if self.erase && matches!(self.tool, Tool::Paint(_) | Tool::Fill) {
             "erase"
         } else {
             "label"
@@ -191,9 +212,17 @@ impl Viewer {
         let Some((plane, w)) = self.world_at(layout, x, y) else {
             return false;
         };
-        if plane != stroke.plane {
+        if plane != stroke.plane || self.edit.tool == Tool::Fill {
             return false;
         }
+        self.sweep(w)
+    }
+
+    /// Dab along the segment from the stroke's last point to `w`.
+    fn sweep(&mut self, w: [f64; 3]) -> bool {
+        let Some(stroke) = &self.stroke else {
+            return false;
+        };
         // Space dabs so fast drags leave no gaps.
         let last = stroke.last;
         let d = [w[0] - last[0], w[1] - last[1], w[2] - last[2]];
@@ -213,6 +242,9 @@ impl Viewer {
 
     pub(crate) fn stroke_end(&mut self) -> Option<StrokeOp> {
         let stroke = self.stroke.take()?;
+        if matches!(self.edit.tool, Tool::Paint(_)) {
+            self.line_from = Some((stroke.plane, stroke.last));
+        }
         if stroke.pending.is_empty() {
             return None;
         }
@@ -254,6 +286,63 @@ impl Viewer {
         }
     }
 
+    /// The voxel axis most perpendicular to `plane` (2D fills stay on that
+    /// voxel slice; on oblique grids it is the closest one to the view).
+    pub(crate) fn slice_axis(&self, plane: Plane) -> usize {
+        let m = self.image.affine().0;
+        let n = normal(plane);
+        (0..3)
+            .max_by(|&a, &b| {
+                let score = |a: usize| {
+                    let col = [m[0][a], m[1][a], m[2][a]];
+                    dot(col, n).abs() / dot(col, col).sqrt()
+                };
+                score(a).total_cmp(&score(b))
+            })
+            .unwrap()
+    }
+
+    /// Straight brush line from where the last stroke ended (same pane) to
+    /// pointer `(x, y)`; committed on pointer up like any stroke.
+    pub fn line_to(&mut self, layout: &Layout, x: f64, y: f64) -> bool {
+        let Some((plane, w)) = self.world_at(layout, x, y) else {
+            return false;
+        };
+        let Some((from_plane, from)) = self.line_from else {
+            return false;
+        };
+        if from_plane != plane || !matches!(self.edit.tool, Tool::Paint(_)) {
+            return false;
+        }
+        self.cancel_stroke();
+        self.stroke = Some(Stroke {
+            plane,
+            pending: HashMap::new(),
+            last: from,
+        });
+        self.dab(from);
+        self.sweep(w);
+        true
+    }
+
+    /// Make the label under pointer `(x, y)` the active one.
+    pub fn pick_label(&mut self, layout: &Layout, x: f64, y: f64) -> bool {
+        let Some(v) = self
+            .world_at(layout, x, y)
+            .and_then(|(_, w)| self.voxel_at(w))
+        else {
+            return false;
+        };
+        let l = self.labels().label(v);
+        if l == 0 {
+            self.edit.erase = true;
+        } else {
+            self.edit.label = l;
+            self.edit.erase = false;
+        }
+        true
+    }
+
     pub fn save_labels(&self, path: impl AsRef<Path>) -> Result<(), vb_core::nifti::NiftiError> {
         vb_core::nifti::write_volume(path, &self.seg.labels.to_dense())
     }
@@ -274,6 +363,44 @@ impl Viewer {
 
         let writes: Vec<(Voxel, u16)> = match e.tool {
             Tool::Navigate => return false,
+            Tool::Fill => {
+                let l = e.paint_label();
+                let current = self.seg.labels.get(center);
+                if current == l || e.protected(current) {
+                    return false;
+                }
+                let (scope, limit) = if e.three_d {
+                    (FillScope::Volume, e.fill_limit_3d)
+                } else {
+                    (
+                        FillScope::Slice {
+                            axis: self.slice_axis(stroke.plane),
+                        },
+                        usize::MAX,
+                    )
+                };
+                match flood(&self.seg.labels, center, scope, limit) {
+                    FillResult::Region(r) => {
+                        let changes: Vec<_> = r.into_iter().map(|v| (v, l)).collect();
+                        self.notice = None;
+                        self.mark_dirty(changes.iter().map(|&(v, _)| BrickCoord::of(v)));
+                        self.stroke
+                            .as_mut()
+                            .expect("checked above")
+                            .pending
+                            .extend(changes);
+                        return true;
+                    }
+                    FillResult::TooLarge => {
+                        self.notice = Some(format!(
+                            "fill stopped: region larger than {} voxels (the boundary leaks?)",
+                            e.fill_limit_3d
+                        ));
+                        return false;
+                    }
+                    FillResult::Outside => return false,
+                }
+            }
             Tool::Paint(kind) => {
                 let voxels = match kind {
                     BrushKind::Sphere => brush::sphere(center, r, spacing, dims),
@@ -353,8 +480,8 @@ mod tests {
     use crate::Button;
     use vb_core::synthetic::mp2rage_phantom;
 
-    const W: u32 = 600;
-    const H: u32 = 600;
+    const W: u32 = 1200;
+    const H: u32 = 900;
 
     fn setup(tool: Tool) -> (Viewer, Layout, f64, f64) {
         let (img, lab) = mp2rage_phantom();
@@ -539,4 +666,280 @@ mod tests {
     }
 
     const BRUSH_RING_FOR_TEST: [u8; 3] = [120, 220, 255];
+
+    /// A pane point right of `(x, y)` on a voxel labelled `label`.
+    fn on_label(v: &Viewer, l: &Layout, x: f64, y: f64, label: u16) -> (f64, f64) {
+        (0..200)
+            .map(|d| (x + d as f64, y))
+            .find(|&(px, py)| {
+                v.world_at(l, px, py)
+                    .and_then(|(_, w)| v.voxel_at(w))
+                    .is_some_and(|c| v.seg.labels.get(c) == label)
+            })
+            .expect("label on the row")
+    }
+
+    /// Voxels (dense) where the label differs between two snapshots.
+    fn changed(before: &[u16], v: &Viewer) -> Vec<usize> {
+        let after = v.seg.labels.to_dense().data;
+        (0..after.len())
+            .filter(|&i| after[i] != before[i])
+            .collect()
+    }
+
+    #[test]
+    fn fill_floods_the_connected_region_on_the_slice() {
+        let (mut v, l, x, y) = setup(Tool::Fill);
+        let (x, y) = on_label(&v, &l, x, y, rim::GM);
+        let seed = v.voxel_at(v.world_at(&l, x, y).unwrap().1).unwrap();
+        let target = v.seg.labels.get(seed);
+        v.edit.label = 7;
+        assert!(v.pointer_down(&l, x, y, Button::Primary));
+        assert!(
+            !v.pointer_move(&l, x + 40.0, y, Some(Button::Primary)),
+            "dragging does not refill"
+        );
+        let op = v.pointer_up().expect("filled");
+        assert!(op.writes.len() > 20);
+        assert!(
+            op.writes
+                .iter()
+                .all(|&(w, lab)| lab == 7 && w[2] == seed[2]),
+            "one voxel slice"
+        );
+        assert_eq!(v.seg.undo_depth(), 1, "one undo step");
+        // Region is closed: no in-plane face neighbour still has the old label.
+        let filled: std::collections::HashSet<Voxel> = op.writes.iter().map(|w| w.0).collect();
+        let dims = v.seg.labels.dims();
+        for p in &filled {
+            for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                let n = [p[0] as i64 + dx, p[1] as i64 + dy, p[2] as i64];
+                if dims.contains(n) {
+                    assert_ne!(
+                        v.seg.labels.get(n.map(|c| c as u32)),
+                        target,
+                        "leftover next to {p:?}"
+                    );
+                }
+            }
+        }
+        assert!(v.undo());
+        assert_eq!(v.seg.labels.get(seed), target);
+    }
+
+    #[test]
+    fn three_d_fill_spans_slices() {
+        let (mut v, l, x, y) = setup(Tool::Fill);
+        let (x, y) = on_label(&v, &l, x, y, rim::GM);
+        v.edit.label = 7;
+        v.edit.three_d = true;
+        v.pointer_down(&l, x, y, Button::Primary);
+        let op = v.pointer_up().unwrap();
+        let ks: std::collections::BTreeSet<u32> = op.writes.iter().map(|w| w.0[2]).collect();
+        assert!(ks.len() > 3, "{ks:?}");
+    }
+
+    #[test]
+    fn a_leaking_3d_fill_is_refused_with_a_notice() {
+        let (mut v, l, x, y) = setup(Tool::Fill);
+        v.edit.label = 7;
+        v.edit.three_d = true;
+        v.edit.fill_limit_3d = 50;
+        let before = v.seg.labels.to_dense().data;
+        v.pointer_down(&l, x, y, Button::Primary);
+        assert!(v.pointer_up().is_none());
+        assert!(changed(&before, &v).is_empty());
+        assert!(v.notice.as_deref().unwrap().contains("fill stopped"));
+        // A fill that fits clears the notice.
+        v.edit.three_d = false;
+        v.pointer_down(&l, x, y, Button::Primary);
+        assert!(v.pointer_up().is_some());
+        assert!(v.notice.is_none());
+    }
+
+    #[test]
+    fn filling_with_the_same_label_does_nothing() {
+        let (mut v, l, x, y) = setup(Tool::Fill);
+        let seed = v.voxel_at(v.world_at(&l, x, y).unwrap().1).unwrap();
+        v.edit.label = v.seg.labels.get(seed);
+        v.pointer_down(&l, x, y, Button::Primary);
+        assert!(v.pointer_up().is_none());
+        assert!(v.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn fill_respects_keep_others_and_erases() {
+        let (mut v, l, x, y) = setup(Tool::Fill);
+        let (x, y) = on_label(&v, &l, x, y, rim::GM);
+        let seed = v.voxel_at(v.world_at(&l, x, y).unwrap().1).unwrap();
+        let target = v.seg.labels.get(seed);
+        v.edit.label = 7;
+        v.edit.overwrite = false;
+        v.pointer_down(&l, x, y, Button::Primary);
+        assert!(v.pointer_up().is_none(), "another label is protected");
+
+        // Erasing the seed's own label is allowed even when keeping others.
+        v.edit.label = target;
+        v.edit.erase = true;
+        v.pointer_down(&l, x, y, Button::Primary);
+        let op = v.pointer_up().unwrap();
+        assert!(op.writes.iter().all(|&(_, lab)| lab == 0));
+        assert_eq!(v.seg.labels.get(seed), 0);
+    }
+
+    #[test]
+    fn shift_click_draws_a_straight_line_from_the_last_stroke() {
+        let (mut v, l, x, y) = setup(Tool::Paint(BrushKind::Sphere));
+        v.edit.label = 7;
+        v.edit.radius_mm = 1.0;
+        let shift = crate::Mods {
+            shift: true,
+            alt: false,
+        };
+        // No earlier stroke: shift-click is an ordinary dab.
+        v.pointer_down_with(&l, x - 60.0, y, Button::Primary, shift);
+        let first = v.pointer_up().unwrap();
+        let line = {
+            v.pointer_down_with(&l, x + 60.0, y, Button::Primary, shift);
+            v.pointer_up().unwrap()
+        };
+        assert!(
+            line.writes.len() > 3 * first.writes.len(),
+            "{} vs {}",
+            line.writes.len(),
+            first.writes.len()
+        );
+        for t in [-30.0, 0.0, 30.0] {
+            let c = v.voxel_at(v.world_at(&l, x + t, y).unwrap().1).unwrap();
+            assert_eq!(v.seg.labels.get(c), 7, "gap at {t}");
+        }
+        // A pixel off the line is untouched.
+        let off = v.voxel_at(v.world_at(&l, x, y + 30.0).unwrap().1).unwrap();
+        assert_ne!(v.seg.labels.get(off), 7);
+    }
+
+    #[test]
+    fn a_line_needs_the_same_pane_and_a_brush() {
+        let (mut v, l, x, y) = setup(Tool::Paint(BrushKind::Sphere));
+        v.edit.label = 7;
+        v.edit.radius_mm = 0.5;
+        v.pointer_down(&l, x, y, Button::Primary);
+        v.pointer_up();
+        let (_, co) = l.panes[1];
+        assert!(
+            !v.line_to(&l, (co.x + co.w / 2) as f64, (co.y + co.h / 2) as f64),
+            "other pane"
+        );
+        v.edit.tool = Tool::Grow;
+        assert!(!v.line_to(&l, x + 30.0, y), "not a brush");
+        // Grow strokes do not move the line's start point.
+        v.pointer_down(&l, x + 80.0, y, Button::Primary);
+        v.pointer_up();
+        v.edit.tool = Tool::Paint(BrushKind::Sphere);
+        assert!(v.line_to(&l, x + 20.0, y));
+        let op = v.pointer_up().unwrap();
+        let start = v.voxel_at(v.world_at(&l, x + 10.0, y).unwrap().1).unwrap();
+        assert!(op.writes.iter().any(|w| w.0 == start) || v.seg.labels.get(start) == 7);
+    }
+
+    #[test]
+    fn alt_click_picks_the_label_under_the_pointer() {
+        let (mut v, l, x, y) = setup(Tool::Paint(BrushKind::Sphere));
+        let (x, y) = on_label(&v, &l, x, y, rim::GM);
+        let seed = v.voxel_at(v.world_at(&l, x, y).unwrap().1).unwrap();
+        let alt = crate::Mods {
+            shift: false,
+            alt: true,
+        };
+        v.edit.label = 9;
+        v.edit.erase = true;
+        assert!(v.pointer_down_with(&l, x, y, Button::Primary, alt));
+        assert_eq!((v.edit.label, v.edit.erase), (rim::GM, false));
+        assert_eq!(v.seg.labels.get(seed), rim::GM);
+        assert!(v.pointer_up().is_none(), "picking paints nothing");
+        // An unlabelled voxel picks the eraser.
+        let (bx, by) = on_label(&v, &l, x - 200.0, y, 0);
+        assert!(v.pointer_down_with(&l, bx, by, Button::Primary, alt));
+        assert!(v.edit.erase);
+    }
+
+    #[test]
+    fn tools_cycle_through_fill_and_fill_has_no_outline() {
+        let mut t = Tool::Navigate;
+        let mut seen = Vec::new();
+        for _ in 0..Tool::ALL.len() {
+            t = t.next();
+            seen.push(t);
+        }
+        assert_eq!(t, Tool::Navigate);
+        assert!(seen.contains(&Tool::Fill));
+        assert!(!Tool::Fill.uses_brush() && !Tool::Navigate.uses_brush());
+        assert!(Tool::Grow.uses_brush());
+        let e = EditSettings {
+            tool: Tool::Fill,
+            erase: true,
+            ..Default::default()
+        };
+        assert!(e.describe().contains("fill") && e.describe().contains("erase"));
+    }
+
+    #[test]
+    fn two_d_fills_use_the_voxel_slice_facing_the_pane() {
+        let (v, ..) = setup(Tool::Fill);
+        assert_eq!(v.slice_axis(Plane::Axial), 2);
+        let a = v.slice_axis(Plane::Coronal);
+        let b = v.slice_axis(Plane::Sagittal);
+        assert!(a != 2 && b != 2 && a != b);
+    }
+
+    #[test]
+    fn erasing_with_keep_others_only_removes_the_active_label() {
+        let (mut v, l, x, y) = setup(Tool::Paint(BrushKind::Sphere));
+        v.edit.radius_mm = 4.0;
+        v.edit.erase = true;
+        v.edit.overwrite = false;
+        v.edit.label = 2;
+        let before = v.seg.labels.to_dense().data;
+        v.pointer_down(&l, x, y, Button::Primary);
+        v.pointer_move(&l, x + 60.0, y + 40.0, Some(Button::Primary));
+        v.pointer_up();
+        for i in changed(&before, &v) {
+            assert_eq!(before[i], 2, "only label 2 voxels were erased");
+        }
+    }
+
+    #[test]
+    fn fast_drags_leave_no_gaps() {
+        let (mut v, l, x, y) = setup(Tool::Paint(BrushKind::Sphere));
+        v.edit.label = 7;
+        v.edit.radius_mm = 1.0;
+        v.pointer_down(&l, x - 60.0, y, Button::Primary);
+        v.pointer_move(&l, x + 60.0, y, Some(Button::Primary));
+        v.pointer_up();
+        for t in (-60..=60).step_by(5) {
+            let c = v
+                .voxel_at(v.world_at(&l, x + t as f64, y).unwrap().1)
+                .unwrap();
+            assert_eq!(v.seg.labels.get(c), 7, "gap at {t}");
+        }
+    }
+
+    #[test]
+    fn brush_radius_is_in_millimetres() {
+        let (mut v, l, x, y) = setup(Tool::Paint(BrushKind::Sphere));
+        v.edit.label = 7;
+        v.edit.three_d = true;
+        let mut sizes = Vec::new();
+        for r in [0.8, 1.6, 3.2] {
+            v.edit.radius_mm = r;
+            v.pointer_down(&l, x, y, Button::Primary);
+            sizes.push(v.pointer_up().map_or(0, |o| o.writes.len()));
+            v.undo();
+        }
+        // Volume grows roughly with r³ (×8 per doubling).
+        assert!(
+            sizes[1] > 4 * sizes[0] && sizes[2] > 4 * sizes[1],
+            "{sizes:?}"
+        );
+    }
 }

@@ -350,6 +350,10 @@ const ICONS: &[(&str, &str)] = &[
         r##"<path d="M14 4v10" stroke="#000" stroke-width="1.5"/><path d="M10 9H3M6 6L3 9l3 3" fill="none" stroke="#000" stroke-width="1.5"/>"##,
     ),
     (
+        "fill",
+        r##"<path d="M3 9l5-5 6 6-5 5z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 9h8" stroke="#000" stroke-width="1.5"/><path d="M15 12c0 1.5-.8 2.5-1.5 2.5S12 13.5 12 12l1.5-2z" fill="#000"/>"##,
+    ),
+    (
         "erase",
         r##"<path d="M4 12l6-8 5 4-6 8H5z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><path d="M3 16h12" stroke="#000" stroke-width="1.5"/>"##,
     ),

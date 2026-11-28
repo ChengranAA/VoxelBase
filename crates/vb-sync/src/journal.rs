@@ -172,3 +172,117 @@ impl Journal {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn op(author: u32, lamport: u64, x: u32) -> StrokeOp {
+        StrokeOp {
+            id: OpId { lamport, author },
+            base: 0,
+            writes: vec![([x, 1, 2], 3)],
+        }
+    }
+
+    fn path(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("vb-journal-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("sub").join("room.journal")
+    }
+
+    #[test]
+    fn a_new_journal_gets_a_random_identity_that_persists() {
+        let p = path("identity");
+        let (_, r) = Journal::open(&p, None).unwrap();
+        assert_ne!(r.author, 0);
+        assert!(r.ops.is_empty() && r.have().is_empty() && r.pending().is_empty());
+        let (_, again) = Journal::open(&p, None).unwrap();
+        assert_eq!(again.author, r.author);
+        // An explicit identity overrides it.
+        let (_, forced) = Journal::open(&p, Some(42)).unwrap();
+        assert_eq!(forced.author, 42);
+        assert_eq!(Journal::open(&p, None).unwrap().1.author, 42);
+    }
+
+    #[test]
+    fn ops_acks_and_sequences_are_restored() {
+        let p = path("restore");
+        {
+            let (mut j, _) = Journal::open(&p, Some(7)).unwrap();
+            j.record_op(&op(7, 1, 0), None);
+            j.record_op(&op(9, 1, 1), Some(1));
+            j.record_op(&op(7, 2, 2), None);
+            j.record_ack(
+                OpId {
+                    lamport: 1,
+                    author: 7,
+                },
+                2,
+            );
+            j.record_op(&op(9, 2, 3), Some(4));
+        }
+        let (_, r) = Journal::open(&p, None).unwrap();
+        assert_eq!(r.author, 7);
+        let seqs: Vec<_> = r
+            .ops
+            .iter()
+            .map(|(o, s)| (o.id.author, o.id.lamport, *s))
+            .collect();
+        assert_eq!(
+            seqs,
+            vec![
+                (7, 1, Some(2)),
+                (9, 1, Some(1)),
+                (7, 2, None),
+                (9, 2, Some(4))
+            ]
+        );
+        assert_eq!(r.have(), vec![(7, 1), (9, 2)]);
+        assert_eq!(r.pending(), vec![op(7, 2, 2)]);
+    }
+
+    #[test]
+    fn duplicates_fold_and_a_later_seq_fills_in() {
+        let p = path("dupes");
+        {
+            let (mut j, _) = Journal::open(&p, Some(1)).unwrap();
+            j.record_op(&op(5, 1, 0), None);
+            j.record_op(&op(5, 1, 0), Some(3));
+            j.record_op(&op(5, 1, 0), None);
+        }
+        let (_, r) = Journal::open(&p, None).unwrap();
+        assert_eq!(r.ops, vec![(op(5, 1, 0), Some(3))]);
+    }
+
+    #[test]
+    fn a_torn_last_record_is_dropped_and_the_file_compacted() {
+        let p = path("torn");
+        {
+            let (mut j, _) = Journal::open(&p, Some(1)).unwrap();
+            j.record_op(&op(1, 1, 0), None);
+            j.record_op(&op(1, 2, 1), None);
+        }
+        let len = std::fs::metadata(&p).unwrap().len();
+        let f = OpenOptions::new().write(true).open(&p).unwrap();
+        f.set_len(len - 3).unwrap();
+        drop(f);
+        let (mut j, r) = Journal::open(&p, None).unwrap();
+        assert_eq!(r.ops.len(), 1, "only the intact op");
+        // Appending after recovery works.
+        j.record_op(&op(1, 3, 2), None);
+        drop(j);
+        let (_, r) = Journal::open(&p, None).unwrap();
+        assert_eq!(
+            r.ops.iter().map(|(o, _)| o.id.lamport).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+    }
+
+    #[test]
+    fn random_authors_differ() {
+        let a: std::collections::HashSet<u32> = (0..50).map(|_| random_author()).collect();
+        assert!(a.len() > 45);
+        assert!(!a.contains(&0));
+    }
+}

@@ -148,6 +148,23 @@ impl Session {
         ]);
     }
 
+    /// Click with a modifier key held (e.g. "shift", "alt").
+    fn click_with(&self, modifier: &str, x: u32, y: u32) {
+        self.xdotool(&[
+            "mousemove",
+            "--window",
+            &self.window,
+            &x.to_string(),
+            &y.to_string(),
+            "keydown",
+            modifier,
+            "click",
+            "1",
+            "keyup",
+            modifier,
+        ]);
+    }
+
     fn wheel(&self, x: u32, y: u32, button: u8) {
         self.xdotool(&[
             "mousemove",
@@ -571,4 +588,76 @@ fn conflict_review() {
         );
         sleep(Duration::from_millis(20));
     }
+}
+
+/// Fill, straight line (shift+click) and label picking (alt+click) in the
+/// real window, against the model.
+#[test]
+fn fill_line_and_pick() {
+    if std::env::var_os("VB_GUI_TEST").is_none() {
+        eprintln!("skipping GUI test (set VB_GUI_TEST=1)");
+        return;
+    }
+    let (img, lab) = mp2rage_phantom();
+    let mut model = Viewer::new(img, Some(lab));
+    let layout = Layout::new(W, H);
+    let (_, ax) = layout.panes[0];
+    let s = Session::start();
+    s.capture_matching("tools_start", &model.compose_cpu(W, H));
+
+    // A pixel of the axial pane on grey matter (label 3).
+    let gm = (ax.x + ax.w / 2..ax.x + ax.w)
+        .map(|x| (x, ax.y + ax.h / 2))
+        .find(|&(x, y)| {
+            model
+                .world_at_pixel(&layout, x as f64, y as f64)
+                .is_some_and(|v| model.seg.labels.get(v) == 3)
+        })
+        .expect("grey matter on the row");
+
+    // Fill the grey-matter ring on this slice with label 7.
+    s.key("f");
+    s.key("7");
+    model.edit.tool = Tool::Fill;
+    model.edit.label = 7;
+    s.click(gm.0, gm.1);
+    model.pointer_down(&layout, gm.0 as f64, gm.1 as f64, Button::Primary);
+    assert!(model.pointer_up().expect("filled").writes.len() > 100);
+    s.capture_matching("tools_fill", &model.compose_cpu(W, H));
+
+    // Brush, label 9: a dot, then shift+click draws a line to a second point.
+    s.key("b");
+    s.key("9");
+    model.edit.tool = Tool::Paint(BrushKind::Sphere);
+    model.edit.label = 9;
+    let a = (ax.x + ax.w / 2 - 40, ax.y + ax.h / 2 - 30);
+    let b = (ax.x + ax.w / 2 + 40, ax.y + ax.h / 2 + 20);
+    s.click(a.0, a.1);
+    model.pointer_down(&layout, a.0 as f64, a.1 as f64, Button::Primary);
+    model.pointer_up();
+    s.click_with("shift", b.0, b.1);
+    let shift = vb_app::Mods {
+        shift: true,
+        alt: false,
+    };
+    model.pointer_down_with(&layout, b.0 as f64, b.1 as f64, Button::Primary, shift);
+    model.pointer_up().expect("line");
+    model.hover = Some((b.0 as f64, b.1 as f64));
+    s.capture_matching("tools_line", &model.compose_cpu(W, H));
+
+    // Alt+click on the filled ring picks label 7; the next dab paints 7.
+    s.click_with("alt", gm.0, gm.1);
+    let alt = vb_app::Mods {
+        shift: false,
+        alt: true,
+    };
+    model.pointer_down_with(&layout, gm.0 as f64, gm.1 as f64, Button::Primary, alt);
+    model.pointer_up();
+    assert_eq!(model.edit.label, 7);
+    let c = (ax.x + ax.w / 2, ax.y + ax.h / 2);
+    s.click(c.0, c.1);
+    model.pointer_down(&layout, c.0 as f64, c.1 as f64, Button::Primary);
+    model.pointer_up().expect("dab");
+    model.hover = Some((c.0 as f64, c.1 as f64));
+    s.capture_matching("tools_pick", &model.compose_cpu(W, H));
 }

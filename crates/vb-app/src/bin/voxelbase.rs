@@ -55,8 +55,9 @@ options:
 view:  left click/drag = crosshair (navigate tool), right click/drag = crosshair,
        wheel = slice, ctrl+wheel or +/- = zoom, 0 = reset view,
        l = toggle labels, c = cycle colormap
-edit:  v / b / a / g / o / i = navigate, brush, adaptive, geodesic, grow, shrink
-       (t cycles them),
+edit:  v / b / a / g / o / i / f = navigate, brush, adaptive, geodesic, grow,
+       shrink, fill (t cycles them); shift+click = straight line from the
+       last stroke, alt+click = pick the label under the pointer,
        1-9 = label, e = erase, [ / ] = brush size, d = 2D/3D,
        k = keep other labels, esc = cancel stroke,
 conflicts: n = next, m = keep mine, h = accept theirs (focused one, else all),
@@ -437,6 +438,7 @@ impl VoxelBase {
             (_, _, "g") => v.edit.tool = Tool::Paint(BrushKind::Geodesic),
             (_, _, "o") => v.edit.tool = Tool::Grow,
             (_, _, "i") => v.edit.tool = Tool::Shrink,
+            (_, _, "f") => v.edit.tool = Tool::Fill,
             (_, _, "e") => v.edit.erase = !v.edit.erase,
             (_, _, "d") => v.edit.three_d = !v.edit.three_d,
             (_, _, "k") => v.edit.overwrite = !v.edit.overwrite,
@@ -748,13 +750,14 @@ impl VoxelBase {
                 .mb(px(2.0))
                 .child(t)
         };
-        let tools: [(&str, &'static str, &'static str, Tool); 6] = [
+        let tools: [(&str, &'static str, &'static str, Tool); 7] = [
             ("t-nav", "nav", "V", Tool::Navigate),
             ("t-brush", "brush", "B", Tool::Paint(BrushKind::Sphere)),
             ("t-adapt", "adapt", "A", Tool::Paint(BrushKind::Adaptive)),
             ("t-geo", "geo", "G", Tool::Paint(BrushKind::Geodesic)),
             ("t-grow", "grow", "O", Tool::Grow),
             ("t-shrink", "shrink", "I", Tool::Shrink),
+            ("t-fill", "fill", "F", Tool::Fill),
         ];
         let mut rail = ui::glass(14.0)
             .size_full()
@@ -880,8 +883,9 @@ impl VoxelBase {
             Tool::Paint(BrushKind::Geodesic) => "测地线画笔",
             Tool::Grow => "边界外推",
             Tool::Shrink => "边界内收",
+            Tool::Fill => "填充",
         };
-        let tool_name = if e.erase && matches!(e.tool, Tool::Paint(_)) {
+        let tool_name = if e.erase && matches!(e.tool, Tool::Paint(_) | Tool::Fill) {
             format!("{tool_name} · 擦除")
         } else {
             tool_name.to_string()
@@ -1312,11 +1316,24 @@ impl VoxelBase {
                 self.viewer.seg.undo_depth(),
                 self.viewer.seg.redo_depth()
             ))
+            .children(self.viewer.notice.clone().map(|n| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(sep())
+                    .child(div().size(px(6.0)).rounded(px(3.0)).bg(c(AMBER)))
+                    .child(div().text_color(c(TEXT)).child(n))
+            }))
             .child(div().flex_1())
             .child(
                 div()
                     .flex()
                     .gap(px(5.0))
+                    .child(key("⇧左键"))
+                    .child("直线  ·")
+                    .child(key("⌥左键"))
+                    .child("取色  ·")
                     .child(key("左键"))
                     .child(format!("{left}  ·"))
                     .child(key("右键"))
@@ -1561,9 +1578,13 @@ impl Render for VoxelBase {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     let (x, y) = Self::device_pos(window, e.position);
+                    let mods = vb_app::Mods {
+                        shift: e.modifiers.shift,
+                        alt: e.modifiers.alt,
+                    };
                     if this
                         .viewer
-                        .pointer_down(&this.layout(), x, y, Button::Primary)
+                        .pointer_down_with(&this.layout(), x, y, Button::Primary, mods)
                     {
                         this.changed(cx);
                     }
