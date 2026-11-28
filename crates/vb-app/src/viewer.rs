@@ -107,6 +107,8 @@ pub struct Viewer {
     pub display_generation: u64,
     /// Largest world extent of the volume, mm.
     extent: f64,
+    /// The 3D surface view.
+    pub surface: crate::surface::Surface,
     pub(crate) step: f64,
 }
 
@@ -156,6 +158,7 @@ impl Viewer {
         // Start the crosshair on a voxel centre, not between slices.
         let cursor = affine.apply(dims.0.map(|d| (d / 2) as f64));
         Self {
+            surface: crate::surface::Surface::new(dims, affine, center, extent),
             seg: Replica::new(1, labels),
             image,
             cursor,
@@ -245,6 +248,9 @@ impl Viewer {
         button: Button,
         mods: crate::Mods,
     ) -> bool {
+        if self.surface_down(layout, x, y) {
+            return false;
+        }
         if button == Button::Primary && mods.alt {
             return self.pick_label(layout, x, y);
         }
@@ -266,6 +272,11 @@ impl Viewer {
 
     /// Pointer moved, with the primary/secondary button held or not.
     pub fn pointer_move(&mut self, layout: &Layout, x: f64, y: f64, held: Option<Button>) -> bool {
+        if held.is_some()
+            && let Some(changed) = self.surface_drag(x, y)
+        {
+            return changed;
+        }
         let old_hover = self.hover;
         self.hover = layout.pane_at(x, y).map(|_| (x, y));
         let hover_changed = old_hover != self.hover && self.edit.tool.uses_brush();
@@ -281,11 +292,17 @@ impl Viewer {
 
     /// Pointer released: commits a stroke in progress.
     pub fn pointer_up(&mut self) -> Option<StrokeOp> {
+        if self.surface_up().is_some() {
+            return None;
+        }
         self.stroke_end()
     }
 
     /// Scroll over a pane: move through slices of that pane.
     pub fn scroll(&mut self, layout: &Layout, x: f64, y: f64, slices: i32) -> bool {
+        if self.surface_scroll(layout, x, y, slices) {
+            return true;
+        }
         let Some((plane, _)) = layout.pane_at(x, y) else {
             return false;
         };
@@ -335,10 +352,11 @@ impl Viewer {
         for b in bricks {
             self.label_dirty.insert(b);
             self.edit_dirty.insert(b);
+            self.surface.mark([b]);
         }
     }
 
-    fn collect_dirty(&mut self) {
+    pub(crate) fn collect_dirty(&mut self) {
         let d = self.seg.labels.take_dirty();
         self.mark_dirty(d);
     }

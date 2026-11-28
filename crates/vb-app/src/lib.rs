@@ -10,11 +10,14 @@ mod conflicts;
 mod edit;
 mod layout;
 mod session;
+mod surface;
 mod viewer;
 
 pub use conflicts::{CONFLICT_COLOR, ConflictGroup};
 pub use edit::{BrushKind, EditSettings, FILL_LIMIT_3D, Mods, Tool};
 pub use layout::{BACKGROUND, Layout, Rect, chrome};
 pub use session::{Link, Session, SessionOptions};
+pub use surface::{SURFACE_BACKGROUND, Surface};
+pub use vb_mesh::LabelSet;
 pub use vb_seg::Resolution;
 pub use viewer::{Button, Peer, Viewer, auto_window, peer_color};

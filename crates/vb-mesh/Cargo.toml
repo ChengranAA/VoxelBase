@@ -1,0 +1,13 @@
+[package]
+name = "vb-mesh"
+description = "Incremental Surface Nets meshes of label volumes and a CPU renderer with picking, for 3D QC"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vb-core.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+vb-seg = { path = "../vb-seg" }

@@ -11,13 +11,13 @@ viewer is kept in [`legacy/`](legacy/) as a porting reference.
 | Crate | Status | Purpose |
 |---|---|---|
 | `vb-core` | ✅ | Volumes, affines, streaming NIfTI-1/2 IO (`.nii`, `.nii.gz`), 32³ brick grid |
-| `vb-seg`  | ✅ | Sparse bricked label volume, `StrokeOp` with last-writer-wins merge, per-user undo/redo; sphere, adaptive, geodesic brushes; boundary push/pull |
+| `vb-seg`  | ✅ | Sparse bricked label volume, `StrokeOp` with last-writer-wins merge, conflict detection, per-user undo/redo; sphere, adaptive, geodesic brushes; boundary push/pull; flood fill |
 | `vb-render` | ✅ | Headless wgpu slice renderer streaming bricks into a GPU pool (page tables, multiresolution fallback, LRU), sparse label pool, CPU reference, visual regression |
 | `vb-app` | ✅ | UI-free `Viewer` (navigation, editing tools, strokes with live preview, undo/redo, save) + prototype `voxelbase` GPUI shell |
 | `vb-store` | ✅ | Zarr v3 multiscale brick cache: streaming NIfTI conversion, LRU reader, in-memory pyramid |
-| `vb-sync` | ✅ | Collaboration: run-length wire protocol, WebSocket server (`voxelbase-server`) with content-keyed rooms and persistent op logs, client |
+| `vb-sync` | ✅ | Offline-first collaboration: run-length wire protocol, WebSocket server (`voxelbase-server`) numbering ops (authoritative version) with content-keyed rooms and persistent op logs, reconnecting client, local journal |
 | `vb-layers` | ✅ | Cortical depth from a rim: equidistant + equivolume (Waehnert) layers, incremental recompute identical to a full one |
-| `vb-mesh` | planned | Surface Nets QC |
+| `vb-mesh` | ✅ | Incremental per-brick Surface Nets (seamless, smoothed) + CPU z-buffer renderer with picking, for the 3D QC view |
 
 ## Run
 
@@ -71,6 +71,13 @@ Concurrent overwrites (two people painting the same voxels without having seen
 each other's stroke) are hatched in magenta and counted in the header; `n` jumps
 to the next one, `m` keeps your labels, `h` accepts theirs. A resolution is a
 normal undoable edit.
+
+## 3D QC
+
+The fourth pane shows the segmentation's surface, re-meshed brick by brick as
+anyone edits (a stroke shows while it is drawn). Drag to rotate, wheel to zoom,
+click to move the crosshair to the surface point; `x` cycles all labels / one
+rim label, `r` resets the view, `s` hides it.
 
 ## Editing
 

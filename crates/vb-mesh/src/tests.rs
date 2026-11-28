@@ -1,0 +1,401 @@
+use std::collections::HashMap;
+
+use vb_core::{Affine, Dims, Voxel};
+use vb_seg::{LabelVolume, OpId, StrokeOp};
+
+use super::*;
+
+fn volume(dims: [u32; 3], spacing: [f64; 3], f: impl Fn([f64; 3]) -> u16) -> LabelVolume {
+    let mut l = LabelVolume::new(Dims(dims), Affine::from_spacing(spacing));
+    let mut writes = Vec::new();
+    for k in 0..dims[2] {
+        for j in 0..dims[1] {
+            for i in 0..dims[0] {
+                let x = f([i as f64, j as f64, k as f64]);
+                if x != 0 {
+                    writes.push(([i, j, k], x));
+                }
+            }
+        }
+    }
+    l.apply(&StrokeOp {
+        id: OpId {
+            lamport: 1,
+            author: 9,
+        },
+        base: 0,
+        writes,
+    });
+    l.take_dirty();
+    l
+}
+
+fn ball(c: [f64; 3], r: f64) -> impl Fn([f64; 3]) -> u16 {
+    move |p| u16::from((0..3).map(|a| (p[a] - c[a]).powi(2)).sum::<f64>() <= r * r)
+}
+
+fn mesher(l: &LabelVolume, set: LabelSet) -> SurfaceMesher {
+    let mut m = SurfaceMesher::new(l.dims(), l.affine, set);
+    m.rebuild(l);
+    m
+}
+
+/// (V, E, F, every edge used by exactly two triangles in opposite directions).
+fn topology(m: &Chunk) -> (i64, i64, i64, bool) {
+    let mut directed: HashMap<(u32, u32), u32> = HashMap::new();
+    for t in m.indices.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *directed.entry((a, b)).or_default() += 1;
+        }
+    }
+    let manifold = directed
+        .iter()
+        .all(|(&(a, b), &n)| n == 1 && directed.get(&(b, a)) == Some(&1));
+    let e = directed.len() as i64 / 2;
+    (
+        m.positions.len() as i64,
+        e,
+        (m.indices.len() / 3) as i64,
+        manifold,
+    )
+}
+
+fn euler(m: &Chunk) -> i64 {
+    let (v, e, f, _) = topology(m);
+    v - e + f
+}
+
+/// Triangles as sorted cell triples (rotation-normalised, orientation kept).
+fn canonical(m: &Chunk) -> Vec<[[i32; 3]; 3]> {
+    let mut out: Vec<[[i32; 3]; 3]> = m
+        .indices
+        .chunks_exact(3)
+        .map(|t| {
+            let c = [
+                m.cells[t[0] as usize],
+                m.cells[t[1] as usize],
+                m.cells[t[2] as usize],
+            ];
+            let i = (0..3).min_by_key(|&i| c[i]).unwrap();
+            [c[i], c[(i + 1) % 3], c[(i + 2) % 3]]
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn a_ball_gives_a_closed_oriented_sphere() {
+    let c = [20.0, 21.0, 19.0];
+    let l = volume([40, 42, 38], [1.0; 3], ball(c, 9.5));
+    let m = mesher(&l, LabelSet::NonZero).welded();
+    let (_, _, f, manifold) = topology(&m);
+    assert!(manifold, "closed and consistently oriented");
+    assert_eq!(euler(&m), 2, "genus 0");
+    assert!(f > 1000);
+    for (p, n) in m.positions.iter().zip(&m.normals) {
+        let d = [0, 1, 2].map(|a| p[a] as f64 - c[a]);
+        let r = d.iter().map(|x| x * x).sum::<f64>().sqrt();
+        assert!((8.5..=10.5).contains(&r), "vertex at radius {r}");
+        let out = (0..3).map(|a| d[a] * n[a] as f64).sum::<f64>() / r;
+        assert!(out > 0.3, "normal points outwards ({out})");
+        let len = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+        assert!((len - 1.0).abs() < 1e-4);
+    }
+    // Faces wind counter-clockwise seen from outside.
+    for t in m.indices.chunks_exact(3) {
+        let [a, b, cc] = [0, 1, 2].map(|i| m.positions[t[i] as usize].map(|v| v as f64));
+        let n = render_cross(sub3(b, a), sub3(cc, a));
+        let mid = [0, 1, 2].map(|k| (a[k] + b[k] + cc[k]) / 3.0 - c[k]);
+        assert!(n.iter().zip(mid).map(|(x, y)| x * y).sum::<f64>() > 0.0);
+    }
+}
+
+fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn render_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+#[test]
+fn a_torus_has_euler_characteristic_zero() {
+    let (c, big, small) = ([24.0, 24.0, 12.0], 12.0, 4.5);
+    let l = volume([48, 48, 24], [1.0; 3], move |p| {
+        let q = ((p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2)).sqrt() - big;
+        u16::from(q * q + (p[2] - c[2]).powi(2) <= small * small)
+    });
+    let m = mesher(&l, LabelSet::NonZero).welded();
+    assert!(topology(&m).3);
+    assert_eq!(euler(&m), 0);
+}
+
+#[test]
+fn separate_components_add_up_and_cross_brick_borders() {
+    // Two balls, one straddling the corner where 8 bricks meet.
+    let l = volume([70, 70, 70], [1.0; 3], |p| {
+        ball([32.0, 32.0, 32.0], 6.0)(p) | ball([55.0, 12.0, 50.0], 5.0)(p)
+    });
+    let m = mesher(&l, LabelSet::NonZero);
+    assert_eq!(m.chunks().count(), 8, "the first ball spans 8 bricks");
+    let w = m.welded();
+    assert!(topology(&w).3);
+    assert_eq!(euler(&w), 4);
+}
+
+#[test]
+fn shapes_touching_the_volume_edge_are_closed() {
+    let l = volume([20, 20, 20], [1.0; 3], |p| {
+        u16::from(p[0] < 5.0 && p[2] > 14.0)
+    });
+    let w = mesher(&l, LabelSet::NonZero).welded();
+    assert!(topology(&w).3);
+    assert_eq!(euler(&w), 2);
+}
+
+#[test]
+fn label_sets_select_what_is_inside() {
+    let l = volume([30, 30, 30], [1.0; 3], |p| {
+        ball([15.0; 3], 10.0)(p) + ball([15.0; 3], 5.0)(p)
+    });
+    // NonZero: the outer ball. Only(2): the inner one. Only(1): a shell (two surfaces).
+    let outer = mesher(&l, LabelSet::NonZero).welded();
+    let inner = mesher(&l, LabelSet::Only(vec![2])).welded();
+    let shell = mesher(&l, LabelSet::Only(vec![1])).welded();
+    assert_eq!((euler(&outer), euler(&inner), euler(&shell)), (2, 2, 4));
+    assert!(outer.positions.len() > inner.positions.len());
+    assert_eq!(
+        shell.positions.len(),
+        outer.positions.len() + inner.positions.len()
+    );
+    // Vertex labels: inner sphere vertices take the inner label.
+    assert!(inner.labels.iter().all(|&l| l == 2));
+    assert!(shell.labels.iter().all(|&l| l == 1));
+}
+
+#[test]
+fn empty_volumes_have_no_surface() {
+    let l = volume([40, 40, 40], [1.0; 3], |_| 0);
+    let m = mesher(&l, LabelSet::NonZero);
+    assert_eq!(m.triangle_count(), 0);
+    assert_eq!(m.chunks().count(), 0);
+}
+
+#[test]
+fn anisotropic_voxels_scale_positions_and_keep_unit_normals() {
+    let sp = [0.5, 0.8, 1.2];
+    let l = volume([40, 30, 20], sp, ball([20.0, 15.0, 10.0], 6.0));
+    let w = mesher(&l, LabelSet::NonZero).welded();
+    let (mn, mx) = w
+        .positions
+        .iter()
+        .fold(([f32::MAX; 3], [f32::MIN; 3]), |(mn, mx), p| {
+            (
+                [0, 1, 2].map(|a| mn[a].min(p[a])),
+                [0, 1, 2].map(|a| mx[a].max(p[a])),
+            )
+        });
+    for a in 0..3 {
+        let extent = (mx[a] - mn[a]) as f64 / sp[a];
+        assert!((10.0..=13.0).contains(&extent), "axis {a}: {extent} voxels");
+    }
+    assert!(
+        w.normals
+            .iter()
+            .all(|n| (n.iter().map(|x| x * x).sum::<f32>() - 1.0).abs() < 1e-4)
+    );
+}
+
+#[test]
+fn incremental_updates_equal_a_full_rebuild() {
+    let mut l = volume(
+        [70, 66, 40],
+        [0.8, 0.8, 0.8],
+        ball([30.0, 30.0, 20.0], 14.0),
+    );
+    let mut m = mesher(&l, LabelSet::NonZero);
+    let mut seed = 0x1234_5678u64;
+    let mut rnd = |n: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as u32
+    };
+    for step in 0..12u64 {
+        // A random small block of a random label (including 0 = erase).
+        let c = [rnd(70), rnd(66), rnd(40)];
+        let label = rnd(3) as u16;
+        let mut writes: Vec<(Voxel, u16)> = Vec::new();
+        for dz in 0..4 {
+            for dy in 0..5 {
+                for dx in 0..6 {
+                    let v = [c[0] + dx, c[1] + dy, c[2] + dz];
+                    if v[0] < 70 && v[1] < 66 && v[2] < 40 {
+                        writes.push((v, label));
+                    }
+                }
+            }
+        }
+        l.apply(&StrokeOp {
+            id: OpId {
+                lamport: 2 + step,
+                author: 1,
+            },
+            base: 0,
+            writes,
+        });
+        let dirty = l.take_dirty();
+        let redone = m.update(&l, dirty);
+        assert!(
+            redone <= 27 * 8,
+            "only the neighbourhood is re-meshed ({redone})"
+        );
+        assert_eq!(
+            canonical(&m.welded()),
+            canonical(&mesher(&l, LabelSet::NonZero).welded()),
+            "step {step}"
+        );
+    }
+}
+
+#[test]
+fn updating_bumps_the_generation() {
+    let l = volume([20, 20, 20], [1.0; 3], ball([10.0; 3], 4.0));
+    let mut m = mesher(&l, LabelSet::NonZero);
+    let g = m.generation();
+    m.update(&l, [vb_core::BrickCoord([0, 0, 0])]);
+    assert!(m.generation() > g);
+    assert_eq!(m.update(&l, []), 0);
+}
+
+// --- Rendering ---------------------------------------------------------------
+
+fn sphere_view() -> (SurfaceMesher, Camera) {
+    let l = volume([40, 40, 40], [1.0; 3], ball([20.0; 3], 10.0));
+    let m = mesher(&l, LabelSet::NonZero);
+    let cam = Camera {
+        target: [20.0; 3],
+        yaw: 0.3,
+        pitch: 0.4,
+        radius: 20.0,
+    };
+    (m, cam)
+}
+
+#[test]
+fn a_sphere_renders_as_a_shaded_disc() {
+    let (m, cam) = sphere_view();
+    let f = render(m.chunks(), &cam, 200, 160, [1, 2, 3], |_| [200, 100, 50]);
+    assert_eq!((f.width, f.height, f.rgba.len()), (200, 160, 200 * 160 * 4));
+    // Projected radius ≈ 10 mm × (160 / 40) px/mm = 40 px.
+    let expected = std::f64::consts::PI * 40.0f64.powi(2);
+    let got = f.covered() as f64;
+    assert!((got / expected - 1.0).abs() < 0.08, "{got} vs {expected}");
+    let px = |x: u32, y: u32| &f.rgba[(4 * (y * 200 + x)) as usize..][..3];
+    assert_eq!(px(2, 2), [1, 2, 3], "background");
+    // The centre faces the light: bright; the rim is darker.
+    let centre = px(100, 80)[0];
+    let rim = px(100 + 38, 80)[0];
+    assert!(centre > 190 && rim < centre, "{centre} {rim}");
+}
+
+#[test]
+fn picking_returns_the_front_surface_point() {
+    let (m, cam) = sphere_view();
+    let f = render(m.chunks(), &cam, 200, 160, [0; 3], |_| [255; 3]);
+    let p = f.pick(100, 80).expect("hit");
+    let (_, _, fwd) = cam.basis();
+    let d = [0, 1, 2].map(|a| p[a] - 20.0);
+    let r = d.iter().map(|x| x * x).sum::<f64>().sqrt();
+    assert!((9.0..=10.8).contains(&r), "on the sphere ({r})");
+    assert!(
+        (0..3).map(|a| d[a] * fwd[a]).sum::<f64>() < -8.0,
+        "on the near side"
+    );
+    assert_eq!(f.pick(1, 1), None);
+    assert_eq!(f.pick(500, 1), None);
+    // Projecting the pick lands back on the pixel.
+    let (x, y, _) = cam.project(p, 200, 160);
+    assert!((x - 100.5).abs() < 1.0 && (y - 80.5).abs() < 1.0, "{x} {y}");
+}
+
+#[test]
+fn nearer_surfaces_hide_farther_ones() {
+    // Two balls on the view axis; from either side the near one is picked.
+    let l = volume([60, 30, 30], [1.0; 3], |p| {
+        ball([15.0, 15.0, 15.0], 6.0)(p) + 2 * ball([45.0, 15.0, 15.0], 6.0)(p)
+    });
+    let m = mesher(&l, LabelSet::NonZero);
+    for (yaw, near_label) in [(0.0, 2u16), (std::f64::consts::PI, 1u16)] {
+        let cam = Camera {
+            target: [30.0, 15.0, 15.0],
+            yaw,
+            pitch: 0.0,
+            radius: 32.0,
+        };
+        let colours = |l: u16| if l == 1 { [255, 0, 0] } else { [0, 0, 255] };
+        let f = render(m.chunks(), &cam, 100, 100, [0; 3], colours);
+        let i = 4 * (50 * 100 + 50);
+        let px = &f.rgba[i..i + 3];
+        if near_label == 1 {
+            assert!(px[0] > 0 && px[2] == 0, "{px:?}");
+        } else {
+            assert!(px[2] > 0 && px[0] == 0, "{px:?}");
+        }
+    }
+}
+
+#[test]
+fn orbiting_keeps_a_sphere_the_same_size() {
+    let (m, mut cam) = sphere_view();
+    let base = render(m.chunks(), &cam, 120, 120, [0; 3], |_| [255; 3]).covered() as f64;
+    for _ in 0..5 {
+        cam.orbit(37.0, -23.0);
+        let n = render(m.chunks(), &cam, 120, 120, [0; 3], |_| [255; 3]).covered() as f64;
+        assert!((n / base - 1.0).abs() < 0.05);
+    }
+    // Pitch is clamped short of the poles.
+    cam.orbit(0.0, 10_000.0);
+    assert!(cam.pitch < std::f64::consts::FRAC_PI_2);
+    let (r, u, f) = cam.basis();
+    for v in [r, u, f] {
+        assert!(((0..3).map(|a| v[a] * v[a]).sum::<f64>() - 1.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn smoothing_brings_a_ball_closer_to_a_sphere() {
+    let c = [20.0, 21.0, 19.0];
+    let l = volume([40, 42, 38], [1.0; 3], ball(c, 9.5));
+    let spread = |k: u32| {
+        let mut m = SurfaceMesher::new(l.dims(), l.affine, LabelSet::NonZero);
+        m.smoothing = k;
+        m.rebuild(&l);
+        let w = m.welded();
+        let r: Vec<f64> = w
+            .positions
+            .iter()
+            .map(|p| {
+                (0..3)
+                    .map(|a| (p[a] as f64 - c[a]).powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+            })
+            .collect();
+        let mean = r.iter().sum::<f64>() / r.len() as f64;
+        let sd = (r.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / r.len() as f64).sqrt();
+        (sd, euler(&w), topology(&w).3)
+    };
+    let (rough, e0, ok0) = spread(0);
+    let (smooth, e2, ok2) = spread(2);
+    assert!(smooth < rough * 0.8, "{smooth} vs {rough}");
+    assert_eq!(
+        (e0, e2, ok0, ok2),
+        (2, 2, true, true),
+        "smoothing keeps the topology"
+    );
+}

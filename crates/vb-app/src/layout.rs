@@ -65,6 +65,8 @@ pub struct Layout {
     /// Frames of the four viewport cells (title strip + image); the 4th is
     /// reserved for the 3D view.
     pub frames: [Rect; 4],
+    /// Image area of the 3D surface view (4th cell).
+    pub surface: Rect,
     pub header: Rect,
     pub rail: Rect,
     pub inspector: Rect,
@@ -125,6 +127,7 @@ impl Layout {
                 (Plane::Coronal, image(frames[1])),
                 (Plane::Sagittal, image(frames[2])),
             ],
+            surface: image(frames[3]),
             frames,
             header,
             rail,

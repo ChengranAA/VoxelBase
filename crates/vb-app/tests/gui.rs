@@ -661,3 +661,37 @@ fn fill_line_and_pick() {
     model.hover = Some((c.0 as f64, c.1 as f64));
     s.capture_matching("tools_pick", &model.compose_cpu(W, H));
 }
+
+/// Clicking the 3D surface moves the crosshair (and so the slices) to the
+/// picked point; dragging rotates without moving it.
+#[test]
+fn surface_view_picks_and_rotates() {
+    if std::env::var_os("VB_GUI_TEST").is_none() {
+        eprintln!("skipping GUI test (set VB_GUI_TEST=1)");
+        return;
+    }
+    let (img, lab) = mp2rage_phantom();
+    let mut model = Viewer::new(img, Some(lab));
+    let layout = Layout::new(W, H);
+    let s = Session::start();
+    model.update_surface();
+    let _ = model.surface_image(layout.surface);
+    s.capture_matching("surface_start", &model.compose_cpu(W, H));
+
+    // Click a point on the surface, off-centre.
+    let r = layout.surface;
+    let p = (r.x + r.w / 2 + 30, r.y + r.h / 2 - 20);
+    s.click(p.0, p.1);
+    let before = model.cursor;
+    model.pointer_down(&layout, p.0 as f64, p.1 as f64, Button::Primary);
+    model.pointer_up();
+    assert_ne!(model.cursor, before, "the click hit the surface");
+    s.capture_matching("surface_pick", &model.compose_cpu(W, H));
+
+    // Drag to rotate: the slices stay where they are.
+    s.drag(
+        (r.x + r.w / 2, r.y + r.h / 2),
+        (r.x + r.w / 2 + 80, r.y + r.h / 2 + 30),
+    );
+    s.capture_matching("surface_rotated", &model.compose_cpu(W, H));
+}

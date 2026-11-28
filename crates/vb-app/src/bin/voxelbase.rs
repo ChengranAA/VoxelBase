@@ -60,6 +60,8 @@ edit:  v / b / a / g / o / i / f = navigate, brush, adaptive, geodesic, grow,
        last stroke, alt+click = pick the label under the pointer,
        1-9 = label, e = erase, [ / ] = brush size, d = 2D/3D,
        k = keep other labels, esc = cancel stroke,
+3D:    drag = rotate, wheel = zoom, click = crosshair to the surface point,
+       s = show / hide, r = reset view, x = all labels / one rim label
 conflicts: n = next, m = keep mine, h = accept theirs (focused one, else all),
 layers: y = cortical layers from the rim (1 CSF border, 2 WM border, 3 GM),
        u = equivolume / equidistant, , / . = fewer / more layers,
@@ -317,6 +319,8 @@ struct VoxelBase {
     backend: Backend,
     /// Rendered slice views of the current frame.
     panes: Vec<(Plane, Rect, Arc<RenderImage>)>,
+    /// The 3D surface view image, when shown.
+    surface: Option<(Rect, Arc<RenderImage>)>,
     frame_size: (u32, u32),
     scale: f64,
     dirty: bool,
@@ -446,6 +450,9 @@ impl VoxelBase {
             (_, _, "]") => v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(30.0),
             (_, _, "escape") => return v.cancel_stroke(),
             (_, _, "y") => v.toggle_layers(),
+            (_, _, "s") => v.surface.shown = !v.surface.shown,
+            (_, _, "r") => v.surface.reset_camera(),
+            (_, _, "x") => v.surface.cycle_labels(&RIM_LABELS.map(|(l, _, _)| l)),
             (_, _, "n") => return v.next_conflict(),
             (_, _, "m") => return v.resolve_conflicts(vb_app::Resolution::KeepMine),
             (_, _, "h") => return v.resolve_conflicts(vb_app::Resolution::AcceptTheirs),
@@ -1365,9 +1372,26 @@ impl VoxelBase {
                 Some(Plane::Sagittal) => ("矢状", "SAGITTAL", Some(("x", 0))),
                 None => ("表面 QC", "3D", None),
             };
-            let pos = axis
-                .map(|(n, a)| format!("{n} {:.2} mm", self.viewer.cursor[a]))
-                .unwrap_or_default();
+            let pos = match axis {
+                Some((n, a)) => format!("{n} {:.2} mm", self.viewer.cursor[a]),
+                None if self.viewer.surface.shown => {
+                    let t = self.viewer.surface.triangle_count();
+                    let which = match self.viewer.surface.label_set() {
+                        vb_app::LabelSet::NonZero => "全部标签".to_string(),
+                        vb_app::LabelSet::Only(v) => RIM_LABELS
+                            .iter()
+                            .find(|r| v.as_slice() == [r.0])
+                            .map_or_else(|| format!("标签 {v:?}"), |r| r.1.to_string()),
+                    };
+                    let t = if t >= 10_000 {
+                        format!("{}k", t / 1000)
+                    } else {
+                        t.to_string()
+                    };
+                    format!("{which} · {t} 面 · X 切换 · R 复位")
+                }
+                None => String::new(),
+            };
             let head = div()
                 .h(px(29.0))
                 .px(px(12.0))
@@ -1412,7 +1436,7 @@ impl VoxelBase {
             } else {
                 frame.border_color(ca(0xFFFFFF, 0.10))
             };
-            if plane.is_none() {
+            if plane.is_none() && !self.viewer.surface.shown {
                 frame = frame.child(
                     div()
                         .absolute()
@@ -1431,17 +1455,29 @@ impl VoxelBase {
                             div()
                                 .text_size(px(13.0))
                                 .text_color(c(TEXT_2))
-                                .child("3D 表面重建 · 规划中"),
+                                .child("3D 表面已关闭"),
                         )
                         .child(
                             div()
                                 .text_size(px(11.0))
                                 .text_color(c(TEXT_3))
-                                .child("增量 Surface Nets · 厚度 / 拓扑 QC"),
+                                .child("按 S 打开 · 增量 Surface Nets"),
                         ),
                 );
             }
             out.push(frame.into_any_element());
+        }
+        if let Some((r, image)) = &self.surface {
+            out.push(
+                img(image.clone())
+                    .absolute()
+                    .left(lp(r.x))
+                    .top(lp(r.y))
+                    .w(lp(r.w))
+                    .h(lp(r.h))
+                    .rounded_b(px(11.0))
+                    .into_any_element(),
+            );
         }
         for (_, r, image) in &self.panes {
             out.push(
@@ -1502,6 +1538,15 @@ impl Render for VoxelBase {
                 .into_iter()
                 .map(|(p, r, i)| (p, r, to_render_image(i)))
                 .collect();
+            // 3D surface: re-mesh what was edited, render (cached when unchanged).
+            self.viewer.update_surface();
+            if let Some((_, old)) = self.surface.take() {
+                window.drop_image(old).ok();
+            }
+            self.surface = self
+                .viewer
+                .surface_image(layout.surface)
+                .map(|i| (layout.surface, to_render_image(i)));
             self.dirty = false;
         }
         let layout = self.layout();
@@ -1605,17 +1650,17 @@ impl Render for VoxelBase {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    if this.viewer.pointer_up().is_some() {
-                        this.changed(cx);
-                    }
+                    // Also ends 3D drags and picks, which commit nothing.
+                    this.viewer.pointer_up();
+                    this.changed(cx);
                 }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    if this.viewer.pointer_up().is_some() {
-                        this.changed(cx);
-                    }
+                    // Also ends 3D drags and picks, which commit nothing.
+                    this.viewer.pointer_up();
+                    this.changed(cx);
                 }),
             )
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
@@ -1811,6 +1856,7 @@ fn main() -> ExitCode {
                             viewer,
                             backend,
                             panes: Vec::new(),
+                            surface: None,
                             frame_size: (0, 0),
                             scale: 1.0,
                             dirty: true,

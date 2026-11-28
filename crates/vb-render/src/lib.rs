@@ -19,6 +19,11 @@ pub use image::{Diff, Image, ImageError};
 pub use shade::MAX_LEVELS;
 pub use view::{Colormap, Plane, View};
 
+/// Display colour of a label (the overlay palette), as 8-bit RGB.
+pub fn label_rgb(l: u16) -> [u8; 3] {
+    shade::label_color(l as u32, 10.0).map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
 use std::collections::HashMap;
 use std::sync::Arc;
 

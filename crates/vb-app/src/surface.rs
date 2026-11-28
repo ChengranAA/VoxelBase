@@ -1,0 +1,431 @@
+//! The 3D QC view: the segmentation's surface, kept up to date brick by
+//! brick as people edit (including a stroke in progress), rendered on the
+//! CPU. Drag to rotate, wheel to zoom, click to put the crosshair on the
+//! surface point under the pointer.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
+use vb_core::{BrickCoord, Dims};
+use vb_mesh::{Camera, Frame, LabelSet, SurfaceMesher};
+use vb_render::Image;
+
+use crate::edit::Overlay;
+use crate::layout::{Layout, Rect};
+use crate::viewer::Viewer;
+
+/// Background of the 3D pane.
+pub const SURFACE_BACKGROUND: [u8; 3] = [12, 13, 15];
+const CROSSHAIR: [u8; 3] = [245, 183, 0];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Key {
+    generation: u64,
+    camera: [f64; 6],
+    size: (u32, u32),
+    cursor: [f64; 3],
+}
+
+/// (start, last position, moved beyond the click threshold).
+type Drag = ((f64, f64), (f64, f64), bool);
+
+pub struct Surface {
+    pub shown: bool,
+    pub camera: Camera,
+    home: Camera,
+    mesher: SurfaceMesher,
+    built: bool,
+    /// Label bricks changed since the mesh was last updated.
+    pending: BTreeSet<BrickCoord>,
+    /// Pointer press in the pane.
+    drag: Option<Drag>,
+    /// The pane's rect at that press.
+    drag_rect: Rect,
+    /// Last render, for picking and to skip identical redraws.
+    last: RefCell<Option<(Key, Frame)>>,
+}
+
+impl Surface {
+    pub(crate) fn new(dims: Dims, affine: vb_core::Affine, center: [f64; 3], extent: f64) -> Self {
+        let home = Camera {
+            target: center,
+            yaw: 2.3,
+            pitch: 0.45,
+            radius: extent * 0.5,
+        };
+        Self {
+            shown: true,
+            camera: home,
+            home,
+            mesher: SurfaceMesher::new(dims, affine, LabelSet::NonZero),
+            built: false,
+            pending: BTreeSet::new(),
+            drag: None,
+            drag_rect: Rect::default(),
+            last: RefCell::new(None),
+        }
+    }
+
+    pub fn triangle_count(&self) -> usize {
+        self.mesher.triangle_count()
+    }
+
+    pub fn reset_camera(&mut self) {
+        self.camera = self.home;
+    }
+
+    /// Which labels the surface encloses.
+    pub fn set_labels(&mut self, set: LabelSet) {
+        if self.mesher.set != set {
+            self.mesher.set = set;
+            self.built = false;
+        }
+    }
+
+    pub fn label_set(&self) -> &LabelSet {
+        &self.mesher.set
+    }
+
+    /// All labels → each of `labels` alone → all labels.
+    pub fn cycle_labels(&mut self, labels: &[u16]) {
+        let next = match &self.mesher.set {
+            LabelSet::NonZero => labels.first().map(|&l| LabelSet::Only(vec![l])),
+            LabelSet::Only(v) => {
+                let i = labels.iter().position(|l| v.as_slice() == [*l]);
+                i.and_then(|i| labels.get(i + 1))
+                    .map(|&l| LabelSet::Only(vec![l]))
+            }
+        };
+        self.set_labels(next.unwrap_or(LabelSet::NonZero));
+    }
+
+    pub(crate) fn mark(&mut self, bricks: impl IntoIterator<Item = BrickCoord>) {
+        self.pending.extend(bricks);
+    }
+}
+
+impl Viewer {
+    /// Bring the surface up to date with the labels (and the stroke in
+    /// progress). Returns the number of bricks re-meshed.
+    pub fn update_surface(&mut self) -> usize {
+        self.collect_dirty();
+        let s = &mut self.surface;
+        if !s.shown {
+            return 0;
+        }
+        let overlay = Overlay {
+            base: &self.seg.labels,
+            pending: self.stroke.as_ref().map(|st| &st.pending),
+        };
+        if !s.built {
+            s.pending.clear();
+            s.mesher.rebuild(&overlay);
+            s.built = true;
+            return usize::MAX;
+        }
+        let dirty = std::mem::take(&mut s.pending);
+        s.mesher.update(&overlay, dirty)
+    }
+
+    /// The 3D pane image for `rect` (None when the view is off). Call
+    /// [`Viewer::update_surface`] first to include recent edits.
+    pub fn surface_image(&self, rect: Rect) -> Option<Image> {
+        let s = &self.surface;
+        if !s.shown || rect.w == 0 || rect.h == 0 {
+            return None;
+        }
+        let c = s.camera;
+        let key = Key {
+            generation: s.mesher.generation(),
+            camera: [
+                c.target[0],
+                c.target[1],
+                c.target[2],
+                c.yaw,
+                c.pitch,
+                c.radius,
+            ],
+            size: (rect.w, rect.h),
+            cursor: self.cursor,
+        };
+        let mut last = s.last.borrow_mut();
+        if last.as_ref().is_none_or(|(k, _)| *k != key) {
+            let frame = vb_mesh::render(
+                s.mesher.chunks(),
+                &c,
+                rect.w,
+                rect.h,
+                SURFACE_BACKGROUND,
+                vb_render::label_rgb,
+            );
+            *last = Some((key, frame));
+        }
+        let frame = &last.as_ref().unwrap().1;
+        let mut img = Image {
+            width: frame.width,
+            height: frame.height,
+            rgba: frame.rgba.clone(),
+        };
+        // Crosshair: a cross, dimmed where the surface hides it.
+        let (x, y, z) = c.project(self.cursor, rect.w, rect.h);
+        let (x, y) = (x.floor() as i64, y.floor() as i64);
+        for d in -7i64..=7 {
+            for (px, py) in [(x + d, y), (x, y + d)] {
+                if d.abs() < 2 || px < 0 || py < 0 || px >= rect.w as i64 || py >= rect.h as i64 {
+                    continue;
+                }
+                let i = (py as u32 * rect.w + px as u32) as usize;
+                let hidden = frame.depth[i] < z as f32 - 0.5;
+                let col = if hidden {
+                    CROSSHAIR.map(|v| v / 3)
+                } else {
+                    CROSSHAIR
+                };
+                img.rgba[4 * i..4 * i + 3].copy_from_slice(&col);
+            }
+        }
+        Some(img)
+    }
+
+    /// Pointer pressed over the 3D pane. Returns false if not over it.
+    pub(crate) fn surface_down(&mut self, layout: &Layout, x: f64, y: f64) -> bool {
+        if !self.surface.shown || !layout.surface.contains(x, y) {
+            return false;
+        }
+        self.surface.drag = Some(((x, y), (x, y), false));
+        self.surface.drag_rect = layout.surface;
+        true
+    }
+
+    /// Pointer moved with a button held. Returns whether the view changed.
+    pub(crate) fn surface_drag(&mut self, x: f64, y: f64) -> Option<bool> {
+        let (start, last, moved) = self.surface.drag?;
+        let moved = moved || (x - start.0).hypot(y - start.1) > 3.0;
+        self.surface.drag = Some((start, (x, y), moved));
+        if moved {
+            self.surface.camera.orbit(x - last.0, y - last.1);
+        }
+        Some(moved)
+    }
+
+    /// Pointer released. A click without dragging puts the crosshair on the
+    /// surface point under it. Returns None if no 3D drag was going on.
+    pub(crate) fn surface_up(&mut self) -> Option<bool> {
+        let (start, _, moved) = self.surface.drag.take()?;
+        if moved {
+            return Some(true);
+        }
+        let r = self.surface.drag_rect;
+        let hit = self.surface.last.borrow().as_ref().and_then(|(_, f)| {
+            f.pick((start.0 - r.x as f64) as u32, (start.1 - r.y as f64) as u32)
+        });
+        Some(match hit {
+            Some(p) => {
+                self.cursor = p;
+                true
+            }
+            None => false,
+        })
+    }
+
+    /// Wheel over the 3D pane zooms it. Returns false if not over it.
+    pub(crate) fn surface_scroll(&mut self, layout: &Layout, x: f64, y: f64, steps: i32) -> bool {
+        if !self.surface.shown || !layout.surface.contains(x, y) {
+            return false;
+        }
+        self.surface.camera.radius *= 0.9f64.powi(steps);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BrushKind, Button, Tool};
+
+    const W: u32 = 1200;
+    const H: u32 = 900;
+
+    fn setup() -> (Viewer, Layout) {
+        let mut v = crate::viewer::tests::viewer();
+        v.update_surface();
+        (v, Layout::new(W, H))
+    }
+
+    fn centre(r: Rect) -> (f64, f64) {
+        ((r.x + r.w / 2) as f64, (r.y + r.h / 2) as f64)
+    }
+
+    #[test]
+    fn the_phantom_has_a_surface_and_renders_into_the_pane() {
+        let (v, l) = setup();
+        assert!(v.surface.triangle_count() > 1000);
+        let img = v.surface_image(l.surface).unwrap();
+        assert_eq!((img.width, img.height), (l.surface.w, l.surface.h));
+        let px = |x: u32, y: u32| img.rgba[(4 * (y * img.width + x)) as usize..][..3].to_vec();
+        assert_eq!(px(1, 1), SURFACE_BACKGROUND.to_vec());
+        let covered = img
+            .rgba
+            .chunks(4)
+            .filter(|p| p[..3] != SURFACE_BACKGROUND)
+            .count();
+        assert!(covered > (img.width * img.height / 8) as usize, "{covered}");
+        // The crosshair is drawn (possibly dimmed behind the surface).
+        assert!(
+            img.rgba
+                .chunks(4)
+                .any(|p| p[..3] == CROSSHAIR || p[..3] == CROSSHAIR.map(|v| v / 3))
+        );
+    }
+
+    #[test]
+    fn edits_update_the_surface_incrementally_and_live() {
+        let (mut v, l) = setup();
+        let before = v.surface.mesher.welded().indices.len();
+        // A 3D blob, as a stroke in progress.
+        v.edit.tool = Tool::Paint(BrushKind::Sphere);
+        v.edit.three_d = true;
+        v.edit.radius_mm = 4.0;
+        v.edit.label = 7;
+        let (_, ax) = l.panes[0];
+        // The phantom's centre is unlabelled white matter inside the ribbon.
+        assert!(v.pointer_down(&l, centre(ax).0, centre(ax).1, Button::Primary));
+        let n = v.update_surface();
+        assert!(n > 0 && n < 100, "only nearby bricks re-meshed ({n})");
+        let during = v.surface.mesher.welded().indices.len();
+        assert_ne!(during, before, "the stroke in progress shows in 3D");
+        v.pointer_up();
+        v.update_surface();
+        // Same as meshing the committed labels from scratch.
+        let mut fresh =
+            SurfaceMesher::new(v.seg.labels.dims(), v.seg.labels.affine, LabelSet::NonZero);
+        fresh.rebuild(&v.seg.labels);
+        assert_eq!(v.surface.triangle_count(), fresh.triangle_count());
+        // Undo restores the original surface.
+        assert!(v.undo());
+        v.update_surface();
+        assert_eq!(v.surface.mesher.welded().indices.len(), before);
+    }
+
+    #[test]
+    fn clicking_the_surface_moves_the_crosshair_onto_it() {
+        let (mut v, l) = setup();
+        v.edit.tool = Tool::Paint(BrushKind::Sphere);
+        let _ = v.surface_image(l.surface);
+        let old = v.cursor;
+        let (x, y) = centre(l.surface);
+        assert!(!v.pointer_down(&l, x, y, Button::Primary));
+        assert!(v.pointer_up().is_none(), "no stroke from the 3D pane");
+        assert_ne!(v.cursor, old);
+        // The crosshair is now next to a labelled voxel.
+        let c = v.cursor_voxel().unwrap();
+        let near = (-1i64..=1).any(|dz| {
+            (-1i64..=1).any(|dy| {
+                (-1i64..=1).any(|dx| {
+                    let n = [c[0] as i64 + dx, c[1] as i64 + dy, c[2] as i64 + dz];
+                    v.seg.labels.dims().contains(n) && v.seg.labels.get(n.map(|t| t as u32)) != 0
+                })
+            })
+        });
+        assert!(near, "picked point lies on the label surface");
+        assert_eq!(v.seg.undo_depth(), 0);
+        // Clicking empty space leaves the crosshair alone.
+        let cur = v.cursor;
+        let _ = v.surface_image(l.surface);
+        v.pointer_down(
+            &l,
+            (l.surface.x + 2) as f64,
+            (l.surface.y + 2) as f64,
+            Button::Primary,
+        );
+        v.pointer_up();
+        assert_eq!(v.cursor, cur);
+    }
+
+    #[test]
+    fn dragging_rotates_and_the_wheel_zooms() {
+        let (mut v, l) = setup();
+        let (x, y) = centre(l.surface);
+        let (cam, cursor) = (v.surface.camera, v.cursor);
+        v.pointer_down(&l, x, y, Button::Primary);
+        assert!(
+            !v.pointer_move(&l, x + 1.0, y, Some(Button::Primary)),
+            "jitter is not a drag"
+        );
+        assert!(v.pointer_move(&l, x + 40.0, y + 10.0, Some(Button::Primary)));
+        v.pointer_up();
+        assert_ne!(v.surface.camera.yaw, cam.yaw);
+        assert_ne!(v.surface.camera.pitch, cam.pitch);
+        assert_eq!(v.cursor, cursor, "a drag does not pick");
+        assert!(v.scroll(&l, x, y, 2));
+        assert!(v.surface.camera.radius < cam.radius);
+        v.surface.reset_camera();
+        assert_eq!(v.surface.camera, cam);
+        // The wheel over a slice pane still changes slices, not the 3D zoom.
+        let (_, ax) = l.panes[0];
+        let r = v.surface.camera.radius;
+        v.scroll(&l, centre(ax).0, centre(ax).1, 1);
+        assert_eq!(v.surface.camera.radius, r);
+    }
+
+    #[test]
+    fn hidden_surface_costs_nothing() {
+        let (mut v, l) = setup();
+        v.surface.shown = false;
+        assert!(v.surface_image(l.surface).is_none());
+        v.edit.tool = Tool::Paint(BrushKind::Sphere);
+        let (_, ax) = l.panes[0];
+        v.pointer_down(&l, centre(ax).0, centre(ax).1, Button::Primary);
+        v.pointer_up();
+        assert_eq!(v.update_surface(), 0);
+        // The pane is inert while hidden.
+        let (x, y) = centre(l.surface);
+        assert!(!v.surface_down(&l, x, y));
+    }
+
+    #[test]
+    fn choosing_labels_rebuilds_the_surface() {
+        let (mut v, _) = setup();
+        let all = v.surface.triangle_count();
+        v.surface.set_labels(LabelSet::Only(vec![2]));
+        assert_eq!(v.update_surface(), usize::MAX, "full rebuild");
+        let wm = v.surface.triangle_count();
+        assert!(wm > 0 && wm != all);
+        assert_eq!(v.surface.label_set(), &LabelSet::Only(vec![2]));
+    }
+
+    #[test]
+    fn cycling_label_sets_wraps_around() {
+        let (mut v, _) = setup();
+        let mut seen = vec![v.surface.label_set().clone()];
+        for _ in 0..4 {
+            v.surface.cycle_labels(&[1, 2, 3]);
+            seen.push(v.surface.label_set().clone());
+        }
+        use LabelSet::*;
+        assert_eq!(
+            seen,
+            vec![
+                NonZero,
+                Only(vec![1]),
+                Only(vec![2]),
+                Only(vec![3]),
+                NonZero
+            ]
+        );
+    }
+
+    #[test]
+    fn identical_frames_are_not_rendered_twice() {
+        let (v, l) = setup();
+        let a = v.surface_image(l.surface).unwrap();
+        let ptr = v.surface.last.borrow().as_ref().unwrap().1.rgba.as_ptr();
+        let b = v.surface_image(l.surface).unwrap();
+        assert_eq!(a.rgba, b.rgba);
+        assert_eq!(
+            v.surface.last.borrow().as_ref().unwrap().1.rgba.as_ptr(),
+            ptr,
+            "cached"
+        );
+    }
+}
