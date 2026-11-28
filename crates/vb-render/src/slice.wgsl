@@ -30,6 +30,8 @@ struct Params {
 @group(0) @binding(4) var<storage, read> page: array<u32>;
 // Per level-0 brick: 0 = no labels, else label slot + 1.
 @group(0) @binding(5) var<storage, read> lpage: array<u32>;
+// Per label below SEQUENTIAL_BASE: packed RGBA8, alpha scales the opacity.
+@group(0) @binding(6) var<storage, read> palette: array<u32>;
 
 const CROSSHAIR = vec3<f32>(0.961, 0.718, 0.0);
 const CROSSHAIR_ALPHA = 0.7;
@@ -66,18 +68,6 @@ fn sequential_color(k: u32, steps: f32) -> vec3<f32> {
     return mix(c1, c2, (t - 0.5) * 2.0);
 }
 
-fn label_color(l: u32) -> vec3<f32> {
-    if l >= SEQUENTIAL_BASE {
-        return sequential_color(l - SEQUENTIAL_BASE, p.window.w);
-    }
-    if l == 1u { return vec3<f32>(0.298, 0.604, 1.0); }
-    if l == 2u { return vec3<f32>(1.0, 0.42, 0.29); }
-    if l == 3u { return vec3<f32>(0.224, 0.753, 0.541); }
-    let h = fract(f32(l) * 0.618034);
-    let k = vec3<f32>(1.0, 2.0 / 3.0, 1.0 / 3.0);
-    let q = clamp(abs(fract(h + k) * 6.0 - 3.0) - 1.0, vec3(0.0), vec3(1.0));
-    return 1.0 + (q - 1.0) * 0.65;
-}
 
 // Intensity at the wanted level, or the finest coarser level that is resident.
 fn sample(c: vec3<f32>, vox0: vec3<u32>) -> f32 {
@@ -119,8 +109,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         c = colormap(p.size.z, t);
         if p.dims.w != 0u {
             let l = label_at(v);
-            if l != 0u {
-                c = mix(c, label_color(l), p.window.z);
+            if l >= SEQUENTIAL_BASE {
+                c = mix(c, sequential_color(l - SEQUENTIAL_BASE, p.window.w), p.window.z);
+            } else if l != 0u {
+                let e = unpack4x8unorm(palette[l]);
+                if e.w > 0.0 {
+                    c = mix(c, e.xyz, p.window.z * e.w);
+                }
             }
         }
     }

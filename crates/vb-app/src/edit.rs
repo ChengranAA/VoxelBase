@@ -366,7 +366,7 @@ impl Viewer {
             Tool::Fill => {
                 let l = e.paint_label();
                 let current = self.seg.labels.get(center);
-                if current == l || e.protected(current) {
+                if current == l || e.protected(current) || self.seg.table.is_locked(current) {
                     return false;
                 }
                 let (scope, limit) = if e.three_d {
@@ -454,11 +454,12 @@ impl Viewer {
             self.voxel_at([p[0] - d * n[0], p[1] - d * n[1], p[2] - d * n[2]]) == Some(v)
         };
         let overlay = self.labels();
+        let table = &self.seg.table;
         let changes: Vec<(Voxel, u16)> = writes
             .into_iter()
             .filter(|&(v, l)| {
                 let cur = overlay.label(v);
-                cur != l && !e.protected(cur) && (e.three_d || on_slice(v))
+                cur != l && !e.protected(cur) && !table.is_locked(cur) && (e.three_d || on_slice(v))
             })
             .collect();
 

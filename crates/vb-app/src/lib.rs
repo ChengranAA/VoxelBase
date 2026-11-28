@@ -8,6 +8,7 @@
 
 mod conflicts;
 mod edit;
+mod labels;
 mod layout;
 mod qc;
 mod session;
@@ -16,6 +17,7 @@ mod viewer;
 
 pub use conflicts::{CONFLICT_COLOR, ConflictGroup};
 pub use edit::{BrushKind, EditSettings, FILL_LIMIT_3D, Mods, Tool};
+pub use labels::label_table_path;
 pub use layout::{BACKGROUND, Layout, Rect, chrome};
 pub use qc::{CURVATURE, Coloring, NO_VALUE, THICKNESS_MM, describe_issue};
 pub use session::{Link, Session, SessionOptions};
@@ -23,4 +25,5 @@ pub use surface::{SURFACE_BACKGROUND, Surface};
 pub use vb_mesh::LabelSet;
 pub use vb_mesh::{Issue, IssueKind, Topology};
 pub use vb_seg::Resolution;
+pub use vb_seg::{LabelDef, LabelInfo, LabelTable};
 pub use viewer::{Button, Peer, Viewer, auto_window, peer_color};

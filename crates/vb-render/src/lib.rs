@@ -10,18 +10,24 @@
 
 mod gpu;
 mod image;
+mod palette;
 mod shade;
 mod streamer;
 mod view;
 
 pub use gpu::{DEFAULT_POOL_BYTES, GpuContext, GpuError, Residency, SliceRenderer};
 pub use image::{Diff, Image, ImageError};
+pub use palette::{PALETTE_SIZE, Palette};
 pub use shade::MAX_LEVELS;
 pub use view::{Colormap, Plane, View};
 
-/// Display colour of a label (the overlay palette), as 8-bit RGB.
+/// Built-in display colour of a label (the default palette), as 8-bit RGB.
 pub fn label_rgb(l: u16) -> [u8; 3] {
-    shade::label_color(l as u32, 10.0).map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8)
+    if l >= vb_core::SEQUENTIAL_LABEL_BASE {
+        return shade::sequential_label_color(l as u32, 10.0)
+            .map(|c| (c * 255.0).round().clamp(0.0, 255.0) as u8);
+    }
+    Palette::default_ref().get(l).0
 }
 
 use std::collections::HashMap;
@@ -29,11 +35,21 @@ use std::sync::Arc;
 
 use vb_core::{BrickCoord, BrickSource, IntensitySource, LabelSource, level_dims};
 
-/// CPU reference renderer. Same math as the GPU shader.
+/// CPU reference renderer with the built-in label colours.
 pub fn render_cpu(
     volume: &dyn IntensitySource,
     labels: Option<&dyn LabelSource>,
     view: &View,
+) -> Image {
+    render_cpu_palette(volume, labels, view, Palette::default_ref())
+}
+
+/// CPU reference renderer. Same math as the GPU shader.
+pub fn render_cpu_palette(
+    volume: &dyn IntensitySource,
+    labels: Option<&dyn LabelSource>,
+    view: &View,
+    palette: &Palette,
 ) -> Image {
     if let Some(l) = labels {
         assert_eq!(l.dims(), volume.dims(), "labels must share the image grid");
@@ -48,6 +64,7 @@ pub fn render_cpu(
                 y,
                 |_, v| volume.value(v),
                 |v| labels.map_or(0, |l| l.label(v) as u32),
+                palette.entries(),
             ));
         }
     }
@@ -80,9 +97,14 @@ pub fn render_cpu_level(
     let mut px = Vec::with_capacity((view.width * view.height) as usize);
     for y in 0..view.height {
         for x in 0..view.width {
-            px.push(shade::shade(&p, x, y, sample, |v| {
-                labels.map_or(0, |l| l.label(v) as u32)
-            }));
+            px.push(shade::shade(
+                &p,
+                x,
+                y,
+                sample,
+                |v| labels.map_or(0, |l| l.label(v) as u32),
+                Palette::default_ref().entries(),
+            ));
         }
     }
     Image::from_packed(view.width, view.height, &px)

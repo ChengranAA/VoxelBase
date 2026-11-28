@@ -10,6 +10,8 @@ use vb_core::Voxel;
 /// remote ops go through [`Replica::receive`].
 pub struct Replica {
     pub labels: LabelVolume,
+    /// Names, colours and flags of the labels (shared like the voxels).
+    pub table: crate::table::LabelTable,
     clock: Clock,
     undo: Vec<OpId>,
     redo: Vec<OpId>,
@@ -34,6 +36,7 @@ impl Replica {
         labels.track_author(author);
         Self {
             labels,
+            table: crate::table::LabelTable::default(),
             clock: Clock::new(author),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -138,6 +141,28 @@ impl Replica {
         self.undo.push(op.id);
         self.redo.clear();
         op
+    }
+
+    /// Define, change (`Some`) or remove (`None`) label `id` in the table.
+    /// Returns the change to broadcast. Not part of undo.
+    pub fn define_label(
+        &mut self,
+        id: u16,
+        info: Option<crate::table::LabelInfo>,
+    ) -> crate::table::LabelDef {
+        let def = crate::table::LabelDef {
+            id,
+            stamp: self.clock.tick(),
+            info,
+        };
+        self.table.apply(&def);
+        def
+    }
+
+    /// A table change from another replica (or our own, restored).
+    pub fn receive_label(&mut self, def: &crate::table::LabelDef) -> bool {
+        self.clock.observe(def.stamp);
+        self.table.apply(def)
     }
 
     /// Apply an op from another replica.

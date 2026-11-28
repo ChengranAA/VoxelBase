@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use vb_seg::{OpId, StrokeOp};
 
 /// Bump when messages change incompatibly.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// `len` voxels starting at `(x, y, z)` along +x, all set to `label`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +85,57 @@ impl StrokeWire {
     }
 }
 
+/// A label table change (see `vb_seg::LabelDef`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabelWire {
+    pub id: u16,
+    pub lamport: u64,
+    pub author: u32,
+    /// (name, rgb, opacity, visible, locked); `None` removes the entry.
+    pub info: Option<(String, [u8; 3], u8, bool, bool)>,
+}
+
+impl LabelWire {
+    pub fn encode(d: &vb_seg::LabelDef) -> Self {
+        Self {
+            id: d.id,
+            lamport: d.stamp.lamport,
+            author: d.stamp.author,
+            info: d
+                .info
+                .as_ref()
+                .map(|i| (i.name.clone(), i.color, i.opacity, i.visible, i.locked)),
+        }
+    }
+
+    pub fn decode(&self) -> vb_seg::LabelDef {
+        vb_seg::LabelDef {
+            id: self.id,
+            stamp: OpId {
+                lamport: self.lamport,
+                author: self.author,
+            },
+            info: self
+                .info
+                .as_ref()
+                .map(
+                    |(name, color, opacity, visible, locked)| vb_seg::LabelInfo {
+                        name: name.clone(),
+                        color: *color,
+                        opacity: *opacity,
+                        visible: *visible,
+                        locked: *locked,
+                    },
+                ),
+        }
+    }
+
+    /// Last writer wins per label id.
+    pub fn newer_than(&self, other: &LabelWire) -> bool {
+        (self.lamport, self.author) > (other.lamport, other.author)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMsg {
     /// First message on a connection. `author` is the client's own,
@@ -99,6 +150,8 @@ pub enum ClientMsg {
         have: Vec<(u32, u64)>,
     },
     Op(StrokeWire),
+    /// A change to the label table.
+    Label(LabelWire),
     /// The sender's crosshair, world mm. Not stored.
     Cursor {
         world: [f64; 3],
@@ -122,7 +175,12 @@ pub enum ServerMsg {
         head: u64,
         missing: Vec<SeqOp>,
         peers: Vec<PeerInfo>,
+        /// The room's label table (every entry's latest def).
+        labels: Vec<LabelWire>,
     },
+    /// A label table change, to everyone (the sender included, as its
+    /// acknowledgement).
+    Label(LabelWire),
     /// A collaborator's op, numbered.
     Op(SeqOp),
     /// The sender's op `lamport` is stored as `seq` (also for resends).

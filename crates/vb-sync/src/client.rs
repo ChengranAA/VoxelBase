@@ -49,6 +49,8 @@ pub enum Event {
         id: OpId,
         seq: u64,
     },
+    /// A label table change (a collaborator's, or ours acknowledged).
+    Label(vb_seg::LabelDef),
     Cursor {
         author: u32,
         world: [f64; 3],
@@ -92,12 +94,15 @@ struct Shared {
     have: BTreeMap<u32, u64>,
     /// Own ops not yet acknowledged, in creation order.
     pending: Vec<StrokeOp>,
+    /// Own label table changes not yet acknowledged (or superseded).
+    pending_labels: Vec<vb_seg::LabelDef>,
     online: bool,
     head: u64,
 }
 
 enum Cmd {
     Op,
+    Label,
     Cursor([f64; 3]),
 }
 
@@ -121,6 +126,7 @@ impl SyncClient {
         let shared = Arc::new(Mutex::new(Shared {
             have: have.into_iter().collect(),
             pending,
+            pending_labels: Vec::new(),
             online: false,
             head: 0,
         }));
@@ -154,6 +160,18 @@ impl SyncClient {
     pub fn send_op(&self, op: &StrokeOp) {
         self.shared.lock().unwrap().pending.push(op.clone());
         let _ = self.cmd.send(Cmd::Op);
+    }
+
+    /// Queue a label table change: sent now if online, after reconnect
+    /// otherwise, until the server has it (or something newer).
+    pub fn send_label(&self, def: &vb_seg::LabelDef) {
+        self.shared.lock().unwrap().pending_labels.push(def.clone());
+        let _ = self.cmd.send(Cmd::Label);
+    }
+
+    /// Own label changes waiting for the server.
+    pub fn pending_labels(&self) -> usize {
+        self.shared.lock().unwrap().pending_labels.len()
     }
 
     /// Share our crosshair (dropped while offline).
@@ -293,13 +311,14 @@ async fn connected(
     })
     .await
     .map_err(|_| "join timed out".to_string())??;
-    let (head, missing, peers) = match welcome {
+    let (head, missing, peers, labels) = match welcome {
         ServerMsg::Welcome {
             head,
             missing,
             peers,
+            labels,
             ..
-        } => (head, missing, peers),
+        } => (head, missing, peers, labels),
         ServerMsg::Error(e) => {
             let _ = events.send(Event::Error(e.clone()));
             return Err(e);
@@ -308,6 +327,9 @@ async fn connected(
     };
     for s in missing {
         deliver(opts.author, s.op, s.seq, shared, events);
+    }
+    for l in labels {
+        deliver_label(l, shared, events);
     }
     let resend: Vec<StrokeOp> = {
         let mut sh = shared.lock().unwrap();
@@ -321,6 +343,17 @@ async fn connected(
             .collect()
     };
     let _ = events.send(Event::Online { head, peers });
+    // Queued label changes: (re)send them all; the server keeps the newest.
+    let queued: Vec<vb_seg::LabelDef> = shared.lock().unwrap().pending_labels.clone();
+    let mut labels_sent: std::collections::HashSet<(u16, OpId)> = Default::default();
+    for d in &queued {
+        sink.send(Message::Binary(
+            encode(&ClientMsg::Label(crate::protocol::LabelWire::encode(d))).into(),
+        ))
+        .await
+        .map_err(|e| e.to_string())?;
+        labels_sent.insert((d.id, d.stamp));
+    }
     let mut sent_up_to = 0u64;
     for op in &resend {
         sink.send(Message::Binary(
@@ -345,6 +378,14 @@ async fn connected(
                         sent_up_to = sent_up_to.max(op.id.lamport);
                     }
                 }
+                Some(Cmd::Label) => {
+                    let all: Vec<vb_seg::LabelDef> = shared.lock().unwrap().pending_labels.clone();
+                    let new: Vec<&vb_seg::LabelDef> = all.iter().filter(|d| !labels_sent.contains(&(d.id, d.stamp))).collect();
+                    for d in new {
+                        sink.send(Message::Binary(encode(&ClientMsg::Label(crate::protocol::LabelWire::encode(d))).into())).await.map_err(|e| e.to_string())?;
+                        labels_sent.insert((d.id, d.stamp));
+                    }
+                }
                 Some(Cmd::Cursor(world)) => {
                     sink.send(Message::Binary(encode(&ClientMsg::Cursor { world }).into())).await.map_err(|e| e.to_string())?;
                 }
@@ -353,6 +394,7 @@ async fn connected(
                 Some(Ok(Message::Binary(b))) => {
                     let ev = match decode::<ServerMsg>(&b) {
                         Ok(ServerMsg::Op(s)) => { deliver(opts.author, s.op, s.seq, shared, events); continue }
+                        Ok(ServerMsg::Label(l)) => { deliver_label(l, shared, events); continue }
                         Ok(ServerMsg::Ack { lamport, seq }) => {
                             let mut sh = shared.lock().unwrap();
                             sh.pending.retain(|o| o.id.lamport != lamport);
@@ -377,6 +419,22 @@ async fn connected(
             },
         }
     }
+}
+
+/// A label table change from the server: clears our queued changes to the
+/// same label that it acknowledges or supersedes.
+fn deliver_label(
+    l: crate::protocol::LabelWire,
+    shared: &Arc<Mutex<Shared>>,
+    events: &mpsc::Sender<Event>,
+) {
+    let def = l.decode();
+    shared
+        .lock()
+        .unwrap()
+        .pending_labels
+        .retain(|p| !(p.id == def.id && p.stamp <= def.stamp));
+    let _ = events.send(Event::Label(def));
 }
 
 /// An op from the server: ours (a late acknowledgement) or a collaborator's.

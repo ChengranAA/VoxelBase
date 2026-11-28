@@ -277,3 +277,25 @@ fn concurrent_overwrites_are_flagged_and_resolved_over_the_network() {
             && !a.seg.labels.to_dense().data.contains(&(8 - ls))
     });
 }
+
+#[test]
+fn label_table_edits_reach_collaborators() {
+    let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let dir = journal_dir("labels");
+    let (src_a, mut va) = open();
+    let (src_b, mut vb) = open();
+    let mut sa = join(&server.url(), "ana", 1, &dir.join("a"), &*src_a, &mut va);
+    let mut sb = join(&server.url(), "ben", 2, &dir.join("b"), &*src_b, &mut vb);
+    let id = va.add_label(Some("血管")).unwrap();
+    va.edit_label(3, |i| i.locked = true);
+    va.cycle_label_color(1);
+    va.remove_label(2);
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |a, b| {
+        a.label_table() == b.label_table() && b.label_table().get(id).is_some()
+    });
+    assert_eq!(vb.label_name(id), "血管");
+    assert!(vb.label_locked(3));
+    assert!(vb.label_table().get(2).is_none());
+    assert_eq!(va.palette, vb.palette, "same colours on both sides");
+    settle1(&mut sa, &mut va, |s, _| s.pending() == 0);
+}

@@ -354,6 +354,22 @@ const ICONS: &[(&str, &str)] = &[
         r##"<path d="M3 9l5-5 6 6-5 5z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 9h8" stroke="#000" stroke-width="1.5"/><path d="M15 12c0 1.5-.8 2.5-1.5 2.5S12 13.5 12 12l1.5-2z" fill="#000"/>"##,
     ),
     (
+        "eye",
+        r##"<path d="M1.5 9C3.5 5 6 3.5 9 3.5S14.5 5 16.5 9c-2 4-4.5 5.5-7.5 5.5S3.5 13 1.5 9z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><circle cx="9" cy="9" r="2.3" fill="#000"/>"##,
+    ),
+    (
+        "eye-off",
+        r##"<path d="M1.5 9C3.5 5 6 3.5 9 3.5S14.5 5 16.5 9c-2 4-4.5 5.5-7.5 5.5S3.5 13 1.5 9z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round" opacity="0.6"/><path d="M3 15L15 3" stroke="#000" stroke-width="1.6"/>"##,
+    ),
+    (
+        "lock",
+        r##"<rect x="3.5" y="8" width="11" height="7.5" rx="1.5" fill="#000"/><path d="M6 8V6a3 3 0 016 0v2" fill="none" stroke="#000" stroke-width="1.6"/>"##,
+    ),
+    (
+        "unlock",
+        r##"<rect x="3.5" y="8" width="11" height="7.5" rx="1.5" fill="none" stroke="#000" stroke-width="1.4"/><path d="M6 8V6a3 3 0 015.6-1.5" fill="none" stroke="#000" stroke-width="1.4"/>"##,
+    ),
+    (
         "erase",
         r##"<path d="M4 12l6-8 5 4-6 8H5z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><path d="M3 16h12" stroke="#000" stroke-width="1.5"/>"##,
     ),

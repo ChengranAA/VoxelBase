@@ -227,3 +227,63 @@ fn incremental_label_upload_matches_cpu() {
         check(&format!("incremental_{plane:?}"), "GPU vs CPU", &gpu, &cpu).unwrap();
     }
 }
+
+#[test]
+fn custom_palettes_hide_and_recolour_labels_identically_on_gpu_and_cpu() {
+    let (img, lab) = phantom();
+    let mut pal = vb_render::Palette::default();
+    pal.set(3, [250, 20, 200], 255); // GM recoloured
+    pal.set(1, [0, 0, 0], 0); // CSF border hidden
+    pal.set(2, [255, 255, 255], 128); // WM border at half opacity
+    let center = img.affine.apply([48.0, 48.0, 40.0]);
+    let mut v = View::orthogonal(Plane::Axial, center, 0.45, 192, 192);
+    v.window = (0.0, 3500.0);
+    v.label_opacity = 0.5;
+    let labels = LabelVolume::from_dense(&lab);
+    let cpu = vb_render::render_cpu_palette(&img, Some(&labels), &v, &pal);
+    // Hidden label: identical to removing it from the data.
+    let mut without = lab.clone();
+    for l in without.data.iter_mut() {
+        if *l == 1 {
+            *l = 0;
+        }
+    }
+    let mut pal_rest = pal.clone();
+    pal_rest.set(1, vb_render::label_rgb(1), 255);
+    let expect = vb_render::render_cpu_palette(
+        &img,
+        Some(&LabelVolume::from_dense(&without)),
+        &v,
+        &pal_rest,
+    );
+    assert_eq!(cpu.rgba, expect.rgba);
+    // Recolouring shows: many magenta-tinted pixels, none in the default.
+    let magenta = |im: &Image| {
+        im.rgba
+            .chunks(4)
+            .filter(|p| p[0] as i32 > p[1] as i32 + 40 && p[2] as i32 > p[1] as i32 + 40)
+            .count()
+    };
+    let default = render_cpu(&img, Some(&labels), &v);
+    assert!(
+        magenta(&cpu) > 500 && magenta(&default) == 0,
+        "{} {}",
+        magenta(&cpu),
+        magenta(&default)
+    );
+    let Ok(ctx) = GpuContext::headless() else {
+        eprintln!("skipping GPU half: no GPU");
+        return;
+    };
+    let mut r = SliceRenderer::new(
+        ctx,
+        Arc::new(MemoryPyramid::from_volume(img.clone())),
+        DEFAULT_POOL_BYTES,
+    )
+    .unwrap();
+    r.set_labels(Some(&labels)).unwrap();
+    r.set_palette(&pal);
+    assert!(r.prepare(&[v], Some(Duration::from_secs(20))).complete());
+    let gpu = r.render(&v).unwrap();
+    check("palette", "GPU vs CPU", &gpu, &cpu).unwrap();
+}

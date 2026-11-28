@@ -17,10 +17,12 @@ pub mod geodesic;
 pub mod labels;
 pub mod op;
 pub mod replica;
+pub mod table;
 
 pub use labels::{Conflict, LabelVolume};
 pub use op::{AuthorId, Clock, OpId, StrokeOp};
 pub use replica::{Replica, Resolution};
+pub use table::{LabelDef, LabelInfo, LabelTable, MAX_LABEL, TableError};
 
 #[cfg(test)]
 mod tests;

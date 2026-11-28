@@ -27,7 +27,7 @@ use vb_app::{BrushKind, Button, Layout, Rect, Session, Tool, Viewer};
 use vb_core::{BrickSource, LabelSource};
 use vb_layers::Method;
 use vb_render::{
-    Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, Plane, SliceRenderer, View, render_cpu,
+    Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, Plane, SliceRenderer, View, render_cpu_palette,
 };
 use vb_store::MemoryPyramid;
 
@@ -48,7 +48,9 @@ options:
       --name NAME        name shown to collaborators (default: $USER)
       --journal DIR      where offline edits are kept (default: <cache>/sessions)
       --author N         fixed collaborator id (default: kept in the journal)
-      --save FILE        where ctrl+s writes the labels
+      --label-table FILE label names / colours (ITK-SNAP or FreeSurfer LUT;
+                         default: <labels>.labels.txt next to the labels)
+      --save FILE        where ctrl+s writes the labels (and the table)
                          (default: <labels>_edited.nii.gz or labels_edited.nii.gz)
   -h, --help
 
@@ -84,6 +86,7 @@ struct Args {
     name: String,
     journal: Option<PathBuf>,
     author: Option<u32>,
+    label_table: Option<PathBuf>,
     size: (u32, u32),
 }
 
@@ -98,6 +101,7 @@ fn parse_args() -> Result<Args, String> {
         join: None,
         journal: None,
         author: None,
+        label_table: None,
         name: std::env::var("USER").unwrap_or_else(|_| "anonymous".into()),
         size: (1200, 900),
     };
@@ -114,6 +118,7 @@ fn parse_args() -> Result<Args, String> {
             "--join" => a.join = Some(value(&arg)?),
             "--name" => a.name = value(&arg)?,
             "--journal" => a.journal = Some(value(&arg)?.into()),
+            "--label-table" => a.label_table = Some(value(&arg)?.into()),
             "--author" => {
                 let n: u32 = value(&arg)?
                     .parse()
@@ -207,8 +212,9 @@ fn load(args: &Args) -> Result<Loaded, String> {
 }
 
 enum Backend {
-    /// The renderer and the viewer's display generation its labels reflect.
-    Gpu(Box<SliceRenderer>, u64),
+    /// The renderer, and the viewer's display and palette generations its
+    /// labels reflect.
+    Gpu(Box<SliceRenderer>, u64, u64),
     Cpu,
 }
 
@@ -233,7 +239,7 @@ impl Backend {
                     r.level_count(),
                     r.pool_slots()
                 );
-                Backend::Gpu(Box::new(r), viewer.display_generation)
+                Backend::Gpu(Box::new(r), viewer.display_generation, u64::MAX)
             }
             Err(e) => {
                 eprintln!("renderer: CPU ({e})");
@@ -252,11 +258,17 @@ impl Backend {
         wait: Option<Duration>,
     ) -> (Panes, usize) {
         match self {
-            Backend::Gpu(r, _) => {
+            Backend::Gpu(r, ..) => {
                 let res = r.prepare(&viewer.views_in(layout), wait);
                 let panes = viewer.compose_panes(layout, |v: &View| {
-                    r.render(v)
-                        .unwrap_or_else(|_| render_cpu(&*viewer.image, Some(&*viewer.display()), v))
+                    r.render(v).unwrap_or_else(|_| {
+                        render_cpu_palette(
+                            &*viewer.image,
+                            Some(&*viewer.display()),
+                            v,
+                            &viewer.palette,
+                        )
+                    })
                 });
                 (panes, res.missing)
             }
@@ -264,7 +276,9 @@ impl Backend {
                 let display = viewer.display();
                 let labels = viewer.show_labels.then_some(&*display);
                 (
-                    viewer.compose_panes(layout, |v| render_cpu(&*viewer.image, labels, v)),
+                    viewer.compose_panes(layout, |v| {
+                        render_cpu_palette(&*viewer.image, labels, v, &viewer.palette)
+                    }),
                     0,
                 )
             }
@@ -273,7 +287,7 @@ impl Backend {
 
     fn slots(&self) -> Option<usize> {
         match self {
-            Backend::Gpu(r, _) => Some(r.pool_slots()),
+            Backend::Gpu(r, ..) => Some(r.pool_slots()),
             Backend::Cpu => None,
         }
     }
@@ -281,9 +295,13 @@ impl Backend {
     /// Push overlay changes (edits, previews, undo, layers) to the GPU.
     fn sync_labels(&mut self, viewer: &mut Viewer) {
         let dirty = viewer.take_label_updates();
-        let Backend::Gpu(r, generation) = self else {
+        let Backend::Gpu(r, generation, palette) = self else {
             return;
         };
+        if *palette != viewer.palette_generation {
+            *palette = viewer.palette_generation;
+            r.set_palette(&viewer.palette);
+        }
         let result = if *generation != viewer.display_generation {
             // Labels <-> layers, or new layer parameters: upload everything.
             *generation = viewer.display_generation;
@@ -308,13 +326,6 @@ fn to_render_image(img: Image) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
 }
 
-/// Rim labels offered in the inspector.
-const RIM_LABELS: [(u16, &str, u32); 3] = [
-    (1, "CSF 边界", BLUE),
-    (2, "WM 边界", RED),
-    (3, "灰质 GM", 0x39C08A),
-];
-
 const LAYER_RAMP: [u32; 6] = [0x46226A, 0x335F86, 0x2B8A8C, 0x3FA787, 0x9CC94A, 0xE5D33A];
 
 struct VoxelBase {
@@ -337,6 +348,8 @@ struct VoxelBase {
     saved_at: (usize, usize),
     /// Feedback toast and its serial (to restart the animation / timer).
     toast: Option<(String, bool, u64)>,
+    /// Label being renamed and the text typed so far.
+    renaming: Option<(u16, String)>,
     toast_serial: u64,
     /// Bricks still streaming in for the current frame.
     streaming: usize,
@@ -387,17 +400,33 @@ impl VoxelBase {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
-        let (text, ok) = match self.viewer.save_labels(&self.save_path) {
+        // Labels, and the table next to them (rim.nii.gz → rim.labels.txt).
+        let table = vb_app::label_table_path(&self.save_path);
+        let result = self
+            .viewer
+            .save_labels(&self.save_path)
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                self.viewer
+                    .save_label_table(&table)
+                    .map_err(|e| e.to_string())
+            });
+        let (text, ok) = match result {
             Ok(()) => {
                 self.saved_at = (self.viewer.seg.undo_depth(), self.viewer.seg.redo_depth());
                 let name = self
                     .save_path
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().to_string());
-                (format!("已保存 · {name}"), true)
+                (format!("已保存 · {name} + 标签表"), true)
             }
             Err(e) => (format!("保存失败：{e}"), false),
         };
+        self.show_toast(text, ok, cx);
+    }
+
+    /// A short message in the corner.
+    fn show_toast(&mut self, text: String, ok: bool, cx: &mut Context<Self>) {
         self.toast_serial += 1;
         let serial = self.toast_serial;
         self.toast = Some((text, ok, serial));
@@ -417,6 +446,9 @@ impl VoxelBase {
     }
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if self.rename_key(e) {
+            return true;
+        }
         let m = &e.keystroke.modifiers;
         let cmd = m.control || m.platform;
         let v = &mut self.viewer;
@@ -464,7 +496,10 @@ impl VoxelBase {
                 let full = v.surface.full_detail();
                 v.surface.set_full_detail(!full);
             }
-            (_, _, "x") => v.surface.cycle_labels(&RIM_LABELS.map(|(l, _, _)| l)),
+            (_, _, "x") => {
+                let ids: Vec<u16> = v.label_table().iter().map(|(id, _)| id).collect();
+                v.surface.cycle_labels(&ids);
+            }
             (_, _, "n") => return v.next_conflict(),
             (_, _, "m") => return v.resolve_conflicts(vb_app::Resolution::KeepMine),
             (_, _, "h") => return v.resolve_conflicts(vb_app::Resolution::AcceptTheirs),
@@ -494,6 +529,282 @@ impl VoxelBase {
     }
 
     // --- Panels -------------------------------------------------------------
+
+    /// The label table: select, recolour, show / hide, lock, rename, add,
+    /// remove, import and export.
+    fn label_list(&self, cx: &mut Context<Self>) -> Div {
+        let v = &self.viewer;
+        let e = &v.edit;
+        let rgb = |c: [u8; 3]| ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | c[2] as u32;
+        let mut rows = div().flex().flex_col().gap(px(3.0));
+        let entries: Vec<(u16, vb_app::LabelInfo)> = v
+            .label_table()
+            .iter()
+            .map(|(id, i)| (id, i.clone()))
+            .collect();
+        for (id, info) in entries {
+            let on = e.label == id && !e.erase;
+            let renaming = self
+                .renaming
+                .as_ref()
+                .filter(|(r, _)| *r == id)
+                .map(|(_, t)| t.clone());
+            let toggle = |name: &'static str, icon: &'static str, active: bool| {
+                div()
+                    .id(SharedId(format!("{name}-{id}")))
+                    .size(px(22.0))
+                    .rounded(px(5.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(ca(0xFFFFFF, 0.08)))
+                    .child(ui::icon(icon).size(px(13.0)).text_color(c(if active {
+                        TEXT
+                    } else {
+                        TEXT_3
+                    })))
+            };
+            let name: AnyElement = match renaming {
+                Some(t) => div()
+                    .flex_1()
+                    .h(px(22.0))
+                    .px(px(6.0))
+                    .rounded(px(5.0))
+                    .border_1()
+                    .border_color(ca(AMBER, 0.7))
+                    .bg(ca(0x000000, 0.35))
+                    .flex()
+                    .items_center()
+                    .child(if t.is_empty() {
+                        div()
+                            .text_color(c(TEXT_3))
+                            .child(format!("{}▏ 输入新名称，回车确认", info.name))
+                    } else {
+                        div().child(format!("{t}▏"))
+                    })
+                    .into_any_element(),
+                None => div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .text_color(c(if info.visible { TEXT } else { TEXT_3 }))
+                    .child(info.name.clone())
+                    .into_any_element(),
+            };
+            let mut row = div()
+                .id(SharedId(format!("label-{id}")))
+                .relative()
+                .h(px(32.0))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .rounded(px(8.0))
+                .border_1()
+                .text_size(px(13.0))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .w(px(22.0))
+                        .text_size(px(11.0))
+                        .text_color(c(TEXT_3))
+                        .child(id.to_string()),
+                )
+                .child(
+                    div()
+                        .id(SharedId(format!("swatch-{id}")))
+                        .child(ui::swatch(rgb(info.color), false))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.viewer.cycle_label_color(id);
+                            this.changed(cx);
+                        })),
+                )
+                .child(name)
+                .child(
+                    toggle(
+                        "vis",
+                        if info.visible { "eye" } else { "eye-off" },
+                        info.visible,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.viewer.edit_label(id, |i| i.visible = !i.visible);
+                            this.changed(cx);
+                        },
+                    )),
+                )
+                .child(
+                    toggle(
+                        "lock",
+                        if info.locked { "lock" } else { "unlock" },
+                        info.locked,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.viewer.edit_label(id, |i| i.locked = !i.locked);
+                            this.changed(cx);
+                        },
+                    )),
+                )
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    // Click selects; clicking the selected label (or a
+                    // double click) renames it.
+                    let selected = this.viewer.edit.label == id && !this.viewer.edit.erase;
+                    if selected || ev.click_count() >= 2 {
+                        this.renaming = Some((id, String::new()));
+                    } else {
+                        this.renaming = None;
+                    }
+                    this.viewer.edit.label = id;
+                    this.viewer.edit.erase = false;
+                    this.changed(cx);
+                }));
+            row = if on {
+                row.bg(ca(0x000000, 0.32))
+                    .border_color(ca(0x000000, 0.35))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(-1.0))
+                            .top(px(8.0))
+                            .bottom(px(8.0))
+                            .w(px(3.0))
+                            .rounded(px(2.0))
+                            .bg(c(AMBER)),
+                    )
+            } else {
+                row.border_color(ca(0xFFFFFF, 0.0))
+                    .hover(|s| s.bg(ca(0xFFFFFF, 0.05)))
+            };
+            rows = rows.child(row);
+        }
+        let action = |id: &'static str, label: &'static str| {
+            ui::raised(id, 7.0)
+                .h(px(26.0))
+                .px(px(9.0))
+                .flex()
+                .items_center()
+                .text_size(px(12.0))
+                .text_color(c(TEXT))
+                .child(label)
+        };
+        let selected = e.label;
+        rows.child(
+            div()
+                .mt(px(4.0))
+                .flex()
+                .gap(px(6.0))
+                .child(action("label-add", "+ 新标签").on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        if let Some(id) = this.viewer.add_label(None) {
+                            this.renaming = Some((id, String::new()));
+                        }
+                        this.changed(cx);
+                    },
+                )))
+                .child(action("label-del", "删除").on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.viewer.remove_label(selected);
+                        this.renaming = None;
+                        this.changed(cx);
+                    },
+                )))
+                .child(div().flex_1())
+                .child(action("label-import", "导入").on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.import_label_table(cx);
+                    },
+                )))
+                .child(action("label-export", "导出").on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.export_label_table(cx);
+                    },
+                ))),
+        )
+    }
+
+    /// Ask for a label table file (ITK-SNAP or FreeSurfer) and merge it in.
+    fn import_label_table(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("导入标签表".into()),
+        });
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                let msg = match this.viewer.load_label_table(&path) {
+                    Ok(n) => (format!("已导入 {n} 个标签"), true),
+                    Err(e) => (format!("导入失败：{e}"), false),
+                };
+                this.show_toast(msg.0, msg.1, cx);
+                this.changed(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Save the table (ITK-SNAP label description) where the user chooses.
+    fn export_label_table(&mut self, cx: &mut Context<Self>) {
+        let dir = self
+            .save_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| ".".into());
+        let name = vb_app::label_table_path(&self.save_path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "labels.txt".into());
+        let rx = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            let Ok(Ok(Some(path))) = rx.await else { return };
+            let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                let msg = match this.viewer.save_label_table(&path) {
+                    Ok(()) => (format!("标签表已导出：{}", path.display()), true),
+                    Err(e) => (format!("导出失败：{e}"), false),
+                };
+                this.show_toast(msg.0, msg.1, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Keys while a label is being renamed. Returns true if consumed.
+    fn rename_key(&mut self, e: &KeyDownEvent) -> bool {
+        let Some((id, text)) = &mut self.renaming else {
+            return false;
+        };
+        let id = *id;
+        match e.keystroke.key.as_str() {
+            "enter" => {
+                let name = text.trim().to_string();
+                if !name.is_empty() {
+                    self.viewer.edit_label(id, |i| i.name = name);
+                }
+                self.renaming = None;
+            }
+            "escape" => self.renaming = None,
+            "backspace" => {
+                text.pop();
+            }
+            _ => match &e.keystroke.key_char {
+                Some(ch) if !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform => {
+                    text.push_str(ch)
+                }
+                _ => return false,
+            },
+        }
+        true
+    }
 
     /// 05 · 3D QC: surface colouring with legend, topology check and issues.
     fn qc_card(&self, cx: &mut Context<Self>) -> Div {
@@ -995,12 +1306,15 @@ impl VoxelBase {
         match voxel {
             Some(p) => {
                 let label = v.labels().label(p);
-                let (lname, lcol) = RIM_LABELS
-                    .iter()
-                    .find(|l| l.0 == label)
-                    .map_or((format!("{label}"), 0x6E757D), |l| {
-                        (format!("{} · {}", l.0, l.1), l.2)
-                    });
+                let (lname, lcol) = if label == 0 {
+                    ("—".to_string(), 0x6E757D)
+                } else {
+                    let [r, g, b] = v.palette.get(label).0;
+                    (
+                        format!("{label} · {}", v.label_name(label)),
+                        ((r as u32) << 16) | ((g as u32) << 8) | b as u32,
+                    )
+                };
                 readouts = readouts
                     .child(ui::readout(
                         "体素",
@@ -1106,51 +1420,8 @@ impl VoxelBase {
                             .on_click(up),
                     )
             };
-        let mut label_rows = div().flex().flex_col().gap(px(3.0));
-        for (id, name, colour) in RIM_LABELS {
-            let on = e.label == id;
-            let mut row = div()
-                .id(SharedId(format!("label-{id}")))
-                .relative()
-                .h(px(32.0))
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .rounded(px(8.0))
-                .border_1()
-                .text_size(px(13.0))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .w(px(14.0))
-                        .text_size(px(11.0))
-                        .text_color(c(TEXT_3))
-                        .child(id.to_string()),
-                )
-                .child(ui::swatch(colour, false))
-                .child(name)
-                .on_click(Self::act(cx, move |v| v.edit.label = id));
-            row = if on {
-                row.bg(ca(0x000000, 0.32))
-                    .border_color(ca(0x000000, 0.35))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(-1.0))
-                            .top(px(8.0))
-                            .bottom(px(8.0))
-                            .w(px(3.0))
-                            .rounded(px(2.0))
-                            .bg(c(AMBER)),
-                    )
-            } else {
-                row.border_color(ca(0xFFFFFF, 0.0))
-                    .hover(|s| s.bg(ca(0xFFFFFF, 0.05)))
-            };
-            label_rows = label_rows.child(row);
-        }
-        if e.label > 3 {
+        let mut label_rows = self.label_list(cx);
+        if v.label_table().get(e.label).is_none() {
             label_rows = label_rows.child(
                 div()
                     .h(px(28.0))
@@ -1159,7 +1430,7 @@ impl VoxelBase {
                     .items_center()
                     .text_size(px(12.0))
                     .text_color(c(AMBER))
-                    .child(format!("当前标签 {}（数字键 1–9）", e.label)),
+                    .child(format!("当前标签 {}（不在标签表中，数字键 1–9）", e.label)),
             );
         }
         let tool_body = div()
@@ -1550,10 +1821,8 @@ impl VoxelBase {
                     let t = self.viewer.surface.triangle_count();
                     let which = match self.viewer.surface.label_set() {
                         vb_app::LabelSet::NonZero => "全部标签".to_string(),
-                        vb_app::LabelSet::Only(v) => RIM_LABELS
-                            .iter()
-                            .find(|r| v.as_slice() == [r.0])
-                            .map_or_else(|| format!("标签 {v:?}"), |r| r.1.to_string()),
+                        vb_app::LabelSet::Only(v) if v.len() == 1 => self.viewer.label_name(v[0]),
+                        vb_app::LabelSet::Only(v) => format!("标签 {v:?}"),
                     };
                     let t = if t >= 10_000 {
                         format!("{}k", t / 1000)
@@ -1932,6 +2201,22 @@ fn main() -> ExitCode {
         }
     };
     // Never waits for the network: the session connects in the background.
+    // Label names and colours: given, or the table saved next to the labels.
+    let table = args.label_table.clone().or_else(|| {
+        args.labels
+            .as_ref()
+            .map(|l| vb_app::label_table_path(l))
+            .filter(|p| p.exists())
+    });
+    if let Some(t) = table {
+        match viewer.load_initial_label_table(&t) {
+            Ok(n) => eprintln!("label table: {} ({n} labels)", t.display()),
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let session = match &args.join {
         Some(url) => {
             let opts = vb_app::SessionOptions {
@@ -2063,6 +2348,7 @@ fn main() -> ExitCode {
                             title,
                             geometry,
                             toast: None,
+                            renaming: None,
                             toast_serial: 0,
                             streaming: 0,
                             refresh_scheduled: false,

@@ -120,6 +120,7 @@ pub struct SliceRenderer {
     frame: u64,
     labels: Option<LabelPool>,
     dummy: wgpu::Buffer,
+    palette: wgpu::Buffer,
     affine: Affine,
 }
 
@@ -191,6 +192,7 @@ impl SliceRenderer {
                 entry(3, storage(false)),
                 entry(4, storage(true)),
                 entry(5, storage(true)),
+                entry(6, storage(true)),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -210,6 +212,11 @@ impl SliceRenderer {
             label: Some("no-labels"),
             contents: &[0; 4],
             usage: wgpu::BufferUsages::STORAGE,
+        });
+        let palette = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("palette"),
+            contents: bytemuck::cast_slice(crate::Palette::default_ref().entries()),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
 
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
@@ -234,6 +241,7 @@ impl SliceRenderer {
             frame: 0,
             labels: None,
             dummy,
+            palette,
             ctx,
         };
         // Pin the coarsest level so every pixel always has a fallback.
@@ -430,6 +438,13 @@ impl SliceRenderer {
     /// partial segmentation of a huge volume costs almost nothing. After an
     /// edit, [`SliceRenderer::update_label_bricks`] re-uploads only the
     /// touched bricks.
+    /// Label colours (and per-label opacity / visibility).
+    pub fn set_palette(&mut self, palette: &crate::Palette) {
+        self.ctx
+            .queue
+            .write_buffer(&self.palette, 0, bytemuck::cast_slice(palette.entries()));
+    }
+
     pub fn set_labels(&mut self, labels: Option<&dyn LabelSource>) -> Result<(), GpuError> {
         self.labels = match labels {
             None => None,
@@ -533,6 +548,10 @@ impl SliceRenderer {
                 wgpu::BindGroupEntry {
                     binding: 5,
                     resource: lab_page.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: self.palette.as_entire_binding(),
                 },
             ],
         });

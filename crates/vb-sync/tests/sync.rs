@@ -435,3 +435,140 @@ fn an_unreachable_server_means_offline_not_an_error() {
     });
     assert_eq!(c.pending(), 1);
 }
+
+fn label(rep: &mut Replica, id: u16, name: &str) -> vb_seg::LabelDef {
+    rep.define_label(id, Some(vb_seg::LabelInfo::new(name, [10, 20, 30])))
+}
+
+impl Member {
+    fn pump_labels(&mut self) {
+        for ev in self.pump() {
+            if let Event::Label(d) = ev {
+                self.rep.receive_label(&d);
+            }
+        }
+    }
+}
+
+#[test]
+fn label_tables_converge_persist_and_survive_offline_edits() {
+    let dir = tmp("labels");
+    let server = ServerHandle::spawn("127.0.0.1:0", Some(dir.join("srv"))).unwrap();
+    let url = server.url();
+    let mut a = Member::start(&url, "1abe1", "ana", 1);
+    let mut b = Member::start(&url, "1abe1", "ben", 2);
+    let deadline = Instant::now() + T;
+    while !(a.online && b.online) {
+        a.pump_labels();
+        b.pump_labels();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Concurrent definitions of the same new label, plus one each.
+    let da = label(&mut a.rep, 4, "hippocampus");
+    let db = label(&mut b.rep, 4, "amygdala");
+    let d5 = label(&mut a.rep, 5, "putamen");
+    let d6 = b.rep.define_label(
+        6,
+        Some(vb_seg::LabelInfo {
+            locked: true,
+            ..vb_seg::LabelInfo::new("vessel", [200, 0, 0])
+        }),
+    );
+    for (m, d) in [(&a, &da), (&b, &db), (&a, &d5), (&b, &d6)] {
+        m.client.send_label(d);
+    }
+    let deadline = Instant::now() + T;
+    while !(a.rep.table == b.rep.table
+        && a.rep.table.len() == 3
+        && a.client.pending_labels() == 0
+        && b.client.pending_labels() == 0)
+    {
+        a.pump_labels();
+        b.pump_labels();
+        assert!(Instant::now() < deadline, "tables did not converge");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Same lamport: the higher author wins.
+    assert_eq!(a.rep.table.get(4).unwrap().name, "amygdala");
+    assert!(a.rep.table.is_locked(6));
+
+    // A late joiner gets the table with its welcome.
+    let mut c = Member::start(&url, "1abe1", "cai", 3);
+    let deadline = Instant::now() + T;
+    while c.rep.table != a.rep.table {
+        c.pump_labels();
+        assert!(Instant::now() < deadline, "late joiner lacks the table");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Offline: a deletion made while the server is down reaches everyone later.
+    let table = a.rep.table.clone();
+    drop((a, b, c));
+    drop(server);
+    let mut off = Member::start("ws://127.0.0.1:1/", "1abe1", "ana", 1);
+    for d in table.defs() {
+        off.rep.receive_label(&d);
+    }
+    let del = off.rep.define_label(5, None);
+    off.client.send_label(&del);
+    assert_eq!(off.client.pending_labels(), 1);
+    let pending = vec![del];
+    drop(off);
+
+    // Server back (persisted table); ana reconnects with her queued change.
+    let server = ServerHandle::spawn("127.0.0.1:0", Some(dir.join("srv"))).unwrap();
+    let mut a = Member::start(&server.url(), "1abe1", "ana", 1);
+    for d in table.defs() {
+        a.rep.receive_label(&d);
+    }
+    for d in &pending {
+        a.rep.receive_label(d);
+        a.client.send_label(d);
+    }
+    let mut d = Member::start(&server.url(), "1abe1", "dee", 4);
+    let deadline = Instant::now() + T;
+    while !(d.rep.table.get(5).is_none()
+        && d.rep.table.get(4).is_some()
+        && a.client.pending_labels() == 0)
+    {
+        a.pump_labels();
+        d.pump_labels();
+        assert!(Instant::now() < deadline, "deletion did not propagate");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        d.rep.table.get(4).unwrap().name,
+        "amygdala",
+        "table persisted across restart"
+    );
+}
+
+#[test]
+fn label_changes_with_a_foreign_author_are_refused() {
+    let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let a = SyncClient::start(
+        ClientOptions::new(&server.url(), "77", "ana", 5),
+        [],
+        Vec::new(),
+    );
+    assert!(matches!(a.wait(T), Some(Event::Online { .. })));
+    a.send_label(&vb_seg::LabelDef {
+        id: 9,
+        stamp: OpId {
+            lamport: 3,
+            author: 6,
+        },
+        info: None,
+    });
+    loop {
+        match a.wait(T) {
+            Some(Event::Error(e)) => {
+                assert!(e.contains("author"), "{e}");
+                break;
+            }
+            Some(_) => continue,
+            None => panic!("no error"),
+        }
+    }
+}

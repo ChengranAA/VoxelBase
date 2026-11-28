@@ -152,6 +152,7 @@ impl Viewer {
     pub(crate) fn vertex_colors(&self) -> VertexColors<'_> {
         VertexColors {
             coloring: self.surface.coloring,
+            palette: &self.palette,
             field: self.surface.field.as_ref(),
             inv: self.image.affine().inverse(),
             dims: self.image.dims(),
@@ -273,6 +274,7 @@ impl Viewer {
 
 pub(crate) struct VertexColors<'a> {
     coloring: Coloring,
+    palette: &'a vb_render::Palette,
     field: Option<&'a LayerField>,
     inv: Option<vb_core::Affine>,
     dims: vb_core::Dims,
@@ -282,7 +284,14 @@ impl VertexColors<'_> {
     pub(crate) fn color(&self, ch: &Chunk, i: usize) -> [u8; 3] {
         let c = self.coloring;
         match c {
-            Coloring::Labels => vb_render::label_rgb(ch.labels[i]),
+            Coloring::Labels => {
+                let l = ch.labels[i];
+                if l >= vb_core::SEQUENTIAL_LABEL_BASE {
+                    vb_render::label_rgb(l)
+                } else {
+                    self.palette.get(l).0
+                }
+            }
             Coloring::Curvature => c.scale((ch.curvature[i] / CURVATURE + 1.0) / 2.0),
             Coloring::Thickness => {
                 let p = ch.positions[i].map(f64::from);

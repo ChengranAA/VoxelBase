@@ -146,10 +146,13 @@ fn sequential_color(k: u32, steps: f32) -> [f32; 3] {
     }
 }
 
-pub(crate) fn label_color(l: u32, steps: f32) -> [f32; 3] {
-    if l >= vb_core::SEQUENTIAL_LABEL_BASE as u32 {
-        return sequential_color(l - vb_core::SEQUENTIAL_LABEL_BASE as u32, steps);
-    }
+/// Colour of a sequential label (e.g. a cortical layer).
+pub(crate) fn sequential_label_color(l: u32, steps: f32) -> [f32; 3] {
+    sequential_color(l - vb_core::SEQUENTIAL_LABEL_BASE as u32, steps)
+}
+
+/// Built-in colour of a (non-sequential) label: the default palette.
+pub(crate) fn builtin_label_color(l: u32) -> [f32; 3] {
     match l {
         1 => [0.298, 0.604, 1.0],   // CSF border #4C9AFF
         2 => [1.0, 0.42, 0.29],     // WM border #FF6B4A
@@ -176,6 +179,7 @@ pub(crate) fn shade(
     y: u32,
     sample: impl Fn([f32; 3], [u32; 3]) -> f32,
     label: impl Fn([u32; 3]) -> u32,
+    palette: &[u32],
 ) -> u32 {
     let mut c = [0.0f32; 3];
     let cont = p.pixel_voxel(x, y);
@@ -185,8 +189,16 @@ pub(crate) fn shade(
         c = colormap(p.size[2], t);
         if p.dims[3] != 0 {
             let l = label(vox);
-            if l != 0 {
-                c = mix(c, label_color(l, p.window[3]), p.window[2]);
+            if l >= vb_core::SEQUENTIAL_LABEL_BASE as u32 {
+                c = mix(c, sequential_label_color(l, p.window[3]), p.window[2]);
+            } else if l != 0 {
+                // unpack4x8unorm, as in the shader.
+                let e = palette[l as usize];
+                let u = |s: u32| ((e >> s) & 0xff) as f32 / 255.0;
+                let a = u(24);
+                if a > 0.0 {
+                    c = mix(c, [u(0), u(8), u(16)], p.window[2] * a);
+                }
             }
         }
     }

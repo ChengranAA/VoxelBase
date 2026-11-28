@@ -88,6 +88,12 @@ pub struct Viewer {
     pub(crate) stroke: Option<Stroke>,
     /// Where the last brush stroke ended, for shift-click lines.
     pub(crate) line_from: Option<(Plane, [f64; 3])>,
+    /// Label colours / visibility from the table, for the renderers.
+    pub palette: vb_render::Palette,
+    /// Bumped when `palette` changes (the GPU copy must be refreshed).
+    pub palette_generation: u64,
+    /// Label table changes not yet sent to collaborators.
+    pub(crate) label_outbox: Vec<vb_seg::LabelDef>,
     /// A message for the user about the last action (e.g. a refused fill).
     pub notice: Option<String>,
     /// Conflict group under review: (winner, loser).
@@ -151,13 +157,27 @@ impl Viewer {
             .iter()
             .cloned()
             .fold(f64::INFINITY, f64::min);
+        // Rim names by default, plus an entry for every other label in the data.
+        let mut table = vb_seg::LabelTable::rim();
+        if let Some(l) = &labels {
+            let mut seen = vec![false; vb_seg::MAX_LABEL as usize + 1];
+            for &x in &l.data {
+                if let Some(s) = seen.get_mut(x as usize) {
+                    *s = true;
+                }
+            }
+            table.ensure((1..=vb_seg::MAX_LABEL).filter(|&i| seen[i as usize]));
+        }
         let labels = match &labels {
             Some(l) => LabelVolume::from_dense(l),
             None => LabelVolume::new(dims, affine),
         };
         // Start the crosshair on a voxel centre, not between slices.
         let cursor = affine.apply(dims.0.map(|d| (d / 2) as f64));
-        Self {
+        let mut v = Self {
+            palette: vb_render::Palette::default(),
+            palette_generation: 0,
+            label_outbox: Vec::new(),
             surface: crate::surface::Surface::new(dims, affine, center, extent),
             seg: Replica::new(1, labels),
             image,
@@ -187,7 +207,10 @@ impl Viewer {
             display_generation: 0,
             extent: extent * 1.05,
             step,
-        }
+        };
+        v.seg.table = table;
+        v.rebuild_palette();
+        v
     }
 
     /// The view shown in `rect` for `plane`.
@@ -595,7 +618,7 @@ impl Viewer {
         let display = self.display();
         let labels = self.show_labels.then_some(&*display);
         self.compose(width, height, |v| {
-            vb_render::render_cpu(&*self.image, labels, v)
+            vb_render::render_cpu_palette(&*self.image, labels, v, &self.palette)
         })
     }
 

@@ -66,11 +66,18 @@ impl Session {
         if !viewer.join_session(restored.author, &restored.ops, std::iter::empty()) {
             return Err("join before editing".into());
         }
+        for d in &restored.labels {
+            viewer.apply_label_def(d);
+        }
         let client = SyncClient::start(
             ClientOptions::new(&opts.url, &room, &opts.name, restored.author),
             restored.have(),
             restored.pending(),
         );
+        // Own table changes: the server keeps whichever is newest.
+        for d in restored.own_labels() {
+            client.send_label(&d);
+        }
         Ok(Self {
             client,
             journal,
@@ -84,9 +91,9 @@ impl Session {
         self.client.author()
     }
 
-    /// Own edits the server has not acknowledged yet.
+    /// Own edits (strokes and label changes) the server has not acknowledged yet.
     pub fn pending(&self) -> usize {
-        self.client.pending()
+        self.client.pending() + self.client.pending_labels()
     }
 
     pub fn online(&self) -> bool {
@@ -100,6 +107,11 @@ impl Session {
         for op in viewer.take_outbox() {
             self.journal.record_op(&op, None);
             self.client.send_op(&op);
+            changed = true;
+        }
+        for d in viewer.take_label_outbox() {
+            self.journal.record_label(&d);
+            self.client.send_label(&d);
             changed = true;
         }
         if self.last_cursor != Some(viewer.cursor) {
@@ -142,6 +154,10 @@ impl Session {
                 Event::Cursor { author, world } => viewer.peer_cursor(author, world),
                 Event::PeerJoined { author, name } => viewer.peer_joined(author, name),
                 Event::PeerLeft { author } => viewer.peer_left(author),
+                Event::Label(d) => {
+                    self.journal.record_label(&d);
+                    viewer.apply_label_def(&d);
+                }
                 Event::Error(e) => self.error = Some(e),
             }
         }

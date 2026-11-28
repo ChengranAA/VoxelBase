@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use vb_seg::{OpId, StrokeOp};
 
-use crate::protocol::{StrokeWire, encode};
+use crate::protocol::{LabelWire, StrokeWire, encode};
 use crate::server::read_records;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,6 +22,7 @@ enum Entry {
     Identity { author: u32 },
     Op { op: StrokeWire, seq: Option<u64> },
     Ack { lamport: u64, seq: u64 },
+    Label(LabelWire),
 }
 
 /// What a journal held.
@@ -30,6 +31,8 @@ pub struct Restored {
     pub author: u32,
     /// Every op in the order it was applied, with its sequence if known.
     pub ops: Vec<(StrokeOp, Option<u64>)>,
+    /// Label table changes (own and others'), latest per label.
+    pub labels: Vec<vb_seg::LabelDef>,
 }
 
 impl Restored {
@@ -43,6 +46,15 @@ impl Restored {
             }
         }
         v.into_iter().collect()
+    }
+
+    /// Own label changes (resent on connect; the server keeps the newest).
+    pub fn own_labels(&self) -> Vec<vb_seg::LabelDef> {
+        self.labels
+            .iter()
+            .filter(|d| d.stamp.author == self.author)
+            .cloned()
+            .collect()
     }
 
     /// Own ops the server has not acknowledged.
@@ -78,6 +90,7 @@ impl Journal {
         let entries: Vec<Entry> = read_records(path)?;
         let mut restored = Restored::default();
         let mut index: HashMap<OpId, usize> = HashMap::new();
+        let mut labels: BTreeMap<u16, vb_seg::LabelDef> = BTreeMap::new();
         for e in &entries {
             match e {
                 Entry::Identity { author } => restored.author = *author,
@@ -95,6 +108,15 @@ impl Journal {
                         }
                     }
                 }
+                Entry::Label(l) => {
+                    let d = l.decode();
+                    match labels.get(&d.id) {
+                        Some(cur) if cur.stamp >= d.stamp => {}
+                        _ => {
+                            labels.insert(d.id, d);
+                        }
+                    }
+                }
                 Entry::Ack { lamport, seq } => {
                     let id = OpId {
                         lamport: *lamport,
@@ -106,6 +128,7 @@ impl Journal {
                 }
             }
         }
+        restored.labels = labels.into_values().collect();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -130,6 +153,9 @@ impl Journal {
                 op: StrokeWire::encode(op),
                 seq: *seq,
             })?;
+        }
+        for d in &restored.labels {
+            write(&Entry::Label(LabelWire::encode(d)))?;
         }
         file.sync_data()?;
         let file = OpenOptions::new().append(true).open(path)?;
@@ -163,6 +189,10 @@ impl Journal {
             op: StrokeWire::encode(op),
             seq,
         });
+    }
+
+    pub fn record_label(&mut self, def: &vb_seg::LabelDef) {
+        self.append(&Entry::Label(LabelWire::encode(def)));
     }
 
     pub fn record_ack(&mut self, id: OpId, seq: u64) {
@@ -284,5 +314,38 @@ mod tests {
         let a: std::collections::HashSet<u32> = (0..50).map(|_| random_author()).collect();
         assert!(a.len() > 45);
         assert!(!a.contains(&0));
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    #[test]
+    fn label_changes_are_restored_latest_first_and_own_ones_resent() {
+        let p = std::env::temp_dir().join(format!("vb-journal-labels-{}/j", std::process::id()));
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+        let def = |id, l, a, name: &str| vb_seg::LabelDef {
+            id,
+            stamp: OpId {
+                lamport: l,
+                author: a,
+            },
+            info: Some(vb_seg::LabelInfo::new(name, [1, 2, 3])),
+        };
+        {
+            let (mut j, _) = Journal::open(&p, Some(7)).unwrap();
+            j.record_label(&def(4, 1, 7, "mine"));
+            j.record_label(&def(4, 3, 9, "theirs, newer"));
+            j.record_label(&def(5, 2, 7, "other"));
+            j.record_label(&def(4, 2, 7, "mine, older than theirs"));
+        }
+        let (_, r) = Journal::open(&p, None).unwrap();
+        assert_eq!(r.labels.len(), 2);
+        assert_eq!(r.labels[0].info.as_ref().unwrap().name, "theirs, newer");
+        let own: Vec<u16> = r.own_labels().iter().map(|d| d.id).collect();
+        assert_eq!(own, vec![5]);
+        // Compaction keeps them.
+        assert_eq!(Journal::open(&p, None).unwrap().1.labels, r.labels);
     }
 }

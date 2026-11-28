@@ -24,7 +24,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::protocol::{
-    ClientMsg, PROTOCOL, PeerInfo, SeqOp, ServerMsg, StrokeWire, decode, encode,
+    ClientMsg, LabelWire, PROTOCOL, PeerInfo, SeqOp, ServerMsg, StrokeWire, decode, encode,
 };
 
 struct Peer {
@@ -38,8 +38,17 @@ struct Room {
     log: Vec<StrokeWire>,
     /// (author, lamport) → seq, for deduplication.
     index: HashMap<(u32, u64), u64>,
+    /// The label table: latest def per label id.
+    table: std::collections::BTreeMap<u16, LabelWire>,
     peers: HashMap<u32, Peer>,
     file: Option<File>,
+}
+
+/// What a room's log file holds.
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Record {
+    Op(StrokeWire),
+    Label(LabelWire),
 }
 
 impl Room {
@@ -60,21 +69,38 @@ impl Room {
         if let Some(&seq) = self.index.get(&(op.author, op.lamport)) {
             return (seq, false);
         }
-        if let Some(f) = &mut self.file {
-            let b = encode(&op);
-            let ok = f
-                .write_all(&(b.len() as u32).to_le_bytes())
-                .and_then(|_| f.write_all(&b))
-                .and_then(|_| f.flush());
-            if let Err(e) = ok {
-                eprintln!("voxelbase-server: writing op log: {e}");
-            }
-        }
+        let op = self.persist(Record::Op(op));
+        let Record::Op(op) = op else { unreachable!() };
         self.log.push(op);
         let seq = self.head();
         let op = &self.log[seq as usize - 1];
         self.index.insert((op.author, op.lamport), seq);
         (seq, true)
+    }
+
+    fn persist(&mut self, r: Record) -> Record {
+        if let Some(f) = &mut self.file {
+            let b = encode(&r);
+            let ok = f
+                .write_all(&(b.len() as u32).to_le_bytes())
+                .and_then(|_| f.write_all(&b))
+                .and_then(|_| f.flush());
+            if let Err(e) = ok {
+                eprintln!("voxelbase-server: writing room log: {e}");
+            }
+        }
+        r
+    }
+
+    /// Store a label def if it is newer than the table's. Returns whether it was.
+    fn store_label(&mut self, l: LabelWire) -> bool {
+        if self.table.get(&l.id).is_some_and(|cur| !l.newer_than(cur)) {
+            return false;
+        }
+        let r = self.persist(Record::Label(l));
+        let Record::Label(l) = r else { unreachable!() };
+        self.table.insert(l.id, l);
+        true
     }
 
     /// Ops a client with version vector `have` lacks, in sequence order.
@@ -133,19 +159,33 @@ impl Rooms {
             let mut room = Room {
                 log: Vec::new(),
                 index: HashMap::new(),
+                table: Default::default(),
                 peers: HashMap::new(),
                 file: None,
             };
             if let Some(dir) = &self.data_dir {
                 std::fs::create_dir_all(dir)?;
-                let path = dir.join(format!("{name}.ops"));
-                for op in read_records::<StrokeWire>(&path)? {
-                    room.store(op);
+                let path = dir.join(format!("{name}.v{PROTOCOL}.log"));
+                for r in read_records::<Record>(&path)? {
+                    match r {
+                        Record::Op(op) => {
+                            room.store(op);
+                        }
+                        Record::Label(l) => {
+                            room.store_label(l);
+                        }
+                    }
                 }
                 // Rewrite cleanly so a truncated tail or duplicates do not linger.
                 let mut f = File::create(&path)?;
-                for op in &room.log {
-                    let b = encode(op);
+                let records = room
+                    .log
+                    .iter()
+                    .cloned()
+                    .map(Record::Op)
+                    .chain(room.table.values().cloned().map(Record::Label));
+                for r in records {
+                    let b = encode(&r);
                     f.write_all(&(b.len() as u32).to_le_bytes())?;
                     f.write_all(&b)?;
                 }
@@ -269,6 +309,7 @@ async fn session(socket: WebSocket, state: Shared) {
             head: r.head(),
             missing: r.missing(&have),
             peers,
+            labels: r.table.values().cloned().collect(),
         })
     })();
     let welcome = match welcome {
@@ -332,6 +373,27 @@ async fn session(socket: WebSocket, state: Shared) {
                 }
                 if let Some(p) = r.peers.get(&author) {
                     let _ = p.tx.send(ServerMsg::Ack { lamport, seq });
+                }
+            }
+            ClientMsg::Label(l) => {
+                if l.author != author {
+                    if let Some(p) = r.peers.get(&author) {
+                        let _ = p.tx.send(ServerMsg::Error(
+                            "label author does not match connection".into(),
+                        ));
+                    }
+                    continue;
+                }
+                let id = l.id;
+                if r.store_label(l) {
+                    // To everyone, the sender included (its acknowledgement).
+                    let msg = ServerMsg::Label(r.table[&id].clone());
+                    for p in r.peers.values() {
+                        let _ = p.tx.send(msg.clone());
+                    }
+                } else if let (Some(p), Some(cur)) = (r.peers.get(&author), r.table.get(&id)) {
+                    // Superseded: tell the sender what won.
+                    let _ = p.tx.send(ServerMsg::Label(cur.clone()));
                 }
             }
             ClientMsg::Cursor { world } => {

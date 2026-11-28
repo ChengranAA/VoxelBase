@@ -33,7 +33,8 @@ struct Key {
 }
 
 /// What per-vertex colours depend on.
-pub(crate) type ColorKey = (u64, crate::qc::Coloring, u64);
+/// (mesh generation, colouring, thickness field version, palette version).
+pub(crate) type ColorKey = (u64, crate::qc::Coloring, u64, u64);
 /// Per chunk (in `chunks()` order), per vertex.
 pub(crate) type VertexColorCache = Vec<Vec<[u8; 3]>>;
 
@@ -263,7 +264,7 @@ impl Viewer {
         let c = s.camera;
         let key = Key {
             generation: s.mesher.generation(),
-            coloring: (s.coloring, s.field_gen),
+            coloring: (s.coloring, s.field_gen ^ (self.palette_generation << 32)),
             camera: [
                 c.target[0],
                 c.target[1],
@@ -277,7 +278,12 @@ impl Viewer {
         };
         let mut last = s.last.borrow_mut();
         if last.as_ref().is_none_or(|(k, _)| *k != key) {
-            let ckey = (s.mesher.generation(), s.coloring, s.field_gen);
+            let ckey = (
+                s.mesher.generation(),
+                s.coloring,
+                s.field_gen,
+                self.palette_generation,
+            );
             let mut cache = s.colors.borrow_mut();
             if cache.as_ref().is_none_or(|(k, _)| *k != ckey) {
                 use rayon::prelude::*;
