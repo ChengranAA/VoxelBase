@@ -38,7 +38,7 @@ crates/
 ├── vb-seg      brick 化 label volume、StrokeOp、LWW 合并、个人撤销、智能笔刷
 ├── vb-mesh     (计划) 增量 Surface Nets、厚度/曲率/拓扑检查
 ├── vb-store    (计划) Zarr 缓存与多分辨率金字塔
-├── vb-render   (计划) wgpu 切片渲染、brick 缓存/虚拟纹理、网格显示
+├── vb-render   wgpu 无头切片渲染 + CPU 参考实现 + 视觉回归；(计划) brick 缓存、网格显示
 ├── vb-sync     (计划) 协作协议与服务器
 └── vb-app      (计划) GPUI 界面
 ```
@@ -124,13 +124,24 @@ StrokeOp {
 - 多人光标、跟随模式、区域认领（软锁）、编辑归属热图
 - 协作 QC：任务队列、双盲重复评分、κ 一致性、分歧仲裁、CSV / BIDS derivatives 导出
 
-## 10. 路线图
+## 10. 界面测试策略：离屏渲染 + 视觉回归
+
+所有像素都由 `vb-render` 离屏生成，GPUI 只负责显示图像和处理输入。
+
+- **双重基准**：每个测试视图既与 CPU 参考实现（同一套数学）比对，捕捉着色器错误；又与 `tests/golden/*.png` 比对，捕捉意外改动
+- **容差**：每通道 ≤2，且超差像素 ≤0.2%（不同 GPU 的 FMA 会让个别体素边界的最近邻采样翻转）
+- **无显示器 CI**：Linux 上用 Mesa lavapipe（软件 Vulkan）运行
+- 失败时把 actual / expected / diff 三张图写到 `target/visual-diff/`
+- 有意修改后用 `UPDATE_GOLDEN=1` 重新生成
+- GPUI 外壳（布局、面板）计划在 Xvfb 下截图，做同样的回归
+
+## 11. 路线图
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| 0 | GPUI 嵌入 wgpu 视口（mac + Linux）；Zarr + brick 流式加载 | 待做 |
+| 0 | 离屏切片渲染 + 视觉回归（**已实现**，vb-render）；GPUI 外壳；Zarr + brick 流式加载 | 进行中 |
 | 1 | 核心 viewer：三视图、斜切片、窗宽窗位、colormap、overlay；场景文档 | 待做 |
-| 2 | 分割：brick label volume、StrokeOp、撤销、智能笔刷、rim 模式 | **核心模型已实现**（vb-seg） |
+| 2 | 分割：brick label volume、StrokeOp、撤销、智能笔刷、rim 模式 | **核心模型 + 自适应/测地线笔刷 + 边界推拉已实现**（vb-seg） |
 | 3 | 3D QC：增量 Surface Nets、联动、厚度/拓扑 | 待做 |
 | 4 | 协作：同步服务器、多人光标、协作 QC | 待做 |
 | 5 | 实时分层预览、4D/instacorr、WASM 插件、AI 笔刷 | 待做 |
