@@ -216,3 +216,116 @@ fn protected_labels_are_not_overwritten() {
     }
     assert_eq!(r.labels.get([5, 1, 0]), rim::GM);
 }
+
+mod smart {
+    use super::*;
+    use crate::boundary::{BoundaryNudge, Direction};
+    use crate::geodesic::GeodesicBrush;
+
+    #[test]
+    fn geodesic_fills_a_sphere_in_homogeneous_tissue() {
+        let img = phantom();
+        let b = GeodesicBrush {
+            radius_mm: 4.0,
+            ..Default::default()
+        };
+        let c = [8, 18, 17]; // deep in WM
+        let got = b.voxels(&img, c);
+        let sphere = brush::sphere(c, 4.0, [0.8; 3], DIMS);
+        assert!(
+            got.len() as f64 > 0.8 * sphere.len() as f64,
+            "{} vs {}",
+            got.len(),
+            sphere.len()
+        );
+        assert!(got.len() <= sphere.len());
+    }
+
+    #[test]
+    fn geodesic_stops_at_edges() {
+        let img = phantom();
+        let b = GeodesicBrush {
+            radius_mm: 6.0,
+            ..Default::default()
+        };
+        let got = b.voxels(&img, [17, 18, 17]);
+        assert!(got.iter().all(|v| v[0] < 20));
+        assert!(got.len() > 100);
+    }
+
+    #[test]
+    fn geodesic_does_not_jump_a_thin_dark_sulcus() {
+        // Same intensity on both sides of a single dark voxel plane.
+        let mut img = phantom();
+        for k in 0..34 {
+            for j in 0..36 {
+                img.set([10, j, k], 800.0);
+                for i in 11..20 {
+                    img.set([i, j, k], 3000.0);
+                }
+            }
+        }
+        let got = GeodesicBrush {
+            radius_mm: 5.0,
+            ..Default::default()
+        }
+        .voxels(&img, [8, 18, 17]);
+        assert!(got.iter().all(|v| v[0] < 10), "crossed the sulcus");
+    }
+
+    fn wm_block() -> LabelVolume {
+        let mut dense = Volume::filled(DIMS, Affine::from_spacing([0.8; 3]), rim::GM);
+        for k in 0..34 {
+            for j in 0..36 {
+                for i in 0..20 {
+                    dense.set([i, j, k], rim::WM_BORDER);
+                }
+            }
+        }
+        LabelVolume::from_dense(&dense)
+    }
+
+    fn nudge(direction: Direction, steps: u32) -> BoundaryNudge {
+        BoundaryNudge {
+            radius_mm: 3.0,
+            label: rim::WM_BORDER,
+            replace_with: rim::GM,
+            direction,
+            steps,
+            protect: vec![rim::CSF_BORDER],
+        }
+    }
+
+    #[test]
+    fn grow_moves_boundary_out_inside_sphere_only() {
+        let lv = wm_block();
+        let w = nudge(Direction::Grow, 1).writes(&lv, [20, 18, 17]);
+        assert!(!w.is_empty());
+        assert!(w.iter().all(|&(v, l)| v[0] == 20 && l == rim::WM_BORDER));
+        let sphere = brush::sphere([20, 18, 17], 3.0, [0.8; 3], DIMS);
+        assert!(w.iter().all(|(v, _)| sphere.contains(v)));
+
+        let mut r = Replica::new(1, lv);
+        r.commit(w);
+        assert_eq!(r.labels.get([20, 18, 17]), rim::WM_BORDER);
+        assert_eq!(r.labels.get([21, 18, 17]), rim::GM);
+        assert_eq!(r.labels.get([20, 2, 2]), rim::GM, "outside the brush");
+    }
+
+    #[test]
+    fn shrink_two_steps_and_protection() {
+        let lv = wm_block();
+        let w = nudge(Direction::Shrink, 2).writes(&lv, [19, 18, 17]);
+        let xs: std::collections::BTreeSet<u32> = w.iter().map(|(v, _)| v[0]).collect();
+        assert_eq!(xs.into_iter().collect::<Vec<_>>(), vec![18, 19]);
+        assert!(w.iter().all(|&(_, l)| l == rim::GM));
+
+        let mut r = Replica::new(1, lv);
+        r.commit(vec![([20, 18, 17], rim::CSF_BORDER)]);
+        let w = nudge(Direction::Grow, 1).writes(&r.labels, [20, 18, 17]);
+        assert!(
+            !w.iter().any(|(v, _)| *v == [20, 18, 17]),
+            "CSF is protected"
+        );
+    }
+}

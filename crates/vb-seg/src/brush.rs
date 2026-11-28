@@ -34,6 +34,29 @@ fn sphere_iter(
     })
 }
 
+/// Mean and standard deviation of finite voxels within `radius_mm` of
+/// `center` (at least one voxel radius). Sigma is floored so a perfectly
+/// flat neighbourhood still admits tiny noise.
+pub fn local_stats(image: &Volume<f32>, center: Voxel, radius_mm: f64) -> Option<(f64, f64)> {
+    let spacing = image.spacing();
+    let min_sp = spacing.iter().cloned().fold(f64::INFINITY, f64::min);
+    let (mut n, mut sum, mut sum2) = (0usize, 0f64, 0f64);
+    for v in sphere_iter(center, radius_mm.max(min_sp), spacing, image.dims) {
+        let x = image.get(v) as f64;
+        if x.is_finite() {
+            n += 1;
+            sum += x;
+            sum2 += x * x;
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    let mean = sum / n as f64;
+    let var = (sum2 / n as f64 - mean * mean).max(0.0);
+    Some((mean, var.sqrt().max(mean.abs() * 1e-3).max(1e-6)))
+}
+
 /// Plain spherical brush.
 pub fn sphere(center: Voxel, radius_mm: f64, spacing: [f64; 3], dims: Dims) -> Vec<Voxel> {
     sphere_iter(center, radius_mm, spacing, dims).collect()
@@ -65,28 +88,11 @@ impl Default for AdaptiveBrush {
 
 impl AdaptiveBrush {
     pub fn voxels(&self, image: &Volume<f32>, center: Voxel) -> Vec<Voxel> {
-        let spacing = image.spacing();
-        let min_sp = spacing.iter().cloned().fold(f64::INFINITY, f64::min);
-        let sample_r = self.sample_radius_mm.max(min_sp);
-
-        let (mut n, mut sum, mut sum2) = (0usize, 0f64, 0f64);
-        for v in sphere_iter(center, sample_r, spacing, image.dims) {
-            let x = image.get(v) as f64;
-            if x.is_finite() {
-                n += 1;
-                sum += x;
-                sum2 += x * x;
-            }
-        }
-        if n == 0 {
+        let Some((mean, sigma)) = local_stats(image, center, self.sample_radius_mm) else {
             return Vec::new();
-        }
-        let mean = sum / n as f64;
-        let var = (sum2 / n as f64 - mean * mean).max(0.0);
-        // Floor sigma so a perfectly flat neighbourhood still admits tiny noise.
-        let sigma = var.sqrt().max(mean.abs() * 1e-3).max(1e-6);
+        };
         let (lo, hi) = (mean - self.k * sigma, mean + self.k * sigma);
-        self.grow(image, center, spacing, |x| x >= lo && x <= hi)
+        self.grow(image, center, image.spacing(), |x| x >= lo && x <= hi)
     }
 
     fn grow(
