@@ -354,6 +354,10 @@ const ICONS: &[(&str, &str)] = &[
         r##"<path d="M3 9l5-5 6 6-5 5z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 9h8" stroke="#000" stroke-width="1.5"/><path d="M15 12c0 1.5-.8 2.5-1.5 2.5S12 13.5 12 12l1.5-2z" fill="#000"/>"##,
     ),
     (
+        "lasso",
+        r##"<path d="M9 3c4 0 7 2 7 4.5S13 12 9 12 2 10 2 7.5 5 3 9 3z" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="2.5 1.8"/><path d="M5 11.5c-1 1.5-.5 3 1 3.5" fill="none" stroke="#000" stroke-width="1.5"/>"##,
+    ),
+    (
         "eye",
         r##"<path d="M1.5 9C3.5 5 6 3.5 9 3.5S14.5 5 16.5 9c-2 4-4.5 5.5-7.5 5.5S3.5 13 1.5 9z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><circle cx="9" cy="9" r="2.3" fill="#000"/>"##,
     ),

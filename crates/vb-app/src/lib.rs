@@ -13,6 +13,7 @@ mod layout;
 mod qc;
 mod session;
 mod surface;
+mod tools;
 mod viewer;
 
 pub use conflicts::{CONFLICT_COLOR, ConflictGroup};

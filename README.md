@@ -94,7 +94,12 @@ Details in `docs/DESIGN.md` §14.1.
 Tools: navigate (v), brush (b), adaptive brush (a), geodesic brush (g), grow /
 shrink a border (o / i), fill (f). `d` toggles 2D/3D, `k` protects other labels,
 `e` erases. Shift+click draws a straight line from the end of the last stroke;
-alt+click picks the label under the pointer.
+alt+click picks the label under the pointer. `p` is a lasso fill; `z`
+interpolates the active label between drawn slices; the tool card has an
+intensity window (paint only within a value range) and merge / replace for the
+label under the crosshair. Labels have names, colours, visibility and locks,
+are shared with collaborators, and load / save as ITK-SNAP tables (FreeSurfer
+LUTs import too).
 
 ## Build
 

@@ -57,8 +57,9 @@ options:
 view:  left click/drag = crosshair (navigate tool), right click/drag = crosshair,
        wheel = slice, ctrl+wheel or +/- = zoom, 0 = reset view,
        l = toggle labels, c = cycle colormap
-edit:  v / b / a / g / o / i / f = navigate, brush, adaptive, geodesic, grow,
-       shrink, fill (t cycles them); shift+click = straight line from the
+edit:  v / b / a / g / o / i / f / p = navigate, brush, adaptive, geodesic, grow,
+       shrink, fill, lasso (t cycles them); z = interpolate the active label
+       between drawn slices; shift+click = straight line from the
        last stroke, alt+click = pick the label under the pointer,
        1-9 = label, e = erase, [ / ] = brush size, d = 2D/3D,
        k = keep other labels, esc = cancel stroke,
@@ -478,6 +479,8 @@ impl VoxelBase {
             (_, _, "o") => v.edit.tool = Tool::Grow,
             (_, _, "i") => v.edit.tool = Tool::Shrink,
             (_, _, "f") => v.edit.tool = Tool::Fill,
+            (_, _, "p") => v.edit.tool = Tool::Lasso,
+            (_, _, "z") => return v.interpolate_label().is_some() || v.notice.is_some(),
             (_, _, "e") => v.edit.erase = !v.edit.erase,
             (_, _, "d") => v.edit.three_d = !v.edit.three_d,
             (_, _, "k") => v.edit.overwrite = !v.edit.overwrite,
@@ -529,6 +532,132 @@ impl VoxelBase {
     }
 
     // --- Panels -------------------------------------------------------------
+
+    /// Restrict painting to an intensity range (e.g. only white matter).
+    fn intensity_window(&self, cx: &mut Context<Self>) -> Div {
+        let v = &self.viewer;
+        let (lo, hi) = v.window;
+        let step = ((hi - lo) / 40.0).max(1e-6);
+        let mut body = div().flex().flex_col().gap(px(8.0)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .text_size(px(13.0))
+                .child(
+                    ui::switch("iwin", v.edit.intensity.is_some()).on_click(Self::act(
+                        cx,
+                        move |v| {
+                            v.edit.intensity = match v.edit.intensity {
+                                Some(_) => None,
+                                // Start around the value under the crosshair.
+                                None => {
+                                    let x = v
+                                        .cursor_voxel()
+                                        .map_or((lo + hi) / 2.0, |c| v.image.value(c));
+                                    Some((x - 4.0 * step, x + 4.0 * step))
+                                }
+                            }
+                        },
+                    )),
+                )
+                .child("仅绘制强度范围内")
+                .child(div().flex_1())
+                .children(v.edit.intensity.map(|(a, b)| {
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(c(AMBER))
+                        .child(format!("{a:.0} – {b:.0}"))
+                })),
+        );
+        if v.edit.intensity.is_some() {
+            let mut nudge = |id: &'static str, label: &'static str, f: fn(&mut (f32, f32), f32)| {
+                ui::raised(id, 7.0)
+                    .h(px(26.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.0))
+                    .text_color(c(TEXT))
+                    .child(label)
+                    .on_click(Self::act(cx, move |v| {
+                        if let Some(w) = &mut v.edit.intensity {
+                            f(w, step);
+                            if w.0 > w.1 {
+                                *w = (w.1, w.0);
+                            }
+                        }
+                    }))
+            };
+            let (a, b) = (
+                nudge("iw-lo-", "下限 −", |w, s| w.0 -= s),
+                nudge("iw-lo+", "下限 +", |w, s| w.0 += s),
+            );
+            let (c2, d) = (
+                nudge("iw-hi-", "上限 −", |w, s| w.1 -= s),
+                nudge("iw-hi+", "上限 +", |w, s| w.1 += s),
+            );
+            body = body.child(
+                div()
+                    .flex()
+                    .gap(px(4.0))
+                    .child(a)
+                    .child(b)
+                    .child(div().flex_1())
+                    .child(c2)
+                    .child(d),
+            );
+        }
+        body
+    }
+
+    /// Interpolate between slices; merge the label under the crosshair.
+    fn label_actions(&self, cx: &mut Context<Self>) -> Div {
+        let action = |id: &'static str, label: &'static str, key: &'static str| {
+            ui::raised(id, 7.0)
+                .flex_1()
+                .h(px(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .text_size(px(12.0))
+                .text_color(c(TEXT))
+                .child(label)
+                .child(div().text_size(px(10.0)).text_color(c(TEXT_3)).child(key))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(ui::caption("标签操作"))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.0))
+                    .child(
+                        action("act-interp", "层间插值", "Z").on_click(Self::act(cx, |v| {
+                            v.interpolate_label();
+                        })),
+                    )
+                    .child(
+                        action("act-merge", "合并此块", "").on_click(Self::act(cx, |v| {
+                            v.merge_label_at_cursor(true);
+                        })),
+                    )
+                    .child(
+                        action("act-merge-all", "全部替换", "").on_click(Self::act(cx, |v| {
+                            v.merge_label_at_cursor(false);
+                        })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3))
+                    .child("合并/替换：把十字线处的标签改成当前标签（擦除模式下删除）"),
+            )
+    }
 
     /// The label table: select, recolour, show / hide, lock, rename, add,
     /// remove, import and export.
@@ -1239,7 +1368,7 @@ impl VoxelBase {
                 .mb(px(2.0))
                 .child(t)
         };
-        let tools: [(&str, &'static str, &'static str, Tool); 7] = [
+        let tools: [(&str, &'static str, &'static str, Tool); 8] = [
             ("t-nav", "nav", "V", Tool::Navigate),
             ("t-brush", "brush", "B", Tool::Paint(BrushKind::Sphere)),
             ("t-adapt", "adapt", "A", Tool::Paint(BrushKind::Adaptive)),
@@ -1247,6 +1376,7 @@ impl VoxelBase {
             ("t-grow", "grow", "O", Tool::Grow),
             ("t-shrink", "shrink", "I", Tool::Shrink),
             ("t-fill", "fill", "F", Tool::Fill),
+            ("t-lasso", "lasso", "P", Tool::Lasso),
         ];
         let mut rail = ui::glass(14.0)
             .size_full()
@@ -1376,8 +1506,9 @@ impl VoxelBase {
             Tool::Grow => "边界外推",
             Tool::Shrink => "边界内收",
             Tool::Fill => "填充",
+            Tool::Lasso => "套索填充",
         };
-        let tool_name = if e.erase && matches!(e.tool, Tool::Paint(_) | Tool::Fill) {
+        let tool_name = if e.erase && matches!(e.tool, Tool::Paint(_) | Tool::Fill | Tool::Lasso) {
             format!("{tool_name} · 擦除")
         } else {
             tool_name.to_string()
@@ -1495,7 +1626,9 @@ impl VoxelBase {
                     .child("保护其他标签")
                     .child(div().flex_1())
                     .child(div().text_size(px(11.0)).text_color(c(TEXT_3)).child("K")),
-            );
+            )
+            .child(self.intensity_window(cx))
+            .child(self.label_actions(cx));
         let tool = ui::card()
             .child(ui::section_head("02", format!("工具 · {tool_name}"), None))
             .child(tool_body);

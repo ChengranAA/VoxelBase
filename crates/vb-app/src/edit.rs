@@ -36,6 +36,8 @@ pub enum Tool {
     Shrink,
     /// Flood the clicked label's connected region (on the slice, or in 3D).
     Fill,
+    /// Draw an outline; its inside is filled on the voxel slice.
+    Lasso,
 }
 
 /// Largest region a 3D fill may change (larger ones almost always leak).
@@ -51,7 +53,7 @@ pub struct Mods {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 7] = [
+    pub const ALL: [Tool; 8] = [
         Tool::Navigate,
         Tool::Paint(BrushKind::Sphere),
         Tool::Paint(BrushKind::Adaptive),
@@ -59,6 +61,7 @@ impl Tool {
         Tool::Grow,
         Tool::Shrink,
         Tool::Fill,
+        Tool::Lasso,
     ];
 
     pub fn next(self) -> Tool {
@@ -75,12 +78,13 @@ impl Tool {
             Tool::Grow => "grow border",
             Tool::Shrink => "shrink border",
             Tool::Fill => "fill",
+            Tool::Lasso => "lasso",
         }
     }
 
     /// Whether the tool has a radius (and shows a brush outline).
     pub fn uses_brush(self) -> bool {
-        !matches!(self, Tool::Navigate | Tool::Fill)
+        !matches!(self, Tool::Navigate | Tool::Fill | Tool::Lasso)
     }
 }
 
@@ -103,6 +107,9 @@ pub struct EditSettings {
     pub shrink_fill: u16,
     /// Largest region a 3D fill may change.
     pub fill_limit_3d: usize,
+    /// Only paint voxels whose intensity lies in this range (erasing is
+    /// not restricted).
+    pub intensity: Option<(f32, f32)>,
 }
 
 impl Default for EditSettings {
@@ -117,11 +124,17 @@ impl Default for EditSettings {
             adaptive_k: 1.5,
             shrink_fill: rim::GM,
             fill_limit_3d: FILL_LIMIT_3D,
+            intensity: None,
         }
     }
 }
 
 impl EditSettings {
+    /// The label tools write: `label`, or 0 when erasing.
+    pub fn paint_label_value(&self) -> u16 {
+        self.paint_label()
+    }
+
     fn paint_label(&self) -> u16 {
         if self.erase { 0 } else { self.label }
     }
@@ -132,14 +145,17 @@ impl EditSettings {
             return false;
         }
         match self.tool {
-            Tool::Paint(_) | Tool::Fill if self.erase => current != self.label,
-            Tool::Paint(_) | Tool::Fill | Tool::Grow => current != 0 && current != self.label,
+            Tool::Paint(_) | Tool::Fill | Tool::Lasso if self.erase => current != self.label,
+            Tool::Paint(_) | Tool::Fill | Tool::Lasso | Tool::Grow => {
+                current != 0 && current != self.label
+            }
             _ => false,
         }
     }
 
     pub fn describe(&self) -> String {
-        let action = if self.erase && matches!(self.tool, Tool::Paint(_) | Tool::Fill) {
+        let action = if self.erase && matches!(self.tool, Tool::Paint(_) | Tool::Fill | Tool::Lasso)
+        {
             "erase"
         } else {
             "label"
@@ -257,6 +273,9 @@ impl Viewer {
 
     /// Drop a stroke in progress without committing it.
     pub fn cancel_stroke(&mut self) -> bool {
+        if self.lasso.take().is_some() {
+            return true;
+        }
         let Some(stroke) = self.stroke.take() else {
             return false;
         };
@@ -362,7 +381,7 @@ impl Viewer {
         let r = e.radius_mm;
 
         let writes: Vec<(Voxel, u16)> = match e.tool {
-            Tool::Navigate => return false,
+            Tool::Navigate | Tool::Lasso => return false,
             Tool::Fill => {
                 let l = e.paint_label();
                 let current = self.seg.labels.get(center);
@@ -381,7 +400,15 @@ impl Viewer {
                 };
                 match flood(&self.seg.labels, center, scope, limit) {
                     FillResult::Region(r) => {
-                        let changes: Vec<_> = r.into_iter().map(|v| (v, l)).collect();
+                        let window = if l == 0 { None } else { e.intensity };
+                        let changes: Vec<_> = r
+                            .into_iter()
+                            .filter(|&v| {
+                                window
+                                    .is_none_or(|(lo, hi)| (lo..=hi).contains(&self.image.value(v)))
+                            })
+                            .map(|v| (v, l))
+                            .collect();
                         self.notice = None;
                         self.mark_dirty(changes.iter().map(|&(v, _)| BrickCoord::of(v)));
                         self.stroke
@@ -459,7 +486,13 @@ impl Viewer {
             .into_iter()
             .filter(|&(v, l)| {
                 let cur = overlay.label(v);
-                cur != l && !e.protected(cur) && !table.is_locked(cur) && (e.three_d || on_slice(v))
+                cur != l
+                    && !e.protected(cur)
+                    && !table.is_locked(cur)
+                    && (l == 0
+                        || e.intensity
+                            .is_none_or(|(lo, hi)| (lo..=hi).contains(&self.image.value(v))))
+                    && (e.three_d || on_slice(v))
             })
             .collect();
 

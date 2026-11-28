@@ -88,6 +88,8 @@ pub struct Viewer {
     pub(crate) stroke: Option<Stroke>,
     /// Where the last brush stroke ended, for shift-click lines.
     pub(crate) line_from: Option<(Plane, [f64; 3])>,
+    /// Lasso outline being drawn.
+    pub(crate) lasso: Option<crate::tools::Lasso>,
     /// Label colours / visibility from the table, for the renderers.
     pub palette: vb_render::Palette,
     /// Bumped when `palette` changes (the GPU copy must be refreshed).
@@ -195,6 +197,7 @@ impl Viewer {
             stroke: None,
             conflict_focus: None,
             line_from: None,
+            lasso: None,
             notice: None,
             outbox: Vec::new(),
             label_dirty: BTreeSet::new(),
@@ -290,6 +293,9 @@ impl Viewer {
         if button == Button::Secondary || self.edit.tool == Tool::Navigate {
             return self.point(layout, x, y);
         }
+        if self.edit.tool == Tool::Lasso {
+            return self.lasso_begin(layout, x, y);
+        }
         self.stroke_begin(layout, x, y)
     }
 
@@ -304,6 +310,7 @@ impl Viewer {
         self.hover = layout.pane_at(x, y).map(|_| (x, y));
         let hover_changed = old_hover != self.hover && self.edit.tool.uses_brush();
         match held {
+            Some(Button::Primary) if self.lasso.is_some() => self.lasso_extend(x, y),
             Some(Button::Primary) if self.stroke.is_some() => {
                 self.stroke_extend(layout, x, y) || hover_changed
             }
@@ -317,6 +324,9 @@ impl Viewer {
     pub fn pointer_up(&mut self) -> Option<StrokeOp> {
         if self.surface_up().is_some() {
             return None;
+        }
+        if self.lasso.is_some() {
+            return self.lasso_end();
         }
         self.stroke_end()
     }
@@ -587,6 +597,7 @@ impl Viewer {
             let view = self.view(plane, r);
             let mut img = render(&view);
             self.draw_conflicts(plane, &view, &mut img, &conflicts);
+            self.draw_lasso(plane, &mut img);
             self.draw_peer_cursors(plane, &view, &mut img);
             self.draw_brush_outline(layout, plane, r, &mut img);
             out.push((plane, r, img));

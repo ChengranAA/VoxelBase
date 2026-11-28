@@ -725,3 +725,101 @@ fn qc_colouring_and_topology() {
     }
     let _ = layout;
 }
+
+/// Lasso (P) in the real window, then interpolation between slices (Z).
+#[test]
+fn lasso_and_interpolation() {
+    if std::env::var_os("VB_GUI_TEST").is_none() {
+        eprintln!("skipping GUI test (set VB_GUI_TEST=1)");
+        return;
+    }
+    let (img, lab) = mp2rage_phantom();
+    let mut model = Viewer::new(img, Some(lab));
+    let layout = Layout::new(W, H);
+    let (_, ax) = layout.panes[0];
+    let s = Session::start();
+    s.capture_matching("lasso_start", &model.compose_cpu(W, H));
+
+    // A pentagon outline with label 9.
+    s.key("p");
+    s.key("9");
+    model.edit.tool = Tool::Lasso;
+    model.edit.label = 9;
+    let (cx, cy) = (ax.x + ax.w / 2, ax.y + ax.h / 2);
+    let pts = [
+        (cx - 40, cy - 20),
+        (cx, cy - 45),
+        (cx + 40, cy - 20),
+        (cx + 25, cy + 30),
+        (cx - 25, cy + 30),
+    ];
+    s.xdotool(&[
+        "mousemove",
+        "--window",
+        &s.window,
+        &pts[0].0.to_string(),
+        &pts[0].1.to_string(),
+    ]);
+    s.xdotool(&["mousedown", "1"]);
+    model.pointer_down(&layout, pts[0].0 as f64, pts[0].1 as f64, Button::Primary);
+    for p in &pts[1..] {
+        s.xdotool(&[
+            "mousemove",
+            "--window",
+            &s.window,
+            &p.0.to_string(),
+            &p.1.to_string(),
+        ]);
+        model.pointer_move(&layout, p.0 as f64, p.1 as f64, Some(Button::Primary));
+    }
+    s.xdotool(&["mouseup", "1"]);
+    let op = model.pointer_up().expect("lasso filled");
+    assert!(op.writes.len() > 500);
+    model.hover = Some((pts[4].0 as f64, pts[4].1 as f64));
+    s.capture_matching("lasso_filled", &model.compose_cpu(W, H));
+
+    // Two slices further up, a smaller lasso; Z fills the slice between.
+    for _ in 0..2 {
+        s.wheel(cx, cy, 4);
+    }
+    model.scroll(&layout, cx as f64, cy as f64, 2);
+    let small = [
+        (cx - 20, cy - 10),
+        (cx + 20, cy - 10),
+        (cx + 20, cy + 15),
+        (cx - 20, cy + 15),
+    ];
+    s.xdotool(&[
+        "mousemove",
+        "--window",
+        &s.window,
+        &small[0].0.to_string(),
+        &small[0].1.to_string(),
+    ]);
+    s.xdotool(&["mousedown", "1"]);
+    model.pointer_down(
+        &layout,
+        small[0].0 as f64,
+        small[0].1 as f64,
+        Button::Primary,
+    );
+    for p in &small[1..] {
+        s.xdotool(&[
+            "mousemove",
+            "--window",
+            &s.window,
+            &p.0.to_string(),
+            &p.1.to_string(),
+        ]);
+        model.pointer_move(&layout, p.0 as f64, p.1 as f64, Some(Button::Primary));
+    }
+    s.xdotool(&["mouseup", "1"]);
+    model.pointer_up().expect("second lasso");
+    s.key("z");
+    model.interpolate_label().expect("interpolated");
+    // Show the interpolated slice.
+    s.wheel(cx, cy, 5);
+    model.scroll(&layout, cx as f64, cy as f64, -1);
+    model.hover = Some((small[3].0 as f64, small[3].1 as f64));
+    s.capture_matching("lasso_interpolated", &model.compose_cpu(W, H));
+}
