@@ -1,27 +1,57 @@
-//! Design tokens and building blocks of the glass UI (see the design
-//! canvas: neutral ground, frosted-glass panels, raised controls, inset
-//! wells, thick-glass floats). GPUI has no in-window backdrop blur, so
-//! "glass" is the design's reduced-transparency form: a 72% tint with an
-//! edge highlight and a soft drop shadow.
+//! Design tokens and building blocks of the UI, after Nothing's design
+//! language (see `docs/design/nothing-study.md` and `tokens.json`):
+//!
+//! - monochrome chrome on an ink ground with a faint dot grid; colour is
+//!   reserved for data (labels, QC scales);
+//! - yellow is the single primary action (Save); red marks live states and
+//!   "asked for you", always as a dot, never as text;
+//! - Geist for text, Geist Mono for labels, Doto (dot matrix) for numbers;
+//! - frosted panels. GPUI has no in-window backdrop blur, so the panel is
+//!   the design's reduced-transparency form: #181818 at 86%.
 
 use std::borrow::Cow;
 
 use gpui::{
-    AnyElement, AssetSource, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Svg, div, hsla, point, px, rgba, svg,
+    AnyElement, AssetSource, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, Svg, canvas,
+    div, point, px, rgba, size, svg,
 };
 
 // --- Colours --------------------------------------------------------------
 
-pub const BG: u32 = 0x1A1C1F;
-pub const TEXT: u32 = 0xE8EAED;
-pub const TEXT_2: u32 = 0xB7BDC4;
-pub const TEXT_3: u32 = 0x8E959E;
-pub const AMBER: u32 = 0xF5B700;
-pub const GREEN: u32 = 0x3DD68C;
-pub const BLUE: u32 = 0x4C9AFF;
-pub const RED: u32 = 0xFF6B4A;
+/// Window ground.
+pub const INK: u32 = 0x040404;
+/// Inset wells, inputs, viewport title strips.
+pub const SURFACE: u32 = 0x0A0A0A;
+/// Panels.
+pub const PANEL: u32 = 0x181818;
+/// Primary text, selected controls.
+pub const TEXT: u32 = 0xF4F4F4;
+pub const TEXT_2: u32 = 0xB1B3B3;
+pub const TEXT_3: u32 = 0x9B9D9D;
+/// Captions and group labels (≥ 4.5:1 on PANEL).
+pub const TEXT_4: u32 = 0x858787;
+/// The single primary action.
+pub const SIGNAL: u32 = 0xFFC700;
+/// Live / asked-for-you dots.
+pub const LIVE: u32 = 0xC8102E;
+pub const SANS: &str = "Geist";
+pub const MONO: &str = "Geist Mono";
+pub const DOT: &str = "Doto";
+
+/// Fonts embedded in the binary (SIL OFL 1.1, see `assets/fonts`).
+pub fn fonts() -> Vec<Cow<'static, [u8]>> {
+    vec![
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/Geist-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/Geist-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/Geist-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!(
+            "../../../assets/fonts/GeistMono-Regular.ttf"
+        )),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/GeistMono-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../../../assets/fonts/Doto-Bold.ttf")),
+    ]
+}
 
 pub fn c(hex: u32) -> Rgba {
     rgba((hex << 8) | 0xFF)
@@ -32,144 +62,117 @@ pub fn ca(hex: u32, a: f32) -> Rgba {
     rgba((hex << 8) | ((a.clamp(0.0, 1.0) * 255.0).round() as u32))
 }
 
-fn shadow(y: f32, blur: f32, alpha: f32) -> BoxShadow {
-    BoxShadow {
-        color: hsla(0.0, 0.0, 0.0, alpha),
-        offset: point(px(0.0), px(y)),
-        blur_radius: px(blur),
-        spread_radius: px(0.0),
-    }
+/// A hairline: white at `a`.
+pub fn line(a: f32) -> Rgba {
+    ca(0xFFFFFF, a)
+}
+
+// --- Type -------------------------------------------------------------------
+
+/// Uppercase Geist Mono: labels, buttons, captions of numbers.
+pub fn mono(text: impl Into<SharedString>, size_px: f32) -> Div {
+    let t: SharedString = text.into();
+    div()
+        .font_family(MONO)
+        .text_size(px(size_px))
+        .child(SharedString::from(t.to_uppercase()))
+}
+
+/// A dot-matrix number (Doto): coordinates, intensities, sizes, counts.
+pub fn dots(text: impl Into<SharedString>, size_px: f32) -> Div {
+    div()
+        .font_family(DOT)
+        .font_weight(FontWeight::BOLD)
+        .text_size(px(size_px))
+        .line_height(px(size_px * 1.1))
+        .child(text.into())
 }
 
 // --- Materials --------------------------------------------------------------
 
-/// L1: a glass panel (header, rail, inspector, footer).
+/// A frosted panel (header, rail, inspector sections, footer).
 pub fn glass(radius: f32) -> Div {
     div()
         .relative()
-        .bg(ca(0x24272C, 0.72))
+        .bg(ca(PANEL, 0.86))
         .border_1()
-        .border_color(ca(0xFFFFFF, 0.09))
+        .border_color(line(0.10))
         .rounded(px(radius))
-        .shadow(vec![shadow(12.0, 32.0, 0.40), shadow(1.0, 2.0, 0.5)])
-        .child(highlight(radius))
 }
 
-/// The 1 px top edge highlight that makes a surface read as glass.
-pub fn highlight(radius: f32) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left(px(radius))
-        .right(px(radius))
-        .h(px(1.0))
-        .bg(ca(0xFFFFFF, 0.10))
-}
-
-/// A thin glass layer inside a panel (inspector sections).
+/// An inspector section: its own frosted panel.
 pub fn card() -> Div {
-    div()
-        .relative()
-        .bg(ca(0xFFFFFF, 0.035))
-        .border_1()
-        .border_color(ca(0xFFFFFF, 0.07))
-        .rounded(px(10.0))
-        .child(highlight(10.0).bg(ca(0xFFFFFF, 0.07)))
+    glass(8.0).pb(px(4.0))
 }
 
-/// An inset well: readouts, tracks, selected / pressed states.
+/// An inset well: readouts, tracks, inputs.
 pub fn well(radius: f32) -> Div {
     div()
-        .bg(ca(0x000000, 0.32))
+        .bg(c(SURFACE))
         .border_1()
-        .border_color(ca(0x000000, 0.35))
-        .rounded(px(radius))
+        .border_color(line(0.08))
+        .rounded(px(radius.min(6.0)))
 }
 
-/// A raised glass control with hover and press (press = goes inset).
-pub fn raised(id: impl Into<ElementId>, radius: f32) -> Stateful<Div> {
+/// A secondary control: hairline outline, no fill; hover lifts the fill.
+pub fn raised(id: impl Into<ElementId>, _radius: f32) -> Stateful<Div> {
     div()
         .id(id)
         .relative()
-        .bg(ca(0xFFFFFF, 0.07))
         .border_1()
-        .border_color(ca(0xFFFFFF, 0.10))
-        .rounded(px(radius))
-        .shadow(vec![shadow(1.0, 2.0, 0.35)])
+        .border_color(line(0.14))
+        .rounded(px(4.0))
         .cursor_pointer()
-        .hover(|s| s.bg(ca(0xFFFFFF, 0.12)))
-        .active(|s| s.bg(ca(0x000000, 0.30)).border_color(ca(0x000000, 0.35)))
-        .child(highlight(radius).bg(ca(0xFFFFFF, 0.14)))
+        .hover(|s| s.bg(line(0.06)).border_color(line(0.24)))
+        .active(|s| s.bg(line(0.12)))
 }
 
-/// The amber primary button.
+/// The yellow primary button (only Save uses it).
 pub fn primary(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .relative()
-        .h(px(32.0))
+        .h(px(34.0))
         .px(px(14.0))
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .rounded(px(9.0))
-        .bg(gpui::linear_gradient(
-            180.0,
-            gpui::linear_color_stop(c(0xFFCB3D), 0.0),
-            gpui::linear_color_stop(c(0xF0AB00), 1.0),
-        ))
-        .border_1()
-        .border_color(ca(0x6E5000, 0.7))
-        .shadow(vec![BoxShadow {
-            color: Hsla::from(ca(AMBER, 0.22)),
-            offset: point(px(0.0), px(4.0)),
-            blur_radius: px(14.0),
-            spread_radius: px(0.0),
-        }])
-        .text_color(c(0x16120A))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(13.0))
+        .gap(px(10.0))
+        .rounded(px(4.0))
+        .bg(c(SIGNAL))
+        .text_color(c(INK))
+        .font_family(MONO)
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(12.0))
         .cursor_pointer()
-        .hover(|s| s.bg(c(0xFFCF4A)))
-        .active(|s| s.bg(c(0xE0A000)))
-        .child(highlight(9.0).bg(ca(0xFFFFFF, 0.55)))
+        .hover(|s| s.bg(c(0xFFD233)))
+        .active(|s| s.bg(c(0xE6B300)))
 }
 
-/// A switch: inset track, raised knob; amber when on.
+/// A switch: outlined track; on = paper track with an ink knob.
 pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
-    let track = if on {
-        div()
-            .bg(ca(AMBER, 0.85))
-            .border_1()
-            .border_color(ca(0x785A00, 0.6))
-            .rounded(px(11.0))
-    } else {
-        well(11.0)
-    };
-    track
+    div()
         .id(id)
         .relative()
-        .w(px(38.0))
-        .h(px(22.0))
+        .w(px(36.0))
+        .h(px(20.0))
         .flex_none()
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(if on { c(TEXT) } else { line(0.24) })
+        .bg(if on { c(TEXT) } else { c(SURFACE) })
         .cursor_pointer()
         .child(
             div()
                 .absolute()
-                .top(px(2.0))
-                .left(px(if on { 18.0 } else { 2.0 }))
-                .size(px(16.0))
-                .rounded(px(8.0))
-                .bg(gpui::linear_gradient(
-                    180.0,
-                    gpui::linear_color_stop(c(0xFFFFFF), 0.0),
-                    gpui::linear_color_stop(c(0xD3D7DC), 1.0),
-                ))
-                .shadow(vec![shadow(1.0, 3.0, 0.6)]),
+                .top(px(3.0))
+                .left(px(if on { 19.0 } else { 3.0 }))
+                .size(px(12.0))
+                .rounded(px(6.0))
+                .bg(if on { c(INK) } else { c(TEXT_3) }),
         )
 }
 
-/// One segment of a segmented control (selected = raised bright glass).
+/// One segment of a segmented control (selected = paper, ink text).
 pub fn segment(id: impl Into<ElementId>, label: &str, on: bool) -> Stateful<Div> {
     let base = div()
         .id(id)
@@ -178,86 +181,84 @@ pub fn segment(id: impl Into<ElementId>, label: &str, on: bool) -> Stateful<Div>
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(7.0))
+        .rounded(px(4.0))
         .text_size(px(12.0))
-        .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .child(label.to_string());
     if on {
-        base.bg(ca(0xFFFFFF, 0.16))
-            .border_1()
-            .border_color(ca(0xFFFFFF, 0.14))
-            .text_color(c(0xFFFFFF))
-            .shadow(vec![shadow(1.0, 3.0, 0.45)])
+        base.bg(c(TEXT))
+            .text_color(c(INK))
+            .font_weight(FontWeight::MEDIUM)
     } else {
-        base.text_color(c(0xA9B0B8))
-            .hover(|s| s.text_color(c(0xFFFFFF)))
+        base.text_color(c(TEXT_3))
+            .hover(|s| s.text_color(c(TEXT)).bg(line(0.06)))
     }
 }
 
-/// Inset track holding segments.
+/// Outlined track holding segments.
 pub fn segmented() -> Div {
-    well(9.0).flex().gap(px(2.0)).p(px(2.0)).h(px(32.0))
+    div()
+        .flex()
+        .gap(px(3.0))
+        .p(px(3.0))
+        .h(px(34.0))
+        .border_1()
+        .border_color(line(0.12))
+        .rounded(px(6.0))
 }
 
-/// A 44 px tool button: hover = raised; current = pressed in + amber bar.
+/// A 40 px tool button: outlined; current = paper with an ink icon and a
+/// red live dot.
 pub fn tool(
     id: impl Into<ElementId>,
     icon_name: &'static str,
     key: &'static str,
     on: bool,
 ) -> Stateful<Div> {
-    let colour = if on { c(AMBER) } else { c(TEXT_2) };
     let mut b = div()
         .id(id)
         .relative()
-        .size(px(44.0))
+        .size(px(40.0))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(10.0))
+        .rounded(px(4.0))
         .border_1()
         .cursor_pointer()
-        .child(icon(icon_name).size(px(18.0)).text_color(colour))
+        .child(
+            icon(icon_name)
+                .size(px(16.0))
+                .text_color(if on { c(INK) } else { c(TEXT) }),
+        )
         .child(
             div()
                 .absolute()
-                .right(px(4.0))
-                .bottom(px(2.0))
-                .text_size(px(9.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if on { c(AMBER) } else { c(TEXT_3) })
+                .right(px(3.0))
+                .bottom(px(1.0))
+                .font_family(MONO)
+                .text_size(px(8.0))
+                .text_color(if on { ca(INK, 0.6) } else { c(TEXT_4) })
                 .child(key),
         );
     if on {
-        b = b
-            .bg(ca(0x000000, 0.40))
-            .border_color(ca(0x000000, 0.40))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(-8.0))
-                    .top(px(11.0))
-                    .bottom(px(11.0))
-                    .w(px(3.0))
-                    .rounded(px(2.0))
-                    .bg(c(AMBER))
-                    .shadow(vec![BoxShadow {
-                        color: Hsla::from(ca(AMBER, 0.6)),
-                        offset: point(px(0.0), px(0.0)),
-                        blur_radius: px(8.0),
-                        spread_radius: px(0.0),
-                    }]),
-            );
+        b = b.bg(c(TEXT)).border_color(c(TEXT)).child(
+            div()
+                .absolute()
+                .top(px(4.0))
+                .right(px(4.0))
+                .size(px(5.0))
+                .rounded(px(2.5))
+                .bg(c(LIVE)),
+        );
     } else {
         b = b
-            .border_color(ca(0xFFFFFF, 0.0))
-            .hover(|s| s.bg(ca(0xFFFFFF, 0.09)).border_color(ca(0xFFFFFF, 0.10)));
+            .border_color(line(0.14))
+            .hover(|s| s.bg(line(0.06)).border_color(line(0.28)));
     }
     b
 }
 
-/// Section header: number, title, optional right-hand element.
+/// Section header: "01 / TITLE" in mono, optional right-hand element.
 pub fn section_head(
     number: &str,
     title: impl Into<SharedString>,
@@ -268,17 +269,19 @@ pub fn section_head(
         .px(px(14.0))
         .flex()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(8.0))
         .child(
             div()
+                .font_family(MONO)
                 .text_size(px(11.0))
-                .text_color(c(TEXT_3))
-                .child(number.to_string()),
+                .text_color(c(TEXT_4))
+                .child(format!("{number} /")),
         )
         .child(
             div()
                 .text_size(px(13.0))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c(TEXT))
                 .child(title.into()),
         )
         .child(div().flex_1())
@@ -289,11 +292,11 @@ pub fn section_head(
 pub fn caption(text: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(12.0))
-        .text_color(c(TEXT_2))
+        .text_color(c(TEXT_3))
         .child(text.into())
 }
 
-/// A key-value readout row (inside a well).
+/// A key-value readout row: mono key, value.
 pub fn readout(key: &str, value: impl IntoElement) -> Div {
     div()
         .flex()
@@ -303,7 +306,9 @@ pub fn readout(key: &str, value: impl IntoElement) -> Div {
         .child(
             div()
                 .w(px(44.0))
-                .text_color(c(TEXT_3))
+                .font_family(MONO)
+                .text_size(px(10.0))
+                .text_color(c(TEXT_4))
                 .child(key.to_string()),
         )
         .child(value)
@@ -311,10 +316,66 @@ pub fn readout(key: &str, value: impl IntoElement) -> Div {
 
 pub fn swatch(colour: u32, round: bool) -> Div {
     div()
-        .size(px(12.0))
-        .rounded(px(if round { 6.0 } else { 3.0 }))
+        .size(px(10.0))
+        .rounded(px(if round { 5.0 } else { 2.0 }))
         .bg(c(colour))
         .flex_none()
+}
+
+/// A status dot.
+pub fn dot(colour: Rgba, d: f32) -> Div {
+    div()
+        .size(px(d))
+        .rounded(px(d / 2.0))
+        .bg(colour)
+        .flex_none()
+}
+
+/// The ink ground with a faint 24 px dot grid (drawn, not an image).
+pub fn dot_grid() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        |bounds, _, window, _| {
+            let step = 24.0f32;
+            let colour = ca(0xFFFFFF, 0.07);
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let mut y = step / 2.0;
+            while y < h {
+                let mut x = step / 2.0;
+                while x < w {
+                    let b = gpui::Bounds::new(
+                        bounds.origin + point(px(x - 1.0), px(y - 1.0)),
+                        size(px(2.0), px(2.0)),
+                    );
+                    window.paint_quad(gpui::fill(b, colour).corner_radii(px(1.0)));
+                    x += step;
+                }
+                y += step;
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// Nothing's Glyph as ambient status: rows of dots, each 0..1 brightness
+/// or a red "asked for you" dot (`None` = off).
+pub fn glyph(rows: &[[Option<Rgba>; 8]]) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .px(px(6.0))
+        .py(px(4.0))
+        .border_1()
+        .border_color(line(0.12))
+        .rounded(px(4.0))
+        .children(rows.iter().map(|row| {
+            div().flex().gap(px(2.0)).children(
+                row.iter()
+                    .map(|d| dot(d.unwrap_or(ca(0xFFFFFF, 0.14)), 4.0)),
+            )
+        }))
 }
 
 pub fn icon(name: &'static str) -> Svg {

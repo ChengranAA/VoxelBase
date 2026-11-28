@@ -48,3 +48,12 @@ the same kind: Geist and Geist Mono (which Nothing itself uses) and Doto
 6. **Signals.** Yellow is the single primary action (Save). Red marks live
    states and "asked for you", always as a dot and never as text (red on
    ink is below 4.5:1).
+
+## Status
+
+Implemented in the GPUI shell (`crates/vb-app/src/bin/voxelbase/ui.rs`).
+Deviations from the canvas: GPUI has no in-window backdrop blur, so panels
+are #181818 at 86% instead of 62% + blur; Doto is embedded as a static bold
+instance with round dots (ROND 100); crosshair, lasso path and open-note
+markers on the image use the signal red.
+

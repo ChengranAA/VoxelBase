@@ -33,8 +33,8 @@ struct Params {
 // Per label below SEQUENTIAL_BASE: packed RGBA8, alpha scales the opacity.
 @group(0) @binding(6) var<storage, read> palette: array<u32>;
 
-const CROSSHAIR = vec3<f32>(0.961, 0.718, 0.0);
-const CROSSHAIR_ALPHA = 0.7;
+const CROSSHAIR = vec3<f32>(0.784, 0.063, 0.180);
+const CROSSHAIR_ALPHA = 0.85;
 
 fn colormap(code: u32, t: f32) -> vec3<f32> {
     if code == 1u {

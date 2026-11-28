@@ -7,9 +7,9 @@ pub const MAX_LEVELS: usize = 12;
 use crate::view::View;
 use vb_core::Affine;
 
-/// Signal amber #F5B700 (the UI's accent).
-pub(crate) const CROSSHAIR: [f32; 3] = [0.961, 0.718, 0.0];
-pub(crate) const CROSSHAIR_ALPHA: f32 = 0.7;
+/// Crosshair: signal red #C8102E (live marker; colour is otherwise data).
+pub(crate) const CROSSHAIR: [f32; 3] = [0.784, 0.063, 0.180];
+pub(crate) const CROSSHAIR_ALPHA: f32 = 0.85;
 
 /// Uniform block, laid out exactly like `Params` in the shader.
 #[repr(C)]

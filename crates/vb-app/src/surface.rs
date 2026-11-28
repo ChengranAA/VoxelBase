@@ -19,8 +19,8 @@ use crate::viewer::Viewer;
 pub const LARGE_VOLUME: u64 = 8 << 20;
 
 /// Background of the 3D pane.
-pub const SURFACE_BACKGROUND: [u8; 3] = [12, 13, 15];
-const CROSSHAIR: [u8; 3] = [245, 183, 0];
+pub const SURFACE_BACKGROUND: [u8; 3] = [2, 2, 2];
+const CROSSHAIR: [u8; 3] = [200, 16, 46];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Key {

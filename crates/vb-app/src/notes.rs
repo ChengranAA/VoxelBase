@@ -8,7 +8,8 @@ use vb_seg::{Note, NoteDef, OpId};
 
 use crate::viewer::{Viewer, dot};
 
-pub const NOTE_OPEN: [u8; 3] = [245, 183, 0];
+/// Open note markers: signal red ("look here"); resolved ones grey.
+pub const NOTE_OPEN: [u8; 3] = [200, 16, 46];
 pub const NOTE_DONE: [u8; 3] = [120, 126, 134];
 
 pub fn now_secs() -> u64 {

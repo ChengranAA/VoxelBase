@@ -399,7 +399,8 @@ impl Viewer {
     }
 }
 
-const LASSO: [u8; 3] = [245, 183, 0];
+/// Lasso path: signal red, like every live marker on the image.
+const LASSO: [u8; 3] = [200, 16, 46];
 
 #[cfg(test)]
 mod tests {

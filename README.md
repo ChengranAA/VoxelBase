@@ -26,9 +26,12 @@ cargo run --release -p vb-app -- [image.nii.gz] [--labels rim.nii.gz]
 cargo run --release -p vb-app -- --screenshot out.png --size 1200x900   # no window
 ```
 
-The shell follows the design canvas: a neutral grey ground, frosted-glass
-panels (header, tool rail, inspector, status bar) with raised controls and
-inset wells, and opaque viewports whose images are never overlaid. Behaviour
+The shell follows Nothing's design language (see
+`docs/design/nothing-study.md`): an ink ground with a faint dot grid, frosted
+monochrome panels, Geist / Geist Mono / Doto (dot-matrix numbers) embedded in
+the binary, colour reserved for data, yellow only for Save and red only as
+status dots. A 3×8 dot "glyph" in the header shows who is here, sync state and
+notes addressed to you. Images are never overlaid. Behaviour
 lives in `vb_app::Viewer`; the look lives in `src/bin/voxelbase/ui.rs`.
 
 Opening an image converts it once into a brick cache (`--cache DIR`, default
