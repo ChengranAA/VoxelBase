@@ -26,6 +26,11 @@ cargo run --release -p vb-app -- [image.nii.gz] [--labels rim.nii.gz]
 cargo run --release -p vb-app -- --screenshot out.png --size 1200x900   # no window
 ```
 
+The shell follows the design canvas: a neutral grey ground, frosted-glass
+panels (header, tool rail, inspector, status bar) with raised controls and
+inset wells, and opaque viewports whose images are never overlaid. Behaviour
+lives in `vb_app::Viewer`; the look lives in `src/bin/voxelbase/ui.rs`.
+
 Opening an image converts it once into a brick cache (`--cache DIR`, default
 `~/.cache/voxelbase`); later opens reuse it, and only the bricks on screen are
 read and sent to the GPU, so volumes larger than RAM or VRAM work. Without an
@@ -36,7 +41,7 @@ a prototype; its layout and styling will be replaced, the behaviour lives in
 | | |
 |---|---|
 | view | left drag = crosshair (navigate tool), right drag = crosshair (any tool), wheel = one slice, ctrl+wheel or `+`/`-` = zoom, `0` reset, `l` labels on/off, `c` colormap |
-| tools | `t` cycles navigate → brush → adaptive → geodesic → grow border → shrink border |
+| tools | `v` navigate, `b` brush, `a` adaptive, `g` geodesic, `o` grow border, `i` shrink border (`t` cycles); all also on the tool rail |
 | edit | `1`–`9` label, `e` erase, `[` `]` brush size (mm), `d` 2D/3D, `k` keep other labels, `esc` cancel stroke |
 | layers | `y` show cortical layers from the rim (1 CSF border, 2 WM border, 3 GM), updated live while editing; `u` equivolume / equidistant; `,` `.` fewer / more layers |
 | history | ctrl+z undo, ctrl+shift+z / ctrl+y redo (own edits only), ctrl+s save (`--save FILE`) |

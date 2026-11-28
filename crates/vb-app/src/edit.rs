@@ -432,6 +432,7 @@ mod tests {
         // Just outside the GM shell, so the brush covers labelled and background voxels.
         let gm = v.image.affine().apply([48.0 + 0.88 * 40.0, 48.0, 40.0]);
         let (px, py) = view.world_to_pixel(gm);
+        let (px, py) = (px + r.x as i64, py + r.y as i64);
         v.edit.label = 7;
         v.edit.radius_mm = 4.0;
         v.edit.overwrite = false;
@@ -475,6 +476,7 @@ mod tests {
         let view = v.view(Plane::Axial, r);
         let p = v.image.affine().apply([48.0 + 0.62 * 40.0, 48.0, 40.0]);
         let (px, py) = view.world_to_pixel(p);
+        let (px, py) = (px + r.x as i64, py + r.y as i64);
         let before = painted(&v, rim::WM_BORDER).len();
         v.pointer_down(&l, px as f64, py as f64, Button::Primary);
         for _ in 0..5 {

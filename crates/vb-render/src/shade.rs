@@ -7,7 +7,8 @@ pub const MAX_LEVELS: usize = 12;
 use crate::view::View;
 use vb_core::Affine;
 
-pub(crate) const CROSSHAIR: [f32; 3] = [1.0, 0.85, 0.2];
+/// Signal amber #F5B700 (the UI's accent).
+pub(crate) const CROSSHAIR: [f32; 3] = [0.961, 0.718, 0.0];
 pub(crate) const CROSSHAIR_ALPHA: f32 = 0.7;
 
 /// Uniform block, laid out exactly like `Params` in the shader.
@@ -150,9 +151,9 @@ pub(crate) fn label_color(l: u32, steps: f32) -> [f32; 3] {
         return sequential_color(l - vb_core::SEQUENTIAL_LABEL_BASE as u32, steps);
     }
     match l {
-        1 => [0.25, 0.55, 1.0], // CSF border
-        2 => [1.0, 0.35, 0.3],  // WM border
-        3 => [0.3, 0.9, 0.4],   // GM
+        1 => [0.298, 0.604, 1.0],   // CSF border #4C9AFF
+        2 => [1.0, 0.42, 0.29],     // WM border #FF6B4A
+        3 => [0.224, 0.753, 0.541], // GM #39C08A
         _ => {
             let h = fract(l as f32 * 0.618_034);
             let k = [1.0, 2.0 / 3.0, 1.0 / 3.0];

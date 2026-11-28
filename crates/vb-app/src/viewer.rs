@@ -9,7 +9,7 @@ use vb_render::{Colormap, Image, Plane, View};
 use vb_seg::{LabelVolume, Replica, StrokeOp};
 
 use crate::edit::{EditSettings, Overlay, Stroke, Tool};
-use crate::layout::{BACKGROUND, Layout};
+use crate::layout::{BACKGROUND, Layout, Rect};
 use vb_layers::{LayerField, LayerParams, Method};
 
 /// Mouse buttons the viewer distinguishes.
@@ -49,14 +49,14 @@ pub struct Peer {
 
 /// Distinct colours for collaborators' cursors.
 const PEER_COLORS: [[u8; 3]; 8] = [
-    [255, 99, 132],
-    [54, 162, 235],
-    [255, 206, 86],
-    [75, 192, 120],
-    [153, 102, 255],
-    [255, 159, 64],
+    [61, 214, 140],
+    [76, 154, 255],
+    [255, 138, 61],
+    [192, 140, 255],
+    [255, 210, 77],
     [0, 200, 200],
     [230, 120, 230],
+    [255, 99, 132],
 ];
 
 pub fn peer_color(author: u32) -> [u8; 3] {
@@ -83,6 +83,8 @@ pub struct Viewer {
     pub hover: Option<(f64, f64)>,
     /// Collaborators by author id.
     pub peers: BTreeMap<u32, Peer>,
+    /// The view last clicked (keyboard focus, highlighted frame).
+    pub active_plane: Plane,
     pub(crate) stroke: Option<Stroke>,
     /// Committed ops not yet sent to collaborators.
     pub(crate) outbox: Vec<StrokeOp>,
@@ -160,6 +162,7 @@ impl Viewer {
             edit: EditSettings::default(),
             hover: None,
             peers: BTreeMap::new(),
+            active_plane: Plane::Axial,
             stroke: None,
             outbox: Vec::new(),
             label_dirty: BTreeSet::new(),
@@ -221,6 +224,9 @@ impl Viewer {
     /// Pointer pressed. Returns whether anything changed.
     pub fn pointer_down(&mut self, layout: &Layout, x: f64, y: f64, button: Button) -> bool {
         self.hover = layout.pane_at(x, y).map(|_| (x, y));
+        if let Some((plane, _)) = layout.pane_at(x, y) {
+            self.active_plane = plane;
+        }
         if button == Button::Secondary || self.edit.tool == Tool::Navigate {
             return self.point(layout, x, y);
         }
@@ -457,9 +463,9 @@ impl Viewer {
         s
     }
 
-    /// The views of all panes for a frame of `width`×`height`.
-    pub fn views(&self, width: u32, height: u32) -> Vec<View> {
-        Layout::new(width, height)
+    /// The views of all panes in `layout`.
+    pub fn views_in(&self, layout: &Layout) -> Vec<View> {
+        layout
             .panes
             .iter()
             .filter(|(_, r)| r.w > 0 && r.h > 0)
@@ -467,24 +473,42 @@ impl Viewer {
             .collect()
     }
 
-    /// Render the whole frame. `render` draws one pane (GPU or CPU).
-    pub fn compose(
+    /// The views of all panes for a frame of `width`×`height` (scale 1).
+    pub fn views(&self, width: u32, height: u32) -> Vec<View> {
+        self.views_in(&Layout::new(width, height))
+    }
+
+    /// Render each slice view with its overlays (brush outline, collaborator
+    /// cursors). `render` draws one view (GPU or CPU). The UI places each
+    /// image at its rect.
+    pub fn compose_panes(
         &self,
-        width: u32,
-        height: u32,
+        layout: &Layout,
         mut render: impl FnMut(&View) -> Image,
-    ) -> Image {
+    ) -> Vec<(Plane, Rect, Image)> {
+        let mut out = Vec::new();
+        for (plane, r) in layout.panes {
+            if r.w == 0 || r.h == 0 {
+                continue;
+            }
+            let view = self.view(plane, r);
+            let mut img = render(&view);
+            self.draw_peer_cursors(plane, &view, &mut img);
+            self.draw_brush_outline(layout, plane, r, &mut img);
+            out.push((plane, r, img));
+        }
+        out
+    }
+
+    /// The panes composited into one frame on the window background (scale 1).
+    pub fn compose(&self, width: u32, height: u32, render: impl FnMut(&View) -> Image) -> Image {
         let layout = Layout::new(width, height);
         let mut out = Image {
             width,
             height,
             rgba: BACKGROUND.repeat((width * height) as usize),
         };
-        for (plane, r) in layout.panes {
-            if r.w == 0 || r.h == 0 {
-                continue;
-            }
-            let pane = render(&self.view(plane, r));
+        for (_, r, pane) in self.compose_panes(&layout, render) {
             for y in 0..r.h {
                 let src = (4 * y * r.w) as usize;
                 let dst = (4 * ((r.y + y) * width + r.x)) as usize;
@@ -492,8 +516,6 @@ impl Viewer {
                     .copy_from_slice(&pane.rgba[src..src + 4 * r.w as usize]);
             }
         }
-        self.draw_peer_cursors(&layout, &mut out);
-        self.draw_brush_outline(&layout, &mut out);
         out
     }
 
@@ -506,54 +528,53 @@ impl Viewer {
         })
     }
 
-    /// A cross per collaborator in every pane: solid on the slice they are
-    /// on, dimmed when they are on another slice.
-    fn draw_peer_cursors(&self, layout: &Layout, out: &mut Image) {
+    /// A cross per collaborator: solid on the slice they are on, dimmed
+    /// when they are on another slice.
+    fn draw_peer_cursors(&self, plane: Plane, view: &View, img: &mut Image) {
         for (&author, peer) in &self.peers {
             let Some(p) = peer.cursor else { continue };
             let color = peer_color(author);
-            for (plane, r) in layout.panes {
-                let view = self.view(plane, r);
-                let n = normal(plane);
-                let depth = dot([0, 1, 2].map(|a| p[a] - view.center[a]), n).abs();
-                let c = if depth <= self.step * 0.5 {
-                    color
-                } else {
-                    color.map(|v| v / 2)
-                };
-                let (x, y) = view.world_to_pixel(p);
-                for d in -6i64..=6 {
-                    for (px, py) in [(x + d, y), (x, y + d)] {
-                        if d.abs() < 2 || px < 0 || py < 0 || px >= r.w as i64 || py >= r.h as i64 {
-                            continue;
-                        }
-                        let idx = 4
-                            * ((r.y as i64 + py) as u32 * out.width + (r.x as i64 + px) as u32)
-                                as usize;
-                        out.rgba[idx..idx + 3].copy_from_slice(&c);
+            let depth = dot([0, 1, 2].map(|a| p[a] - view.center[a]), normal(plane)).abs();
+            let c = if depth <= self.step * 0.5 {
+                color
+            } else {
+                color.map(|v| v / 2)
+            };
+            let (x, y) = view.world_to_pixel(p);
+            for d in -6i64..=6 {
+                for (px, py) in [(x + d, y), (x, y + d)] {
+                    if d.abs() < 2
+                        || px < 0
+                        || py < 0
+                        || px >= img.width as i64
+                        || py >= img.height as i64
+                    {
+                        continue;
                     }
+                    let idx = 4 * (py as u32 * img.width + px as u32) as usize;
+                    img.rgba[idx..idx + 3].copy_from_slice(&c);
                 }
             }
         }
     }
 
-    fn draw_brush_outline(&self, layout: &Layout, out: &mut Image) {
+    fn draw_brush_outline(&self, layout: &Layout, plane: Plane, r: Rect, img: &mut Image) {
         if !self.edit.tool.uses_brush() {
             return;
         }
         let Some((x, y)) = self.hover else { return };
-        let Some((plane, r)) = layout.pane_at(x, y) else {
+        if layout.pane_at(x, y).map(|(p, _)| p) != Some(plane) {
             return;
-        };
+        }
         let radius = self.edit.radius_mm / self.view(plane, r).mm_per_pixel;
-        let (cx, cy) = (x.floor() + 0.5, y.floor() + 0.5);
+        let (cx, cy) = (x.floor() + 0.5 - r.x as f64, y.floor() + 0.5 - r.y as f64);
         let n = ((radius * 8.0).ceil() as usize).clamp(16, 2048);
         for i in 0..n {
             let a = i as f64 / n as f64 * std::f64::consts::TAU;
             let (px, py) = (cx + radius * a.cos(), cy + radius * a.sin());
-            if r.contains(px, py) {
-                let idx = 4 * (py as u32 * out.width + px as u32) as usize;
-                out.rgba[idx..idx + 3].copy_from_slice(&BRUSH_RING);
+            if px >= 0.0 && py >= 0.0 && px < img.width as f64 && py < img.height as f64 {
+                let idx = 4 * (py as u32 * img.width + px as u32) as usize;
+                img.rgba[idx..idx + 3].copy_from_slice(&BRUSH_RING);
             }
         }
     }
@@ -595,7 +616,7 @@ mod tests {
         let l = Layout::new(600, 600);
         let z0 = v.cursor[2];
         let (_, r) = l.panes[0]; // axial
-        assert!(v.point(&l, (r.w / 2 + 40) as f64, (r.h / 2 - 20) as f64));
+        assert!(v.point(&l, (r.x + r.w / 2 + 40) as f64, (r.y + r.h / 2 - 20) as f64));
         assert_eq!(v.cursor[2], z0, "axial click keeps z");
         let mm = v.view(Plane::Axial, r).mm_per_pixel;
         assert!((v.cursor[0] - (v.pan[0] + 40.5 * mm)).abs() < mm);

@@ -31,7 +31,7 @@ struct Params {
 // Per level-0 brick: 0 = no labels, else label slot + 1.
 @group(0) @binding(5) var<storage, read> lpage: array<u32>;
 
-const CROSSHAIR = vec3<f32>(1.0, 0.85, 0.2);
+const CROSSHAIR = vec3<f32>(0.961, 0.718, 0.0);
 const CROSSHAIR_ALPHA = 0.7;
 
 fn colormap(code: u32, t: f32) -> vec3<f32> {
@@ -70,9 +70,9 @@ fn label_color(l: u32) -> vec3<f32> {
     if l >= SEQUENTIAL_BASE {
         return sequential_color(l - SEQUENTIAL_BASE, p.window.w);
     }
-    if l == 1u { return vec3<f32>(0.25, 0.55, 1.0); }
-    if l == 2u { return vec3<f32>(1.0, 0.35, 0.3); }
-    if l == 3u { return vec3<f32>(0.3, 0.9, 0.4); }
+    if l == 1u { return vec3<f32>(0.298, 0.604, 1.0); }
+    if l == 2u { return vec3<f32>(1.0, 0.42, 0.29); }
+    if l == 3u { return vec3<f32>(0.224, 0.753, 0.541); }
     let h = fract(f32(l) * 0.618034);
     let k = vec3<f32>(1.0, 2.0 / 3.0, 1.0 / 3.0);
     let q = clamp(abs(fract(h + k) * 6.0 - 3.0) - 1.0, vec3(0.0), vec3(1.0));

@@ -114,8 +114,8 @@ mod tests {
         view.label_opacity = 1.0;
         view.crosshair = Some([5.2, 3.5, 4.0]);
         let img = render_cpu(&v, Some(&l as &dyn LabelSource), &view);
-        assert_eq!(&img.pixel(0, 0)[..3], &[77, 230, 102]); // GM green
-        assert_eq!(img.pixel(5, 0)[0], 179); // crosshair column over black
+        assert_eq!(&img.pixel(0, 0)[..3], &[57, 192, 138]); // GM #39C08A
+        assert_eq!(img.pixel(5, 0)[0], 172); // amber crosshair column over black
         assert_eq!(img.pixel(1, 1), [0, 0, 0, 255]);
     }
 

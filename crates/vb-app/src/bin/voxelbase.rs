@@ -1,7 +1,11 @@
 //! VoxelBase GPUI shell.
 //!
-//! Pixels come from `vb-render` (GPU if available, CPU otherwise) via
-//! `Viewer::compose`; this file only displays the frame and maps input.
+//! Slice pixels come from `vb-render` (GPU if available, CPU otherwise) via
+//! `Viewer::compose_panes`; this file lays out the glass UI from the design
+//! canvas around them and maps input. Behaviour lives in `vb_app::Viewer`.
+
+#[path = "voxelbase/ui.rs"]
+mod ui;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -9,15 +13,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, RenderImage, ScrollDelta, ScrollWheelEvent,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, size,
+    Animation, AnimationExt, AnyElement, App, Application, Bounds, ClickEvent, Context, Div,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, RenderImage, ScrollDelta, ScrollWheelEvent, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, img, prelude::*, px, size,
 };
 
-use vb_app::{Button, Layout, Session, Viewer};
-use vb_core::BrickSource;
+use ui::{AMBER, BG, BLUE, GREEN, RED, TEXT, TEXT_2, TEXT_3, c, ca};
+use vb_app::{BrushKind, Button, Layout, Rect, Session, Tool, Viewer};
+use vb_core::{BrickSource, LabelSource};
 use vb_layers::Method;
-use vb_render::{Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, SliceRenderer, View, render_cpu};
+use vb_render::{
+    Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, Plane, SliceRenderer, View, render_cpu,
+};
 use vb_store::MemoryPyramid;
 
 const USAGE: &str = "\
@@ -42,7 +50,8 @@ options:
 view:  left click/drag = crosshair (navigate tool), right click/drag = crosshair,
        wheel = slice, ctrl+wheel or +/- = zoom, 0 = reset view,
        l = toggle labels, c = cycle colormap
-edit:  t = cycle tool (navigate, brush, adaptive, geodesic, grow, shrink),
+edit:  v / b / a / g / o / i = navigate, brush, adaptive, geodesic, grow, shrink
+       (t cycles them),
        1-9 = label, e = erase, [ / ] = brush size, d = 2D/3D,
        k = keep other labels, esc = cancel stroke,
 layers: y = cortical layers from the rim (1 CSF border, 2 WM border, 3 GM),
@@ -177,6 +186,8 @@ enum Backend {
     Cpu,
 }
 
+type Panes = Vec<(Plane, Rect, Image)>;
+
 impl Backend {
     fn new(source: Arc<dyn BrickSource>, viewer: &Viewer, force_cpu: bool) -> Self {
         if force_cpu {
@@ -205,23 +216,43 @@ impl Backend {
         }
     }
 
-    /// Render a frame. With `wait`, block until all bricks are resident.
-    /// Returns the frame and how many bricks are still streaming in.
-    fn frame(&mut self, viewer: &Viewer, w: u32, h: u32, wait: Option<Duration>) -> (Image, usize) {
+    /// Render every slice view of `layout`. With `wait`, block until all
+    /// bricks are resident. Returns the panes and how many bricks are still
+    /// streaming in.
+    fn panes(
+        &mut self,
+        viewer: &Viewer,
+        layout: &Layout,
+        wait: Option<Duration>,
+    ) -> (Panes, usize) {
         match self {
             Backend::Gpu(r, _) => {
-                let res = r.prepare(&viewer.views(w, h), wait);
-                let img = viewer.compose(w, h, |v: &View| {
+                let res = r.prepare(&viewer.views_in(layout), wait);
+                let panes = viewer.compose_panes(layout, |v: &View| {
                     r.render(v)
                         .unwrap_or_else(|_| render_cpu(&*viewer.image, Some(&*viewer.display()), v))
                 });
-                (img, res.missing)
+                (panes, res.missing)
             }
-            Backend::Cpu => (viewer.compose_cpu(w, h), 0),
+            Backend::Cpu => {
+                let display = viewer.display();
+                let labels = viewer.show_labels.then_some(&*display);
+                (
+                    viewer.compose_panes(layout, |v| render_cpu(&*viewer.image, labels, v)),
+                    0,
+                )
+            }
         }
     }
 
-    /// Push label changes (edits, previews, undo) to the GPU.
+    fn slots(&self) -> Option<usize> {
+        match self {
+            Backend::Gpu(r, _) => Some(r.pool_slots()),
+            Backend::Cpu => None,
+        }
+    }
+
+    /// Push overlay changes (edits, previews, undo, layers) to the GPU.
     fn sync_labels(&mut self, viewer: &mut Viewer) {
         let dirty = viewer.take_label_updates();
         let Backend::Gpu(r, generation) = self else {
@@ -251,17 +282,34 @@ fn to_render_image(img: Image) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
 }
 
+/// Rim labels offered in the inspector.
+const RIM_LABELS: [(u16, &str, u32); 3] = [
+    (1, "CSF 边界", BLUE),
+    (2, "WM 边界", RED),
+    (3, "灰质 GM", 0x39C08A),
+];
+
+const LAYER_RAMP: [u32; 6] = [0x46226A, 0x335F86, 0x2B8A8C, 0x3FA787, 0x9CC94A, 0xE5D33A];
+
 struct VoxelBase {
     viewer: Viewer,
     backend: Backend,
-    frame: Option<Arc<RenderImage>>,
+    /// Rendered slice views of the current frame.
+    panes: Vec<(Plane, Rect, Arc<RenderImage>)>,
     frame_size: (u32, u32),
+    scale: f64,
     dirty: bool,
     focus: FocusHandle,
     scroll_accum: f32,
     save_path: PathBuf,
-    /// Last save result, shown under the status.
-    message: Option<String>,
+    /// File name and geometry for the header.
+    title: String,
+    geometry: String,
+    /// (undo, redo) depth at the last save: anything else is unsaved.
+    saved_at: (usize, usize),
+    /// Feedback toast and its serial (to restart the animation / timer).
+    toast: Option<(String, bool, u64)>,
+    toast_serial: u64,
     /// Bricks still streaming in for the current frame.
     streaming: usize,
     refresh_scheduled: bool,
@@ -274,9 +322,11 @@ impl Focusable for VoxelBase {
     }
 }
 
+type Listener<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
+
 impl VoxelBase {
     fn layout(&self) -> Layout {
-        Layout::new(self.frame_size.0, self.frame_size.1)
+        Layout::scaled(self.frame_size.0, self.frame_size.1, self.scale)
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -288,12 +338,57 @@ impl VoxelBase {
         cx.notify();
     }
 
+    /// A click handler that edits the viewer and redraws.
+    fn act(
+        cx: &mut Context<Self>,
+        f: impl Fn(&mut Viewer) + 'static,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+            f(&mut this.viewer);
+            this.changed(cx);
+        })
+    }
+
     fn device_pos(window: &Window, p: gpui::Point<gpui::Pixels>) -> (f64, f64) {
         let s = window.scale_factor() as f64;
         (f32::from(p.x) as f64 * s, f32::from(p.y) as f64 * s)
     }
 
-    fn key(&mut self, e: &KeyDownEvent) -> bool {
+    fn unsaved(&self) -> bool {
+        (self.viewer.seg.undo_depth(), self.viewer.seg.redo_depth()) != self.saved_at
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let (text, ok) = match self.viewer.save_labels(&self.save_path) {
+            Ok(()) => {
+                self.saved_at = (self.viewer.seg.undo_depth(), self.viewer.seg.redo_depth());
+                let name = self
+                    .save_path
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+                (format!("已保存 · {name}"), true)
+            }
+            Err(e) => (format!("保存失败：{e}"), false),
+        };
+        self.toast_serial += 1;
+        let serial = self.toast_serial;
+        self.toast = Some((text, ok, serial));
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(2400))
+                .await;
+            let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                if this.toast.as_ref().is_some_and(|t| t.2 == serial) {
+                    this.toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let m = &e.keystroke.modifiers;
         let cmd = m.control || m.platform;
         let v = &mut self.viewer;
@@ -301,10 +396,7 @@ impl VoxelBase {
             (true, false, "z") => return v.undo(),
             (true, true, "z") | (true, _, "y") => return v.redo(),
             (true, _, "s") => {
-                self.message = Some(match v.save_labels(&self.save_path) {
-                    Ok(()) => format!("saved {}", self.save_path.display()),
-                    Err(err) => format!("save failed: {err}"),
-                });
+                self.save(cx);
                 return true;
             }
             (true, _, _) => return false,
@@ -319,6 +411,12 @@ impl VoxelBase {
                 }
             }
             (_, _, "t" | "tab") => v.edit.tool = v.edit.tool.next(),
+            (_, _, "v") => v.edit.tool = Tool::Navigate,
+            (_, _, "b") => v.edit.tool = Tool::Paint(BrushKind::Sphere),
+            (_, _, "a") => v.edit.tool = Tool::Paint(BrushKind::Adaptive),
+            (_, _, "g") => v.edit.tool = Tool::Paint(BrushKind::Geodesic),
+            (_, _, "o") => v.edit.tool = Tool::Grow,
+            (_, _, "i") => v.edit.tool = Tool::Shrink,
             (_, _, "e") => v.edit.erase = !v.edit.erase,
             (_, _, "d") => v.edit.three_d = !v.edit.three_d,
             (_, _, "k") => v.edit.overwrite = !v.edit.overwrite,
@@ -350,52 +448,992 @@ impl VoxelBase {
         }
         true
     }
+
+    // --- Panels -------------------------------------------------------------
+
+    fn header(&self, cx: &mut Context<Self>) -> Div {
+        let logo = div()
+            .w(px(62.0))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_r_1()
+            .border_color(ca(0xFFFFFF, 0.08))
+            .child(
+                div()
+                    .grid()
+                    .grid_cols(2)
+                    .gap(px(2.0))
+                    .child(div().size(px(8.0)).rounded(px(1.5)).bg(c(AMBER)))
+                    .children((0..3).map(|_| {
+                        div()
+                            .size(px(8.0))
+                            .rounded(px(1.5))
+                            .border_1()
+                            .border_color(c(TEXT))
+                    })),
+            );
+        let collab =
+            self.session.as_ref().map(|s| {
+                let (dot, text) = match &s.disconnected {
+                    Some(_) => (RED, "离线"),
+                    None => (GREEN, "协作中"),
+                };
+                let mut avatars = vec![(s.author(), "我".to_string())];
+                avatars.extend(
+                    self.viewer
+                        .peers
+                        .iter()
+                        .map(|(a, p)| (*a, p.name.chars().take(2).collect::<String>())),
+                );
+                ui::well(16.0)
+                    .h(px(32.0))
+                    .pl(px(12.0))
+                    .pr(px(5.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_size(px(12.0))
+                    .text_color(c(TEXT_2))
+                    .child(div().size(px(8.0)).rounded(px(4.0)).bg(c(dot)))
+                    .child(text)
+                    .child(div().flex().children(avatars.into_iter().enumerate().map(
+                        |(i, (a, n))| {
+                            let [r, g, b] = vb_app::peer_color(a);
+                            div()
+                                .size(px(22.0))
+                                .rounded(px(11.0))
+                                .ml(px(if i == 0 { 0.0 } else { -5.0 }))
+                                .border_2()
+                                .border_color(c(0x1F2226))
+                                .bg(c(((r as u32) << 16) | ((g as u32) << 8) | b as u32))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(10.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(c(0x0F1113))
+                                .child(n)
+                        },
+                    )))
+            });
+        let status = if self.unsaved() {
+            let n = self
+                .viewer
+                .seg
+                .undo_depth()
+                .abs_diff(self.saved_at.0)
+                .max(1);
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .text_size(px(12.0))
+                .text_color(c(AMBER))
+                .child(div().size(px(6.0)).rounded(px(1.0)).bg(c(AMBER)))
+                .child(format!("{n} 处未保存修改"))
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .text_size(px(12.0))
+                .text_color(c(GREEN))
+                .child(ui::icon("check").size(px(12.0)).text_color(c(GREEN)))
+                .child("已保存")
+        };
+        ui::glass(14.0)
+            .h_full()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(14.0))
+            .pr(px(10.0))
+            .child(logo)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .child("VOXELBASE"),
+                    )
+                    .child(div().text_size(px(13.0)).text_color(c(TEXT_3)).child("/"))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.title.clone()),
+                    )
+                    .child(
+                        ui::well(6.0)
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .text_size(px(11.0))
+                            .text_color(c(TEXT_2))
+                            .child(self.geometry.clone()),
+                    ),
+            )
+            .child(div().flex_1())
+            .children(collab)
+            .child(status)
+            .child(
+                ui::raised("undo", 9.0)
+                    .h(px(32.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(ui::icon("undo").size(px(16.0)).text_color(c(TEXT)))
+                    .child(div().text_size(px(11.0)).text_color(c(TEXT_3)).child("⌘Z"))
+                    .on_click(Self::act(cx, |v| {
+                        v.undo();
+                    })),
+            )
+            .child(
+                ui::raised("redo", 9.0)
+                    .h(px(32.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .child(ui::icon("redo").size(px(16.0)).text_color(c(TEXT)))
+                    .on_click(Self::act(cx, |v| {
+                        v.redo();
+                    })),
+            )
+            .child(
+                ui::primary("save")
+                    .child("保存")
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(ca(0x16120A, 0.7))
+                            .child("⌘S"),
+                    )
+                    .on_click(cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| this.save(cx))),
+            )
+    }
+
+    fn rail(&self, cx: &mut Context<Self>) -> Div {
+        let e = &self.viewer.edit;
+        let group = |t: &'static str| {
+            div()
+                .text_size(px(9.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c(TEXT_3))
+                .mb(px(2.0))
+                .child(t)
+        };
+        let tools: [(&str, &'static str, &'static str, Tool); 6] = [
+            ("t-nav", "nav", "V", Tool::Navigate),
+            ("t-brush", "brush", "B", Tool::Paint(BrushKind::Sphere)),
+            ("t-adapt", "adapt", "A", Tool::Paint(BrushKind::Adaptive)),
+            ("t-geo", "geo", "G", Tool::Paint(BrushKind::Geodesic)),
+            ("t-grow", "grow", "O", Tool::Grow),
+            ("t-shrink", "shrink", "I", Tool::Shrink),
+        ];
+        let mut rail = ui::glass(14.0)
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.0))
+            .py(px(12.0))
+            .child(group("浏览"));
+        for (i, (id, icon, key, tool)) in tools.into_iter().enumerate() {
+            if i == 1 {
+                rail = rail
+                    .child(
+                        div()
+                            .w(px(34.0))
+                            .h(px(1.0))
+                            .my(px(6.0))
+                            .bg(ca(0xFFFFFF, 0.08)),
+                    )
+                    .child(group("绘制"));
+            }
+            rail = rail.child(
+                ui::tool(id, icon, key, e.tool == tool)
+                    .on_click(Self::act(cx, move |v| v.edit.tool = tool)),
+            );
+        }
+        let erasing = e.erase && matches!(e.tool, Tool::Paint(_));
+        rail.child(
+            ui::tool("t-erase", "erase", "E", erasing).on_click(Self::act(cx, |v| {
+                v.edit.erase = !v.edit.erase;
+                if !matches!(v.edit.tool, Tool::Paint(_)) {
+                    v.edit.tool = Tool::Paint(BrushKind::Sphere);
+                }
+            })),
+        )
+    }
+
+    fn inspector(&self, cx: &mut Context<Self>) -> Div {
+        let v = &self.viewer;
+        let e = &v.edit;
+        let mono = |t: String| div().text_color(c(TEXT)).child(t);
+
+        // 01 Cursor
+        let w = v.cursor;
+        let voxel = v.cursor_voxel();
+        let mut readouts = ui::well(8.0)
+            .mx(px(10.0))
+            .mb(px(10.0))
+            .p(px(10.0))
+            .flex()
+            .flex_col()
+            .gap(px(7.0));
+        readouts = readouts.child(ui::readout(
+            "世界",
+            mono(format!("{:.2}  {:.2}  {:.2} mm", w[0], w[1], w[2])),
+        ));
+        match voxel {
+            Some(p) => {
+                let label = v.labels().label(p);
+                let (lname, lcol) = RIM_LABELS
+                    .iter()
+                    .find(|l| l.0 == label)
+                    .map_or((format!("{label}"), 0x6E757D), |l| {
+                        (format!("{} · {}", l.0, l.1), l.2)
+                    });
+                readouts = readouts
+                    .child(ui::readout(
+                        "体素",
+                        mono(format!("{}  {}  {}", p[0], p[1], p[2])),
+                    ))
+                    .child(ui::readout(
+                        "强度",
+                        div()
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{:.1}", v.image.value(p))),
+                    ))
+                    .child(ui::readout(
+                        "标签",
+                        if label == 0 {
+                            mono("—".into())
+                        } else {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(ui::swatch(lcol, false))
+                                .child(lname)
+                        },
+                    ));
+                let depth = match v.layer_field() {
+                    Some(f) => match f.depth(p) {
+                        Some(d) => {
+                            format!("第 {} / {} 层 · {:.2}", f.layer(p), f.params().layers, d)
+                        }
+                        None => "不在皮层内".into(),
+                    },
+                    None => "开启分层后显示".into(),
+                };
+                readouts = readouts.child(ui::readout(
+                    "深度",
+                    div().text_color(c(TEXT_2)).child(depth),
+                ));
+            }
+            None => {
+                readouts = readouts.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(c(TEXT_3))
+                        .child("十字线在体积外"),
+                )
+            }
+        }
+        let cursor = ui::card()
+            .child(ui::section_head("01", "光标", None))
+            .child(readouts);
+
+        // 02 Tool
+        let tool_name = match e.tool {
+            Tool::Navigate => "导航",
+            Tool::Paint(BrushKind::Sphere) => "球形画笔",
+            Tool::Paint(BrushKind::Adaptive) => "自适应画笔",
+            Tool::Paint(BrushKind::Geodesic) => "测地线画笔",
+            Tool::Grow => "边界外推",
+            Tool::Shrink => "边界内收",
+        };
+        let tool_name = if e.erase && matches!(e.tool, Tool::Paint(_)) {
+            format!("{tool_name} · 擦除")
+        } else {
+            tool_name.to_string()
+        };
+        let stepper =
+            |id: &str, value: String, down: Listener<ClickEvent>, up: Listener<ClickEvent>| {
+                ui::well(9.0)
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .p(px(2.0))
+                    .child(
+                        ui::raised(SharedId(format!("{id}-down")), 7.0)
+                            .w(px(30.0))
+                            .h(px(28.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child("−")
+                            .on_click(down),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(60.0))
+                            .flex()
+                            .justify_center()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c(AMBER))
+                            .child(value),
+                    )
+                    .child(
+                        ui::raised(SharedId(format!("{id}-up")), 7.0)
+                            .w(px(30.0))
+                            .h(px(28.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child("+")
+                            .on_click(up),
+                    )
+            };
+        let mut label_rows = div().flex().flex_col().gap(px(3.0));
+        for (id, name, colour) in RIM_LABELS {
+            let on = e.label == id;
+            let mut row = div()
+                .id(SharedId(format!("label-{id}")))
+                .relative()
+                .h(px(32.0))
+                .px(px(8.0))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .rounded(px(8.0))
+                .border_1()
+                .text_size(px(13.0))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .w(px(14.0))
+                        .text_size(px(11.0))
+                        .text_color(c(TEXT_3))
+                        .child(id.to_string()),
+                )
+                .child(ui::swatch(colour, false))
+                .child(name)
+                .on_click(Self::act(cx, move |v| v.edit.label = id));
+            row = if on {
+                row.bg(ca(0x000000, 0.32))
+                    .border_color(ca(0x000000, 0.35))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(-1.0))
+                            .top(px(8.0))
+                            .bottom(px(8.0))
+                            .w(px(3.0))
+                            .rounded(px(2.0))
+                            .bg(c(AMBER)),
+                    )
+            } else {
+                row.border_color(ca(0xFFFFFF, 0.0))
+                    .hover(|s| s.bg(ca(0xFFFFFF, 0.05)))
+            };
+            label_rows = label_rows.child(row);
+        }
+        if e.label > 3 {
+            label_rows = label_rows.child(
+                div()
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.0))
+                    .text_color(c(AMBER))
+                    .child(format!("当前标签 {}（数字键 1–9）", e.label)),
+            );
+        }
+        let tool_body = div()
+            .px(px(12.0))
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(ui::caption("半径  [ ]"))
+                    .child(stepper(
+                        "radius",
+                        format!("{:.1} mm", e.radius_mm),
+                        Box::new(Self::act(cx, |v| {
+                            v.edit.radius_mm = (v.edit.radius_mm / 1.25).max(0.2)
+                        })),
+                        Box::new(Self::act(cx, |v| {
+                            v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(30.0)
+                        })),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(ui::caption("作用范围  D"))
+                    .child(
+                        ui::segmented()
+                            .child(
+                                ui::segment("scope-2d", "2D 当前层", !e.three_d)
+                                    .on_click(Self::act(cx, |v| v.edit.three_d = false)),
+                            )
+                            .child(
+                                ui::segment("scope-3d", "3D 球体", e.three_d)
+                                    .on_click(Self::act(cx, |v| v.edit.three_d = true)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(ui::caption("目标标签"))
+                    .child(label_rows),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .text_size(px(13.0))
+                    .child(
+                        ui::switch("keep", !e.overwrite)
+                            .on_click(Self::act(cx, |v| v.edit.overwrite = !v.edit.overwrite)),
+                    )
+                    .child("保护其他标签")
+                    .child(div().flex_1())
+                    .child(div().text_size(px(11.0)).text_color(c(TEXT_3)).child("K")),
+            );
+        let tool = ui::card()
+            .child(ui::section_head("02", format!("工具 · {tool_name}"), None))
+            .child(tool_body);
+
+        // 03 Layers
+        let lp = v.layer_params;
+        let shown = v.layers_shown();
+        let live: Option<AnyElement> = shown.then(|| {
+            div()
+                .px(px(7.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(ca(AMBER, 0.5))
+                .bg(ca(AMBER, 0.12))
+                .text_size(px(11.0))
+                .text_color(c(AMBER))
+                .child("实时")
+                .into_any_element()
+        });
+        let ramp = (0..lp.layers).map(|i| {
+            let k = (i as usize * (LAYER_RAMP.len() - 1)) / (lp.layers as usize - 1).max(1);
+            div().flex_1().h_full().bg(c(LAYER_RAMP[k]))
+        });
+        let layers_body = div()
+            .px(px(12.0))
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .text_size(px(13.0))
+                    .child(
+                        ui::switch("layers", shown).on_click(Self::act(cx, |v| v.toggle_layers())),
+                    )
+                    .child("显示分层")
+                    .child(div().flex_1())
+                    .child(div().text_size(px(11.0)).text_color(c(TEXT_3)).child("Y")),
+            )
+            .child(
+                ui::segmented()
+                    .child(
+                        ui::segment("ev", "等体积", lp.method == Method::Equivolume).on_click(
+                            Self::act(cx, |v| {
+                                let mut p = v.layer_params;
+                                p.method = Method::Equivolume;
+                                v.set_layer_params(p);
+                            }),
+                        ),
+                    )
+                    .child(
+                        ui::segment("ed", "等距", lp.method == Method::Equidistant).on_click(
+                            Self::act(cx, |v| {
+                                let mut p = v.layer_params;
+                                p.method = Method::Equidistant;
+                                v.set_layer_params(p);
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(ui::caption("层数  , ."))
+                    .child(stepper(
+                        "count",
+                        lp.layers.to_string(),
+                        Box::new(Self::act(cx, |v| {
+                            let mut p = v.layer_params;
+                            p.layers = p.layers.saturating_sub(1).max(2);
+                            v.set_layer_params(p);
+                        })),
+                        Box::new(Self::act(cx, |v| {
+                            let mut p = v.layer_params;
+                            p.layers = (p.layers + 1).min(20);
+                            v.set_layer_params(p);
+                        })),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(ui::well(6.0).h(px(12.0)).p(px(2.0)).flex().children(ramp))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_size(px(11.0))
+                            .text_color(c(TEXT_3))
+                            .child("WM 侧 · 第 1 层")
+                            .child("CSF 侧"),
+                    ),
+            );
+        let layers = ui::card()
+            .child(ui::section_head("03", "皮层分层", live))
+            .child(layers_body);
+
+        // 04 Collaboration
+        let collab_body = match &self.session {
+            None => div()
+                .px(px(14.0))
+                .pb(px(12.0))
+                .text_size(px(12.0))
+                .text_color(c(TEXT_3))
+                .child("未连接 · 启动时加 --join ws://服务器:7878/"),
+            Some(s) => {
+                let mut list = div()
+                    .px(px(12.0))
+                    .pb(px(12.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .text_size(px(13.0));
+                let me = vb_app::peer_color(s.author());
+                list = list.child(
+                    div()
+                        .h(px(30.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(ui::swatch(
+                            ((me[0] as u32) << 16) | ((me[1] as u32) << 8) | me[2] as u32,
+                            true,
+                        ))
+                        .child("我")
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(c(TEXT_3))
+                                .child(format!("#{}", s.author())),
+                        ),
+                );
+                for (a, p) in &v.peers {
+                    let col = vb_app::peer_color(*a);
+                    let same = p.cursor.is_some_and(|q| (q[2] - v.cursor[2]).abs() < 0.5);
+                    list = list.child(
+                        div()
+                            .h(px(30.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(ui::swatch(
+                                ((col[0] as u32) << 16) | ((col[1] as u32) << 8) | col[2] as u32,
+                                false,
+                            ))
+                            .child(p.name.clone())
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(c(if same { TEXT_2 } else { TEXT_3 }))
+                                    .child(if same {
+                                        "同层".to_string()
+                                    } else {
+                                        format!("#{a}")
+                                    }),
+                            ),
+                    );
+                }
+                if let Some(why) = &s.disconnected {
+                    list = list.child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(c(RED))
+                            .child(format!("离线：{why}")),
+                    );
+                }
+                list
+            }
+        };
+        let n_people = self
+            .session
+            .as_ref()
+            .map_or(0, |_| self.viewer.peers.len() + 1);
+        let collab = ui::card()
+            .child(ui::section_head(
+                "04",
+                "协作",
+                Some(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(c(TEXT_2))
+                        .child(format!("{n_people} 人"))
+                        .into_any_element(),
+                ),
+            ))
+            .child(collab_body);
+
+        ui::glass(14.0).size_full().pt(px(10.0)).child(
+            div()
+                .id("inspector-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .px(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(cursor)
+                .child(tool)
+                .child(layers)
+                .child(collab),
+        )
+    }
+
+    fn footer(&self) -> Div {
+        let e = &self.viewer.edit;
+        let sep = || div().w(px(1.0)).h(px(12.0)).bg(ca(0xFFFFFF, 0.10));
+        let key = |k: &'static str| {
+            div()
+                .text_color(c(TEXT))
+                .font_weight(FontWeight::MEDIUM)
+                .child(k)
+        };
+        let stream = if self.streaming > 0 {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(div().size(px(6.0)).rounded(px(3.0)).bg(c(BLUE)))
+                .child(format!("流式加载 {} brick", self.streaming))
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(div().size(px(6.0)).rounded(px(3.0)).bg(c(GREEN)))
+                .child("影像已就绪")
+        };
+        let left = if e.tool == Tool::Navigate {
+            "定位"
+        } else {
+            "绘制"
+        };
+        ui::glass(11.0)
+            .size_full()
+            .px(px(14.0))
+            .flex()
+            .items_center()
+            .gap(px(16.0))
+            .text_size(px(11.0))
+            .text_color(c(TEXT_2))
+            .child(stream)
+            .child(sep())
+            .child(match self.backend.slots() {
+                Some(n) => format!("GPU · {n} 槽"),
+                None => "CPU 渲染".to_string(),
+            })
+            .child(sep())
+            .child(format!(
+                "撤销 {} · 重做 {}",
+                self.viewer.seg.undo_depth(),
+                self.viewer.seg.redo_depth()
+            ))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .gap(px(5.0))
+                    .child(key("左键"))
+                    .child(format!("{left}  ·"))
+                    .child(key("右键"))
+                    .child("定位  ·")
+                    .child(key("滚轮"))
+                    .child("换层  ·")
+                    .child(key("⌘滚轮"))
+                    .child("缩放"),
+            )
+    }
+
+    /// The four viewport frames: title strip + image (the 4th is the
+    /// reserved 3D cell).
+    fn frames(&self, layout: &Layout) -> Vec<AnyElement> {
+        let s = self.scale as f32;
+        let lp = |v: u32| px(v as f32 / s);
+        let mut out = Vec::new();
+        for (i, f) in layout.frames.iter().enumerate() {
+            let plane = [
+                Some(Plane::Axial),
+                Some(Plane::Coronal),
+                Some(Plane::Sagittal),
+                None,
+            ][i];
+            let active = plane == Some(self.viewer.active_plane);
+            let (zh, en, axis) = match plane {
+                Some(Plane::Axial) => ("轴位", "AXIAL", Some(("z", 2))),
+                Some(Plane::Coronal) => ("冠状", "CORONAL", Some(("y", 1))),
+                Some(Plane::Sagittal) => ("矢状", "SAGITTAL", Some(("x", 0))),
+                None => ("表面 QC", "3D", None),
+            };
+            let pos = axis
+                .map(|(n, a)| format!("{n} {:.2} mm", self.viewer.cursor[a]))
+                .unwrap_or_default();
+            let head = div()
+                .h(px(29.0))
+                .px(px(12.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_size(px(11.0))
+                .child(
+                    div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(if active { c(AMBER) } else { c(TEXT) })
+                        .child(zh),
+                )
+                .child(div().text_color(c(TEXT_3)).child(en))
+                .child(div().flex_1())
+                .child(div().text_color(c(TEXT_2)).child(pos))
+                .children(active.then(|| {
+                    div()
+                        .text_color(c(TEXT_3))
+                        .child(format!("{:.2}×", self.viewer.zoom))
+                }));
+            let mut frame = div()
+                .absolute()
+                .left(lp(f.x))
+                .top(lp(f.y))
+                .w(lp(f.w))
+                .h(lp(f.h))
+                .rounded(px(12.0))
+                .border_1()
+                .bg(c(0x232629))
+                .child(ui::highlight(12.0))
+                .child(head);
+            frame = if active {
+                frame
+                    .border_color(ca(AMBER, 0.75))
+                    .shadow(vec![gpui::BoxShadow {
+                        color: gpui::Hsla::from(ca(AMBER, 0.12)),
+                        offset: gpui::point(px(0.0), px(0.0)),
+                        blur_radius: px(0.0),
+                        spread_radius: px(4.0),
+                    }])
+            } else {
+                frame.border_color(ca(0xFFFFFF, 0.10))
+            };
+            if plane.is_none() {
+                frame = frame.child(
+                    div()
+                        .absolute()
+                        .left(px(1.0))
+                        .right(px(1.0))
+                        .bottom(px(1.0))
+                        .top(px(30.0))
+                        .rounded_b(px(11.0))
+                        .bg(c(0x0C0D0F))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(c(TEXT_2))
+                                .child("3D 表面重建 · 规划中"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(c(TEXT_3))
+                                .child("增量 Surface Nets · 厚度 / 拓扑 QC"),
+                        ),
+                );
+            }
+            out.push(frame.into_any_element());
+        }
+        for (_, r, image) in &self.panes {
+            out.push(
+                img(image.clone())
+                    .absolute()
+                    .left(lp(r.x))
+                    .top(lp(r.y))
+                    .w(lp(r.w))
+                    .h(lp(r.h))
+                    .rounded_b(px(11.0))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+}
+
+/// An element id from a runtime string.
+struct SharedId(String);
+
+impl From<SharedId> for gpui::ElementId {
+    fn from(s: SharedId) -> Self {
+        gpui::ElementId::Name(s.0.into())
+    }
 }
 
 impl Render for VoxelBase {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = window.scale_factor() as f64;
         let vp = window.viewport_size();
-        let w = (f32::from(vp.width) * scale).round().max(1.0) as u32;
-        let h = (f32::from(vp.height) * scale).round().max(1.0) as u32;
-        if self.dirty || self.frame.is_none() || (w, h) != self.frame_size {
+        let w = (f32::from(vp.width) as f64 * scale).round().max(1.0) as u32;
+        let h = (f32::from(vp.height) as f64 * scale).round().max(1.0) as u32;
+        if self.dirty || self.panes.is_empty() || (w, h) != self.frame_size || scale != self.scale {
+            self.frame_size = (w, h);
+            self.scale = scale;
             self.backend.sync_labels(&mut self.viewer);
-            let (img, missing) = self.backend.frame(&self.viewer, w, h, None);
+            let layout = self.layout();
+            let (panes, missing) = self.backend.panes(&self.viewer, &layout, None);
             self.streaming = missing;
             if missing > 0 && !self.refresh_scheduled {
                 // Bricks are still streaming in: redraw shortly.
                 self.refresh_scheduled = true;
-                _cx.spawn(async move |this, cx| {
+                cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
                     cx.background_executor()
                         .timer(Duration::from_millis(30))
                         .await;
-                    let _ = this.update(cx, |this, cx| {
+                    let _ = this.update(cx, |this: &mut VoxelBase, cx| {
                         this.refresh_scheduled = false;
                         this.changed(cx);
                     });
                 })
                 .detach();
             }
-            let frame = to_render_image(img);
-            if let Some(old) = self.frame.replace(frame) {
+            for (_, _, old) in self.panes.drain(..) {
                 window.drop_image(old).ok();
             }
-            self.frame_size = (w, h);
+            self.panes = panes
+                .into_iter()
+                .map(|(p, r, i)| (p, r, to_render_image(i)))
+                .collect();
             self.dirty = false;
-            log::debug!("rendered frame {w}x{h} (scale {scale})");
         }
-        let info = self.layout().info;
-        let lp = |v: u32| px(v as f32 / scale);
+        let layout = self.layout();
+        let s = scale as f32;
+        let place = |r: Rect| {
+            div()
+                .absolute()
+                .left(px(r.x as f32 / s))
+                .top(px(r.y as f32 / s))
+                .w(px(r.w as f32 / s))
+                .h(px(r.h as f32 / s))
+        };
+
+        let toast = self.toast.as_ref().map(|(text, ok, serial)| {
+            let right = (vb_app::chrome::MARGIN
+                + vb_app::chrome::INSPECTOR_W
+                + 2.0 * vb_app::chrome::GAP) as f32;
+            let bottom = (vb_app::chrome::MARGIN
+                + vb_app::chrome::FOOTER_H
+                + 2.0 * vb_app::chrome::GAP) as f32;
+            div()
+                .absolute()
+                .right(px(right))
+                .bottom(px(bottom))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .px(px(14.0))
+                        .py(px(11.0))
+                        .rounded(px(12.0))
+                        .bg(ca(0xEEF0F3, 0.92))
+                        .border_1()
+                        .border_color(ca(0xFFFFFF, 0.7))
+                        .shadow(vec![gpui::BoxShadow {
+                            color: gpui::hsla(0.0, 0.0, 0.0, 0.55),
+                            offset: gpui::point(px(0.0), px(16.0)),
+                            blur_radius: px(40.0),
+                            spread_radius: px(0.0),
+                        }])
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c(0x0F1113))
+                        .child(
+                            ui::icon(if *ok { "check" } else { "warn" })
+                                .size(px(14.0))
+                                .text_color(c(if *ok { 0x0F1113 } else { 0xC2410C })),
+                        )
+                        .child(text.clone())
+                        .children(ok.then(|| {
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(c(0x4A5058))
+                                .child("⌘Z 可撤销")
+                        })),
+                )
+                .with_animation(
+                    gpui::ElementId::NamedInteger("toast".into(), *serial),
+                    Animation::new(Duration::from_millis(160)).with_easing(gpui::ease_out_quint()),
+                    move |el, t| el.mb(px(-8.0 * (1.0 - t))).opacity(t),
+                )
+        });
 
         div()
             .id("voxelbase")
             .size_full()
             .relative()
-            .bg(rgb(0x18181c))
+            .bg(c(BG))
+            .text_color(c(TEXT))
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
-                _cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     let (x, y) = Self::device_pos(window, e.position);
                     if this
                         .viewer
@@ -407,7 +1445,7 @@ impl Render for VoxelBase {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                _cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     let (x, y) = Self::device_pos(window, e.position);
                     if this
                         .viewer
@@ -419,7 +1457,7 @@ impl Render for VoxelBase {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                _cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
                     if this.viewer.pointer_up().is_some() {
                         this.changed(cx);
                     }
@@ -427,13 +1465,13 @@ impl Render for VoxelBase {
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                _cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
                     if this.viewer.pointer_up().is_some() {
                         this.changed(cx);
                     }
                 }),
             )
-            .on_mouse_move(_cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
                 let (x, y) = Self::device_pos(window, e.position);
                 let held = match e.pressed_button {
                     Some(MouseButton::Left) => Some(Button::Primary),
@@ -444,7 +1482,7 @@ impl Render for VoxelBase {
                     this.changed(cx);
                 }
             }))
-            .on_scroll_wheel(_cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
+            .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
                 // One wheel notch = one slice, whatever the platform's line
                 // multiplier (X11 reports 3 lines per notch). Trackpad pixel
                 // deltas accumulate, one slice per SCROLL_PIXELS.
@@ -470,57 +1508,18 @@ impl Render for VoxelBase {
                     this.changed(cx);
                 }
             }))
-            .on_key_down(_cx.listener(|this, e: &KeyDownEvent, _window, cx| {
-                if this.key(e) {
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _window, cx| {
+                if this.key(e, cx) {
                     this.changed(cx);
                 }
             }))
-            .child(
-                img(self.frame.clone().expect("frame rendered above"))
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w(lp(self.frame_size.0))
-                    .h(lp(self.frame_size.1)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(lp(info.x) + px(16.0))
-                    .top(lp(info.y) + px(16.0))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .text_sm()
-                    .text_color(rgb(0xd8d8e0))
-                    .child(div().text_color(rgb(0xffcc33)).child("VoxelBase"))
-                    .children(
-                        self.viewer
-                            .status()
-                            .lines()
-                            .map(|l| div().child(l.to_string())),
-                    )
-                    .children(
-                        self.message
-                            .clone()
-                            .map(|m| div().text_color(rgb(0x8fd18f)).child(m)),
-                    )
-                    .children(self.session.as_ref().map(|s| {
-                        let (text, color) = match (&s.disconnected, &s.error) {
-                            (Some(why), _) => (format!("offline: {why}"), 0xff8080),
-                            (None, Some(e)) => {
-                                (format!("online as #{} ({e})", s.author()), 0xffcc66)
-                            }
-                            (None, None) => (format!("online as #{}", s.author()), 0x8fd18f),
-                        };
-                        div().text_color(rgb(color)).child(text)
-                    }))
-                    .children((self.streaming > 0).then(|| {
-                        div()
-                            .text_color(rgb(0x88aaff))
-                            .child(format!("streaming {} bricks", self.streaming))
-                    })),
-            )
+            // Panels first: their drop shadows must never fall on images.
+            .child(place(layout.header).child(self.header(cx)))
+            .child(place(layout.rail).child(self.rail(cx)))
+            .child(place(layout.inspector).child(self.inspector(cx)))
+            .child(place(layout.footer).child(self.footer()))
+            .children(self.frames(&layout))
+            .children(toast)
     }
 }
 
@@ -536,14 +1535,13 @@ fn main() -> ExitCode {
             return ExitCode::from(if e.is_empty() { 0 } else { 2 });
         }
     };
-    let (source, viewer) = match load(&args) {
+    let (source, mut viewer) = match load(&args) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let mut viewer = viewer;
     let session = match &args.join {
         Some(url) => match Session::join(url, &args.name, &*source, &mut viewer) {
             Ok(s) => {
@@ -564,12 +1562,27 @@ fn main() -> ExitCode {
     let mut backend = Backend::new(source, &viewer, args.cpu);
 
     if let Some(out) = &args.screenshot {
+        // Slice views only, on the window background, at scale 1.
         let (w, h) = args.size;
-        let (img, missing) = backend.frame(&viewer, w, h, Some(Duration::from_secs(120)));
+        let layout = Layout::new(w, h);
+        let (panes, missing) = backend.panes(&viewer, &layout, Some(Duration::from_secs(120)));
         if missing > 0 {
             eprintln!("warning: {missing} bricks did not load in time");
         }
-        return match img.save_png(out) {
+        let mut frame = Image {
+            width: w,
+            height: h,
+            rgba: vb_app::BACKGROUND.repeat((w * h) as usize),
+        };
+        for (_, r, pane) in panes {
+            for y in 0..r.h {
+                let src = (4 * y * r.w) as usize;
+                let dst = (4 * ((r.y + y) * w + r.x)) as usize;
+                frame.rgba[dst..dst + 4 * r.w as usize]
+                    .copy_from_slice(&pane.rgba[src..src + 4 * r.w as usize]);
+            }
+        }
+        return match frame.save_png(out) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -578,12 +1591,26 @@ fn main() -> ExitCode {
         };
     }
 
+    let title = args.image.as_ref().and_then(|p| p.file_name()).map_or_else(
+        || "合成 MP2RAGE 体模".to_string(),
+        |n| n.to_string_lossy().to_string(),
+    );
+    let sp = viewer.image.spacing();
+    let d = viewer.image.dims().0;
+    let geometry = format!(
+        "{:.2} mm · {}×{}×{}",
+        sp.iter().cloned().fold(f64::INFINITY, f64::min),
+        d[0],
+        d[1],
+        d[2]
+    );
     let (w, h) = args.size;
     let save_path = save_path(&args);
-    Application::new().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(w as f32), px(h as f32)), cx);
-        let window = cx
-            .open_window(
+    Application::new()
+        .with_assets(ui::Icons)
+        .run(move |cx: &mut App| {
+            let bounds = Bounds::centered(None, size(px(w as f32), px(h as f32)), cx);
+            cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
@@ -621,15 +1648,20 @@ fn main() -> ExitCode {
                             .detach();
                         }
                         VoxelBase {
+                            saved_at: (viewer.seg.undo_depth(), viewer.seg.redo_depth()),
                             viewer,
                             backend,
-                            frame: None,
+                            panes: Vec::new(),
                             frame_size: (0, 0),
+                            scale: 1.0,
                             dirty: true,
                             focus,
                             scroll_accum: 0.0,
                             save_path,
-                            message: None,
+                            title,
+                            geometry,
+                            toast: None,
+                            toast_serial: 0,
                             streaming: 0,
                             refresh_scheduled: false,
                             session,
@@ -638,8 +1670,7 @@ fn main() -> ExitCode {
                 },
             )
             .expect("open window");
-        let _ = window;
-        cx.activate(true);
-    });
+            cx.activate(true);
+        });
     ExitCode::SUCCESS
 }

@@ -52,6 +52,7 @@ fn layers_follow_edits_live() {
     let view = v.view(vb_render::Plane::Axial, r);
     let p = v.image.affine().apply([48.0 + 0.62 * 40.0, 48.0, 40.0]);
     let (px, py) = view.world_to_pixel(p);
+    let (px, py) = (px + r.x as i64, py + r.y as i64);
     v.take_label_updates();
     v.pointer_down(&l, px as f64, py as f64, Button::Primary);
     let t = Instant::now();
@@ -122,6 +123,7 @@ fn layers_render_the_same_on_gpu_and_cpu() {
     let (_, pr) = l.panes[0];
     let view = v.view(vb_render::Plane::Axial, pr);
     let (px, py) = view.world_to_pixel(v.image.affine().apply([48.0 + 0.58 * 40.0, 48.0, 40.0]));
+    let (px, py) = (px + pr.x as i64, py + pr.y as i64);
     v.pointer_down(&l, px as f64, py as f64, Button::Primary);
     v.pointer_up().unwrap();
     let changed = v.take_label_updates();

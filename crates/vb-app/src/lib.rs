@@ -12,6 +12,6 @@ mod session;
 mod viewer;
 
 pub use edit::{BrushKind, EditSettings, Tool};
-pub use layout::{BACKGROUND, GAP, Layout, Rect};
+pub use layout::{BACKGROUND, Layout, Rect, chrome};
 pub use session::Session;
 pub use viewer::{Button, Peer, Viewer, auto_window, peer_color};

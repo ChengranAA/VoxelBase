@@ -43,8 +43,8 @@ fn two_viewers_share_edits_cursors_and_undo() {
     assert_ne!(sa.author(), sb.author());
 
     // Presence and cursors.
-    let l = Layout::new(600, 500);
-    va.point(&l, 120.0, 100.0);
+    let l = Layout::new(1200, 900);
+    va.point(&l, 243.0, 250.0);
     settle((&mut sa, &mut va), (&mut sb, &mut vb), |a, b| {
         b.peers
             .values()
@@ -55,8 +55,8 @@ fn two_viewers_share_edits_cursors_and_undo() {
     // Ana paints, Ben sees it.
     va.edit.tool = Tool::Paint(BrushKind::Sphere);
     va.edit.label = 7;
-    va.pointer_down(&l, 150.0, 120.0, Button::Primary);
-    va.pointer_move(&l, 190.0, 125.0, Some(Button::Primary));
+    va.pointer_down(&l, 273.0, 270.0, Button::Primary);
+    va.pointer_move(&l, 313.0, 275.0, Some(Button::Primary));
     va.pointer_up().unwrap();
     settle((&mut sa, &mut va), (&mut sb, &mut vb), |a, b| {
         a.seg.labels.to_dense().data == b.seg.labels.to_dense().data
@@ -66,9 +66,9 @@ fn two_viewers_share_edits_cursors_and_undo() {
     // Ben paints over part of it at the same time Ana paints elsewhere.
     vb.edit.tool = Tool::Paint(BrushKind::Sphere);
     vb.edit.label = 4;
-    vb.pointer_down(&l, 170.0, 122.0, Button::Primary);
+    vb.pointer_down(&l, 293.0, 272.0, Button::Primary);
     vb.pointer_up().unwrap();
-    va.pointer_down(&l, 100.0, 200.0, Button::Primary);
+    va.pointer_down(&l, 223.0, 350.0, Button::Primary);
     va.pointer_up().unwrap();
     settle((&mut sa, &mut va), (&mut sb, &mut vb), |a, b| {
         let (da, db) = (a.seg.labels.to_dense().data, b.seg.labels.to_dense().data);
@@ -90,7 +90,9 @@ fn two_viewers_share_edits_cursors_and_undo() {
     va.hover = None;
     vb.hover = None;
     vb.cursor = va.cursor;
-    let d = va.compose_cpu(600, 500).diff(&vb.compose_cpu(600, 500), 0);
+    let d = va
+        .compose_cpu(1200, 900)
+        .diff(&vb.compose_cpu(1200, 900), 0);
     assert_eq!(d.bad_pixels, 0, "{d:?}");
 }
 
@@ -101,8 +103,8 @@ fn late_joiner_and_different_data_get_separate_rooms() {
     let mut sa = Session::join(&server.url(), "ana", &*src_a, &mut va).unwrap();
     va.edit.tool = Tool::Paint(BrushKind::Sphere);
     va.edit.label = 9;
-    let l = Layout::new(600, 500);
-    va.pointer_down(&l, 150.0, 120.0, Button::Primary);
+    let l = Layout::new(1200, 900);
+    va.pointer_down(&l, 273.0, 270.0, Button::Primary);
     va.pointer_up().unwrap();
     sa.pump(&mut va);
 

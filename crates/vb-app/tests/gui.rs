@@ -20,8 +20,8 @@ use vb_app::{BrushKind, Button, Layout, Peer, Tool, Viewer};
 use vb_core::synthetic::mp2rage_phantom;
 use vb_render::Image;
 
-const W: u32 = 800;
-const H: u32 = 600;
+const W: u32 = 1200;
+const H: u32 = 820;
 const TOL: u8 = 2;
 const MAX_BAD_FRACTION: f64 = 0.002;
 
@@ -60,7 +60,7 @@ impl Session {
         // Let Xvfb pick a free display and report it (-displayfd), so stale
         // locks from earlier runs cannot collide with ours.
         let mut xvfb = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "1024x768x24"])
+            .args(["-displayfd", "1", "-screen", "0", "1600x1000x24"])
             // No Composite: forces a plain 24-bit visual, as on most real X servers.
             .args(["-extension", "COMPOSITE", "-nolisten", "tcp"])
             .stdout(Stdio::piped())
@@ -242,7 +242,7 @@ fn compare_panes(shot: &Image, expected: &Image) -> Result<(), String> {
         }
     }
     // The info pane must show text, i.e. not be a flat colour.
-    let i = layout.info;
+    let i = layout.inspector;
     let info = crop(shot, i.x, i.y, i.w, i.h);
     if info.rgba.chunks_exact(4).all(|p| p == &info.rgba[..4]) {
         return Err("info pane is empty".into());

@@ -20,19 +20,19 @@ fn store_backed_viewer_matches_in_memory() {
 
     let mut a = Viewer::with_source(Arc::new(mem), window, Some(lab.clone()));
     let mut b = Viewer::with_source(Arc::new(store), window, Some(lab));
-    let layout = Layout::new(600, 500);
-    assert_eq!(a.compose_cpu(600, 500), b.compose_cpu(600, 500));
+    let layout = Layout::new(1200, 900);
+    assert_eq!(a.compose_cpu(1200, 900), b.compose_cpu(1200, 900));
 
     for v in [&mut a, &mut b] {
         v.edit.tool = Tool::Paint(BrushKind::Geodesic);
         v.edit.label = 7;
         v.edit.radius_mm = 4.0;
-        v.pointer_down(&layout, 150.0, 120.0, Button::Primary);
-        v.pointer_move(&layout, 180.0, 130.0, Some(Button::Primary));
+        v.pointer_down(&layout, 273.0, 270.0, Button::Primary);
+        v.pointer_move(&layout, 303.0, 280.0, Some(Button::Primary));
     }
     let (oa, ob) = (a.pointer_up().unwrap(), b.pointer_up().unwrap());
     assert_eq!(oa.writes, ob.writes);
     assert!(!oa.writes.is_empty());
     assert_eq!(a.status(), b.status());
-    assert_eq!(a.compose_cpu(600, 500), b.compose_cpu(600, 500));
+    assert_eq!(a.compose_cpu(1200, 900), b.compose_cpu(1200, 900));
 }
