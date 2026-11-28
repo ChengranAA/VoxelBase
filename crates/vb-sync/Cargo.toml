@@ -1,0 +1,21 @@
+[package]
+name = "vb-sync"
+description = "Collaborative segmentation: wire protocol, WebSocket server and client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vb-core.workspace = true
+vb-seg = { path = "../vb-seg" }
+thiserror.workspace = true
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["use-std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "rt", "net", "sync", "macros", "time", "io-util", "fs", "signal"] }
+axum = { version = "0.8", features = ["ws"] }
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+
+[[bin]]
+name = "voxelbase-server"
+path = "src/bin/voxelbase-server.rs"

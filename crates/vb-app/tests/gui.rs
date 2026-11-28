@@ -16,7 +16,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use vb_app::{Button, Layout, Viewer};
+use vb_app::{BrushKind, Button, Layout, Peer, Tool, Viewer};
 use vb_core::synthetic::mp2rage_phantom;
 use vb_render::Image;
 
@@ -53,6 +53,10 @@ fn run(cmd: &mut Command) -> String {
 
 impl Session {
     fn start() -> Self {
+        Self::start_with(&[])
+    }
+
+    fn start_with(extra: &[&str]) -> Self {
         // Let Xvfb pick a free display and report it (-displayfd), so stale
         // locks from earlier runs cannot collide with ours.
         let mut xvfb = Command::new("Xvfb")
@@ -86,6 +90,7 @@ impl Session {
                 .args(["--size", &format!("{W}x{H}")])
                 .arg("--save")
                 .arg(scratch.join("edited.nii.gz"))
+                .args(extra)
                 .env("DISPLAY", &display)
                 .env("XDG_RUNTIME_DIR", &scratch)
                 .env_remove("WAYLAND_DISPLAY")
@@ -342,4 +347,64 @@ fn gui_matches_viewer_logic() {
     };
     assert_eq!(labels.data, model.seg.labels.to_dense().data);
     assert!(labels.data.contains(&7));
+}
+
+/// Two real windows (each on its own X display) joined to one server:
+/// a stroke painted in one appears in the other, and each shows the
+/// other's cursor.
+#[test]
+fn two_windows_collaborate() {
+    if std::env::var_os("VB_GUI_TEST").is_none() {
+        eprintln!("skipping GUI test (set VB_GUI_TEST=1)");
+        return;
+    }
+    let server = vb_sync::ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let url = server.url();
+    let a = Session::start_with(&["--join", &url, "--name", "ana"]);
+    let b = Session::start_with(&["--join", &url, "--name", "ben"]);
+
+    // Models of both windows: ana joined first (author 1), ben second (2);
+    // both start with the crosshair in the same place and announce it.
+    let model = || {
+        let (img, lab) = mp2rage_phantom();
+        Viewer::new(img, Some(lab))
+    };
+    let (mut ma, mut mb) = (model(), model());
+    let start = ma.cursor;
+    let peer = |name: &str| Peer {
+        name: name.into(),
+        cursor: Some(start),
+    };
+    assert!(ma.join_session(1, &[], [(2, peer("ben"))]));
+    assert!(mb.join_session(2, &[], [(1, peer("ana"))]));
+    a.capture_matching("collab_a_start", &ma.compose_cpu(W, H));
+    b.capture_matching("collab_b_start", &mb.compose_cpu(W, H));
+
+    // Ana paints with label 7.
+    let layout = Layout::new(W, H);
+    let (_, ax) = layout.panes[0];
+    for k in ["t", "7"] {
+        a.key(k);
+    }
+    ma.edit.tool = Tool::Paint(BrushKind::Sphere);
+    ma.edit.label = 7;
+    let from = (ax.x + ax.w / 2 - 25, ax.y + ax.h / 2 + 5);
+    let to = (ax.x + ax.w / 2 + 25, ax.y + ax.h / 2 - 5);
+    a.drag(from, to);
+    ma.pointer_down(&layout, from.0 as f64, from.1 as f64, Button::Primary);
+    ma.pointer_move(&layout, to.0 as f64, to.1 as f64, Some(Button::Primary));
+    let op = ma.pointer_up().unwrap();
+    a.capture_matching("collab_a_painted", &ma.compose_cpu(W, H));
+
+    // Ben's window shows ana's stroke.
+    mb.apply_remote(&op);
+    b.capture_matching("collab_b_sees_stroke", &mb.compose_cpu(W, H));
+
+    // Ben moves his crosshair; ana sees his cursor marker move.
+    let (_, co) = layout.panes[1];
+    let p = (co.x + co.w / 3, co.y + co.h / 3);
+    b.click(p.0, p.1);
+    mb.point(&layout, p.0 as f64, p.1 as f64);
+    ma.peer_cursor(2, mb.cursor);
+    a.capture_matching("collab_a_sees_cursor", &ma.compose_cpu(W, H));
 }

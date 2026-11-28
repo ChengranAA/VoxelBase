@@ -15,7 +15,8 @@ viewer is kept in [`legacy/`](legacy/) as a porting reference.
 | `vb-render` | ✅ | Headless wgpu slice renderer streaming bricks into a GPU pool (page tables, multiresolution fallback, LRU), sparse label pool, CPU reference, visual regression |
 | `vb-app` | ✅ | UI-free `Viewer` (navigation, editing tools, strokes with live preview, undo/redo, save) + prototype `voxelbase` GPUI shell |
 | `vb-store` | ✅ | Zarr v3 multiscale brick cache: streaming NIfTI conversion, LRU reader, in-memory pyramid |
-| `vb-mesh`, `vb-sync` | planned | Surface Nets QC, collaboration server |
+| `vb-sync` | ✅ | Collaboration: run-length wire protocol, WebSocket server (`voxelbase-server`) with content-keyed rooms and persistent op logs, client |
+| `vb-mesh` | planned | Surface Nets QC |
 
 ## Run
 
@@ -41,6 +42,18 @@ a prototype; its layout and styling will be replaced, the behaviour lives in
 Linux build dependencies for GPUI (Ubuntu): `libxkbcommon-dev
 libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig-dev
 libx11-xcb-dev libxcb1-dev`.
+
+## Edit together
+
+```sh
+cargo run --release -p vb-sync --bin voxelbase-server -- --listen 0.0.0.0:7878 --data ./ops
+cargo run --release -p vb-app -- image.nii.gz --labels rim.nii.gz --join ws://server:7878/ --name ana
+```
+
+Everyone who opens the same image and initial labels lands in the same room
+(the room is a content hash; the server never receives image data). Edits merge
+per voxel (last writer wins), undo only reverts your own strokes, late joiners
+replay the history, and each window shows the others' crosshairs.
 
 ## Build
 

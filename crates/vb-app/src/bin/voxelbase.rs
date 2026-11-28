@@ -14,7 +14,7 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, size,
 };
 
-use vb_app::{Button, Layout, Viewer};
+use vb_app::{Button, Layout, Session, Viewer};
 use vb_core::BrickSource;
 use vb_render::{Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, SliceRenderer, View, render_cpu};
 use vb_store::MemoryPyramid;
@@ -31,6 +31,9 @@ options:
       --size WxH         window / screenshot size in pixels (default 1200x900)
       --cache DIR        brick cache directory (default: $VOXELBASE_CACHE,
                          $XDG_CACHE_HOME/voxelbase or ~/.cache/voxelbase)
+      --join URL         edit together via a voxelbase-server (ws://host:7878/);
+                         everyone who opened the same image + labels shares a room
+      --name NAME        name shown to collaborators (default: $USER)
       --save FILE        where ctrl+s writes the labels
                          (default: <labels>_edited.nii.gz or labels_edited.nii.gz)
   -h, --help
@@ -53,6 +56,8 @@ struct Args {
     screenshot: Option<PathBuf>,
     save: Option<PathBuf>,
     cache: Option<PathBuf>,
+    join: Option<String>,
+    name: String,
     size: (u32, u32),
 }
 
@@ -64,6 +69,8 @@ fn parse_args() -> Result<Args, String> {
         screenshot: None,
         save: None,
         cache: None,
+        join: None,
+        name: std::env::var("USER").unwrap_or_else(|_| "anonymous".into()),
         size: (1200, 900),
     };
     let mut it = std::env::args().skip(1);
@@ -76,6 +83,8 @@ fn parse_args() -> Result<Args, String> {
             "--screenshot" => a.screenshot = Some(value(&arg)?.into()),
             "--save" => a.save = Some(value(&arg)?.into()),
             "--cache" => a.cache = Some(value(&arg)?.into()),
+            "--join" => a.join = Some(value(&arg)?),
+            "--name" => a.name = value(&arg)?,
             "--size" => {
                 let v = value(&arg)?;
                 let (w, h) = v.split_once('x').ok_or("--size expects WxH")?;
@@ -243,6 +252,7 @@ struct VoxelBase {
     /// Bricks still streaming in for the current frame.
     streaming: usize,
     refresh_scheduled: bool,
+    session: Option<Session>,
 }
 
 impl Focusable for VoxelBase {
@@ -258,6 +268,10 @@ impl VoxelBase {
 
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
+        // Send local edits and cursor moves right away.
+        if let Some(s) = &mut self.session {
+            s.pump(&mut self.viewer);
+        }
         cx.notify();
     }
 
@@ -459,7 +473,22 @@ impl Render for VoxelBase {
                         self.message
                             .clone()
                             .map(|m| div().text_color(rgb(0x8fd18f)).child(m)),
-                    ),
+                    )
+                    .children(self.session.as_ref().map(|s| {
+                        let (text, color) = match (&s.disconnected, &s.error) {
+                            (Some(why), _) => (format!("offline: {why}"), 0xff8080),
+                            (None, Some(e)) => {
+                                (format!("online as #{} ({e})", s.author()), 0xffcc66)
+                            }
+                            (None, None) => (format!("online as #{}", s.author()), 0x8fd18f),
+                        };
+                        div().text_color(rgb(color)).child(text)
+                    }))
+                    .children((self.streaming > 0).then(|| {
+                        div()
+                            .text_color(rgb(0x88aaff))
+                            .child(format!("streaming {} bricks", self.streaming))
+                    })),
             )
     }
 }
@@ -482,6 +511,24 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
+    };
+    let mut viewer = viewer;
+    let session = match &args.join {
+        Some(url) => match Session::join(url, &args.name, &*source, &mut viewer) {
+            Ok(s) => {
+                eprintln!(
+                    "joined {url} as #{} ({} peers)",
+                    s.author(),
+                    viewer.peers.len()
+                );
+                Some(s)
+            }
+            Err(e) => {
+                eprintln!("error: could not join {url}: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => None,
     };
     let mut backend = Backend::new(source, &viewer, args.cpu);
 
@@ -518,6 +565,30 @@ fn main() -> ExitCode {
                     cx.new(|cx| {
                         let focus = cx.focus_handle();
                         window.focus(&focus);
+                        if session.is_some() {
+                            // Apply what collaborators send, ~30 times a second.
+                            cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+                                loop {
+                                    cx.background_executor()
+                                        .timer(Duration::from_millis(33))
+                                        .await;
+                                    let alive = this.update(cx, |this: &mut VoxelBase, cx| {
+                                        let changed = this
+                                            .session
+                                            .as_mut()
+                                            .is_some_and(|s| s.pump(&mut this.viewer));
+                                        if changed {
+                                            this.dirty = true;
+                                            cx.notify();
+                                        }
+                                    });
+                                    if alive.is_err() {
+                                        break;
+                                    }
+                                }
+                            })
+                            .detach();
+                        }
                         VoxelBase {
                             viewer,
                             backend,
@@ -530,6 +601,7 @@ fn main() -> ExitCode {
                             message: None,
                             streaming: 0,
                             refresh_scheduled: false,
+                            session,
                         }
                     })
                 },

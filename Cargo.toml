@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vb-core", "crates/vb-seg", "crates/vb-render", "crates/vb-app", "crates/vb-store"]
+members = ["crates/vb-core", "crates/vb-seg", "crates/vb-render", "crates/vb-app", "crates/vb-store", "crates/vb-sync"]
 
 [workspace.package]
 version = "0.1.0"

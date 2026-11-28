@@ -35,6 +35,17 @@ impl Replica {
         self.redo.len()
     }
 
+    /// Adopt an author id assigned by a sync server. Only possible before
+    /// this replica made any edit of its own (ids must stay unique).
+    pub fn set_author(&mut self, author: AuthorId) -> bool {
+        if !self.undo.is_empty() || !self.redo.is_empty() {
+            return false;
+        }
+        self.clock.author = author;
+        self.labels.track_author(author);
+        true
+    }
+
     pub fn author(&self) -> AuthorId {
         self.clock.author
     }

@@ -1,0 +1,168 @@
+//! Wire protocol. Messages are postcard-encoded in binary WebSocket frames.
+//!
+//! Strokes travel as runs along x (`StrokeWire`): a brush stroke is a few
+//! hundred to a few thousand voxels that are mostly contiguous, so runs plus
+//! postcard's varints make an op a few hundred bytes.
+
+use serde::{Deserialize, Serialize};
+use vb_seg::{OpId, StrokeOp};
+
+/// Bump when messages change incompatibly.
+pub const PROTOCOL: u32 = 1;
+
+/// `len` voxels starting at `(x, y, z)` along +x, all set to `label`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
+    pub len: u32,
+    pub label: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrokeWire {
+    pub lamport: u64,
+    pub author: u32,
+    pub runs: Vec<Run>,
+}
+
+impl StrokeWire {
+    pub fn encode(op: &StrokeOp) -> Self {
+        let mut w = op.writes.clone();
+        // Within one op the first write to a voxel wins (LabelVolume::apply
+        // only overwrites with a strictly newer id): a stable sort keeps
+        // duplicates in order and dedup keeps the first.
+        w.sort_by_key(|(v, _)| (v[2], v[1], v[0]));
+        w.dedup_by_key(|(v, _)| *v);
+        let mut runs: Vec<Run> = Vec::new();
+        for ([x, y, z], label) in w {
+            match runs.last_mut() {
+                Some(r) if r.y == y && r.z == z && r.label == label && r.x + r.len == x => {
+                    r.len += 1
+                }
+                _ => runs.push(Run {
+                    x,
+                    y,
+                    z,
+                    len: 1,
+                    label,
+                }),
+            }
+        }
+        Self {
+            lamport: op.id.lamport,
+            author: op.id.author,
+            runs,
+        }
+    }
+
+    pub fn decode(&self) -> StrokeOp {
+        let mut writes = Vec::with_capacity(self.runs.iter().map(|r| r.len as usize).sum());
+        for r in &self.runs {
+            for i in 0..r.len {
+                writes.push(([r.x + i, r.y, r.z], r.label));
+            }
+        }
+        StrokeOp {
+            id: OpId {
+                lamport: self.lamport,
+                author: self.author,
+            },
+            writes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ClientMsg {
+    /// First message on a connection.
+    Join {
+        room: String,
+        name: String,
+        protocol: u32,
+    },
+    Op(StrokeWire),
+    /// The sender's crosshair, world mm. Not stored.
+    Cursor {
+        world: [f64; 3],
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeerInfo {
+    pub author: u32,
+    pub name: String,
+    pub cursor: Option<[f64; 3]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ServerMsg {
+    /// Reply to `Join`: the author id to use and every op so far.
+    Welcome {
+        author: u32,
+        history: Vec<StrokeWire>,
+        peers: Vec<PeerInfo>,
+    },
+    Op(StrokeWire),
+    Cursor {
+        author: u32,
+        world: [f64; 3],
+    },
+    PeerJoined {
+        author: u32,
+        name: String,
+    },
+    PeerLeft {
+        author: u32,
+    },
+    Error(String),
+}
+
+pub fn encode<T: Serialize>(msg: &T) -> Vec<u8> {
+    postcard::to_stdvec(msg).expect("postcard encoding cannot fail for these types")
+}
+
+pub fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, postcard::Error> {
+    postcard::from_bytes(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runs_roundtrip_and_compress() {
+        let mut writes = Vec::new();
+        for y in 10..20 {
+            for x in 5..40 {
+                writes.push(([x, y, 7], 3u16));
+            }
+        }
+        writes.push(([100, 1, 1], 0)); // erase
+        writes.push(([6, 10, 7], 9)); // duplicate: the first write (3) wins
+        let op = StrokeOp {
+            id: OpId {
+                lamport: 42,
+                author: 7,
+            },
+            writes,
+        };
+        let wire = StrokeWire::encode(&op);
+        assert_eq!(wire.runs.len(), 10 + 1);
+        let back = wire.decode();
+        let mut got = back.writes.clone();
+        got.sort();
+        let mut want: std::collections::BTreeMap<_, _> = Default::default();
+        for (v, l) in &op.writes {
+            want.entry(*v).or_insert(*l);
+        }
+        assert_eq!(got, want.into_iter().collect::<Vec<_>>());
+        let bytes = encode(&ClientMsg::Op(wire));
+        assert!(bytes.len() < 120, "{} bytes for 352 voxels", bytes.len());
+        assert_eq!(
+            decode::<ClientMsg>(&bytes).unwrap(),
+            ClientMsg::Op(StrokeWire::encode(&op))
+        );
+    }
+}

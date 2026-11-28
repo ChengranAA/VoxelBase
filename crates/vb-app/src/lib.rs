@@ -8,8 +8,10 @@
 
 mod edit;
 mod layout;
+mod session;
 mod viewer;
 
 pub use edit::{BrushKind, EditSettings, Tool};
 pub use layout::{BACKGROUND, GAP, Layout, Rect};
-pub use viewer::{Button, Viewer, auto_window};
+pub use session::Session;
+pub use viewer::{Button, Peer, Viewer, auto_window, peer_color};

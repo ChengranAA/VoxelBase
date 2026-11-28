@@ -1,6 +1,6 @@
 //! Navigation, input dispatch and frame composition.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use std::sync::Arc;
 
@@ -38,6 +38,30 @@ pub(crate) fn normal(plane: Plane) -> [f64; 3] {
 
 const BRUSH_RING: [u8; 3] = [120, 220, 255];
 
+/// Another person in the session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Peer {
+    pub name: String,
+    /// Their crosshair, world mm.
+    pub cursor: Option<[f64; 3]>,
+}
+
+/// Distinct colours for collaborators' cursors.
+const PEER_COLORS: [[u8; 3]; 8] = [
+    [255, 99, 132],
+    [54, 162, 235],
+    [255, 206, 86],
+    [75, 192, 120],
+    [153, 102, 255],
+    [255, 159, 64],
+    [0, 200, 200],
+    [230, 120, 230],
+];
+
+pub fn peer_color(author: u32) -> [u8; 3] {
+    PEER_COLORS[author as usize % PEER_COLORS.len()]
+}
+
 /// Everything that determines the picture and what input does.
 pub struct Viewer {
     pub image: Arc<dyn IntensitySource>,
@@ -56,6 +80,8 @@ pub struct Viewer {
     pub edit: EditSettings,
     /// Last pointer position over a pane (device px), for the brush outline.
     pub hover: Option<(f64, f64)>,
+    /// Collaborators by author id.
+    pub peers: BTreeMap<u32, Peer>,
     pub(crate) stroke: Option<Stroke>,
     /// Committed ops not yet sent to collaborators.
     pub(crate) outbox: Vec<StrokeOp>,
@@ -124,6 +150,7 @@ impl Viewer {
             show_labels: true,
             edit: EditSettings::default(),
             hover: None,
+            peers: BTreeMap::new(),
             stroke: None,
             outbox: Vec::new(),
             label_dirty: BTreeSet::new(),
@@ -251,6 +278,47 @@ impl Viewer {
         d
     }
 
+    /// Enter a shared session: adopt the server's author id and replay the
+    /// history. Must happen before any local edit; returns false otherwise.
+    pub fn join_session(
+        &mut self,
+        author: u32,
+        history: &[StrokeOp],
+        peers: impl IntoIterator<Item = (u32, Peer)>,
+    ) -> bool {
+        if !self.seg.set_author(author) {
+            return false;
+        }
+        for op in history {
+            self.seg.receive(op);
+        }
+        self.peers = peers.into_iter().collect();
+        true
+    }
+
+    /// An op from a collaborator.
+    pub fn apply_remote(&mut self, op: &StrokeOp) {
+        self.seg.receive(op);
+    }
+
+    pub fn peer_cursor(&mut self, author: u32, world: [f64; 3]) {
+        self.peers
+            .entry(author)
+            .or_insert_with(|| Peer {
+                name: format!("#{author}"),
+                cursor: None,
+            })
+            .cursor = Some(world);
+    }
+
+    pub fn peer_joined(&mut self, author: u32, name: String) {
+        self.peers.insert(author, Peer { name, cursor: None });
+    }
+
+    pub fn peer_left(&mut self, author: u32) {
+        self.peers.remove(&author);
+    }
+
     /// Committed ops waiting to be sent to collaborators.
     pub fn take_outbox(&mut self) -> Vec<StrokeOp> {
         std::mem::take(&mut self.outbox)
@@ -282,6 +350,10 @@ impl Viewer {
             self.seg.undo_depth(),
             self.seg.redo_depth()
         );
+        if !self.peers.is_empty() {
+            let names: Vec<&str> = self.peers.values().map(|p| p.name.as_str()).collect();
+            s += &format!("\npeers  {}", names.join(", "));
+        }
         s
     }
 
@@ -320,6 +392,7 @@ impl Viewer {
                     .copy_from_slice(&pane.rgba[src..src + 4 * r.w as usize]);
             }
         }
+        self.draw_peer_cursors(&layout, &mut out);
         self.draw_brush_outline(&layout, &mut out);
         out
     }
@@ -331,6 +404,37 @@ impl Viewer {
         self.compose(width, height, |v| {
             vb_render::render_cpu(&*self.image, labels, v)
         })
+    }
+
+    /// A cross per collaborator in every pane: solid on the slice they are
+    /// on, dimmed when they are on another slice.
+    fn draw_peer_cursors(&self, layout: &Layout, out: &mut Image) {
+        for (&author, peer) in &self.peers {
+            let Some(p) = peer.cursor else { continue };
+            let color = peer_color(author);
+            for (plane, r) in layout.panes {
+                let view = self.view(plane, r);
+                let n = normal(plane);
+                let depth = dot([0, 1, 2].map(|a| p[a] - view.center[a]), n).abs();
+                let c = if depth <= self.step * 0.5 {
+                    color
+                } else {
+                    color.map(|v| v / 2)
+                };
+                let (x, y) = view.world_to_pixel(p);
+                for d in -6i64..=6 {
+                    for (px, py) in [(x + d, y), (x, y + d)] {
+                        if d.abs() < 2 || px < 0 || py < 0 || px >= r.w as i64 || py >= r.h as i64 {
+                            continue;
+                        }
+                        let idx = 4
+                            * ((r.y as i64 + py) as u32 * out.width + (r.x as i64 + px) as u32)
+                                as usize;
+                        out.rgba[idx..idx + 3].copy_from_slice(&c);
+                    }
+                }
+            }
+        }
     }
 
     fn draw_brush_outline(&self, layout: &Layout, out: &mut Image) {
