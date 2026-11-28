@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Application, Bounds, ClickEvent, Context, Div,
-    FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, RenderImage, ScrollDelta, ScrollWheelEvent, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, div, img, prelude::*, px, size,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, RenderImage, ScrollDelta, ScrollWheelEvent, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, canvas, div, img, prelude::*, px, size,
 };
 
 use ui::{AMBER, BG, BLUE, GREEN, RED, TEXT, TEXT_2, TEXT_3, c, ca};
@@ -353,6 +353,13 @@ struct VoxelBase {
     toast: Option<(String, bool, u64)>,
     /// Label being renamed and the text typed so far.
     renaming: Option<(u16, String)>,
+    /// Quick (radial) menu: slot assignment, its file, the open ring.
+    quick: vb_app::quick::QuickMenu,
+    quick_path: PathBuf,
+    menu: Option<vb_app::quick::OpenMenu>,
+    menu_opened: std::time::Instant,
+    /// Last pointer position, logical px.
+    pointer: (f64, f64),
     toast_serial: u64,
     /// Bricks still streaming in for the current frame.
     streaming: usize,
@@ -452,6 +459,30 @@ impl VoxelBase {
         if self.rename_key(e) {
             return true;
         }
+        match (e.keystroke.key.as_str(), self.menu.is_some()) {
+            ("space", false) if !e.is_held => {
+                let p = self.pointer;
+                self.menu = Some(vb_app::quick::OpenMenu::at(
+                    p.0,
+                    p.1,
+                    self.frame_size.0 as f64 / self.scale,
+                    self.frame_size.1 as f64 / self.scale,
+                ));
+                self.menu_opened = std::time::Instant::now();
+                return true;
+            }
+            ("space", true)
+                if !e.is_held && self.menu_opened.elapsed() > Duration::from_millis(150) =>
+            {
+                self.menu = None;
+                return true;
+            }
+            ("escape", true) => {
+                self.menu = None;
+                return true;
+            }
+            _ => {}
+        }
         let m = &e.keystroke.modifiers;
         let cmd = m.control || m.platform;
         let v = &mut self.viewer;
@@ -549,6 +580,538 @@ impl VoxelBase {
     }
 
     // --- Panels -------------------------------------------------------------
+
+    /// Start a note at the crosshair (filled in by the notes board).
+    fn start_note(&mut self) {
+        self.viewer.notice = Some("记录板尚未接入".into());
+    }
+
+    // --- Quick menu -----------------------------------------------------------
+
+    fn open_menu(&mut self, p: (f64, f64), window: &Window, cx: &mut Context<Self>) {
+        let vp = window.viewport_size();
+        self.menu = Some(vb_app::quick::OpenMenu::at(
+            p.0,
+            p.1,
+            f32::from(vp.width) as f64,
+            f32::from(vp.height) as f64,
+        ));
+        self.menu_opened = std::time::Instant::now();
+        cx.notify();
+    }
+
+    /// Run a slot's action (`AddNote` starts a note at the crosshair).
+    fn run_quick(&mut self, a: vb_app::quick::QuickAction, cx: &mut Context<Self>) {
+        if a == vb_app::quick::QuickAction::AddNote {
+            self.start_note();
+        } else {
+            a.apply(&mut self.viewer);
+        }
+        self.changed(cx);
+    }
+
+    fn menu_down(&mut self, p: (f64, f64), cx: &mut Context<Self>) {
+        use vb_app::quick::Hit;
+        let palette_hit = self.palette_action_at(p);
+        let Some(m) = &mut self.menu else { return };
+        match m.hit(p.0, p.1) {
+            Hit::Outside => {
+                // In edit mode the palette lives outside the ring.
+                if m.editing.is_some()
+                    && let Some(a) = palette_hit
+                {
+                    if let Some(Some(i)) = m.editing {
+                        self.quick.slots[i] = a;
+                        let _ = self.quick.save(&self.quick_path);
+                        m.editing = Some(None);
+                    }
+                } else {
+                    self.menu = None;
+                }
+            }
+            Hit::Center => {
+                let ids: Vec<u16> = self.viewer.label_table().iter().map(|(id, _)| id).collect();
+                if let Some(&next) = ids
+                    .iter()
+                    .find(|&&id| id > self.viewer.edit.label)
+                    .or(ids.first())
+                {
+                    self.viewer.edit.label = next;
+                    self.viewer.edit.erase = false;
+                }
+            }
+            Hit::Dial(t) => {
+                m.dialing = true;
+                self.viewer.edit.radius_mm = vb_app::quick::dial_radius(t);
+            }
+            Hit::Settings => {
+                m.editing = if m.editing.is_some() {
+                    None
+                } else {
+                    Some(None)
+                }
+            }
+            Hit::Slot(i) => {
+                if m.editing.is_some() {
+                    m.editing = Some(Some(i));
+                } else {
+                    let a = self.quick.slots[i];
+                    self.menu = None;
+                    self.run_quick(a, cx);
+                }
+            }
+            Hit::Ring => {}
+        }
+        self.changed(cx);
+    }
+
+    fn menu_move(&mut self, p: (f64, f64), cx: &mut Context<Self>) {
+        let Some(m) = &mut self.menu else { return };
+        m.hover = m.hit(p.0, p.1);
+        if m.dialing {
+            // Follow the angle anywhere, clamped to the dial's ends.
+            let (dx, dy) = (p.0 - m.center.0, p.1 - m.center.1);
+            let a = dy.atan2(dx).to_degrees().rem_euclid(360.0);
+            let t = (a - vb_app::quick::DIAL_START_DEG).rem_euclid(360.0)
+                / vb_app::quick::DIAL_SWEEP_DEG;
+            let t = if t > 1.0 {
+                if t > 1.0 + (360.0 / vb_app::quick::DIAL_SWEEP_DEG - 1.0) / 2.0 {
+                    0.0
+                } else {
+                    1.0
+                }
+            } else {
+                t
+            };
+            self.viewer.edit.radius_mm = vb_app::quick::dial_radius(t);
+            self.changed(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// Action chips of the edit palette: (action, x, y, w, h) logical px.
+    fn palette_layout(&self) -> Vec<(vb_app::quick::QuickAction, f64, f64, f64, f64)> {
+        let Some(m) = &self.menu else {
+            return Vec::new();
+        };
+        let (cw, ch, gap, cols) = (100.0, 30.0, 6.0, 3usize);
+        let width = cols as f64 * (cw + gap) - gap;
+        let win_w = self.frame_size.0 as f64 / self.scale;
+        let left = m.center.0 + vb_app::quick::RING_R + 16.0;
+        let x0 = if left + width + 24.0 < win_w {
+            left
+        } else {
+            m.center.0 - vb_app::quick::RING_R - 16.0 - width
+        };
+        let rows = vb_app::quick::QuickAction::ALL.len().div_ceil(cols);
+        let y0 = m.center.1 - (rows as f64 * (ch + gap)) / 2.0;
+        vb_app::quick::QuickAction::ALL
+            .iter()
+            .enumerate()
+            .map(|(k, a)| {
+                (
+                    *a,
+                    x0 + (k % cols) as f64 * (cw + gap),
+                    y0 + (k / cols) as f64 * (ch + gap),
+                    cw,
+                    ch,
+                )
+            })
+            .collect()
+    }
+
+    fn palette_action_at(&self, p: (f64, f64)) -> Option<vb_app::quick::QuickAction> {
+        self.palette_layout()
+            .into_iter()
+            .find(|(_, x, y, w, h)| p.0 >= *x && p.0 < x + w && p.1 >= *y && p.1 < y + h)
+            .map(|(a, ..)| a)
+    }
+
+    /// The ring, drawn over everything while open: a frosted band with the
+    /// slots, an inset well with the brush-size dial, and a readout.
+    fn quick_overlay(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use vb_app::quick::{self as q, Hit};
+        let m = self.menu.clone()?;
+        let v = &self.viewer;
+        let (cx0, cy0) = m.center;
+        let r = q::RING_R;
+        let well_r = q::SLOT_R0 - 3.0;
+        let at = |x: f64, y: f64, w: f64, h: f64| {
+            div()
+                .absolute()
+                .left(px(x as f32))
+                .top(px(y as f32))
+                .w(px(w as f32))
+                .h(px(h as f32))
+        };
+        // Sector under the pointer (or being edited), for the wedge highlight.
+        let sector_of = |h: Hit| match h {
+            Hit::Slot(i) => Some(q::slot_angle(i)),
+            Hit::Settings => Some(q::SETTINGS_ANGLE),
+            _ => None,
+        };
+        let hover_wedge = sector_of(m.hover);
+        let edit_wedge = m.editing.flatten().map(q::slot_angle);
+        let t_now = q::dial_position(v.edit.radius_mm);
+        let dial_hot = matches!(m.hover, Hit::Dial(_)) || m.dialing;
+        // Band art: hover / edit wedges and sector dividers.
+        let art = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let o = bounds.origin;
+                let p = |rad: f64, deg: f64| {
+                    let a = deg.to_radians();
+                    gpui::point(
+                        o.x + px((r + rad * a.cos()) as f32),
+                        o.y + px((r + rad * a.sin()) as f32),
+                    )
+                };
+                // Annular sector between radii, centred on `deg`, 45° wide.
+                let wedge = |deg: f64, r0: f64, r1: f64| {
+                    let mut b = gpui::PathBuilder::fill();
+                    let n = 24;
+                    for k in 0..=n {
+                        let d = deg - 21.0 + 42.0 * k as f64 / n as f64;
+                        if k == 0 {
+                            b.move_to(p(r1, d))
+                        } else {
+                            b.line_to(p(r1, d))
+                        }
+                    }
+                    for k in (0..=n).rev() {
+                        b.line_to(p(r0, deg - 21.0 + 42.0 * k as f64 / n as f64));
+                    }
+                    b.close();
+                    b.build()
+                };
+                if let Some(d) = hover_wedge
+                    && let Ok(path) = wedge(d, well_r + 3.0, r - 4.0)
+                {
+                    window.paint_path(path, ca(0xFFFFFF, 0.09));
+                }
+                if let Some(d) = edit_wedge
+                    && let Ok(path) = wedge(d, well_r + 3.0, r - 4.0)
+                {
+                    window.paint_path(path, ca(AMBER, 0.16));
+                }
+                // Hairline dividers between sectors.
+                for k in 0..8 {
+                    let d = 270.0 + 22.5 + 45.0 * k as f64;
+                    let mut b = gpui::PathBuilder::stroke(px(1.0));
+                    b.move_to(p(well_r + 8.0, d));
+                    b.line_to(p(r - 10.0, d));
+                    if let Ok(path) = b.build() {
+                        window.paint_path(path, ca(0xFFFFFF, 0.06));
+                    }
+                }
+            },
+        );
+        // Band: frosted glass disc; well: darker inset disc.
+        let band = at(cx0 - r, cy0 - r, 2.0 * r, 2.0 * r)
+            .rounded(px(r as f32))
+            .bg(ca(0x2A2E33, 0.94))
+            .border_1()
+            .border_color(ca(0xFFFFFF, 0.12))
+            .shadow(vec![
+                gpui::BoxShadow {
+                    color: gpui::Hsla::from(ca(0x000000, 0.40)),
+                    offset: gpui::point(px(0.0), px(12.0)),
+                    blur_radius: px(32.0),
+                    spread_radius: px(0.0),
+                },
+                gpui::BoxShadow {
+                    color: gpui::Hsla::from(ca(0x000000, 0.25)),
+                    offset: gpui::point(px(0.0), px(1.0)),
+                    blur_radius: px(2.0),
+                    spread_radius: px(0.0),
+                },
+            ])
+            .child(ui::highlight(r as f32));
+        let well = at(cx0 - well_r, cy0 - well_r, 2.0 * well_r, 2.0 * well_r)
+            .rounded(px(well_r as f32))
+            .bg(ca(0x121417, 0.92))
+            .border_1()
+            .border_color(ca(0x000000, 0.45));
+        // Readout: size large, label with its colour dot below.
+        let [lr, lg, lb] = v.palette.get(v.edit.label).0;
+        let lc = ((lr as u32) << 16) | ((lg as u32) << 8) | lb as u32;
+        let cr = q::CENTER_R;
+        let name = if v.edit.erase {
+            "擦除".to_string()
+        } else {
+            v.label_name(v.edit.label)
+                .chars()
+                .take(7)
+                .collect::<String>()
+        };
+        let readout = at(cx0 - cr, cy0 - cr, 2.0 * cr, 2.0 * cr)
+            .rounded(px(cr as f32))
+            .when(m.hover == Hit::Center, |d| d.bg(ca(0xFFFFFF, 0.05)))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(20.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c(if dial_hot { AMBER } else { TEXT }))
+                            .child(format!("{:.1}", v.edit.radius_mm)),
+                    )
+                    .child(
+                        div()
+                            .pb(px(3.0))
+                            .text_size(px(10.0))
+                            .text_color(c(TEXT_3))
+                            .child("mm"),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(2.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_size(px(10.0))
+                    .text_color(c(TEXT_2))
+                    .child(div().size(px(7.0)).rounded(px(3.5)).bg(if v.edit.erase {
+                        c(TEXT_3)
+                    } else {
+                        c(lc)
+                    }))
+                    .child(name),
+            );
+        let mut out = div()
+            .id("quick-menu")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    this.menu_down(
+                        (
+                            f32::from(e.position.x) as f64,
+                            f32::from(e.position.y) as f64,
+                        ),
+                        cx,
+                    );
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.menu = None;
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    if let Some(m) = &mut this.menu {
+                        m.dialing = false;
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                this.pointer = (
+                    f32::from(e.position.x) as f64,
+                    f32::from(e.position.y) as f64,
+                );
+                this.menu_move(this.pointer, cx);
+            }))
+            .child(band)
+            .child(at(cx0 - r, cy0 - r, 2.0 * r, 2.0 * r).child(art.size_full()))
+            .child(well);
+        // Dial in the well: track, quarter ticks, value, knob.
+        let t_now2 = t_now;
+        let dial = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let o = bounds.origin;
+                let dr = (q::DIAL_R0 + q::DIAL_R1) / 2.0;
+                let p = |rad: f64, deg: f64| {
+                    let a = deg.to_radians();
+                    gpui::point(
+                        o.x + px((r + rad * a.cos()) as f32),
+                        o.y + px((r + rad * a.sin()) as f32),
+                    )
+                };
+                let arc = |t0: f64, t1: f64| {
+                    let mut b = gpui::PathBuilder::stroke(px(4.0));
+                    let n = 72;
+                    for k in 0..=n {
+                        let t = t0 + (t1 - t0) * k as f64 / n as f64;
+                        let pt = p(dr, q::DIAL_START_DEG + q::DIAL_SWEEP_DEG * t);
+                        if k == 0 { b.move_to(pt) } else { b.line_to(pt) }
+                    }
+                    b.build()
+                };
+                if let Ok(path) = arc(0.0, 1.0) {
+                    window.paint_path(path, ca(0xFFFFFF, 0.09));
+                }
+                for k in 0..=4 {
+                    let d = q::DIAL_START_DEG + q::DIAL_SWEEP_DEG * k as f64 / 4.0;
+                    let mut b = gpui::PathBuilder::stroke(px(1.0));
+                    b.move_to(p(q::DIAL_R1 - 2.0, d));
+                    b.line_to(p(q::DIAL_R1 + 2.0, d));
+                    if let Ok(path) = b.build() {
+                        window.paint_path(path, ca(0xFFFFFF, 0.25));
+                    }
+                }
+                if let Ok(path) = arc(0.0, t_now2.max(0.003)) {
+                    window.paint_path(path, c(AMBER));
+                }
+                let kp = q::DIAL_START_DEG + q::DIAL_SWEEP_DEG * t_now2;
+                let disc = |rad: f64| {
+                    let mut b = gpui::PathBuilder::fill();
+                    let cpt = p(dr, kp);
+                    for k in 0..=24 {
+                        let a = k as f64 / 24.0 * std::f64::consts::TAU;
+                        let pt = gpui::point(
+                            cpt.x + px((rad * a.cos()) as f32),
+                            cpt.y + px((rad * a.sin()) as f32),
+                        );
+                        if k == 0 { b.move_to(pt) } else { b.line_to(pt) }
+                    }
+                    b.close();
+                    b.build()
+                };
+                if let Ok(path) = disc(if dial_hot { 7.0 } else { 6.0 }) {
+                    window.paint_path(path, c(AMBER));
+                }
+                if let Ok(path) = disc(2.6) {
+                    window.paint_path(path, c(0x121417));
+                }
+            },
+        );
+        out = out
+            .child(at(cx0 - r, cy0 - r, 2.0 * r, 2.0 * r).child(dial.size_full()))
+            .child(readout);
+        // Slots: icon and short name on the band; no boxes.
+        let slot_el =
+            |angle: f64, icon: &'static str, name: &'static str, on: bool, hovered: bool| {
+                let a = angle.to_radians();
+                let (w, h) = (60.0, 38.0);
+                let (x, y) = (
+                    cx0 + q::SLOT_R * a.cos() - w / 2.0,
+                    cy0 + q::SLOT_R * a.sin() - h / 2.0,
+                );
+                let tone = if on {
+                    AMBER
+                } else if hovered {
+                    TEXT
+                } else {
+                    TEXT_2
+                };
+                at(x, y, w, h)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(3.0))
+                    .child(ui::icon(icon).size(px(16.0)).text_color(c(tone)))
+                    .child(div().text_size(px(10.0)).text_color(c(tone)).child(name))
+                    .children(on.then(|| {
+                        div()
+                            .absolute()
+                            .top(px(0.0))
+                            .right(px(14.0))
+                            .size(px(4.0))
+                            .rounded(px(2.0))
+                            .bg(c(AMBER))
+                    }))
+            };
+        for i in 0..q::SLOTS {
+            let a = self.quick.slots[i];
+            out = out.child(slot_el(
+                q::slot_angle(i),
+                a.icon(),
+                a.name(),
+                a.is_on(v),
+                m.hover == Hit::Slot(i),
+            ));
+        }
+        out = out.child(slot_el(
+            q::SETTINGS_ANGLE,
+            "gear",
+            if m.editing.is_some() { "完成" } else { "" },
+            m.editing.is_some(),
+            m.hover == Hit::Settings,
+        ));
+        // Edit mode: a glass panel with every action.
+        if let Some(sel) = m.editing {
+            let pal = self.palette_layout();
+            if let (Some((_, x0, y0, ..)), Some((_, x1, y1, w1, h1))) =
+                (pal.first().copied(), pal.last().copied())
+            {
+                let right = pal.iter().map(|(_, x, _, w, _)| x + w).fold(0.0, f64::max);
+                out = out.child(
+                    at(x0 - 12.0, y0 - 40.0, right - x0 + 24.0, y1 + h1 - y0 + 52.0)
+                        .rounded(px(14.0))
+                        .bg(ca(0x2A2E33, 0.92))
+                        .border_1()
+                        .border_color(ca(0xFFFFFF, 0.12))
+                        .shadow(vec![gpui::BoxShadow {
+                            color: gpui::Hsla::from(ca(0x000000, 0.40)),
+                            offset: gpui::point(px(0.0), px(10.0)),
+                            blur_radius: px(28.0),
+                            spread_radius: px(0.0),
+                        }])
+                        .child(ui::highlight(14.0))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(12.0))
+                                .top(px(12.0))
+                                .text_size(px(12.0))
+                                .text_color(c(if sel.is_some() { AMBER } else { TEXT_2 }))
+                                .child(match sel {
+                                    None => "自定义 · 先点选环上的一个位置".to_string(),
+                                    Some(i) => format!("位置 {} · 选择要放的功能", i + 1),
+                                }),
+                        ),
+                );
+                let _ = (x1, w1);
+            }
+            let hovered = self.palette_action_at(self.pointer);
+            for (a, x, y, w, h) in pal {
+                let current = sel.is_some_and(|i| self.quick.slots[i] == a);
+                let hot = hovered == Some(a);
+                out = out.child(
+                    at(x, y, w, h)
+                        .rounded(px(8.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .px(px(9.0))
+                        .text_size(px(12.0))
+                        .text_color(c(if current { AMBER } else { TEXT }))
+                        .bg(if current {
+                            ca(AMBER, 0.14)
+                        } else if hot {
+                            ca(0xFFFFFF, 0.10)
+                        } else {
+                            ca(0xFFFFFF, 0.04)
+                        })
+                        .child(ui::icon(a.icon()).size(px(13.0)).text_color(c(if current {
+                            AMBER
+                        } else {
+                            TEXT_2
+                        })))
+                        .child(a.name()),
+                );
+            }
+        }
+        Some(out.into_any_element())
+    }
 
     /// Restrict painting to an intensity range (e.g. only white matter).
     fn intensity_window(&self, cx: &mut Context<Self>) -> Div {
@@ -2304,7 +2867,34 @@ impl Render for VoxelBase {
                     this.changed(cx);
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    let p = (
+                        f32::from(e.position.x) as f64,
+                        f32::from(e.position.y) as f64,
+                    );
+                    this.open_menu(p, window, cx);
+                }),
+            )
+            .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
+                // Hold space, point at a slot, release: pick it.
+                if e.keystroke.key == "space"
+                    && this.menu_opened.elapsed() > Duration::from_millis(300)
+                    && let Some(m) = &this.menu
+                    && let vb_app::quick::Hit::Slot(i) = m.hover
+                    && m.editing.is_none()
+                {
+                    this.run_quick(this.quick.slots[i], cx);
+                    this.menu = None;
+                    cx.notify();
+                }
+            }))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                this.pointer = (
+                    f32::from(e.position.x) as f64,
+                    f32::from(e.position.y) as f64,
+                );
                 let (x, y) = Self::device_pos(window, e.position);
                 let held = match e.pressed_button {
                     Some(MouseButton::Left) => Some(Button::Primary),
@@ -2353,6 +2943,7 @@ impl Render for VoxelBase {
             .child(place(layout.footer).child(self.footer()))
             .children(self.frames(&layout))
             .children(toast)
+            .children(self.quick_overlay(window, cx))
     }
 }
 
@@ -2524,6 +3115,13 @@ fn main() -> ExitCode {
                             geometry,
                             toast: None,
                             renaming: None,
+                            quick: vb_app::quick::QuickMenu::load(
+                                &vb_app::quick::QuickMenu::default_path(),
+                            ),
+                            quick_path: vb_app::quick::QuickMenu::default_path(),
+                            menu: None,
+                            menu_opened: std::time::Instant::now(),
+                            pointer: (0.0, 0.0),
                             toast_serial: 0,
                             streaming: 0,
                             refresh_scheduled: false,

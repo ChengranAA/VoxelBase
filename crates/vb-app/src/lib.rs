@@ -12,6 +12,7 @@ mod labels;
 mod layout;
 mod oblique;
 mod qc;
+pub mod quick;
 mod session;
 mod surface;
 mod tools;

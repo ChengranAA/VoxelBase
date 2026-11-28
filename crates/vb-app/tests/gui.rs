@@ -93,6 +93,7 @@ impl Session {
                 .args(extra)
                 .env("DISPLAY", &display)
                 .env("XDG_RUNTIME_DIR", &scratch)
+                .env("VOXELBASE_CONFIG", scratch.join("config"))
                 .env_remove("WAYLAND_DISPLAY")
                 .stdout(Stdio::null())
                 .stderr(Stdio::inherit())
@@ -880,4 +881,45 @@ fn oblique_slices() {
     s.key("backslash");
     model.reset_tilt(vb_render::Plane::Axial);
     s.capture_matching("oblique_reset", &model.compose_cpu(W, H));
+}
+
+/// The quick ring: space opens it at the pointer, the dial sets the brush
+/// size, a slot picks the brush; painting then matches the model.
+#[test]
+fn quick_menu() {
+    if std::env::var_os("VB_GUI_TEST").is_none() {
+        eprintln!("skipping GUI test (set VB_GUI_TEST=1)");
+        return;
+    }
+    use vb_app::quick;
+    let (img, lab) = mp2rage_phantom();
+    let mut model = Viewer::new(img, Some(lab));
+    let layout = Layout::new(W, H);
+    let (_, ax) = layout.panes[0];
+    let s = Session::start();
+    s.capture_matching("quick_start", &model.compose_cpu(W, H));
+    let (cx, cy) = (ax.x + ax.w / 2, ax.y + ax.h / 2);
+    s.xdotool(&[
+        "mousemove",
+        "--window",
+        &s.window,
+        &cx.to_string(),
+        &cy.to_string(),
+    ]);
+    s.key("space");
+    // Dial straight above the centre = half way = sqrt(min·max) mm.
+    let dial_y = cy - ((quick::DIAL_R0 + quick::DIAL_R1) / 2.0) as u32;
+    s.click(cx, dial_y);
+    // Top slot: the brush (default menu).
+    s.click(cx, cy - quick::SLOT_R as u32);
+    model.edit.tool = Tool::Paint(BrushKind::Sphere);
+    model.edit.radius_mm = quick::dial_radius(0.5);
+    // Paint a dab where the ring was.
+    s.click(cx + 30, cy);
+    model.pointer_down(&layout, (cx + 30) as f64, cy as f64, Button::Primary);
+    model
+        .pointer_up()
+        .expect("painted with the brush chosen from the ring");
+    model.hover = Some(((cx + 30) as f64, cy as f64));
+    s.capture_matching("quick_painted", &model.compose_cpu(W, H));
 }

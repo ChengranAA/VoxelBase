@@ -354,6 +354,59 @@ const ICONS: &[(&str, &str)] = &[
         r##"<path d="M3 9l5-5 6 6-5 5z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 9h8" stroke="#000" stroke-width="1.5"/><path d="M15 12c0 1.5-.8 2.5-1.5 2.5S12 13.5 12 12l1.5-2z" fill="#000"/>"##,
     ),
     (
+        "cube",
+        r##"<path d="M9 2l6 3.5v7L9 16l-6-3.5v-7z" fill="none" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/><path d="M3 5.5L9 9l6-3.5M9 9v7" fill="none" stroke="#000" stroke-width="1.4"/>"##,
+    ),
+    (
+        "dim",
+        r##"<rect x="2.5" y="7" width="7" height="7" fill="none" stroke="#000" stroke-width="1.4"/><path d="M9.5 7l3.5-3.5h3v7L12.5 14H9.5M13 3.5V7m0 0h3.5" fill="none" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/>"##,
+    ),
+    (
+        "layers",
+        r##"<path d="M9 2.5l6.5 3.5L9 9.5 2.5 6z" fill="none" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/><path d="M2.5 9.2L9 12.7l6.5-3.5M2.5 12.4L9 15.9l6.5-3.5" fill="none" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/>"##,
+    ),
+    (
+        "interp",
+        r##"<path d="M3 3.5h12M3 14.5h12" stroke="#000" stroke-width="1.6" stroke-linecap="round"/><path d="M5 7.2h8M6 10.8h6" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-dasharray="1.6 1.6"/>"##,
+    ),
+    (
+        "plus",
+        r##"<circle cx="9" cy="9" r="6.5" fill="none" stroke="#000" stroke-width="1.4"/><path d="M9 6v6M6 9h6" stroke="#000" stroke-width="1.5" stroke-linecap="round"/>"##,
+    ),
+    (
+        "reset",
+        r##"<path d="M4 9a5 5 0 105-5H6.5" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"/><path d="M8 1.8L5.8 4 8 6.2" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"##,
+    ),
+    (
+        "tilt",
+        r##"<path d="M3 12.5L7 4h8l-4 8.5z" fill="none" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/><path d="M2 15.5h14" stroke="#000" stroke-width="1.3" stroke-linecap="round" opacity="0.6"/>"##,
+    ),
+    (
+        "conflict",
+        r##"<circle cx="7" cy="9" r="4.5" fill="none" stroke="#000" stroke-width="1.4"/><circle cx="11" cy="9" r="4.5" fill="none" stroke="#000" stroke-width="1.4"/>"##,
+    ),
+    (
+        "topology",
+        r##"<ellipse cx="9" cy="9" rx="7" ry="4.5" fill="none" stroke="#000" stroke-width="1.4"/><path d="M5.5 8.5c2 1.8 5 1.8 7 0M6.8 9.6c1.2-1 3.2-1 4.4 0" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/>"##,
+    ),
+    (
+        "note",
+        r##"<path d="M9 16s5-4.7 5-8.5A5 5 0 004 7.5C4 11.3 9 16 9 16z" fill="none" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/><circle cx="9" cy="7.5" r="1.8" fill="#000"/>"##,
+    ),
+    (
+        "labels",
+        r##"<rect x="2.5" y="2.5" width="13" height="13" rx="3" fill="none" stroke="#000" stroke-width="1.4"/><circle cx="7" cy="7" r="2" fill="#000"/><path d="M9.5 15.5l6-6" stroke="#000" stroke-width="1.4"/>"##,
+    ),
+    (
+        "fit",
+        r##"<path d="M2.5 6.5v-4h4M11.5 2.5h4v4M15.5 11.5v4h-4M6.5 15.5h-4v-4" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"##,
+    ),
+    (
+        "gear",
+        r##"<circle cx="9" cy="9" r="2.6" fill="none" stroke="#000" stroke-width="1.5"/><path d="M9 1.8v2.4M9 13.8v2.4M1.8 9h2.4M13.8 9h2.4M3.9 3.9l1.7 1.7M12.4 12.4l1.7 1.7M3.9 14.1l1.7-1.7M12.4 5.6l1.7-1.7" stroke="#000" stroke-width="1.5" stroke-linecap="round"/>"##,
+    ),
+    ("dot", r##"<circle cx="9" cy="9" r="3.2" fill="#000"/>"##),
+    (
         "lasso",
         r##"<path d="M9 3c4 0 7 2 7 4.5S13 12 9 12 2 10 2 7.5 5 3 9 3z" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="2.5 1.8"/><path d="M5 11.5c-1 1.5-.5 3 1 3.5" fill="none" stroke="#000" stroke-width="1.5"/>"##,
     ),
