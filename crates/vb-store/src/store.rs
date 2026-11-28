@@ -1,0 +1,186 @@
+//! Reading a brick store.
+
+use std::fs;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use lru::LruCache;
+use serde_json::Value;
+use vb_core::{Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, Dims, Voxel};
+
+use crate::{Result, StoreError};
+
+/// One resolution level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LevelInfo {
+    pub dims: Dims,
+    pub affine: Affine,
+    pub grid: BrickGrid,
+}
+
+/// A converted volume on disk.
+pub struct BrickStore {
+    root: PathBuf,
+    levels: Vec<LevelInfo>,
+    window: (f32, f32),
+    cache: Mutex<LruCache<(u32, BrickCoord), Arc<[f32]>>>,
+}
+
+/// Bricks kept decompressed in memory (~128 KiB each).
+const DEFAULT_CACHE_BRICKS: usize = 4096;
+
+fn invalid(path: &Path, reason: impl Into<String>) -> StoreError {
+    StoreError::Invalid {
+        path: path.display().to_string(),
+        reason: reason.into(),
+    }
+}
+
+pub(crate) fn chunk_path(root: &Path, level: u32, c: BrickCoord) -> PathBuf {
+    // Zarr default chunk key encoding, C order (z, y, x).
+    root.join(level.to_string())
+        .join("c")
+        .join(c.0[2].to_string())
+        .join(c.0[1].to_string())
+        .join(c.0[0].to_string())
+}
+
+pub(crate) fn decode_chunk(bytes: &[u8]) -> std::io::Result<Vec<f32>> {
+    let raw = zstd::decode_all(bytes)?;
+    if raw.len() != BRICK_VOXELS * 4 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "chunk has wrong size",
+        ));
+    }
+    Ok(raw
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect())
+}
+
+impl BrickStore {
+    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        let root = root.as_ref().to_path_buf();
+        let meta: Value = serde_json::from_slice(&fs::read(root.join("zarr.json"))?)?;
+        let vb = &meta["attributes"]["voxelbase"];
+        if vb["complete"] != Value::Bool(true) {
+            return Err(invalid(&root, "conversion did not complete"));
+        }
+        let affine = parse_affine(&vb["affine"]).ok_or_else(|| invalid(&root, "bad affine"))?;
+        let n_levels = vb["levels"]
+            .as_u64()
+            .ok_or_else(|| invalid(&root, "missing levels"))? as u32;
+        let mut levels = Vec::new();
+        for l in 0..n_levels {
+            let arr: Value =
+                serde_json::from_slice(&fs::read(root.join(l.to_string()).join("zarr.json"))?)?;
+            let shape: Vec<u32> = arr["shape"]
+                .as_array()
+                .and_then(|s| s.iter().map(|x| x.as_u64().map(|v| v as u32)).collect())
+                .ok_or_else(|| invalid(&root, "bad shape"))?;
+            if shape.len() != 3 {
+                return Err(invalid(&root, "expected a 3D array"));
+            }
+            let dims = Dims([shape[2], shape[1], shape[0]]);
+            levels.push(LevelInfo {
+                dims,
+                affine: crate::level_affine(&affine, l),
+                grid: BrickGrid::new(dims),
+            });
+        }
+        let w = &vb["window"];
+        let window = (
+            w[0].as_f64().unwrap_or(0.0) as f32,
+            w[1].as_f64().unwrap_or(1.0) as f32,
+        );
+        Ok(Self {
+            root,
+            levels,
+            window,
+            cache: Mutex::new(LruCache::new(
+                NonZeroUsize::new(DEFAULT_CACHE_BRICKS).unwrap(),
+            )),
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn levels(&self) -> &[LevelInfo] {
+        &self.levels
+    }
+
+    /// Full-resolution level.
+    pub fn base(&self) -> &LevelInfo {
+        &self.levels[0]
+    }
+
+    /// 0.5–99.5 percentile window estimated during conversion.
+    pub fn window(&self) -> (f32, f32) {
+        self.window
+    }
+
+    /// Read one brick (decompressed, cached). Missing chunks are all zero.
+    pub fn read_brick(&self, level: u32, c: BrickCoord) -> Result<Arc<[f32]>> {
+        if let Some(b) = self.cache.lock().unwrap().get(&(level, c)) {
+            return Ok(b.clone());
+        }
+        let data: Arc<[f32]> = match fs::read(chunk_path(&self.root, level, c)) {
+            Ok(bytes) => decode_chunk(&bytes)?.into(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![0.0; BRICK_VOXELS].into(),
+            Err(e) => return Err(e.into()),
+        };
+        self.cache.lock().unwrap().put((level, c), data.clone());
+        Ok(data)
+    }
+
+    /// Single voxel. Reads (and caches) its brick; prefer [`BrickStore::read_brick`] in loops.
+    pub fn value(&self, level: u32, v: Voxel) -> f32 {
+        match self.read_brick(level, BrickCoord::of(v)) {
+            Ok(b) => b[BrickCoord::local_index(v)],
+            Err(_) => f32::NAN,
+        }
+    }
+
+    /// Whole level as a dense array (for small levels, tests, export).
+    pub fn read_level(&self, level: u32) -> Result<vb_core::Volume<f32>> {
+        let info = self.levels[level as usize];
+        let mut out = vb_core::Volume::filled(info.dims, info.affine, 0f32);
+        let [gx, gy, gz] = info.grid.bricks;
+        let s = BRICK_SIZE;
+        for bz in 0..gz {
+            for by in 0..gy {
+                for bx in 0..gx {
+                    let c = BrickCoord([bx, by, bz]);
+                    let b = self.read_brick(level, c)?;
+                    let o = c.origin();
+                    for z in 0..s.min(info.dims.0[2] - o[2]) {
+                        for y in 0..s.min(info.dims.0[1] - o[1]) {
+                            for x in 0..s.min(info.dims.0[0] - o[0]) {
+                                out.set(
+                                    [o[0] + x, o[1] + y, o[2] + z],
+                                    b[(x + s * (y + s * z)) as usize],
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn parse_affine(v: &Value) -> Option<Affine> {
+    let rows = v.as_array()?;
+    let mut a = Affine::IDENTITY;
+    for (r, row) in rows.iter().take(4).enumerate() {
+        for (c, x) in row.as_array()?.iter().take(4).enumerate() {
+            a.0[r][c] = x.as_f64()?;
+        }
+    }
+    Some(a)
+}

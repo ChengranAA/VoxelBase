@@ -284,6 +284,63 @@ pub fn read_frame(path: impl AsRef<Path>, frame: u64) -> Result<(NiftiHeader, Vo
     Ok((h, vol))
 }
 
+/// Streams one frame of an image a few z-slices at a time, so volumes larger
+/// than memory can be converted (e.g. into the brick cache).
+pub struct SliceReader {
+    header: NiftiHeader,
+    reader: Box<dyn Read>,
+    next_z: u32,
+}
+
+impl SliceReader {
+    pub fn open(path: impl AsRef<Path>, frame: u64) -> Result<Self> {
+        let mut reader = open(path.as_ref())?;
+        let header = parse_header(&mut *reader)?;
+        if frame >= header.frames {
+            return Err(NiftiError::FrameOutOfRange {
+                frame,
+                frames: header.frames,
+            });
+        }
+        let hdr_size = if header.version == 1 { 348 } else { 540 };
+        let skip = (header.vox_offset - hdr_size) + frame * header.frame_bytes() as u64;
+        io::copy(&mut (&mut reader).take(skip), &mut io::sink())?;
+        Ok(Self {
+            header,
+            reader,
+            next_z: 0,
+        })
+    }
+
+    pub fn header(&self) -> &NiftiHeader {
+        &self.header
+    }
+
+    /// Next z index to be read.
+    pub fn next_z(&self) -> u32 {
+        self.next_z
+    }
+
+    /// Read up to `n` z-slices (x fastest, then y, then z). Returns an
+    /// empty vector at the end of the frame.
+    pub fn read_slices(&mut self, n: u32) -> Result<Vec<f32>> {
+        let [nx, ny, nz] = self.header.dims.0;
+        let n = n.min(nz - self.next_z);
+        let mut raw =
+            vec![0u8; nx as usize * ny as usize * n as usize * self.header.datatype.size()];
+        self.reader.read_exact(&mut raw)?;
+        self.next_z += n;
+        let (slope, inter) = self.header.scaling();
+        Ok(decode(
+            &raw,
+            self.header.datatype,
+            self.header.big_endian,
+            slope,
+            inter,
+        ))
+    }
+}
+
 /// Read the first frame.
 pub fn read_volume(path: impl AsRef<Path>) -> Result<Volume<f32>> {
     Ok(read_frame(path, 0)?.1)
@@ -464,6 +521,24 @@ mod tests {
             assert!((r.affine.0[0][3] + 100.0).abs() < 1e-6);
             assert!((r.spacing()[1] - 0.8).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn slice_reader_streams_the_frame() {
+        let v = sample();
+        let p = tmp("slices.nii.gz");
+        write_volume(&p, &v).unwrap();
+        let mut r = SliceReader::open(&p, 0).unwrap();
+        let mut all = Vec::new();
+        loop {
+            let s = r.read_slices(2).unwrap();
+            if s.is_empty() {
+                break;
+            }
+            all.extend(s);
+        }
+        assert_eq!(all, v.data);
+        assert_eq!(r.next_z(), 3);
     }
 
     #[test]
