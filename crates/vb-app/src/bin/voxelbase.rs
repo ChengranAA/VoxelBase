@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use gpui::{
     App, Application, Bounds, Context, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, RenderImage, ScrollDelta, ScrollWheelEvent, TitlebarOptions,
-    Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, RenderImage, ScrollDelta, ScrollWheelEvent,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, size,
 };
 
-use vb_app::{Layout, Viewer};
+use vb_app::{Button, Layout, Viewer};
 use vb_render::{Colormap, GpuContext, Image, SliceRenderer, View, render_cpu};
 
 const USAGE: &str = "\
@@ -26,10 +26,17 @@ options:
       --cpu              force the CPU renderer
       --screenshot FILE  render the layout to a PNG without opening a window
       --size WxH         window / screenshot size in pixels (default 1200x900)
+      --save FILE        where ctrl+s writes the labels
+                         (default: <labels>_edited.nii.gz or labels_edited.nii.gz)
   -h, --help
 
-keys: click/drag = move crosshair, wheel = slice, ctrl+wheel or +/- = zoom,
-      0 = reset view, l = toggle labels, c = cycle colormap";
+view:  left click/drag = crosshair (navigate tool), right click/drag = crosshair,
+       wheel = slice, ctrl+wheel or +/- = zoom, 0 = reset view,
+       l = toggle labels, c = cycle colormap
+edit:  t = cycle tool (navigate, brush, adaptive, geodesic, grow, shrink),
+       1-9 = label, e = erase, [ / ] = brush size, d = 2D/3D,
+       k = keep other labels, esc = cancel stroke,
+       ctrl+z = undo, ctrl+shift+z / ctrl+y = redo, ctrl+s = save labels";
 
 /// Trackpad scroll distance (logical px) per slice.
 const SCROLL_PIXELS: f32 = 20.0;
@@ -39,6 +46,7 @@ struct Args {
     labels: Option<PathBuf>,
     cpu: bool,
     screenshot: Option<PathBuf>,
+    save: Option<PathBuf>,
     size: (u32, u32),
 }
 
@@ -48,6 +56,7 @@ fn parse_args() -> Result<Args, String> {
         labels: None,
         cpu: false,
         screenshot: None,
+        save: None,
         size: (1200, 900),
     };
     let mut it = std::env::args().skip(1);
@@ -58,6 +67,7 @@ fn parse_args() -> Result<Args, String> {
             "-l" | "--labels" => a.labels = Some(value(&arg)?.into()),
             "--cpu" => a.cpu = true,
             "--screenshot" => a.screenshot = Some(value(&arg)?.into()),
+            "--save" => a.save = Some(value(&arg)?.into()),
             "--size" => {
                 let v = value(&arg)?;
                 let (w, h) = v.split_once('x').ok_or("--size expects WxH")?;
@@ -72,6 +82,23 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     Ok(a)
+}
+
+fn save_path(args: &Args) -> PathBuf {
+    if let Some(p) = &args.save {
+        return p.clone();
+    }
+    match &args.labels {
+        Some(l) => {
+            let name = l
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let stem = name.trim_end_matches(".gz").trim_end_matches(".nii");
+            l.with_file_name(format!("{stem}_edited.nii.gz"))
+        }
+        None => PathBuf::from("labels_edited.nii.gz"),
+    }
 }
 
 fn load(args: &Args) -> Result<Viewer, String> {
@@ -117,7 +144,7 @@ impl Backend {
                     r.adapter_info().name,
                     r.adapter_info().backend
                 );
-                r.set_labels(viewer.labels.as_ref());
+                r.set_labels(Some(&viewer.labels()));
                 Backend::Gpu(Box::new(r))
             }
             Err(e) => {
@@ -131,9 +158,19 @@ impl Backend {
         match self {
             Backend::Gpu(r) => viewer.compose(w, h, |v: &View| {
                 r.render(v)
-                    .unwrap_or_else(|_| render_cpu(&viewer.image, viewer.labels.as_ref(), v))
+                    .unwrap_or_else(|_| render_cpu(&viewer.image, Some(&viewer.labels()), v))
             }),
             Backend::Cpu => viewer.compose_cpu(w, h),
+        }
+    }
+
+    /// Push label changes (edits, previews, undo) to the GPU.
+    fn sync_labels(&self, viewer: &mut Viewer) {
+        let dirty = viewer.take_label_updates();
+        if let Backend::Gpu(r) = self
+            && !dirty.is_empty()
+        {
+            r.update_label_bricks(&viewer.labels(), dirty);
         }
     }
 }
@@ -155,6 +192,9 @@ struct VoxelBase {
     dirty: bool,
     focus: FocusHandle,
     scroll_accum: f32,
+    save_path: PathBuf,
+    /// Last save result, shown under the status.
+    message: Option<String>,
 }
 
 impl Focusable for VoxelBase {
@@ -172,6 +212,51 @@ impl VoxelBase {
         self.dirty = true;
         cx.notify();
     }
+
+    fn device_pos(window: &Window, p: gpui::Point<gpui::Pixels>) -> (f64, f64) {
+        let s = window.scale_factor() as f64;
+        (f32::from(p.x) as f64 * s, f32::from(p.y) as f64 * s)
+    }
+
+    fn key(&mut self, e: &KeyDownEvent) -> bool {
+        let m = &e.keystroke.modifiers;
+        let cmd = m.control || m.platform;
+        let v = &mut self.viewer;
+        match (cmd, m.shift, e.keystroke.key.as_str()) {
+            (true, false, "z") => return v.undo(),
+            (true, true, "z") | (true, _, "y") => return v.redo(),
+            (true, _, "s") => {
+                self.message = Some(match v.save_labels(&self.save_path) {
+                    Ok(()) => format!("saved {}", self.save_path.display()),
+                    Err(err) => format!("save failed: {err}"),
+                });
+                return true;
+            }
+            (true, _, _) => return false,
+            (_, _, "=" | "+") => v.zoom_by(1.25),
+            (_, _, "-") => v.zoom_by(0.8),
+            (_, _, "0") => v.reset_view(),
+            (_, _, "l") => v.show_labels = !v.show_labels,
+            (_, _, "c") => {
+                v.colormap = match v.colormap {
+                    Colormap::Gray => Colormap::Hot,
+                    Colormap::Hot => Colormap::Gray,
+                }
+            }
+            (_, _, "t" | "tab") => v.edit.tool = v.edit.tool.next(),
+            (_, _, "e") => v.edit.erase = !v.edit.erase,
+            (_, _, "d") => v.edit.three_d = !v.edit.three_d,
+            (_, _, "k") => v.edit.overwrite = !v.edit.overwrite,
+            (_, _, "[") => v.edit.radius_mm = (v.edit.radius_mm / 1.25).max(0.2),
+            (_, _, "]") => v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(30.0),
+            (_, _, "escape") => return v.cancel_stroke(),
+            (_, _, k) if k.len() == 1 && ('1'..='9').contains(&k.chars().next().unwrap()) => {
+                v.edit.label = k.parse().unwrap();
+            }
+            _ => return false,
+        }
+        true
+    }
 }
 
 impl Render for VoxelBase {
@@ -181,6 +266,7 @@ impl Render for VoxelBase {
         let w = (f32::from(vp.width) * scale).round().max(1.0) as u32;
         let h = (f32::from(vp.height) * scale).round().max(1.0) as u32;
         if self.dirty || self.frame.is_none() || (w, h) != self.frame_size {
+            self.backend.sync_labels(&mut self.viewer);
             let frame = to_render_image(self.backend.frame(&self.viewer, w, h));
             if let Some(old) = self.frame.replace(frame) {
                 window.drop_image(old).ok();
@@ -201,26 +287,52 @@ impl Render for VoxelBase {
             .on_mouse_down(
                 MouseButton::Left,
                 _cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                    let s = window.scale_factor() as f64;
-                    let (x, y) = (
-                        f32::from(e.position.x) as f64 * s,
-                        f32::from(e.position.y) as f64 * s,
-                    );
-                    if this.viewer.point(&this.layout(), x, y) {
+                    let (x, y) = Self::device_pos(window, e.position);
+                    if this
+                        .viewer
+                        .pointer_down(&this.layout(), x, y, Button::Primary)
+                    {
+                        this.changed(cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                _cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    let (x, y) = Self::device_pos(window, e.position);
+                    if this
+                        .viewer
+                        .pointer_down(&this.layout(), x, y, Button::Secondary)
+                    {
+                        this.changed(cx);
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                _cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    if this.viewer.pointer_up().is_some() {
+                        this.changed(cx);
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                _cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    if this.viewer.pointer_up().is_some() {
                         this.changed(cx);
                     }
                 }),
             )
             .on_mouse_move(_cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-                if e.pressed_button == Some(MouseButton::Left) {
-                    let s = window.scale_factor() as f64;
-                    let (x, y) = (
-                        f32::from(e.position.x) as f64 * s,
-                        f32::from(e.position.y) as f64 * s,
-                    );
-                    if this.viewer.point(&this.layout(), x, y) {
-                        this.changed(cx);
-                    }
+                let (x, y) = Self::device_pos(window, e.position);
+                let held = match e.pressed_button {
+                    Some(MouseButton::Left) => Some(Button::Primary),
+                    Some(MouseButton::Right) => Some(Button::Secondary),
+                    _ => None,
+                };
+                if this.viewer.pointer_move(&this.layout(), x, y, held) {
+                    this.changed(cx);
                 }
             }))
             .on_scroll_wheel(_cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
@@ -244,31 +356,15 @@ impl Render for VoxelBase {
                     this.changed(cx);
                     return;
                 }
-                let s = window.scale_factor() as f64;
-                let (x, y) = (
-                    f32::from(e.position.x) as f64 * s,
-                    f32::from(e.position.y) as f64 * s,
-                );
+                let (x, y) = Self::device_pos(window, e.position);
                 if this.viewer.scroll(&this.layout(), x, y, steps) {
                     this.changed(cx);
                 }
             }))
             .on_key_down(_cx.listener(|this, e: &KeyDownEvent, _window, cx| {
-                let v = &mut this.viewer;
-                match e.keystroke.key.as_str() {
-                    "=" | "+" => v.zoom_by(1.25),
-                    "-" => v.zoom_by(0.8),
-                    "0" => v.reset_view(),
-                    "l" => v.show_labels = !v.show_labels,
-                    "c" => {
-                        v.colormap = match v.colormap {
-                            Colormap::Gray => Colormap::Hot,
-                            Colormap::Hot => Colormap::Gray,
-                        }
-                    }
-                    _ => return,
+                if this.key(e) {
+                    this.changed(cx);
                 }
-                this.changed(cx);
             }))
             .child(
                 img(self.frame.clone().expect("frame rendered above"))
@@ -294,6 +390,11 @@ impl Render for VoxelBase {
                             .status()
                             .lines()
                             .map(|l| div().child(l.to_string())),
+                    )
+                    .children(
+                        self.message
+                            .clone()
+                            .map(|m| div().text_color(rgb(0x8fd18f)).child(m)),
                     ),
             )
     }
@@ -332,6 +433,7 @@ fn main() -> ExitCode {
     }
 
     let (w, h) = args.size;
+    let save_path = save_path(&args);
     Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(w as f32), px(h as f32)), cx);
         let window = cx
@@ -356,6 +458,8 @@ fn main() -> ExitCode {
                             dirty: true,
                             focus,
                             scroll_accum: 0.0,
+                            save_path,
+                            message: None,
                         }
                     })
                 },

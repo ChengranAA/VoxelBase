@@ -20,6 +20,8 @@ pub(crate) struct Params {
     pub window: [f32; 4],
     /// crosshair column, row (-1 = none), unused, unused
     pub cross: [i32; 4],
+    /// Label brick grid: bricks along x, y, z, unused.
+    pub grid: [u32; 4],
 }
 
 impl Params {
@@ -31,6 +33,12 @@ impl Params {
             size: [view.width, view.height, view.colormap.code(), 0],
             window: [view.window.0, view.window.1, view.label_opacity, 0.0],
             cross: [c[0], c[1], 0, 0],
+            grid: [
+                dims[0].div_ceil(vb_core::BRICK_SIZE),
+                dims[1].div_ceil(vb_core::BRICK_SIZE),
+                dims[2].div_ceil(vb_core::BRICK_SIZE),
+                0,
+            ],
         }
     }
 }
@@ -80,7 +88,7 @@ pub(crate) fn shade(
     x: u32,
     y: u32,
     sample: impl Fn(usize) -> f32,
-    label: impl Fn(usize) -> u32,
+    label: impl Fn([u32; 3]) -> u32,
 ) -> u32 {
     let fx = x as f32 + 0.5;
     let fy = y as f32 + 0.5;
@@ -94,7 +102,7 @@ pub(crate) fn shade(
         let t = clamp01((sample(idx) - lo) / (hi - lo).max(1e-20));
         c = colormap(p.size[2], t);
         if p.dims[3] != 0 {
-            let l = label(idx);
+            let l = label([i as u32, j as u32, k as u32]);
             if l != 0 {
                 c = mix(c, label_color(l), p.window[2]);
             }

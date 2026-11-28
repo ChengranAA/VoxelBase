@@ -2,7 +2,7 @@
 
 use wgpu::util::DeviceExt;
 
-use vb_core::{Affine, Volume};
+use vb_core::{Affine, BRICK_VOXELS, BrickCoord, BrickGrid, LabelSource, Volume};
 
 use crate::image::Image;
 use crate::shade::Params;
@@ -155,18 +155,44 @@ impl SliceRenderer {
     }
 
     /// Upload a label volume on the same voxel grid (`None` removes it).
-    pub fn set_labels(&mut self, labels: Option<&Volume<u16>>) {
+    ///
+    /// Labels are stored on the GPU as 32³ bricks (u16, two per word), so an
+    /// edit only needs [`SliceRenderer::update_label_bricks`] for the bricks
+    /// it touched.
+    pub fn set_labels(&mut self, labels: Option<&dyn LabelSource>) {
         self.labels = labels.map(|l| {
-            assert_eq!(l.dims.0, self.dims, "labels must share the image grid");
-            let wide: Vec<u32> = l.data.iter().map(|&x| x as u32).collect();
+            assert_eq!(l.dims().0, self.dims, "labels must share the image grid");
+            let grid = BrickGrid::new(l.dims());
+            let mut all = vec![0u16; grid.brick_count() * BRICK_VOXELS];
+            for (i, chunk) in all.chunks_exact_mut(BRICK_VOXELS).enumerate() {
+                l.copy_brick(brick_coord(&grid, i), chunk);
+            }
             self.ctx
                 .device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("labels"),
-                    contents: bytemuck::cast_slice(&wide),
+                    contents: bytemuck::cast_slice(&all),
                     usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 })
         });
+    }
+
+    /// Re-upload the given bricks after an edit. No-op without labels.
+    pub fn update_label_bricks(
+        &self,
+        labels: &dyn LabelSource,
+        bricks: impl IntoIterator<Item = BrickCoord>,
+    ) {
+        let Some(buf) = &self.labels else { return };
+        let grid = BrickGrid::new(labels.dims());
+        let mut scratch = vec![0u16; BRICK_VOXELS];
+        for c in bricks {
+            labels.copy_brick(c, &mut scratch);
+            let offset = (grid.brick_index(c) * BRICK_VOXELS * 2) as u64;
+            self.ctx
+                .queue
+                .write_buffer(buf, offset, bytemuck::cast_slice(&scratch));
+        }
     }
 
     pub fn render(&self, view: &View) -> Result<Image, GpuError> {
@@ -244,4 +270,13 @@ impl SliceRenderer {
         readback.unmap();
         Ok(img)
     }
+}
+
+fn brick_coord(grid: &BrickGrid, i: usize) -> BrickCoord {
+    let [gx, gy, _] = grid.bricks.map(|b| b as usize);
+    BrickCoord([
+        (i % gx) as u32,
+        ((i / gx) % gy) as u32,
+        (i / (gx * gy)) as u32,
+    ])
 }

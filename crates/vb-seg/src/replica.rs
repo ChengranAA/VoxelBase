@@ -26,6 +26,15 @@ impl Replica {
         }
     }
 
+    /// Number of own edits that can be undone / redone.
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    pub fn redo_depth(&self) -> usize {
+        self.redo.len()
+    }
+
     pub fn author(&self) -> AuthorId {
         self.clock.author
     }

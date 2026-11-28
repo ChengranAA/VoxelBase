@@ -299,7 +299,7 @@ mod smart {
     #[test]
     fn grow_moves_boundary_out_inside_sphere_only() {
         let lv = wm_block();
-        let w = nudge(Direction::Grow, 1).writes(&lv, [20, 18, 17]);
+        let w = nudge(Direction::Grow, 1).writes(&lv, [0.8; 3], [20, 18, 17]);
         assert!(!w.is_empty());
         assert!(w.iter().all(|&(v, l)| v[0] == 20 && l == rim::WM_BORDER));
         let sphere = brush::sphere([20, 18, 17], 3.0, [0.8; 3], DIMS);
@@ -315,14 +315,14 @@ mod smart {
     #[test]
     fn shrink_two_steps_and_protection() {
         let lv = wm_block();
-        let w = nudge(Direction::Shrink, 2).writes(&lv, [19, 18, 17]);
+        let w = nudge(Direction::Shrink, 2).writes(&lv, [0.8; 3], [19, 18, 17]);
         let xs: std::collections::BTreeSet<u32> = w.iter().map(|(v, _)| v[0]).collect();
         assert_eq!(xs.into_iter().collect::<Vec<_>>(), vec![18, 19]);
         assert!(w.iter().all(|&(_, l)| l == rim::GM));
 
         let mut r = Replica::new(1, lv);
         r.commit(vec![([20, 18, 17], rim::CSF_BORDER)]);
-        let w = nudge(Direction::Grow, 1).writes(&r.labels, [20, 18, 17]);
+        let w = nudge(Direction::Grow, 1).writes(&r.labels, [0.8; 3], [20, 18, 17]);
         assert!(
             !w.iter().any(|(v, _)| *v == [20, 18, 17]),
             "CSF is protected"

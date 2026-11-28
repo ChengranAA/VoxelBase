@@ -13,7 +13,7 @@ viewer is kept in [`legacy/`](legacy/) as a porting reference.
 | `vb-core` | ✅ | Volumes, affines, streaming NIfTI-1/2 IO (`.nii`, `.nii.gz`), 32³ brick grid |
 | `vb-seg`  | ✅ | Sparse bricked label volume, `StrokeOp` with last-writer-wins merge, per-user undo/redo; sphere, adaptive, geodesic brushes; boundary push/pull |
 | `vb-render` | ✅ | Headless wgpu slice renderer (orthogonal + oblique, colormaps, label overlay, crosshair), CPU reference, PNG visual regression |
-| `vb-app` | ✅ | `Viewer` state (layout, click/scroll/zoom) + `voxelbase` GPUI shell |
+| `vb-app` | ✅ | UI-free `Viewer` (navigation, editing tools, strokes with live preview, undo/redo, save) + prototype `voxelbase` GPUI shell |
 | `vb-mesh`, `vb-store`, `vb-sync` | planned | Surface Nets QC, Zarr cache, collaboration server |
 
 ## Run
@@ -23,9 +23,16 @@ cargo run --release -p vb-app -- [image.nii.gz] [--labels rim.nii.gz]
 cargo run --release -p vb-app -- --screenshot out.png --size 1200x900   # no window
 ```
 
-Without an image a synthetic MP2RAGE-like phantom is shown. Click/drag moves
-the crosshair, the wheel moves one slice per notch, ctrl+wheel or `+`/`-`
-zooms, `0` resets, `l` toggles labels, `c` cycles the colormap.
+Without an image a synthetic MP2RAGE-like phantom is shown. The GPUI shell is
+a prototype; its layout and styling will be replaced, the behaviour lives in
+`vb_app::Viewer`.
+
+| | |
+|---|---|
+| view | left drag = crosshair (navigate tool), right drag = crosshair (any tool), wheel = one slice, ctrl+wheel or `+`/`-` = zoom, `0` reset, `l` labels on/off, `c` colormap |
+| tools | `t` cycles navigate → brush → adaptive → geodesic → grow border → shrink border |
+| edit | `1`–`9` label, `e` erase, `[` `]` brush size (mm), `d` 2D/3D, `k` keep other labels, `esc` cancel stroke |
+| history | ctrl+z undo, ctrl+shift+z / ctrl+y redo (own edits only), ctrl+s save (`--save FILE`) |
 
 Linux build dependencies for GPUI (Ubuntu): `libxkbcommon-dev
 libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig-dev

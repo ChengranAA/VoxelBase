@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use vb_core::{Affine, BRICK_VOXELS, BrickCoord, BrickGrid, Dims, Volume, Voxel};
+use vb_core::{Affine, BRICK_VOXELS, BrickCoord, BrickGrid, Dims, LabelSource, Volume, Voxel};
 
 use crate::op::{AuthorId, OpId, StrokeOp};
 
@@ -225,5 +225,22 @@ impl LabelVolume {
             }
         }
         out
+    }
+}
+
+impl LabelSource for LabelVolume {
+    fn dims(&self) -> Dims {
+        self.grid.dims
+    }
+
+    fn label(&self, v: Voxel) -> u16 {
+        self.get(v)
+    }
+
+    fn copy_brick(&self, c: BrickCoord, out: &mut [u16]) {
+        match &self.bricks[self.grid.brick_index(c)] {
+            Some(b) => out.copy_from_slice(&b.labels),
+            None => out.fill(0),
+        }
     }
 }

@@ -10,12 +10,13 @@
 //! `VB_GUI_TEST=1 cargo test -p vb-app --test gui`. Failing captures are
 //! written to `target/visual-diff/`.
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use vb_app::{Layout, Viewer};
+use vb_app::{Button, Layout, Viewer};
 use vb_core::synthetic::mp2rage_phantom;
 use vb_render::Image;
 
@@ -52,43 +53,39 @@ fn run(cmd: &mut Command) -> String {
 
 impl Session {
     fn start() -> Self {
-        let n = 100 + std::process::id() % 400;
+        // Let Xvfb pick a free display and report it (-displayfd), so stale
+        // locks from earlier runs cannot collide with ours.
+        let mut xvfb = Command::new("Xvfb")
+            .args(["-displayfd", "1", "-screen", "0", "1024x768x24"])
+            // No Composite: forces a plain 24-bit visual, as on most real X servers.
+            .args(["-extension", "COMPOSITE", "-nolisten", "tcp"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("Xvfb");
+        let mut line = String::new();
+        BufReader::new(xvfb.stdout.take().unwrap())
+            .read_line(&mut line)
+            .expect("Xvfb display");
+        let n: u32 = line
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("Xvfb did not start ({line:?})"));
+        let xvfb = Kill(xvfb);
         let display = format!(":{n}");
-        let scratch = std::env::temp_dir().join(format!("vb-gui-{n}"));
+        let scratch = std::env::temp_dir().join(format!("vb-gui-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
-        // No Composite: forces a plain 24-bit visual, as on most real X servers.
-        let xvfb = Kill(
-            Command::new("Xvfb")
-                .args([
-                    &display,
-                    "-screen",
-                    "0",
-                    "1024x768x24",
-                    "-extension",
-                    "COMPOSITE",
-                    "-nolisten",
-                    "tcp",
-                ])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("Xvfb"),
-        );
-        let socket = PathBuf::from(format!("/tmp/.X11-unix/X{n}"));
-        let t = Instant::now();
-        while !socket.exists() {
-            assert!(t.elapsed() < Duration::from_secs(10), "Xvfb did not start");
-            sleep(Duration::from_millis(50));
-        }
 
         let app = Kill(
             Command::new(env!("CARGO_BIN_EXE_voxelbase"))
                 .args(["--size", &format!("{W}x{H}")])
+                .arg("--save")
+                .arg(scratch.join("edited.nii.gz"))
                 .env("DISPLAY", &display)
                 .env("XDG_RUNTIME_DIR", &scratch)
                 .env_remove("WAYLAND_DISPLAY")
@@ -155,6 +152,27 @@ impl Session {
             &y.to_string(),
         ]);
         self.xdotool(&["click", &button.to_string()]);
+    }
+
+    /// Press at `from`, move to `to` with the button held, release.
+    fn drag(&self, from: (u32, u32), to: (u32, u32)) {
+        let w = &self.window;
+        self.xdotool(&[
+            "mousemove",
+            "--window",
+            w,
+            &from.0.to_string(),
+            &from.1.to_string(),
+        ]);
+        self.xdotool(&["mousedown", "1"]);
+        self.xdotool(&[
+            "mousemove",
+            "--window",
+            w,
+            &to.0.to_string(),
+            &to.1.to_string(),
+        ]);
+        self.xdotool(&["mouseup", "1"]);
     }
 
     fn key(&self, key: &str) {
@@ -279,4 +297,49 @@ fn gui_matches_viewer_logic() {
     s.key("l");
     model.show_labels = false;
     s.capture_matching("zoom_hide_labels", &model.compose_cpu(W, H));
+
+    // --- Editing -------------------------------------------------------
+    // Labels back on, brush tool, label 7, bigger brush.
+    for k in ["l", "t", "7", "bracketright", "bracketright"] {
+        s.key(k);
+    }
+    model.show_labels = true;
+    model.edit.tool = model.edit.tool.next();
+    model.edit.label = 7;
+    model.edit.radius_mm *= 1.25 * 1.25;
+
+    // Drag a stroke across the axial pane.
+    let from = (ax.x + ax.w / 2 - 30, ax.y + ax.h / 2);
+    let to = (ax.x + ax.w / 2 + 30, ax.y + ax.h / 2 + 10);
+    s.drag(from, to);
+    model.pointer_down(&layout, from.0 as f64, from.1 as f64, Button::Primary);
+    model.pointer_move(&layout, to.0 as f64, to.1 as f64, Some(Button::Primary));
+    let op = model.pointer_up().expect("stroke painted something");
+    assert!(op.writes.len() > 20);
+    s.capture_matching("paint_stroke", &model.compose_cpu(W, H));
+
+    s.key("ctrl+z");
+    assert!(model.undo());
+    s.capture_matching("undo", &model.compose_cpu(W, H));
+
+    s.key("ctrl+shift+z");
+    assert!(model.redo());
+    s.capture_matching("redo", &model.compose_cpu(W, H));
+
+    // Save and compare the file with the model's labels.
+    s.key("ctrl+s");
+    let saved = s.scratch.join("edited.nii.gz");
+    let t = Instant::now();
+    let labels = loop {
+        if let Ok(l) = vb_core::nifti::read_labels(&saved) {
+            break l;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(8),
+            "labels were not saved"
+        );
+        sleep(Duration::from_millis(200));
+    };
+    assert_eq!(labels.data, model.seg.labels.to_dense().data);
+    assert!(labels.data.contains(&7));
 }

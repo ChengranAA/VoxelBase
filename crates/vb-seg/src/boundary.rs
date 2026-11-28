@@ -6,9 +6,7 @@
 
 use std::collections::HashMap;
 
-use vb_core::Voxel;
-
-use crate::labels::LabelVolume;
+use vb_core::{LabelSource, Voxel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -42,13 +40,19 @@ const N6: [[i64; 3]; 6] = [
 ];
 
 impl BoundaryNudge {
-    pub fn writes(&self, labels: &LabelVolume, center: Voxel) -> Vec<(Voxel, u16)> {
+    /// `spacing` is the voxel size in mm (the brush radius is in mm).
+    pub fn writes(
+        &self,
+        labels: &dyn LabelSource,
+        spacing: [f64; 3],
+        center: Voxel,
+    ) -> Vec<(Voxel, u16)> {
         let dims = labels.dims();
-        let spacing = labels.affine.spacing();
         let region = crate::brush::sphere(center, self.radius_mm, spacing, dims);
         let mut scratch: HashMap<Voxel, u16> = HashMap::new();
-        let get =
-            |s: &HashMap<Voxel, u16>, v: Voxel| s.get(&v).copied().unwrap_or_else(|| labels.get(v));
+        let get = |s: &HashMap<Voxel, u16>, v: Voxel| {
+            s.get(&v).copied().unwrap_or_else(|| labels.label(v))
+        };
 
         for _ in 0..self.steps {
             let mut changes = Vec::new();
@@ -82,7 +86,7 @@ impl BoundaryNudge {
 
         let mut out: Vec<_> = scratch
             .into_iter()
-            .filter(|&(v, l)| labels.get(v) != l)
+            .filter(|&(v, l)| labels.label(v) != l)
             .collect();
         out.sort_unstable_by_key(|(v, _)| (v[2], v[1], v[0]));
         out

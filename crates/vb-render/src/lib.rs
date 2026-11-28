@@ -17,12 +17,12 @@ pub use gpu::{GpuContext, GpuError, SliceRenderer};
 pub use image::{Diff, Image, ImageError};
 pub use view::{Colormap, Plane, View};
 
-use vb_core::Volume;
+use vb_core::{LabelSource, Volume};
 
 /// CPU reference renderer. Same math as the GPU shader.
-pub fn render_cpu(volume: &Volume<f32>, labels: Option<&Volume<u16>>, view: &View) -> Image {
+pub fn render_cpu(volume: &Volume<f32>, labels: Option<&dyn LabelSource>, view: &View) -> Image {
     if let Some(l) = labels {
-        assert_eq!(l.dims, volume.dims, "labels must share the image grid");
+        assert_eq!(l.dims(), volume.dims, "labels must share the image grid");
     }
     let p = shade::Params::new(view, volume.dims.0, &volume.affine, labels.is_some());
     let mut px = Vec::with_capacity((view.width * view.height) as usize);
@@ -33,7 +33,7 @@ pub fn render_cpu(volume: &Volume<f32>, labels: Option<&Volume<u16>>, view: &Vie
                 x,
                 y,
                 |i| volume.data[i],
-                |i| labels.map_or(0, |l| l.data[i] as u32),
+                |v| labels.map_or(0, |l| l.label(v) as u32),
             ));
         }
     }
@@ -70,7 +70,7 @@ mod tests {
         let mut view = View::orthogonal(Plane::Axial, [3.5, 3.5, 4.0], 1.0, 8, 8);
         view.label_opacity = 1.0;
         view.crosshair = Some([5.2, 3.5, 4.0]);
-        let img = render_cpu(&v, Some(&l), &view);
+        let img = render_cpu(&v, Some(&l as &dyn LabelSource), &view);
         assert_eq!(&img.pixel(0, 0)[..3], &[77, 230, 102]); // GM green
         assert_eq!(img.pixel(5, 0)[0], 179); // crosshair column over black
         assert_eq!(img.pixel(1, 1), [0, 0, 0, 255]);

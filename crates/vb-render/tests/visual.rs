@@ -11,8 +11,9 @@
 
 use std::path::PathBuf;
 
-use vb_core::Volume;
+use vb_core::{LabelSource, Volume};
 use vb_render::{Colormap, GpuContext, Image, Plane, SliceRenderer, View, render_cpu};
+use vb_seg::{LabelVolume, Replica, brush};
 
 /// Allowed per-channel difference and fraction of pixels allowed to exceed it.
 /// Nearest-neighbour lookups can flip at exact voxel boundaries when a GPU
@@ -117,7 +118,9 @@ fn slice_views_match_reference_and_golden() {
                 r.adapter_info().name,
                 r.adapter_info().backend
             );
-            r.set_labels(Some(&lab));
+            // GPU gets the sparse bricked volume, CPU the dense image:
+            // also checks that the two storages render identically.
+            r.set_labels(Some(&LabelVolume::from_dense(&lab)));
             Some(r)
         }
         Err(e) if !require_gpu => {
@@ -129,7 +132,7 @@ fn slice_views_match_reference_and_golden() {
 
     let mut failures = Vec::new();
     for case in cases(&img) {
-        let labels = case.with_labels.then_some(&lab);
+        let labels = case.with_labels.then_some(&lab as &dyn LabelSource);
         let cpu = render_cpu(&img, labels, &case.view);
 
         if let Some(r) = &gpu {
@@ -165,4 +168,42 @@ fn slice_views_match_reference_and_golden() {
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Editing labels and re-uploading only the dirty bricks gives the same
+/// picture as rendering the edited volume on the CPU.
+#[test]
+fn incremental_label_upload_matches_cpu() {
+    let (img, lab) = phantom();
+    let Ok(ctx) = GpuContext::headless() else {
+        assert!(std::env::var_os("VB_REQUIRE_GPU").is_none(), "GPU required");
+        eprintln!("skipping: no GPU");
+        return;
+    };
+    let mut r = SliceRenderer::new(ctx, &img).unwrap();
+    let mut rep = Replica::new(1, LabelVolume::from_dense(&lab));
+    r.set_labels(Some(&rep.labels));
+
+    // Paint a sphere of a new label that spans several bricks, plus an erase.
+    let c = [40, 50, 40];
+    let ball = brush::sphere(c, 9.0, img.spacing(), img.dims);
+    rep.commit(ball.into_iter().map(|v| (v, 7)).collect());
+    rep.commit(
+        brush::sphere([60, 40, 40], 4.0, img.spacing(), img.dims)
+            .into_iter()
+            .map(|v| (v, 0))
+            .collect(),
+    );
+    let dirty = rep.labels.take_dirty();
+    assert!(dirty.len() > 1);
+    r.update_label_bricks(&rep.labels, dirty);
+
+    let center = img.affine.apply([40.0, 50.0, 40.0]);
+    for plane in [Plane::Axial, Plane::Coronal, Plane::Sagittal] {
+        let mut v = View::orthogonal(plane, center, 0.45, 192, 192);
+        v.window = (0.0, 3500.0);
+        let cpu = render_cpu(&img, Some(&rep.labels), &v);
+        let gpu = r.render(&v).unwrap();
+        check(&format!("incremental_{plane:?}"), "GPU vs CPU", &gpu, &cpu).unwrap();
+    }
 }

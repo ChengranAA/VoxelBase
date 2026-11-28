@@ -1,0 +1,415 @@
+//! Navigation, input dispatch and frame composition.
+
+use std::collections::BTreeSet;
+
+use vb_core::{BrickCoord, LabelSource, Volume, Voxel};
+use vb_render::{Colormap, Image, Plane, View};
+use vb_seg::{LabelVolume, Replica, StrokeOp};
+
+use crate::edit::{EditSettings, Overlay, Stroke, Tool};
+use crate::layout::{BACKGROUND, Layout};
+
+/// Mouse buttons the viewer distinguishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    /// Paints with the active tool (moves the crosshair in Navigate).
+    Primary,
+    /// Always moves the crosshair.
+    Secondary,
+}
+
+pub(crate) fn add(a: [f64; 3], b: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0] + s * b[0], a[1] + s * b[1], a[2] + s * b[2]]
+}
+
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+pub(crate) fn normal(plane: Plane) -> [f64; 3] {
+    match plane {
+        Plane::Axial => [0.0, 0.0, 1.0],
+        Plane::Coronal => [0.0, 1.0, 0.0],
+        Plane::Sagittal => [1.0, 0.0, 0.0],
+    }
+}
+
+const BRUSH_RING: [u8; 3] = [120, 220, 255];
+
+/// Everything that determines the picture and what input does.
+pub struct Viewer {
+    pub image: Volume<f32>,
+    /// The local replica of the (possibly shared) segmentation.
+    pub seg: Replica,
+    /// Crosshair position, world mm.
+    pub cursor: [f64; 3],
+    /// Point the panes are centred on (in-plane), world mm.
+    pub pan: [f64; 3],
+    /// 1 = whole volume fits the pane.
+    pub zoom: f64,
+    pub window: (f32, f32),
+    pub colormap: Colormap,
+    pub label_opacity: f32,
+    pub show_labels: bool,
+    pub edit: EditSettings,
+    /// Last pointer position over a pane (device px), for the brush outline.
+    pub hover: Option<(f64, f64)>,
+    pub(crate) stroke: Option<Stroke>,
+    /// Committed ops not yet sent to collaborators.
+    pub(crate) outbox: Vec<StrokeOp>,
+    /// Bricks whose displayed labels changed since the last
+    /// [`Viewer::take_label_updates`].
+    pub(crate) label_dirty: BTreeSet<BrickCoord>,
+    /// Largest world extent of the volume, mm.
+    extent: f64,
+    pub(crate) step: f64,
+}
+
+impl Viewer {
+    pub fn new(image: Volume<f32>, labels: Option<Volume<u16>>) -> Self {
+        let [nx, ny, nz] = image.dims.0.map(|d| d as f64 - 1.0);
+        let corners: Vec<[f64; 3]> = (0..8)
+            .map(|c| {
+                image.affine.apply([
+                    if c & 1 != 0 { nx } else { 0.0 },
+                    if c & 2 != 0 { ny } else { 0.0 },
+                    if c & 4 != 0 { nz } else { 0.0 },
+                ])
+            })
+            .collect();
+        let lo = [0, 1, 2].map(|a| corners.iter().map(|p| p[a]).fold(f64::INFINITY, f64::min));
+        let hi = [0, 1, 2].map(|a| {
+            corners
+                .iter()
+                .map(|p| p[a])
+                .fold(f64::NEG_INFINITY, f64::max)
+        });
+        let center = [0, 1, 2].map(|a| (lo[a] + hi[a]) / 2.0);
+        let extent = (0..3).map(|a| hi[a] - lo[a]).fold(0.0, f64::max).max(1.0);
+        let step = image
+            .spacing()
+            .iter()
+            .cloned()
+            .fold(f64::INFINITY, f64::min);
+        let window = auto_window(&image);
+        let labels = match &labels {
+            Some(l) => LabelVolume::from_dense(l),
+            None => LabelVolume::new(image.dims, image.affine),
+        };
+        // Start the crosshair on a voxel centre, not between slices.
+        let cursor = image.affine.apply(image.dims.0.map(|d| (d / 2) as f64));
+        Self {
+            seg: Replica::new(1, labels),
+            image,
+            cursor,
+            pan: center,
+            zoom: 1.0,
+            window,
+            colormap: Colormap::Gray,
+            label_opacity: 0.45,
+            show_labels: true,
+            edit: EditSettings::default(),
+            hover: None,
+            stroke: None,
+            outbox: Vec::new(),
+            label_dirty: BTreeSet::new(),
+            extent: extent * 1.05,
+            step,
+        }
+    }
+
+    /// The view shown in `rect` for `plane`.
+    pub fn view(&self, plane: Plane, rect: crate::Rect) -> View {
+        let n = normal(plane);
+        let center = add(
+            self.pan,
+            n,
+            dot([0, 1, 2].map(|a| self.cursor[a] - self.pan[a]), n),
+        );
+        let mm = self.extent / (rect.w.min(rect.h).max(1) as f64) / self.zoom;
+        let mut v = View::orthogonal(plane, center, mm, rect.w.max(1), rect.h.max(1));
+        v.window = self.window;
+        v.colormap = self.colormap;
+        v.label_opacity = if self.show_labels {
+            self.label_opacity
+        } else {
+            0.0
+        };
+        v.crosshair = Some(self.cursor);
+        v
+    }
+
+    /// World point under device pixel `(x, y)`, with the pane it is in.
+    pub(crate) fn world_at(&self, layout: &Layout, x: f64, y: f64) -> Option<(Plane, [f64; 3])> {
+        let (plane, r) = layout.pane_at(x, y)?;
+        let view = self.view(plane, r);
+        Some((
+            plane,
+            view.pixel_to_world((x - r.x as f64).floor(), (y - r.y as f64).floor()),
+        ))
+    }
+
+    /// Move the crosshair to device pixel `(x, y)`.
+    pub fn point(&mut self, layout: &Layout, x: f64, y: f64) -> bool {
+        match self.world_at(layout, x, y) {
+            Some((_, w)) => {
+                self.cursor = w;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Pointer pressed. Returns whether anything changed.
+    pub fn pointer_down(&mut self, layout: &Layout, x: f64, y: f64, button: Button) -> bool {
+        self.hover = layout.pane_at(x, y).map(|_| (x, y));
+        if button == Button::Secondary || self.edit.tool == Tool::Navigate {
+            return self.point(layout, x, y);
+        }
+        self.stroke_begin(layout, x, y)
+    }
+
+    /// Pointer moved, with the primary/secondary button held or not.
+    pub fn pointer_move(&mut self, layout: &Layout, x: f64, y: f64, held: Option<Button>) -> bool {
+        let old_hover = self.hover;
+        self.hover = layout.pane_at(x, y).map(|_| (x, y));
+        let hover_changed = old_hover != self.hover && self.edit.tool != Tool::Navigate;
+        match held {
+            Some(Button::Primary) if self.stroke.is_some() => {
+                self.stroke_extend(layout, x, y) || hover_changed
+            }
+            Some(Button::Primary) if self.edit.tool == Tool::Navigate => self.point(layout, x, y),
+            Some(Button::Secondary) => self.point(layout, x, y),
+            _ => hover_changed,
+        }
+    }
+
+    /// Pointer released: commits a stroke in progress.
+    pub fn pointer_up(&mut self) -> Option<StrokeOp> {
+        self.stroke_end()
+    }
+
+    /// Scroll over a pane: move through slices of that pane.
+    pub fn scroll(&mut self, layout: &Layout, x: f64, y: f64, slices: i32) -> bool {
+        let Some((plane, _)) = layout.pane_at(x, y) else {
+            return false;
+        };
+        self.cursor = add(self.cursor, normal(plane), slices as f64 * self.step);
+        true
+    }
+
+    /// Zoom towards the crosshair.
+    pub fn zoom_by(&mut self, factor: f64) {
+        self.zoom = (self.zoom * factor).clamp(0.5, 64.0);
+        self.pan = self.cursor;
+    }
+
+    pub fn reset_view(&mut self) {
+        self.zoom = 1.0;
+        let d = self.image.dims.0.map(|d| (d as f64 - 1.0) / 2.0);
+        self.pan = self.image.affine.apply(d);
+    }
+
+    /// Voxel containing world point `p`, if inside the volume.
+    pub fn voxel_at(&self, p: [f64; 3]) -> Option<Voxel> {
+        let inv = self.image.affine.inverse()?;
+        let v = inv.apply(p).map(|x| (x + 0.5).floor() as i64);
+        self.image.dims.contains(v).then(|| v.map(|x| x as u32))
+    }
+
+    /// Voxel under the crosshair, if inside the volume.
+    pub fn cursor_voxel(&self) -> Option<Voxel> {
+        self.voxel_at(self.cursor)
+    }
+
+    /// Labels as displayed: committed segmentation plus the stroke in progress.
+    pub fn labels(&self) -> Overlay<'_> {
+        Overlay {
+            base: &self.seg.labels,
+            pending: self.stroke.as_ref().map(|s| &s.pending),
+        }
+    }
+
+    /// Bricks to re-upload to the GPU since the last call.
+    pub fn take_label_updates(&mut self) -> BTreeSet<BrickCoord> {
+        let mut d = std::mem::take(&mut self.label_dirty);
+        d.extend(self.seg.labels.take_dirty());
+        d
+    }
+
+    /// Committed ops waiting to be sent to collaborators.
+    pub fn take_outbox(&mut self) -> Vec<StrokeOp> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    pub fn status(&self) -> String {
+        let c = self.cursor;
+        let mut s = format!("world  {:7.2} {:7.2} {:7.2} mm\n", c[0], c[1], c[2]);
+        match self.cursor_voxel() {
+            Some(v) => {
+                s += &format!(
+                    "voxel  {} {} {}\nvalue  {:.1}\nlabel  {}",
+                    v[0],
+                    v[1],
+                    v[2],
+                    self.image.get(v),
+                    self.labels().label(v)
+                );
+            }
+            None => s += "outside volume",
+        }
+        s += &format!(
+            "\nwindow {:.0} – {:.0}\nzoom   {:.2}×\n",
+            self.window.0, self.window.1, self.zoom
+        );
+        s += &self.edit.describe();
+        s += &format!(
+            "\nundo   {} / redo {}",
+            self.seg.undo_depth(),
+            self.seg.redo_depth()
+        );
+        s
+    }
+
+    /// Render the whole frame. `render` draws one pane (GPU or CPU).
+    pub fn compose(
+        &self,
+        width: u32,
+        height: u32,
+        mut render: impl FnMut(&View) -> Image,
+    ) -> Image {
+        let layout = Layout::new(width, height);
+        let mut out = Image {
+            width,
+            height,
+            rgba: BACKGROUND.repeat((width * height) as usize),
+        };
+        for (plane, r) in layout.panes {
+            if r.w == 0 || r.h == 0 {
+                continue;
+            }
+            let pane = render(&self.view(plane, r));
+            for y in 0..r.h {
+                let src = (4 * y * r.w) as usize;
+                let dst = (4 * ((r.y + y) * width + r.x)) as usize;
+                out.rgba[dst..dst + 4 * r.w as usize]
+                    .copy_from_slice(&pane.rgba[src..src + 4 * r.w as usize]);
+            }
+        }
+        self.draw_brush_outline(&layout, &mut out);
+        out
+    }
+
+    /// CPU rendering of the whole frame.
+    pub fn compose_cpu(&self, width: u32, height: u32) -> Image {
+        let labels = self.labels();
+        let labels = self.show_labels.then_some(&labels as &dyn LabelSource);
+        self.compose(width, height, |v| {
+            vb_render::render_cpu(&self.image, labels, v)
+        })
+    }
+
+    fn draw_brush_outline(&self, layout: &Layout, out: &mut Image) {
+        if !self.edit.tool.uses_brush() {
+            return;
+        }
+        let Some((x, y)) = self.hover else { return };
+        let Some((plane, r)) = layout.pane_at(x, y) else {
+            return;
+        };
+        let radius = self.edit.radius_mm / self.view(plane, r).mm_per_pixel;
+        let (cx, cy) = (x.floor() + 0.5, y.floor() + 0.5);
+        let n = ((radius * 8.0).ceil() as usize).clamp(16, 2048);
+        for i in 0..n {
+            let a = i as f64 / n as f64 * std::f64::consts::TAU;
+            let (px, py) = (cx + radius * a.cos(), cy + radius * a.sin());
+            if r.contains(px, py) {
+                let idx = 4 * (py as u32 * out.width + px as u32) as usize;
+                out.rgba[idx..idx + 3].copy_from_slice(&BRUSH_RING);
+            }
+        }
+    }
+}
+
+/// 0.5–99.5 percentile window of the image (sampled), robust to MP2RAGE's
+/// salt-and-pepper background.
+pub fn auto_window(image: &Volume<f32>) -> (f32, f32) {
+    let stride = (image.data.len() / 200_000).max(1);
+    let mut s: Vec<f32> = image
+        .data
+        .iter()
+        .step_by(stride)
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect();
+    if s.is_empty() {
+        return (0.0, 1.0);
+    }
+    s.sort_unstable_by(f32::total_cmp);
+    let q = |p: f64| s[((s.len() - 1) as f64 * p) as usize];
+    let (lo, hi) = (q(0.005), q(0.995));
+    if hi > lo { (lo, hi) } else { (lo, lo + 1.0) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vb_core::synthetic::mp2rage_phantom;
+
+    pub(crate) fn viewer() -> Viewer {
+        let (img, lab) = mp2rage_phantom();
+        Viewer::new(img, Some(lab))
+    }
+
+    #[test]
+    fn clicking_moves_crosshair_within_the_plane() {
+        let mut v = viewer();
+        let l = Layout::new(600, 600);
+        let z0 = v.cursor[2];
+        let (_, r) = l.panes[0]; // axial
+        assert!(v.point(&l, (r.w / 2 + 40) as f64, (r.h / 2 - 20) as f64));
+        assert_eq!(v.cursor[2], z0, "axial click keeps z");
+        let mm = v.view(Plane::Axial, r).mm_per_pixel;
+        assert!((v.cursor[0] - (v.pan[0] + 40.5 * mm)).abs() < mm);
+        assert!(v.cursor[1] > v.pan[1], "up on screen is anterior");
+        let view = v.view(Plane::Axial, r);
+        assert_eq!(
+            view.world_to_pixel(v.cursor),
+            ((r.w / 2 + 40) as i64, (r.h / 2 - 20) as i64)
+        );
+    }
+
+    #[test]
+    fn scrolling_moves_through_slices() {
+        let mut v = viewer();
+        let l = Layout::new(600, 600);
+        let before = v.cursor_voxel().unwrap();
+        let (_, r) = l.panes[2]; // sagittal
+        v.scroll(&l, (r.x + 5) as f64, (r.y + 5) as f64, 3);
+        let after = v.cursor_voxel().unwrap();
+        assert!(after[0] > before[0]);
+        assert_eq!(after[2], before[2]);
+    }
+
+    #[test]
+    fn zoom_centres_on_crosshair() {
+        let mut v = viewer();
+        let l = Layout::new(600, 600);
+        v.point(&l, 50.0, 60.0);
+        v.zoom_by(4.0);
+        let (_, r) = l.panes[0];
+        let (x, y) = v.view(Plane::Axial, r).world_to_pixel(v.cursor);
+        assert!((x - (r.w / 2) as i64).abs() <= 1 && (y - (r.h / 2) as i64).abs() <= 1);
+    }
+
+    #[test]
+    fn auto_window_ignores_extremes() {
+        let v = viewer();
+        let (lo, hi) = auto_window(&v.image);
+        let (min, max) = v.image.range();
+        assert!(
+            lo > min && hi < max && hi > 3000.0,
+            "{lo} {hi} ({min} {max})"
+        );
+    }
+}

@@ -62,6 +62,43 @@ impl BrickGrid {
     }
 }
 
+/// Anything that can answer "which label is at this voxel" on a brick grid:
+/// a dense label image or a sparse bricked label volume. Renderers read
+/// labels through this so they do not care about the storage.
+pub trait LabelSource {
+    fn dims(&self) -> Dims;
+
+    fn label(&self, v: Voxel) -> u16;
+
+    /// Copy brick `c` into `out` (`BRICK_VOXELS` long, x fastest). Voxels
+    /// past the volume edge are 0. Implementations may override this with
+    /// a faster bulk copy.
+    fn copy_brick(&self, c: BrickCoord, out: &mut [u16]) {
+        let dims = self.dims();
+        let o = c.origin();
+        let s = BRICK_SIZE;
+        for z in 0..s {
+            for y in 0..s {
+                for x in 0..s {
+                    let v = [o[0] + x, o[1] + y, o[2] + z];
+                    let inside = v[0] < dims.0[0] && v[1] < dims.0[1] && v[2] < dims.0[2];
+                    out[(x + s * (y + s * z)) as usize] = if inside { self.label(v) } else { 0 };
+                }
+            }
+        }
+    }
+}
+
+impl LabelSource for crate::Volume<u16> {
+    fn dims(&self) -> Dims {
+        self.dims
+    }
+
+    fn label(&self, v: Voxel) -> u16 {
+        self.get(v)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
