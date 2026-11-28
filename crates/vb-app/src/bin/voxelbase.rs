@@ -20,6 +20,9 @@ use gpui::{
 };
 
 use ui::{AMBER, BG, BLUE, GREEN, RED, TEXT, TEXT_2, TEXT_3, c, ca};
+
+/// Conflict hatching colour (matches `vb_app::CONFLICT_COLOR`).
+const CONFLICT: u32 = 0xFF40C8;
 use vb_app::{BrushKind, Button, Layout, Rect, Session, Tool, Viewer};
 use vb_core::{BrickSource, LabelSource};
 use vb_layers::Method;
@@ -56,6 +59,7 @@ edit:  v / b / a / g / o / i = navigate, brush, adaptive, geodesic, grow, shrink
        (t cycles them),
        1-9 = label, e = erase, [ / ] = brush size, d = 2D/3D,
        k = keep other labels, esc = cancel stroke,
+conflicts: n = next, m = keep mine, h = accept theirs (focused one, else all),
 layers: y = cortical layers from the rim (1 CSF border, 2 WM border, 3 GM),
        u = equivolume / equidistant, , / . = fewer / more layers,
        ctrl+z = undo, ctrl+shift+z / ctrl+y = redo, ctrl+s = save labels";
@@ -440,6 +444,9 @@ impl VoxelBase {
             (_, _, "]") => v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(30.0),
             (_, _, "escape") => return v.cancel_stroke(),
             (_, _, "y") => v.toggle_layers(),
+            (_, _, "n") => return v.next_conflict(),
+            (_, _, "m") => return v.resolve_conflicts(vb_app::Resolution::KeepMine),
+            (_, _, "h") => return v.resolve_conflicts(vb_app::Resolution::AcceptTheirs),
             (_, _, "u") => {
                 let mut p = v.layer_params;
                 p.method = match p.method {
@@ -467,6 +474,81 @@ impl VoxelBase {
 
     // --- Panels -------------------------------------------------------------
 
+    /// Concurrent overwrites: count, jump, keep mine / accept theirs.
+    fn conflict_panel(&self, cx: &mut Context<Self>) -> Div {
+        let v = &self.viewer;
+        let groups = v.conflict_groups();
+        let focus = v.focused_conflict();
+        let head = div()
+            .h(px(30.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .text_size(px(12.0))
+            .child(div().size(px(8.0)).rounded(px(1.5)).bg(c(CONFLICT)))
+            .child(if groups.is_empty() {
+                "无冲突".to_string()
+            } else {
+                format!("冲突 {} 处 · {} 体素", groups.len(), v.conflict_count())
+            })
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3))
+                    .child(match &focus {
+                        Some(g) if g.mine_won => "我的生效".to_string(),
+                        Some(_) => "对方生效".to_string(),
+                        None => String::new(),
+                    }),
+            );
+        let mut panel = div().mt(px(6.0)).flex().flex_col().gap(px(6.0)).child(head);
+        if groups.is_empty() {
+            return panel;
+        }
+        let scope = if focus.is_some() { "" } else { "全部" };
+        let button = |id: &'static str, label: String, key: &'static str| {
+            ui::raised(id, 8.0)
+                .flex_1()
+                .h(px(30.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .text_size(px(12.0))
+                .text_color(c(TEXT))
+                .child(label)
+                .child(div().text_size(px(10.0)).text_color(c(TEXT_3)).child(key))
+        };
+        panel = panel.child(
+            div()
+                .flex()
+                .gap(px(6.0))
+                .child(
+                    button("c-next", "下一处".into(), "N").on_click(Self::act(cx, |v| {
+                        v.next_conflict();
+                    })),
+                )
+                .child(
+                    button("c-mine", format!("{scope}保留我的"), "M").on_click(Self::act(
+                        cx,
+                        |v| {
+                            v.resolve_conflicts(vb_app::Resolution::KeepMine);
+                        },
+                    )),
+                )
+                .child(
+                    button("c-theirs", format!("{scope}接受对方"), "H").on_click(Self::act(
+                        cx,
+                        |v| {
+                            v.resolve_conflicts(vb_app::Resolution::AcceptTheirs);
+                        },
+                    )),
+                ),
+        );
+        panel
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let logo = div()
             .w(px(62.0))
@@ -493,6 +575,7 @@ impl VoxelBase {
         let collab =
             self.session.as_ref().map(|s| {
                 let pending = s.pending();
+                let conflicts = self.viewer.conflict_groups().len();
                 let (dot, text) = match (&s.link, pending) {
                     (vb_app::Link::Online, 0) => (GREEN, "协作中".to_string()),
                     (vb_app::Link::Online, n) => (AMBER, format!("同步中 {n}")),
@@ -518,6 +601,21 @@ impl VoxelBase {
                     .text_color(c(TEXT_2))
                     .child(div().size(px(8.0)).rounded(px(4.0)).bg(c(dot)))
                     .child(text)
+                    .when(conflicts > 0, |d| {
+                        d.child(
+                            div()
+                                .px(px(7.0))
+                                .h(px(20.0))
+                                .flex()
+                                .items_center()
+                                .rounded(px(10.0))
+                                .bg(ca(CONFLICT, 0.22))
+                                .border_1()
+                                .border_color(ca(CONFLICT, 0.6))
+                                .text_color(c(TEXT))
+                                .child(format!("冲突 {} · N", conflicts)),
+                        )
+                    })
                     .child(div().flex().children(avatars.into_iter().enumerate().map(
                         |(i, (a, n))| {
                             let [r, g, b] = vb_app::peer_color(a);
@@ -1128,7 +1226,7 @@ impl VoxelBase {
                             .child(format!("服务器：{e}")),
                     );
                 }
-                list
+                list.child(self.conflict_panel(cx))
             }
         };
         let n_people = self

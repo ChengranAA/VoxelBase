@@ -86,6 +86,8 @@ pub struct Viewer {
     /// The view last clicked (keyboard focus, highlighted frame).
     pub active_plane: Plane,
     pub(crate) stroke: Option<Stroke>,
+    /// Conflict group under review: (winner, loser).
+    pub(crate) conflict_focus: Option<(vb_seg::OpId, vb_seg::OpId)>,
     /// Committed ops not yet sent to collaborators.
     pub(crate) outbox: Vec<StrokeOp>,
     /// Bricks whose displayed labels changed since the last
@@ -164,6 +166,7 @@ impl Viewer {
             peers: BTreeMap::new(),
             active_plane: Plane::Axial,
             stroke: None,
+            conflict_focus: None,
             outbox: Vec::new(),
             label_dirty: BTreeSet::new(),
             edit_dirty: BTreeSet::new(),
@@ -501,12 +504,14 @@ impl Viewer {
         mut render: impl FnMut(&View) -> Image,
     ) -> Vec<(Plane, Rect, Image)> {
         let mut out = Vec::new();
+        let conflicts = self.conflict_groups();
         for (plane, r) in layout.panes {
             if r.w == 0 || r.h == 0 {
                 continue;
             }
             let view = self.view(plane, r);
             let mut img = render(&view);
+            self.draw_conflicts(plane, &view, &mut img, &conflicts);
             self.draw_peer_cursors(plane, &view, &mut img);
             self.draw_brush_outline(layout, plane, r, &mut img);
             out.push((plane, r, img));
@@ -615,7 +620,7 @@ pub fn auto_window(image: &Volume<f32>) -> (f32, f32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use vb_core::synthetic::mp2rage_phantom;
 

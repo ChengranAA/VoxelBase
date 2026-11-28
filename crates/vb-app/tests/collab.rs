@@ -230,3 +230,48 @@ fn offline_edits_survive_a_restart_and_sync_later() {
     settle1(&mut sb, &mut vb, |s, _| s.online());
     assert_eq!(vb.seg.labels.to_dense().data, painted);
 }
+
+#[test]
+fn concurrent_overwrites_are_flagged_and_resolved_over_the_network() {
+    let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let dir = journal_dir("conflict");
+    let (src_a, mut va) = open();
+    let (src_b, mut vb) = open();
+    let mut sa = join(&server.url(), "ana", 1, &dir.join("a"), &*src_a, &mut va);
+    let mut sb = join(&server.url(), "ben", 2, &dir.join("b"), &*src_b, &mut vb);
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |a, b| {
+        !a.peers.is_empty() && !b.peers.is_empty()
+    });
+
+    // Both paint the same spot before seeing each other's stroke.
+    let l = Layout::new(1200, 900);
+    for (v, label) in [(&mut va, 3), (&mut vb, 5)] {
+        v.edit.tool = Tool::Paint(BrushKind::Sphere);
+        v.edit.label = label;
+        v.pointer_down(&l, 300.0, 280.0, Button::Primary);
+        v.pointer_up().unwrap();
+    }
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |a, b| {
+        a.seg.labels.to_dense().data == b.seg.labels.to_dense().data
+            && a.conflict_count() > 0
+            && a.conflict_count() == b.conflict_count()
+    });
+    assert!(sa.pending() == 0 && sb.pending() == 0);
+
+    // Whoever lost keeps theirs; both sides end up agreeing, conflict-free.
+    let loser_is_a = !va.conflict_groups()[0].mine_won;
+    let (lv, ls) = if loser_is_a {
+        (&mut va, 3u16)
+    } else {
+        (&mut vb, 5u16)
+    };
+    assert!(lv.next_conflict());
+    assert!(lv.resolve_conflicts(vb_app::Resolution::KeepMine));
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |a, b| {
+        a.seg.labels.to_dense().data == b.seg.labels.to_dense().data
+            && a.conflict_count() == 0
+            && b.conflict_count() == 0
+            && a.seg.labels.to_dense().data.contains(&ls)
+            && !a.seg.labels.to_dense().data.contains(&(8 - ls))
+    });
+}

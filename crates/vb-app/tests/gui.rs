@@ -460,3 +460,115 @@ fn two_windows_collaborate() {
     ma.peer_cursor(2, mb.cursor);
     a.capture_matching("collab_a_sees_cursor", &ma.compose_cpu(W, H));
 }
+
+/// A stroke made offline that collides with a collaborator's: the window
+/// flags it after reconnecting, jumps to it and settles it.
+#[test]
+fn conflict_review() {
+    if std::env::var_os("VB_GUI_TEST").is_none() {
+        eprintln!("skipping GUI test (set VB_GUI_TEST=1)");
+        return;
+    }
+    let server = vb_sync::ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let url = server.url();
+    let layout = Layout::new(W, H);
+    let (_, ax) = layout.panes[0];
+    let spot = ((ax.x + ax.w / 2 + 20) as f64, (ax.y + ax.h / 2 + 10) as f64);
+    let model = |author| {
+        let (img, lab) = mp2rage_phantom();
+        let mut v = Viewer::new(img, Some(lab));
+        assert!(v.join_session(author, &[], []));
+        v.edit.tool = Tool::Paint(BrushKind::Sphere);
+        v
+    };
+    let paint = |v: &mut Viewer, label| {
+        v.edit.label = label;
+        v.pointer_down(&layout, spot.0, spot.1, Button::Primary);
+        v.pointer_up().unwrap()
+    };
+    let room = {
+        let (img, _) = mp2rage_phantom();
+        let p = vb_store::MemoryPyramid::from_volume(img);
+        vb_sync::room_id(&p, &model(9).seg.labels)
+    };
+
+    // Ben paints label 5 and it reaches the server.
+    let mut mb = model(2);
+    let op_b = paint(&mut mb, 5);
+    {
+        let ben = vb_sync::SyncClient::start(
+            vb_sync::ClientOptions::new(&url, &room, "ben", 2),
+            [],
+            Vec::new(),
+        );
+        ben.send_op(&op_b);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ben
+            .poll()
+            .iter()
+            .any(|e| matches!(e, vb_sync::Event::Ack { .. }))
+        {
+            assert!(Instant::now() < deadline, "ben's op was not stored");
+            sleep(Duration::from_millis(10));
+        }
+    }
+
+    // Ana painted label 3 on the same spot while offline (in her journal).
+    let mut ma = model(1);
+    let op_a = paint(&mut ma, 3);
+    let dir = std::env::temp_dir().join(format!("vb-gui-conflict-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let fnv = url.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x100000001b3)
+    }) as u32;
+    {
+        let (mut j, _) =
+            vb_sync::Journal::open(&dir.join(format!("{room}-{fnv:08x}.journal")), Some(1))
+                .unwrap();
+        j.record_op(&op_a, None);
+    }
+
+    // Her window comes online: gets ben's op (seq 1), sends hers (seq 2).
+    let j = dir.to_string_lossy().to_string();
+    let a = Session::start_with(&["--join", &url, "--name", "ana", "--journal", &j]);
+    ma.apply_remote(&op_b, 1);
+    ma.acknowledge(op_a.id, 2);
+    assert_eq!(
+        ma.conflict_count(),
+        op_a.writes.len().min(op_b.writes.len())
+    );
+    a.capture_matching("conflict_flagged", &ma.compose_cpu(W, H));
+
+    a.key("n");
+    assert!(ma.next_conflict());
+    a.capture_matching("conflict_focused", &ma.compose_cpu(W, H));
+
+    a.key("m");
+    assert!(ma.resolve_conflicts(vb_app::Resolution::KeepMine));
+    assert_eq!(ma.conflict_count(), 0);
+    a.capture_matching("conflict_kept_mine", &ma.compose_cpu(W, H));
+
+    // The resolution reached the server: a newcomer sees ana's label.
+    let mut late = model(3);
+    let cai = vb_sync::SyncClient::start(
+        vb_sync::ClientOptions::new(&url, &room, "cai", 3),
+        [],
+        Vec::new(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        for e in cai.poll() {
+            if let vb_sync::Event::Op { op, seq } = e {
+                late.apply_remote(&op, seq);
+            }
+        }
+        if late.seg.labels.to_dense().data == ma.seg.labels.to_dense().data {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "resolution did not reach the server"
+        );
+        sleep(Duration::from_millis(20));
+    }
+}

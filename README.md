@@ -67,6 +67,11 @@ edit in a local journal (`<cache>/sessions`). Edits made while offline, or
 before a crash, are sent when the server is reachable again; the server numbers
 ops in arrival order, which is the room's authoritative version.
 
+Concurrent overwrites (two people painting the same voxels without having seen
+each other's stroke) are hatched in magenta and counted in the header; `n` jumps
+to the next one, `m` keeps your labels, `h` accepts theirs. A resolution is a
+normal undoable edit.
+
 ## Build
 
 ```sh

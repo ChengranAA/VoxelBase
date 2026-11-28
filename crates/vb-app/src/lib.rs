@@ -6,12 +6,15 @@
 //! visually regression tested without a window, and the shell's look can be
 //! replaced without touching behaviour.
 
+mod conflicts;
 mod edit;
 mod layout;
 mod session;
 mod viewer;
 
+pub use conflicts::{CONFLICT_COLOR, ConflictGroup};
 pub use edit::{BrushKind, EditSettings, Tool};
 pub use layout::{BACKGROUND, Layout, Rect, chrome};
 pub use session::{Link, Session, SessionOptions};
+pub use vb_seg::Resolution;
 pub use viewer::{Button, Peer, Viewer, auto_window, peer_color};
