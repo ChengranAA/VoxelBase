@@ -51,6 +51,8 @@ pub enum Event {
     },
     /// A label table change (a collaborator's, or ours acknowledged).
     Label(vb_seg::LabelDef),
+    /// A notes-board change (a collaborator's, or ours acknowledged).
+    Note(vb_seg::NoteDef),
     Cursor {
         author: u32,
         world: [f64; 3],
@@ -96,6 +98,8 @@ struct Shared {
     pending: Vec<StrokeOp>,
     /// Own label table changes not yet acknowledged (or superseded).
     pending_labels: Vec<vb_seg::LabelDef>,
+    /// Own note changes not yet acknowledged (or superseded).
+    pending_notes: Vec<vb_seg::NoteDef>,
     online: bool,
     head: u64,
 }
@@ -103,6 +107,7 @@ struct Shared {
 enum Cmd {
     Op,
     Label,
+    Note,
     Cursor([f64; 3]),
 }
 
@@ -127,6 +132,7 @@ impl SyncClient {
             have: have.into_iter().collect(),
             pending,
             pending_labels: Vec::new(),
+            pending_notes: Vec::new(),
             online: false,
             head: 0,
         }));
@@ -167,6 +173,16 @@ impl SyncClient {
     pub fn send_label(&self, def: &vb_seg::LabelDef) {
         self.shared.lock().unwrap().pending_labels.push(def.clone());
         let _ = self.cmd.send(Cmd::Label);
+    }
+
+    /// Queue a notes-board change (resent after reconnects until stored).
+    pub fn send_note(&self, def: &vb_seg::NoteDef) {
+        self.shared.lock().unwrap().pending_notes.push(def.clone());
+        let _ = self.cmd.send(Cmd::Note);
+    }
+
+    pub fn pending_notes(&self) -> usize {
+        self.shared.lock().unwrap().pending_notes.len()
     }
 
     /// Own label changes waiting for the server.
@@ -311,14 +327,15 @@ async fn connected(
     })
     .await
     .map_err(|_| "join timed out".to_string())??;
-    let (head, missing, peers, labels) = match welcome {
+    let (head, missing, peers, labels, notes) = match welcome {
         ServerMsg::Welcome {
             head,
             missing,
             peers,
             labels,
+            notes,
             ..
-        } => (head, missing, peers, labels),
+        } => (head, missing, peers, labels, notes),
         ServerMsg::Error(e) => {
             let _ = events.send(Event::Error(e.clone()));
             return Err(e);
@@ -330,6 +347,9 @@ async fn connected(
     }
     for l in labels {
         deliver_label(l, shared, events);
+    }
+    for n in notes {
+        deliver_note(n, shared, events);
     }
     let resend: Vec<StrokeOp> = {
         let mut sh = shared.lock().unwrap();
@@ -353,6 +373,16 @@ async fn connected(
         .await
         .map_err(|e| e.to_string())?;
         labels_sent.insert((d.id, d.stamp));
+    }
+    let queued_notes: Vec<vb_seg::NoteDef> = shared.lock().unwrap().pending_notes.clone();
+    let mut notes_sent: std::collections::HashSet<(OpId, OpId)> = Default::default();
+    for d in &queued_notes {
+        sink.send(Message::Binary(
+            encode(&ClientMsg::Note(crate::protocol::NoteWire::encode(d))).into(),
+        ))
+        .await
+        .map_err(|e| e.to_string())?;
+        notes_sent.insert((d.id, d.stamp));
     }
     let mut sent_up_to = 0u64;
     for op in &resend {
@@ -386,6 +416,14 @@ async fn connected(
                         labels_sent.insert((d.id, d.stamp));
                     }
                 }
+                Some(Cmd::Note) => {
+                    let all: Vec<vb_seg::NoteDef> = shared.lock().unwrap().pending_notes.clone();
+                    let new: Vec<&vb_seg::NoteDef> = all.iter().filter(|d| !notes_sent.contains(&(d.id, d.stamp))).collect();
+                    for d in new {
+                        sink.send(Message::Binary(encode(&ClientMsg::Note(crate::protocol::NoteWire::encode(d))).into())).await.map_err(|e| e.to_string())?;
+                        notes_sent.insert((d.id, d.stamp));
+                    }
+                }
                 Some(Cmd::Cursor(world)) => {
                     sink.send(Message::Binary(encode(&ClientMsg::Cursor { world }).into())).await.map_err(|e| e.to_string())?;
                 }
@@ -395,6 +433,7 @@ async fn connected(
                     let ev = match decode::<ServerMsg>(&b) {
                         Ok(ServerMsg::Op(s)) => { deliver(opts.author, s.op, s.seq, shared, events); continue }
                         Ok(ServerMsg::Label(l)) => { deliver_label(l, shared, events); continue }
+                        Ok(ServerMsg::Note(n)) => { deliver_note(n, shared, events); continue }
                         Ok(ServerMsg::Ack { lamport, seq }) => {
                             let mut sh = shared.lock().unwrap();
                             sh.pending.retain(|o| o.id.lamport != lamport);
@@ -435,6 +474,21 @@ fn deliver_label(
         .pending_labels
         .retain(|p| !(p.id == def.id && p.stamp <= def.stamp));
     let _ = events.send(Event::Label(def));
+}
+
+/// A notes-board change from the server (clears what it acknowledges).
+fn deliver_note(
+    n: crate::protocol::NoteWire,
+    shared: &Arc<Mutex<Shared>>,
+    events: &mpsc::Sender<Event>,
+) {
+    let def = n.decode();
+    shared
+        .lock()
+        .unwrap()
+        .pending_notes
+        .retain(|p| !(p.id == def.id && p.stamp <= def.stamp));
+    let _ = events.send(Event::Note(def));
 }
 
 /// An op from the server: ours (a late acknowledgement) or a collaborator's.

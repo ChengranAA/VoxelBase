@@ -572,3 +572,70 @@ fn label_changes_with_a_foreign_author_are_refused() {
         }
     }
 }
+
+#[test]
+fn notes_reach_everyone_converge_and_persist() {
+    let dir = tmp("notes");
+    let server = ServerHandle::spawn("127.0.0.1:0", Some(dir.join("srv"))).unwrap();
+    let url = server.url();
+    let mut a = Member::start(&url, "4073", "ana", 1);
+    let mut b = Member::start(&url, "4073", "ben", 2);
+    let pump = |m: &mut Member| {
+        for ev in m.pump() {
+            if let Event::Note(d) = ev {
+                m.rep.receive_note(&d);
+            }
+        }
+    };
+    let note = |text: &str| vb_seg::Note {
+        at: [1.0, -2.0, 3.5],
+        text: text.into(),
+        author_name: "ana".into(),
+        created: 1_700_000_000,
+        to: Some("ben".into()),
+        resolved: false,
+        resolved_by: None,
+    };
+    let d = a.rep.add_note(note("WM border leaks here"));
+    a.client.send_note(&d);
+    let deadline = Instant::now() + T;
+    while b.rep.notes.get(d.id).is_none() {
+        pump(&mut a);
+        pump(&mut b);
+        assert!(Instant::now() < deadline, "note did not arrive");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(b.rep.notes.get(d.id).unwrap().to.as_deref(), Some("ben"));
+    // Ben resolves it while Ana edits the text: the later change wins on both sides.
+    let mut resolved = b.rep.notes.get(d.id).unwrap().clone();
+    resolved.resolved = true;
+    resolved.resolved_by = Some("ben".into());
+    let r = b.rep.update_note(d.id, Some(resolved));
+    b.client.send_note(&r);
+    let e = a
+        .rep
+        .update_note(d.id, Some(note("WM border leaks here (slice 40)")));
+    a.client.send_note(&e);
+    let deadline = Instant::now() + T;
+    while !(a.rep.notes == b.rep.notes
+        && a.client.pending_notes() == 0
+        && b.client.pending_notes() == 0)
+    {
+        pump(&mut a);
+        pump(&mut b);
+        assert!(Instant::now() < deadline, "boards did not converge");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let board = a.rep.notes.clone();
+    drop((a, b));
+    drop(server);
+    // Persisted: a newcomer after a restart gets the board.
+    let server = ServerHandle::spawn("127.0.0.1:0", Some(dir.join("srv"))).unwrap();
+    let mut c = Member::start(&server.url(), "4073", "cai", 3);
+    let deadline = Instant::now() + T;
+    while c.rep.notes != board {
+        pump(&mut c);
+        assert!(Instant::now() < deadline, "board not persisted");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

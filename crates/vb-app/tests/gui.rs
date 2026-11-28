@@ -923,3 +923,77 @@ fn quick_menu() {
     model.hover = Some(((cx + 30) as f64, cy as f64));
     s.capture_matching("quick_painted", &model.compose_cpu(W, H));
 }
+
+/// Notes board across two windows: ana pins a note for ben; both panes
+/// show the pin (ana's focused), as the models say.
+#[test]
+fn notes_reach_a_colleague() {
+    if std::env::var_os("VB_GUI_TEST").is_none() {
+        eprintln!("skipping GUI test (set VB_GUI_TEST=1)");
+        return;
+    }
+    let server = vb_sync::ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let url = server.url();
+    let dir = std::env::temp_dir().join(format!("vb-gui-notes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let j = dir.to_string_lossy().to_string();
+    let a = Session::start_with(&[
+        "--join",
+        &url,
+        "--name",
+        "ana",
+        "--author",
+        "1",
+        "--journal",
+        &j,
+    ]);
+    let b = Session::start_with(&[
+        "--join",
+        &url,
+        "--name",
+        "ben",
+        "--author",
+        "2",
+        "--journal",
+        &j,
+    ]);
+    let model = |me: u32, other: (u32, &str)| {
+        let (img, lab) = mp2rage_phantom();
+        let mut v = Viewer::new(img, Some(lab));
+        let start = v.cursor;
+        assert!(v.join_session(
+            me,
+            &[],
+            [(
+                other.0,
+                Peer {
+                    name: other.1.into(),
+                    cursor: Some(start)
+                }
+            )]
+        ));
+        v
+    };
+    let (mut ma, mut mb) = (model(1, (2, "ben")), model(2, (1, "ana")));
+    a.capture_matching("notes_a_start", &ma.compose_cpu(W, H));
+
+    a.key("semicolon");
+    a.xdotool(&[
+        "type",
+        "--window",
+        &a.window,
+        "--delay",
+        "40",
+        "@ben look here",
+    ]);
+    a.key("Return");
+    ma.user_name = "ana".into();
+    let id = ma.add_note("@ben look here").unwrap();
+    a.capture_matching("notes_a_posted", &ma.compose_cpu(W, H));
+
+    // Ben gets the same note (not focused there).
+    let def = ma.take_note_outbox().pop().unwrap();
+    assert_eq!(def.id, id);
+    mb.apply_note_def(&def, false);
+    b.capture_matching("notes_b_received", &mb.compose_cpu(W, H));
+}

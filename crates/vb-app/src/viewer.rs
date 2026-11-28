@@ -84,6 +84,12 @@ pub struct Viewer {
     pub(crate) tilt: [crate::oblique::Mat3; 3],
     /// A tilting drag in progress: pane and last pointer position.
     pub(crate) tilting: Option<(Plane, (f64, f64))>,
+    /// This user's display name (on notes).
+    pub user_name: String,
+    /// Note changes not yet sent; new notes from others not yet announced.
+    pub(crate) note_outbox: Vec<vb_seg::NoteDef>,
+    pub(crate) incoming_notes: Vec<vb_seg::OpId>,
+    pub(crate) note_focus: Option<vb_seg::OpId>,
     /// Lasso outline being drawn.
     pub(crate) lasso: Option<crate::tools::Lasso>,
     /// Label colours / visibility from the table, for the renderers.
@@ -194,6 +200,10 @@ impl Viewer {
             conflict_focus: None,
             line_from: None,
             lasso: None,
+            user_name: std::env::var("USER").unwrap_or_else(|_| "我".into()),
+            note_outbox: Vec::new(),
+            incoming_notes: Vec::new(),
+            note_focus: None,
             tilt: [crate::oblique::IDENTITY; 3],
             tilting: None,
             notice: None,
@@ -609,6 +619,7 @@ impl Viewer {
             let mut img = render(&view);
             self.draw_conflicts(plane, &view, &mut img, &conflicts);
             self.draw_lasso(plane, &mut img);
+            self.draw_notes(plane, &view, &mut img);
             self.draw_peer_cursors(plane, &view, &mut img);
             self.draw_brush_outline(layout, plane, r, &mut img);
             out.push((plane, r, img));

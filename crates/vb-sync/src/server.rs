@@ -24,7 +24,8 @@ use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::protocol::{
-    ClientMsg, LabelWire, PROTOCOL, PeerInfo, SeqOp, ServerMsg, StrokeWire, decode, encode,
+    ClientMsg, LabelWire, NoteWire, PROTOCOL, PeerInfo, SeqOp, ServerMsg, StrokeWire, decode,
+    encode,
 };
 
 struct Peer {
@@ -40,6 +41,8 @@ struct Room {
     index: HashMap<(u32, u64), u64>,
     /// The label table: latest def per label id.
     table: std::collections::BTreeMap<u16, LabelWire>,
+    /// The notes board: latest state per note.
+    notes: std::collections::BTreeMap<(u32, u64), NoteWire>,
     peers: HashMap<u32, Peer>,
     file: Option<File>,
 }
@@ -49,6 +52,7 @@ struct Room {
 enum Record {
     Op(StrokeWire),
     Label(LabelWire),
+    Note(NoteWire),
 }
 
 impl Room {
@@ -100,6 +104,17 @@ impl Room {
         let r = self.persist(Record::Label(l));
         let Record::Label(l) = r else { unreachable!() };
         self.table.insert(l.id, l);
+        true
+    }
+
+    /// Store a note change if newer than what the board has.
+    fn store_note(&mut self, n: NoteWire) -> bool {
+        if self.notes.get(&n.id).is_some_and(|cur| !n.newer_than(cur)) {
+            return false;
+        }
+        let r = self.persist(Record::Note(n));
+        let Record::Note(n) = r else { unreachable!() };
+        self.notes.insert(n.id, n);
         true
     }
 
@@ -160,6 +175,7 @@ impl Rooms {
                 log: Vec::new(),
                 index: HashMap::new(),
                 table: Default::default(),
+                notes: Default::default(),
                 peers: HashMap::new(),
                 file: None,
             };
@@ -174,6 +190,9 @@ impl Rooms {
                         Record::Label(l) => {
                             room.store_label(l);
                         }
+                        Record::Note(n) => {
+                            room.store_note(n);
+                        }
                     }
                 }
                 // Rewrite cleanly so a truncated tail or duplicates do not linger.
@@ -183,7 +202,8 @@ impl Rooms {
                     .iter()
                     .cloned()
                     .map(Record::Op)
-                    .chain(room.table.values().cloned().map(Record::Label));
+                    .chain(room.table.values().cloned().map(Record::Label))
+                    .chain(room.notes.values().cloned().map(Record::Note));
                 for r in records {
                     let b = encode(&r);
                     f.write_all(&(b.len() as u32).to_le_bytes())?;
@@ -310,6 +330,7 @@ async fn session(socket: WebSocket, state: Shared) {
             missing: r.missing(&have),
             peers,
             labels: r.table.values().cloned().collect(),
+            notes: r.notes.values().cloned().collect(),
         })
     })();
     let welcome = match welcome {
@@ -394,6 +415,25 @@ async fn session(socket: WebSocket, state: Shared) {
                 } else if let (Some(p), Some(cur)) = (r.peers.get(&author), r.table.get(&id)) {
                     // Superseded: tell the sender what won.
                     let _ = p.tx.send(ServerMsg::Label(cur.clone()));
+                }
+            }
+            ClientMsg::Note(n) => {
+                if n.author != author {
+                    if let Some(p) = r.peers.get(&author) {
+                        let _ = p.tx.send(ServerMsg::Error(
+                            "note author does not match connection".into(),
+                        ));
+                    }
+                    continue;
+                }
+                let id = n.id;
+                if r.store_note(n) {
+                    let msg = ServerMsg::Note(r.notes[&id].clone());
+                    for p in r.peers.values() {
+                        let _ = p.tx.send(msg.clone());
+                    }
+                } else if let (Some(p), Some(cur)) = (r.peers.get(&author), r.notes.get(&id)) {
+                    let _ = p.tx.send(ServerMsg::Note(cur.clone()));
                 }
             }
             ClientMsg::Cursor { world } => {

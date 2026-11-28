@@ -69,6 +69,10 @@ impl Session {
         for d in &restored.labels {
             viewer.apply_label_def(d);
         }
+        for d in &restored.notes {
+            viewer.apply_note_def(d, true);
+        }
+        viewer.user_name = opts.name.clone();
         let client = SyncClient::start(
             ClientOptions::new(&opts.url, &room, &opts.name, restored.author),
             restored.have(),
@@ -77,6 +81,9 @@ impl Session {
         // Own table changes: the server keeps whichever is newest.
         for d in restored.own_labels() {
             client.send_label(&d);
+        }
+        for d in restored.own_notes() {
+            client.send_note(&d);
         }
         Ok(Self {
             client,
@@ -93,7 +100,7 @@ impl Session {
 
     /// Own edits (strokes and label changes) the server has not acknowledged yet.
     pub fn pending(&self) -> usize {
-        self.client.pending() + self.client.pending_labels()
+        self.client.pending() + self.client.pending_labels() + self.client.pending_notes()
     }
 
     pub fn online(&self) -> bool {
@@ -107,6 +114,11 @@ impl Session {
         for op in viewer.take_outbox() {
             self.journal.record_op(&op, None);
             self.client.send_op(&op);
+            changed = true;
+        }
+        for d in viewer.take_note_outbox() {
+            self.journal.record_note(&d);
+            self.client.send_note(&d);
             changed = true;
         }
         for d in viewer.take_label_outbox() {
@@ -154,6 +166,10 @@ impl Session {
                 Event::Cursor { author, world } => viewer.peer_cursor(author, world),
                 Event::PeerJoined { author, name } => viewer.peer_joined(author, name),
                 Event::PeerLeft { author } => viewer.peer_left(author),
+                Event::Note(d) => {
+                    self.journal.record_note(&d);
+                    viewer.apply_note_def(&d, false);
+                }
                 Event::Label(d) => {
                     self.journal.record_label(&d);
                     viewer.apply_label_def(&d);

@@ -15,11 +15,13 @@ pub mod brush;
 pub mod fill;
 pub mod geodesic;
 pub mod labels;
+pub mod notes;
 pub mod op;
 pub mod replica;
 pub mod table;
 
 pub use labels::{Conflict, LabelVolume};
+pub use notes::{Note, NoteBoard, NoteDef};
 pub use op::{AuthorId, Clock, OpId, StrokeOp};
 pub use replica::{Replica, Resolution};
 pub use table::{LabelDef, LabelInfo, LabelTable, MAX_LABEL, TableError};

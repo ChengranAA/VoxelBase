@@ -12,6 +12,8 @@ pub struct Replica {
     pub labels: LabelVolume,
     /// Names, colours and flags of the labels (shared like the voxels).
     pub table: crate::table::LabelTable,
+    /// Notes for collaborators (shared like the table).
+    pub notes: crate::notes::NoteBoard,
     clock: Clock,
     undo: Vec<OpId>,
     redo: Vec<OpId>,
@@ -37,6 +39,7 @@ impl Replica {
         Self {
             labels,
             table: crate::table::LabelTable::default(),
+            notes: Default::default(),
             clock: Clock::new(author),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -163,6 +166,39 @@ impl Replica {
     pub fn receive_label(&mut self, def: &crate::table::LabelDef) -> bool {
         self.clock.observe(def.stamp);
         self.table.apply(def)
+    }
+
+    /// Post a new note. Returns the change to broadcast.
+    pub fn add_note(&mut self, note: crate::notes::Note) -> crate::notes::NoteDef {
+        let id = self.clock.tick();
+        let def = crate::notes::NoteDef {
+            id,
+            stamp: id,
+            note: Some(note),
+        };
+        self.notes.apply(&def);
+        def
+    }
+
+    /// Change (or delete, `None`) note `id`. Returns the change to broadcast.
+    pub fn update_note(
+        &mut self,
+        id: OpId,
+        note: Option<crate::notes::Note>,
+    ) -> crate::notes::NoteDef {
+        let def = crate::notes::NoteDef {
+            id,
+            stamp: self.clock.tick(),
+            note,
+        };
+        self.notes.apply(&def);
+        def
+    }
+
+    /// A note change from another replica (or restored).
+    pub fn receive_note(&mut self, def: &crate::notes::NoteDef) -> bool {
+        self.clock.observe(def.stamp);
+        self.notes.apply(def)
     }
 
     /// Apply an op from another replica.

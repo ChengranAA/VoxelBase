@@ -70,6 +70,7 @@ edit:  v / b / a / g / o / i / f / p = navigate, brush, adaptive, geodesic, grow
        q = topology check, then jump from issue to issue
 oblique: shift + right drag (or alt + arrows, 5°) tilts the pane's plane
        around the crosshair, \\ resets it
+notes: ; = note at the crosshair (@name to address someone)
 conflicts: n = next, m = keep mine, h = accept theirs (focused one, else all),
 layers: y = cortical layers from the rim (1 CSF border, 2 WM border, 3 GM),
        u = equivolume / equidistant, , / . = fewer / more layers,
@@ -353,6 +354,11 @@ struct VoxelBase {
     toast: Option<(String, bool, u64)>,
     /// Label being renamed and the text typed so far.
     renaming: Option<(u16, String)>,
+    /// A note being written.
+    composing: Option<String>,
+    /// IME composition (preedit) text, shown but not yet committed.
+    preedit: String,
+    show_resolved: bool,
     /// Quick (radial) menu: slot assignment, its file, the open ring.
     quick: vb_app::quick::QuickMenu,
     quick_path: PathBuf,
@@ -456,7 +462,11 @@ impl VoxelBase {
     }
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        if self.rename_key(e) {
+        if self.compose_key(e) || self.rename_key(e) {
+            return true;
+        }
+        if e.keystroke.key == ";" {
+            self.start_note();
             return true;
         }
         match (e.keystroke.key.as_str(), self.menu.is_some()) {
@@ -583,7 +593,228 @@ impl VoxelBase {
 
     /// Start a note at the crosshair (filled in by the notes board).
     fn start_note(&mut self) {
-        self.viewer.notice = Some("记录板尚未接入".into());
+        self.composing = Some(String::new());
+        self.renaming = None;
+    }
+
+    /// Keys while a note is being written. Returns true if consumed.
+    fn compose_key(&mut self, e: &KeyDownEvent) -> bool {
+        let Some(text) = &mut self.composing else {
+            return false;
+        };
+        match e.keystroke.key.as_str() {
+            "enter" => {
+                let t = text.clone();
+                self.composing = None;
+                self.viewer.add_note(&t);
+            }
+            "escape" => self.composing = None,
+            "backspace" => {
+                if self.preedit.is_empty() {
+                    text.pop();
+                }
+            }
+            _ if e.keystroke.modifiers.control || e.keystroke.modifiers.platform => return false,
+            _ => {}
+        }
+        true
+    }
+
+    /// Toast new notes from collaborators.
+    fn announce_notes(&mut self, cx: &mut Context<Self>) {
+        let me = self.viewer.user_name.clone();
+        for (_, n) in self.viewer.take_incoming_notes() {
+            let text: String = n.text.chars().take(40).collect();
+            let msg = match &n.to {
+                Some(to) if *to == me => format!("{} 请你看一下：{text}", n.author_name),
+                Some(to) => format!("{} → @{to}：{text}", n.author_name),
+                None => format!("{} 记录：{text}", n.author_name),
+            };
+            self.show_toast(msg, true, cx);
+        }
+    }
+
+    /// 06 · Notes board: write, list, jump, resolve.
+    fn notes_card(&self, cx: &mut Context<Self>) -> Div {
+        let v = &self.viewer;
+        let now = vb_app::now_secs();
+        let notes: Vec<(vb_app::OpId, vb_app::Note)> = v
+            .notes()
+            .into_iter()
+            .map(|(id, n)| (id, n.clone()))
+            .collect();
+        let open = notes.iter().filter(|(_, n)| !n.resolved).count();
+        let mut body = div()
+            .px(px(12.0))
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0));
+        body = body.child(match &self.composing {
+            Some(t) => div()
+                .min_h(px(32.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(ca(AMBER, 0.7))
+                .bg(ca(0x000000, 0.35))
+                .text_size(px(12.0))
+                .child(if t.is_empty() && self.preedit.is_empty() {
+                    div()
+                        .text_color(c(TEXT_3))
+                        .child("▏在十字线处记录…  @名字 可指定同事，回车发布，Esc 取消")
+                } else {
+                    div()
+                        .text_color(c(TEXT))
+                        .child(format!("{t}{}▏", self.preedit))
+                })
+                .into_any_element(),
+            None => ui::raised("note-new", 8.0)
+                .h(px(30.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0))
+                .text_size(px(12.0))
+                .text_color(c(TEXT))
+                .child(ui::icon("note").size(px(13.0)).text_color(c(AMBER)))
+                .child("在十字线处记录")
+                .child(div().text_size(px(10.0)).text_color(c(TEXT_3)).child(";"))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.start_note();
+                    cx.notify();
+                }))
+                .into_any_element(),
+        });
+        let focus = v.focused_note();
+        let mut shown = 0;
+        for (id, n) in notes.iter() {
+            if n.resolved && !self.show_resolved {
+                continue;
+            }
+            shown += 1;
+            if shown > 8 {
+                break;
+            }
+            let id = *id;
+            let col = vb_app::peer_color(id.author);
+            let rgb = ((col[0] as u32) << 16) | ((col[1] as u32) << 8) | col[2] as u32;
+            let me = n.to.as_deref() == Some(v.user_name.as_str());
+            let row = div()
+                .id(SharedId(format!("note-{}-{}", id.author, id.lamport)))
+                .p(px(8.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(if focus == Some(id) {
+                    ca(AMBER, 0.6)
+                } else {
+                    ca(0xFFFFFF, 0.06)
+                })
+                .bg(if me && !n.resolved {
+                    ca(AMBER, 0.08)
+                } else {
+                    ca(0xFFFFFF, 0.03)
+                })
+                .cursor_pointer()
+                .hover(|s| s.bg(ca(0xFFFFFF, 0.06)))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .text_size(px(11.0))
+                        .child(div().size(px(7.0)).rounded(px(3.5)).bg(c(rgb)))
+                        .child(div().text_color(c(TEXT)).child(n.author_name.clone()))
+                        .children(n.to.as_ref().map(|t| {
+                            div()
+                                .text_color(c(if me { AMBER } else { TEXT_2 }))
+                                .child(format!("→ @{t}"))
+                        }))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .text_color(c(TEXT_3))
+                                .child(vb_app::ago(n.created, now)),
+                        )
+                        .child(
+                            div()
+                                .id(SharedId(format!("note-done-{}-{}", id.author, id.lamport)))
+                                .px(px(6.0))
+                                .rounded(px(5.0))
+                                .text_color(c(if n.resolved { TEXT_3 } else { GREEN }))
+                                .hover(|s| s.bg(ca(0xFFFFFF, 0.08)))
+                                .child(if n.resolved { "重开" } else { "✓ 解决" })
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    let resolved =
+                                        this.viewer.seg.notes.get(id).is_some_and(|n| n.resolved);
+                                    this.viewer.resolve_note(id, !resolved);
+                                    this.changed(cx);
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(c(if n.resolved { TEXT_3 } else { TEXT }))
+                        .child(n.text.clone()),
+                )
+                .children(n.resolved_by.as_ref().map(|r| {
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(c(TEXT_3))
+                        .child(format!("{r} 已解决"))
+                }))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.viewer.go_to_note(id);
+                    this.changed(cx);
+                }));
+            body = body.child(row);
+        }
+        let resolved = notes.len() - open;
+        if resolved > 0 {
+            body = body.child(
+                div()
+                    .id("notes-resolved")
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3))
+                    .cursor_pointer()
+                    .child(if self.show_resolved {
+                        format!("隐藏已解决（{resolved}）")
+                    } else {
+                        format!("显示已解决（{resolved}）")
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.show_resolved = !this.show_resolved;
+                        cx.notify();
+                    })),
+            );
+        }
+        if notes.is_empty() && self.composing.is_none() {
+            body = body.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3))
+                    .child("还没有记录 · 发现问题时在十字线处留言，同事会收到提醒"),
+            );
+        }
+        ui::card()
+            .child(ui::section_head(
+                "06",
+                "记录板",
+                Some(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(c(if open > 0 { AMBER } else { TEXT_2 }))
+                        .child(format!("{open} 待处理"))
+                        .into_any_element(),
+                ),
+            ))
+            .child(body)
     }
 
     // --- Quick menu -----------------------------------------------------------
@@ -1290,7 +1521,7 @@ impl VoxelBase {
                             .text_color(c(TEXT_3))
                             .child(format!("{}▏ 输入新名称，回车确认", info.name))
                     } else {
-                        div().child(format!("{t}▏"))
+                        div().child(format!("{t}{}▏", self.preedit))
                     })
                     .into_any_element(),
                 None => div()
@@ -1503,14 +1734,14 @@ impl VoxelBase {
             }
             "escape" => self.renaming = None,
             "backspace" => {
-                text.pop();
-            }
-            _ => match &e.keystroke.key_char {
-                Some(ch) if !e.keystroke.modifiers.control && !e.keystroke.modifiers.platform => {
-                    text.push_str(ch)
+                if self.preedit.is_empty() {
+                    text.pop();
                 }
-                _ => return false,
-            },
+            }
+            // Text arrives through the input handler (IME included);
+            // other keys must not reach the tool shortcuts while typing.
+            _ if e.keystroke.modifiers.control || e.keystroke.modifiers.platform => return false,
+            _ => {}
         }
         true
     }
@@ -1776,6 +2007,7 @@ impl VoxelBase {
             self.session.as_ref().map(|s| {
                 let pending = s.pending();
                 let conflicts = self.viewer.conflict_groups().len();
+                let for_me = self.viewer.notes_for_me();
                 let (dot, text) = match (&s.link, pending) {
                     (vb_app::Link::Online, 0) => (GREEN, "协作中".to_string()),
                     (vb_app::Link::Online, n) => (AMBER, format!("同步中 {n}")),
@@ -1801,6 +2033,22 @@ impl VoxelBase {
                     .text_color(c(TEXT_2))
                     .child(div().size(px(8.0)).rounded(px(4.0)).bg(c(dot)))
                     .child(text)
+                    .when(for_me > 0, |d| {
+                        d.child(
+                            div()
+                                .px(px(7.0))
+                                .h(px(20.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .rounded(px(10.0))
+                                .bg(ca(AMBER, 0.18))
+                                .border_1()
+                                .border_color(ca(AMBER, 0.6))
+                                .text_color(c(TEXT))
+                                .child(format!("@我 {for_me}")),
+                        )
+                    })
                     .when(conflicts > 0, |d| {
                         d.child(
                             div()
@@ -2426,6 +2674,7 @@ impl VoxelBase {
                 .child(tool)
                 .child(layers)
                 .child(self.qc_card(cx))
+                .child(self.notes_card(cx))
                 .child(collab),
         )
     }
@@ -2789,13 +3038,7 @@ impl Render for VoxelBase {
                                 .size(px(14.0))
                                 .text_color(c(if *ok { 0x0F1113 } else { 0xC2410C })),
                         )
-                        .child(text.clone())
-                        .children(ok.then(|| {
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(c(0x4A5058))
-                                .child("⌘Z 可撤销")
-                        })),
+                        .child(text.clone()),
                 )
                 .with_animation(
                     gpui::ElementId::NamedInteger("toast".into(), *serial),
@@ -2944,6 +3187,147 @@ impl Render for VoxelBase {
             .children(self.frames(&layout))
             .children(toast)
             .children(self.quick_overlay(window, cx))
+            .children(self.text_input(cx))
+    }
+}
+
+impl VoxelBase {
+    /// The text being typed (a note or a label name), if any.
+    fn typing(&mut self) -> Option<&mut String> {
+        match (&mut self.composing, &mut self.renaming) {
+            (Some(t), _) => Some(t),
+            (None, Some((_, t))) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// While typing, an invisible element registers the window's text
+    /// input: keyboard characters and IME commits arrive through it.
+    fn text_input(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.composing.is_none() && self.renaming.is_none() {
+            return None;
+        }
+        let entity = cx.entity();
+        let focus = self.focus.clone();
+        let i = self.layout().inspector;
+        let s = self.scale as f32;
+        Some(
+            div()
+                .absolute()
+                .left(px(i.x as f32 / s))
+                .top(px(i.y as f32 / s))
+                .w(px(i.w as f32 / s))
+                .h(px(40.0))
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, cx| {
+                            window.handle_input(
+                                &focus,
+                                gpui::ElementInputHandler::new(bounds, entity),
+                                cx,
+                            );
+                        },
+                    )
+                    .size_full(),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+impl gpui::EntityInputHandler for VoxelBase {
+    fn text_for_range(
+        &mut self,
+        _range: std::ops::Range<usize>,
+        _adjusted: &mut Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        self.typing().map(|t| t.clone())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<gpui::UTF16Selection> {
+        let n = utf16_len(self.typing()?);
+        Some(gpui::UTF16Selection {
+            range: n..n,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        let base = self
+            .composing
+            .as_ref()
+            .or(self.renaming.as_ref().map(|(_, t)| t))?;
+        (!self.preedit.is_empty()).then(|| {
+            let n = utf16_len(base);
+            n..n + utf16_len(&self.preedit)
+        })
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.preedit.clear();
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preedit.clear();
+        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        if let Some(t) = self.typing() {
+            t.push_str(&clean);
+        }
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        new_text: &str,
+        _: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preedit = new_text.to_string();
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        element_bounds: Bounds<gpui::Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<gpui::Pixels>> {
+        Some(element_bounds)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: gpui::Point<gpui::Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
     }
 }
 
@@ -3087,6 +3471,7 @@ fn main() -> ExitCode {
                                             .session
                                             .as_mut()
                                             .is_some_and(|s| s.pump(&mut this.viewer));
+                                        this.announce_notes(cx);
                                         if changed {
                                             this.dirty = true;
                                             cx.notify();
@@ -3115,6 +3500,9 @@ fn main() -> ExitCode {
                             geometry,
                             toast: None,
                             renaming: None,
+                            composing: None,
+                            preedit: String::new(),
+                            show_resolved: false,
                             quick: vb_app::quick::QuickMenu::load(
                                 &vb_app::quick::QuickMenu::default_path(),
                             ),

@@ -79,6 +79,16 @@ anyone edits (a stroke shows while it is drawn). Drag to rotate, wheel to zoom,
 click to move the crosshair to the surface point; `x` cycles all labels / one
 rim label, `r` resets the view, `s` hides it.
 
+## Collaboration extras
+
+- **Notes board**: press `;` to pin a note at the crosshair (`@name …` to ask
+  someone). Notes sync to everyone, pop a notification for the people they
+  concern, show as pins in the slices and in 3D, and can be resolved.
+- **Quick ring**: space (or the middle button) opens a radial menu at the
+  pointer with a brush-size dial and seven customisable slots.
+- **Oblique slices**: shift + right drag (or alt + arrows) tilts a pane around
+  the crosshair; `\` resets.
+
 ## Performance
 
 On a real 7T MP2RAGE (OpenNeuro ds001168, 240×320×320 @ 0.7 mm) the window

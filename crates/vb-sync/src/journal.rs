@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use vb_seg::{OpId, StrokeOp};
 
-use crate::protocol::{LabelWire, StrokeWire, encode};
+use crate::protocol::{LabelWire, NoteWire, StrokeWire, encode};
 use crate::server::read_records;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,6 +23,7 @@ enum Entry {
     Op { op: StrokeWire, seq: Option<u64> },
     Ack { lamport: u64, seq: u64 },
     Label(LabelWire),
+    Note(NoteWire),
 }
 
 /// What a journal held.
@@ -33,6 +34,8 @@ pub struct Restored {
     pub ops: Vec<(StrokeOp, Option<u64>)>,
     /// Label table changes (own and others'), latest per label.
     pub labels: Vec<vb_seg::LabelDef>,
+    /// Notes-board changes, latest per note.
+    pub notes: Vec<vb_seg::NoteDef>,
 }
 
 impl Restored {
@@ -51,6 +54,15 @@ impl Restored {
     /// Own label changes (resent on connect; the server keeps the newest).
     pub fn own_labels(&self) -> Vec<vb_seg::LabelDef> {
         self.labels
+            .iter()
+            .filter(|d| d.stamp.author == self.author)
+            .cloned()
+            .collect()
+    }
+
+    /// Own note changes (resent on connect; the server keeps the newest).
+    pub fn own_notes(&self) -> Vec<vb_seg::NoteDef> {
+        self.notes
             .iter()
             .filter(|d| d.stamp.author == self.author)
             .cloned()
@@ -91,6 +103,7 @@ impl Journal {
         let mut restored = Restored::default();
         let mut index: HashMap<OpId, usize> = HashMap::new();
         let mut labels: BTreeMap<u16, vb_seg::LabelDef> = BTreeMap::new();
+        let mut notes: BTreeMap<OpId, vb_seg::NoteDef> = BTreeMap::new();
         for e in &entries {
             match e {
                 Entry::Identity { author } => restored.author = *author,
@@ -105,6 +118,15 @@ impl Journal {
                         None => {
                             index.insert(op.id, restored.ops.len());
                             restored.ops.push((op, *seq));
+                        }
+                    }
+                }
+                Entry::Note(n) => {
+                    let d = n.decode();
+                    match notes.get(&d.id) {
+                        Some(cur) if cur.stamp >= d.stamp => {}
+                        _ => {
+                            notes.insert(d.id, d);
                         }
                     }
                 }
@@ -129,6 +151,7 @@ impl Journal {
             }
         }
         restored.labels = labels.into_values().collect();
+        restored.notes = notes.into_values().collect();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -156,6 +179,9 @@ impl Journal {
         }
         for d in &restored.labels {
             write(&Entry::Label(LabelWire::encode(d)))?;
+        }
+        for d in &restored.notes {
+            write(&Entry::Note(NoteWire::encode(d)))?;
         }
         file.sync_data()?;
         let file = OpenOptions::new().append(true).open(path)?;
@@ -189,6 +215,10 @@ impl Journal {
             op: StrokeWire::encode(op),
             seq,
         });
+    }
+
+    pub fn record_note(&mut self, def: &vb_seg::NoteDef) {
+        self.append(&Entry::Note(NoteWire::encode(def)));
     }
 
     pub fn record_label(&mut self, def: &vb_seg::LabelDef) {

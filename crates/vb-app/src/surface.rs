@@ -331,6 +331,7 @@ impl Viewer {
             }
         }
         self.draw_issue_markers(&c, frame, &mut img);
+        self.draw_notes_3d(&c, frame, &mut img);
         Some(img)
     }
 
