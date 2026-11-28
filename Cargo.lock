@@ -6571,6 +6571,7 @@ dependencies = [
  "image",
  "log",
  "vb-core",
+ "vb-layers",
  "vb-render",
  "vb-seg",
  "vb-store",
@@ -6583,6 +6584,14 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "vb-layers"
+version = "0.1.0"
+dependencies = [
+ "vb-core",
+ "vb-seg",
 ]
 
 [[package]]

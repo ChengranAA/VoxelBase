@@ -347,6 +347,37 @@ fn gui_matches_viewer_logic() {
     };
     assert_eq!(labels.data, model.seg.labels.to_dense().data);
     assert!(labels.data.contains(&7));
+
+    // --- Cortical layers ----------------------------------------------------
+    s.key("y");
+    model.toggle_layers();
+    s.capture_matching("layers", &model.compose_cpu(W, H));
+
+    // Grow the WM border with layers on: layers update with the edit.
+    for k in ["t", "t", "t", "2"] {
+        s.key(k);
+    }
+    for _ in 0..3 {
+        model.edit.tool = model.edit.tool.next();
+    }
+    assert_eq!(model.edit.tool, Tool::Grow);
+    model.edit.label = 2;
+    let view = model.view(vb_render::Plane::Axial, ax);
+    let edge = model.image.affine().apply([48.0 + 0.62 * 40.0, 48.0, 40.0]);
+    let (ex, ey) = view.world_to_pixel(edge);
+    let (ex, ey) = (ax.x + ex as u32, ax.y + ey as u32);
+    s.drag((ex, ey), (ex, ey + 6));
+    model.pointer_down(&layout, ex as f64, ey as f64, Button::Primary);
+    model.pointer_move(&layout, ex as f64, (ey + 6) as f64, Some(Button::Primary));
+    model.pointer_up().expect("border moved");
+    model.take_label_updates();
+    s.capture_matching("layers_after_grow", &model.compose_cpu(W, H));
+
+    s.key("u");
+    let mut p = model.layer_params;
+    p.method = vb_layers::Method::Equidistant;
+    model.set_layer_params(p);
+    s.capture_matching("layers_equidistant", &model.compose_cpu(W, H));
 }
 
 /// Two real windows (each on its own X display) joined to one server:

@@ -16,6 +16,7 @@ use gpui::{
 
 use vb_app::{Button, Layout, Session, Viewer};
 use vb_core::BrickSource;
+use vb_layers::Method;
 use vb_render::{Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, SliceRenderer, View, render_cpu};
 use vb_store::MemoryPyramid;
 
@@ -44,6 +45,8 @@ view:  left click/drag = crosshair (navigate tool), right click/drag = crosshair
 edit:  t = cycle tool (navigate, brush, adaptive, geodesic, grow, shrink),
        1-9 = label, e = erase, [ / ] = brush size, d = 2D/3D,
        k = keep other labels, esc = cancel stroke,
+layers: y = cortical layers from the rim (1 CSF border, 2 WM border, 3 GM),
+       u = equivolume / equidistant, , / . = fewer / more layers,
        ctrl+z = undo, ctrl+shift+z / ctrl+y = redo, ctrl+s = save labels";
 
 /// Trackpad scroll distance (logical px) per slice.
@@ -169,7 +172,8 @@ fn load(args: &Args) -> Result<Loaded, String> {
 }
 
 enum Backend {
-    Gpu(Box<SliceRenderer>),
+    /// The renderer and the viewer's display generation its labels reflect.
+    Gpu(Box<SliceRenderer>, u64),
     Cpu,
 }
 
@@ -180,7 +184,7 @@ impl Backend {
         }
         let renderer = GpuContext::headless().and_then(|ctx| {
             let mut r = SliceRenderer::new(ctx, source, DEFAULT_POOL_BYTES)?;
-            r.set_labels(Some(&viewer.labels()))?;
+            r.set_labels(Some(&*viewer.display()))?;
             Ok(r)
         });
         match renderer {
@@ -192,7 +196,7 @@ impl Backend {
                     r.level_count(),
                     r.pool_slots()
                 );
-                Backend::Gpu(Box::new(r))
+                Backend::Gpu(Box::new(r), viewer.display_generation)
             }
             Err(e) => {
                 eprintln!("renderer: CPU ({e})");
@@ -205,11 +209,11 @@ impl Backend {
     /// Returns the frame and how many bricks are still streaming in.
     fn frame(&mut self, viewer: &Viewer, w: u32, h: u32, wait: Option<Duration>) -> (Image, usize) {
         match self {
-            Backend::Gpu(r) => {
+            Backend::Gpu(r, _) => {
                 let res = r.prepare(&viewer.views(w, h), wait);
                 let img = viewer.compose(w, h, |v: &View| {
                     r.render(v)
-                        .unwrap_or_else(|_| render_cpu(&*viewer.image, Some(&viewer.labels()), v))
+                        .unwrap_or_else(|_| render_cpu(&*viewer.image, Some(&*viewer.display()), v))
                 });
                 (img, res.missing)
             }
@@ -220,10 +224,19 @@ impl Backend {
     /// Push label changes (edits, previews, undo) to the GPU.
     fn sync_labels(&mut self, viewer: &mut Viewer) {
         let dirty = viewer.take_label_updates();
-        if let Backend::Gpu(r) = self
-            && !dirty.is_empty()
-            && let Err(e) = r.update_label_bricks(&viewer.labels(), dirty)
-        {
+        let Backend::Gpu(r, generation) = self else {
+            return;
+        };
+        let result = if *generation != viewer.display_generation {
+            // Labels <-> layers, or new layer parameters: upload everything.
+            *generation = viewer.display_generation;
+            r.set_labels(Some(&*viewer.display()))
+        } else if !dirty.is_empty() {
+            r.update_label_bricks(&*viewer.display(), dirty)
+        } else {
+            Ok(())
+        };
+        if let Err(e) = result {
             log::error!("labels: {e}");
         }
     }
@@ -312,6 +325,24 @@ impl VoxelBase {
             (_, _, "[") => v.edit.radius_mm = (v.edit.radius_mm / 1.25).max(0.2),
             (_, _, "]") => v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(30.0),
             (_, _, "escape") => return v.cancel_stroke(),
+            (_, _, "y") => v.toggle_layers(),
+            (_, _, "u") => {
+                let mut p = v.layer_params;
+                p.method = match p.method {
+                    Method::Equivolume => Method::Equidistant,
+                    Method::Equidistant => Method::Equivolume,
+                };
+                v.set_layer_params(p);
+            }
+            (_, _, k @ ("," | ".")) => {
+                let mut p = v.layer_params;
+                p.layers = if k == "," {
+                    p.layers.saturating_sub(1).max(2)
+                } else {
+                    (p.layers + 1).min(20)
+                };
+                v.set_layer_params(p);
+            }
             (_, _, k) if k.len() == 1 && ('1'..='9').contains(&k.chars().next().unwrap()) => {
                 v.edit.label = k.parse().unwrap();
             }

@@ -97,6 +97,11 @@ pub trait BrickSource: Send + Sync {
     fn brick(&self, level: u32, c: BrickCoord) -> std::sync::Arc<[f32]>;
 }
 
+/// Label values from here up are drawn with a sequential colormap instead of
+/// categorical colours: `SEQUENTIAL_LABEL_BASE + k` for step `k` = 1..=n
+/// (used for cortical layers, where colour should follow depth).
+pub const SEQUENTIAL_LABEL_BASE: u16 = 0x8000;
+
 /// Anything that can answer "which label is at this voxel" on a brick grid:
 /// a dense label image or a sparse bricked label volume. Renderers read
 /// labels through this so they do not care about the storage.
@@ -121,6 +126,20 @@ pub trait LabelSource {
                 }
             }
         }
+    }
+}
+
+impl<T: LabelSource + ?Sized> LabelSource for &T {
+    fn dims(&self) -> Dims {
+        (**self).dims()
+    }
+
+    fn label(&self, v: Voxel) -> u16 {
+        (**self).label(v)
+    }
+
+    fn copy_brick(&self, c: BrickCoord, out: &mut [u16]) {
+        (**self).copy_brick(c, out)
     }
 }
 

@@ -41,6 +41,9 @@ pub struct View {
     pub window: (f32, f32),
     pub colormap: Colormap,
     pub label_opacity: f32,
+    /// Steps of the sequential label palette (labels at
+    /// `SEQUENTIAL_LABEL_BASE + 1..=n`, e.g. cortical layers).
+    pub label_steps: u32,
     /// World point drawn as a crosshair.
     pub crosshair: Option<[f64; 3]>,
 }
@@ -94,6 +97,7 @@ impl View {
             window: (0.0, 1.0),
             colormap: Colormap::Gray,
             label_opacity: 0.5,
+            label_steps: 0,
             crosshair: None,
         }
     }

@@ -11,7 +11,7 @@ pub mod volume;
 
 pub use affine::Affine;
 pub use brick::{
-    BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, BrickSource, LabelSource, level_affine,
-    level_dims,
+    BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, BrickSource, LabelSource,
+    SEQUENTIAL_LABEL_BASE, level_affine, level_dims,
 };
 pub use volume::{Dims, IntensitySource, Volume, Voxel};

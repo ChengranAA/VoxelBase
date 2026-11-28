@@ -228,8 +228,7 @@ impl Viewer {
         let Some(stroke) = self.stroke.take() else {
             return false;
         };
-        self.label_dirty
-            .extend(stroke.pending.keys().map(|&v| BrickCoord::of(v)));
+        self.mark_dirty(stroke.pending.keys().map(|&v| BrickCoord::of(v)));
         true
     }
 
@@ -339,8 +338,7 @@ impl Viewer {
         if changes.is_empty() {
             return false;
         }
-        self.label_dirty
-            .extend(changes.iter().map(|&(v, _)| BrickCoord::of(v)));
+        self.mark_dirty(changes.iter().map(|&(v, _)| BrickCoord::of(v)));
         let stroke = self.stroke.as_mut().expect("checked above");
         stroke.pending.extend(changes);
         true

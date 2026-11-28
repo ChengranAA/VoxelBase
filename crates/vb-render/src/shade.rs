@@ -19,7 +19,7 @@ pub(crate) struct Params {
     pub dims: [u32; 4],
     /// width, height, colormap, unused
     pub size: [u32; 4],
-    /// lo, hi, label_opacity, unused
+    /// lo, hi, label_opacity, sequential label steps
     pub window: [f32; 4],
     /// crosshair column, row (-1 = none), unused, unused
     pub cross: [i32; 4],
@@ -49,7 +49,12 @@ impl Params {
             m: view.pixel_to_voxel(affine),
             dims: [dims[0], dims[1], dims[2], has_labels as u32],
             size: [view.width, view.height, view.colormap.code(), 0],
-            window: [view.window.0, view.window.1, view.label_opacity, 0.0],
+            window: [
+                view.window.0,
+                view.window.1,
+                view.label_opacity,
+                view.label_steps as f32,
+            ],
             cross: [c[0], c[1], 0, 0],
             grid: [
                 dims[0].div_ceil(vb_core::BRICK_SIZE),
@@ -126,7 +131,24 @@ fn fract(x: f32) -> f32 {
     x - x.floor()
 }
 
-pub(crate) fn label_color(l: u32) -> [f32; 3] {
+/// Sequential palette for `SEQUENTIAL_LABEL_BASE + k`, k = 1..=steps:
+/// deep purple (k = 1, e.g. next to WM) → teal → yellow.
+fn sequential_color(k: u32, steps: f32) -> [f32; 3] {
+    const C0: [f32; 3] = [0.27, 0.0, 0.33];
+    const C1: [f32; 3] = [0.13, 0.57, 0.55];
+    const C2: [f32; 3] = [0.99, 0.91, 0.14];
+    let t = clamp01((k as f32 - 1.0) / (steps - 1.0).max(1.0));
+    if t < 0.5 {
+        mix(C0, C1, t * 2.0)
+    } else {
+        mix(C1, C2, (t - 0.5) * 2.0)
+    }
+}
+
+pub(crate) fn label_color(l: u32, steps: f32) -> [f32; 3] {
+    if l >= vb_core::SEQUENTIAL_LABEL_BASE as u32 {
+        return sequential_color(l - vb_core::SEQUENTIAL_LABEL_BASE as u32, steps);
+    }
     match l {
         1 => [0.25, 0.55, 1.0], // CSF border
         2 => [1.0, 0.35, 0.3],  // WM border
@@ -163,7 +185,7 @@ pub(crate) fn shade(
         if p.dims[3] != 0 {
             let l = label(vox);
             if l != 0 {
-                c = mix(c, label_color(l), p.window[2]);
+                c = mix(c, label_color(l, p.window[3]), p.window[2]);
             }
         }
     }

@@ -53,7 +53,23 @@ fn label_at(v: vec3<u32>) -> u32 {
     return (word >> ((local & 1u) * 16u)) & 0xffffu;
 }
 
+const SEQUENTIAL_BASE: u32 = 32768u;
+
+fn sequential_color(k: u32, steps: f32) -> vec3<f32> {
+    let c0 = vec3<f32>(0.27, 0.0, 0.33);
+    let c1 = vec3<f32>(0.13, 0.57, 0.55);
+    let c2 = vec3<f32>(0.99, 0.91, 0.14);
+    let t = clamp((f32(k) - 1.0) / max(steps - 1.0, 1.0), 0.0, 1.0);
+    if t < 0.5 {
+        return mix(c0, c1, t * 2.0);
+    }
+    return mix(c1, c2, (t - 0.5) * 2.0);
+}
+
 fn label_color(l: u32) -> vec3<f32> {
+    if l >= SEQUENTIAL_BASE {
+        return sequential_color(l - SEQUENTIAL_BASE, p.window.w);
+    }
     if l == 1u { return vec3<f32>(0.25, 0.55, 1.0); }
     if l == 2u { return vec3<f32>(1.0, 0.35, 0.3); }
     if l == 3u { return vec3<f32>(0.3, 0.9, 0.4); }

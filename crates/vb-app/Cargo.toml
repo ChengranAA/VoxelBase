@@ -16,6 +16,7 @@ vb-render = { path = "../vb-render" }
 vb-seg = { path = "../vb-seg" }
 vb-store = { path = "../vb-store" }
 vb-sync = { path = "../vb-sync" }
+vb-layers = { path = "../vb-layers" }
 gpui = { version = "0.2.2", optional = true }
 image = { version = "0.25", default-features = false, optional = true }
 env_logger = { version = "0.11", optional = true }

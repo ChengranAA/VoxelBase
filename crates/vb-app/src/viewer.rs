@@ -10,6 +10,7 @@ use vb_seg::{LabelVolume, Replica, StrokeOp};
 
 use crate::edit::{EditSettings, Overlay, Stroke, Tool};
 use crate::layout::{BACKGROUND, Layout};
+use vb_layers::{LayerField, LayerParams, Method};
 
 /// Mouse buttons the viewer distinguishes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +89,14 @@ pub struct Viewer {
     /// Bricks whose displayed labels changed since the last
     /// [`Viewer::take_label_updates`].
     pub(crate) label_dirty: BTreeSet<BrickCoord>,
+    /// Label bricks edited since layers were last brought up to date.
+    edit_dirty: BTreeSet<BrickCoord>,
+    /// Cortical layers computed from the labels, when shown.
+    layers: Option<LayerField>,
+    pub layer_params: LayerParams,
+    /// Bumped when what the label overlay shows changes wholesale (labels
+    /// ↔ layers, layer parameters): renderers must re-upload everything.
+    pub display_generation: u64,
     /// Largest world extent of the volume, mm.
     extent: f64,
     pub(crate) step: f64,
@@ -154,6 +163,13 @@ impl Viewer {
             stroke: None,
             outbox: Vec::new(),
             label_dirty: BTreeSet::new(),
+            edit_dirty: BTreeSet::new(),
+            layers: None,
+            layer_params: LayerParams {
+                max_thickness_mm: 8.0,
+                ..Default::default()
+            },
+            display_generation: 0,
             extent: extent * 1.05,
             step,
         }
@@ -176,6 +192,7 @@ impl Viewer {
         } else {
             0.0
         };
+        v.label_steps = self.layer_params.layers as u32;
         v.crosshair = Some(self.cursor);
         v
     }
@@ -271,11 +288,79 @@ impl Viewer {
         }
     }
 
-    /// Bricks to re-upload to the GPU since the last call.
+    pub(crate) fn mark_dirty(&mut self, bricks: impl IntoIterator<Item = BrickCoord>) {
+        for b in bricks {
+            self.label_dirty.insert(b);
+            self.edit_dirty.insert(b);
+        }
+    }
+
+    fn collect_dirty(&mut self) {
+        let d = self.seg.labels.take_dirty();
+        self.mark_dirty(d);
+    }
+
+    /// What the label overlay shows: the segmentation (with the stroke in
+    /// progress) or, when layers are on, the cortical layers.
+    pub fn display(&self) -> Box<dyn LabelSource + '_> {
+        match &self.layers {
+            Some(f) => Box::new(f),
+            None => Box::new(self.labels()),
+        }
+    }
+
+    /// Bring layers up to date with every edit so far (including a stroke
+    /// in progress) and return the overlay bricks whose content changed
+    /// since the last call, for the GPU.
     pub fn take_label_updates(&mut self) -> BTreeSet<BrickCoord> {
-        let mut d = std::mem::take(&mut self.label_dirty);
-        d.extend(self.seg.labels.take_dirty());
-        d
+        self.collect_dirty();
+        if let Some(f) = &mut self.layers {
+            let dirty = std::mem::take(&mut self.edit_dirty);
+            self.label_dirty.clear();
+            let overlay = Overlay {
+                base: &self.seg.labels,
+                pending: self.stroke.as_ref().map(|s| &s.pending),
+            };
+            f.update(&overlay, &dirty)
+        } else {
+            self.edit_dirty.clear();
+            std::mem::take(&mut self.label_dirty)
+        }
+    }
+
+    /// The layer field, when layers are shown.
+    pub fn layer_field(&self) -> Option<&LayerField> {
+        self.layers.as_ref()
+    }
+
+    pub fn layers_shown(&self) -> bool {
+        self.layers.is_some()
+    }
+
+    /// Show / hide cortical layers computed from the rim labels.
+    pub fn toggle_layers(&mut self) {
+        self.layers = match self.layers {
+            Some(_) => None,
+            None => {
+                let mut f =
+                    LayerField::new(self.image.dims(), self.image.affine(), self.layer_params);
+                f.compute_all(&self.labels());
+                Some(f)
+            }
+        };
+        self.collect_dirty();
+        self.edit_dirty.clear();
+        self.label_dirty.clear();
+        self.display_generation += 1;
+    }
+
+    /// Change layer parameters (recomputes if layers are shown).
+    pub fn set_layer_params(&mut self, params: LayerParams) {
+        self.layer_params = params;
+        if self.layers.is_some() {
+            self.layers = None;
+            self.toggle_layers();
+        }
     }
 
     /// Enter a shared session: adopt the server's author id and replay the
@@ -344,6 +429,21 @@ impl Viewer {
             "\nwindow {:.0} – {:.0}\nzoom   {:.2}×\n",
             self.window.0, self.window.1, self.zoom
         );
+        if let (Some(f), Some(v)) = (&self.layers, self.cursor_voxel()) {
+            let p = f.params();
+            let method = match p.method {
+                Method::Equidistant => "equidistant",
+                Method::Equivolume => "equivolume",
+            };
+            s += &match f.depth(v) {
+                Some(d) => format!(
+                    "layer  {}/{}  depth {d:.2} ({method})\n",
+                    f.layer(v),
+                    p.layers
+                ),
+                None => format!("layers {} ({method}), none here\n", p.layers),
+            };
+        }
         s += &self.edit.describe();
         s += &format!(
             "\nundo   {} / redo {}",
@@ -399,8 +499,8 @@ impl Viewer {
 
     /// CPU rendering of the whole frame.
     pub fn compose_cpu(&self, width: u32, height: u32) -> Image {
-        let labels = self.labels();
-        let labels = self.show_labels.then_some(&labels as &dyn LabelSource);
+        let display = self.display();
+        let labels = self.show_labels.then_some(&*display);
         self.compose(width, height, |v| {
             vb_render::render_cpu(&*self.image, labels, v)
         })

@@ -16,6 +16,7 @@ viewer is kept in [`legacy/`](legacy/) as a porting reference.
 | `vb-app` | ✅ | UI-free `Viewer` (navigation, editing tools, strokes with live preview, undo/redo, save) + prototype `voxelbase` GPUI shell |
 | `vb-store` | ✅ | Zarr v3 multiscale brick cache: streaming NIfTI conversion, LRU reader, in-memory pyramid |
 | `vb-sync` | ✅ | Collaboration: run-length wire protocol, WebSocket server (`voxelbase-server`) with content-keyed rooms and persistent op logs, client |
+| `vb-layers` | ✅ | Cortical depth from a rim: equidistant + equivolume (Waehnert) layers, incremental recompute identical to a full one |
 | `vb-mesh` | planned | Surface Nets QC |
 
 ## Run
@@ -37,6 +38,7 @@ a prototype; its layout and styling will be replaced, the behaviour lives in
 | view | left drag = crosshair (navigate tool), right drag = crosshair (any tool), wheel = one slice, ctrl+wheel or `+`/`-` = zoom, `0` reset, `l` labels on/off, `c` colormap |
 | tools | `t` cycles navigate → brush → adaptive → geodesic → grow border → shrink border |
 | edit | `1`–`9` label, `e` erase, `[` `]` brush size (mm), `d` 2D/3D, `k` keep other labels, `esc` cancel stroke |
+| layers | `y` show cortical layers from the rim (1 CSF border, 2 WM border, 3 GM), updated live while editing; `u` equivolume / equidistant; `,` `.` fewer / more layers |
 | history | ctrl+z undo, ctrl+shift+z / ctrl+y redo (own edits only), ctrl+s save (`--save FILE`) |
 
 Linux build dependencies for GPUI (Ubuntu): `libxkbcommon-dev
