@@ -10,6 +10,7 @@ mod conflicts;
 mod edit;
 mod labels;
 mod layout;
+mod oblique;
 mod qc;
 mod session;
 mod surface;

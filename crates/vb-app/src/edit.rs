@@ -17,7 +17,7 @@ use vb_seg::geodesic::GeodesicBrush;
 use vb_seg::{LabelVolume, StrokeOp};
 
 use crate::layout::Layout;
-use crate::viewer::{Viewer, dot, normal};
+use crate::viewer::{Viewer, dot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrushKind {
@@ -309,7 +309,7 @@ impl Viewer {
     /// voxel slice; on oblique grids it is the closest one to the view).
     pub(crate) fn slice_axis(&self, plane: Plane) -> usize {
         let m = self.image.affine().0;
-        let n = normal(plane);
+        let n = self.plane_normal(plane);
         (0..3)
             .max_by(|&a, &b| {
                 let score = |a: usize| {
@@ -474,12 +474,8 @@ impl Viewer {
         // centre, projected onto the slice plane, samples back to itself
         // (same nearest-neighbour rule as the shader). On oblique grids this
         // paints exactly the voxels visible in the pane.
-        let n = normal(stroke.plane);
-        let on_slice = |v: Voxel| {
-            let p = self.image.affine().apply(v.map(|x| x as f64));
-            let d = dot([p[0] - w[0], p[1] - w[1], p[2] - w[2]], n);
-            self.voxel_at([p[0] - d * n[0], p[1] - d * n[1], p[2] - d * n[2]]) == Some(v)
-        };
+        let n = self.plane_normal(stroke.plane);
+        let on_slice = |v: Voxel| self.on_plane(n, w, v);
         let overlay = self.labels();
         let table = &self.seg.table;
         let changes: Vec<(Voxel, u16)> = writes

@@ -15,7 +15,7 @@ use vb_core::Voxel;
 use vb_render::{Image, Plane, View};
 use vb_seg::{OpId, Resolution};
 
-use crate::viewer::{Viewer, dot, normal};
+use crate::viewer::{Viewer, dot};
 
 /// Hatching drawn over conflicting voxels.
 pub const CONFLICT_COLOR: [u8; 3] = [255, 64, 200];
@@ -133,7 +133,11 @@ impl Viewer {
             let strong = focus.is_none() || focus == Some((g.winner, g.loser));
             for v in &g.voxels {
                 let p = affine.apply(v.map(|x| x as f64));
-                let depth = dot([0, 1, 2].map(|a| p[a] - view.center[a]), normal(plane)).abs();
+                let depth = dot(
+                    [0, 1, 2].map(|a| p[a] - view.center[a]),
+                    self.plane_normal(plane),
+                )
+                .abs();
                 if depth > self.step * 0.5 {
                     continue;
                 }

@@ -823,3 +823,61 @@ fn lasso_and_interpolation() {
     model.hover = Some((small[3].0 as f64, small[3].1 as f64));
     s.capture_matching("lasso_interpolated", &model.compose_cpu(W, H));
 }
+
+/// Oblique slice: shift + right drag tilts the axial pane, alt + arrow
+/// tilts by 5°, backslash resets.
+#[test]
+fn oblique_slices() {
+    if std::env::var_os("VB_GUI_TEST").is_none() {
+        eprintln!("skipping GUI test (set VB_GUI_TEST=1)");
+        return;
+    }
+    let (img, lab) = mp2rage_phantom();
+    let mut model = Viewer::new(img, Some(lab));
+    let layout = Layout::new(W, H);
+    let (_, ax) = layout.panes[0];
+    let s = Session::start();
+    s.capture_matching("oblique_start", &model.compose_cpu(W, H));
+
+    // Horizontal drag only: rotations about one axis add up, so the number
+    // of motion events X delivers does not matter.
+    let (x, y) = (ax.x + ax.w / 2, ax.y + ax.h / 2);
+    s.xdotool(&[
+        "mousemove",
+        "--window",
+        &s.window,
+        &x.to_string(),
+        &y.to_string(),
+    ]);
+    s.xdotool(&["keydown", "shift", "mousedown", "3"]);
+    s.xdotool(&[
+        "mousemove",
+        "--window",
+        &s.window,
+        &(x + 90).to_string(),
+        &y.to_string(),
+    ]);
+    s.xdotool(&["mouseup", "3", "keyup", "shift"]);
+    model.pointer_down_with(
+        &layout,
+        x as f64,
+        y as f64,
+        Button::Secondary,
+        vb_app::Mods {
+            shift: true,
+            alt: false,
+        },
+    );
+    model.pointer_move(&layout, (x + 90) as f64, y as f64, Some(Button::Secondary));
+    model.end_tilt();
+    assert!(model.is_oblique(vb_render::Plane::Axial));
+    s.capture_matching("oblique_tilted", &model.compose_cpu(W, H));
+
+    s.key("alt+Down");
+    model.tilt_pane(vb_render::Plane::Axial, 0.0, 5f64.to_radians());
+    s.capture_matching("oblique_pitched", &model.compose_cpu(W, H));
+
+    s.key("backslash");
+    model.reset_tilt(vb_render::Plane::Axial);
+    s.capture_matching("oblique_reset", &model.compose_cpu(W, H));
+}

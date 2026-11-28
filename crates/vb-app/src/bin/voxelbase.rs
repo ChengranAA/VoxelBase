@@ -68,6 +68,8 @@ edit:  v / b / a / g / o / i / f / p = navigate, brush, adaptive, geodesic, grow
        w = full / half resolution mesh (half is the default above 8 M voxels),
        j = colour by labels / thickness / curvature,
        q = topology check, then jump from issue to issue
+oblique: shift + right drag (or alt + arrows, 5°) tilts the pane's plane
+       around the crosshair, \\ resets it
 conflicts: n = next, m = keep mine, h = accept theirs (focused one, else all),
 layers: y = cortical layers from the rim (1 CSF border, 2 WM border, 3 GM),
        u = equivolume / equidistant, , / . = fewer / more layers,
@@ -464,6 +466,21 @@ impl VoxelBase {
             (_, _, "=" | "+") => v.zoom_by(1.25),
             (_, _, "-") => v.zoom_by(0.8),
             (_, _, "0") => v.reset_view(),
+            (_, _, "\\") => {
+                let p = v.active_plane;
+                v.reset_tilt(p);
+            }
+            (_, _, k @ ("left" | "right" | "up" | "down")) if m.alt => {
+                let step = 5f64.to_radians();
+                let (yaw, pitch) = match k {
+                    "left" => (-step, 0.0),
+                    "right" => (step, 0.0),
+                    "up" => (0.0, -step),
+                    _ => (0.0, step),
+                };
+                let p = v.active_plane;
+                v.tilt_pane(p, yaw, pitch);
+            }
             (_, _, "l") => v.show_labels = !v.show_labels,
             (_, _, "c") => {
                 v.colormap = match v.colormap {
@@ -1989,6 +2006,19 @@ impl VoxelBase {
                         .child(zh),
                 )
                 .child(div().text_color(c(TEXT_3)).child(en))
+                .children(plane.filter(|p| self.viewer.is_oblique(*p)).map(|p| {
+                    div()
+                        .px(px(6.0))
+                        .rounded(px(5.0))
+                        .border_1()
+                        .border_color(ca(AMBER, 0.5))
+                        .bg(ca(AMBER, 0.12))
+                        .text_color(c(AMBER))
+                        .child(format!(
+                            "斜切 {:.0}° · \\ 复位",
+                            self.viewer.tilt_degrees(p)
+                        ))
+                }))
                 .child(div().flex_1())
                 .child(div().text_color(c(TEXT_2)).child(pos))
                 .children(active.then(|| {
@@ -2238,12 +2268,24 @@ impl Render for VoxelBase {
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     let (x, y) = Self::device_pos(window, e.position);
+                    // Shift + right drag tilts the pane's plane (oblique slice).
+                    let mods = vb_app::Mods {
+                        shift: e.modifiers.shift,
+                        alt: false,
+                    };
                     if this
                         .viewer
-                        .pointer_down(&this.layout(), x, y, Button::Secondary)
+                        .pointer_down_with(&this.layout(), x, y, Button::Secondary, mods)
                     {
                         this.changed(cx);
                     }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.viewer.end_tilt();
+                    cx.notify();
                 }),
             )
             .on_mouse_up(

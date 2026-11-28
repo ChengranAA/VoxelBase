@@ -196,24 +196,24 @@ impl Viewer {
         true
     }
 
-    /// Close the lasso and fill it on the voxel slice under its first point.
+    /// Close the lasso and fill its inside: the voxels the pane shows
+    /// inside the outline (same rule as brushes, so tilted planes work).
     pub(crate) fn lasso_end(&mut self) -> Option<StrokeOp> {
         let l = self.lasso.take()?;
         if l.points.len() < 3 {
             return None;
         }
-        let axis = self.slice_axis(l.plane);
+        let n = self.plane_normal(l.plane);
         let o = l.view.pixel_to_world(-0.5, -0.5);
         let s = l.view.mm_per_pixel;
         let to_px = |p: [f64; 3]| {
             let d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
             (dot(d, l.view.u) / s, dot(d, l.view.v) / s)
         };
-        let first = l
+        let on = l
             .view
             .pixel_to_world(l.points[0].0 - 0.5, l.points[0].1 - 0.5);
-        let k = self.voxel_at(first)?[axis];
-        // Voxel range covering the outline's bounding box.
+        // Voxel box covering the outline's bounding box on the plane.
         let (mut lo, mut hi) = ([u32::MAX; 3], [0u32; 3]);
         let (x0, x1) = l
             .points
@@ -226,16 +226,13 @@ impl Viewer {
         let inv = self.image.affine().inverse()?;
         let dims = self.image.dims().0;
         for (px, py) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
-            let w = l.view.pixel_to_world(px - 0.5, py - 0.5);
-            let v = inv.apply(w);
+            let v = inv.apply(l.view.pixel_to_world(px - 0.5, py - 0.5));
             for a in 0..3 {
                 let c = v[a].round().clamp(0.0, dims[a] as f64 - 1.0) as u32;
                 lo[a] = lo[a].min(c.saturating_sub(1));
                 hi[a] = hi[a].max((c + 1).min(dims[a] - 1));
             }
         }
-        lo[axis] = k;
-        hi[axis] = k;
         let label = self.edit.paint_label_value();
         let mut voxels = Vec::new();
         for z in lo[2]..=hi[2] {
@@ -243,7 +240,7 @@ impl Viewer {
                 for x in lo[0]..=hi[0] {
                     let v = [x, y, z];
                     let (px, py) = to_px(self.image.affine().apply(v.map(f64::from)));
-                    if inside(&l.points, px, py) {
+                    if inside(&l.points, px, py) && self.on_plane(n, on, v) {
                         voxels.push(v);
                     }
                 }

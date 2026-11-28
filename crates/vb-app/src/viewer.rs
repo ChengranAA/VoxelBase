@@ -29,14 +29,6 @@ pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-pub(crate) fn normal(plane: Plane) -> [f64; 3] {
-    match plane {
-        Plane::Axial => [0.0, 0.0, 1.0],
-        Plane::Coronal => [0.0, 1.0, 0.0],
-        Plane::Sagittal => [1.0, 0.0, 0.0],
-    }
-}
-
 const BRUSH_RING: [u8; 3] = [120, 220, 255];
 
 /// Another person in the session.
@@ -88,6 +80,10 @@ pub struct Viewer {
     pub(crate) stroke: Option<Stroke>,
     /// Where the last brush stroke ended, for shift-click lines.
     pub(crate) line_from: Option<(Plane, [f64; 3])>,
+    /// Per pane (axial, coronal, sagittal): rotation of its plane.
+    pub(crate) tilt: [crate::oblique::Mat3; 3],
+    /// A tilting drag in progress: pane and last pointer position.
+    pub(crate) tilting: Option<(Plane, (f64, f64))>,
     /// Lasso outline being drawn.
     pub(crate) lasso: Option<crate::tools::Lasso>,
     /// Label colours / visibility from the table, for the renderers.
@@ -198,6 +194,8 @@ impl Viewer {
             conflict_focus: None,
             line_from: None,
             lasso: None,
+            tilt: [crate::oblique::IDENTITY; 3],
+            tilting: None,
             notice: None,
             outbox: Vec::new(),
             label_dirty: BTreeSet::new(),
@@ -218,14 +216,14 @@ impl Viewer {
 
     /// The view shown in `rect` for `plane`.
     pub fn view(&self, plane: Plane, rect: crate::Rect) -> View {
-        let n = normal(plane);
+        let (u, vv, n) = self.pane_frame(plane);
         let center = add(
             self.pan,
             n,
             dot([0, 1, 2].map(|a| self.cursor[a] - self.pan[a]), n),
         );
         let mm = self.extent / (rect.w.min(rect.h).max(1) as f64) / self.zoom;
-        let mut v = View::orthogonal(plane, center, mm, rect.w.max(1), rect.h.max(1));
+        let mut v = View::oblique(center, u, vv, mm, rect.w.max(1), rect.h.max(1));
         v.window = self.window;
         v.colormap = self.colormap;
         v.label_opacity = if self.show_labels {
@@ -290,6 +288,9 @@ impl Viewer {
         if let Some((plane, _)) = layout.pane_at(x, y) {
             self.active_plane = plane;
         }
+        if button == Button::Secondary && mods.shift {
+            return self.tilt_begin(layout, x, y);
+        }
         if button == Button::Secondary || self.edit.tool == Tool::Navigate {
             return self.point(layout, x, y);
         }
@@ -303,6 +304,11 @@ impl Viewer {
     pub fn pointer_move(&mut self, layout: &Layout, x: f64, y: f64, held: Option<Button>) -> bool {
         if held.is_some()
             && let Some(changed) = self.surface_drag(x, y)
+        {
+            return changed;
+        }
+        if held == Some(Button::Secondary)
+            && let Some(changed) = self.tilt_drag(x, y)
         {
             return changed;
         }
@@ -322,6 +328,7 @@ impl Viewer {
 
     /// Pointer released: commits a stroke in progress.
     pub fn pointer_up(&mut self) -> Option<StrokeOp> {
+        self.tilting = None;
         if self.surface_up().is_some() {
             return None;
         }
@@ -339,7 +346,11 @@ impl Viewer {
         let Some((plane, _)) = layout.pane_at(x, y) else {
             return false;
         };
-        self.cursor = add(self.cursor, normal(plane), slices as f64 * self.step);
+        self.cursor = add(
+            self.cursor,
+            self.plane_normal(plane),
+            slices as f64 * self.step,
+        );
         true
     }
 
@@ -639,7 +650,11 @@ impl Viewer {
         for (&author, peer) in &self.peers {
             let Some(p) = peer.cursor else { continue };
             let color = peer_color(author);
-            let depth = dot([0, 1, 2].map(|a| p[a] - view.center[a]), normal(plane)).abs();
+            let depth = dot(
+                [0, 1, 2].map(|a| p[a] - view.center[a]),
+                self.plane_normal(plane),
+            )
+            .abs();
             let c = if depth <= self.step * 0.5 {
                 color
             } else {
