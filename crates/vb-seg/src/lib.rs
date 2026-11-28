@@ -1,0 +1,20 @@
+//! Collaborative segmentation editing.
+//!
+//! * [`LabelVolume`]: sparse 32³-bricked labels with per-voxel last-writer-wins
+//! * [`StrokeOp`]: one gesture's voxel writes, identified by a Lamport [`OpId`]
+//! * [`Replica`]: a collaborator's local copy with per-user undo/redo
+//! * [`brush`]: plain and intensity-adaptive brushes (sizes in mm)
+//!
+//! See `docs/DESIGN.md` §5–6.
+
+pub mod brush;
+pub mod labels;
+pub mod op;
+pub mod replica;
+
+pub use labels::LabelVolume;
+pub use op::{AuthorId, Clock, OpId, StrokeOp};
+pub use replica::Replica;
+
+#[cfg(test)]
+mod tests;

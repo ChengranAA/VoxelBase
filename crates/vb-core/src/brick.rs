@@ -1,0 +1,77 @@
+//! The shared brick grid.
+//!
+//! Every large volume (intensity cache, GPU residency, label edits, mesh
+//! updates, sync) is partitioned into `BRICK_SIZE`³ bricks with the same
+//! coordinates, so a change can be tracked once and reused everywhere.
+
+use crate::{Dims, Voxel};
+
+pub const BRICK_SIZE: u32 = 32;
+pub const BRICK_VOXELS: usize = (BRICK_SIZE * BRICK_SIZE * BRICK_SIZE) as usize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BrickCoord(pub [u32; 3]);
+
+impl BrickCoord {
+    #[inline]
+    pub fn of(v: Voxel) -> Self {
+        BrickCoord([v[0] / BRICK_SIZE, v[1] / BRICK_SIZE, v[2] / BRICK_SIZE])
+    }
+
+    /// Index of a voxel inside its brick (x fastest).
+    #[inline]
+    pub fn local_index(v: Voxel) -> usize {
+        let s = BRICK_SIZE;
+        ((v[0] % s) + s * ((v[1] % s) + s * (v[2] % s))) as usize
+    }
+
+    /// First voxel of the brick.
+    pub fn origin(&self) -> Voxel {
+        [
+            self.0[0] * BRICK_SIZE,
+            self.0[1] * BRICK_SIZE,
+            self.0[2] * BRICK_SIZE,
+        ]
+    }
+}
+
+/// Brick layout of a volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BrickGrid {
+    pub dims: Dims,
+    pub bricks: [u32; 3],
+}
+
+impl BrickGrid {
+    pub fn new(dims: Dims) -> Self {
+        let b = |n: u32| n.div_ceil(BRICK_SIZE);
+        Self {
+            dims,
+            bricks: [b(dims.0[0]), b(dims.0[1]), b(dims.0[2])],
+        }
+    }
+
+    pub fn brick_count(&self) -> usize {
+        self.bricks.iter().map(|&b| b as usize).product()
+    }
+
+    #[inline]
+    pub fn brick_index(&self, c: BrickCoord) -> usize {
+        let [bx, by, _] = self.bricks;
+        c.0[0] as usize + bx as usize * (c.0[1] as usize + by as usize * c.0[2] as usize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grid_layout() {
+        let g = BrickGrid::new(Dims([280, 280, 220]));
+        assert_eq!(g.bricks, [9, 9, 7]);
+        let v = [33, 64, 219];
+        assert_eq!(BrickCoord::of(v), BrickCoord([1, 2, 6]));
+        assert_eq!(BrickCoord::local_index(v), 1 + 32 * (32 * 27));
+    }
+}

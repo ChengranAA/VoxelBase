@@ -1,0 +1,10 @@
+[package]
+name = "vb-core"
+description = "Volume data model, affine transforms, NIfTI IO and brick grid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+flate2.workspace = true
+thiserror.workspace = true

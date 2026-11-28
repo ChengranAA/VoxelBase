@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/vb-core", "crates/vb-seg"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/ChengranAA/VoxelBase"
+
+[workspace.dependencies]
+vb-core = { path = "crates/vb-core" }
+flate2 = "1"
+thiserror = "2"
+rayon = "1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

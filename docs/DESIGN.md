@@ -1,0 +1,136 @@
+# VoxelBase（Rust 版）设计文档
+
+> 状态：草案 v0.1 · 分支 `claude/rust-fmri-viewer-8031gh`
+> C 版实现保留在 `legacy/` 目录，作为移植参考。
+
+## 1. 定位
+
+**一个面向 7T laminar 研究的高分辨率解剖分割协作平台。**
+
+- 主要数据：MP2RAGE（UNI / INV2），0.8mm 及更高分辨率（上采样、离体），单个 3D 体积可达数 GB
+- 核心任务：GM/WM 边界的精细分割（LAYNII rim），多人分区协作修正
+- 3D 用于 QC，不追求电影级渲染
+- 平台：macOS、Linux
+
+### 非目标（明确删掉的）
+
+- 物理引擎
+- 电影级渲染、路径追踪、光线追踪
+
+## 2. 技术栈
+
+| 层 | 选择 |
+|---|---|
+| UI | GPUI |
+| GPU 渲染与计算 | wgpu（Metal / Vulkan），与 UI 解耦，离屏渲染后交给 GPUI 显示 |
+| 存储 | Zarr v3 分块 + 多分辨率金字塔 + mmap；原始 NIfTI 只读 |
+| 并行 | rayon |
+| 网格 | Surface Nets（按 brick 增量） |
+| 协作服务 | axum + WebSocket，SQLite 持久化 |
+| 插件 | 内置：Rust crate + trait 注册；外部：WASM 组件（wasmtime + WIT） |
+| 脚本 | VBL（从 C 版移植） |
+
+## 3. Crate 划分
+
+```
+crates/
+├── vb-core     体数据模型、affine、NIfTI IO、brick 网格、强度统计
+├── vb-seg      brick 化 label volume、StrokeOp、LWW 合并、个人撤销、智能笔刷
+├── vb-mesh     (计划) 增量 Surface Nets、厚度/曲率/拓扑检查
+├── vb-store    (计划) Zarr 缓存与多分辨率金字塔
+├── vb-render   (计划) wgpu 切片渲染、brick 缓存/虚拟纹理、网格显示
+├── vb-sync     (计划) 协作协议与服务器
+└── vb-app      (计划) GPUI 界面
+```
+
+原则：`vb-core`、`vb-seg`、`vb-mesh` 不依赖 GPU 和 UI，可以在无头环境里测试，也可以被 CLI、服务器、插件复用。
+
+## 4. 统一的 brick 系统
+
+所有大体积数据都按 **32³ brick** 分块。存储、显存缓存、分割编辑、网格增量更新、协作同步共用同一套 brick 坐标。
+
+- `BrickCoord(bx, by, bz)` = 体素坐标 / 32
+- 空 brick 不分配内存（label volume 是稀疏的）
+- 每个 brick 有独立版本号，用于增量网格、显存上传、同步
+
+## 5. 分割编辑模型
+
+### 5.1 StrokeOp
+
+所有修改（手动画笔、智能笔刷、AI、撤销）都表示为一个操作：
+
+```
+StrokeOp {
+  id: OpId { author, lamport },   // 全局唯一，且全序
+  label: u16 (0 = 擦除),
+  voxels: 按 brick 分组的体素集合,
+}
+```
+
+- **在发送方光栅化**：智能笔刷的结果先在本地算成体素集合，再同步。避免各端浮点差异导致结果不一致。
+- 同步时按 brick 分组并做 RLE 压缩（计划）。
+
+### 5.2 合并：逐体素 Last-Writer-Wins
+
+每个体素记录最后写入它的 `OpId`。应用一个操作时，只有当 `op.id > 体素当前的 OpId` 才覆盖。`OpId` 按 `(lamport, author)` 全序比较，所以**无论操作以什么顺序到达，所有副本最终一致**（交换律 + 幂等）。
+
+### 5.3 个人撤销
+
+撤销只针对**自己**的操作。实现：生成一个新的 `StrokeOp`，把该操作写过、且**至今仍归属于该操作**的体素恢复为写入前的值。已被别人后来覆盖的体素不动。
+
+撤销本身也是普通操作，同样经过 LWW 合并与同步。
+
+### 5.4 标签保护
+
+笔刷可以带 `protect: Set<label>`，被保护的体素不会被覆盖。rim 模式预设：涂 GM 时保护 WM，反之亦然。
+
+## 6. 智能笔刷
+
+- 尺寸单位为 **mm**（通过体素尺寸换算），跨分辨率手感一致
+- 拖动时预览，松开时提交为一个 `StrokeOp`
+
+| 优先级 | 笔刷 | 说明 |
+|---|---|---|
+| 1 | 自适应强度 | 采样中心邻域的 均值±k·σ，只涂落在范围内的体素，且必须与中心连通 |
+| 2 | 测地线（边界停止） | 笔刷球内以梯度加权的 fast marching，遇强边界停止 |
+| 3 | 边界推拉 | 沿 GM/WM 边界局部膨胀/腐蚀 1–n 个体素 |
+| 4 | 标签保护 | 见 5.4 |
+| 5 | 3D 传播 | 逐层沿边界传播并重新吸附 |
+| 6 | AI 交互分割 | 插件（ONNX，如 nnInteractive） |
+
+### MP2RAGE 注意事项
+
+- UNI 图像背景有"椒盐"噪声：强度统计只在脑内（或用 INV2 做背景掩膜）计算
+- GM/WM 在 UNI 上呈明显双峰，自适应笔刷的默认 k 可以较小（初始值 1.5）
+
+## 7. 3D QC：快速表面重建
+
+- 以 label volume 的 WM（或 WM+GM）二值掩膜为输入，按 brick 运行 Surface Nets（带 1 体素重叠，无缝拼接）
+- 修改后只重算脏 brick
+- LOD：从金字塔粗级别提取远景网格
+- 功能：2D/3D 双向联动、皮层厚度着色、曲率着色、欧拉数拓扑检查、3D 错误标记（同步给协作者）
+- 渲染：Blinn-Phong / matcap + 轻量 AO
+
+## 8. 大数据
+
+- 首次打开时后台把 NIfTI 转成 Zarr 分块 + 金字塔缓存，之后秒开、随机读取
+- 显存：固定大小的 brick 池 + 页表，只加载可见 brick 的所需级别
+- 体素在显存里保持原类型（int16 / f16）
+
+## 9. 协作
+
+- 同步**状态与操作**，不同步原始影像
+- 加入会话前比对底图内容哈希
+- 多人光标、跟随模式、区域认领（软锁）、编辑归属热图
+- 协作 QC：任务队列、双盲重复评分、κ 一致性、分歧仲裁、CSV / BIDS derivatives 导出
+
+## 10. 路线图
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| 0 | GPUI 嵌入 wgpu 视口（mac + Linux）；Zarr + brick 流式加载 | 待做 |
+| 1 | 核心 viewer：三视图、斜切片、窗宽窗位、colormap、overlay；场景文档 | 待做 |
+| 2 | 分割：brick label volume、StrokeOp、撤销、智能笔刷、rim 模式 | **核心模型已实现**（vb-seg） |
+| 3 | 3D QC：增量 Surface Nets、联动、厚度/拓扑 | 待做 |
+| 4 | 协作：同步服务器、多人光标、协作 QC | 待做 |
+| 5 | 实时分层预览、4D/instacorr、WASM 插件、AI 笔刷 | 待做 |

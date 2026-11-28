@@ -1,0 +1,13 @@
+//! Core data model for VoxelBase.
+//!
+//! This crate has no GPU or UI dependencies so it can be used from the
+//! viewer, the CLI, the sync server and plugins alike.
+
+pub mod affine;
+pub mod brick;
+pub mod nifti;
+pub mod volume;
+
+pub use affine::Affine;
+pub use brick::{BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid};
+pub use volume::{Dims, Volume, Voxel};

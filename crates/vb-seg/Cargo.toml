@@ -1,0 +1,9 @@
+[package]
+name = "vb-seg"
+description = "Bricked label volumes, collaborative stroke operations and smart brushes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vb-core.workspace = true
