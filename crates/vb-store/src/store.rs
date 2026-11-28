@@ -29,8 +29,18 @@ pub struct BrickStore {
     cache: Mutex<BrickCache>,
 }
 
-/// Bricks kept decompressed in memory (~128 KiB each).
-const DEFAULT_CACHE_BRICKS: usize = 4096;
+/// Bricks kept decompressed in memory (128 KiB each): 128 MiB. The GPU
+/// pool holds what is on screen, so this only needs to cover the CPU's
+/// working set (brushes, readouts, the CPU renderer). Override with
+/// `VOXELBASE_BRICK_CACHE_MB`.
+const DEFAULT_CACHE_BRICKS: usize = 1024;
+
+fn cache_bricks() -> usize {
+    std::env::var("VOXELBASE_BRICK_CACHE_MB")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .map_or(DEFAULT_CACHE_BRICKS, |mb| (mb * 8).max(16))
+}
 
 fn invalid(path: &Path, reason: impl Into<String>) -> StoreError {
     StoreError::Invalid {
@@ -101,9 +111,7 @@ impl BrickStore {
             root,
             levels,
             window,
-            cache: Mutex::new(LruCache::new(
-                NonZeroUsize::new(DEFAULT_CACHE_BRICKS).unwrap(),
-            )),
+            cache: Mutex::new(LruCache::new(NonZeroUsize::new(cache_bricks()).unwrap())),
         })
     }
 

@@ -7,12 +7,16 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use vb_core::{BrickCoord, Dims};
-use vb_mesh::{Camera, Frame, LabelSet, SurfaceMesher};
+use vb_mesh::{Camera, Frame, LabelSet, LabelSnapshot, SurfaceMesher};
 use vb_render::Image;
 
 use crate::edit::Overlay;
 use crate::layout::{Layout, Rect};
 use crate::viewer::Viewer;
+
+/// Volumes larger than this (voxels) mesh at half resolution by default
+/// and build their first surface in the background.
+pub const LARGE_VOLUME: u64 = 8 << 20;
 
 /// Background of the 3D pane.
 pub const SURFACE_BACKGROUND: [u8; 3] = [12, 13, 15];
@@ -35,6 +39,9 @@ pub struct Surface {
     home: Camera,
     mesher: SurfaceMesher,
     built: bool,
+    /// Full builds run on a worker thread for large volumes.
+    background: bool,
+    building: Option<std::sync::mpsc::Receiver<SurfaceMesher>>,
     /// Label bricks changed since the mesh was last updated.
     pending: BTreeSet<BrickCoord>,
     /// Pointer press in the pane.
@@ -53,12 +60,19 @@ impl Surface {
             pitch: 0.45,
             radius: extent * 0.5,
         };
+        let large = dims.0.iter().map(|&d| d as u64).product::<u64>() > LARGE_VOLUME;
+        let mut mesher = SurfaceMesher::new(dims, affine, LabelSet::NonZero);
+        if large {
+            mesher.set_level(1);
+        }
         Self {
             shown: true,
             camera: home,
             home,
-            mesher: SurfaceMesher::new(dims, affine, LabelSet::NonZero),
+            mesher,
             built: false,
+            background: large,
+            building: None,
             pending: BTreeSet::new(),
             drag: None,
             drag_rect: Rect::default(),
@@ -70,6 +84,30 @@ impl Surface {
         self.mesher.triangle_count()
     }
 
+    /// A full build is running in the background.
+    pub fn building(&self) -> bool {
+        self.building.is_some()
+    }
+
+    /// Whether the surface is meshed at full resolution.
+    pub fn full_detail(&self) -> bool {
+        self.mesher.level() == 0
+    }
+
+    /// Switch between full and half resolution (rebuilds).
+    pub fn set_full_detail(&mut self, full: bool) {
+        if self.full_detail() != full {
+            self.mesher.set_level(if full { 0 } else { 1 });
+            self.built = false;
+            self.building = None;
+        }
+    }
+
+    /// Build full surfaces on a worker thread (default for large volumes).
+    pub fn set_background(&mut self, on: bool) {
+        self.background = on;
+    }
+
     pub fn reset_camera(&mut self) {
         self.camera = self.home;
     }
@@ -79,6 +117,7 @@ impl Surface {
         if self.mesher.set != set {
             self.mesher.set = set;
             self.built = false;
+            self.building = None;
         }
     }
 
@@ -117,14 +156,50 @@ impl Viewer {
             base: &self.seg.labels,
             pending: self.stroke.as_ref().map(|st| &st.pending),
         };
+        if let Some(rx) = &s.building {
+            match rx.try_recv() {
+                // Edits made meanwhile are still in `pending`: applied below.
+                Ok(m) => {
+                    s.mesher = m;
+                    s.building = None;
+                    s.built = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return 0,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => s.building = None,
+            }
+        }
         if !s.built {
             s.pending.clear();
+            if s.background {
+                // Mesh a snapshot on a worker; the UI keeps going.
+                let snapshot = LabelSnapshot::of(&overlay);
+                let mut m = s.mesher.empty_like();
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    m.rebuild(&snapshot);
+                    let _ = tx.send(m);
+                });
+                s.building = Some(rx);
+                return 0;
+            }
             s.mesher.rebuild(&overlay);
             s.built = true;
             return usize::MAX;
         }
         let dirty = std::mem::take(&mut s.pending);
         s.mesher.update(&overlay, dirty)
+    }
+
+    /// Block until a background build (if any) has finished and been
+    /// brought up to date.
+    pub fn wait_surface(&mut self) {
+        if let Some(rx) = self.surface.building.take()
+            && let Ok(m) = rx.recv()
+        {
+            self.surface.mesher = m;
+            self.surface.built = true;
+        }
+        self.update_surface();
     }
 
     /// The 3D pane image for `rect` (None when the view is off). Call
@@ -392,6 +467,54 @@ mod tests {
         let wm = v.surface.triangle_count();
         assert!(wm > 0 && wm != all);
         assert_eq!(v.surface.label_set(), &LabelSet::Only(vec![2]));
+    }
+
+    #[test]
+    fn background_builds_match_and_keep_edits_made_meanwhile() {
+        let (mut v, l) = setup();
+        let sync = v.surface.mesher.welded().indices.len();
+        // Rebuild in the background; edit while it runs.
+        v.surface.set_background(true);
+        v.surface.set_labels(LabelSet::Only(vec![1, 2, 3]));
+        assert_eq!(v.update_surface(), 0);
+        assert!(v.surface.building());
+        v.edit.tool = Tool::Paint(BrushKind::Sphere);
+        v.edit.three_d = true;
+        v.edit.label = 3;
+        let (_, ax) = l.panes[0];
+        v.pointer_down(&l, centre(ax).0, centre(ax).1, Button::Primary);
+        v.pointer_up();
+        v.wait_surface();
+        assert!(!v.surface.building());
+        let mut fresh = SurfaceMesher::new(
+            v.seg.labels.dims(),
+            v.seg.labels.affine,
+            LabelSet::Only(vec![1, 2, 3]),
+        );
+        fresh.rebuild(&v.seg.labels);
+        assert_eq!(
+            v.surface.triangle_count(),
+            fresh.triangle_count(),
+            "edit during the build is included"
+        );
+        assert_ne!(v.surface.mesher.welded().indices.len(), sync);
+    }
+
+    #[test]
+    fn half_detail_has_fewer_triangles() {
+        let (mut v, _) = setup();
+        assert!(
+            v.surface.full_detail(),
+            "the small phantom meshes at full resolution"
+        );
+        let full = v.surface.triangle_count();
+        v.surface.set_full_detail(false);
+        v.update_surface();
+        let half = v.surface.triangle_count();
+        assert!(half * 2 < full && half > 0, "{half} vs {full}");
+        v.surface.set_full_detail(true);
+        v.update_surface();
+        assert_eq!(v.surface.triangle_count(), full);
     }
 
     #[test]

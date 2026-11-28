@@ -95,18 +95,47 @@ impl Block {
 /// A cell's (position, gradient) after some relaxation steps.
 type Smoothed = ([f64; 3], [f64; 3]);
 
+const EMPTY: u32 = u32::MAX;
+
+/// Memoised cell data. Cells are indexed densely over the block (a u32 slot
+/// per cell) into small arenas: far cheaper than hashing.
 struct Cells<'a> {
     block: &'a Block,
     set: &'a LabelSet,
-    raw: HashMap<[i64; 3], Option<Raw>>,
+    raw_slot: Vec<u32>,
+    raw: Vec<Option<Raw>>,
     /// Per relaxation step: cell → (position, gradient).
-    smooth: Vec<HashMap<[i64; 3], Smoothed>>,
+    smooth_slot: Vec<Vec<u32>>,
+    smooth: Vec<Vec<Smoothed>>,
 }
 
-impl Cells<'_> {
+impl<'a> Cells<'a> {
+    fn new(block: &'a Block, set: &'a LabelSet, steps: usize) -> Self {
+        let n = (block.size * block.size * block.size) as usize;
+        Self {
+            block,
+            set,
+            raw_slot: vec![EMPTY; n],
+            raw: Vec::new(),
+            smooth_slot: vec![vec![EMPTY; n]; steps],
+            smooth: vec![Vec::new(); steps],
+        }
+    }
+
+    fn key(&self, q: [i64; 3]) -> usize {
+        let b = self.block;
+        let r = [0, 1, 2].map(|a| q[a] - b.origin[a]);
+        debug_assert!(
+            r.iter().all(|&t| (0..b.size - 1).contains(&t)),
+            "cell {q:?} outside block"
+        );
+        (r[0] + b.size * (r[1] + b.size * r[2])) as usize
+    }
+
     fn raw(&mut self, q: [i64; 3]) -> Option<Raw> {
-        if let Some(r) = self.raw.get(&q) {
-            return *r;
+        let key = self.key(q);
+        if self.raw_slot[key] != EMPTY {
+            return self.raw[self.raw_slot[key] as usize];
         }
         let ins: [bool; 8] = std::array::from_fn(|i| {
             let k = corner(i);
@@ -156,7 +185,8 @@ impl Cells<'_> {
                 label,
             })
         };
-        self.raw.insert(q, r);
+        self.raw_slot[key] = self.raw.len() as u32;
+        self.raw.push(r);
         r
     }
 
@@ -168,8 +198,10 @@ impl Cells<'_> {
             let r = self.raw(q).expect("surface cell");
             return (r.pos, r.grad);
         }
-        if let Some(v) = self.smooth[k - 1].get(&q) {
-            return *v;
+        let key = self.key(q);
+        let slot = self.smooth_slot[k - 1][key];
+        if slot != EMPTY {
+            return self.smooth[k - 1][slot as usize];
         }
         let (p, g) = self.smoothed(q, k - 1);
         let (mut sp, mut sg, mut n) = ([0.0; 3], [0.0; 3], 0.0);
@@ -195,7 +227,8 @@ impl Cells<'_> {
                 [0, 1, 2].map(|t| 0.5 * g[t] + 0.5 * sg[t] / n),
             )
         };
-        self.smooth[k - 1].insert(q, out);
+        self.smooth_slot[k - 1][key] = self.smooth[k - 1].len() as u32;
+        self.smooth[k - 1].push(out);
         out
     }
 }
@@ -237,12 +270,7 @@ fn mesh_chunk<L: LabelSource + ?Sized>(
         return Chunk::default();
     }
     let inside = |v: [i64; 3]| set.contains(block.at(v));
-    let mut cells = Cells {
-        block: &block,
-        set,
-        raw: HashMap::new(),
-        smooth: vec![HashMap::new(); smoothing as usize],
-    };
+    let mut cells = Cells::new(&block, set, smoothing as usize);
 
     let linear = |d: [f64; 3]| -> [f64; 3] {
         let m = &affine.0;
@@ -253,10 +281,11 @@ fn mesh_chunk<L: LabelSource + ?Sized>(
     let spacing2 = [0, 1, 2].map(|a| (0..3).map(|r| affine.0[r][a] * affine.0[r][a]).sum::<f64>());
 
     let mut chunk = Chunk::default();
-    let mut index: HashMap<[i64; 3], u32> = HashMap::new();
+    let mut index = vec![EMPTY; (size * size * size) as usize];
     let mut vertex = |q: [i64; 3], chunk: &mut Chunk| -> u32 {
-        if let Some(&i) = index.get(&q) {
-            return i;
+        let key = cells.key(q);
+        if index[key] != EMPTY {
+            return index[key];
         }
         let label = cells.raw(q).expect("surface cell").label;
         let (pos, grad) = cells.smoothed(q, smoothing as usize);
@@ -267,7 +296,7 @@ fn mesh_chunk<L: LabelSource + ?Sized>(
         chunk.normals.push(g.map(|x| (x / len) as f32));
         chunk.labels.push(label);
         chunk.cells.push(q.map(|x| x as i32));
-        index.insert(q, i);
+        index[key] = i;
         i
     };
 
@@ -302,11 +331,98 @@ fn mesh_chunk<L: LabelSource + ?Sized>(
     chunk
 }
 
+/// Labels at half resolution: each voxel is the most common in-set label
+/// of its 2×2×2 children (0 if none is in the set), so thin structures
+/// such as a 2-voxel cortex survive.
+struct Pooled<'a, L: ?Sized> {
+    inner: &'a L,
+    set: &'a LabelSet,
+    dims: Dims,
+}
+
+impl<L: LabelSource + ?Sized> LabelSource for Pooled<'_, L> {
+    fn dims(&self) -> Dims {
+        self.dims
+    }
+
+    fn label(&self, v: vb_core::Voxel) -> u16 {
+        let d = self.inner.dims().0;
+        let mut counts: [(u16, u8); 8] = [(0, 0); 8];
+        for i in 0..8 {
+            let k = corner(i);
+            let c = [0, 1, 2].map(|a| 2 * v[a] as i64 + k[a]);
+            if (0..3).any(|a| c[a] >= d[a] as i64) {
+                continue;
+            }
+            let l = self.inner.label(c.map(|x| x as u32));
+            if !self.set.contains(l) {
+                continue;
+            }
+            if let Some(e) = counts.iter_mut().find(|e| e.1 > 0 && e.0 == l) {
+                e.1 += 1;
+            } else if let Some(e) = counts.iter_mut().find(|e| e.1 == 0) {
+                *e = (l, 1);
+            }
+        }
+        counts
+            .iter()
+            .filter(|e| e.1 > 0)
+            .max_by_key(|e| (e.1, std::cmp::Reverse(e.0)))
+            .map_or(0, |e| e.0)
+    }
+}
+
+/// A copy of a label volume's non-empty bricks, to mesh on another thread
+/// while editing continues.
+pub struct LabelSnapshot {
+    grid: BrickGrid,
+    bricks: Vec<Option<Box<[u16]>>>,
+}
+
+impl LabelSnapshot {
+    pub fn of<L: LabelSource + ?Sized>(labels: &L) -> Self {
+        let grid = BrickGrid::new(labels.dims());
+        let b = grid.bricks;
+        let mut bricks = Vec::with_capacity(grid.brick_count());
+        let mut buf = vec![0u16; vb_core::BRICK_VOXELS];
+        for z in 0..b[2] {
+            for y in 0..b[1] {
+                for x in 0..b[0] {
+                    labels.copy_brick(BrickCoord([x, y, z]), &mut buf);
+                    bricks.push(
+                        buf.iter()
+                            .any(|&l| l != 0)
+                            .then(|| buf.clone().into_boxed_slice()),
+                    );
+                }
+            }
+        }
+        Self { grid, bricks }
+    }
+}
+
+impl LabelSource for LabelSnapshot {
+    fn dims(&self) -> Dims {
+        self.grid.dims
+    }
+
+    fn label(&self, v: vb_core::Voxel) -> u16 {
+        match &self.bricks[self.grid.brick_index(BrickCoord::of(v))] {
+            Some(b) => b[BrickCoord::local_index(v)],
+            None => 0,
+        }
+    }
+}
+
 /// A surface kept up to date with a label volume, brick by brick.
 pub struct SurfaceMesher {
     pub set: LabelSet,
     /// Relaxation steps (0 = plain Surface Nets). Changing it needs a rebuild.
     pub smoothing: u32,
+    /// 0 = full resolution, 1 = half (2×2×2 voxels per cell input).
+    level: u32,
+    base_dims: Dims,
+    base_affine: Affine,
     affine: Affine,
     grid: BrickGrid,
     chunks: HashMap<BrickCoord, Chunk>,
@@ -318,11 +434,36 @@ impl SurfaceMesher {
         Self {
             set,
             smoothing: 2,
+            level: 0,
+            base_dims: dims,
+            base_affine: affine,
             affine,
             grid: BrickGrid::new(dims),
             chunks: HashMap::new(),
             generation: 0,
         }
+    }
+
+    /// Same configuration, no surface yet (e.g. to build in the background).
+    pub fn empty_like(&self) -> Self {
+        let mut m = Self::new(self.base_dims, self.base_affine, self.set.clone());
+        m.smoothing = self.smoothing;
+        m.set_level(self.level);
+        m
+    }
+
+    /// Mesh at pyramid `level` (0 = full resolution, 1 = half). Clears the
+    /// surface; rebuild afterwards.
+    pub fn set_level(&mut self, level: u32) {
+        self.level = level.min(1);
+        self.affine = vb_core::level_affine(&self.base_affine, self.level);
+        self.grid = BrickGrid::new(vb_core::level_dims(self.base_dims, self.level));
+        self.chunks.clear();
+        self.generation += 1;
+    }
+
+    pub fn level(&self) -> u32 {
+        self.level
     }
 
     /// Bumped whenever the surface changes.
@@ -349,10 +490,22 @@ impl SurfaceMesher {
         bricks: Vec<BrickCoord>,
     ) -> usize {
         let (set, affine, k) = (&self.set, &self.affine, self.smoothing);
-        let done: Vec<(BrickCoord, Chunk)> = bricks
-            .into_par_iter()
-            .map(|c| (c, mesh_chunk(labels, set, affine, k, c)))
-            .collect();
+        let pooled = Pooled {
+            inner: labels,
+            set,
+            dims: self.grid.dims,
+        };
+        let done: Vec<(BrickCoord, Chunk)> = if self.level == 0 {
+            bricks
+                .into_par_iter()
+                .map(|c| (c, mesh_chunk(labels, set, affine, k, c)))
+                .collect()
+        } else {
+            bricks
+                .into_par_iter()
+                .map(|c| (c, mesh_chunk(&pooled, set, affine, k, c)))
+                .collect()
+        };
         let n = done.len();
         for (c, chunk) in done {
             if chunk.indices.is_empty() {
@@ -383,6 +536,11 @@ impl SurfaceMesher {
     ) -> usize {
         let b = self.grid.bricks.map(|x| x as i64);
         let mut todo = BTreeSet::new();
+        // Full-resolution brick coordinates → this level's.
+        let dirty: BTreeSet<BrickCoord> = dirty
+            .into_iter()
+            .map(|c| BrickCoord(c.0.map(|x| x >> self.level)))
+            .collect();
         for c in dirty {
             for dz in -1..=1i64 {
                 for dy in -1..=1i64 {

@@ -79,6 +79,16 @@ anyone edits (a stroke shows while it is drawn). Drag to rotate, wheel to zoom,
 click to move the crosshair to the surface point; `x` cycles all labels / one
 rim label, `r` resets the view, `s` hides it.
 
+## Performance
+
+On a real 7T MP2RAGE (OpenNeuro ds001168, 240×320×320 @ 0.7 mm) the window
+shows in about 0.5 s and the first frame needs about 0.4 s. The 3D surface
+builds in the background (half resolution by default for large volumes:
+140 ms, 1.2 M triangles; `w` for full resolution). A stroke re-meshes in about
+60 ms. Resident memory is about 95 MB at the first frame. Reproduce with
+`cargo run --release -p vb-app --example startup -- DIR UNI.nii.gz [INV2.nii.gz]`.
+Details in `docs/DESIGN.md` §14.1.
+
 ## Editing
 
 Tools: navigate (v), brush (b), adaptive brush (a), geodesic brush (g), grow /

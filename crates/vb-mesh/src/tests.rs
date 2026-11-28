@@ -4,6 +4,7 @@ use vb_core::{Affine, Dims, Voxel};
 use vb_seg::{LabelVolume, OpId, StrokeOp};
 
 use super::*;
+use vb_core::LabelSource;
 
 fn volume(dims: [u32; 3], spacing: [f64; 3], f: impl Fn([f64; 3]) -> u16) -> LabelVolume {
     let mut l = LabelVolume::new(Dims(dims), Affine::from_spacing(spacing));
@@ -398,4 +399,100 @@ fn smoothing_brings_a_ball_closer_to_a_sphere() {
         (2, 2, true, true),
         "smoothing keeps the topology"
     );
+}
+
+#[test]
+fn half_resolution_keeps_shape_and_topology_with_fewer_triangles() {
+    let c = [30.0, 31.0, 29.0];
+    let l = volume([60, 62, 58], [0.7; 3], ball(c, 14.0));
+    let full = mesher(&l, LabelSet::NonZero);
+    let mut half = SurfaceMesher::new(l.dims(), l.affine, LabelSet::NonZero);
+    half.set_level(1);
+    half.rebuild(&l);
+    let w = half.welded();
+    assert!(topology(&w).3);
+    assert_eq!(euler(&w), 2);
+    let ratio = full.triangle_count() as f64 / half.triangle_count() as f64;
+    assert!((3.0..5.0).contains(&ratio), "{ratio}");
+    for p in &w.positions {
+        let r = (0..3)
+            .map(|a| (p[a] as f64 / 0.7 - c[a]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        assert!((12.0..=16.0).contains(&r), "radius {r} voxels");
+    }
+}
+
+#[test]
+fn a_two_voxel_shell_survives_half_resolution() {
+    // Thin cortex: pooling keeps any in-set child, so the shell stays closed.
+    let c = [24.0; 3];
+    let l = volume([48, 48, 48], [1.0; 3], move |p| {
+        let r = (0..3).map(|a| (p[a] - c[a]).powi(2)).sum::<f64>().sqrt();
+        u16::from((15.0..17.0).contains(&r)) * 3
+    });
+    let mut half = SurfaceMesher::new(l.dims(), l.affine, LabelSet::Only(vec![3]));
+    half.set_level(1);
+    half.rebuild(&l);
+    let w = half.welded();
+    assert!(topology(&w).3);
+    assert_eq!(euler(&w), 4, "inner and outer surface");
+    assert!(w.labels.iter().all(|&x| x == 3));
+}
+
+#[test]
+fn half_resolution_updates_incrementally_too() {
+    let mut l = volume([90, 70, 50], [0.7; 3], ball([45.0, 35.0, 25.0], 18.0));
+    let mut m = SurfaceMesher::new(l.dims(), l.affine, LabelSet::NonZero);
+    m.set_level(1);
+    m.rebuild(&l);
+    for (step, (c, label)) in [
+        ([10u32, 30, 20], 2u16),
+        ([40, 35, 25], 0),
+        ([70, 60, 45], 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let writes: Vec<(Voxel, u16)> = (0..6)
+            .flat_map(|d| (0..5).map(move |e| ([c[0] + d, c[1] + e, c[2] + d % 3], label)))
+            .collect();
+        l.apply(&StrokeOp {
+            id: OpId {
+                lamport: 10 + step as u64,
+                author: 1,
+            },
+            base: 0,
+            writes,
+        });
+        let dirty = l.take_dirty();
+        m.update(&l, dirty);
+        let mut fresh = SurfaceMesher::new(l.dims(), l.affine, LabelSet::NonZero);
+        fresh.set_level(1);
+        fresh.rebuild(&l);
+        assert_eq!(
+            canonical(&m.welded()),
+            canonical(&fresh.welded()),
+            "step {step}"
+        );
+    }
+}
+
+#[test]
+fn a_snapshot_meshes_like_its_source() {
+    let l = volume([70, 40, 40], [1.0; 3], |p| {
+        ball([20.0; 3], 8.0)(p) + 2 * ball([50.0, 20.0, 20.0], 6.0)(p)
+    });
+    let snap = LabelSnapshot::of(&l);
+    assert_eq!(snap.dims(), l.dims());
+    for v in [[20, 20, 20], [50, 20, 20], [0, 0, 0], [69, 39, 39]] {
+        assert_eq!(snap.label(v), l.get(v));
+    }
+    let a = mesher(&l, LabelSet::NonZero).welded();
+    let mut m = SurfaceMesher::new(l.dims(), l.affine, LabelSet::NonZero);
+    m.rebuild(&snap);
+    assert_eq!(canonical(&a), canonical(&m.welded()));
+    // empty_like keeps the configuration but no surface.
+    let e = m.empty_like();
+    assert_eq!((e.triangle_count(), e.level(), e.smoothing), (0, 0, 2));
 }

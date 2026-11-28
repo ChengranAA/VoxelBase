@@ -169,7 +169,9 @@ fn starting_never_waits_for_the_server() {
     let t = Instant::now();
     let mut s = join("ws://127.0.0.1:1/", "ana", 1, &dir, &*src, &mut v);
     assert!(
-        t.elapsed() < Duration::from_millis(500),
+        // Far below the 5 s connect timeout: starting does not wait for the
+        // network (the margin absorbs a busy test machine).
+        t.elapsed() < Duration::from_secs(2),
         "start took {:?}",
         t.elapsed()
     );

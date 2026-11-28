@@ -144,8 +144,41 @@ pub fn render<'a>(
     let mut rgba = vec![0u8; 4 * w * h];
     let mut depth = vec![f32::INFINITY; w * h];
     let mut world = vec![[0f32; 3]; w * h];
-    // Horizontal bands in parallel; each band walks all triangles.
+    // Horizontal bands in parallel. Triangles are first binned to the bands
+    // they overlap (off-screen ones dropped), so each is rasterised once.
     let band = h.div_ceil(rayon::current_num_threads().max(1) * 4).max(1);
+    let nbands = h.div_ceil(band);
+    let bins: Vec<Vec<Vec<u32>>> = chunks
+        .par_iter()
+        .zip(&projected)
+        .map(|(ch, pr)| {
+            let mut bins = vec![Vec::new(); nbands];
+            for (ti, t) in ch.indices.chunks_exact(3).enumerate() {
+                let p = [
+                    pr.xy[t[0] as usize],
+                    pr.xy[t[1] as usize],
+                    pr.xy[t[2] as usize],
+                ];
+                let (ymin, ymax) = (
+                    p[0][1].min(p[1][1]).min(p[2][1]),
+                    p[0][1].max(p[1][1]).max(p[2][1]),
+                );
+                let (xmin, xmax) = (
+                    p[0][0].min(p[1][0]).min(p[2][0]),
+                    p[0][0].max(p[1][0]).max(p[2][0]),
+                );
+                if ymax < 0.0 || xmax < 0.0 || ymin >= h as f32 || xmin >= w as f32 {
+                    continue;
+                }
+                let b0 = ymin.max(0.0) as usize / band;
+                let b1 = (ymax.min(h as f32 - 1.0) as usize / band).min(nbands - 1);
+                for b in &mut bins[b0..=b1] {
+                    b.push(ti as u32);
+                }
+            }
+            bins
+        })
+        .collect();
     rgba.par_chunks_mut(4 * w * band)
         .zip(depth.par_chunks_mut(w * band))
         .zip(world.par_chunks_mut(w * band))
@@ -156,8 +189,9 @@ pub fn render<'a>(
             // Normal of the nearest surface, for shading after the depth pass.
             let mut nrm = vec![[0f32; 3]; w * (y1 - y0)];
             let mut lab = vec![0u16; w * (y1 - y0)];
-            for (ch, pr) in chunks.iter().zip(&projected) {
-                for t in ch.indices.chunks_exact(3) {
+            for ((ch, pr), bins) in chunks.iter().zip(&projected).zip(&bins) {
+                for &ti in &bins[bi] {
+                    let t = &ch.indices[3 * ti as usize..3 * ti as usize + 3];
                     let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
                     let (pa, pb, pc) = (pr.xy[a], pr.xy[b], pr.xy[c]);
                     let ymin = pa[1].min(pb[1]).min(pc[1]).floor().max(y0 as f32) as i64;

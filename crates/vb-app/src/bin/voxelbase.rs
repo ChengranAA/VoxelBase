@@ -61,7 +61,8 @@ edit:  v / b / a / g / o / i / f = navigate, brush, adaptive, geodesic, grow,
        1-9 = label, e = erase, [ / ] = brush size, d = 2D/3D,
        k = keep other labels, esc = cancel stroke,
 3D:    drag = rotate, wheel = zoom, click = crosshair to the surface point,
-       s = show / hide, r = reset view, x = all labels / one rim label
+       s = show / hide, r = reset view, x = all labels / one rim label,
+       w = full / half resolution mesh (half is the default above 8 M voxels)
 conflicts: n = next, m = keep mine, h = accept theirs (focused one, else all),
 layers: y = cortical layers from the rim (1 CSF border, 2 WM border, 3 GM),
        u = equivolume / equidistant, , / . = fewer / more layers,
@@ -452,6 +453,10 @@ impl VoxelBase {
             (_, _, "y") => v.toggle_layers(),
             (_, _, "s") => v.surface.shown = !v.surface.shown,
             (_, _, "r") => v.surface.reset_camera(),
+            (_, _, "w") => {
+                let full = v.surface.full_detail();
+                v.surface.set_full_detail(!full);
+            }
             (_, _, "x") => v.surface.cycle_labels(&RIM_LABELS.map(|(l, _, _)| l)),
             (_, _, "n") => return v.next_conflict(),
             (_, _, "m") => return v.resolve_conflicts(vb_app::Resolution::KeepMine),
@@ -1388,7 +1393,16 @@ impl VoxelBase {
                     } else {
                         t.to_string()
                     };
-                    format!("{which} · {t} 面 · X 切换 · R 复位")
+                    let detail = if self.viewer.surface.full_detail() {
+                        "全分辨率"
+                    } else {
+                        "半分辨率"
+                    };
+                    if self.viewer.surface.building() {
+                        format!("{which} · 正在重建网格…")
+                    } else {
+                        format!("{which} · {detail} {t} 面 · X/W 切换 · R 复位")
+                    }
                 }
                 None => String::new(),
             };
@@ -1540,6 +1554,20 @@ impl Render for VoxelBase {
                 .collect();
             // 3D surface: re-mesh what was edited, render (cached when unchanged).
             self.viewer.update_surface();
+            if self.viewer.surface.building() && !self.refresh_scheduled {
+                // Poll the background mesh build.
+                self.refresh_scheduled = true;
+                cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(100))
+                        .await;
+                    let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                        this.refresh_scheduled = false;
+                        this.changed(cx);
+                    });
+                })
+                .detach();
+            }
             if let Some((_, old)) = self.surface.take() {
                 window.drop_image(old).ok();
             }
