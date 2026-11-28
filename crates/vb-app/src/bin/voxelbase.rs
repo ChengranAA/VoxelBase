@@ -43,6 +43,8 @@ options:
       --join URL         edit together via a voxelbase-server (ws://host:7878/);
                          everyone who opened the same image + labels shares a room
       --name NAME        name shown to collaborators (default: $USER)
+      --journal DIR      where offline edits are kept (default: <cache>/sessions)
+      --author N         fixed collaborator id (default: kept in the journal)
       --save FILE        where ctrl+s writes the labels
                          (default: <labels>_edited.nii.gz or labels_edited.nii.gz)
   -h, --help
@@ -70,6 +72,8 @@ struct Args {
     cache: Option<PathBuf>,
     join: Option<String>,
     name: String,
+    journal: Option<PathBuf>,
+    author: Option<u32>,
     size: (u32, u32),
 }
 
@@ -82,6 +86,8 @@ fn parse_args() -> Result<Args, String> {
         save: None,
         cache: None,
         join: None,
+        journal: None,
+        author: None,
         name: std::env::var("USER").unwrap_or_else(|_| "anonymous".into()),
         size: (1200, 900),
     };
@@ -97,6 +103,16 @@ fn parse_args() -> Result<Args, String> {
             "--cache" => a.cache = Some(value(&arg)?.into()),
             "--join" => a.join = Some(value(&arg)?),
             "--name" => a.name = value(&arg)?,
+            "--journal" => a.journal = Some(value(&arg)?.into()),
+            "--author" => {
+                let n: u32 = value(&arg)?
+                    .parse()
+                    .map_err(|_| "--author expects a number")?;
+                if n == 0 {
+                    return Err("--author 0 is reserved".into());
+                }
+                a.author = Some(n);
+            }
             "--size" => {
                 let v = value(&arg)?;
                 let (w, h) = v.split_once('x').ok_or("--size expects WxH")?;
@@ -476,9 +492,13 @@ impl VoxelBase {
             );
         let collab =
             self.session.as_ref().map(|s| {
-                let (dot, text) = match &s.disconnected {
-                    Some(_) => (RED, "离线"),
-                    None => (GREEN, "协作中"),
+                let pending = s.pending();
+                let (dot, text) = match (&s.link, pending) {
+                    (vb_app::Link::Online, 0) => (GREEN, "协作中".to_string()),
+                    (vb_app::Link::Online, n) => (AMBER, format!("同步中 {n}")),
+                    (vb_app::Link::Connecting, _) => (AMBER, "连接中".to_string()),
+                    (vb_app::Link::Offline(_), 0) => (RED, "离线".to_string()),
+                    (vb_app::Link::Offline(_), n) => (RED, format!("离线 · {n} 待同步")),
                 };
                 let mut avatars = vec![(s.author(), "我".to_string())];
                 avatars.extend(
@@ -1092,12 +1112,20 @@ impl VoxelBase {
                             ),
                     );
                 }
-                if let Some(why) = &s.disconnected {
+                if let vb_app::Link::Offline(why) = &s.link {
                     list = list.child(
                         div()
                             .text_size(px(12.0))
                             .text_color(c(RED))
-                            .child(format!("离线：{why}")),
+                            .child(format!("离线：{why} · 编辑已保存在本地，重连后自动同步")),
+                    );
+                }
+                if let Some(e) = &s.error {
+                    list = list.child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(c(RED))
+                            .child(format!("服务器：{e}")),
                     );
                 }
                 list
@@ -1542,21 +1570,33 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Never waits for the network: the session connects in the background.
     let session = match &args.join {
-        Some(url) => match Session::join(url, &args.name, &*source, &mut viewer) {
-            Ok(s) => {
-                eprintln!(
-                    "joined {url} as #{} ({} peers)",
-                    s.author(),
-                    viewer.peers.len()
-                );
-                Some(s)
+        Some(url) => {
+            let opts = vb_app::SessionOptions {
+                url: url.clone(),
+                name: args.name.clone(),
+                author: args.author,
+                journal_dir: args
+                    .journal
+                    .clone()
+                    .or_else(|| args.cache.as_ref().map(|c| c.join("sessions"))),
+            };
+            match Session::start(&opts, &*source, &mut viewer) {
+                Ok(s) => {
+                    eprintln!(
+                        "session {url} as #{} ({} edits waiting to sync)",
+                        s.author(),
+                        s.pending()
+                    );
+                    Some(s)
+                }
+                Err(e) => {
+                    eprintln!("error: could not start the session: {e}");
+                    return ExitCode::FAILURE;
+                }
             }
-            Err(e) => {
-                eprintln!("error: could not join {url}: {e}");
-                return ExitCode::FAILURE;
-            }
-        },
+        }
         None => None,
     };
     let mut backend = Backend::new(source, &viewer, args.cpu);

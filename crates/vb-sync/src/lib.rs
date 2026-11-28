@@ -3,7 +3,9 @@
 //! * [`protocol`]: messages; strokes travel as x-runs
 //! * [`server`]: rooms keyed by data content, author ids, op log (optionally
 //!   persisted), history replay, cursor relay
-//! * [`client`]: blocking-friendly client for the UI thread
+//! * [`client`]: offline-first client: reconnects, catches up by version
+//!   vector, resends unacknowledged ops
+//! * [`journal`]: local log so offline edits survive restarts
 //! * [`room_id`]: content hash that decides who shares a room
 //!
 //! Convergence comes from the segmentation model itself (`vb-seg`:
@@ -11,10 +13,12 @@
 //! ordering guarantees beyond delivering every op to everyone.
 
 pub mod client;
+pub mod journal;
 pub mod protocol;
 pub mod server;
 
-pub use client::{Event, SyncClient, SyncError, Welcome};
+pub use client::{ClientOptions, Event, SyncClient, SyncError};
+pub use journal::{Journal, Restored, random_author};
 pub use protocol::PeerInfo;
 pub use server::ServerHandle;
 

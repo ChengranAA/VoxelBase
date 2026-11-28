@@ -60,7 +60,12 @@ cargo run --release -p vb-app -- image.nii.gz --labels rim.nii.gz --join ws://se
 Everyone who opens the same image and initial labels lands in the same room
 (the room is a content hash; the server never receives image data). Edits merge
 per voxel (last writer wins), undo only reverts your own strokes, late joiners
-replay the history, and each window shows the others' crosshairs.
+catch up on what they miss, and each window shows the others' crosshairs.
+
+Offline first: the app starts without waiting for the server and keeps every
+edit in a local journal (`<cache>/sessions`). Edits made while offline, or
+before a crash, are sent when the server is reachable again; the server numbers
+ops in arrival order, which is the room's authoritative version.
 
 ## Build
 

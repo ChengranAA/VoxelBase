@@ -1,83 +1,148 @@
-//! Glue between a [`Viewer`] and a sync server connection.
+//! Glue between a [`Viewer`] and a sync server: offline-first.
+//!
+//! Starting never waits for the network. Every op is written to a local
+//! journal first, so edits made offline (or before a crash) survive a
+//! restart and are sent once the server is reachable; the server's sequence
+//! numbers — the room's authoritative version — are journalled as they arrive.
 
-use std::time::Duration;
+use std::path::PathBuf;
 
 use vb_core::BrickSource;
-use vb_sync::{Event, SyncClient, SyncError};
+use vb_sync::{ClientOptions, Event, Journal, SyncClient};
 
 use crate::viewer::{Peer, Viewer};
 
-/// A live collaboration session for one viewer.
+#[derive(Debug, Clone)]
+pub struct SessionOptions {
+    pub url: String,
+    pub name: String,
+    /// Fixed identity (tests); otherwise the journal's, or a new random one.
+    pub author: Option<u32>,
+    /// Journal directory (default: `<cache>/sessions`).
+    pub journal_dir: Option<PathBuf>,
+}
+
+/// Connection state shown in the UI.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Link {
+    Connecting,
+    Online,
+    Offline(String),
+}
+
+/// A collaboration session for one viewer.
 pub struct Session {
     client: SyncClient,
+    journal: Journal,
     last_cursor: Option<[f64; 3]>,
-    /// Set when the server connection ends.
-    pub disconnected: Option<String>,
+    pub link: Link,
     /// Last error the server reported.
     pub error: Option<String>,
 }
 
+fn fnv(s: &str) -> u64 {
+    s.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x100000001b3)
+    })
+}
+
 impl Session {
-    /// Join the room for the viewer's data (image + initial labels) on the
-    /// server at `url`, and replay the room's history into the viewer.
-    /// Must be called before any local edit.
-    pub fn join(
-        url: &str,
-        name: &str,
+    /// Open the journal for the viewer's data on `url`, restore what it
+    /// holds into the viewer, and start syncing in the background. Must be
+    /// called before any local edit.
+    pub fn start(
+        opts: &SessionOptions,
         image: &dyn BrickSource,
         viewer: &mut Viewer,
-    ) -> Result<Self, SyncError> {
+    ) -> Result<Self, String> {
         let room = vb_sync::room_id(image, &viewer.seg.labels);
-        let (client, welcome) = SyncClient::connect(url, &room, name, Duration::from_secs(10))?;
-        let peers = welcome.peers.into_iter().map(|p| {
-            (
-                p.author,
-                Peer {
-                    name: p.name,
-                    cursor: p.cursor,
-                },
-            )
-        });
-        if !viewer.join_session(welcome.author, &welcome.history, peers) {
-            return Err(SyncError::Server("join before editing".into()));
+        let dir = opts
+            .journal_dir
+            .clone()
+            .unwrap_or_else(|| vb_store::default_cache_dir().join("sessions"));
+        let path = dir.join(format!("{room}-{:08x}.journal", fnv(&opts.url) as u32));
+        let (journal, restored) = Journal::open(&path, opts.author)
+            .map_err(|e| format!("journal {}: {e}", path.display()))?;
+        if !viewer.join_session(restored.author, &restored.ops, std::iter::empty()) {
+            return Err("join before editing".into());
         }
-        let mut s = Self {
+        let client = SyncClient::start(
+            ClientOptions::new(&opts.url, &room, &opts.name, restored.author),
+            restored.have(),
+            restored.pending(),
+        );
+        Ok(Self {
             client,
+            journal,
             last_cursor: None,
-            disconnected: None,
+            link: Link::Connecting,
             error: None,
-        };
-        s.pump(viewer);
-        Ok(s)
+        })
     }
 
     pub fn author(&self) -> u32 {
-        self.client.author
+        self.client.author()
     }
 
-    /// Send local ops and cursor moves, apply what arrived. Returns whether
-    /// the viewer changed (needs a redraw).
+    /// Own edits the server has not acknowledged yet.
+    pub fn pending(&self) -> usize {
+        self.client.pending()
+    }
+
+    pub fn online(&self) -> bool {
+        self.link == Link::Online
+    }
+
+    /// Journal and send local ops and cursor moves, apply what arrived.
+    /// Returns whether anything changed (needs a redraw).
     pub fn pump(&mut self, viewer: &mut Viewer) -> bool {
+        let mut changed = false;
         for op in viewer.take_outbox() {
+            self.journal.record_op(&op, None);
             self.client.send_op(&op);
+            changed = true;
         }
         if self.last_cursor != Some(viewer.cursor) {
             self.last_cursor = Some(viewer.cursor);
             self.client.send_cursor(viewer.cursor);
         }
-        let mut changed = false;
         for ev in self.client.poll() {
             changed = true;
             match ev {
-                Event::Op(op) => viewer.apply_remote(&op),
+                Event::Op { op, seq } => {
+                    self.journal.record_op(&op, Some(seq));
+                    viewer.apply_remote(&op, seq);
+                }
+                Event::Ack { id, seq } => {
+                    self.journal.record_ack(id, seq);
+                    viewer.acknowledge(id, seq);
+                }
+                Event::Online { peers, .. } => {
+                    self.link = Link::Online;
+                    self.error = None;
+                    viewer.peers = peers
+                        .into_iter()
+                        .map(|p| {
+                            (
+                                p.author,
+                                Peer {
+                                    name: p.name,
+                                    cursor: p.cursor,
+                                },
+                            )
+                        })
+                        .collect();
+                    // Re-announce where we are.
+                    self.client.send_cursor(viewer.cursor);
+                }
+                Event::Offline { reason } => {
+                    self.link = Link::Offline(reason);
+                    viewer.peers.clear();
+                }
                 Event::Cursor { author, world } => viewer.peer_cursor(author, world),
                 Event::PeerJoined { author, name } => viewer.peer_joined(author, name),
                 Event::PeerLeft { author } => viewer.peer_left(author),
                 Event::Error(e) => self.error = Some(e),
-                Event::Disconnected(why) => {
-                    self.disconnected = Some(why);
-                    viewer.peers.clear();
-                }
             }
         }
         changed

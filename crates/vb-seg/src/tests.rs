@@ -329,3 +329,241 @@ mod smart {
         );
     }
 }
+
+/// Concurrency, conflicts and authoritative versions, with a minimal
+/// in-memory stand-in for the sync server (it numbers ops in arrival order).
+mod conflicts {
+    use super::*;
+    use crate::{OpId, Resolution, StrokeOp};
+
+    #[derive(Default)]
+    struct Server {
+        log: Vec<StrokeOp>,
+    }
+
+    impl Server {
+        /// Store an op, return its authoritative sequence number.
+        fn submit(&mut self, op: &StrokeOp) -> u64 {
+            if let Some(i) = self.log.iter().position(|o| o.id == op.id) {
+                return i as u64 + 1; // duplicates keep their first number
+            }
+            self.log.push(op.clone());
+            self.log.len() as u64
+        }
+
+        /// Deliver everything `r` has not seen yet (own ops as acks).
+        fn sync(&self, r: &mut Replica) {
+            for (i, op) in self.log.iter().enumerate() {
+                let seq = i as u64 + 1;
+                if seq <= r.head() {
+                    continue;
+                }
+                if op.id.author == r.author() {
+                    r.ack(op.id, seq);
+                } else {
+                    r.receive_seq(op, seq);
+                }
+            }
+        }
+    }
+
+    fn voxels(x0: u32, x1: u32) -> Vec<Voxel> {
+        (x0..x1).map(|x| [x, 5, 5]).collect()
+    }
+
+    fn paint(r: &mut Replica, vs: &[Voxel], label: u16) -> StrokeOp {
+        r.commit(vs.iter().map(|&v| (v, label)).collect())
+    }
+
+    #[test]
+    fn offline_edits_of_the_same_voxels_conflict_and_converge() {
+        let mut srv = Server::default();
+        let (mut a, mut b) = (Replica::new(1, empty()), Replica::new(2, empty()));
+        // Both offline, painting overlapping voxels differently.
+        let oa = paint(&mut a, &voxels(0, 10), 3);
+        let ob = paint(&mut b, &voxels(5, 15), 7);
+        assert_eq!((oa.base, ob.base), (0, 0));
+        // Both come online; the server numbers them in arrival order.
+        srv.submit(&oa);
+        srv.submit(&ob);
+        srv.sync(&mut a);
+        srv.sync(&mut b);
+        assert_eq!(
+            snapshot(&a.labels),
+            snapshot(&b.labels),
+            "replicas converge"
+        );
+        assert_eq!(
+            (a.head(), b.head()),
+            (2, 2),
+            "both at the authoritative head"
+        );
+
+        // Equal lamport: higher author id wins, everyone agrees.
+        assert_eq!(a.labels.get([7, 5, 5]), 7);
+        let (ca, cb) = (a.conflicts(), b.conflicts());
+        assert_eq!(ca.len(), 5, "only the overlap is in conflict");
+        assert_eq!(ca, cb, "both sides see the same conflicts");
+        assert!(ca.iter().all(|c| c.winner == ob.id
+            && c.loser == oa.id
+            && c.loser_label == 3
+            && c.winner_label == 7));
+    }
+
+    #[test]
+    fn deliberate_overwrites_are_not_conflicts() {
+        let mut srv = Server::default();
+        let (mut a, mut b) = (Replica::new(1, empty()), Replica::new(2, empty()));
+        let oa = paint(&mut a, &voxels(0, 10), 3);
+        srv.submit(&oa);
+        srv.sync(&mut a);
+        srv.sync(&mut b);
+        // B has seen A's stroke, then fixes part of it.
+        let ob = paint(&mut b, &voxels(5, 15), 7);
+        assert_eq!(ob.base, 1);
+        srv.submit(&ob);
+        srv.sync(&mut a);
+        srv.sync(&mut b);
+        assert_eq!(a.labels.get([6, 5, 5]), 7);
+        assert!(a.conflicts().is_empty());
+        assert!(b.conflicts().is_empty());
+    }
+
+    #[test]
+    fn a_late_ack_clears_a_false_positive() {
+        let mut srv = Server::default();
+        let (mut a, mut b) = (Replica::new(1, empty()), Replica::new(2, empty()));
+        let oa = paint(&mut a, &voxels(0, 4), 3);
+        srv.submit(&oa);
+        srv.sync(&mut b); // B saw A's op...
+        let ob = paint(&mut b, &voxels(0, 4), 7);
+        srv.submit(&ob);
+        // ...but A receives B's op before its own ack.
+        a.receive_seq(&ob, 2);
+        assert!(!a.conflicts().is_empty(), "unknown yet whether B saw A");
+        a.ack(oa.id, 1);
+        assert!(a.conflicts().is_empty(), "the ack shows B had seen A");
+        assert_eq!(a.head(), 2);
+    }
+
+    #[test]
+    fn head_only_advances_over_contiguous_sequences() {
+        let mut r = Replica::new(1, empty());
+        let op = |l| StrokeOp {
+            id: OpId {
+                lamport: l,
+                author: 9,
+            },
+            base: 0,
+            writes: vec![],
+        };
+        r.receive_seq(&op(2), 2);
+        assert_eq!(r.head(), 0, "seq 1 still missing");
+        r.receive_seq(&op(3), 3);
+        assert_eq!(r.head(), 0);
+        r.receive_seq(&op(1), 1);
+        assert_eq!(r.head(), 3);
+        // New ops record what was fully seen.
+        assert_eq!(r.commit(vec![([0, 0, 0], 1)]).base, 3);
+    }
+
+    #[test]
+    fn keep_mine_wins_everywhere_and_ends_the_conflict() {
+        let mut srv = Server::default();
+        let (mut a, mut b) = (Replica::new(1, empty()), Replica::new(2, empty()));
+        let oa = paint(&mut a, &voxels(0, 10), 3);
+        let ob = paint(&mut b, &voxels(5, 15), 7);
+        srv.submit(&oa);
+        srv.submit(&ob);
+        srv.sync(&mut a);
+        srv.sync(&mut b);
+
+        // A lost the overlap and keeps its label.
+        let fix = a
+            .resolve(None, Resolution::KeepMine)
+            .expect("relabels the overlap");
+        assert_eq!(fix.writes.len(), 5);
+        assert!(fix.base >= 2, "the fix has seen both sides");
+        srv.submit(&fix);
+        srv.sync(&mut a);
+        srv.sync(&mut b);
+        assert_eq!(snapshot(&a.labels), snapshot(&b.labels));
+        assert_eq!(
+            b.labels.get([7, 5, 5]),
+            3,
+            "A's label now wins for everyone"
+        );
+        assert!(a.conflicts().is_empty());
+        assert!(
+            b.conflicts().is_empty(),
+            "the fix was not concurrent with B's stroke"
+        );
+        // The fix is an ordinary edit: A can undo it.
+        assert!(a.undo().is_some());
+        assert_eq!(a.labels.get([7, 5, 5]), 7);
+    }
+
+    #[test]
+    fn accept_theirs_from_the_winning_side() {
+        let mut srv = Server::default();
+        let (mut a, mut b) = (Replica::new(1, empty()), Replica::new(2, empty()));
+        let oa = paint(&mut a, &voxels(0, 10), 3);
+        let ob = paint(&mut b, &voxels(5, 15), 7);
+        srv.submit(&oa);
+        srv.submit(&ob);
+        srv.sync(&mut a);
+        srv.sync(&mut b);
+        assert!(a.conflicts().iter().all(|c| c.winner.author == 2));
+        // B won the overlap but defers to A.
+        let fix = b
+            .resolve(Some(&[[6, 5, 5], [7, 5, 5]]), Resolution::AcceptTheirs)
+            .unwrap();
+        assert_eq!(fix.writes, vec![([6, 5, 5], 3), ([7, 5, 5], 3)]);
+        assert_eq!(
+            b.conflicts().len(),
+            3,
+            "only the chosen voxels were settled"
+        );
+        srv.submit(&fix);
+        srv.sync(&mut a);
+        assert_eq!(a.labels.get([6, 5, 5]), 3);
+        assert_eq!(a.conflicts().len(), 3, "A still sees the unresolved ones");
+    }
+
+    #[test]
+    fn undoing_a_conflicting_stroke_removes_its_conflicts() {
+        let mut srv = Server::default();
+        let (mut a, mut b) = (Replica::new(1, empty()), Replica::new(2, empty()));
+        let oa = paint(&mut a, &voxels(0, 10), 3);
+        let ob = paint(&mut b, &voxels(5, 15), 7);
+        srv.submit(&oa);
+        srv.submit(&ob);
+        srv.sync(&mut a);
+        srv.sync(&mut b);
+        assert!(!b.conflicts().is_empty());
+        let u = b.undo().unwrap();
+        assert!(
+            b.conflicts().is_empty(),
+            "the winning stroke no longer owns the voxels"
+        );
+        srv.submit(&u);
+        srv.sync(&mut a);
+        assert!(a.conflicts().is_empty());
+        assert_eq!(a.labels.get([7, 5, 5]), 3, "A's stroke shows again");
+    }
+
+    #[test]
+    fn duplicate_delivery_is_harmless() {
+        let mut srv = Server::default();
+        let (mut a, mut b) = (Replica::new(1, empty()), Replica::new(2, empty()));
+        let oa = paint(&mut a, &voxels(0, 10), 3);
+        assert_eq!(srv.submit(&oa), 1);
+        assert_eq!(srv.submit(&oa), 1, "resent op keeps its number");
+        srv.sync(&mut b);
+        b.receive_seq(&oa, 1);
+        b.receive(&oa);
+        assert_eq!(b.labels.get([3, 5, 5]), 3);
+        assert_eq!(srv.log.len(), 1);
+        let _ = &mut a;
+    }
+}

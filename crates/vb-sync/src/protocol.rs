@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use vb_seg::{OpId, StrokeOp};
 
 /// Bump when messages change incompatibly.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// `len` voxels starting at `(x, y, z)` along +x, all set to `label`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +24,16 @@ pub struct Run {
 pub struct StrokeWire {
     pub lamport: u64,
     pub author: u32,
+    /// Authoritative sequence the author had seen (see `StrokeOp::base`).
+    pub base: u64,
     pub runs: Vec<Run>,
+}
+
+/// An op with the authoritative sequence number the server gave it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeqOp {
+    pub seq: u64,
+    pub op: StrokeWire,
 }
 
 impl StrokeWire {
@@ -53,6 +62,7 @@ impl StrokeWire {
         Self {
             lamport: op.id.lamport,
             author: op.id.author,
+            base: op.base,
             runs,
         }
     }
@@ -69,6 +79,7 @@ impl StrokeWire {
                 lamport: self.lamport,
                 author: self.author,
             },
+            base: self.base,
             writes,
         }
     }
@@ -76,11 +87,16 @@ impl StrokeWire {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMsg {
-    /// First message on a connection.
+    /// First message on a connection. `author` is the client's own,
+    /// persistent identity (so it can edit offline and keep its id across
+    /// reconnects); `have` is its version vector: per author, the highest
+    /// lamport of that author's ops it already has *with* their sequence.
     Join {
         room: String,
         name: String,
         protocol: u32,
+        author: u32,
+        have: Vec<(u32, u64)>,
     },
     Op(StrokeWire),
     /// The sender's crosshair, world mm. Not stored.
@@ -98,13 +114,22 @@ pub struct PeerInfo {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ServerMsg {
-    /// Reply to `Join`: the author id to use and every op so far.
+    /// Reply to `Join`: the authoritative head and every op the client
+    /// lacks (its own stored-but-unacknowledged ops included, which serve
+    /// as late acknowledgements), in sequence order.
     Welcome {
         author: u32,
-        history: Vec<StrokeWire>,
+        head: u64,
+        missing: Vec<SeqOp>,
         peers: Vec<PeerInfo>,
     },
-    Op(StrokeWire),
+    /// A collaborator's op, numbered.
+    Op(SeqOp),
+    /// The sender's op `lamport` is stored as `seq` (also for resends).
+    Ack {
+        lamport: u64,
+        seq: u64,
+    },
     Cursor {
         author: u32,
         world: [f64; 3],
@@ -142,6 +167,7 @@ mod tests {
         writes.push(([100, 1, 1], 0)); // erase
         writes.push(([6, 10, 7], 9)); // duplicate: the first write (3) wins
         let op = StrokeOp {
+            base: 4,
             id: OpId {
                 lamport: 42,
                 author: 7,

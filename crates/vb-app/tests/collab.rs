@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use vb_app::{BrushKind, Button, Layout, Session, Tool, Viewer};
+use vb_app::{BrushKind, Button, Layout, Session, SessionOptions, Tool, Viewer};
 use vb_core::{BrickSource, synthetic::mp2rage_phantom};
 use vb_store::MemoryPyramid;
 use vb_sync::ServerHandle;
@@ -13,6 +13,42 @@ fn open() -> (Arc<MemoryPyramid>, Viewer) {
     let window = vb_app::auto_window(&img);
     let p = Arc::new(MemoryPyramid::from_volume(img));
     (p.clone(), Viewer::with_source(p, window, Some(lab)))
+}
+
+fn journal_dir(test: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("vb-collab-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+fn join(
+    url: &str,
+    name: &str,
+    author: u32,
+    dir: &std::path::Path,
+    src: &dyn BrickSource,
+    v: &mut Viewer,
+) -> Session {
+    let opts = SessionOptions {
+        url: url.into(),
+        name: name.into(),
+        author: Some(author),
+        journal_dir: Some(dir.to_path_buf()),
+    };
+    Session::start(&opts, src, v).unwrap()
+}
+
+/// Pump one session until `done` holds.
+fn settle1(s: &mut Session, v: &mut Viewer, done: impl Fn(&Session, &Viewer) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        s.pump(v);
+        if done(s, v) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "session did not settle");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Pump both sessions until `done` holds.
@@ -38,9 +74,9 @@ fn two_viewers_share_edits_cursors_and_undo() {
     let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
     let (src_a, mut va) = open();
     let (src_b, mut vb) = open();
-    let mut sa = Session::join(&server.url(), "ana", &*src_a, &mut va).unwrap();
-    let mut sb = Session::join(&server.url(), "ben", &*src_b as &dyn BrickSource, &mut vb).unwrap();
-    assert_ne!(sa.author(), sb.author());
+    let dir = journal_dir("share");
+    let mut sa = join(&server.url(), "ana", 1, &dir, &*src_a, &mut va);
+    let mut sb = join(&server.url(), "ben", 2, &dir.join("b"), &*src_b, &mut vb);
 
     // Presence and cursors.
     let l = Layout::new(1200, 900);
@@ -100,32 +136,97 @@ fn two_viewers_share_edits_cursors_and_undo() {
 fn late_joiner_and_different_data_get_separate_rooms() {
     let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
     let (src_a, mut va) = open();
-    let mut sa = Session::join(&server.url(), "ana", &*src_a, &mut va).unwrap();
+    let dir = journal_dir("rooms");
+    let mut sa = join(&server.url(), "ana", 1, &dir.join("a"), &*src_a, &mut va);
     va.edit.tool = Tool::Paint(BrushKind::Sphere);
     va.edit.label = 9;
     let l = Layout::new(1200, 900);
     va.pointer_down(&l, 273.0, 270.0, Button::Primary);
     va.pointer_up().unwrap();
-    sa.pump(&mut va);
+    settle1(&mut sa, &mut va, |s, _| s.online() && s.pending() == 0);
 
     // Same data, joining later: gets ana's stroke from history.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let (src_c, mut vc) = open();
-        let _sc = Session::join(&server.url(), "cai", &*src_c, &mut vc).unwrap();
-        if vc.seg.labels.to_dense().data == va.seg.labels.to_dense().data {
-            break;
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let (src_c, mut vc) = open();
+    let mut sc = join(&server.url(), "cai", 3, &dir.join("c"), &*src_c, &mut vc);
+    settle1(&mut sc, &mut vc, |s, _| s.online());
+    assert_eq!(vc.seg.labels.to_dense().data, va.seg.labels.to_dense().data);
 
     // Different initial labels: a different room, nothing shared.
     let (img, _) = mp2rage_phantom();
     let p = Arc::new(MemoryPyramid::from_volume(img));
     let mut vd = Viewer::with_source(p.clone(), (0.0, 1.0), None);
-    let sd = Session::join(&server.url(), "dee", &*p, &mut vd).unwrap();
+    let mut sd = join(&server.url(), "dee", 4, &dir.join("d"), &*p, &mut vd);
+    settle1(&mut sd, &mut vd, |s, _| s.online());
     assert!(vd.seg.labels.to_dense().data.iter().all(|&l| l == 0));
     assert!(vd.peers.is_empty());
-    drop(sd);
+}
+
+#[test]
+fn starting_never_waits_for_the_server() {
+    // Nothing listens on port 1: the session starts at once, offline.
+    let (src, mut v) = open();
+    let dir = journal_dir("nowait");
+    let t = Instant::now();
+    let mut s = join("ws://127.0.0.1:1/", "ana", 1, &dir, &*src, &mut v);
+    assert!(
+        t.elapsed() < Duration::from_millis(500),
+        "start took {:?}",
+        t.elapsed()
+    );
+    settle1(&mut s, &mut v, |s, _| {
+        matches!(s.link, vb_app::Link::Offline(_))
+    });
+    // Editing works offline and queues.
+    v.edit.tool = Tool::Paint(BrushKind::Sphere);
+    v.edit.label = 5;
+    let l = Layout::new(1200, 900);
+    v.pointer_down(&l, 273.0, 270.0, Button::Primary);
+    v.pointer_up().unwrap();
+    s.pump(&mut v);
+    assert_eq!(s.pending(), 1);
+}
+
+#[test]
+fn offline_edits_survive_a_restart_and_sync_later() {
+    let dir = journal_dir("restart");
+    let l = Layout::new(1200, 900);
+    // Edit with no server reachable, then quit.
+    let painted = {
+        let (src, mut v) = open();
+        let mut s = join("ws://127.0.0.1:1/", "ana", 1, &dir, &*src, &mut v);
+        v.edit.tool = Tool::Paint(BrushKind::Sphere);
+        v.edit.label = 6;
+        v.pointer_down(&l, 273.0, 270.0, Button::Primary);
+        v.pointer_move(&l, 303.0, 280.0, Some(Button::Primary));
+        v.pointer_up().unwrap();
+        s.pump(&mut v);
+        v.seg.labels.to_dense().data
+    };
+    // Same journal, now pointing at a live server: the URL is part of the
+    // journal name, so copy it over the way a user would just come back online.
+    let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let url = server.url();
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let p = e.unwrap().path();
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        let room = name.split('-').next().unwrap().to_string();
+        let fnv = url.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x100000001b3)
+        }) as u32;
+        std::fs::rename(&p, dir.join(format!("{room}-{fnv:08x}.journal"))).unwrap();
+    }
+    let (src, mut v) = open();
+    let mut s = join(&url, "ana", 1, &dir, &*src, &mut v);
+    assert_eq!(
+        v.seg.labels.to_dense().data,
+        painted,
+        "restored before connecting"
+    );
+    settle1(&mut s, &mut v, |s, _| s.online() && s.pending() == 0);
+
+    // A collaborator now gets the stroke made offline.
+    let (src_b, mut vb) = open();
+    let mut sb = join(&url, "ben", 2, &dir.join("b"), &*src_b, &mut vb);
+    settle1(&mut sb, &mut vb, |s, _| s.online());
+    assert_eq!(vb.seg.labels.to_dense().data, painted);
 }

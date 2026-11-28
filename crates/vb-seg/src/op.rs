@@ -29,6 +29,10 @@ impl OpId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StrokeOp {
     pub id: OpId,
+    /// The authoritative (server) sequence number the author had seen when
+    /// making this op: everything with `seq <= base` happened before it.
+    /// Used to tell concurrent edits (conflicts) from deliberate overwrites.
+    pub base: u64,
     pub writes: Vec<(Voxel, u16)>,
 }
 
@@ -37,6 +41,7 @@ impl StrokeOp {
     pub fn uniform(id: OpId, voxels: impl IntoIterator<Item = Voxel>, label: u16) -> Self {
         Self {
             id,
+            base: 0,
             writes: voxels.into_iter().map(|v| (v, label)).collect(),
         }
     }

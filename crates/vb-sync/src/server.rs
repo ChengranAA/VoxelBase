@@ -1,9 +1,11 @@
-//! WebSocket sync server.
+//! WebSocket sync server: the authority of a room.
 //!
 //! Rooms are keyed by the content hash of the image and initial labels
 //! (see [`crate::room_id`]), so only people looking at the same data share
-//! edits. The server never sees image data: it relays and stores ops, hands
-//! out author ids, and replays history to anyone who joins.
+//! edits. The server never sees image data. It numbers every op in arrival
+//! order — that sequence *is* the authoritative version of the room —,
+//! deduplicates resent ops, acknowledges them, and on (re)join sends each
+//! client exactly the ops its version vector lacks.
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -21,7 +23,9 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::protocol::{ClientMsg, PROTOCOL, PeerInfo, ServerMsg, StrokeWire, decode, encode};
+use crate::protocol::{
+    ClientMsg, PROTOCOL, PeerInfo, SeqOp, ServerMsg, StrokeWire, decode, encode,
+};
 
 struct Peer {
     name: String,
@@ -30,8 +34,10 @@ struct Peer {
 }
 
 struct Room {
-    next_author: u32,
+    /// Op `seq` is `log[seq - 1]`.
     log: Vec<StrokeWire>,
+    /// (author, lamport) → seq, for deduplication.
+    index: HashMap<(u32, u64), u64>,
     peers: HashMap<u32, Peer>,
     file: Option<File>,
 }
@@ -43,6 +49,45 @@ impl Room {
                 let _ = p.tx.send(msg.clone());
             }
         }
+    }
+
+    fn head(&self) -> u64 {
+        self.log.len() as u64
+    }
+
+    /// Store `op` unless already stored. Returns its seq and whether it is new.
+    fn store(&mut self, op: StrokeWire) -> (u64, bool) {
+        if let Some(&seq) = self.index.get(&(op.author, op.lamport)) {
+            return (seq, false);
+        }
+        if let Some(f) = &mut self.file {
+            let b = encode(&op);
+            let ok = f
+                .write_all(&(b.len() as u32).to_le_bytes())
+                .and_then(|_| f.write_all(&b))
+                .and_then(|_| f.flush());
+            if let Err(e) = ok {
+                eprintln!("voxelbase-server: writing op log: {e}");
+            }
+        }
+        self.log.push(op);
+        let seq = self.head();
+        let op = &self.log[seq as usize - 1];
+        self.index.insert((op.author, op.lamport), seq);
+        (seq, true)
+    }
+
+    /// Ops a client with version vector `have` lacks, in sequence order.
+    fn missing(&self, have: &HashMap<u32, u64>) -> Vec<SeqOp> {
+        self.log
+            .iter()
+            .enumerate()
+            .filter(|(_, op)| op.lamport > have.get(&op.author).copied().unwrap_or(0))
+            .map(|(i, op)| SeqOp {
+                seq: i as u64 + 1,
+                op: op.clone(),
+            })
+            .collect()
     }
 }
 
@@ -57,62 +102,57 @@ fn valid_room(room: &str) -> bool {
     !room.is_empty() && room.len() <= 64 && room.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Read a room's op log: records of `u32` little-endian length + postcard op.
-/// A truncated last record (crash mid-write) is dropped.
-fn load_log(path: &Path) -> io::Result<Vec<StrokeWire>> {
+/// Read length-prefixed postcard records; a truncated last record (crash
+/// mid-write) is dropped.
+pub(crate) fn read_records<T: for<'de> serde::Deserialize<'de>>(path: &Path) -> io::Result<Vec<T>> {
     let mut bytes = Vec::new();
     match File::open(path) {
         Ok(mut f) => f.read_to_end(&mut bytes)?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    let mut ops = Vec::new();
+    let mut out = Vec::new();
     let mut i = 0;
     while i + 4 <= bytes.len() {
         let n = u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
         if i + 4 + n > bytes.len() {
             break;
         }
-        match decode::<StrokeWire>(&bytes[i + 4..i + 4 + n]) {
-            Ok(op) => ops.push(op),
+        match decode::<T>(&bytes[i + 4..i + 4 + n]) {
+            Ok(r) => out.push(r),
             Err(_) => break,
         }
         i += 4 + n;
     }
-    Ok(ops)
+    Ok(out)
 }
 
 impl Rooms {
     fn room(&mut self, name: &str) -> io::Result<&mut Room> {
         if !self.rooms.contains_key(name) {
-            let (log, file) = match &self.data_dir {
-                Some(dir) => {
-                    std::fs::create_dir_all(dir)?;
-                    let path = dir.join(format!("{name}.ops"));
-                    let log = load_log(&path)?;
-                    // Rewrite cleanly so a truncated tail does not linger.
-                    let mut f = File::create(&path)?;
-                    for op in &log {
-                        let b = encode(op);
-                        f.write_all(&(b.len() as u32).to_le_bytes())?;
-                        f.write_all(&b)?;
-                    }
-                    f.sync_data()?;
-                    drop(f);
-                    (log, Some(OpenOptions::new().append(true).open(&path)?))
-                }
-                None => (Vec::new(), None),
+            let mut room = Room {
+                log: Vec::new(),
+                index: HashMap::new(),
+                peers: HashMap::new(),
+                file: None,
             };
-            let next_author = log.iter().map(|o| o.author).max().unwrap_or(0) + 1;
-            self.rooms.insert(
-                name.to_string(),
-                Room {
-                    next_author,
-                    log,
-                    peers: HashMap::new(),
-                    file,
-                },
-            );
+            if let Some(dir) = &self.data_dir {
+                std::fs::create_dir_all(dir)?;
+                let path = dir.join(format!("{name}.ops"));
+                for op in read_records::<StrokeWire>(&path)? {
+                    room.store(op);
+                }
+                // Rewrite cleanly so a truncated tail or duplicates do not linger.
+                let mut f = File::create(&path)?;
+                for op in &room.log {
+                    let b = encode(op);
+                    f.write_all(&(b.len() as u32).to_le_bytes())?;
+                    f.write_all(&b)?;
+                }
+                f.sync_data()?;
+                room.file = Some(OpenOptions::new().append(true).open(&path)?);
+            }
+            self.rooms.insert(name.to_string(), room);
         }
         Ok(self.rooms.get_mut(name).unwrap())
     }
@@ -147,29 +187,35 @@ async fn session(socket: WebSocket, state: Shared) {
     let send = |msg: &ServerMsg| Message::Binary(encode(msg).into());
 
     // Join handshake.
-    let (room, name) = loop {
+    let (room, name, author, have) = loop {
         match stream.next().await {
             Some(Ok(Message::Binary(b))) => match decode::<ClientMsg>(&b) {
                 Ok(ClientMsg::Join {
                     room,
                     name,
                     protocol,
+                    author,
+                    have,
                 }) => {
-                    if protocol != PROTOCOL {
-                        let _ = sink
-                            .send(send(&ServerMsg::Error(format!(
-                                "protocol {protocol}, server speaks {PROTOCOL}"
-                            ))))
-                            .await;
+                    let err = if protocol != PROTOCOL {
+                        Some(format!("protocol {protocol}, server speaks {PROTOCOL}"))
+                    } else if !valid_room(&room) {
+                        Some("invalid room".to_string())
+                    } else if author == 0 {
+                        Some("author 0 is reserved".to_string())
+                    } else {
+                        None
+                    };
+                    if let Some(e) = err {
+                        let _ = sink.send(send(&ServerMsg::Error(e))).await;
                         return;
                     }
-                    if !valid_room(&room) {
-                        let _ = sink
-                            .send(send(&ServerMsg::Error("invalid room".into())))
-                            .await;
-                        return;
-                    }
-                    break (room, name);
+                    break (
+                        room,
+                        name,
+                        author,
+                        have.into_iter().collect::<HashMap<u32, u64>>(),
+                    );
                 }
                 _ => {
                     let _ = sink
@@ -189,8 +235,11 @@ async fn session(socket: WebSocket, state: Shared) {
         let r = rooms
             .room(&room)
             .map_err(|e| format!("room unavailable: {e}"))?;
-        let author = r.next_author;
-        r.next_author += 1;
+        if r.peers.contains_key(&author) {
+            return Err(format!(
+                "identity {author} is already connected to this room"
+            ));
+        }
         let peers = r
             .peers
             .iter()
@@ -217,7 +266,8 @@ async fn session(socket: WebSocket, state: Shared) {
         );
         Ok(ServerMsg::Welcome {
             author,
-            history: r.log.clone(),
+            head: r.head(),
+            missing: r.missing(&have),
             peers,
         })
     })();
@@ -228,16 +278,12 @@ async fn session(socket: WebSocket, state: Shared) {
             return;
         }
     };
-    let ServerMsg::Welcome { author, .. } = &welcome else {
-        unreachable!()
-    };
-    let author = *author;
     if sink.send(send(&welcome)).await.is_err() {
         leave(&state, &room, author);
         return;
     }
 
-    // Writer: everything queued for this peer.
+    // Writer: everything queued for this peer, in order.
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let writer = tokio::spawn(async move {
         let mut stop_rx = stop_rx;
@@ -271,7 +317,6 @@ async fn session(socket: WebSocket, state: Shared) {
         match msg {
             ClientMsg::Op(op) => {
                 if op.author != author {
-                    // Ops must carry the author id this connection was given.
                     if let Some(p) = r.peers.get(&author) {
                         let _ = p.tx.send(ServerMsg::Error(
                             "op author does not match connection".into(),
@@ -279,18 +324,15 @@ async fn session(socket: WebSocket, state: Shared) {
                     }
                     continue;
                 }
-                if let Some(f) = &mut r.file {
-                    let b = encode(&op);
-                    let ok = f
-                        .write_all(&(b.len() as u32).to_le_bytes())
-                        .and_then(|_| f.write_all(&b))
-                        .and_then(|_| f.flush());
-                    if let Err(e) = ok {
-                        eprintln!("voxelbase-server: writing op log for room {room}: {e}");
-                    }
+                let lamport = op.lamport;
+                let (seq, new) = r.store(op);
+                if new {
+                    let stored = r.log[seq as usize - 1].clone();
+                    r.broadcast(author, &ServerMsg::Op(SeqOp { seq, op: stored }));
                 }
-                r.broadcast(author, &ServerMsg::Op(op.clone()));
-                r.log.push(op);
+                if let Some(p) = r.peers.get(&author) {
+                    let _ = p.tx.send(ServerMsg::Ack { lamport, seq });
+                }
             }
             ClientMsg::Cursor { world } => {
                 if let Some(p) = r.peers.get_mut(&author) {

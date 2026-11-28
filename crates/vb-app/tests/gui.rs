@@ -391,10 +391,31 @@ fn two_windows_collaborate() {
     }
     let server = vb_sync::ServerHandle::spawn("127.0.0.1:0", None).unwrap();
     let url = server.url();
-    let a = Session::start_with(&["--join", &url, "--name", "ana"]);
-    let b = Session::start_with(&["--join", &url, "--name", "ben"]);
+    let dir = std::env::temp_dir().join(format!("vb-gui-journal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let j = dir.to_string_lossy().to_string();
+    let a = Session::start_with(&[
+        "--join",
+        &url,
+        "--name",
+        "ana",
+        "--author",
+        "1",
+        "--journal",
+        &j,
+    ]);
+    let b = Session::start_with(&[
+        "--join",
+        &url,
+        "--name",
+        "ben",
+        "--author",
+        "2",
+        "--journal",
+        &j,
+    ]);
 
-    // Models of both windows: ana joined first (author 1), ben second (2);
+    // Models of both windows: ana is author 1, ben 2;
     // both start with the crosshair in the same place and announce it.
     let model = || {
         let (img, lab) = mp2rage_phantom();
@@ -428,7 +449,7 @@ fn two_windows_collaborate() {
     a.capture_matching("collab_a_painted", &ma.compose_cpu(W, H));
 
     // Ben's window shows ana's stroke.
-    mb.apply_remote(&op);
+    mb.apply_remote(&op, 1);
     b.capture_matching("collab_b_sees_stroke", &mb.compose_cpu(W, H));
 
     // Ben moves his crosshair; ana sees his cursor marker move.

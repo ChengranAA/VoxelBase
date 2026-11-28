@@ -1,21 +1,15 @@
-//! End-to-end sync over real WebSockets: convergence, history replay,
-//! cursors and presence, persistence across restarts, author checks.
+//! End-to-end sync over real WebSockets: convergence, catch-up by version
+//! vector, cursors and presence, persistence, offline editing with resend
+//! after reconnect, journal restore, and refusal of bad input.
 
 use std::time::{Duration, Instant};
 
 use vb_core::{Affine, Dims};
-use vb_seg::{LabelVolume, Replica, StrokeOp, brush};
-use vb_sync::{Event, ServerHandle, SyncClient};
+use vb_seg::{LabelVolume, OpId, Replica, StrokeOp, brush};
+use vb_sync::{ClientOptions, Event, Journal, ServerHandle, SyncClient};
 
 const T: Duration = Duration::from_secs(10);
 const DIMS: Dims = Dims([48, 40, 36]);
-
-fn replica_for(author: u32) -> Replica {
-    Replica::new(
-        author,
-        LabelVolume::new(DIMS, Affine::from_spacing([0.8; 3])),
-    )
-}
 
 struct Rng(u64);
 impl Rng {
@@ -33,31 +27,74 @@ fn stroke(rng: &mut Rng) -> Vec<([u32; 3], u16)> {
         rng.below(40) as u32,
         rng.below(36) as u32,
     ];
-    let l = rng.below(4) as u16;
+    let l = 1 + rng.below(3) as u16;
     brush::sphere(c, 1.0 + rng.below(3) as f64, [0.8; 3], DIMS)
         .into_iter()
         .map(|v| (v, l))
         .collect()
 }
 
+fn tmp(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("vb-sync-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
 struct Member {
     client: SyncClient,
     rep: Replica,
+    journal: Option<Journal>,
+    online: bool,
 }
 
 impl Member {
-    fn join(url: &str, room: &str, name: &str) -> Self {
-        let (client, welcome) = SyncClient::connect(url, room, name, T).unwrap();
-        let mut rep = replica_for(0);
-        assert!(rep.set_author(welcome.author));
-        for op in &welcome.history {
-            rep.receive(op);
+    fn start(url: &str, room: &str, name: &str, author: u32) -> Self {
+        let rep = Replica::new(
+            author,
+            LabelVolume::new(DIMS, Affine::from_spacing([0.8; 3])),
+        );
+        let client = SyncClient::start(ClientOptions::new(url, room, name, author), [], Vec::new());
+        Member {
+            client,
+            rep,
+            journal: None,
+            online: false,
         }
-        Member { client, rep }
+    }
+
+    /// Start from a journal: restored labels, version vector and pending ops.
+    fn resume(url: &str, room: &str, name: &str, path: &std::path::Path) -> Self {
+        let (journal, restored) = Journal::open(path, None).unwrap();
+        let mut rep = Replica::new(
+            restored.author,
+            LabelVolume::new(DIMS, Affine::from_spacing([0.8; 3])),
+        );
+        for (op, seq) in &restored.ops {
+            match seq {
+                Some(s) if op.id.author != restored.author => rep.receive_seq(op, *s),
+                Some(s) => {
+                    rep.receive(op);
+                    rep.ack(op.id, *s);
+                }
+                None => rep.receive(op),
+            }
+        }
+        let mut opts = ClientOptions::new(url, room, name, restored.author);
+        opts.max_backoff = Duration::from_millis(200);
+        let client = SyncClient::start(opts, restored.have(), restored.pending());
+        Member {
+            client,
+            rep,
+            journal: Some(journal),
+            online: false,
+        }
     }
 
     fn edit(&mut self, writes: Vec<([u32; 3], u16)>) -> StrokeOp {
         let op = self.rep.commit(writes);
+        if let Some(j) = &mut self.journal {
+            j.record_op(&op, None);
+        }
         self.client.send_op(&op);
         op
     }
@@ -68,58 +105,96 @@ impl Member {
         }
     }
 
+    fn pump(&mut self) -> Vec<Event> {
+        let evs = self.client.poll();
+        for ev in &evs {
+            match ev {
+                Event::Op { op, seq } => {
+                    self.rep.receive_seq(op, *seq);
+                    if let Some(j) = &mut self.journal {
+                        j.record_op(op, Some(*seq));
+                    }
+                }
+                Event::Ack { id, seq } => {
+                    self.rep.ack(*id, *seq);
+                    if let Some(j) = &mut self.journal {
+                        j.record_ack(*id, *seq);
+                    }
+                }
+                Event::Online { .. } => self.online = true,
+                Event::Offline { .. } => self.online = false,
+                _ => {}
+            }
+        }
+        evs
+    }
+
     fn snapshot(&self) -> Vec<u16> {
         self.rep.labels.to_dense().data
     }
+}
+
+/// Pump everyone until `done` holds.
+fn until(m: &mut [&mut Member], what: &str, mut done: impl FnMut(&[&mut Member]) -> bool) {
+    let deadline = Instant::now() + T;
+    loop {
+        for x in m.iter_mut() {
+            x.pump();
+        }
+        if done(m) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn converged(m: &[&mut Member]) -> bool {
+    let s0 = m[0].snapshot();
+    let h0 = m[0].rep.head();
+    m.iter()
+        .all(|x| x.snapshot() == s0 && x.client.pending() == 0 && x.rep.head() == h0)
+        && s0.iter().any(|&l| l != 0)
 }
 
 #[test]
 fn three_editors_converge_and_late_joiner_catches_up() {
     let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
     let url = server.url();
-    let mut m: Vec<Member> = ["ana", "ben", "cai"]
-        .iter()
-        .map(|n| Member::join(&url, "abc123", n))
-        .collect();
-    let authors: std::collections::BTreeSet<u32> = m.iter().map(|x| x.client.author).collect();
-    assert_eq!(authors.len(), 3, "distinct author ids");
+    let (mut a, mut b, mut c) = (
+        Member::start(&url, "abc123", "ana", 11),
+        Member::start(&url, "abc123", "ben", 22),
+        Member::start(&url, "abc123", "cai", 33),
+    );
 
     // Concurrent edits and undos from all three; nobody waits for anybody.
     let mut rng = Rng(0x5eed);
     for round in 0..45 {
-        let i = rng.below(3) as usize;
+        let x = match rng.below(3) {
+            0 => &mut a,
+            1 => &mut b,
+            _ => &mut c,
+        };
         if round % 9 == 8 {
-            m[i].undo();
+            x.undo();
         } else {
-            m[i].edit(stroke(&mut rng));
+            x.edit(stroke(&mut rng));
         }
     }
-
-    // Apply what arrives until all replicas agree.
-    let deadline = Instant::now() + T;
-    loop {
-        for x in m.iter_mut() {
-            for ev in x.client.poll() {
-                if let Event::Op(op) = ev {
-                    x.rep.receive(&op);
-                }
-            }
-        }
-        let s0 = m[0].snapshot();
-        if m.iter().all(|x| x.snapshot() == s0) && s0.iter().any(|&l| l != 0) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "replicas did not converge");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    until(&mut [&mut a, &mut b, &mut c], "convergence", converged);
+    // Everyone agrees on the authoritative version: 45 ops minus empty undos.
+    let head = a.rep.head();
+    assert!(head > 0 && b.rep.head() == head && c.rep.head() == head);
 
     // A late joiner gets the full history and matches.
-    let late = Member::join(&url, "abc123", "dee");
-    assert_eq!(late.snapshot(), m[0].snapshot());
-    assert!(!authors.contains(&late.client.author));
+    let mut late = Member::start(&url, "abc123", "dee", 44);
+    until(&mut [&mut late], "late joiner", |m| m[0].online);
+    assert_eq!(late.snapshot(), a.snapshot());
+    assert_eq!(late.rep.head(), head);
 
     // A different room shares nothing.
-    let other = Member::join(&url, "ffff", "eve");
+    let mut other = Member::start(&url, "ffff", "eve", 55);
+    until(&mut [&mut other], "other room", |m| m[0].online);
     assert!(other.snapshot().iter().all(|&l| l == 0));
 }
 
@@ -127,34 +202,40 @@ fn three_editors_converge_and_late_joiner_catches_up() {
 fn cursors_and_presence_are_relayed() {
     let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
     let url = server.url();
-    let (a, _) = SyncClient::connect(&url, "01", "ana", T).unwrap();
-    let (b, wb) = SyncClient::connect(&url, "01", "ben", T).unwrap();
-    assert_eq!(wb.peers.len(), 1);
-    assert_eq!(wb.peers[0].name, "ana");
-    match a.wait(T) {
-        Some(Event::PeerJoined { author, name }) => {
-            assert_eq!((author, name.as_str()), (b.author, "ben"))
+    let a = SyncClient::start(ClientOptions::new(&url, "01", "ana", 1), [], Vec::new());
+    assert!(matches!(a.wait(T), Some(Event::Online { .. })));
+    let b = SyncClient::start(ClientOptions::new(&url, "01", "ben", 2), [], Vec::new());
+    match b.wait(T) {
+        Some(Event::Online { peers, .. }) => {
+            assert_eq!((peers.len(), peers[0].name.as_str()), (1, "ana"))
         }
+        e => panic!("{e:?}"),
+    }
+    match a.wait(T) {
+        Some(Event::PeerJoined { author, name }) => assert_eq!((author, name.as_str()), (2, "ben")),
         e => panic!("{e:?}"),
     }
     a.send_cursor([1.0, 2.5, -3.0]);
     match b.wait(T) {
-        Some(Event::Cursor { author, world }) => {
-            assert_eq!((author, world), (a.author, [1.0, 2.5, -3.0]))
-        }
+        Some(Event::Cursor { author, world }) => assert_eq!((author, world), (1, [1.0, 2.5, -3.0])),
         e => panic!("{e:?}"),
     }
     // A newcomer sees the last cursor of everyone present.
-    let (_c, wc) = SyncClient::connect(&url, "01", "cai", T).unwrap();
-    let ana = wc.peers.iter().find(|p| p.author == a.author).unwrap();
-    assert_eq!(ana.cursor, Some([1.0, 2.5, -3.0]));
-
-    let a_id = a.author;
+    let c = SyncClient::start(ClientOptions::new(&url, "01", "cai", 3), [], Vec::new());
+    match c.wait(T) {
+        Some(Event::Online { peers, .. }) => {
+            assert_eq!(
+                peers.iter().find(|p| p.author == 1).unwrap().cursor,
+                Some([1.0, 2.5, -3.0])
+            )
+        }
+        e => panic!("{e:?}"),
+    }
     drop(a);
     let deadline = Instant::now() + T;
     loop {
         match b.wait(deadline.saturating_duration_since(Instant::now())) {
-            Some(Event::PeerLeft { author }) if author == a_id => break,
+            Some(Event::PeerLeft { author: 1 }) => break,
             Some(_) => continue,
             None => panic!("no PeerLeft"),
         }
@@ -162,70 +243,195 @@ fn cursors_and_presence_are_relayed() {
 }
 
 #[test]
-fn history_persists_across_restarts_and_authors_stay_unique() {
-    let dir = std::env::temp_dir().join(format!("vb-sync-persist-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let first_author;
+fn history_persists_across_server_restarts() {
+    let dir = tmp("persist");
     let snapshot;
     {
         let server = ServerHandle::spawn("127.0.0.1:0", Some(dir.clone())).unwrap();
-        let mut a = Member::join(&server.url(), "beef", "ana");
-        first_author = a.client.author;
+        let mut a = Member::start(&server.url(), "beef", "ana", 7);
         let mut rng = Rng(7);
         for _ in 0..5 {
             a.edit(stroke(&mut rng));
         }
-        // Ops are sent asynchronously: rejoin until the server has them all.
-        let mut b = Member::join(&server.url(), "beef", "ben");
-        let deadline = Instant::now() + T;
-        while b.snapshot() != a.snapshot() {
-            drop(b);
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(20));
-            b = Member::join(&server.url(), "beef", "ben");
-        }
+        until(&mut [&mut a], "acks", |m| {
+            m[0].client.pending() == 0 && m[0].rep.head() == 5
+        });
         snapshot = a.snapshot();
     }
     let server = ServerHandle::spawn("127.0.0.1:0", Some(dir.clone())).unwrap();
-    let c = Member::join(&server.url(), "beef", "cai");
+    let mut c = Member::start(&server.url(), "beef", "cai", 9);
+    until(&mut [&mut c], "replay", |m| m[0].online);
     assert_eq!(c.snapshot(), snapshot);
-    assert!(
-        c.client.author > first_author,
-        "author ids are not reused after restart"
-    );
+    assert_eq!(c.rep.head(), 5);
 }
 
 #[test]
-fn ops_with_a_foreign_author_are_rejected() {
+fn edits_made_offline_reach_everyone_after_reconnect() {
+    // Bind a port, then free it, so the "network" can come and go on one address.
+    let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let addr = server.addr;
+    let url = server.url();
+    let dir = tmp("offline");
+    let mut a = Member::resume(&url, "cafe", "ana", &dir.join("a.journal"));
+    let mut b = Member::resume(&url, "cafe", "ben", &dir.join("b.journal"));
+    until(&mut [&mut a, &mut b], "online", |m| {
+        m.iter().all(|x| x.online)
+    });
+    let mut rng = Rng(42);
+    a.edit(stroke(&mut rng));
+    until(&mut [&mut a, &mut b], "first sync", converged);
+
+    // The server goes away; both keep editing.
+    drop(server);
+    until(&mut [&mut a, &mut b], "offline", |m| {
+        m.iter().all(|x| !x.online)
+    });
+    for _ in 0..4 {
+        a.edit(stroke(&mut rng));
+        b.edit(stroke(&mut rng));
+    }
+    assert_eq!((a.client.pending(), b.client.pending()), (4, 4));
+    assert_ne!(a.snapshot(), b.snapshot());
+
+    // It comes back on the same address: pending ops are resent, then exchanged.
+    let server = ServerHandle::spawn(&addr.to_string(), None).unwrap();
+    // A fresh server knows nothing: clients' version vectors are ahead of it, so
+    // everything they hold with a seq is older history this server lacks — only
+    // the pending ops travel. Check the two still converge on those.
+    until(&mut [&mut a, &mut b], "reconnect and converge", |m| {
+        m.iter().all(|x| x.online && x.client.pending() == 0) && m[0].snapshot() == m[1].snapshot()
+    });
+    assert_eq!(a.rep.head(), 8, "the new server numbered the 8 resent ops");
+    drop(server);
+}
+
+#[test]
+fn a_restart_resumes_from_the_journal_without_duplicates() {
+    let dir = tmp("journal");
+    let server = ServerHandle::spawn("127.0.0.1:0", Some(dir.join("srv"))).unwrap();
+    let url = server.url();
+    let path = dir.join("ana.journal");
+    let mut rng = Rng(3);
+    let (author, before);
+    {
+        let mut a = Member::resume(&url, "d00d", "ana", &path);
+        author = a.rep.author();
+        assert_ne!(author, 0, "a random identity was chosen");
+        until(&mut [&mut a], "online", |m| m[0].online);
+        for _ in 0..3 {
+            a.edit(stroke(&mut rng));
+        }
+        until(&mut [&mut a], "acks", |m| m[0].client.pending() == 0);
+        // Two more that never reach the server (we quit before they are sent).
+        drop(std::mem::replace(
+            &mut a.client,
+            SyncClient::start(
+                ClientOptions::new("ws://127.0.0.1:1/", "d00d", "ana", author),
+                [],
+                Vec::new(),
+            ),
+        ));
+        for _ in 0..2 {
+            a.edit(stroke(&mut rng));
+        }
+        before = a.snapshot();
+    }
+    let mut a = Member::resume(&url, "d00d", "ana", &path);
+    assert_eq!(a.rep.author(), author, "identity persists");
+    assert_eq!(a.snapshot(), before, "labels restored from the journal");
+    assert_eq!(a.client.pending(), 2);
+    until(&mut [&mut a], "resend", |m| {
+        m[0].online && m[0].client.pending() == 0
+    });
+    // New edits continue the author's clock: no lamport is reused.
+    let next = a.edit(stroke(&mut rng));
+    assert!(next.id.lamport > 5);
+
+    // Someone else joining sees exactly 6 ops, once each.
+    let mut b = Member::start(&url, "d00d", "ben", 99);
+    until(&mut [&mut a, &mut b], "converge", converged);
+    assert_eq!(b.rep.head(), 6);
+}
+
+#[test]
+fn duplicate_identities_and_forged_authors_are_refused() {
     let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
     let url = server.url();
-    let (a, _) = SyncClient::connect(&url, "02", "ana", T).unwrap();
-    let (b, _) = SyncClient::connect(&url, "02", "ben", T).unwrap();
+    let a = SyncClient::start(ClientOptions::new(&url, "02", "ana", 5), [], Vec::new());
+    assert!(matches!(a.wait(T), Some(Event::Online { .. })));
+    let twin = SyncClient::start(ClientOptions::new(&url, "02", "ana2", 5), [], Vec::new());
+    match twin.wait(T) {
+        Some(Event::Error(e)) => assert!(e.contains("already connected"), "{e}"),
+        e => panic!("{e:?}"),
+    }
+    drop(twin);
+
+    let b = SyncClient::start(ClientOptions::new(&url, "02", "ben", 6), [], Vec::new());
+    assert!(matches!(b.wait(T), Some(Event::Online { .. })));
     let _ = a.wait(T); // PeerJoined(ben)
     let forged = StrokeOp {
-        id: vb_seg::OpId {
+        id: OpId {
             lamport: 99,
-            author: b.author,
+            author: 6,
         },
+        base: 0,
         writes: vec![([1, 1, 1], 5)],
     };
     a.send_op(&forged);
-    match a.wait(T) {
-        Some(Event::Error(e)) => assert!(e.contains("author"), "{e}"),
-        e => panic!("{e:?}"),
+    loop {
+        match a.wait(T) {
+            Some(Event::Error(e)) => {
+                assert!(e.contains("author"), "{e}");
+                break;
+            }
+            Some(_) => continue,
+            None => panic!("no error"),
+        }
     }
-    assert_eq!(
-        b.wait(Duration::from_millis(300)),
-        None,
+    assert!(
+        b.poll().iter().all(|e| !matches!(e, Event::Op { .. })),
         "forged op not relayed"
     );
 }
 
 #[test]
-fn bad_rooms_and_protocols_are_refused() {
+fn bad_rooms_and_author_zero_are_refused() {
     let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
-    let err = SyncClient::connect(&server.url(), "../etc", "x", T)
-        .err()
-        .unwrap();
-    assert!(err.to_string().contains("invalid room"), "{err}");
+    for (room, author, msg) in [("../etc", 1, "invalid room"), ("ab", 0, "author 0")] {
+        let c = SyncClient::start(
+            ClientOptions::new(&server.url(), room, "x", author),
+            [],
+            Vec::new(),
+        );
+        loop {
+            match c.wait(T) {
+                Some(Event::Error(e)) => {
+                    assert!(e.contains(msg), "{e}");
+                    break;
+                }
+                Some(Event::Offline { .. }) => continue,
+                e => panic!("{e:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unreachable_server_means_offline_not_an_error() {
+    let c = SyncClient::start(
+        ClientOptions::new("ws://127.0.0.1:1/", "aa", "x", 1),
+        [],
+        Vec::new(),
+    );
+    assert!(matches!(c.wait(T), Some(Event::Offline { .. })));
+    assert!(!c.online());
+    c.send_op(&StrokeOp {
+        id: OpId {
+            lamport: 1,
+            author: 1,
+        },
+        base: 0,
+        writes: vec![],
+    });
+    assert_eq!(c.pending(), 1);
 }

@@ -369,27 +369,41 @@ impl Viewer {
         }
     }
 
-    /// Enter a shared session: adopt the server's author id and replay the
-    /// history. Must happen before any local edit; returns false otherwise.
+    /// Enter a shared session: adopt `author` and replay what is already
+    /// known (e.g. a journal), with authoritative sequence numbers where the
+    /// server assigned them. Must happen before any local edit; returns
+    /// false otherwise.
     pub fn join_session(
         &mut self,
         author: u32,
-        history: &[StrokeOp],
+        history: &[(StrokeOp, Option<u64>)],
         peers: impl IntoIterator<Item = (u32, Peer)>,
     ) -> bool {
         if !self.seg.set_author(author) {
             return false;
         }
-        for op in history {
-            self.seg.receive(op);
+        for (op, seq) in history {
+            match seq {
+                Some(s) if op.id.author != author => self.seg.receive_seq(op, *s),
+                Some(s) => {
+                    self.seg.receive(op);
+                    self.seg.ack(op.id, *s);
+                }
+                None => self.seg.receive(op),
+            }
         }
         self.peers = peers.into_iter().collect();
         true
     }
 
-    /// An op from a collaborator.
-    pub fn apply_remote(&mut self, op: &StrokeOp) {
-        self.seg.receive(op);
+    /// An op from a collaborator, numbered `seq` by the server.
+    pub fn apply_remote(&mut self, op: &StrokeOp, seq: u64) {
+        self.seg.receive_seq(op, seq);
+    }
+
+    /// The server stored one of our ops as `seq`.
+    pub fn acknowledge(&mut self, id: vb_seg::OpId, seq: u64) {
+        self.seg.ack(id, seq);
     }
 
     pub fn peer_cursor(&mut self, author: u32, world: [f64; 3]) {

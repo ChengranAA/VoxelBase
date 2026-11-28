@@ -13,6 +13,20 @@ pub struct Replica {
     clock: Clock,
     undo: Vec<OpId>,
     redo: Vec<OpId>,
+    /// Highest authoritative sequence `n` such that every op `1..=n` has
+    /// been applied here. New ops record it as their `base`.
+    head: u64,
+    /// Sequence numbers received above `head` (gaps still open).
+    ahead: std::collections::BTreeSet<u64>,
+}
+
+/// How to settle conflicts (see [`LabelVolume::conflicts`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolution {
+    /// Make my label win where theirs won.
+    KeepMine,
+    /// Make their label win where mine won.
+    AcceptTheirs,
 }
 
 impl Replica {
@@ -23,7 +37,70 @@ impl Replica {
             clock: Clock::new(author),
             undo: Vec::new(),
             redo: Vec::new(),
+            head: 0,
+            ahead: Default::default(),
         }
+    }
+
+    /// Authoritative version this replica has fully caught up with.
+    pub fn head(&self) -> u64 {
+        self.head
+    }
+
+    fn see_seq(&mut self, seq: u64) {
+        if seq <= self.head {
+            return;
+        }
+        self.ahead.insert(seq);
+        while self.ahead.remove(&(self.head + 1)) {
+            self.head += 1;
+        }
+    }
+
+    /// Apply a collaborator's op together with its authoritative sequence.
+    pub fn receive_seq(&mut self, op: &StrokeOp, seq: u64) {
+        self.clock.observe(op.id);
+        self.labels.apply_with_seq(op, Some(seq));
+        self.see_seq(seq);
+    }
+
+    /// The server stored our op `id` as sequence `seq`.
+    pub fn ack(&mut self, id: OpId, seq: u64) {
+        self.labels.set_seq(id, seq);
+        self.see_seq(seq);
+    }
+
+    /// Concurrent edits between me and others, still in effect.
+    pub fn conflicts(&self) -> Vec<crate::labels::Conflict> {
+        let me = self.clock.author;
+        self.labels
+            .conflicts()
+            .into_iter()
+            .filter(|c| c.winner.author == me || c.loser.author == me)
+            .collect()
+    }
+
+    /// Settle the given conflicts (all current ones if `voxels` is `None`).
+    /// Returns the op to broadcast if any label had to change; it is an
+    /// ordinary, undoable edit that has seen both sides.
+    pub fn resolve(&mut self, voxels: Option<&[Voxel]>, how: Resolution) -> Option<StrokeOp> {
+        let me = self.clock.author;
+        let pick: Vec<_> = self
+            .conflicts()
+            .into_iter()
+            .filter(|c| voxels.is_none_or(|vs| vs.contains(&c.voxel)))
+            .collect();
+        let writes: Vec<(Voxel, u16)> = pick
+            .iter()
+            .filter(|c| match how {
+                Resolution::KeepMine => c.winner.author != me,
+                Resolution::AcceptTheirs => c.winner.author == me,
+            })
+            .map(|c| (c.voxel, c.loser_label))
+            .collect();
+        let op = (!writes.is_empty()).then(|| self.commit(writes));
+        self.labels.dismiss_conflicts(pick.iter().map(|c| c.voxel));
+        op
     }
 
     /// Number of own edits that can be undone / redone.
@@ -54,6 +131,7 @@ impl Replica {
     pub fn commit(&mut self, writes: Vec<(Voxel, u16)>) -> StrokeOp {
         let op = StrokeOp {
             id: self.clock.tick(),
+            base: self.head,
             writes,
         };
         self.labels.apply(&op);
@@ -88,6 +166,7 @@ impl Replica {
         let writes = self.labels.revert_writes(target)?;
         let op = StrokeOp {
             id: self.clock.tick(),
+            base: self.head,
             writes,
         };
         self.labels.apply(&op);

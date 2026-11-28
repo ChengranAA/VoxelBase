@@ -16,9 +16,9 @@ pub mod labels;
 pub mod op;
 pub mod replica;
 
-pub use labels::LabelVolume;
+pub use labels::{Conflict, LabelVolume};
 pub use op::{AuthorId, Clock, OpId, StrokeOp};
-pub use replica::Replica;
+pub use replica::{Replica, Resolution};
 
 #[cfg(test)]
 mod tests;

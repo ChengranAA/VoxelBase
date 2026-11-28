@@ -1,12 +1,19 @@
-//! Sync client: a WebSocket connection on a background thread, exposed to
-//! the (synchronous) UI through channels.
+//! Offline-first sync client.
+//!
+//! [`SyncClient::start`] never blocks: a background thread connects,
+//! reconnects with backoff when the link drops, and on every (re)join sends
+//! the version vector so the server returns only what is missing. Own ops
+//! stay *pending* until the server acknowledges them and are resent after
+//! each reconnect (the server deduplicates), so edits made offline reach
+//! everyone once the network is back.
 
-use std::sync::mpsc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
-use vb_seg::StrokeOp;
+use vb_seg::{OpId, StrokeOp};
 
 use crate::protocol::{ClientMsg, PROTOCOL, PeerInfo, ServerMsg, StrokeWire, decode, encode};
 
@@ -20,155 +27,152 @@ pub enum SyncError {
     Timeout,
 }
 
-/// What the server told us when we joined.
-#[derive(Debug, Clone)]
-pub struct Welcome {
-    /// Our author id for this session.
-    pub author: u32,
-    /// Every op so far, in the order the server received them.
-    pub history: Vec<StrokeOp>,
-    pub peers: Vec<PeerInfo>,
-}
-
-/// Something that happened on the server.
+/// Something that happened.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    Op(StrokeOp),
-    Cursor { author: u32, world: [f64; 3] },
-    PeerJoined { author: u32, name: String },
-    PeerLeft { author: u32 },
+    /// Connected and caught up: `head` is the room's authoritative version.
+    Online {
+        head: u64,
+        peers: Vec<PeerInfo>,
+    },
+    /// The link is down (or could not be made); edits keep queueing.
+    Offline {
+        reason: String,
+    },
+    /// A collaborator's op with its authoritative sequence number.
+    Op {
+        op: StrokeOp,
+        seq: u64,
+    },
+    /// The server stored one of our ops as `seq`.
+    Ack {
+        id: OpId,
+        seq: u64,
+    },
+    Cursor {
+        author: u32,
+        world: [f64; 3],
+    },
+    PeerJoined {
+        author: u32,
+        name: String,
+    },
+    PeerLeft {
+        author: u32,
+    },
     Error(String),
-    Disconnected(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct ClientOptions {
+    pub url: String,
+    pub room: String,
+    pub name: String,
+    /// Persistent identity of this client (never 0).
+    pub author: u32,
+    /// Slowest reconnect attempt interval.
+    pub max_backoff: Duration,
+}
+
+impl ClientOptions {
+    pub fn new(url: &str, room: &str, name: &str, author: u32) -> Self {
+        Self {
+            url: url.into(),
+            room: room.into(),
+            name: name.into(),
+            author,
+            max_backoff: Duration::from_secs(5),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    /// Per author, highest lamport we hold *with* its sequence number.
+    have: BTreeMap<u32, u64>,
+    /// Own ops not yet acknowledged, in creation order.
+    pending: Vec<StrokeOp>,
+    online: bool,
+    head: u64,
+}
+
+enum Cmd {
+    Op,
+    Cursor([f64; 3]),
 }
 
 pub struct SyncClient {
-    out: tokio::sync::mpsc::UnboundedSender<ClientMsg>,
+    cmd: tokio::sync::mpsc::UnboundedSender<Cmd>,
     events: mpsc::Receiver<Event>,
-    pub author: u32,
+    shared: Arc<Mutex<Shared>>,
+    author: u32,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl SyncClient {
-    /// Connect to `url`, join `room` as `name`, and wait for the welcome.
-    pub fn connect(
-        url: &str,
-        room: &str,
-        name: &str,
-        timeout: Duration,
-    ) -> Result<(Self, Welcome), SyncError> {
-        let (welcome_tx, welcome_rx) = mpsc::channel::<Result<Welcome, SyncError>>();
+    /// Start syncing in the background. `have` is what this client already
+    /// holds (e.g. restored from its journal), `pending` its own ops the
+    /// server has not acknowledged yet.
+    pub fn start(
+        opts: ClientOptions,
+        have: impl IntoIterator<Item = (u32, u64)>,
+        pending: Vec<StrokeOp>,
+    ) -> Self {
+        let shared = Arc::new(Mutex::new(Shared {
+            have: have.into_iter().collect(),
+            pending,
+            online: false,
+            head: 0,
+        }));
         let (event_tx, events) = mpsc::channel::<Event>();
-        let (out, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<ClientMsg>();
-        let (url, room, name) = (url.to_string(), room.to_string(), name.to_string());
-
+        let (cmd, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<Cmd>();
+        let author = opts.author;
+        let sh = shared.clone();
         let thread = std::thread::spawn(move || {
-            let rt = match tokio::runtime::Builder::new_current_thread()
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = welcome_tx.send(Err(SyncError::Connect(e.to_string())));
-                    return;
-                }
+            else {
+                return;
             };
-            rt.block_on(async move {
-                let (ws, _) = match tokio_tungstenite::connect_async(&url).await {
-                    Ok(c) => c,
-                    Err(e) => {
-                        let _ = welcome_tx.send(Err(SyncError::Connect(e.to_string())));
-                        return;
-                    }
-                };
-                let (mut sink, mut stream) = ws.split();
-                let join = ClientMsg::Join { room, name, protocol: PROTOCOL };
-                if let Err(e) = sink.send(Message::Binary(encode(&join).into())).await {
-                    let _ = welcome_tx.send(Err(SyncError::Connect(e.to_string())));
-                    return;
-                }
-                // Welcome.
-                loop {
-                    match stream.next().await {
-                        Some(Ok(Message::Binary(b))) => match decode::<ServerMsg>(&b) {
-                            Ok(ServerMsg::Welcome { author, history, peers }) => {
-                                let history = history.iter().map(StrokeWire::decode).collect();
-                                let _ = welcome_tx.send(Ok(Welcome { author, history, peers }));
-                                break;
-                            }
-                            Ok(ServerMsg::Error(e)) => {
-                                let _ = welcome_tx.send(Err(SyncError::Server(e)));
-                                return;
-                            }
-                            _ => continue,
-                        },
-                        Some(Ok(_)) => continue,
-                        Some(Err(e)) => {
-                            let _ = welcome_tx.send(Err(SyncError::Connect(e.to_string())));
-                            return;
-                        }
-                        None => {
-                            let _ = welcome_tx.send(Err(SyncError::Connect("closed during join".into())));
-                            return;
-                        }
-                    }
-                }
-                let reason = loop {
-                    tokio::select! {
-                        msg = out_rx.recv() => match msg {
-                            Some(m) => if let Err(e) = sink.send(Message::Binary(encode(&m).into())).await {
-                                break e.to_string();
-                            },
-                            None => {
-                                let _ = sink.close().await;
-                                break "client closed".to_string();
-                            }
-                        },
-                        msg = stream.next() => match msg {
-                            Some(Ok(Message::Binary(b))) => {
-                                let ev = match decode::<ServerMsg>(&b) {
-                                    Ok(ServerMsg::Op(w)) => Event::Op(w.decode()),
-                                    Ok(ServerMsg::Cursor { author, world }) => Event::Cursor { author, world },
-                                    Ok(ServerMsg::PeerJoined { author, name }) => Event::PeerJoined { author, name },
-                                    Ok(ServerMsg::PeerLeft { author }) => Event::PeerLeft { author },
-                                    Ok(ServerMsg::Error(e)) => Event::Error(e),
-                                    Ok(ServerMsg::Welcome { .. }) => continue,
-                                    Err(e) => Event::Error(format!("bad message: {e}")),
-                                };
-                                if event_tx.send(ev).is_err() {
-                                    break "client dropped".to_string();
-                                }
-                            }
-                            Some(Ok(Message::Close(_))) | None => break "server closed the connection".to_string(),
-                            Some(Ok(_)) => {}
-                            Some(Err(e)) => break e.to_string(),
-                        },
-                    }
-                };
-                let _ = event_tx.send(Event::Disconnected(reason));
-            });
+            rt.block_on(run(opts, sh, event_tx, cmd_rx));
         });
-
-        let welcome = match welcome_rx.recv_timeout(timeout) {
-            Ok(r) => r?,
-            Err(_) => return Err(SyncError::Timeout),
-        };
-        Ok((
-            Self {
-                out,
-                events,
-                author: welcome.author,
-                thread: Some(thread),
-            },
-            welcome,
-        ))
+        Self {
+            cmd,
+            events,
+            shared,
+            author,
+            thread: Some(thread),
+        }
     }
 
+    pub fn author(&self) -> u32 {
+        self.author
+    }
+
+    /// Queue an own op: sent now if online, after reconnect otherwise.
     pub fn send_op(&self, op: &StrokeOp) {
-        let _ = self.out.send(ClientMsg::Op(StrokeWire::encode(op)));
+        self.shared.lock().unwrap().pending.push(op.clone());
+        let _ = self.cmd.send(Cmd::Op);
     }
 
+    /// Share our crosshair (dropped while offline).
     pub fn send_cursor(&self, world: [f64; 3]) {
-        let _ = self.out.send(ClientMsg::Cursor { world });
+        let _ = self.cmd.send(Cmd::Cursor(world));
+    }
+
+    pub fn online(&self) -> bool {
+        self.shared.lock().unwrap().online
+    }
+
+    /// Own ops waiting for the server.
+    pub fn pending(&self) -> usize {
+        self.shared.lock().unwrap().pending.len()
+    }
+
+    /// The room's authoritative version as of the last join.
+    pub fn server_head(&self) -> u64 {
+        self.shared.lock().unwrap().head
     }
 
     /// Events received so far, without waiting.
@@ -184,11 +188,223 @@ impl SyncClient {
 
 impl Drop for SyncClient {
     fn drop(&mut self) {
-        // Closing the outgoing channel makes the connection task close the socket.
+        // Closing the command channel ends the background task.
         let (dead, _) = tokio::sync::mpsc::unbounded_channel();
-        self.out = dead;
+        self.cmd = dead;
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
     }
+}
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn run(
+    opts: ClientOptions,
+    shared: Arc<Mutex<Shared>>,
+    events: mpsc::Sender<Event>,
+    mut cmds: tokio::sync::mpsc::UnboundedReceiver<Cmd>,
+) {
+    let mut backoff = Duration::from_millis(100);
+    let mut announced_offline = false;
+    loop {
+        let reason = match tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio_tungstenite::connect_async(&opts.url),
+        )
+        .await
+        {
+            Ok(Ok((ws, _))) => {
+                backoff = Duration::from_millis(100);
+                announced_offline = false;
+                match connected(&opts, ws, &shared, &events, &mut cmds).await {
+                    Ok(Stop::Shutdown) => return,
+                    Ok(Stop::Lost(r)) | Err(r) => r,
+                }
+            }
+            Ok(Err(e)) => e.to_string(),
+            Err(_) => "connection timed out".to_string(),
+        };
+        shared.lock().unwrap().online = false;
+        if !announced_offline {
+            announced_offline = true;
+            if events.send(Event::Offline { reason }).is_err() {
+                return;
+            }
+        }
+        // Wait before retrying; keep draining commands (ops stay pending).
+        let sleep = tokio::time::sleep(backoff);
+        tokio::pin!(sleep);
+        loop {
+            tokio::select! {
+                _ = &mut sleep => break,
+                c = cmds.recv() => if c.is_none() { return },
+            }
+        }
+        backoff = (backoff * 2).min(opts.max_backoff);
+    }
+}
+
+enum Stop {
+    Shutdown,
+    Lost(String),
+}
+
+async fn connected(
+    opts: &ClientOptions,
+    ws: Ws,
+    shared: &Arc<Mutex<Shared>>,
+    events: &mpsc::Sender<Event>,
+    cmds: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>,
+) -> Result<Stop, String> {
+    let (mut sink, mut stream) = ws.split();
+    let have: Vec<(u32, u64)> = shared
+        .lock()
+        .unwrap()
+        .have
+        .iter()
+        .map(|(a, l)| (*a, *l))
+        .collect();
+    let join = ClientMsg::Join {
+        room: opts.room.clone(),
+        name: opts.name.clone(),
+        protocol: PROTOCOL,
+        author: opts.author,
+        have,
+    };
+    sink.send(Message::Binary(encode(&join).into()))
+        .await
+        .map_err(|e| e.to_string())?;
+
+    // Welcome: catch up, then resend what the server still lacks.
+    let welcome = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match stream.next().await {
+                Some(Ok(Message::Binary(b))) => match decode::<ServerMsg>(&b) {
+                    Ok(m @ (ServerMsg::Welcome { .. } | ServerMsg::Error(_))) => return Ok(m),
+                    _ => continue,
+                },
+                Some(Ok(_)) => continue,
+                Some(Err(e)) => return Err(e.to_string()),
+                None => return Err("closed during join".to_string()),
+            }
+        }
+    })
+    .await
+    .map_err(|_| "join timed out".to_string())??;
+    let (head, missing, peers) = match welcome {
+        ServerMsg::Welcome {
+            head,
+            missing,
+            peers,
+            ..
+        } => (head, missing, peers),
+        ServerMsg::Error(e) => {
+            let _ = events.send(Event::Error(e.clone()));
+            return Err(e);
+        }
+        _ => unreachable!(),
+    };
+    for s in missing {
+        deliver(opts.author, s.op, s.seq, shared, events);
+    }
+    let resend: Vec<StrokeOp> = {
+        let mut sh = shared.lock().unwrap();
+        sh.online = true;
+        sh.head = head;
+        let mine = sh.have.get(&opts.author).copied().unwrap_or(0);
+        sh.pending
+            .iter()
+            .filter(|o| o.id.lamport > mine)
+            .cloned()
+            .collect()
+    };
+    let _ = events.send(Event::Online { head, peers });
+    let mut sent_up_to = 0u64;
+    for op in &resend {
+        sink.send(Message::Binary(
+            encode(&ClientMsg::Op(StrokeWire::encode(op))).into(),
+        ))
+        .await
+        .map_err(|e| e.to_string())?;
+        sent_up_to = sent_up_to.max(op.id.lamport);
+    }
+
+    loop {
+        tokio::select! {
+            c = cmds.recv() => match c {
+                None => {
+                    let _ = sink.close().await;
+                    return Ok(Stop::Shutdown);
+                }
+                Some(Cmd::Op) => {
+                    let new: Vec<StrokeOp> = shared.lock().unwrap().pending.iter().filter(|o| o.id.lamport > sent_up_to).cloned().collect();
+                    for op in new {
+                        sink.send(Message::Binary(encode(&ClientMsg::Op(StrokeWire::encode(&op))).into())).await.map_err(|e| e.to_string())?;
+                        sent_up_to = sent_up_to.max(op.id.lamport);
+                    }
+                }
+                Some(Cmd::Cursor(world)) => {
+                    sink.send(Message::Binary(encode(&ClientMsg::Cursor { world }).into())).await.map_err(|e| e.to_string())?;
+                }
+            },
+            m = stream.next() => match m {
+                Some(Ok(Message::Binary(b))) => {
+                    let ev = match decode::<ServerMsg>(&b) {
+                        Ok(ServerMsg::Op(s)) => { deliver(opts.author, s.op, s.seq, shared, events); continue }
+                        Ok(ServerMsg::Ack { lamport, seq }) => {
+                            let mut sh = shared.lock().unwrap();
+                            sh.pending.retain(|o| o.id.lamport != lamport);
+                            let e = sh.have.entry(opts.author).or_default();
+                            *e = (*e).max(lamport);
+                            Event::Ack { id: OpId { lamport, author: opts.author }, seq }
+                        }
+                        Ok(ServerMsg::Cursor { author, world }) => Event::Cursor { author, world },
+                        Ok(ServerMsg::PeerJoined { author, name }) => Event::PeerJoined { author, name },
+                        Ok(ServerMsg::PeerLeft { author }) => Event::PeerLeft { author },
+                        Ok(ServerMsg::Error(e)) => Event::Error(e),
+                        Ok(ServerMsg::Welcome { .. }) => continue,
+                        Err(e) => Event::Error(format!("bad message: {e}")),
+                    };
+                    if events.send(ev).is_err() {
+                        return Ok(Stop::Shutdown);
+                    }
+                }
+                Some(Ok(Message::Close(_))) | None => return Ok(Stop::Lost("server closed the connection".into())),
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Ok(Stop::Lost(e.to_string())),
+            },
+        }
+    }
+}
+
+/// An op from the server: ours (a late acknowledgement) or a collaborator's.
+fn deliver(
+    me: u32,
+    wire: StrokeWire,
+    seq: u64,
+    shared: &Arc<Mutex<Shared>>,
+    events: &mpsc::Sender<Event>,
+) {
+    let id = OpId {
+        lamport: wire.lamport,
+        author: wire.author,
+    };
+    {
+        let mut sh = shared.lock().unwrap();
+        let e = sh.have.entry(wire.author).or_default();
+        *e = (*e).max(wire.lamport);
+        if wire.author == me {
+            sh.pending.retain(|o| o.id != id);
+        }
+    }
+    let _ = events.send(if wire.author == me {
+        Event::Ack { id, seq }
+    } else {
+        Event::Op {
+            op: wire.decode(),
+            seq,
+        }
+    });
 }

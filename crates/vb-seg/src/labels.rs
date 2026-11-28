@@ -28,6 +28,37 @@ struct Prev {
     owner: u32,
 }
 
+/// Causal metadata of an op.
+#[derive(Debug, Clone, Copy, Default)]
+struct OpMeta {
+    /// Authoritative sequence the author had seen.
+    base: u64,
+    /// Authoritative sequence the server gave this op (once known).
+    seq: Option<u64>,
+}
+
+/// A voxel where two collaborators' edits were concurrent (neither had seen
+/// the other) and wrote different labels. Last-writer-wins already decided
+/// what everyone sees; the conflict is kept so a person can review it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Conflict {
+    pub voxel: Voxel,
+    /// The op that currently owns the voxel, and what it wrote.
+    pub winner: OpId,
+    pub winner_label: u16,
+    /// The concurrent op it beat, and what that one wrote.
+    pub loser: OpId,
+    pub loser_label: u16,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Candidate {
+    winner: u32,
+    loser: u32,
+    winner_label: u16,
+    loser_label: u16,
+}
+
 /// Bricked label volume. Unallocated bricks are all label 0.
 ///
 /// Applying [`StrokeOp`]s is commutative and idempotent: a voxel is only
@@ -39,7 +70,10 @@ pub struct LabelVolume {
     bricks: Vec<Option<Brick>>,
     /// Interned op ids; index 0 is [`OpId::ORIGIN`].
     ops: Vec<OpId>,
+    meta: Vec<OpMeta>,
     op_index: HashMap<OpId, u32>,
+    /// Voxels where a tracked author's op met a different author's op.
+    candidates: HashMap<Voxel, Candidate>,
     /// Undo information for ops by `tracked` authors (normally just the local user).
     undo_logs: HashMap<OpId, HashMap<Voxel, Prev>>,
     tracked: Option<AuthorId>,
@@ -56,7 +90,9 @@ impl LabelVolume {
             affine,
             bricks,
             ops: vec![OpId::ORIGIN],
+            meta: vec![OpMeta::default()],
             op_index: HashMap::from([(OpId::ORIGIN, 0)]),
+            candidates: HashMap::new(),
             undo_logs: HashMap::new(),
             tracked: None,
             dirty: BTreeSet::new(),
@@ -67,6 +103,7 @@ impl LabelVolume {
     pub fn from_dense(vol: &Volume<u16>) -> Self {
         let mut lv = Self::new(vol.dims, vol.affine);
         let [nx, ny, nz] = vol.dims.0;
+        debug_assert!(lv.candidates.is_empty());
         for k in 0..nz {
             for j in 0..ny {
                 for i in 0..nx {
@@ -126,20 +163,86 @@ impl LabelVolume {
         (b, BrickCoord::local_index(v))
     }
 
-    fn intern(&mut self, id: OpId) -> u32 {
+    fn intern(&mut self, id: OpId, base: u64) -> u32 {
         if let Some(&i) = self.op_index.get(&id) {
             return i;
         }
         let i = self.ops.len() as u32;
         self.ops.push(id);
+        self.meta.push(OpMeta { base, seq: None });
         self.op_index.insert(id, i);
         i
     }
 
+    /// Record the authoritative sequence number of an op (on receipt from
+    /// the server, or when the server acknowledges our own op).
+    pub fn set_seq(&mut self, id: OpId, seq: u64) {
+        if let Some(&i) = self.op_index.get(&id) {
+            self.meta[i as usize].seq = Some(seq);
+        }
+    }
+
+    /// Whether op `x` had seen op `y` when it was made.
+    fn saw(&self, x: u32, y: u32) -> bool {
+        let (a, b) = (self.ops[x as usize], self.ops[y as usize]);
+        if y == 0 || a.author == b.author {
+            return b.lamport <= a.lamport;
+        }
+        matches!(self.meta[y as usize].seq, Some(s) if s <= self.meta[x as usize].base)
+    }
+
+    /// Concurrent edits involving the tracked author that still decide what
+    /// a voxel shows. Re-evaluated on every call, so acknowledgements that
+    /// arrive later (revealing that one side had in fact seen the other)
+    /// remove false positives.
+    pub fn conflicts(&self) -> Vec<Conflict> {
+        let mut out: Vec<Conflict> = self
+            .candidates
+            .iter()
+            .filter(|(v, c)| {
+                self.owner_index(**v) == c.winner
+                    && !self.saw(c.winner, c.loser)
+                    && !self.saw(c.loser, c.winner)
+            })
+            .map(|(v, c)| Conflict {
+                voxel: *v,
+                winner: self.ops[c.winner as usize],
+                winner_label: c.winner_label,
+                loser: self.ops[c.loser as usize],
+                loser_label: c.loser_label,
+            })
+            .collect();
+        out.sort_unstable_by_key(|c| (c.voxel[2], c.voxel[1], c.voxel[0]));
+        out
+    }
+
+    /// Forget conflicts at these voxels (after a person resolved them).
+    pub fn dismiss_conflicts(&mut self, voxels: impl IntoIterator<Item = Voxel>) {
+        for v in voxels {
+            self.candidates.remove(&v);
+        }
+    }
+
+    fn owner_index(&self, v: Voxel) -> u32 {
+        let bi = self.grid.brick_index(BrickCoord::of(v));
+        match &self.bricks[bi] {
+            Some(b) => b.owner[BrickCoord::local_index(v)],
+            None => 0,
+        }
+    }
+
     /// Apply an op (local or remote). Returns the number of voxels changed.
     pub fn apply(&mut self, op: &StrokeOp) -> usize {
+        self.apply_with_seq(op, None)
+    }
+
+    /// Apply an op whose authoritative sequence number is known.
+    pub fn apply_with_seq(&mut self, op: &StrokeOp, seq: Option<u64>) -> usize {
         let dims = self.grid.dims;
-        let idx = self.intern(op.id);
+        let idx = self.intern(op.id, op.base);
+        if seq.is_some() {
+            self.meta[idx as usize].seq = seq;
+        }
         let track = self.tracked == Some(op.id.author);
         let mut log = if track {
             self.undo_logs.remove(&op.id).unwrap_or_default()
@@ -157,6 +260,11 @@ impl LabelVolume {
             let b = self.bricks[bi].get_or_insert_with(Brick::empty);
             let cur_owner = b.owner[li];
             let cur_id = self.ops[cur_owner as usize];
+            let involved = |a: OpId, b: OpId| {
+                a.author != b.author
+                    && b != OpId::ORIGIN
+                    && (self.tracked == Some(a.author) || self.tracked == Some(b.author))
+            };
             if op.id > cur_id {
                 let prev = Prev {
                     label: b.labels[li],
@@ -169,7 +277,30 @@ impl LabelVolume {
                 }
                 changed += 1;
                 self.dirty.insert(BrickCoord::of(v));
+                if involved(op.id, cur_id) && prev.label != label {
+                    self.candidates.insert(
+                        v,
+                        Candidate {
+                            winner: idx,
+                            loser: cur_owner,
+                            winner_label: label,
+                            loser_label: prev.label,
+                        },
+                    );
+                }
             } else if op.id < cur_id {
+                if involved(cur_id, op.id) && b.labels[li] != label {
+                    let winner_label = b.labels[li];
+                    self.candidates.insert(
+                        v,
+                        Candidate {
+                            winner: cur_owner,
+                            loser: idx,
+                            winner_label,
+                            loser_label: label,
+                        },
+                    );
+                }
                 // This op arrived late and lost. If the winner is a tracked op,
                 // this op may be what the winner should fall back to on undo.
                 if let Some(entry) = self.undo_logs.get_mut(&cur_id).and_then(|l| l.get_mut(&v))
