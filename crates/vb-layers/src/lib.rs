@@ -77,6 +77,8 @@ pub struct LayerField {
     params: LayerParams,
     layers: HashMap<BrickCoord, Box<[u16]>>,
     depth: HashMap<BrickCoord, Box<[f32]>>,
+    /// Local cortical thickness `d_in + d_out` (mm) at GM voxels.
+    thickness: HashMap<BrickCoord, Box<[f32]>>,
 }
 
 const N26: usize = 26;
@@ -224,6 +226,7 @@ impl LayerField {
             params,
             layers: HashMap::new(),
             depth: HashMap::new(),
+            thickness: HashMap::new(),
         }
     }
 
@@ -253,6 +256,39 @@ impl LayerField {
         d.is_finite().then_some(d)
     }
 
+    /// Local cortical thickness at GM voxel `v`, mm: the sum of its
+    /// geodesic distances to the inner and outer borders.
+    pub fn thickness(&self, v: Voxel) -> Option<f32> {
+        let t = self.thickness.get(&BrickCoord::of(v))?[BrickCoord::local_index(v)];
+        t.is_finite().then_some(t)
+    }
+
+    /// Thickness near `v`: at `v`, else the median of GM voxels within one
+    /// voxel (surface points lie on border voxels, not in GM).
+    pub fn thickness_near(&self, v: Voxel) -> Option<f32> {
+        if let Some(t) = self.thickness(v) {
+            return Some(t);
+        }
+        let mut found = Vec::new();
+        for dz in -1i64..=1 {
+            for dy in -1i64..=1 {
+                for dx in -1i64..=1 {
+                    let n = [v[0] as i64 + dx, v[1] as i64 + dy, v[2] as i64 + dz];
+                    if self.dims.contains(n)
+                        && let Some(t) = self.thickness(n.map(|x| x as u32))
+                    {
+                        found.push(t);
+                    }
+                }
+            }
+        }
+        if found.is_empty() {
+            return None;
+        }
+        let mid = found.len() / 2;
+        Some(*found.select_nth_unstable_by(mid, f32::total_cmp).1)
+    }
+
     /// How far (voxels) a label change can influence results: distances
     /// reach `max_thickness`; equivolume territories reach twice that, plus
     /// the one-voxel territory smoothing.
@@ -270,8 +306,54 @@ impl LayerField {
         (reach / min_sp).ceil() as u32 + 2
     }
 
-    /// Recompute everything. Returns the bricks whose layers changed.
+    /// Recompute everything, tile by tile (4×4×4 bricks plus the
+    /// dependency margin), so scratch memory stays bounded however large
+    /// the volume; tiles without grey matter are skipped. Gives the same
+    /// result as one box over the whole volume. Returns the bricks whose
+    /// layers changed.
     pub fn compute_all(&mut self, labels: &dyn LabelSource) -> BTreeSet<BrickCoord> {
+        let before: BTreeSet<BrickCoord> = self.layers.keys().copied().collect();
+        self.layers.clear();
+        self.depth.clear();
+        self.thickness.clear();
+        let mut changed = before;
+        let d = self.dims.0;
+        let tile = 4 * BRICK_SIZE;
+        let m = self.margin_voxels();
+        let mut buf = vec![0u16; BRICK_VOXELS];
+        for tz in (0..d[2]).step_by(tile as usize) {
+            for ty in (0..d[1]).step_by(tile as usize) {
+                for tx in (0..d[0]).step_by(tile as usize) {
+                    let wlo = [tx, ty, tz];
+                    let whi = [0, 1, 2].map(|a| (wlo[a] + tile).min(d[a]));
+                    // Any grey matter to compute for?
+                    let mut has_gm = false;
+                    'scan: for bz in wlo[2] / BRICK_SIZE..whi[2].div_ceil(BRICK_SIZE) {
+                        for by in wlo[1] / BRICK_SIZE..whi[1].div_ceil(BRICK_SIZE) {
+                            for bx in wlo[0] / BRICK_SIZE..whi[0].div_ceil(BRICK_SIZE) {
+                                labels.copy_brick(BrickCoord([bx, by, bz]), &mut buf);
+                                if buf.contains(&self.params.gm) {
+                                    has_gm = true;
+                                    break 'scan;
+                                }
+                            }
+                        }
+                    }
+                    if !has_gm {
+                        continue;
+                    }
+                    let clo = wlo.map(|x| x.saturating_sub(m));
+                    let chi = [0, 1, 2].map(|a| (whi[a] + m).min(d[a]));
+                    changed.extend(self.compute_box(labels, clo, chi, wlo, whi));
+                }
+            }
+        }
+        changed
+    }
+
+    /// Reference: everything in one box (unbounded scratch memory).
+    #[doc(hidden)]
+    pub fn compute_all_untiled(&mut self, labels: &dyn LabelSource) -> BTreeSet<BrickCoord> {
         let [nx, ny, nz] = self.dims.0;
         self.compute_box(labels, [0, 0, 0], [nx, ny, nz], [0, 0, 0], [nx, ny, nz])
     }
@@ -384,6 +466,10 @@ impl LayerField {
                         || vec![f32::NAN; BRICK_VOXELS].into_boxed_slice(),
                         |b| b.clone(),
                     );
+                    let mut thick = self.thickness.get(&c).map_or_else(
+                        || vec![f32::NAN; BRICK_VOXELS].into_boxed_slice(),
+                        |b| b.clone(),
+                    );
                     let before = lay.clone();
                     let o = c.origin();
                     for z in 0..BRICK_SIZE {
@@ -397,6 +483,14 @@ impl LayerField {
                                 let i = r
                                     .index(v.map(|q| q as i64))
                                     .expect("write box inside compute box");
+                                thick[li] = if lab[i] == p.gm
+                                    && d_in[i].is_finite()
+                                    && d_out[i].is_finite()
+                                {
+                                    (d_in[i] + d_out[i]) as f32
+                                } else {
+                                    f32::NAN
+                                };
                                 let (layer, depth) = if lab[i] == p.gm
                                     && d_in[i].is_finite()
                                     && d_out[i].is_finite()
@@ -429,9 +523,11 @@ impl LayerField {
                     if lay.iter().all(|&l| l == 0) {
                         self.layers.remove(&c);
                         self.depth.remove(&c);
+                        self.thickness.remove(&c);
                     } else {
                         self.layers.insert(c, lay);
                         self.depth.insert(c, dep);
+                        self.thickness.insert(c, thick);
                     }
                 }
             }

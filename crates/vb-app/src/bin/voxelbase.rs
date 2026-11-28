@@ -62,7 +62,9 @@ edit:  v / b / a / g / o / i / f = navigate, brush, adaptive, geodesic, grow,
        k = keep other labels, esc = cancel stroke,
 3D:    drag = rotate, wheel = zoom, click = crosshair to the surface point,
        s = show / hide, r = reset view, x = all labels / one rim label,
-       w = full / half resolution mesh (half is the default above 8 M voxels)
+       w = full / half resolution mesh (half is the default above 8 M voxels),
+       j = colour by labels / thickness / curvature,
+       q = topology check, then jump from issue to issue
 conflicts: n = next, m = keep mine, h = accept theirs (focused one, else all),
 layers: y = cortical layers from the rim (1 CSF border, 2 WM border, 3 GM),
        u = equivolume / equidistant, , / . = fewer / more layers,
@@ -453,6 +455,11 @@ impl VoxelBase {
             (_, _, "y") => v.toggle_layers(),
             (_, _, "s") => v.surface.shown = !v.surface.shown,
             (_, _, "r") => v.surface.reset_camera(),
+            (_, _, "j") => {
+                let next = v.surface_coloring().next();
+                v.set_surface_coloring(next);
+            }
+            (_, _, "q") => return v.next_topology_issue(),
             (_, _, "w") => {
                 let full = v.surface.full_detail();
                 v.surface.set_full_detail(!full);
@@ -487,6 +494,165 @@ impl VoxelBase {
     }
 
     // --- Panels -------------------------------------------------------------
+
+    /// 05 · 3D QC: surface colouring with legend, topology check and issues.
+    fn qc_card(&self, cx: &mut Context<Self>) -> Div {
+        use vb_app::Coloring;
+        let v = &self.viewer;
+        let mode = v.surface_coloring();
+        let mut seg = |id: &'static str, label: &'static str, m: Coloring| {
+            ui::segment(id, label, mode == m)
+                .on_click(Self::act(cx, move |v| v.set_surface_coloring(m)))
+        };
+        let mut body = div()
+            .px(px(12.0))
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child({
+                let (a, b, d) = (
+                    seg("col-lab", "标签", Coloring::Labels),
+                    seg("col-thick", "厚度", Coloring::Thickness),
+                    seg("col-curv", "曲率", Coloring::Curvature),
+                );
+                ui::segmented().child(a).child(b).child(d)
+            });
+        if let Some((lo, hi, unit)) = mode.range() {
+            let rgb = |t: f32| {
+                let [r, g, b] = mode.scale(t);
+                ((r as u32) << 16) | ((g as u32) << 8) | b as u32
+            };
+            let (left, right) = match mode {
+                Coloring::Curvature => (format!("凹 {lo:+.1}"), format!("凸 {hi:+.1} {unit}")),
+                _ => (format!("{lo:.0}"), format!("{hi:.0} {unit}")),
+            };
+            let here = match mode {
+                Coloring::Thickness if v.thickness_building() => Some("正在计算厚度…".to_string()),
+                Coloring::Thickness => v
+                    .thickness_at_cursor()
+                    .map(|t| format!("十字线处 {t:.2} mm")),
+                _ => None,
+            };
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(ui::well(6.0).h(px(12.0)).p(px(2.0)).flex().children(
+                        (0..16).map(|i| div().flex_1().h_full().bg(c(rgb(i as f32 / 15.0)))),
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .text_size(px(11.0))
+                            .text_color(c(TEXT_3))
+                            .child(left)
+                            .children(here.map(|h| div().text_color(c(TEXT_2)).child(h)))
+                            .child(right),
+                    ),
+            );
+        }
+        // Topology.
+        let (summary, issues, stale) = match v.topology() {
+            None => ("尚未检查".to_string(), Vec::new(), false),
+            Some((t, stale)) => {
+                let genus: u32 = t.components.iter().filter_map(|c| c.genus).sum();
+                (
+                    format!(
+                        "{} 个组件 · 亏格 {genus} · 坏边 {}",
+                        t.components.len(),
+                        t.bad_edges
+                    ),
+                    t.issues.clone(),
+                    stale,
+                )
+            }
+        };
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    ui::raised("topo-run", 8.0)
+                        .h(px(30.0))
+                        .px(px(12.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .text_size(px(12.0))
+                        .text_color(c(TEXT))
+                        .child(if issues.is_empty() || stale {
+                            "拓扑检查"
+                        } else {
+                            "下一处"
+                        })
+                        .child(div().text_size(px(10.0)).text_color(c(TEXT_3)).child("Q"))
+                        .on_click(Self::act(cx, |v| {
+                            v.next_topology_issue();
+                        })),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(c(if stale { AMBER } else { TEXT_2 }))
+                        .child(if stale {
+                            format!("{summary} · 已过期")
+                        } else {
+                            summary
+                        }),
+                ),
+        );
+        let focus = v.focused_issue();
+        let n = issues.len();
+        let mut list = div().flex().flex_col().gap(px(2.0));
+        for (k, issue) in issues.into_iter().enumerate().take(6) {
+            let on = focus == Some(k);
+            list = list.child(
+                div()
+                    .id(SharedId(format!("issue-{k}")))
+                    .h(px(26.0))
+                    .px(px(8.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_size(px(12.0))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(ca(0xFFFFFF, 0.08)))
+                    .hover(|d| d.bg(ca(0xFFFFFF, 0.05)))
+                    .child(div().size(px(7.0)).rounded(px(3.5)).bg(c(RED)))
+                    .child(vb_app::describe_issue(&issue.kind))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(c(TEXT_3))
+                            .child(format!(
+                                "{:.0} {:.0} {:.0}",
+                                issue.at[0], issue.at[1], issue.at[2]
+                            )),
+                    )
+                    .on_click(Self::act(cx, move |v| {
+                        v.go_to_issue(k);
+                    })),
+            );
+        }
+        if n > 6 {
+            list = list.child(
+                div()
+                    .px(px(8.0))
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3))
+                    .child(format!("另有 {} 处 · 按 Q 逐个查看", n - 6)),
+            );
+        }
+        ui::card()
+            .child(ui::section_head("05", "3D 质控", None))
+            .child(body.child(list))
+    }
 
     /// Concurrent overwrites: count, jump, keep mine / accept theirs.
     fn conflict_panel(&self, cx: &mut Context<Self>) -> Div {
@@ -1275,6 +1441,7 @@ impl VoxelBase {
                 .child(cursor)
                 .child(tool)
                 .child(layers)
+                .child(self.qc_card(cx))
                 .child(collab),
         )
     }
@@ -1554,7 +1721,9 @@ impl Render for VoxelBase {
                 .collect();
             // 3D surface: re-mesh what was edited, render (cached when unchanged).
             self.viewer.update_surface();
-            if self.viewer.surface.building() && !self.refresh_scheduled {
+            if (self.viewer.surface.building() || self.viewer.thickness_building())
+                && !self.refresh_scheduled
+            {
                 // Poll the background mesh build.
                 self.refresh_scheduled = true;
                 cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {

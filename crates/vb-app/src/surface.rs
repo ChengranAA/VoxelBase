@@ -25,10 +25,17 @@ const CROSSHAIR: [u8; 3] = [245, 183, 0];
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Key {
     generation: u64,
+    /// Colouring mode and the thickness field's version.
+    coloring: (crate::qc::Coloring, u64),
     camera: [f64; 6],
     size: (u32, u32),
     cursor: [f64; 3],
 }
+
+/// What per-vertex colours depend on.
+pub(crate) type ColorKey = (u64, crate::qc::Coloring, u64);
+/// Per chunk (in `chunks()` order), per vertex.
+pub(crate) type VertexColorCache = Vec<Vec<[u8; 3]>>;
 
 /// (start, last position, moved beyond the click threshold).
 type Drag = ((f64, f64), (f64, f64), bool);
@@ -40,7 +47,7 @@ pub struct Surface {
     mesher: SurfaceMesher,
     built: bool,
     /// Full builds run on a worker thread for large volumes.
-    background: bool,
+    pub(crate) background: bool,
     building: Option<std::sync::mpsc::Receiver<SurfaceMesher>>,
     /// Label bricks changed since the mesh was last updated.
     pending: BTreeSet<BrickCoord>,
@@ -50,6 +57,20 @@ pub struct Surface {
     drag_rect: Rect,
     /// Last render, for picking and to skip identical redraws.
     last: RefCell<Option<(Key, Frame)>>,
+    /// What the surface colour shows.
+    pub(crate) coloring: crate::qc::Coloring,
+    /// Cortical thickness, kept up to date while thickness colouring is on.
+    pub(crate) field: Option<vb_layers::LayerField>,
+    pub(crate) field_pending: BTreeSet<BrickCoord>,
+    pub(crate) field_gen: u64,
+    /// First thickness computation running on a worker (large volumes).
+    pub(crate) field_building: Option<std::sync::mpsc::Receiver<vb_layers::LayerField>>,
+    /// Per-vertex colours for (mesh generation, colouring, field version),
+    /// reused while only the camera moves.
+    pub(crate) colors: RefCell<Option<(ColorKey, VertexColorCache)>>,
+    /// Last topology check and the mesh generation it saw.
+    pub(crate) topology: Option<(u64, vb_mesh::Topology)>,
+    pub(crate) issue_focus: Option<usize>,
 }
 
 impl Surface {
@@ -77,6 +98,14 @@ impl Surface {
             drag: None,
             drag_rect: Rect::default(),
             last: RefCell::new(None),
+            coloring: crate::qc::Coloring::Labels,
+            field: None,
+            field_pending: BTreeSet::new(),
+            field_gen: 0,
+            field_building: None,
+            colors: RefCell::new(None),
+            topology: None,
+            issue_focus: None,
         }
     }
 
@@ -139,7 +168,21 @@ impl Surface {
     }
 
     pub(crate) fn mark(&mut self, bricks: impl IntoIterator<Item = BrickCoord>) {
-        self.pending.extend(bricks);
+        for b in bricks {
+            self.pending.insert(b);
+            if self.field.is_some() || self.field_building.is_some() {
+                self.field_pending.insert(b);
+            }
+        }
+    }
+
+    /// The mesh generation (changes whenever the surface does).
+    pub fn generation(&self) -> u64 {
+        self.mesher.generation()
+    }
+
+    pub(crate) fn mesher(&self) -> &SurfaceMesher {
+        &self.mesher
     }
 }
 
@@ -184,10 +227,18 @@ impl Viewer {
             }
             s.mesher.rebuild(&overlay);
             s.built = true;
+            self.update_thickness();
             return usize::MAX;
         }
+        // On large volumes a re-mesh takes ~100 ms: during a stroke that
+        // would stall painting, so the 3D view catches up on release.
+        if s.background && self.stroke.is_some() {
+            return 0;
+        }
         let dirty = std::mem::take(&mut s.pending);
-        s.mesher.update(&overlay, dirty)
+        let n = s.mesher.update(&overlay, dirty);
+        self.update_thickness();
+        n
     }
 
     /// Block until a background build (if any) has finished and been
@@ -212,6 +263,7 @@ impl Viewer {
         let c = s.camera;
         let key = Key {
             generation: s.mesher.generation(),
+            coloring: (s.coloring, s.field_gen),
             camera: [
                 c.target[0],
                 c.target[1],
@@ -225,13 +277,26 @@ impl Viewer {
         };
         let mut last = s.last.borrow_mut();
         if last.as_ref().is_none_or(|(k, _)| *k != key) {
+            let ckey = (s.mesher.generation(), s.coloring, s.field_gen);
+            let mut cache = s.colors.borrow_mut();
+            if cache.as_ref().is_none_or(|(k, _)| *k != ckey) {
+                use rayon::prelude::*;
+                let vc = self.vertex_colors();
+                let chunks: Vec<&vb_mesh::Chunk> = s.mesher.chunks().collect();
+                let cols = chunks
+                    .par_iter()
+                    .map(|ch| (0..ch.positions.len()).map(|i| vc.color(ch, i)).collect())
+                    .collect();
+                *cache = Some((ckey, cols));
+            }
+            let cols = &cache.as_ref().unwrap().1;
             let frame = vb_mesh::render(
                 s.mesher.chunks(),
                 &c,
                 rect.w,
                 rect.h,
                 SURFACE_BACKGROUND,
-                vb_render::label_rgb,
+                |k: usize, _: &vb_mesh::Chunk, i: usize| cols[k][i],
             );
             *last = Some((key, frame));
         }
@@ -259,6 +324,7 @@ impl Viewer {
                 img.rgba[4 * i..4 * i + 3].copy_from_slice(&col);
             }
         }
+        self.draw_issue_markers(&c, frame, &mut img);
         Some(img)
     }
 
@@ -498,6 +564,22 @@ mod tests {
             "edit during the build is included"
         );
         assert_ne!(v.surface.mesher.welded().indices.len(), sync);
+    }
+
+    #[test]
+    fn large_volumes_update_3d_when_the_stroke_ends() {
+        let (mut v, l) = setup();
+        v.surface.set_background(true);
+        let before = v.surface.generation();
+        v.edit.tool = Tool::Paint(BrushKind::Sphere);
+        v.edit.three_d = true;
+        let (_, ax) = l.panes[0];
+        v.pointer_down(&l, centre(ax).0, centre(ax).1, Button::Primary);
+        assert_eq!(v.update_surface(), 0, "deferred while painting");
+        assert_eq!(v.surface.generation(), before);
+        v.pointer_up();
+        assert!(v.update_surface() > 0);
+        assert!(v.surface.generation() > before);
     }
 
     #[test]

@@ -300,6 +300,30 @@ fn main() {
     let _ = viewer.surface_image(layout.surface);
     r.phase("3D re-render");
 
+    viewer.set_surface_coloring(vb_app::Coloring::Thickness);
+    r.phase(&format!(
+        "3D: thickness on (background: {})",
+        viewer.thickness_building()
+    ));
+    viewer.wait_thickness();
+    r.phase("3D: thickness field ready");
+    let _ = viewer.surface_image(layout.surface);
+    r.phase("3D: thickness-coloured render");
+    viewer.set_surface_coloring(vb_app::Coloring::Curvature);
+    let _ = viewer.surface_image(layout.surface);
+    r.phase("3D: curvature-coloured render");
+    let t = viewer.check_topology();
+    let genus: u32 = t.components.iter().filter_map(|c| c.genus).sum();
+    let summary = format!(
+        "{} components, genus {genus}, {} bad edges, {} issues",
+        t.components.len(),
+        t.bad_edges,
+        t.issues.len()
+    );
+    r.phase("3D: topology check (half resolution)");
+    println!("{:>34} {summary}", "");
+    viewer.set_surface_coloring(vb_app::Coloring::Labels);
+
     // Browse: 150 axial slices through the CPU path (brick cache fills).
     let (_, ax) = layout.panes[0];
     for _ in 0..150 {
@@ -320,6 +344,8 @@ fn main() {
     ));
     let _ = viewer.surface_image(layout.surface);
     r.phase("3D: full-resolution render");
+    let n = viewer.check_topology().issues.len();
+    r.phase(&format!("3D: topology check (full resolution, {n} issues)"));
     drop(session);
     drop(server);
 }

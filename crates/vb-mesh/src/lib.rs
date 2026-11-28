@@ -12,6 +12,7 @@
 //! the meshes of neighbouring bricks agree exactly on shared vertices.
 
 pub mod render;
+pub mod topology;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -19,6 +20,7 @@ use rayon::prelude::*;
 use vb_core::{Affine, BRICK_SIZE, BrickCoord, BrickGrid, Dims, LabelSource};
 
 pub use render::{Camera, Frame, render};
+pub use topology::{Component, Issue, IssueKind, Topology};
 
 /// Which labels count as inside.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +48,9 @@ pub struct Chunk {
     pub normals: Vec<[f32; 3]>,
     /// Most common inside label around the vertex (for colour).
     pub labels: Vec<u16>,
+    /// Mean curvature (1/mm), positive where the surface is convex (bulges
+    /// outwards, e.g. gyral crowns of the pial surface), negative in folds.
+    pub curvature: Vec<f32>,
     /// Cell (min corner voxel) of each vertex; equal cells are the same vertex.
     pub cells: Vec<[i32; 3]>,
     /// Triangles, counter-clockwise seen from outside.
@@ -107,11 +112,27 @@ struct Cells<'a> {
     /// Per relaxation step: cell → (position, gradient).
     smooth_slot: Vec<Vec<u32>>,
     smooth: Vec<Vec<Smoothed>>,
+    /// Curvature per smoothing step (0 = raw umbrella estimate).
+    curv_slot: Vec<Vec<u32>>,
+    curv: Vec<Vec<f64>>,
+    frame_slot: Vec<u32>,
+    frames: Vec<([f64; 3], [f64; 3])>,
+    affine: Affine,
+    spacing2: [f64; 3],
+    steps: usize,
 }
 
+/// Curvature is averaged over neighbouring surface cells this many times:
+/// the raw voxel estimate is noisy (staircase), folds are not.
+const CURVATURE_SMOOTHING: usize = 2;
+
 impl<'a> Cells<'a> {
-    fn new(block: &'a Block, set: &'a LabelSet, steps: usize) -> Self {
+    fn new(block: &'a Block, set: &'a LabelSet, steps: usize, affine: &Affine) -> Self {
         let n = (block.size * block.size * block.size) as usize;
+        // Normals transform with the inverse transpose; for the rigid +
+        // anisotropic-scaling grids of MRI dividing by spacing² is that.
+        let spacing2 =
+            [0, 1, 2].map(|a| (0..3).map(|r| affine.0[r][a] * affine.0[r][a]).sum::<f64>());
         Self {
             block,
             set,
@@ -119,7 +140,96 @@ impl<'a> Cells<'a> {
             raw: Vec::new(),
             smooth_slot: vec![vec![EMPTY; n]; steps],
             smooth: vec![Vec::new(); steps],
+            curv_slot: vec![vec![EMPTY; n]; CURVATURE_SMOOTHING + 1],
+            curv: vec![Vec::new(); CURVATURE_SMOOTHING + 1],
+            frame_slot: vec![EMPTY; n],
+            frames: Vec::new(),
+            affine: *affine,
+            spacing2,
+            steps,
         }
+    }
+
+    /// Unit outward normal (world) and world position of surface cell `q`.
+    fn frame(&mut self, q: [i64; 3]) -> ([f64; 3], [f64; 3]) {
+        let key = self.key(q);
+        if self.frame_slot[key] != EMPTY {
+            return self.frames[self.frame_slot[key] as usize];
+        }
+        let f = self.compute_frame(q);
+        self.frame_slot[key] = self.frames.len() as u32;
+        self.frames.push(f);
+        f
+    }
+
+    fn compute_frame(&mut self, q: [i64; 3]) -> ([f64; 3], [f64; 3]) {
+        let (pos, grad) = self.smoothed(q, self.steps);
+        let m = &self.affine.0;
+        let g = [0, 1, 2].map(|a| grad[a] / self.spacing2[a]);
+        let g = [0, 1, 2].map(|r| m[r][0] * g[0] + m[r][1] * g[1] + m[r][2] * g[2]);
+        let len = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt().max(1e-12);
+        (g.map(|x| x / len), self.affine.apply(pos))
+    }
+
+    /// Mean curvature at surface cell `q` after `j` averaging steps.
+    ///
+    /// Raw: umbrella operator on the face-adjacent surface cells. On a sphere
+    /// of radius R, neighbours at distance h sit h²/2R below the tangent
+    /// plane, so H = −2·(L·n)/mean(h²). On voxel surfaces this reads about
+    /// 20 % high (the staircase adds to L); it is meant for colouring folds
+    /// against crowns, not as an absolute measurement. Each averaging step
+    /// moves a value halfway to its neighbours' mean, like the positions.
+    fn curvature(&mut self, q: [i64; 3], j: usize) -> f64 {
+        let key = self.key(q);
+        let slot = self.curv_slot[j][key];
+        if slot != EMPTY {
+            return self.curv[j][slot as usize];
+        }
+        let value = if j == 0 {
+            let (n, p) = self.frame(q);
+            let (mut sum, mut h2, mut cnt) = ([0.0f64; 3], 0.0f64, 0.0f64);
+            for a in 0..3 {
+                for d in [-1, 1] {
+                    let mut m = q;
+                    m[a] += d;
+                    if self.raw(m).is_some() {
+                        let pm = self.frame(m).1;
+                        for t in 0..3 {
+                            sum[t] += pm[t] - p[t];
+                        }
+                        h2 += (0..3).map(|t| (pm[t] - p[t]).powi(2)).sum::<f64>();
+                        cnt += 1.0;
+                    }
+                }
+            }
+            if cnt >= 2.0 && h2 > 0.0 {
+                let l = sum.map(|x| x / cnt);
+                -2.0 * (l[0] * n[0] + l[1] * n[1] + l[2] * n[2]) / (h2 / cnt)
+            } else {
+                0.0
+            }
+        } else {
+            let own = self.curvature(q, j - 1);
+            let (mut sum, mut cnt) = (0.0, 0.0);
+            for a in 0..3 {
+                for d in [-1, 1] {
+                    let mut m = q;
+                    m[a] += d;
+                    if self.raw(m).is_some() {
+                        sum += self.curvature(m, j - 1);
+                        cnt += 1.0;
+                    }
+                }
+            }
+            if cnt > 0.0 {
+                0.5 * own + 0.5 * sum / cnt
+            } else {
+                own
+            }
+        };
+        self.curv_slot[j][key] = self.curv[j].len() as u32;
+        self.curv[j].push(value);
+        value
     }
 
     fn key(&self, q: [i64; 3]) -> usize {
@@ -244,10 +354,12 @@ fn mesh_chunk<L: LabelSource + ?Sized>(
     let k = smoothing as i64;
     let lo = c.origin().map(|x| x as i64);
     let hi = [0, 1, 2].map(|a| (lo[a] + S).min(dims.0[a] as i64));
-    // Quads use cells [lo-2, hi-1]; smoothing reaches k cells further;
-    // a cell reads its 2×2×2 voxels.
-    let size = S + 3 + 2 * k;
-    let origin = lo.map(|x| x - 2 - k);
+    // Quads use cells [lo-2, hi-1]; curvature averaging reaches c cells
+    // further, the raw curvature one more, position smoothing k more; a
+    // cell reads its 2×2×2 voxels.
+    let c = CURVATURE_SMOOTHING as i64;
+    let size = S + 5 + 2 * k + 2 * c;
+    let origin = lo.map(|x| x - 3 - k - c);
     let mut block = Block {
         origin,
         size,
@@ -270,15 +382,7 @@ fn mesh_chunk<L: LabelSource + ?Sized>(
         return Chunk::default();
     }
     let inside = |v: [i64; 3]| set.contains(block.at(v));
-    let mut cells = Cells::new(&block, set, smoothing as usize);
-
-    let linear = |d: [f64; 3]| -> [f64; 3] {
-        let m = &affine.0;
-        [0, 1, 2].map(|r| m[r][0] * d[0] + m[r][1] * d[1] + m[r][2] * d[2])
-    };
-    // Normals transform with the inverse transpose; for the rigid +
-    // anisotropic-scaling grids of MRI dividing by spacing² is that.
-    let spacing2 = [0, 1, 2].map(|a| (0..3).map(|r| affine.0[r][a] * affine.0[r][a]).sum::<f64>());
+    let mut cells = Cells::new(&block, set, smoothing as usize, affine);
 
     let mut chunk = Chunk::default();
     let mut index = vec![EMPTY; (size * size * size) as usize];
@@ -288,13 +392,13 @@ fn mesh_chunk<L: LabelSource + ?Sized>(
             return index[key];
         }
         let label = cells.raw(q).expect("surface cell").label;
-        let (pos, grad) = cells.smoothed(q, smoothing as usize);
-        let g = linear([0, 1, 2].map(|a| grad[a] / spacing2[a]));
-        let len = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt().max(1e-12);
+        let (normal, pos) = cells.frame(q);
         let i = chunk.positions.len() as u32;
-        chunk.positions.push(affine.apply(pos).map(|x| x as f32));
-        chunk.normals.push(g.map(|x| (x / len) as f32));
+        chunk.positions.push(pos.map(|x| x as f32));
+        chunk.normals.push(normal.map(|x| x as f32));
         chunk.labels.push(label);
+        let curvature = cells.curvature(q, CURVATURE_SMOOTHING);
+        chunk.curvature.push(curvature as f32);
         chunk.cells.push(q.map(|x| x as i32));
         index[key] = i;
         i
@@ -380,6 +484,75 @@ pub struct LabelSnapshot {
 }
 
 impl LabelSnapshot {
+    /// The half-resolution pooling of `labels` (see [`Pooled`]), brick by
+    /// brick in parallel.
+    fn pooled<L: LabelSource + Sync + ?Sized>(labels: &L, set: &LabelSet) -> Self {
+        let dims = vb_core::level_dims(labels.dims(), 1);
+        let grid = BrickGrid::new(dims);
+        let b = grid.bricks;
+        let coords: Vec<BrickCoord> = (0..grid.brick_count() as u32)
+            .map(|i| BrickCoord([i % b[0], (i / b[0]) % b[1], i / (b[0] * b[1])]))
+            .collect();
+        let pool = Pooled {
+            inner: labels,
+            set,
+            dims,
+        };
+        let bricks = coords
+            .into_par_iter()
+            .map(|c| Self::pool_brick(&pool, c))
+            .collect();
+        Self { grid, bricks }
+    }
+
+    fn pool_brick<L: LabelSource + ?Sized>(
+        pool: &Pooled<'_, L>,
+        c: BrickCoord,
+    ) -> Option<Box<[u16]>> {
+        let o = c.origin();
+        let d = pool.dims.0;
+        let mut out = vec![0u16; vb_core::BRICK_VOXELS];
+        let mut any = false;
+        for z in 0..BRICK_SIZE {
+            for y in 0..BRICK_SIZE {
+                for x in 0..BRICK_SIZE {
+                    let v = [o[0] + x, o[1] + y, o[2] + z];
+                    if v[0] < d[0] && v[1] < d[1] && v[2] < d[2] {
+                        let l = pool.label(v);
+                        any |= l != 0;
+                        out[BrickCoord::local_index(v)] = l;
+                    }
+                }
+            }
+        }
+        any.then(|| out.into_boxed_slice())
+    }
+
+    /// Re-pool the coarse bricks covering full-resolution bricks `fine`.
+    fn repool<L: LabelSource + Sync + ?Sized>(
+        &mut self,
+        labels: &L,
+        set: &LabelSet,
+        fine: &BTreeSet<BrickCoord>,
+    ) {
+        let coarse: BTreeSet<BrickCoord> = fine
+            .iter()
+            .map(|c| BrickCoord(c.0.map(|x| x >> 1)))
+            .collect();
+        let pool = Pooled {
+            inner: labels,
+            set,
+            dims: self.grid.dims,
+        };
+        let done: Vec<(usize, Option<Box<[u16]>>)> = coarse
+            .into_par_iter()
+            .map(|c| (self.grid.brick_index(c), Self::pool_brick(&pool, c)))
+            .collect();
+        for (i, b) in done {
+            self.bricks[i] = b;
+        }
+    }
+
     pub fn of<L: LabelSource + ?Sized>(labels: &L) -> Self {
         let grid = BrickGrid::new(labels.dims());
         let b = grid.bricks;
@@ -427,6 +600,8 @@ pub struct SurfaceMesher {
     grid: BrickGrid,
     chunks: HashMap<BrickCoord, Chunk>,
     generation: u64,
+    /// At level 1: the pooled labels, kept up to date with edits.
+    pooled: Option<LabelSnapshot>,
 }
 
 impl SurfaceMesher {
@@ -441,6 +616,7 @@ impl SurfaceMesher {
             grid: BrickGrid::new(dims),
             chunks: HashMap::new(),
             generation: 0,
+            pooled: None,
         }
     }
 
@@ -459,6 +635,7 @@ impl SurfaceMesher {
         self.affine = vb_core::level_affine(&self.base_affine, self.level);
         self.grid = BrickGrid::new(vb_core::level_dims(self.base_dims, self.level));
         self.chunks.clear();
+        self.pooled = None;
         self.generation += 1;
     }
 
@@ -490,21 +667,15 @@ impl SurfaceMesher {
         bricks: Vec<BrickCoord>,
     ) -> usize {
         let (set, affine, k) = (&self.set, &self.affine, self.smoothing);
-        let pooled = Pooled {
-            inner: labels,
-            set,
-            dims: self.grid.dims,
-        };
-        let done: Vec<(BrickCoord, Chunk)> = if self.level == 0 {
-            bricks
+        let done: Vec<(BrickCoord, Chunk)> = match &self.pooled {
+            Some(p) if self.level == 1 => bricks
+                .into_par_iter()
+                .map(|c| (c, mesh_chunk(p, set, affine, k, c)))
+                .collect(),
+            _ => bricks
                 .into_par_iter()
                 .map(|c| (c, mesh_chunk(labels, set, affine, k, c)))
-                .collect()
-        } else {
-            bricks
-                .into_par_iter()
-                .map(|c| (c, mesh_chunk(&pooled, set, affine, k, c)))
-                .collect()
+                .collect(),
         };
         let n = done.len();
         for (c, chunk) in done {
@@ -521,6 +692,7 @@ impl SurfaceMesher {
     /// Mesh everything from scratch.
     pub fn rebuild<L: LabelSource + Sync + ?Sized>(&mut self, labels: &L) {
         self.chunks.clear();
+        self.pooled = (self.level == 1).then(|| LabelSnapshot::pooled(labels, &self.set));
         let all = self.all_bricks();
         self.remesh(labels, all);
     }
@@ -536,8 +708,12 @@ impl SurfaceMesher {
     ) -> usize {
         let b = self.grid.bricks.map(|x| x as i64);
         let mut todo = BTreeSet::new();
+        let fine: BTreeSet<BrickCoord> = dirty.into_iter().collect();
+        if let Some(p) = &mut self.pooled {
+            p.repool(labels, &self.set, &fine);
+        }
         // Full-resolution brick coordinates → this level's.
-        let dirty: BTreeSet<BrickCoord> = dirty
+        let dirty: BTreeSet<BrickCoord> = fine
             .into_iter()
             .map(|c| BrickCoord(c.0.map(|x| x >> self.level)))
             .collect();
@@ -581,6 +757,7 @@ impl SurfaceMesher {
                         out.positions.push(ch.positions[i]);
                         out.normals.push(ch.normals[i]);
                         out.labels.push(ch.labels[i]);
+                        out.curvature.push(ch.curvature[i]);
                         out.cells.push(ch.cells[i]);
                         (out.positions.len() - 1) as u32
                     })

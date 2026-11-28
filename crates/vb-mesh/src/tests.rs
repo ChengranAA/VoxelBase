@@ -290,7 +290,9 @@ fn sphere_view() -> (SurfaceMesher, Camera) {
 #[test]
 fn a_sphere_renders_as_a_shaded_disc() {
     let (m, cam) = sphere_view();
-    let f = render(m.chunks(), &cam, 200, 160, [1, 2, 3], |_| [200, 100, 50]);
+    let f = render(m.chunks(), &cam, 200, 160, [1, 2, 3], |_, _, _| {
+        [200, 100, 50]
+    });
     assert_eq!((f.width, f.height, f.rgba.len()), (200, 160, 200 * 160 * 4));
     // Projected radius ≈ 10 mm × (160 / 40) px/mm = 40 px.
     let expected = std::f64::consts::PI * 40.0f64.powi(2);
@@ -307,7 +309,7 @@ fn a_sphere_renders_as_a_shaded_disc() {
 #[test]
 fn picking_returns_the_front_surface_point() {
     let (m, cam) = sphere_view();
-    let f = render(m.chunks(), &cam, 200, 160, [0; 3], |_| [255; 3]);
+    let f = render(m.chunks(), &cam, 200, 160, [0; 3], |_, _, _| [255; 3]);
     let p = f.pick(100, 80).expect("hit");
     let (_, _, fwd) = cam.basis();
     let d = [0, 1, 2].map(|a| p[a] - 20.0);
@@ -338,7 +340,13 @@ fn nearer_surfaces_hide_farther_ones() {
             pitch: 0.0,
             radius: 32.0,
         };
-        let colours = |l: u16| if l == 1 { [255, 0, 0] } else { [0, 0, 255] };
+        let colours = |_: usize, c: &Chunk, i: usize| {
+            if c.labels[i] == 1 {
+                [255, 0, 0]
+            } else {
+                [0, 0, 255]
+            }
+        };
         let f = render(m.chunks(), &cam, 100, 100, [0; 3], colours);
         let i = 4 * (50 * 100 + 50);
         let px = &f.rgba[i..i + 3];
@@ -353,10 +361,10 @@ fn nearer_surfaces_hide_farther_ones() {
 #[test]
 fn orbiting_keeps_a_sphere_the_same_size() {
     let (m, mut cam) = sphere_view();
-    let base = render(m.chunks(), &cam, 120, 120, [0; 3], |_| [255; 3]).covered() as f64;
+    let base = render(m.chunks(), &cam, 120, 120, [0; 3], |_, _, _| [255; 3]).covered() as f64;
     for _ in 0..5 {
         cam.orbit(37.0, -23.0);
-        let n = render(m.chunks(), &cam, 120, 120, [0; 3], |_| [255; 3]).covered() as f64;
+        let n = render(m.chunks(), &cam, 120, 120, [0; 3], |_, _, _| [255; 3]).covered() as f64;
         assert!((n / base - 1.0).abs() < 0.05);
     }
     // Pitch is clamped short of the poles.
@@ -495,4 +503,194 @@ fn a_snapshot_meshes_like_its_source() {
     // empty_like keeps the configuration but no surface.
     let e = m.empty_like();
     assert_eq!((e.triangle_count(), e.level(), e.smoothing), (0, 0, 2));
+}
+
+// --- Curvature ---------------------------------------------------------------
+
+fn mean_curvature_near(m: &Chunk, c: [f64; 3], r_mm: f64, tol: f64) -> f64 {
+    let ks: Vec<f64> = m
+        .positions
+        .iter()
+        .zip(&m.curvature)
+        .filter(|(p, _)| {
+            ((0..3)
+                .map(|a| (p[a] as f64 - c[a]).powi(2))
+                .sum::<f64>()
+                .sqrt()
+                - r_mm)
+                .abs()
+                < tol
+        })
+        .map(|(_, &k)| k as f64)
+        .collect();
+    assert!(ks.len() > 50);
+    ks.iter().sum::<f64>() / ks.len() as f64
+}
+
+#[test]
+fn curvature_of_a_ball_is_one_over_its_radius() {
+    for (r_vox, sp) in [(8.0, 1.0), (14.0, 0.7)] {
+        let c = [24.0, 24.0, 24.0];
+        let l = volume([48, 48, 48], [sp; 3], ball(c, r_vox));
+        let w = mesher(&l, LabelSet::NonZero).welded();
+        let r_mm = r_vox * sp;
+        let k = mean_curvature_near(&w, c.map(|x| x * sp), r_mm, 1.5 * sp);
+        // Estimator reads ~20 % high on voxel spheres (see mesh_chunk).
+        let kr = k * r_mm;
+        assert!((0.9..1.5).contains(&kr), "R = {r_mm} mm: k·R = {kr}");
+    }
+    // Scale: a sphere twice as big is half as curved.
+    let k_of = |r: f64| {
+        let l = volume([48, 48, 48], [1.0; 3], ball([24.0; 3], r));
+        let w = mesher(&l, LabelSet::NonZero).welded();
+        w.curvature.iter().map(|&k| k as f64).sum::<f64>() / w.curvature.len() as f64
+    };
+    let ratio = k_of(8.0) / k_of(16.0);
+    assert!((1.8..2.3).contains(&ratio), "{ratio}");
+}
+
+#[test]
+fn a_cavity_curves_the_other_way() {
+    // Everything inside the box except a spherical hole: the hole's wall is concave.
+    let c = [24.0; 3];
+    let l = volume([48, 48, 48], [1.0; 3], move |p| 1 - ball(c, 9.0)(p));
+    let w = mesher(&l, LabelSet::NonZero).welded();
+    let k = mean_curvature_near(&w, c, 9.0, 1.5);
+    assert!((-1.5..-0.9).contains(&(k * 9.0)), "{k}");
+}
+
+// --- Topology ----------------------------------------------------------------
+
+#[test]
+fn a_ball_is_one_genus_zero_component_without_issues() {
+    let l = volume([40, 40, 40], [1.0; 3], ball([20.0; 3], 10.0));
+    let t = mesher(&l, LabelSet::NonZero).topology();
+    assert_eq!(t.components.len(), 1);
+    let c = &t.components[0];
+    assert_eq!((c.euler, c.closed, c.genus), (2, true, Some(0)));
+    assert!(
+        (c.area_mm2 / (4.0 * std::f64::consts::PI * 100.0) - 1.0).abs() < 0.15,
+        "{}",
+        c.area_mm2
+    );
+    assert_eq!(t.bad_edges, 0);
+    assert!(t.issues.is_empty());
+}
+
+fn torus(c: [f64; 3], big: f64, small: f64) -> impl Fn([f64; 3]) -> u16 {
+    move |p| {
+        let q = ((p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2)).sqrt() - big;
+        u16::from(q * q + (p[2] - c[2]).powi(2) <= small * small)
+    }
+}
+
+#[test]
+fn a_handle_is_reported_and_disappears_when_filled() {
+    let c = [24.0, 24.0, 12.0];
+    let mut l = volume([48, 48, 24], [1.0; 3], torus(c, 10.0, 4.0));
+    let mut m = mesher(&l, LabelSet::NonZero);
+    let t = m.topology();
+    assert_eq!(t.components.len(), 1);
+    assert_eq!(t.components[0].genus, Some(1));
+    let handle = t
+        .issues
+        .iter()
+        .find(|i| matches!(i.kind, IssueKind::Handle { genus: 1 }))
+        .expect("handle");
+    // The anchor lies on the surface.
+    let a = handle.at;
+    let q = ((a[0] - c[0]).powi(2) + (a[1] - c[1]).powi(2)).sqrt() - 10.0;
+    assert!((q * q + (a[2] - c[2]).powi(2)).sqrt() < 5.5);
+    // Fill the hole: genus 0, incrementally.
+    let mut writes = Vec::new();
+    for z in 9..16u32 {
+        for y in 14..35u32 {
+            for x in 14..35u32 {
+                if ((x as f64 - c[0]).powi(2) + (y as f64 - c[1]).powi(2)).sqrt() < 10.0 {
+                    writes.push(([x, y, z], 1u16));
+                }
+            }
+        }
+    }
+    l.apply(&StrokeOp {
+        id: OpId {
+            lamport: 5,
+            author: 1,
+        },
+        base: 0,
+        writes,
+    });
+    let dirty = l.take_dirty();
+    m.update(&l, dirty);
+    let t = m.topology();
+    assert_eq!(t.components[0].genus, Some(0));
+    assert!(t.issues.is_empty(), "{:?}", t.issues);
+}
+
+#[test]
+fn small_islands_are_reported_where_they_are() {
+    let l = volume([60, 40, 40], [1.0; 3], |p| {
+        ball([20.0; 3], 12.0)(p) | ball([50.0, 20.0, 20.0], 1.5)(p)
+    });
+    let t = mesher(&l, LabelSet::NonZero).topology();
+    assert_eq!(t.components.len(), 2);
+    assert!(t.components[0].area_mm2 > t.components[1].area_mm2);
+    let islands: Vec<_> = t
+        .issues
+        .iter()
+        .filter(|i| matches!(i.kind, IssueKind::Island { .. }))
+        .collect();
+    assert_eq!(islands.len(), 1);
+    let at = islands[0].at;
+    assert!(
+        (at[0] - 50.0).abs() < 3.0 && (at[1] - 20.0).abs() < 3.0,
+        "{at:?}"
+    );
+}
+
+#[test]
+fn voxels_touching_along_an_edge_are_flagged() {
+    // Two blocks sharing only one voxel edge.
+    let l = volume([20, 20, 20], [1.0; 3], |p| {
+        let a = (4.0..10.0).contains(&p[0])
+            && (4.0..10.0).contains(&p[1])
+            && (4.0..14.0).contains(&p[2]);
+        let b = (10.0..16.0).contains(&p[0])
+            && (10.0..16.0).contains(&p[1])
+            && (4.0..14.0).contains(&p[2]);
+        u16::from(a || b)
+    });
+    let mut m = SurfaceMesher::new(l.dims(), l.affine, LabelSet::NonZero);
+    m.smoothing = 0;
+    m.rebuild(&l);
+    let t = m.topology();
+    let nm: usize = t
+        .issues
+        .iter()
+        .filter_map(|i| match i.kind {
+            IssueKind::NonManifold { count } => Some(count),
+            _ => None,
+        })
+        .sum();
+    assert!(t.bad_edges > 0 && nm == t.bad_edges, "{t:?}");
+    // Reported near the shared edge (x = y = 10).
+    let at = t
+        .issues
+        .iter()
+        .find(|i| matches!(i.kind, IssueKind::NonManifold { .. }))
+        .unwrap()
+        .at;
+    assert!(
+        (at[0] - 9.5).abs() < 2.0 && (at[1] - 9.5).abs() < 2.0,
+        "{at:?}"
+    );
+}
+
+#[test]
+fn an_empty_surface_has_no_topology() {
+    let l = volume([10, 10, 10], [1.0; 3], |_| 0);
+    assert_eq!(
+        mesher(&l, LabelSet::NonZero).topology(),
+        Topology::default()
+    );
 }

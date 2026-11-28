@@ -6570,6 +6570,7 @@ dependencies = [
  "gpui",
  "image",
  "log",
+ "rayon",
  "vb-core",
  "vb-layers",
  "vb-mesh",

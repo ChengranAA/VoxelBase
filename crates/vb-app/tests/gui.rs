@@ -695,3 +695,33 @@ fn surface_view_picks_and_rotates() {
     );
     s.capture_matching("surface_rotated", &model.compose_cpu(W, H));
 }
+
+/// 3D QC: colouring keys and the topology check (whose jumps move the
+/// slices exactly as in the model).
+#[test]
+fn qc_colouring_and_topology() {
+    if std::env::var_os("VB_GUI_TEST").is_none() {
+        eprintln!("skipping GUI test (set VB_GUI_TEST=1)");
+        return;
+    }
+    let (img, lab) = mp2rage_phantom();
+    let mut model = Viewer::new(img, Some(lab));
+    let layout = Layout::new(W, H);
+    let s = Session::start();
+    model.update_surface();
+    s.capture_matching("qc_start", &model.compose_cpu(W, H));
+    s.key("j");
+    s.capture_matching("qc_thickness", &model.compose_cpu(W, H));
+    s.key("j");
+    s.capture_matching("qc_curvature", &model.compose_cpu(W, H));
+    // Topology: check, then (if anything is found) jump to the first issue.
+    s.key("q");
+    model.next_topology_issue();
+    s.capture_matching("qc_topology", &model.compose_cpu(W, H));
+    if model.topology().is_some_and(|(t, _)| t.issues.len() > 1) {
+        s.key("q");
+        model.next_topology_issue();
+        s.capture_matching("qc_next_issue", &model.compose_cpu(W, H));
+    }
+    let _ = layout;
+}

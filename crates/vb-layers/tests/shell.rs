@@ -206,6 +206,11 @@ fn incremental_update_equals_full_recompute() {
                         fresh.depth(v).map(f32::to_bits),
                         "{method:?} depth at {v:?}"
                     );
+                    assert_eq!(
+                        f.thickness(v).map(f32::to_bits),
+                        fresh.thickness(v).map(f32::to_bits),
+                        "{method:?} thickness at {v:?}"
+                    );
                 }
             }
         }
@@ -215,5 +220,74 @@ fn incremental_update_equals_full_recompute() {
             fresh.label(v),
             vb_core::SEQUENTIAL_LABEL_BASE + fresh.layer(v)
         );
+    }
+}
+
+#[test]
+fn thickness_matches_the_shell() {
+    let rim = shell();
+    let mut f = LayerField::new(rim.dims, rim.affine, params(Method::Equidistant));
+    f.compute_all(&LabelVolume::from_dense(&rim));
+    let gm = gm_voxels(&rim);
+    let t: Vec<f64> = gm
+        .iter()
+        .filter_map(|&v| f.thickness(v))
+        .map(f64::from)
+        .collect();
+    assert!(
+        t.len() > gm.len() * 9 / 10,
+        "most GM voxels have a thickness"
+    );
+    let mean = t.iter().sum::<f64>() / t.len() as f64;
+    // Distances run to the border voxels' centres, half a voxel beyond each surface.
+    assert!(
+        (mean - (R2 - R1)).abs() < 1.2,
+        "mean thickness {mean} vs {}",
+        R2 - R1
+    );
+    // Border voxels are not GM but take the nearby value.
+    let border = (0..N)
+        .map(|x| [x, N / 2, N / 2])
+        .find(|&v| rim.get(v) == 2)
+        .unwrap();
+    assert!(f.thickness(border).is_none());
+    let near = f.thickness_near(border).unwrap() as f64;
+    assert!((near - (R2 - R1)).abs() < 2.0, "{near}");
+    // Outside cortex: nothing.
+    assert!(f.thickness_near([0, 0, 0]).is_none());
+}
+
+#[test]
+fn tiled_full_computation_equals_one_box() {
+    // Large enough for several tiles along x.
+    let rim = shell();
+    let mut big = Volume::filled(Dims([300, N, N]), rim.affine, 0u16);
+    for z in 0..N {
+        for y in 0..N {
+            for x in 0..N {
+                let l = rim.get([x, y, z]);
+                big.set([x, y, z], l);
+                big.set([x + 200, y, z], l);
+            }
+        }
+    }
+    let labels = LabelVolume::from_dense(&big);
+    for method in [Method::Equidistant, Method::Equivolume] {
+        let mut tiled = LayerField::new(big.dims, big.affine, params(method));
+        tiled.compute_all(&labels);
+        let mut one = LayerField::new(big.dims, big.affine, params(method));
+        one.compute_all_untiled(&labels);
+        for z in (0..N).step_by(2) {
+            for y in (0..N).step_by(2) {
+                for x in 0..300 {
+                    let v = [x, y, z];
+                    assert_eq!(tiled.layer(v), one.layer(v), "{method:?} {v:?}");
+                    assert_eq!(
+                        tiled.thickness(v).map(f32::to_bits),
+                        one.thickness(v).map(f32::to_bits)
+                    );
+                }
+            }
+        }
     }
 }

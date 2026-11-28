@@ -107,17 +107,21 @@ impl Frame {
 struct Projected {
     xy: Vec<[f32; 2]>,
     z: Vec<f32>,
+    rgb: Vec<[f32; 3]>,
 }
 
 /// Render `chunks` with flat-ish Lambert shading (two-sided, headlight).
-/// `color` maps a vertex label to RGB.
+/// `color(k, chunk, i)` is the RGB of vertex `i` of `chunk`, the `k`-th of
+/// `chunks` (e.g. from its
+/// label, curvature or a thickness lookup); colours are interpolated
+/// across triangles.
 pub fn render<'a>(
     chunks: impl IntoIterator<Item = &'a Chunk>,
     camera: &Camera,
     width: u32,
     height: u32,
     background: [u8; 3],
-    color: impl Fn(u16) -> [u8; 3] + Sync,
+    color: impl Fn(usize, &Chunk, usize) -> [u8; 3] + Sync,
 ) -> Frame {
     let chunks: Vec<&Chunk> = chunks.into_iter().collect();
     let (right, up, forward) = camera.basis();
@@ -125,7 +129,8 @@ pub fn render<'a>(
     let (cx, cy) = (width as f64 / 2.0, height as f64 / 2.0);
     let projected: Vec<Projected> = chunks
         .par_iter()
-        .map(|ch| {
+        .enumerate()
+        .map(|(k, ch)| {
             let mut xy = Vec::with_capacity(ch.positions.len());
             let mut z = Vec::with_capacity(ch.positions.len());
             for p in &ch.positions {
@@ -136,7 +141,10 @@ pub fn render<'a>(
                 ]);
                 z.push(dot(d, forward) as f32);
             }
-            Projected { xy, z }
+            let rgb = (0..ch.positions.len())
+                .map(|i| color(k, ch, i).map(f32::from))
+                .collect();
+            Projected { xy, z, rgb }
         })
         .collect();
     let light = forward.map(|v| -v as f32);
@@ -188,7 +196,7 @@ pub fn render<'a>(
             let y1 = (y0 + band).min(h);
             // Normal of the nearest surface, for shading after the depth pass.
             let mut nrm = vec![[0f32; 3]; w * (y1 - y0)];
-            let mut lab = vec![0u16; w * (y1 - y0)];
+            let mut col = vec![[0f32; 3]; w * (y1 - y0)];
             for ((ch, pr), bins) in chunks.iter().zip(&projected).zip(&bins) {
                 for &ti in &bins[bi] {
                     let t = &ch.indices[3 * ti as usize..3 * ti as usize + 3];
@@ -231,14 +239,8 @@ pub fn render<'a>(
                             nrm[i] = [0, 1, 2].map(|k| w0 * na[k] + w1 * nb[k] + w2 * nc[k]);
                             let (qa, qb, qc) = (ch.positions[a], ch.positions[b], ch.positions[c]);
                             world[i] = [0, 1, 2].map(|k| w0 * qa[k] + w1 * qb[k] + w2 * qc[k]);
-                            // Label of the nearest corner.
-                            lab[i] = if w0 >= w1 && w0 >= w2 {
-                                ch.labels[a]
-                            } else if w1 >= w2 {
-                                ch.labels[b]
-                            } else {
-                                ch.labels[c]
-                            };
+                            let (ca, cb, cc) = (pr.rgb[a], pr.rgb[b], pr.rgb[c]);
+                            col[i] = [0, 1, 2].map(|k| w0 * ca[k] + w1 * cb[k] + w2 * cc[k]);
                         }
                     }
                 }
@@ -253,9 +255,9 @@ pub fn render<'a>(
                 let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
                 let lambert = ((n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / len).abs();
                 let shade = 0.22 + 0.78 * lambert;
-                let c = color(lab[i]);
+                let c = col[i];
                 for k in 0..3 {
-                    px[k] = (c[k] as f32 * shade).round().min(255.0) as u8;
+                    px[k] = (c[k] * shade).round().clamp(0.0, 255.0) as u8;
                 }
                 px[3] = 255;
             }
