@@ -131,7 +131,7 @@ pub fn convert_nifti(
         }
         let depth = slab.len() / (nx as usize * ny as usize);
         for (i, v) in slab.iter().enumerate() {
-            if (seen + i) % stride == 0 && v.is_finite() {
+            if (seen + i).is_multiple_of(stride) && v.is_finite() {
                 samples.push(*v);
             }
         }
@@ -144,7 +144,7 @@ pub fn convert_nifti(
             let (x0, y0) = (bx as usize * s, by as usize * s);
             for z in 0..depth {
                 for y in 0..s.min(ny as usize - y0) {
-                    let src_row = (x0 + nx as usize * (y0 + y + ny as usize * z)) as usize;
+                    let src_row = x0 + nx as usize * (y0 + y + ny as usize * z);
                     let w = s.min(nx as usize - x0);
                     let dst_row = s * (y + s * z);
                     brick[dst_row..dst_row + w].copy_from_slice(&slab[src_row..src_row + w]);

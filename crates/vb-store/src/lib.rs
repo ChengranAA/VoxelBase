@@ -36,6 +36,7 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 
 /// Affine of resolution `level` given the full-resolution affine: voxel
 /// `i` at level `l` is centred on full-resolution coordinate `2^l·i + (2^l−1)/2`.
+#[allow(clippy::needless_range_loop)]
 pub fn level_affine(base: &vb_core::Affine, level: u32) -> vb_core::Affine {
     let s = (1u64 << level) as f64;
     let t = (s - 1.0) / 2.0;

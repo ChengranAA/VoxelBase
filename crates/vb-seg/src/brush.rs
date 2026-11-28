@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use vb_core::{Dims, Volume, Voxel};
+use vb_core::{Dims, IntensitySource, Voxel};
 
 use crate::labels::LabelVolume;
 
@@ -37,12 +37,16 @@ fn sphere_iter(
 /// Mean and standard deviation of finite voxels within `radius_mm` of
 /// `center` (at least one voxel radius). Sigma is floored so a perfectly
 /// flat neighbourhood still admits tiny noise.
-pub fn local_stats(image: &Volume<f32>, center: Voxel, radius_mm: f64) -> Option<(f64, f64)> {
+pub fn local_stats(
+    image: &dyn IntensitySource,
+    center: Voxel,
+    radius_mm: f64,
+) -> Option<(f64, f64)> {
     let spacing = image.spacing();
     let min_sp = spacing.iter().cloned().fold(f64::INFINITY, f64::min);
     let (mut n, mut sum, mut sum2) = (0usize, 0f64, 0f64);
-    for v in sphere_iter(center, radius_mm.max(min_sp), spacing, image.dims) {
-        let x = image.get(v) as f64;
+    for v in sphere_iter(center, radius_mm.max(min_sp), spacing, image.dims()) {
+        let x = image.value(v) as f64;
         if x.is_finite() {
             n += 1;
             sum += x;
@@ -87,7 +91,7 @@ impl Default for AdaptiveBrush {
 }
 
 impl AdaptiveBrush {
-    pub fn voxels(&self, image: &Volume<f32>, center: Voxel) -> Vec<Voxel> {
+    pub fn voxels(&self, image: &dyn IntensitySource, center: Voxel) -> Vec<Voxel> {
         let Some((mean, sigma)) = local_stats(image, center, self.sample_radius_mm) else {
             return Vec::new();
         };
@@ -97,12 +101,12 @@ impl AdaptiveBrush {
 
     fn grow(
         &self,
-        image: &Volume<f32>,
+        image: &dyn IntensitySource,
         center: Voxel,
         spacing: [f64; 3],
         accept: impl Fn(f64) -> bool,
     ) -> Vec<Voxel> {
-        let dims = image.dims;
+        let dims = image.dims();
         let half = [0, 1, 2].map(|a| (self.radius_mm / spacing[a]).floor() as i64);
         let side = half.map(|h| (2 * h + 1) as usize);
         let local = |p: [i64; 3]| {
@@ -141,7 +145,7 @@ impl AdaptiveBrush {
                 }
                 seen[li] = true;
                 let v = q.map(|x| x as u32);
-                if accept(image.get(v) as f64) {
+                if accept(image.value(v) as f64) {
                     out.push(v);
                     queue.push_back(q);
                 }

@@ -6323,6 +6323,7 @@ dependencies = [
  "vb-core",
  "vb-render",
  "vb-seg",
+ "vb-store",
 ]
 
 [[package]]

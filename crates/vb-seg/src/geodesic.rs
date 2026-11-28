@@ -11,7 +11,7 @@
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use vb_core::{Volume, Voxel};
+use vb_core::{IntensitySource, Voxel};
 
 use crate::brush::local_stats;
 
@@ -38,13 +38,13 @@ impl Default for GeodesicBrush {
 }
 
 impl GeodesicBrush {
-    pub fn voxels(&self, image: &Volume<f32>, center: Voxel) -> Vec<Voxel> {
+    pub fn voxels(&self, image: &dyn IntensitySource, center: Voxel) -> Vec<Voxel> {
         let Some((_, sigma)) = local_stats(image, center, self.sample_radius_mm) else {
             return Vec::new();
         };
         let tol = self.noise_k * sigma;
         let spacing = image.spacing();
-        let dims = image.dims;
+        let dims = image.dims();
         let half = [0, 1, 2].map(|a| (self.radius_mm / spacing[a]).floor() as i64);
         let side = half.map(|h| (2 * h + 1) as usize);
         let c = center.map(|x| x as i64);
@@ -81,13 +81,13 @@ impl GeodesicBrush {
                 continue;
             }
             out.push(p.map(|x| x as u32));
-            let ip = image.get(p.map(|x| x as u32)) as f64;
+            let ip = image.value(p.map(|x| x as u32)) as f64;
             for &(o, len) in &neighbours {
                 let q = [p[0] + o[0], p[1] + o[1], p[2] + o[2]];
                 if !in_box(q) {
                     continue;
                 }
-                let jump = (image.get(q.map(|x| x as u32)) as f64 - ip).abs();
+                let jump = (image.value(q.map(|x| x as u32)) as f64 - ip).abs();
                 let excess = ((jump - tol) / tol).max(0.0);
                 let nd = d + len * (1.0 + self.edge_weight * excess);
                 let li = local(q);

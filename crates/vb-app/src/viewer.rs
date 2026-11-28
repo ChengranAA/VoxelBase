@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use vb_core::{BrickCoord, LabelSource, Volume, Voxel};
+use std::sync::Arc;
+
+use vb_core::{BrickCoord, IntensitySource, LabelSource, Volume, Voxel};
 use vb_render::{Colormap, Image, Plane, View};
 use vb_seg::{LabelVolume, Replica, StrokeOp};
 
@@ -38,7 +40,7 @@ const BRUSH_RING: [u8; 3] = [120, 220, 255];
 
 /// Everything that determines the picture and what input does.
 pub struct Viewer {
-    pub image: Volume<f32>,
+    pub image: Arc<dyn IntensitySource>,
     /// The local replica of the (possibly shared) segmentation.
     pub seg: Replica,
     /// Crosshair position, world mm.
@@ -66,11 +68,24 @@ pub struct Viewer {
 }
 
 impl Viewer {
+    /// In-memory volume (window from its histogram).
     pub fn new(image: Volume<f32>, labels: Option<Volume<u16>>) -> Self {
-        let [nx, ny, nz] = image.dims.0.map(|d| d as f64 - 1.0);
+        let window = auto_window(&image);
+        Self::with_source(Arc::new(image), window, labels)
+    }
+
+    /// Any intensity source, e.g. an out-of-core brick store.
+    pub fn with_source(
+        image: Arc<dyn IntensitySource>,
+        window: (f32, f32),
+        labels: Option<Volume<u16>>,
+    ) -> Self {
+        let dims = image.dims();
+        let affine = image.affine();
+        let [nx, ny, nz] = dims.0.map(|d| d as f64 - 1.0);
         let corners: Vec<[f64; 3]> = (0..8)
             .map(|c| {
-                image.affine.apply([
+                affine.apply([
                     if c & 1 != 0 { nx } else { 0.0 },
                     if c & 2 != 0 { ny } else { 0.0 },
                     if c & 4 != 0 { nz } else { 0.0 },
@@ -91,13 +106,12 @@ impl Viewer {
             .iter()
             .cloned()
             .fold(f64::INFINITY, f64::min);
-        let window = auto_window(&image);
         let labels = match &labels {
             Some(l) => LabelVolume::from_dense(l),
-            None => LabelVolume::new(image.dims, image.affine),
+            None => LabelVolume::new(dims, affine),
         };
         // Start the crosshair on a voxel centre, not between slices.
-        let cursor = image.affine.apply(image.dims.0.map(|d| (d / 2) as f64));
+        let cursor = affine.apply(dims.0.map(|d| (d / 2) as f64));
         Self {
             seg: Replica::new(1, labels),
             image,
@@ -206,15 +220,15 @@ impl Viewer {
 
     pub fn reset_view(&mut self) {
         self.zoom = 1.0;
-        let d = self.image.dims.0.map(|d| (d as f64 - 1.0) / 2.0);
-        self.pan = self.image.affine.apply(d);
+        let d = self.image.dims().0.map(|d| (d as f64 - 1.0) / 2.0);
+        self.pan = self.image.affine().apply(d);
     }
 
     /// Voxel containing world point `p`, if inside the volume.
     pub fn voxel_at(&self, p: [f64; 3]) -> Option<Voxel> {
-        let inv = self.image.affine.inverse()?;
+        let inv = self.image.affine().inverse()?;
         let v = inv.apply(p).map(|x| (x + 0.5).floor() as i64);
-        self.image.dims.contains(v).then(|| v.map(|x| x as u32))
+        self.image.dims().contains(v).then(|| v.map(|x| x as u32))
     }
 
     /// Voxel under the crosshair, if inside the volume.
@@ -252,7 +266,7 @@ impl Viewer {
                     v[0],
                     v[1],
                     v[2],
-                    self.image.get(v),
+                    self.image.value(v),
                     self.labels().label(v)
                 );
             }
@@ -305,7 +319,7 @@ impl Viewer {
         let labels = self.labels();
         let labels = self.show_labels.then_some(&labels as &dyn LabelSource);
         self.compose(width, height, |v| {
-            vb_render::render_cpu(&self.image, labels, v)
+            vb_render::render_cpu(&*self.image, labels, v)
         })
     }
 
@@ -405,8 +419,10 @@ mod tests {
     #[test]
     fn auto_window_ignores_extremes() {
         let v = viewer();
-        let (lo, hi) = auto_window(&v.image);
-        let (min, max) = v.image.range();
+        let (img, _) = mp2rage_phantom();
+        let (lo, hi) = auto_window(&img);
+        let (min, max) = img.range();
+        let _ = v;
         assert!(
             lo > min && hi < max && hi > 3000.0,
             "{lo} {hi} ({min} {max})"

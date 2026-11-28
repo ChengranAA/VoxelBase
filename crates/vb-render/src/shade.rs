@@ -87,7 +87,7 @@ pub(crate) fn shade(
     p: &Params,
     x: u32,
     y: u32,
-    sample: impl Fn(usize) -> f32,
+    sample: impl Fn([u32; 3]) -> f32,
     label: impl Fn([u32; 3]) -> u32,
 ) -> u32 {
     let fx = x as f32 + 0.5;
@@ -97,9 +97,8 @@ pub(crate) fn shade(
     let inside = (0..3).all(|a| vox[a] >= 0.0 && vox[a] < p.dims[a] as f32);
     if inside {
         let [i, j, k] = vox.map(|v| v as usize);
-        let idx = i + p.dims[0] as usize * (j + p.dims[1] as usize * k);
         let (lo, hi) = (p.window[0], p.window[1]);
-        let t = clamp01((sample(idx) - lo) / (hi - lo).max(1e-20));
+        let t = clamp01((sample([i as u32, j as u32, k as u32]) - lo) / (hi - lo).max(1e-20));
         c = colormap(p.size[2], t);
         if p.dims[3] != 0 {
             let l = label([i as u32, j as u32, k as u32]);

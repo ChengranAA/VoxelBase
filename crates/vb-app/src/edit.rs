@@ -270,24 +270,25 @@ impl Viewer {
         };
         let e = &self.edit;
         let spacing = self.image.spacing();
+        let dims = self.image.dims();
         let r = e.radius_mm;
 
         let writes: Vec<(Voxel, u16)> = match e.tool {
             Tool::Navigate => return false,
             Tool::Paint(kind) => {
                 let voxels = match kind {
-                    BrushKind::Sphere => brush::sphere(center, r, spacing, self.image.dims),
+                    BrushKind::Sphere => brush::sphere(center, r, spacing, dims),
                     BrushKind::Adaptive => AdaptiveBrush {
                         radius_mm: r,
                         sample_radius_mm: r.min(0.8),
                         k: e.adaptive_k,
                     }
-                    .voxels(&self.image, center),
+                    .voxels(&*self.image, center),
                     BrushKind::Geodesic => GeodesicBrush {
                         radius_mm: r,
                         ..Default::default()
                     }
-                    .voxels(&self.image, center),
+                    .voxels(&*self.image, center),
                 };
                 let l = e.paint_label();
                 voxels.into_iter().map(|v| (v, l)).collect()
@@ -322,7 +323,7 @@ impl Viewer {
         // paints exactly the voxels visible in the pane.
         let n = normal(stroke.plane);
         let on_slice = |v: Voxel| {
-            let p = self.image.affine.apply(v.map(|x| x as f64));
+            let p = self.image.affine().apply(v.map(|x| x as f64));
             let d = dot([p[0] - w[0], p[1] - w[1], p[2] - w[2]], n);
             self.voxel_at([p[0] - d * n[0], p[1] - d * n[1], p[2] - d * n[2]]) == Some(v)
         };
@@ -431,7 +432,7 @@ mod tests {
         let (_, r) = l.panes[0];
         let view = v.view(Plane::Axial, r);
         // Just outside the GM shell, so the brush covers labelled and background voxels.
-        let gm = v.image.affine.apply([48.0 + 0.88 * 40.0, 48.0, 40.0]);
+        let gm = v.image.affine().apply([48.0 + 0.88 * 40.0, 48.0, 40.0]);
         let (px, py) = view.world_to_pixel(gm);
         v.edit.label = 7;
         v.edit.radius_mm = 4.0;
@@ -447,7 +448,7 @@ mod tests {
         );
         // ...although the brush did cover labelled voxels.
         let c = v.voxel_at(gm).unwrap();
-        let covered = brush::sphere(c, 4.0, v.image.spacing(), v.image.dims);
+        let covered = brush::sphere(c, 4.0, v.image.spacing(), v.image.dims());
         assert!(covered.iter().any(|&p| orig.get(p) != 0 && p[2] == c[2]));
     }
 
@@ -461,7 +462,7 @@ mod tests {
         let p = painted(&v, 7);
         assert!(p.len() > 50);
         assert!(
-            p.iter().all(|&q| v.image.get(q) > 2500.0),
+            p.iter().all(|&q| v.image.value(q) > 2500.0),
             "no GM/CSF voxels"
         );
     }
@@ -474,7 +475,7 @@ mod tests {
         // A point just outside the WM border (in GM), on the axial pane.
         let (_, r) = l.panes[0];
         let view = v.view(Plane::Axial, r);
-        let p = v.image.affine.apply([48.0 + 0.62 * 40.0, 48.0, 40.0]);
+        let p = v.image.affine().apply([48.0 + 0.62 * 40.0, 48.0, 40.0]);
         let (px, py) = view.world_to_pixel(p);
         let before = painted(&v, rim::WM_BORDER).len();
         v.pointer_down(&l, px as f64, py as f64, Button::Primary);

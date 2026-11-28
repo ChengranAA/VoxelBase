@@ -17,14 +17,18 @@ pub use gpu::{GpuContext, GpuError, SliceRenderer};
 pub use image::{Diff, Image, ImageError};
 pub use view::{Colormap, Plane, View};
 
-use vb_core::{LabelSource, Volume};
+use vb_core::{IntensitySource, LabelSource};
 
 /// CPU reference renderer. Same math as the GPU shader.
-pub fn render_cpu(volume: &Volume<f32>, labels: Option<&dyn LabelSource>, view: &View) -> Image {
+pub fn render_cpu(
+    volume: &dyn IntensitySource,
+    labels: Option<&dyn LabelSource>,
+    view: &View,
+) -> Image {
     if let Some(l) = labels {
-        assert_eq!(l.dims(), volume.dims, "labels must share the image grid");
+        assert_eq!(l.dims(), volume.dims(), "labels must share the image grid");
     }
-    let p = shade::Params::new(view, volume.dims.0, &volume.affine, labels.is_some());
+    let p = shade::Params::new(view, volume.dims().0, &volume.affine(), labels.is_some());
     let mut px = Vec::with_capacity((view.width * view.height) as usize);
     for y in 0..view.height {
         for x in 0..view.width {
@@ -32,7 +36,7 @@ pub fn render_cpu(volume: &Volume<f32>, labels: Option<&dyn LabelSource>, view: 
                 &p,
                 x,
                 y,
-                |i| volume.data[i],
+                |v| volume.value(v),
                 |v| labels.map_or(0, |l| l.label(v) as u32),
             ));
         }
@@ -43,7 +47,7 @@ pub fn render_cpu(volume: &Volume<f32>, labels: Option<&dyn LabelSource>, view: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vb_core::{Affine, Dims};
+    use vb_core::{Affine, Dims, Volume};
 
     #[test]
     fn axial_view_samples_expected_voxels() {

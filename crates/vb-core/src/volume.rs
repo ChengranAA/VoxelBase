@@ -64,6 +64,36 @@ impl<T: Copy> Volume<T> {
     }
 }
 
+/// Read access to intensities on a voxel grid, wherever they live: a dense
+/// in-memory volume or an out-of-core brick store. Brushes, the CPU
+/// renderer and the viewer only use this, so volumes larger than memory
+/// work the same way as small ones.
+pub trait IntensitySource: Send + Sync {
+    fn dims(&self) -> Dims;
+    fn affine(&self) -> Affine;
+    fn value(&self, v: Voxel) -> f32;
+
+    /// Voxel size in mm.
+    fn spacing(&self) -> [f64; 3] {
+        self.affine().spacing()
+    }
+}
+
+impl IntensitySource for Volume<f32> {
+    fn dims(&self) -> Dims {
+        self.dims
+    }
+
+    fn affine(&self) -> Affine {
+        self.affine
+    }
+
+    #[inline]
+    fn value(&self, v: Voxel) -> f32 {
+        self.get(v)
+    }
+}
+
 impl Volume<f32> {
     /// Min and max over finite values.
     pub fn range(&self) -> (f32, f32) {

@@ -101,13 +101,13 @@ fn save_path(args: &Args) -> PathBuf {
     }
 }
 
-fn load(args: &Args) -> Result<Viewer, String> {
+fn load(args: &Args) -> Result<(vb_core::Volume<f32>, Viewer), String> {
     let Some(path) = &args.image else {
         if args.labels.is_some() {
             return Err("--labels needs an IMAGE".into());
         }
         let (img, lab) = vb_core::synthetic::mp2rage_phantom();
-        return Ok(Viewer::new(img, Some(lab)));
+        return Ok((img.clone(), Viewer::new(img, Some(lab))));
     };
     let image =
         vb_core::nifti::read_volume(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -124,7 +124,7 @@ fn load(args: &Args) -> Result<Viewer, String> {
         }
         None => None,
     };
-    Ok(Viewer::new(image, labels))
+    Ok((image.clone(), Viewer::new(image, labels)))
 }
 
 enum Backend {
@@ -133,11 +133,11 @@ enum Backend {
 }
 
 impl Backend {
-    fn new(viewer: &Viewer, force_cpu: bool) -> Self {
+    fn new(image: &vb_core::Volume<f32>, viewer: &Viewer, force_cpu: bool) -> Self {
         if force_cpu {
             return Backend::Cpu;
         }
-        match GpuContext::headless().and_then(|ctx| SliceRenderer::new(ctx, &viewer.image)) {
+        match GpuContext::headless().and_then(|ctx| SliceRenderer::new(ctx, image)) {
             Ok(mut r) => {
                 eprintln!(
                     "renderer: GPU {} ({:?})",
@@ -158,7 +158,7 @@ impl Backend {
         match self {
             Backend::Gpu(r) => viewer.compose(w, h, |v: &View| {
                 r.render(v)
-                    .unwrap_or_else(|_| render_cpu(&viewer.image, Some(&viewer.labels()), v))
+                    .unwrap_or_else(|_| render_cpu(&*viewer.image, Some(&viewer.labels()), v))
             }),
             Backend::Cpu => viewer.compose_cpu(w, h),
         }
@@ -412,14 +412,15 @@ fn main() -> ExitCode {
             return ExitCode::from(if e.is_empty() { 0 } else { 2 });
         }
     };
-    let viewer = match load(&args) {
+    let (volume, viewer) = match load(&args) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let backend = Backend::new(&viewer, args.cpu);
+    let backend = Backend::new(&volume, &viewer, args.cpu);
+    drop(volume);
 
     if let Some(out) = &args.screenshot {
         let (w, h) = args.size;

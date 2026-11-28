@@ -11,6 +11,8 @@ use vb_core::{Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, Dims, Vox
 
 use crate::{Result, StoreError};
 
+type BrickCache = LruCache<(u32, BrickCoord), Arc<[f32]>>;
+
 /// One resolution level.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LevelInfo {
@@ -24,7 +26,7 @@ pub struct BrickStore {
     root: PathBuf,
     levels: Vec<LevelInfo>,
     window: (f32, f32),
-    cache: Mutex<LruCache<(u32, BrickCoord), Arc<[f32]>>>,
+    cache: Mutex<BrickCache>,
 }
 
 /// Bricks kept decompressed in memory (~128 KiB each).
@@ -171,6 +173,20 @@ impl BrickStore {
             }
         }
         Ok(out)
+    }
+}
+
+impl vb_core::IntensitySource for BrickStore {
+    fn dims(&self) -> Dims {
+        self.levels[0].dims
+    }
+
+    fn affine(&self) -> Affine {
+        self.levels[0].affine
+    }
+
+    fn value(&self, v: Voxel) -> f32 {
+        BrickStore::value(self, 0, v)
     }
 }
 
