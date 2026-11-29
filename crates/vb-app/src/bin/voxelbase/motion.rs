@@ -141,27 +141,32 @@ pub(crate) fn settle(ph: Phrase, p: f64, i: usize) -> f32 {
     ((p - at) / 0.2).clamp(0.15, 1.0) as f32
 }
 
-/// How long a ripple in the reserve area lasts: two beats.
-pub(crate) fn ripple_life() -> f64 {
-    2.0 * TEMPO.beat()
+/// How long the pointer's touch lingers in the reserve area: one beat.
+pub(crate) fn touch_life() -> f64 {
+    TEMPO.beat()
 }
 
-/// How far a ripple travels in its life, logical px.
-const RIPPLE_REACH: f32 = 150.0;
+/// How far the pointer's touch reaches, logical px (gaussian radius).
+const TOUCH_REACH: f32 = 40.0;
+/// Largest nudge of a dot, logical px.
+const TOUCH_PUSH: f32 = 2.4;
 
-/// The reserve area's dot field (design board "Quiet fill", option A):
-/// brightness of the dot at (`x`, `y`) in an area `h` tall, the `k`-th
-/// dot. Denser than the ground grid and fading out towards the top; while
-/// idle every dot breathes on its own phase; the pointer leaves ripples
-/// (`(x, y, age)`), rings that run out and fade within two beats.
-pub(crate) fn fill_alpha(
+/// One dot of the reserve area's field (design board "Quiet fill", A):
+/// its brightness and a small offset, for the dot at (`x`, `y`) in an area
+/// `h` tall, the `k`-th dot. Denser than the ground grid and fading out
+/// towards the top; while idle every dot breathes on its own phase. Where
+/// the pointer has just been (`touches`: `(x, y, age)`), dots are nudged a
+/// pixel or two away from it with a little seeded trembling and brighten
+/// slightly, settling back within a beat. `clock` drives the trembling.
+pub(crate) fn fill_dot(
     x: f32,
     y: f32,
     h: f32,
     k: usize,
     drift: Option<f64>,
-    ripples: &[(f32, f32, f64)],
-) -> f32 {
+    touches: &[(f32, f32, f64)],
+    clock: f64,
+) -> (f32, f32, f32) {
     // 0 at the bottom edge, 1 at the top.
     let up = (1.0 - y / h.max(1.0)).clamp(0.0, 1.0);
     let fade = if up < 0.45 {
@@ -176,18 +181,35 @@ pub(crate) fn fill_alpha(
         let w = (0.5 - 0.5 * (std::f64::consts::TAU * ph).cos()) as f32;
         a *= 1.0 + fade_in * (w * 0.8 - 0.4);
     }
-    let life = ripple_life();
-    for &(rx, ry, age) in ripples {
+    let life = touch_life();
+    let (mut dx, mut dy, mut weight) = (0.0f32, 0.0f32, 0.0f32);
+    for &(tx, ty, age) in touches {
         if !(0.0..life).contains(&age) {
             continue;
         }
-        let p = (age / life) as f32;
-        let r = p * RIPPLE_REACH;
-        let d = ((x - rx).powi(2) + (y - ry).powi(2)).sqrt();
-        let ring = (-((d - r) / 9.0).powi(2)).exp();
-        a += 0.5 * (1.0 - p) * ring * (0.4 + 0.6 * fade);
+        let fresh = (1.0 - age / life) as f32;
+        let (vx, vy) = (x - tx, y - ty);
+        let d = (vx * vx + vy * vy).sqrt();
+        if d > 3.0 * TOUCH_REACH {
+            continue;
+        }
+        let w = fresh * fresh * (-(d / TOUCH_REACH).powi(2)).exp();
+        if d > 0.01 {
+            dx += vx / d * w;
+            dy += vy / d * w;
+        }
+        weight = weight.max(w);
     }
-    a.min(0.9)
+    if weight > 0.0 {
+        // A little trembling, re-drawn twelve times a second.
+        let frame = (clock * 12.0) as u64;
+        let jx = vb_app::dots::rand(frame, k, 16) as f32 - 0.5;
+        let jy = vb_app::dots::rand(frame, k, 17) as f32 - 0.5;
+        dx = (dx * TOUCH_PUSH + jx * 1.2 * weight).clamp(-TOUCH_PUSH, TOUCH_PUSH);
+        dy = (dy * TOUCH_PUSH + jy * 1.2 * weight).clamp(-TOUCH_PUSH, TOUCH_PUSH);
+        a += 0.1 * weight;
+    }
+    (a.min(0.9), dx, dy)
 }
 
 /// CADENCE along a row of `n` dots, rippling from the right end.
@@ -236,26 +258,31 @@ mod tests {
     }
 
     #[test]
-    fn the_fill_fades_up_ripples_and_breathes() {
+    fn the_fill_fades_up_trembles_and_breathes() {
         let h = 400.0;
-        let bottom = fill_alpha(50.0, 398.0, h, 0, None, &[]);
-        let middle = fill_alpha(50.0, 200.0, h, 0, None, &[]);
-        let top = fill_alpha(50.0, 2.0, h, 0, None, &[]);
+        let at = |x, y, k, drift, touches: &[(f32, f32, f64)]| fill_dot(x, y, h, k, drift, touches, 1.0);
+        let bottom = at(50.0, 398.0, 0, None, &[]).0;
+        let middle = at(50.0, 200.0, 0, None, &[]).0;
+        let top = at(50.0, 2.0, 0, None, &[]).0;
         assert!(bottom > middle && middle > top, "{bottom} {middle} {top}");
         assert!(top < 0.01);
-        // A ripple brightens the dots on its ring, then is gone.
-        let life = ripple_life();
-        let age = life * 0.4;
-        let r = (age / life) as f32 * RIPPLE_REACH;
-        let on = fill_alpha(100.0 + r, 300.0, h, 1, None, &[(100.0, 300.0, age)]);
-        let off = fill_alpha(100.0 + r, 300.0, h, 1, None, &[]);
-        assert!(on > off + 0.1, "{on} {off}");
-        let old = fill_alpha(100.0 + r, 300.0, h, 1, None, &[(100.0, 300.0, life * 1.1)]);
-        assert_eq!(old, off);
+        // Still: no offset.
+        let (_, dx, dy) = at(50.0, 300.0, 1, None, &[]);
+        assert_eq!((dx, dy), (0.0, 0.0));
+        // Just touched: nudged away from the pointer, a little, and brighter.
+        let touch = [(40.0, 300.0, 0.0)];
+        let (a1, dx, dy) = at(60.0, 300.0, 1, None, &touch);
+        assert!(dx > 0.3, "pushed right, away from the pointer: {dx}");
+        assert!(dx.abs() <= TOUCH_PUSH && dy.abs() <= TOUCH_PUSH);
+        assert!(a1 > at(60.0, 300.0, 1, None, &[]).0);
+        // Far away, or a beat later: untouched.
+        assert_eq!(at(260.0, 300.0, 1, None, &touch).1, 0.0);
+        let old = [(40.0, 300.0, touch_life() * 1.01)];
+        assert_eq!(at(60.0, 300.0, 1, None, &old), at(60.0, 300.0, 1, None, &[]));
         // Idle: dots differ from their still brightness, by at most 40 %.
-        let still = fill_alpha(50.0, 380.0, h, 7, None, &[]);
+        let still = at(50.0, 380.0, 7, None, &[]).0;
         let breathing: Vec<f32> = (0..20)
-            .map(|i| fill_alpha(50.0, 380.0, h, 7, Some(2.0 + i as f64 * 0.3), &[]))
+            .map(|i| at(50.0, 380.0, 7, Some(2.0 + i as f64 * 0.3), &[]).0)
             .collect();
         assert!(breathing.iter().any(|a| (a - still).abs() > 0.01));
         assert!(breathing.iter().all(|a| (a - still).abs() <= still * 0.41));

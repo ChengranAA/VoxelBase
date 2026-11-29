@@ -382,8 +382,8 @@ struct VoxelBase {
     top_inset: f64,
     /// The inspector page to return to when a note is cancelled.
     note_return: Option<u8>,
-    /// Ripples left by the pointer in the reserve area (window px, when).
-    fill_ripples: Vec<(f32, f32, std::time::Instant)>,
+    /// Where the pointer just passed in the reserve area (window px, when).
+    fill_touches: Vec<(f32, f32, std::time::Instant)>,
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
     logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
@@ -3052,18 +3052,20 @@ impl VoxelBase {
     }
 
     /// The reserve area under the inspector's cards (board "Quiet fill",
-    /// A): a dot field fading upwards; the pointer leaves ripples; it
-    /// breathes when idle. Pure decoration, it gives way to pages.
+    /// A): a dot field fading upwards; the pointer disturbs the dots near
+    /// it slightly; it breathes when idle. Pure decoration, it gives way to
+    /// pages.
     fn reserve(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let life = motion::ripple_life();
-        let ripples: Vec<(f32, f32, f64)> = self
-            .fill_ripples
+        let life = motion::touch_life();
+        let touches: Vec<(f32, f32, f64)> = self
+            .fill_touches
             .iter()
             .map(|(x, y, t)| (*x, *y, t.elapsed().as_secs_f64()))
             .filter(|r| r.2 < life)
             .collect();
         let drift = self.motion.drifting();
-        let moving = !ripples.is_empty();
+        let moving = !touches.is_empty();
+        let clock = ui::clock();
         div()
             .id("reserve")
             .flex_1()
@@ -3080,22 +3082,28 @@ impl VoxelBase {
                             return;
                         }
                         let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-                        // Ripple centres relative to the area.
                         let local: Vec<(f32, f32, f64)> =
-                            ripples.iter().map(|(x, y, a)| (x - ox, y - oy, *a)).collect();
-                        let cols = ((w - dot) / pitch).floor() as usize + 1;
-                        let rows = ((h - dot) / pitch).floor() as usize + 1;
-                        let x0 = (w - (cols - 1) as f32 * pitch) / 2.0;
-                        let y0 = h - (rows - 1) as f32 * pitch - dot;
+                            touches.iter().map(|(x, y, a)| (x - ox, y - oy, *a)).collect();
+                        // On the ground grid's lattice (24 px, offset 12): every
+                        // ground dot coincides with a field dot.
+                        let snap = |o: f32| {
+                            let first = o + dot;
+                            first + (4.0 - first).rem_euclid(pitch) - o
+                        };
+                        let (x0, y0) = (snap(ox), snap(oy));
+                        let cols = ((w - dot - x0) / pitch).floor().max(0.0) as usize + 1;
+                        let rows = ((h - dot - y0) / pitch).floor().max(0.0) as usize + 1;
                         for r in 0..rows {
                             for c in 0..cols {
                                 let (x, y) = (x0 + c as f32 * pitch, y0 + r as f32 * pitch);
-                                let a = motion::fill_alpha(x, y, h, r * cols + c, drift, &local);
+                                let (a, dx, dy) =
+                                    motion::fill_dot(x, y, h, r * cols + c, drift, &local, clock);
                                 if a < 0.004 {
                                     continue;
                                 }
                                 let b = gpui::Bounds::new(
-                                    bounds.origin + gpui::point(px(x - dot / 2.0), px(y - dot / 2.0)),
+                                    bounds.origin
+                                        + gpui::point(px(x + dx - dot / 2.0), px(y + dy - dot / 2.0)),
                                     gpui::size(px(dot), px(dot)),
                                 );
                                 window.paint_quad(
@@ -3115,20 +3123,19 @@ impl VoxelBase {
                     return;
                 }
                 let p = (f32::from(e.position.x), f32::from(e.position.y));
-                // A new ripple every so often, or when the pointer has moved
-                // on; at most a handful alive.
-                let fresh = this.fill_ripples.last().is_none_or(|(x, y, t)| {
-                    t.elapsed().as_secs_f64() > 0.22
-                        || ((x - p.0).powi(2) + (y - p.1).powi(2)).sqrt() > 36.0
+                // A short trail of where the pointer passed.
+                let fresh = this.fill_touches.last().is_none_or(|(x, y, t)| {
+                    t.elapsed().as_secs_f64() > 0.05
+                        || ((x - p.0).powi(2) + (y - p.1).powi(2)).sqrt() > 8.0
                 });
                 if fresh {
-                    let life = motion::ripple_life();
-                    this.fill_ripples
+                    let life = motion::touch_life();
+                    this.fill_touches
                         .retain(|r| r.2.elapsed().as_secs_f64() < life);
-                    if this.fill_ripples.len() >= 6 {
-                        this.fill_ripples.remove(0);
+                    if this.fill_touches.len() >= 12 {
+                        this.fill_touches.remove(0);
                     }
-                    this.fill_ripples.push((p.0, p.1, std::time::Instant::now()));
+                    this.fill_touches.push((p.0, p.1, std::time::Instant::now()));
                     cx.notify();
                 }
             }))
@@ -4857,7 +4864,7 @@ fn main() -> ExitCode {
                             motion: motion::Motion::new(),
                             top_inset: TITLEBAR_INSET,
                             note_return: None,
-                            fill_ripples: Vec::new(),
+                            fill_touches: Vec::new(),
                         };
                         if initial.is_none() {
                             // The phantom: --save applies to it.
