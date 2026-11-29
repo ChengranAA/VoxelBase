@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Quiet fill</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 960px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: grid; grid-template-columns: 340px repeat(3, 280px); gap: 36px">
+
+  <!-- Principle -->
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">NO SUDDEN EMPTINESS · 不留突兀的空</span>
+    <span style="font-size: 24px; line-height: 1.4">留白要均匀。一块突然什么都没有的区域，比一个安静的元素更抢眼。</span>
+    <span style="font-size: 13px; line-height: 1.65; color: #B1B3B3">检查器没有打开任何页时，下面 400 多像素是空的。填进去的东西要满足：</span>
+    <sc-for list="{{rules}}" as="r" hint-placeholder-count="4">
+      <div style="display: flex; gap: 12px; padding: 10px 12px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; background: #040404">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; line-height: 1.2">{{r.n}}</span>
+        <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span>
+      </div>
+    </sc-for>
+    <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">其他会出现同样问题的地方（之后按同一原则处理）：3D 视图关闭时、导航器里只有一个文件时、没有协作者时的 04 页。</span>
+  </section>
+
+  <!-- Three options -->
+  <sc-for list="{{opts}}" as="o" hint-placeholder-count="3">
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: baseline; gap: 10px; height: 18px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: {{o.tc}}">{{o.name}}</span>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{o.tag}}</span>
+      </div>
+      <!-- pen -->
+      <div style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 10px"><span style="width: 14px; height: 14px; border-radius: 3px; background: #39C08A"></span><span style="font-size: 15px">灰质 GM</span><span style="flex: 1 1 auto"></span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">BRUSH · 2D</span></div>
+        <div style="display: flex; align-items: flex-end; gap: 6px"><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 36px; line-height: 0.9">1.5</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787; padding-bottom: 3px">MM</span></div>
+      </div>
+      <!-- cursor -->
+      <div style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px">
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); font-family: 'Doto', monospace; font-weight: 700; font-size: 16px"><span>3.56</span><span>36.62</span><span>2.04</span></div>
+        <span style="font-size: 12px; color: #B1B3B3">VALUE 1 842 · 灰质 GM · 第 3 / 6 层</span>
+      </div>
+      <!-- pager -->
+      <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 6px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; font-family: 'Geist Mono', monospace; font-size: 8px; letter-spacing: 0.1em; color: #858787; text-align: center">
+        <span>02<br>TOOL</span><span>03<br>LAYERS</span><span>05<br>QC</span><span>06<br>NOTES</span><span>04<br>COLLAB</span>
+      </div>
+      <!-- fill -->
+      <div style="flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; min-height: 0">
+        <div style="flex: 1 1 auto; display: {{o.emptyShow}}; border: 1px dashed rgba(200,16,46,0.5); border-radius: 8px; align-items: center; justify-content: center; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #C8102E">EMPTY · 412 PX</div>
+        <div style="flex: 1 1 auto; display: {{o.scoreShow}}; flex-direction: column; justify-content: flex-end; gap: 10px; padding: 14px 16px; border: 1px solid rgba(255,255,255,0.06); border-radius: 8px">
+          <div style="display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787"><span>SESSION · 42 MIN</span><span>318 STROKES</span></div>
+          <div style="display: grid; grid-template-columns: repeat(28, 1fr); gap: 3px; align-items: end; height: 64px">
+            <sc-for list="{{score}}" as="col" hint-placeholder-count="28">
+              <span style="display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; height: 100%"><sc-for list="{{col}}" as="d" hint-placeholder-count="8"><span style="width: 4px; height: 4px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
+            </sc-for>
+          </div>
+        </div>
+        <div style="display: {{o.slicesShow}}; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid rgba(255,255,255,0.06); border-radius: 8px">
+          <div style="display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787"><span>SLICES · Z</span><span>31 / 80 LABELLED</span></div>
+          <div style="display: grid; grid-template-columns: repeat(40, 1fr); gap: 2px; align-items: end; height: 40px">
+            <sc-for list="{{slices}}" as="col" hint-placeholder-count="40">
+              <span style="display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; height: 100%"><sc-for list="{{col}}" as="d" hint-placeholder-count="6"><span style="width: 3px; height: 3px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
+            </sc-for>
+          </div>
+        </div>
+      </div>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D; min-height: 74px">{{o.d}}</span>
+    </section>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const h = (i, s) => { let x = (i * 2654435761 + s * 40503) >>> 0; x ^= x >>> 15; x = Math.imul(x, 2246822519) >>> 0; x ^= x >>> 13; return (x % 1000) / 1000; };
+    const D = 'rgba(244,244,244,0.38)', F = 'rgba(255,255,255,0.10)', P = '#F4F4F4', R = '#C8102E';
+    // Session score: one column per 1.5 min, height = strokes, the last column is now.
+    const score = Array.from({ length: 28 }, (_, i) => {
+      const idle = i > 17 && i < 21;
+      const n = idle ? 1 : 1 + Math.round(6 * h(i, 3) * (i < 4 ? 0.4 : 1));
+      return Array.from({ length: n }, (_, k) => i === 27 ? P : (idle ? F : D));
+    });
+    // Slices: labelled voxels per z slice (every other slice), current slice in red.
+    const slices = Array.from({ length: 40 }, (_, i) => {
+      const inside = i > 8 && i < 31;
+      const n = inside ? 1 + Math.round(5 * Math.sin((i - 8) / 22 * Math.PI) * (0.7 + 0.3 * h(i, 5))) : 1;
+      return Array.from({ length: n }, () => i === 19 ? R : (inside ? D : F));
+    });
+    return {
+      score, slices,
+      rules: [
+        { n: '1', t: '是信息，不是装饰：和正在做的事有关，看一眼有用，不看也不缺。' },
+        { n: '2', t: '最低一级的灰（点阵 38%，文字深灰），没有按钮、没有动画（除了“现在”那一列）。' },
+        { n: '3', t: '贴着底边，把空白从“一块洞”变成“一段呼吸”；页打开时让位，页占据这里。' },
+        { n: '4', t: '高度跟着窗口：矮窗口只留一行，极矮时整个隐去。' }
+      ],
+      opts: [
+        { name: 'NOW', tag: 'THE GAP', tc: '#858787', emptyShow: 'flex', scoreShow: 'none', slicesShow: 'none', d: '现在：三张卡下面是一整块空。视线会被它吸过去。' },
+        { name: 'A · SESSION SCORE', tag: 'ALTERNATIVE', tc: '#B1B3B3', emptyShow: 'none', scoreShow: 'flex', slicesShow: 'none', d: '本次会话的“乐谱”：每 1.5 分钟一列，点数 = 笔画数，最右一列是现在（纸白）。就是 Rhythm 画板里的那张谱，变成真的。' },
+        { name: 'B · SCORE + SLICES', tag: 'RECOMMENDED', tc: P, emptyShow: 'none', scoreShow: 'flex', slicesShow: 'flex', d: '乐谱之上再加一条“切片覆盖”：沿 Z 每层已标注多少，红点是十字线所在的层。告诉你还剩哪些层没画，帮得上下一步。' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

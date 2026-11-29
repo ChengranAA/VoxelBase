@@ -147,6 +147,13 @@
       "h": 900,
       "expand": "fill",
       "title": "Balanced workspace · 适中密度工作区"
+    },
+    "Fill.dc.html": {
+      "x": 3040,
+      "y": 8800,
+      "w": 1440,
+      "h": 960,
+      "title": "Quiet fill · 不留突兀的空"
     }
   },
   "createdOnFiles": {
@@ -219,7 +226,8 @@
     "States.dc.html",
     "Rhythm.dc.html",
     "Density.dc.html",
-    "Balanced.dc.html"
+    "Balanced.dc.html",
+    "Fill.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Nothing-style redesign"
