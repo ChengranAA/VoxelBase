@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Calm states</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+@keyframes vbWave{0%,100%{opacity:.16}50%{opacity:1}}
+.vb-wave span{animation:vbWave 1.4s ease-in-out infinite}
+</style>
+</helmet>
+<div style="width: 1440px; height: 940px; box-sizing: border-box; padding: 32px; background-color: #040404; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-content: start">
+
+  <!-- Pane strips -->
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">PANE STRIP · STATES</span>
+    <sc-for list="{{strips}}" as="s" hint-placeholder-count="6">
+      <div style="display: grid; grid-template-columns: 112px 1fr; gap: 14px; align-items: center">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">{{s.state}}</span>
+        <div style="width: {{s.w}}px; border: 1px solid {{s.border}}; border-radius: 6px; overflow: hidden; background: #000">
+          <div style="position: relative; height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 10px; overflow: hidden">
+            <span style="width: 5px; height: 5px; border-radius: 50%; background: {{s.dot}}"></span>
+            <span style="font-size: 11px">轴位</span>
+            <span style="flex: 1 1 auto"></span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D; white-space: nowrap">{{s.pos}}</span>
+            <span style="display: {{s.scaleShow}}; gap: 2px"><span style="width: 3px; height: 3px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,0.2)"></span></span>
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 12px">{{s.zoom}}</span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #9B9D9D">{{s.fit}}</span>
+            <span class="vb-wave" style="position: absolute; left: 10px; right: 10px; bottom: 0; display: {{s.waveShow}}; gap: 3px; justify-content: space-between"><sc-for list="{{wave}}" as="d" hint-placeholder-count="40"><span style="width: 2px; height: 2px; border-radius: 50%; background: #F4F4F4; animation-delay: {{d}}s"></span></sc-for></span>
+          </div>
+          <div style="height: 28px; background: linear-gradient(180deg, #111 0%, #000 100%)"></div>
+        </div>
+      </div>
+    </sc-for>
+    <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">静止时只有名称；倍率与斜切角是“非默认状态”，所以离开默认值时常驻一个数字。位置、刻度与 FIT 只在悬停时出现。计算进度是标题条底边的一行点阵波动，不写字。宽度不够时按 位置 → 刻度 → FIT 的顺序隐藏。</span>
+  </section>
+
+  <!-- Header -->
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">HEADER · STATES</span>
+    <sc-for list="{{heads}}" as="h" hint-placeholder-count="5">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">{{h.state}}</span>
+        <div style="display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 6px 0 12px; background: #131313; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 15px">VOXELBASE</span>
+          <span style="width: 1px; height: 14px; background: rgba(255,255,255,0.16)"></span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">T1W</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; color: #858787; white-space: nowrap">{{h.path}}</span>
+          <span style="flex: 1 1 auto"></span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #B1B3B3; white-space: nowrap">{{h.note}}</span>
+          <span style="display: grid; grid-template-columns: repeat(8, 3px); gap: 2px; padding: 3px; opacity: {{h.glyphOp}}"><sc-for list="{{h.glyph}}" as="g" hint-placeholder-count="24"><span style="width: 3px; height: 3px; border-radius: 50%; background: {{g}}"></span></sc-for></span>
+          <span style="position: relative; height: 28px; padding: 0 11px; display: grid; place-items: center; border-radius: 4px; background: #FFC700; color: #040404; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em">SAVE<span style="position: absolute; top: 4px; right: 4px; width: 4px; height: 4px; border-radius: 50%; background: {{h.saveDot}}"></span></span>
+        </div>
+      </div>
+    </sc-for>
+    <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">撤销/重做离开顶栏（⌘Z、快捷环、⌘K）。保存状态只剩按钮角上的一个点。协作只剩 Glyph：第一行在线的人，第二行同步，第三行点名给你的红点；悬停时右侧浮出一句话，离线时整体变暗。</span>
+  </section>
+
+  <!-- 4D timeline -->
+  <section style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">4D TIMELINE · REST AND HOVER</span>
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px">
+      <sc-for list="{{lines}}" as="l" hint-placeholder-count="2">
+        <div style="display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: #131313; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px">
+          <div style="display: flex; align-items: center; gap: 12px">
+            <span style="width: 24px; height: 24px; border-radius: 50%; background: #F4F4F4; color: #040404; display: grid; place-items: center; font-size: 9px">▶</span>
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px">124</span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">{{l.meta}}</span>
+            <span style="flex: 1 1 auto"></span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">{{l.right}}</span>
+          </div>
+          <span style="display: grid; grid-template-columns: repeat(75, 5px); gap: 2px"><sc-for list="{{l.dots}}" as="d" hint-placeholder-count="150"><span style="width: 5px; height: 5px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
+        </div>
+      </sc-for>
+    </div>
+    <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">时间轴静止时只有播放、帧号和点阵。FRAME / MEAN / TSNR 收进帧号旁的一个点击菜单；图例和键位在悬停时出现。SEGMENT / SAMPLE 从顶栏移到时间轴本身：关掉时间轴即回到分割。</span>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":940}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P = '#F4F4F4', F = 'rgba(255,255,255,0.14)', R = '#C8102E';
+    const strip = (state, o) => Object.assign({ state, w: 560, border: 'rgba(255,255,255,0.1)', dot: 'rgba(255,255,255,0.28)', pos: '', zoom: '', fit: '', scaleShow: 'none', waveShow: 'none' }, o);
+    const glyph = (a, b, c) => [...Array(8)].map((_, i) => i < a ? P : F).concat([...Array(8)].map((_, i) => i < b ? P : F), [...Array(8)].map((_, i) => i < c ? R : F));
+    const tl = hover => Array.from({ length: 150 }, (_, i) => i === 123 ? '#FFFFFF' : [12, 41, 98].includes(i) ? R : (i >= 60 && i < 80 && hover) || (i >= 60 && i < 80) ? P : F);
+    return {
+      wave: Array.from({ length: 40 }, (_, i) => (i * 0.035).toFixed(3)),
+      strips: [
+        strip('REST'),
+        strip('HOVER', { pos: 'Z 2.04 MM', scaleShow: 'flex', zoom: '1×', fit: 'FIT' }),
+        strip('ZOOMED · REST', { zoom: '4×', dot: R, border: 'rgba(244,244,244,0.4)' }),
+        strip('OBLIQUE · REST', { zoom: '12°' }),
+        strip('COMPUTING', { waveShow: 'flex' }),
+        strip('NARROW · HOVER', { w: 230, zoom: '4×', fit: 'FIT' })
+      ],
+      heads: [
+        { state: 'REST', path: '', note: '', glyph: glyph(1, 0, 0), glyphOp: 1, saveDot: 'transparent' },
+        { state: 'HOVER THE FILE NAME', path: 'DS001168 / SUB-01 / SES-1 · 0.70 MM', note: '', glyph: glyph(1, 0, 0), glyphOp: 1, saveDot: 'transparent' },
+        { state: 'UNSAVED', path: '', note: '', glyph: glyph(1, 0, 0), glyphOp: 1, saveDot: '#040404' },
+        { state: 'HOVER THE GLYPH · BEN ASKED YOU', path: '', note: 'BEN · CAI LIVE · SYNCED · 1 FOR YOU', glyph: glyph(3, 4, 1), glyphOp: 1, saveDot: 'transparent' },
+        { state: 'OFFLINE · EDITS QUEUED', path: '', note: '', glyph: glyph(1, 2, 0), glyphOp: 0.4, saveDot: '#040404' }
+      ],
+      lines: [
+        { meta: '/ 150', right: 'MEAN ▾', dots: tl(false) },
+        { meta: '/ 150 · 8:16 · TR 4 S', right: '● IN SAMPLE 20   ● SPIKE 3   ⇧DRAG ADD', dots: tl(true) }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

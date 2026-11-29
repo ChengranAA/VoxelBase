@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Audit</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1060px; box-sizing: border-box; padding: 32px; background: #040404; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: grid; grid-template-columns: 900px 1fr; gap: 28px">
+
+  <div style="display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">NOW · 4D SAMPLE MODE, REAL DATA</span>
+    <div style="position: relative; width: 900px; height: 563px; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; overflow: hidden">
+      <img src="/_blob/8668d81a7d4465c029a9ba4924ff34fb" alt="Current VoxelBase workspace in 4D sample mode, every panel showing all its information" style="width: 100%; height: 100%; display: block">
+      <sc-for list="{{marks}}" as="m" hint-placeholder-count="9">
+        <span style="position: absolute; left: {{m.x}}px; top: {{m.y}}px; width: 22px; height: 22px; border-radius: 50%; background: #C8102E; color: #FFFFFF; display: grid; place-items: center; font-family: 'Geist Mono', monospace; font-size: 11px; box-shadow: 0 0 0 3px rgba(4,4,4,0.8)">{{m.n}}</span>
+      </sc-for>
+    </div>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">PANE STRIP · 9 ITEMS IN 350 PX</span>
+    <img src="/_blob/6f54c1fce874c704aea791942e49b3ca" alt="Axial pane title strip crowded with dot, name, axis, position, zoom control" style="width: 730px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">HEADER · 16 ITEMS, BREADCRUMB CUT OFF</span>
+    <img src="/_blob/49cdb0f9a33f1f921bb80c23e845ea29" alt="Header with wordmark, breadcrumb, geometry, 4D chip, mode switch, save state, undo, redo and save" style="width: 900px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px">
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: baseline; gap: 12px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 56px; line-height: 1">83</span>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">LABELS, NUMBERS AND<br>BUTTONS ON SCREEN AT ONCE</span>
+    </div>
+    <div style="height: 1px; background: rgba(255,255,255,0.1)"></div>
+    <sc-for list="{{finds}}" as="f" hint-placeholder-count="9">
+      <div style="display: grid; grid-template-columns: 26px 1fr 44px; gap: 10px; align-items: start">
+        <span style="width: 20px; height: 20px; border-radius: 50%; background: #C8102E; display: grid; place-items: center; font-family: 'Geist Mono', monospace; font-size: 10px">{{f.n}}</span>
+        <div style="display: flex; flex-direction: column; gap: 3px">
+          <span style="font-size: 13px">{{f.what}}</span>
+          <span style="font-size: 11px; line-height: 1.45; color: #9B9D9D">{{f.why}}</span>
+        </div>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px; text-align: right; color: #B1B3B3">{{f.count}}</span>
+      </div>
+    </sc-for>
+    <div style="flex: 1 1 auto"></div>
+    <div style="padding: 14px; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; font-size: 13px; line-height: 1.55; color: #B1B3B3">
+      问题不是功能多，而是所有功能同时在场。设计原则写的是“少打扰，多意义”，现在的界面让每个状态、每个数字、每个快捷键都在同一层级争夺注意力。
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1060}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      marks: [
+        { n: 1, x: 150, y: 8 }, { n: 2, x: 600, y: 8 }, { n: 3, x: 8, y: 260 },
+        { n: 4, x: 60, y: 120 }, { n: 5, x: 300, y: 40 }, { n: 6, x: 860, y: 90 },
+        { n: 7, x: 860, y: 320 }, { n: 8, x: 300, y: 450 }, { n: 9, x: 150, y: 536 }
+      ],
+      finds: [
+        { n: 1, what: '顶栏 16 项', why: '面包屑、几何、4D 标签、模式、协作四件套、保存状态、撤销重做都常驻，文件名被截断。', count: '16' },
+        { n: 2, what: '模式与状态重复', why: '“SAVED”文字、保存按钮、状态栏的撤销计数说的是同一件事。', count: '3' },
+        { n: 3, what: '工具栏的分组字和键位字', why: 'FILES / VIEW / EDIT 与每个按钮角上的字母：提示应在悬停时出现。', count: '13' },
+        { n: 4, what: '导航器常开且信息满', why: '计数、进度点、过滤、分段、文件大小、分割选择、底部按钮同时出现。', count: '20+' },
+        { n: 5, what: '视图标题条 9 项', why: '名称、轴名、位置、倍率控件、FIT、计算进度挤在 350px 里，窄时溢出。', count: '9' },
+        { n: 6, what: '检查器 8 个区块', why: '即使折叠，每行也带摘要和箭头，读起来仍是一张表。', count: '8' },
+        { n: 7, what: '解释性文字', why: '卡片里的中文说明句常驻，用过一次就是噪音。', count: '5' },
+        { n: 8, what: '时间轴图例与键位行', why: '图例、计数、五个快捷键常驻。', count: '7' },
+        { n: 9, what: '状态栏', why: 'GPU 槽位、撤销计数与 4 组快捷键提示：专家信息放在了最显眼的位置。', count: '10' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

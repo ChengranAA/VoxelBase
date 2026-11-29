@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VoxelBase design system</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+a{color:#F4F4F4}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1040px; box-sizing: border-box; padding: 48px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; row-gap: 28px; align-content: start">
+
+  <!-- Title -->
+  <div style="grid-column: span 12; display: flex; align-items: flex-end; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 20px">
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.12em; color: #9B9D9D">VOXELBASE · DESIGN SYSTEM V2 · AFTER NOTHING</span>
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 56px; line-height: 1">LESS DISTRACTION.</span>
+      <span style="font-size: 28px; font-weight: 500; letter-spacing: -0.01em; color: #B1B3B3">More meaning, for 7T laminar segmentation.</span>
+    </div>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D; text-align: right; line-height: 1.6">DARK FIRST · GEIST / GEIST MONO / DOTO<br>MONOCHROME UI · COLOUR = DATA</span>
+  </div>
+
+  <!-- Principles -->
+  <section style="grid-column: span 12; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px">
+    <sc-for list="{{principles}}" as="p" hint-placeholder-count="6">
+      <div style="border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; background: rgba(28,28,28,0.62); display: flex; flex-direction: column; gap: 8px; min-height: 170px">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px; line-height: 1">{{p.n}}</span>
+        <span style="font-size: 14px; font-weight: 600">{{p.title}}</span>
+        <span style="font-size: 12px; line-height: 1.45; color: #B1B3B3">{{p.body}}</span>
+        <span style="flex: 1 1 auto"></span>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">{{p.src}}</span>
+      </div>
+    </sc-for>
+  </section>
+
+  <!-- Colour -->
+  <section style="grid-column: span 7; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.12em; color: #9B9D9D">01 / COLOUR — UI IS GREYSCALE; COLOUR BELONGS TO DATA</span>
+    <div style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px">
+      <sc-for list="{{greys}}" as="g" hint-placeholder-count="8">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span style="height: 48px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.10); background: {{g.hex}}"></span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.04em; color: #B1B3B3">{{g.name}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">{{g.hex}}</span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+      <div style="border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">SIGNAL — ONE THING AT A TIME</span>
+        <div style="display: flex; gap: 10px; align-items: center"><span style="width: 28px; height: 28px; border-radius: 4px; background: #FFC700"></span><span style="font-size: 12px">#FFC700 · the one primary action (Save)</span></div>
+        <div style="display: flex; gap: 10px; align-items: center"><span style="width: 28px; height: 28px; border-radius: 50%; background: #C8102E; transform: scale(0.4)"></span><span style="font-size: 12px">#C8102E · live / asked-for-you dots only, never text</span></div>
+      </div>
+      <div style="border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">DATA — LABELS, LAYERS, QC SCALES</span>
+        <div style="display: flex; gap: 6px">
+          <span style="flex: 1 1 0; height: 28px; border-radius: 4px; background: #4C9AFF"></span>
+          <span style="flex: 1 1 0; height: 28px; border-radius: 4px; background: #FF6B4A"></span>
+          <span style="flex: 1 1 0; height: 28px; border-radius: 4px; background: #39C08A"></span>
+          <span style="flex: 2 1 0; height: 28px; border-radius: 4px; background: linear-gradient(90deg, #440154, #3B528B, #21918C, #5EC962, #FDE725)"></span>
+        </div>
+        <span style="font-size: 12px; color: #B1B3B3">CSF / WM / GM borders · thickness 1–5 mm. Distinct in lightness, not hue alone.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Type -->
+  <section style="grid-column: span 5; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.12em; color: #9B9D9D">02 / TYPE — DOT MATRIX ONLY WHERE IT ADDS CHARACTER</span>
+    <div style="border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 14px">
+      <div style="display: flex; align-items: baseline; justify-content: space-between"><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 34px; line-height: 1">22.55</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">DOTO 700 · READOUTS, COUNTS</span></div>
+      <div style="display: flex; align-items: baseline; justify-content: space-between"><span style="font-size: 20px; font-weight: 500">灰质 GM · Brush</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">GEIST 500 · TITLES 16–20</span></div>
+      <div style="display: flex; align-items: baseline; justify-content: space-between"><span style="font-size: 13px; color: #D8D9D9">Notes, names and help text read in Geist.</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">GEIST 400 · 12–14</span></div>
+      <div style="display: flex; align-items: baseline; justify-content: space-between"><span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em">02 / TOOL · SAVE &gt;</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">GEIST MONO · UPPERCASE +0.08–0.12EM</span></div>
+    </div>
+  </section>
+
+  <!-- Material -->
+  <section style="grid-column: span 4; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.12em; color: #9B9D9D">03 / MATERIAL — FROSTED, LAYERED</span>
+    <div style="position: relative; height: 172px; border-radius: 8px; overflow: hidden; border: 1px solid rgba(255,255,255,0.10); background-image: url('/_blob/76bd7fbb00655e2e97baa2db0303ee3f'); background-size: cover; background-position: center">
+      <div style="position: absolute; left: 18px; top: 18px; right: 18px; bottom: 18px; border-radius: 8px; background: rgba(28,28,28,0.62); -webkit-backdrop-filter: blur(24px) saturate(1.1); backdrop-filter: blur(24px) saturate(1.1); border: 1px solid rgba(255,255,255,0.10); padding: 14px; display: flex; flex-direction: column; gap: 6px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #B1B3B3">PANEL</span>
+        <span style="font-size: 12px; line-height: 1.5; color: #D8D9D9">#1C1C1C @ 62% · blur 24 · 1 px #FFF @ 10% · radius 8. Images are never under a panel: panels sit beside viewports.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Components -->
+  <section style="grid-column: span 8; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.12em; color: #9B9D9D">04 / CONTROLS — WIDGETS ARE CONTROLS, NOT DECORATION</span>
+    <div style="border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px">
+      <button style="height: 36px; border-radius: 4px; border: none; background: #FFC700; color: #040404; padding: 0 14px; font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em">SAVE &gt;</button>
+      <button style="height: 36px; border-radius: 4px; border: none; background: #F4F4F4; color: #040404; padding: 0 14px; font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em">POST &gt;</button>
+      <button style="height: 36px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.16); background: transparent; padding: 0 14px; font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em">IMPORT</button>
+      <a href="#" style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-decoration: underline; text-underline-offset: 3px">GO TO</a>
+      <button aria-label="Brush (active)" style="position: relative; width: 40px; height: 40px; border-radius: 4px; border: none; background: #F4F4F4; display: grid; place-items: center"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#040404" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.2" fill="#040404"/></svg><span style="position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: #C8102E"></span></button>
+      <button aria-label="Lasso" style="width: 40px; height: 40px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><ellipse cx="8" cy="6.5" rx="6" ry="3.8" stroke-dasharray="2.2 1.6"/><path d="M4.5 10c-1 1.4-.4 2.7 1 3.1"/></svg></button>
+      <div role="group" aria-label="Scope" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; width: 200px">
+        <button style="height: 28px; border: none; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em">2D</button>
+        <button style="height: 28px; border: none; border-radius: 4px; background: transparent; color: #9B9D9D; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em">3D</button>
+      </div>
+      <label style="display: flex; align-items: center; gap: 8px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em"><input type="checkbox" checked style="width: 16px; height: 16px; accent-color: #F4F4F4">KEEP OTHERS</label>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; border: 1px solid rgba(255,255,255,0.14); border-radius: 4px; padding: 3px 7px; color: #B1B3B3">0.70 MM</span>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; background: #F4F4F4; color: #040404; border-radius: 4px; padding: 3px 7px">@ME 2</span>
+    </div>
+  </section>
+
+  <!-- Glyph & motion -->
+  <section style="grid-column: span 4; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.12em; color: #9B9D9D">05 / GLYPH — AMBIENT, GLANCEABLE</span>
+    <div style="border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; gap: 16px; align-items: center">
+      <span role="img" aria-label="Glyph example" style="display: grid; grid-template-columns: repeat(8, 6px); gap: 3px">
+        <sc-for list="{{glyph}}" as="g" hint-placeholder-count="24"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{g}}"></span></sc-for>
+      </span>
+      <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">Row 1 people editing · row 2 sync activity, fading · row 3 notes asking for you. 160 ms fades, no bounce.</span>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1040}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const off = 'rgba(255,255,255,0.14)';
+    return {
+      principles: [
+        { n: '01', title: 'Less distraction, more meaning', body: 'Status is ambient and glanceable. Only notes addressed to you interrupt.', src: 'BATES · DESIGN MILK 2025' },
+        { n: '02', title: 'Monochrome UI', body: 'Chrome is greyscale so the brain, the labels and the QC colours are what you see.', src: 'VIEGAS · INVERSE 2023' },
+        { n: '03', title: 'Dots with intent', body: 'Dot matrix for readouts and the wordmark, never for reading text.', src: 'NOTHING OS 5.0' },
+        { n: '04', title: 'Frosted layers', body: 'Transparent, softly blurred panels: depth and contrast build hierarchy.', src: 'NOTHING OS 5.0' },
+        { n: '05', title: 'Controls, not decoration', body: 'Every tile does something; numbers are editable where they are shown.', src: 'NOTHING OS 2.0 · VIEGAS' },
+        { n: '06', title: 'Show the workings', body: 'Sync state, conflicts, topology: expose the system, calmly.', src: 'BATES · DEZEEN 2024' }
+      ],
+      greys: [
+        { name: 'INK', hex: '#040404' }, { name: 'SURFACE', hex: '#0A0A0A' }, { name: 'PANEL', hex: '#181818' }, { name: 'G-1000', hex: '#3C3C3C' },
+        { name: 'G-800', hex: '#6F7070' }, { name: 'G-600', hex: '#9B9D9D' }, { name: 'G-200', hex: '#D8D9D9' }, { name: 'PAPER', hex: '#F4F4F4' }
+      ],
+      glyph: [
+        '#F4F4F4', '#F4F4F4', '#F4F4F4', off, off, off, off, off,
+        '#F4F4F4', 'rgba(244,244,244,0.75)', 'rgba(244,244,244,0.5)', 'rgba(244,244,244,0.3)', off, off, off, off,
+        '#C8102E', '#C8102E', off, off, off, off, off, off
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

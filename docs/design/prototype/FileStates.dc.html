@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Navigator states</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 1336px; height: 900px; box-sizing: border-box; padding: 32px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', 'Noto Sans SC', sans-serif; display: grid; grid-template-columns: repeat(4, 300px); gap: 24px; align-content: start">
+
+  <!-- A. Plain folder layout -->
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">A · FOLDER LAYOUT</span>
+    <section aria-label="Navigator, folder layout" style="height: 760px; display: flex; flex-direction: column; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; overflow: hidden">
+      <div style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+        <div style="display: flex; align-items: center; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D"><span>07 / FILES</span><span style="flex: 1 1 auto"></span><span style="border: 1px solid rgba(255,255,255,0.24); color: #F4F4F4; border-radius: 4px; padding: 2px 6px; font-size: 10px">FOLDER</span></div>
+        <div style="font-size: 14px">pilot_scans</div>
+        <div style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; color: #858787">~/PROJECTS/LAMINAR/PILOT_SCANS</div>
+        <div style="display: flex; align-items: baseline; gap: 6px"><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 26px; line-height: 1">05</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">IMAGES · 2 LABELLED</span></div>
+      </div>
+      <div style="flex: 1 1 auto; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px">
+        <sc-for list="{{folder}}" as="r" hint-placeholder-count="8">
+          <div style="display: flex; align-items: center; gap: 8px; min-height: {{r.h}}px; padding: 0 {{r.pad}}px; border-radius: 4px; background: {{r.bg}}; color: {{r.fg}}">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: {{r.dot}}"></span>
+            <span style="font-family: {{r.font}}; font-size: {{r.size}}px; letter-spacing: {{r.track}}">{{r.name}}</span>
+            <span style="flex: 1 1 auto"></span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; color: {{r.metaFg}}">{{r.meta}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <div style="padding: 10px 14px 12px; border-top: 1px solid rgba(255,255,255,0.08); font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; color: #858787">SAVES NEXT TO THE IMAGE<br><span style="color: #B1B3B3">&lt;IMAGE&gt;_VOXELBASE_DSEG.NII.GZ</span></div>
+    </section>
+  </div>
+
+  <!-- B. Opening: converting + unsaved guard -->
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">B · OPENING ANOTHER IMAGE</span>
+    <section aria-label="Opening state" style="display: flex; flex-direction: column; gap: 12px; padding: 14px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">FIRST OPEN · BRICK CACHE</span>
+      <div style="border-radius: 4px; border: 1px solid rgba(244,244,244,0.55); padding: 10px; display: flex; flex-direction: column; gap: 8px">
+        <div style="display: flex; align-items: center; gap: 8px"><span style="width: 6px; height: 6px; border-radius: 50%; background: #C8102E"></span><span style="font-size: 13px">sub-04 · T1w</span><span style="flex: 1 1 auto"></span><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px">34%</span></div>
+        <div role="img" aria-label="Converting, 34 percent" style="display: flex; gap: 4px">
+          <sc-for list="{{bar}}" as="b" hint-placeholder-count="24"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{b}}"></span></sc-for>
+        </div>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">CONVERTING · NEXT OPEN IS INSTANT</span>
+      </div>
+      <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">当前图像保持可用，转换在后台完成后才切换。</span>
+    </section>
+    <section aria-label="Unsaved edits" style="display: flex; flex-direction: column; gap: 12px; padding: 14px; background: #F4F4F4; color: #040404; border-radius: 8px">
+      <div style="display: flex; align-items: center; gap: 8px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em"><span style="width: 7px; height: 7px; border-radius: 50%; background: #C8102E"></span>4 UNSAVED EDITS</div>
+      <span style="font-size: 13px; line-height: 1.45">sub-01 · T1w 还有未保存的修改。打开 sub-04 · T1w 之前：</span>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <button style="height: 36px; border: none; border-radius: 4px; background: #FFC700; color: #040404; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">SAVE &amp; OPEN &gt;</button>
+        <div style="display: flex; gap: 6px">
+          <button style="flex: 1 1 0; height: 32px; border-radius: 4px; border: 1px solid rgba(4,4,4,0.3); background: transparent; color: #040404; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">DISCARD</button>
+          <button style="flex: 1 1 0; height: 32px; border-radius: 4px; border: 1px solid rgba(4,4,4,0.3); background: transparent; color: #040404; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">STAY</button>
+        </div>
+      </div>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; color: rgba(4,4,4,0.6)">IN A SHARED ROOM EDITS ARE ALREADY SYNCED; SAVE WRITES THE FILE.</span>
+    </section>
+  </div>
+
+  <!-- C. Nothing open yet -->
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">C · NO FOLDER YET</span>
+    <section aria-label="Navigator, empty" style="height: 760px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 14px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+      <div style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">07 / FILES</div>
+      <div role="img" aria-label="Empty folder glyph" style="display: grid; grid-template-columns: repeat(8, 6px); gap: 5px; margin: 24px 0 8px">
+        <sc-for list="{{folderGlyph}}" as="g" hint-placeholder-count="48"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{g}}"></span></sc-for>
+      </div>
+      <div style="font-size: 16px; line-height: 1.4">打开一个文件夹，<br>逐个分割其中的图像。</div>
+      <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">含 dataset_description.json 的文件夹按 BIDS 显示：受试者 → 会话 → 数据类型，分割存到 derivatives/voxelbase。</span>
+      <button style="height: 40px; border: none; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">OPEN FOLDER ⌘O &gt;</button>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; margin-top: 10px">RECENT</span>
+      <sc-for list="{{recent}}" as="r" hint-placeholder-count="3">
+        <button style="display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 8px; border: 1px solid rgba(255,255,255,0.10); border-radius: 4px; background: transparent; text-align: left">
+          <span style="display: flex; align-items: center; gap: 8px; width: 100%"><span style="font-size: 13px">{{r.name}}</span><span style="flex: 1 1 auto"></span><span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; border: 1px solid rgba(255,255,255,0.2); border-radius: 3px; padding: 1px 5px">{{r.kind}}</span></span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.04em; color: #858787">{{r.path}}</span>
+        </button>
+      </sc-for>
+      <span style="flex: 1 1 auto"></span>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; color: #858787">ALSO: VOXELBASE ~/DATA/DS001168</span>
+    </section>
+  </div>
+
+  <!-- D. Problems, shown in place -->
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">D · PROBLEMS IN PLACE</span>
+    <section aria-label="Problem states" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+      <sc-for list="{{problems}}" as="p" hint-placeholder-count="3">
+        <div style="border: 1px solid rgba(255,255,255,0.10); border-radius: 4px; padding: 10px; display: flex; flex-direction: column; gap: 6px">
+          <div style="display: flex; align-items: center; gap: 8px"><span style="width: 6px; height: 6px; border-radius: 50%; background: #C8102E"></span><span style="font-size: 13px">{{p.file}}</span></div>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #F4F4F4">{{p.code}}</span>
+          <span style="font-size: 12px; line-height: 1.45; color: #B1B3B3">{{p.text}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #F4F4F4; text-decoration: underline; text-underline-offset: 3px">{{p.action}}</span>
+        </div>
+      </sc-for>
+    </section>
+    <section aria-label="Choosing labels from another file" style="display: flex; flex-direction: column; gap: 8px; padding: 14px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">SEGMENTATION · OTHER FILE…</span>
+      <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">任何同网格的 NIfTI 都能作为分割载入；只列出体素网格一致的文件。</span>
+      <button style="height: 32px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">CHOOSE FILE…</button>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"progress":{"editor":"range","default":0.34,"min":0,"max":1,"step":0.01},"$preview":{"width":1336,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const t = this.props.progress ?? 0.34;
+    const P = '#F4F4F4', H = 'rgba(244,244,244,0.45)', F = 'rgba(255,255,255,0.16)';
+    const bar = Array.from({ length: 24 }, (_, i) => (i + 0.5) / 24 <= t ? P : F);
+    const dir = name => ({ name, h: 28, pad: 6, bg: 'transparent', fg: '#858787', dot: 'transparent', font: "'Geist Mono', monospace", size: 10, track: '0.1em', meta: '', metaFg: '#858787' });
+    const file = (name, meta, dot, cur) => ({ name, h: 32, pad: 8, bg: cur ? '#F4F4F4' : 'transparent', fg: cur ? '#040404' : '#F4F4F4', dot: cur ? '#C8102E' : dot, font: "'Geist', sans-serif", size: 13, track: '0', meta, metaFg: cur ? 'rgba(4,4,4,0.6)' : '#858787' });
+    const g = [
+      0,0,0,0,0,0,0,0,
+      1,1,1,0,0,0,0,0,
+      1,0,0,1,1,1,1,1,
+      1,0,0,0,0,0,0,1,
+      1,0,0,0,0,0,0,1,
+      1,1,1,1,1,1,1,1
+    ].map(v => v ? P : F);
+    return {
+      bar,
+      folderGlyph: g,
+      folder: [
+        dir('PHANTOM/'),
+        file('uni', 'EDITING', P, true),
+        file('inv2', '18 MB', F, false),
+        dir('SUB-A_7T/'),
+        file('mp2rage_uni', 'RIM_AUTO', H, false),
+        file('t2star', '62 MB', F, false),
+        dir('SUB-B_7T/'),
+        file('mp2rage_uni', '41 MB', F, false)
+      ],
+      recent: [
+        { name: 'ds001168', kind: 'BIDS', path: '~/DATA/DS001168' },
+        { name: 'pilot_scans', kind: 'FOLDER', path: '~/PROJECTS/LAMINAR/PILOT_SCANS' }
+      ],
+      problems: [
+        { file: 'sub-02 · T1map', code: 'GRID MISMATCH', text: '分割 240×320×320 与图像 208×256×256 不一致，已只打开图像。', action: 'OPEN WITHOUT LABELS' },
+        { file: 'sub-09 · T1w', code: 'NOT DOWNLOADED', text: 'datalad 占位链接，文件内容还没有取回。', action: 'SHOW PATH' },
+        { file: 'derivatives/voxelbase', code: 'READ ONLY', text: '没有写入权限，保存会改存到缓存目录。', action: 'CHOOSE SAVE FOLDER' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

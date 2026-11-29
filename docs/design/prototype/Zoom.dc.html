@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Zoom</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 1440px; height: 800px; box-sizing: border-box; padding: 32px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; align-content: start">
+
+  <sc-for list="{{panes}}" as="p" hint-placeholder-count="3">
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">{{p.caption}}</span>
+      <section style="display: flex; flex-direction: column; background: #000; border: 1px solid {{p.border}}; border-radius: 6px; overflow: hidden">
+        <!-- Title strip with the zoom control -->
+        <div style="height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 12px; background: #0C0C0C; border-bottom: 1px solid rgba(255,255,255,0.08); font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: #C8102E"></span>
+          <span style="font-family: 'Geist', sans-serif">轴位</span><span style="color: #858787">AXIAL</span>
+          <span style="flex: 1 1 auto"></span>
+          <div role="group" aria-label="Zoom" style="display: flex; align-items: center; gap: 2px; height: 22px; padding: 0 2px; border: 1px solid rgba(255,255,255,0.14); border-radius: 4px">
+            <button aria-label="Zoom out" style="width: 20px; height: 18px; border: none; background: transparent; color: #B1B3B3">−</button>
+            <span role="img" aria-label="Zoom level" style="display: flex; gap: 2px"><sc-for list="{{p.scale}}" as="d" hint-placeholder-count="6"><span style="width: 3px; height: 3px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
+            <span style="min-width: 40px; text-align: center; font-family: 'Doto', monospace; font-weight: 700; font-size: 13px">{{p.zoom}}</span>
+            <button aria-label="Zoom in" style="width: 20px; height: 18px; border: none; background: transparent; color: #B1B3B3">+</button>
+            <span style="width: 1px; height: 12px; background: rgba(255,255,255,0.14)"></span>
+            <button style="height: 18px; padding: 0 5px; border: none; border-radius: 3px; background: {{p.fitBg}}; color: {{p.fitFg}}; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em">FIT</button>
+          </div>
+        </div>
+        <div style="position: relative; height: 420px; overflow: hidden">
+          <img src="/_blob/76bd7fbb00655e2e97baa2db0303ee3f" alt="{{p.alt}}" style="position: absolute; left: {{p.x}}; top: {{p.y}}; width: {{p.w}}; height: auto; image-rendering: {{p.render}}">
+          <!-- Voxel grid appears from 8× -->
+          <sc-if value="{{p.grid}}">
+            <div aria-hidden="true" style="position: absolute; inset: 0; background-image: linear-gradient(rgba(0,0,0,0.35) 1px, transparent 1px), linear-gradient(90deg, rgba(0,0,0,0.35) 1px, transparent 1px); background-size: 14px 14px"></div>
+          </sc-if>
+          <!-- Mini map: only while zoomed in, hidden during a stroke -->
+          <sc-if value="{{p.map}}">
+            <div aria-label="Mini map" style="position: absolute; right: 10px; bottom: 10px; width: 92px; height: 92px; border-radius: 4px; background: rgba(19,19,19,0.9); border: 1px solid rgba(255,255,255,0.14); overflow: hidden">
+              <img src="/_blob/76bd7fbb00655e2e97baa2db0303ee3f" alt="" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.6">
+              <span style="position: absolute; left: {{p.mx}}px; top: {{p.my}}px; width: {{p.mw}}px; height: {{p.mw}}px; border: 1.5px solid #F4F4F4; border-radius: 2px"></span>
+            </div>
+          </sc-if>
+        </div>
+      </section>
+      <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">{{p.note}}</span>
+    </div>
+  </sc-for>
+
+  <!-- Spec row -->
+  <section style="grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; padding: 16px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+    <sc-for list="{{spec}}" as="s" hint-placeholder-count="4">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">{{s.k}}</span>
+        <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">{{s.v}}</span>
+      </div>
+    </sc-for>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P = '#F4F4F4', F = 'rgba(255,255,255,0.18)';
+    const scale = n => Array.from({ length: 6 }, (_, i) => i < n ? P : F);
+    return {
+      panes: [
+        { caption: 'FIT · 1.00×', zoom: '1.00×', scale: scale(1), fitBg: '#F4F4F4', fitFg: '#040404', x: '0', y: '0', w: '100%', render: 'auto', grid: false, map: false, mx: 0, my: 0, mw: 0, border: 'rgba(244,244,244,0.55)', alt: 'Axial slice at fit zoom', note: '适配视图时控件只显示倍率，FIT 反色表示当前就是适配。' },
+        { caption: 'ZOOMED · 4.0×', zoom: '4.0×', scale: scale(3), fitBg: 'transparent', fitFg: '#B1B3B3', x: '-120%', y: '-90%', w: '400%', render: 'auto', grid: false, map: true, mx: 34, my: 30, mw: 24, border: 'rgba(244,244,244,0.55)', alt: 'Axial slice at 4x', note: '放大后右下角出现小地图，白框是当前视野；拖动白框平移，画笔落笔时小地图淡出。' },
+        { caption: 'VOXEL · 16×', zoom: '16×', scale: scale(6), fitBg: 'transparent', fitFg: '#B1B3B3', x: '-720%', y: '-520%', w: '1600%', render: 'pixelated', grid: true, map: true, mx: 40, my: 36, mw: 7, border: 'rgba(244,244,244,0.55)', alt: 'Axial slice at 16x with voxel grid', note: '8× 以上显示体素网格并改为最近邻采样，方便逐体素修 GM/WM 边界；网格线随倍率淡入。' }
+      ],
+      spec: [
+        { k: 'ZOOM AROUND', v: '滚轮缩放以指针为中心，按钮和快捷键以十字线为中心；三视图可锁定同倍率（L 链接）。' },
+        { k: 'STEPS', v: '1 · 1.5 · 2 · 3 · 4 · 6 · 8 · 12 · 16 · 24 · 32×；双击倍率数字输入任意值。' },
+        { k: 'KEYS', v: '+ / − 缩放，0 适配，⇧0 一体素 = 一屏幕像素，空格拖动平移（快捷环改为长按空格）。' },
+        { k: 'MOTION', v: '倍率变化 160ms ease-out，点阵刻度逐点亮起；平移无动画，跟手。' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

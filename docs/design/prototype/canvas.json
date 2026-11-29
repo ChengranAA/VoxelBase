@@ -1,0 +1,201 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "Audit.dc.html": {
+      "h": 1060,
+      "title": "Audit · 现状审视",
+      "w": 1440,
+      "x": 0,
+      "y": 6100
+    },
+    "Calm.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "title": "Calm workspace · 静止时的工作区",
+      "w": 1440,
+      "x": 0,
+      "y": 7300
+    },
+    "Dots.dc.html": {
+      "h": 1080,
+      "title": "Dot matrix system · 点阵组件",
+      "w": 1440,
+      "x": 3040,
+      "y": 6100
+    },
+    "FileStates.dc.html": {
+      "h": 900,
+      "title": "Navigator states · 导航器状态",
+      "w": 1336,
+      "x": 1520,
+      "y": 2440
+    },
+    "Files.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "title": "File navigator · BIDS 文件导航",
+      "w": 1440,
+      "x": 0,
+      "y": 2440
+    },
+    "FourD.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "title": "4D sample mode · 4D 采样",
+      "w": 1440,
+      "x": 1520,
+      "y": 4800
+    },
+    "Hierarchy.dc.html": {
+      "h": 1316,
+      "title": "Information tiers · 信息分级",
+      "w": 2004,
+      "x": 956,
+      "y": 6100
+    },
+    "Inspector.dc.html": {
+      "h": 960,
+      "title": "Inspector folding · 编辑项收纳",
+      "w": 1240,
+      "x": 0,
+      "y": 3720
+    },
+    "Main.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "title": "Workspace · 工作区",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Motion.dc.html": {
+      "h": 940,
+      "title": "Progress & motion · 进度与动效",
+      "w": 1240,
+      "x": 3040,
+      "y": 4800
+    },
+    "Notes.dc.html": {
+      "h": 900,
+      "title": "Notes board · 记录板",
+      "w": 420,
+      "x": 2160,
+      "y": 0
+    },
+    "Ring.dc.html": {
+      "h": 560,
+      "title": "Quick ring · 快捷环",
+      "w": 560,
+      "x": 1520,
+      "y": 0
+    },
+    "Start.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "title": "Start screen · 无文件时",
+      "w": 1440,
+      "x": 0,
+      "y": 4800
+    },
+    "States.dc.html": {
+      "h": 940,
+      "title": "Calm states · 悬停与状态",
+      "w": 1440,
+      "x": 1520,
+      "y": 7300
+    },
+    "System.dc.html": {
+      "h": 1040,
+      "title": "Design system · 设计规范",
+      "w": 1440,
+      "x": 0,
+      "y": 1020
+    },
+    "Window.dc.html": {
+      "h": 680,
+      "title": "Window chrome · 窗口",
+      "w": 1440,
+      "x": 2840,
+      "y": 3720
+    },
+    "Zoom.dc.html": {
+      "h": 800,
+      "title": "Zoom · 放大",
+      "w": 1440,
+      "x": 1320,
+      "y": 3720
+    },
+    "Rhythm.dc.html": {
+      "x": 3040,
+      "y": 7300,
+      "w": 1440,
+      "h": 1180,
+      "title": "Rhythm · 律动"
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-11-28T23:45:00Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "view": "canvas"
+  },
+  "notes": {
+    "t1": {
+      "kind": "title1",
+      "maxW": 2580,
+      "text": "VoxelBase × Nothing — monochrome, mono labels, dot-matrix readouts",
+      "w": 240,
+      "x": 0,
+      "y": -260
+    },
+    "t2": {
+      "kind": "title1",
+      "maxW": 2856,
+      "text": "Multi-file — BIDS & folder navigator",
+      "w": 240,
+      "x": 0,
+      "y": 2180
+    },
+    "t3": {
+      "kind": "title1",
+      "maxW": 4280,
+      "text": "Next — folding, zoom, start, 4D, motion, window",
+      "w": 240,
+      "x": 0,
+      "y": 3460
+    },
+    "t4": {
+      "kind": "title1",
+      "maxW": 4480,
+      "text": "Step back — calm by default, details on demand",
+      "w": 240,
+      "x": 0,
+      "y": 5860
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Ring.dc.html",
+    "Notes.dc.html",
+    "System.dc.html",
+    "Files.dc.html",
+    "FileStates.dc.html",
+    "Inspector.dc.html",
+    "Zoom.dc.html",
+    "Window.dc.html",
+    "Start.dc.html",
+    "FourD.dc.html",
+    "Motion.dc.html",
+    "Audit.dc.html",
+    "Hierarchy.dc.html",
+    "Dots.dc.html",
+    "Calm.dc.html",
+    "States.dc.html",
+    "Rhythm.dc.html"
+  ],
+  "pages": [],
+  "title": "VoxelBase · Nothing-style redesign"
+}

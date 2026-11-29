@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>4D sample mode</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 900px; box-sizing: border-box; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 8px; padding: 8px">
+
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; min-height: 52px; padding: 0 12px 0 16px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+    <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px; letter-spacing: 0.04em">VOXELBASE</span>
+    <span style="width: 1px; height: 18px; background: rgba(255,255,255,0.16)"></span>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em">DS001168 / SUB-02 / SES-1 / BOLD · ACQ-PREFRONTAL</span>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; background: #F4F4F4; color: #040404; border-radius: 4px; padding: 3px 7px">4D · 300 VOL · TR 3.0 S</span>
+    <span style="flex: 1 1 24px"></span>
+    <div role="group" aria-label="Mode" style="display: flex; gap: 3px; padding: 3px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px">
+      <button style="height: 28px; padding: 0 10px; border: none; border-radius: 4px; background: transparent; color: #9B9D9D; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">SEGMENT</button>
+      <button aria-pressed="true" style="height: 28px; padding: 0 10px; border: none; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">SAMPLE</button>
+    </div>
+  </header>
+
+  <div style="flex: 1 1 auto; display: flex; gap: 8px; min-height: 0">
+    <!-- Views + timeline -->
+    <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <div style="flex: 1 1 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-height: 420px">
+        <sc-for list="{{panes}}" as="p" hint-placeholder-count="3">
+          <section style="display: flex; flex-direction: column; background: #000; border: 1px solid {{p.border}}; border-radius: 6px; overflow: hidden">
+            <div style="height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #0C0C0C; border-bottom: 1px solid rgba(255,255,255,0.08); font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">
+              <span style="width: 6px; height: 6px; border-radius: 50%; background: {{p.dot}}"></span><span style="font-family: 'Geist', sans-serif">{{p.zh}}</span><span style="color: #858787">{{p.name}}</span><span style="flex: 1 1 auto"></span><span style="color: #9B9D9D">VOL 124</span>
+            </div>
+            <div style="position: relative; flex: 1 1 auto"><img src="{{p.img}}" alt="{{p.alt}}" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: grayscale(1) contrast(0.85) blur(0.6px)"></div>
+          </section>
+        </sc-for>
+      </div>
+
+      <!-- Timeline: one dot per volume -->
+      <section aria-label="Timeline" style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 12px">
+          <button aria-label="Play" style="width: 36px; height: 36px; border-radius: 50%; border: none; background: #F4F4F4; display: grid; place-items: center"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.5v9l7.5-4.5z" fill="#040404"/></svg></button>
+          <span style="display: flex; align-items: flex-end; gap: 6px"><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 26px; line-height: 1">124</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D; padding-bottom: 3px">/ 300 · 6:12</span></span>
+          <span style="flex: 1 1 auto"></span>
+          <div role="group" aria-label="Show" style="display: flex; gap: 3px; padding: 3px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px">
+            <sc-for list="{{shows}}" as="s" hint-placeholder-count="4"><button style="height: 26px; padding: 0 9px; border: none; border-radius: 4px; background: {{s.bg}}; color: {{s.fg}}; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">{{s.t}}</button></sc-for>
+          </div>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">8 FPS</span>
+        </div>
+        <div style="position: relative">
+          <div role="img" aria-label="300 volumes; 4 motion outliers; 40 volumes in the sample" style="display: grid; grid-template-columns: repeat(100, minmax(0, 1fr)); gap: 3px 2px">
+            <sc-for list="{{vols}}" as="v" hint-placeholder-count="300"><span style="width: 5px; height: 5px; border-radius: 50%; background: {{v}}"></span></sc-for>
+          </div>
+        </div>
+        <div style="display: flex; gap: 18px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">
+          <span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #F4F4F4"></span>IN SAMPLE · 40</span>
+          <span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #C8102E"></span>MOTION &gt; 0.5 MM · 4</span>
+          <span style="display: flex; align-items: center; gap: 6px"><span style="width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #F4F4F4"></span>CURRENT</span>
+          <span style="flex: 1 1 auto"></span>
+          <span><span style="color: #F4F4F4">← →</span> VOLUME · <span style="color: #F4F4F4">S</span> ADD TO SAMPLE · <span style="color: #F4F4F4">DRAG</span> RANGE</span>
+        </div>
+      </section>
+    </div>
+
+    <!-- Inspector in sample mode -->
+    <aside style="flex: 0 0 340px; display: flex; flex-direction: column; gap: 8px">
+      <section style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D"><span>09 / TIME COURSE</span><span style="flex: 1 1 auto"></span><span>VOXEL 52 64 18</span></div>
+        <!-- Dot plot of the voxel time course -->
+        <div role="img" aria-label="Voxel time course over 300 volumes" style="position: relative; height: 96px; border-bottom: 1px solid rgba(255,255,255,0.10)">
+          <sc-for list="{{course}}" as="c" hint-placeholder-count="100"><span style="position: absolute; left: {{c.x}}%; bottom: {{c.y}}%; width: 3px; height: 3px; border-radius: 50%; background: {{c.col}}"></span></sc-for>
+          <span style="position: absolute; left: 41%; top: 0; bottom: 0; width: 1px; background: #C8102E"></span>
+        </div>
+        <div style="display: flex; gap: 16px; font-family: 'Geist Mono', monospace; font-size: 11px"><span style="color: #9B9D9D">MEAN <span style="color: #F4F4F4">812</span></span><span style="color: #9B9D9D">TSNR <span style="color: #F4F4F4">38.4</span></span><span style="color: #9B9D9D">Δ <span style="color: #F4F4F4">+1.9%</span></span></div>
+      </section>
+
+      <section style="flex: 1 1 auto; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D"><span>10 / LAMINAR PROFILE</span><span style="flex: 1 1 auto"></span><span style="color: #F4F4F4">6 LAYERS</span></div>
+        <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">在当前分割的分层上按深度采样：区域 = 十字线 6 mm 内的灰质，帧 = 采样集。</span>
+        <!-- Depth profile: rows WM→CSF, bar of dots -->
+        <div role="img" aria-label="Signal by cortical depth, rising toward the pial surface" style="display: flex; flex-direction: column; gap: 6px">
+          <sc-for list="{{profile}}" as="p" hint-placeholder-count="6">
+            <div style="display: flex; align-items: center; gap: 10px">
+              <span style="width: 44px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">{{p.name}}</span>
+              <span style="width: 8px; height: 8px; border-radius: 2px; background: {{p.color}}"></span>
+              <span style="display: flex; gap: 3px"><sc-for list="{{p.dots}}" as="d" hint-placeholder-count="20"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
+              <span style="flex: 1 1 auto"></span>
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 13px">{{p.v}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div role="group" aria-label="Region" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px">
+          <button style="height: 26px; border: none; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">6 MM</button>
+          <button style="height: 26px; border: none; border-radius: 4px; background: transparent; color: #9B9D9D; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">LABEL</button>
+          <button style="height: 26px; border: none; border-radius: 4px; background: transparent; color: #9B9D9D; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">LASSO</button>
+        </div>
+        <span style="flex: 1 1 auto"></span>
+        <div style="display: flex; gap: 6px">
+          <button style="flex: 1 1 0; height: 34px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">EXPORT TSV</button>
+          <button style="flex: 1 1 0; height: 34px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">PIN AS NOTE</button>
+        </div>
+      </section>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P = '#F4F4F4', F = 'rgba(255,255,255,0.16)', R = '#C8102E';
+    const outliers = new Set([37, 38, 171, 255]);
+    const vols = Array.from({ length: 300 }, (_, i) => {
+      if (i === 123) return '#FFFFFF';
+      if (outliers.has(i)) return R;
+      if ((i >= 60 && i < 80) || (i >= 200 && i < 220)) return P;
+      return F;
+    });
+    const course = Array.from({ length: 100 }, (_, k) => {
+      const t = k / 99;
+      const y = 50 + 18 * Math.sin(t * 9.4) + 10 * Math.sin(t * 31.1 + 1) + (k % 7 === 0 ? 8 : 0);
+      return { x: (t * 98).toFixed(1), y: Math.max(4, Math.min(92, y)).toFixed(1), col: (k === 12 || k === 57) ? R : P };
+    });
+    const ramp = ['#46226A', '#335F86', '#2B8A8C', '#3FA787', '#9CC94A', '#E5D33A'];
+    const vals = [0.42, 0.48, 0.57, 0.66, 0.79, 0.95];
+    const names = ['WM 1', '2', '3', '4', '5', 'CSF 6'];
+    const profile = vals.map((v, i) => ({
+      name: names[i], color: ramp[i], v: (1 + v * 1.4).toFixed(2) + '%',
+      dots: Array.from({ length: 20 }, (_, k) => (k + 0.5) / 20 <= v ? P : F)
+    })).reverse();
+    return {
+      vols, course, profile,
+      shows: [
+        { t: 'FRAME', bg: '#F4F4F4', fg: '#040404' },
+        { t: 'MEAN', bg: 'transparent', fg: '#9B9D9D' },
+        { t: 'TSNR', bg: 'transparent', fg: '#9B9D9D' },
+        { t: 'SAMPLE MEAN', bg: 'transparent', fg: '#9B9D9D' }
+      ],
+      panes: [
+        { zh: '轴位', name: 'AXIAL', img: '/_blob/76bd7fbb00655e2e97baa2db0303ee3f', alt: 'Axial BOLD frame', border: 'rgba(244,244,244,0.55)', dot: '#C8102E' },
+        { zh: '冠状', name: 'CORONAL', img: '/_blob/3a0012740c2430541173a024d4d74656', alt: 'Coronal BOLD frame', border: 'rgba(255,255,255,0.10)', dot: 'rgba(255,255,255,0.28)' },
+        { zh: '矢状', name: 'SAGITTAL', img: '/_blob/14808f73e10c0c86eb479f9748074251', alt: 'Sagittal BOLD frame', border: 'rgba(255,255,255,0.10)', dot: 'rgba(255,255,255,0.28)' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

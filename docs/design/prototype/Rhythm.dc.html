@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Rhythm</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+/* One tempo: 96 BPM, a beat = 625 ms. Every motif is a multiple of it. */
+@keyframes vbArrive{0%{opacity:.08}60%{opacity:1}100%{opacity:var(--end,1)}}
+@keyframes vbLeave{0%{opacity:1}100%{opacity:.08}}
+@keyframes vbBreath{0%,100%{opacity:.14}50%{opacity:.85}}
+@keyframes vbCadence{0%{opacity:.14}20%{opacity:1}100%{opacity:.14}}
+@keyframes vbPulse{0%,100%{transform:scale(1);opacity:1}30%{transform:scale(1.9);opacity:.5}}
+@keyframes vbDrift{0%,100%{opacity:.05}50%{opacity:.22}}
+.m-arrive span{animation:vbArrive 1250ms cubic-bezier(.2,.7,.2,1) infinite alternate both}
+.m-leave span{animation:vbLeave 1250ms cubic-bezier(.4,0,.6,1) infinite alternate both}
+.m-breath span{animation:vbBreath 2500ms ease-in-out infinite}
+.m-cadence span{animation:vbCadence 1875ms ease-out infinite}
+.m-pulse span{animation:vbPulse 1250ms ease-out infinite}
+.m-drift span{animation:vbDrift 5000ms ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1180px; box-sizing: border-box; padding: 40px; background-color: #040404; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+
+  <div style="display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px; align-items: end">
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">TWO USES OF THE DOT</span>
+      <span style="font-size: 28px; line-height: 1.35">点阵一半用来说话，一半用来呼吸。</span>
+      <span style="font-size: 14px; line-height: 1.65; color: #B1B3B3">界面再好也有缝：等文件、换文件、等计算、保存、出错、停下来想。音乐也总要结束。我们不去假装没有缝，而是用程序生成的点阵旋律把缝填上——每一次间断都变成一个小过门，让工作在节拍里继续。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
+      <div style="padding: 16px; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; display: flex; flex-direction: column; gap: 6px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">INFORMATION</span>
+        <span style="font-size: 13px; line-height: 1.5">静止、精确、可读。进度、状态、刻度、时间轴、曲线。</span>
+      </div>
+      <div style="padding: 16px; border: 1px solid rgba(244,244,244,0.4); border-radius: 8px; display: flex; flex-direction: column; gap: 6px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #F4F4F4">RHYTHM</span>
+        <span style="font-size: 13px; line-height: 1.5">流动、生成、可打断。在两个状态之间铺一段律动，从不挡住输入。</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- A session as a score -->
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: baseline; gap: 12px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">A SESSION AS A SCORE · 96 BPM · ONE DOT = ONE BEAT</span>
+    </div>
+    <div style="position: relative; padding: 18px 16px 14px; background: #131313; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px">
+      <div style="display: grid; grid-template-columns: repeat(64, 1fr); gap: 4px; align-items: end; height: 86px">
+        <sc-for list="{{score}}" as="b" hint-placeholder-count="64">
+          <span style="display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; height: 100%">
+            <sc-for list="{{b.col}}" as="d" hint-placeholder-count="6"><span style="width: 7px; height: 7px; border-radius: 50%; background: {{d}}; align-self: center"></span></sc-for>
+          </span>
+        </sc-for>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(64, 1fr); gap: 4px; margin-top: 10px">
+        <sc-for list="{{events}}" as="e" hint-placeholder-count="12">
+          <span style="grid-column: {{e.at}} / span {{e.span}}; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: {{e.c}}; white-space: nowrap; border-top: 1px solid {{e.c}}; padding-top: 4px">{{e.t}}</span>
+        </sc-for>
+      </div>
+    </div>
+    <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">白点是用户在做事（笔画、点击），灰点是律动在填缝（等待、过渡），红点是需要注意的音符。没有一段是真正的静默：即使停下来，背景也以极低的幅度在走。</span>
+  </section>
+
+  <!-- Motifs -->
+  <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">SIX MOTIFS · LIVE</span>
+  <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px">
+    <sc-for list="{{motifs}}" as="m" hint-placeholder-count="6">
+      <section style="display: flex; flex-direction: column; gap: 12px; padding: 16px; min-height: 300px; box-sizing: border-box; background: #131313; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px">
+        <div style="display: flex; align-items: baseline; justify-content: space-between">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.1em">{{m.name}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #858787">{{m.len}}</span>
+        </div>
+        <div class="{{m.cls}}" role="img" aria-label="{{m.alt}}" style="display: grid; grid-template-columns: repeat(9, 7px); grid-auto-rows: 7px; gap: 5px; padding: 8px 0; justify-content: center">
+          <sc-for list="{{m.dots}}" as="d" hint-placeholder-count="63"><span style="width: 7px; height: 7px; border-radius: 50%; background: {{d.c}}; animation-delay: {{d.t}}ms"></span></sc-for>
+        </div>
+        <span style="font-size: 12px; line-height: 1.5; color: #F4F4F4">{{m.when}}</span>
+        <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">{{m.how}}</span>
+      </section>
+    </sc-for>
+  </div>
+
+  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px">
+    <!-- Where the seams are -->
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">SEAMS IN TODAY'S WORKFLOW → MOTIF</span>
+      <sc-for list="{{seams}}" as="s" hint-placeholder-count="8">
+        <div style="display: grid; grid-template-columns: 170px 90px 1fr; gap: 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06)">
+          <span style="font-size: 12px">{{s.seam}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #F4F4F4">{{s.motif}}</span>
+          <span style="font-size: 11px; line-height: 1.45; color: #9B9D9D">{{s.how}}</span>
+        </div>
+      </sc-for>
+    </section>
+    <!-- Rules and architecture -->
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">RULES</span>
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="5">
+        <div style="display: flex; gap: 12px"><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px; line-height: 1.1">{{r.n}}</span><span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span></div>
+      </sc-for>
+      <pre style="margin: 6px 0 0; padding: 14px; background: #0A0A0A; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; font-family: 'Geist Mono', monospace; font-size: 11px; line-height: 1.6; color: #B1B3B3; white-space: pre-wrap">{{code}}</pre>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1180}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P = '#F4F4F4', G = 'rgba(244,244,244,0.38)', F = 'rgba(255,255,255,0.08)', R = '#C8102E';
+    // Deterministic hash for generative delays (each seam gets its own melody).
+    const h = (i, s) => { let x = (i * 2654435761 + s * 40503) >>> 0; x ^= x >>> 15; x = Math.imul(x, 2246822519) >>> 0; x ^= x >>> 13; return (x % 1000) / 1000; };
+    const grid = (fn) => Array.from({ length: 63 }, (_, i) => fn(i % 9, Math.floor(i / 9), i));
+    const B = 625;
+    // The score: heights are activity; colours say who is playing.
+    const kinds = 'wwwrrrrwwuuuuuuuuuuuucwrrrrrrwwnwwuuuuuuuucrrrrrrwwwiiiiiiiiwwwr';
+    const score = Array.from({ length: 64 }, (_, i) => {
+      const k = kinds[i];
+      const n = k === 'u' ? 2 + Math.round(3 * h(i, 3)) : k === 'w' ? 1 + Math.round(2 * h(i, 5)) : k === 'r' || k === 'c' ? 3 + Math.round(2 * h(i, 7)) : k === 'n' ? 2 : 1;
+      const c = k === 'u' ? P : k === 'n' ? R : k === 'c' ? P : k === 'i' ? F : G;
+      return { col: Array.from({ length: n }, () => c) };
+    });
+    const events = [
+      { at: 1, span: 3, t: 'OPEN', c: '#858787' }, { at: 4, span: 4, t: 'ARRIVE', c: '#858787' },
+      { at: 10, span: 12, t: 'STROKES', c: '#F4F4F4' }, { at: 22, span: 2, t: 'SAVE', c: '#F4F4F4' },
+      { at: 24, span: 6, t: 'SWITCH FILE', c: '#858787' }, { at: 32, span: 2, t: '@ME', c: R },
+      { at: 35, span: 8, t: 'STROKES', c: '#F4F4F4' }, { at: 44, span: 7, t: 'LAYERS', c: '#858787' },
+      { at: 54, span: 8, t: 'IDLE', c: '#585A5A' }
+    ];
+    const motifs = [
+      { name: 'ARRIVE', len: '2 BEATS', cls: 'm-arrive', alt: 'Dots resolve from the centre outwards', when: '新状态出现：文件打开、面板展开、结果算完。', how: '点从中心向外按种子延迟亮起，像和弦落定。',
+        dots: grid((x, y, i) => ({ c: P, t: Math.round((Math.hypot(x - 4, y - 3) / 5) * B + h(i, 1) * 180) })) },
+      { name: 'LEAVE', len: '1 BEAT', cls: 'm-leave', alt: 'Dots dissolve in a random order', when: '旧状态离开：换文件、关面板、取消。', how: '逐点随机熄灭，比出现快一倍，不留空白拍。',
+        dots: grid((x, y, i) => ({ c: P, t: Math.round(h(i, 2) * B) })) },
+      { name: 'BREATH', len: 'LOOP · 4 BEATS', cls: 'm-breath', alt: 'A slow wave across the dots', when: '等待：转换缓存、计算分层、网格重建。', how: '一条慢波横扫，相位随种子微移；有进度时波前就是进度。',
+        dots: grid((x, y, i) => ({ c: P, t: Math.round(x * 140 + y * 40 + h(i, 4) * 60) })) },
+      { name: 'CADENCE', len: '3 BEATS', cls: 'm-cadence', alt: 'A ripple running outwards once', when: '完成一件事：保存、提交、导出。', how: '从触发点向外一圈涟漪，然后归于安静——一个乐句的终止式。',
+        dots: grid((x, y, i) => ({ c: P, t: Math.round(Math.hypot(x, y - 3) * 120) })) },
+      { name: 'NOTICE', len: '2 BEATS', cls: 'm-pulse', alt: 'A single red dot pulsing', when: '需要注意：@我、冲突、出错。', how: '只有一个红点放大一次再回落；不抖动、不闪烁整块。',
+        dots: grid((x, y) => ({ c: x === 4 && y === 3 ? R : F, t: 0 })) },
+      { name: 'DRIFT', len: 'AMBIENT · 8 BEATS', cls: 'm-drift', alt: 'Background dots barely moving', when: '停下来想：30 秒没有输入。', how: '背景点阵以 5–20% 的幅度缓慢漂移；任何输入立刻停止。',
+        dots: grid((x, y, i) => ({ c: P, t: Math.round(h(i, 6) * 5000) })) }
+    ];
+    const seams = [
+      { seam: '启动 → 第一帧影像', motif: 'BREATH→ARRIVE', how: '字标的点散开成加载波，影像到达时由点阵逐块显影。' },
+      { seam: '换文件', motif: 'LEAVE→ARRIVE', how: '旧影像化为点阵退场，新影像按文件哈希生成的顺序显影：每个文件有自己的旋律。' },
+      { seam: '等计算（分层、厚度、网格）', motif: 'BREATH', how: '标题条底边一行慢波，完成时以一次 ARRIVE 收尾，不突然跳变。' },
+      { seam: '保存', motif: 'CADENCE', how: '从保存按钮沿顶栏一圈涟漪，同时角上的未保存点熄灭。' },
+      { seam: '撤销 / 重做', motif: 'LEAVE / ARRIVE', how: '被改动的区域边缘短暂闪一行点，让人知道“哪里变了”。' },
+      { seam: '面板展开 / 收起', motif: 'ARRIVE / LEAVE', how: '内容按行由点阵显现，一拍之内完成。' },
+      { seam: '同事的记录 / 冲突', motif: 'NOTICE', how: 'Glyph 第三行的红点脉动一次。' },
+      { seam: '无输入 30 秒', motif: 'DRIFT', how: '背景网格缓慢漂移，字标偶尔自行重排一次。' }
+    ];
+    return {
+      score, events, motifs, seams,
+      rules: [
+        { n: '1', t: '一个节拍：96 BPM，一拍 625 ms。直接操作的回应 ≤ 1 拍，场景切换 ≤ 2 拍；连续发生的过渡对齐到拍上，听起来像同一首曲子。' },
+        { n: '2', t: '永不阻挡：律动是可打断的，任何输入立刻跳到终点状态；工作本身永远不等动画。' },
+        { n: '3', t: '程序生成而不重复：顺序与相位由种子（文件、操作、时间）决定，同样的事每次略有不同，但同一个文件总是同一段旋律。' },
+        { n: '4', t: '律动只在界面与过渡里；影像数据之上不放动画（只有在没有影像时，点阵才代替它）。' },
+        { n: '5', t: '系统“减少动态效果”时：所有律动直接显示终点；信息点阵照常。' }
+      ],
+      code: `// one clock for every motif (vb_app::dots)
+let beat = Conductor::new(96.0);            // BPM
+let m = Motif::Arrive.seeded(file_hash);    // generative order
+let field = m.at(&from, &to, beat.phase(t)); // pure: testable
+// shell: any input → m.finish()`
+    };
+  }
+}
+</script>
+</body>
+</html>

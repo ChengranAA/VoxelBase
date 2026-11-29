@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>VoxelBase workspace</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+a{color:#F4F4F4}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 900px; box-sizing: border-box; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 8px; padding: 8px">
+
+  <!-- Top bar -->
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; height: 52px; box-sizing: border-box; padding: 0 12px 0 16px; background: rgba(28,28,28,0.62); -webkit-backdrop-filter: blur(24px) saturate(1.1); backdrop-filter: blur(24px) saturate(1.1); border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+    <div style="display: flex; align-items: center; gap: 12px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px; letter-spacing: 0.04em">VOXELBASE</span>
+      <span style="width: 1px; height: 18px; background: rgba(255,255,255,0.16)"></span>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #F4F4F4">sub-01_ses-1_T1w</span>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #9B9D9D; border: 1px solid rgba(255,255,255,0.14); border-radius: 4px; padding: 3px 7px">0.70 mm · 240×320×320</span>
+    </div>
+    <div style="flex: 1 1 40px"></div>
+    <div style="display: flex; align-items: center; gap: 10px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase">
+      <span role="img" aria-label="Collaboration glyph: 3 people editing, recent changes synced" style="display: grid; grid-template-columns: repeat(8, 4px); gap: 2px; padding: 4px 6px; border: 1px solid rgba(255,255,255,0.12); border-radius: 4px">
+        <sc-for list="{{glyph}}" as="g" hint-placeholder-count="24"><span style="width: 4px; height: 4px; border-radius: 50%; background: {{g}}"></span></sc-for>
+      </span>
+      <span style="color: #F4F4F4">Live · 3</span>
+      <span style="color: #9B9D9D">Synced</span>
+      <span style="color: #040404; background: #F4F4F4; border-radius: 4px; padding: 3px 7px">@me 2</span>
+      <span style="display: flex; margin-left: 4px">
+        <span style="width: 22px; height: 22px; border-radius: 50%; background: #2B2B2B; border: 1px solid #040404; display: grid; place-items: center; font-size: 10px; color: #F4F4F4">我</span>
+        <span style="width: 22px; height: 22px; margin-left: -6px; border-radius: 50%; background: #4C9AFF; border: 1px solid #040404; display: grid; place-items: center; font-size: 10px; color: #040404">B</span>
+        <span style="width: 22px; height: 22px; margin-left: -6px; border-radius: 50%; background: #FF6B4A; border: 1px solid #040404; display: grid; place-items: center; font-size: 10px; color: #040404">C</span>
+      </span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 6px">
+      <button aria-label="Undo" style="width: 36px; height: 36px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><path d="M5 4H10.5a3 3 0 010 6H6"/><path d="M7 1.8L4.6 4 7 6.2"/></svg>
+      </button>
+      <button aria-label="Redo" style="width: 36px; height: 36px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><path d="M11 4H5.5a3 3 0 000 6H10"/><path d="M9 1.8L11.4 4 9 6.2"/></svg>
+      </button>
+      <button style="height: 36px; border-radius: 4px; border: none; background: #FFC700; color: #040404; padding: 0 14px; display: flex; align-items: center; gap: 10px; font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase">Save <span style="opacity: 0.6">⌘S</span>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#040404" stroke-width="1.5" aria-hidden="true"><path d="M3.5 1.5L7 5 3.5 8.5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Body -->
+  <div style="flex: 1 1 auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch">
+
+    <!-- Tool rail -->
+    <nav aria-label="Tools" style="flex: 0 0 56px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; background: rgba(28,28,28,0.62); -webkit-backdrop-filter: blur(24px) saturate(1.1); backdrop-filter: blur(24px) saturate(1.1); border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787; margin-bottom: 2px">VIEW</span>
+      <button aria-label="Navigate (V)" style="width: 40px; height: 40px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><path d="M3 2.5l9 4.5-4 1.3L6.5 12.5z" stroke-linejoin="round"/></svg>
+      </button>
+      <span style="width: 24px; height: 1px; background: rgba(255,255,255,0.12); margin: 4px 0"></span>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787; margin-bottom: 2px">EDIT</span>
+      <button aria-label="Brush (B)" style="position: relative; width: 40px; height: 40px; border-radius: 4px; border: none; background: #F4F4F4; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#040404" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.2" fill="#040404"/></svg>
+        <span style="position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: {{signal}}"></span>
+      </button>
+      <button aria-label="Adaptive brush (A)" style="width: 40px; height: 40px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="5" stroke-dasharray="2 2"/><path d="M5.5 8h5M8 5.5v5"/></svg>
+      </button>
+      <button aria-label="Geodesic brush (G)" style="width: 40px; height: 40px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><path d="M2.5 11.5c3-5.5 5.5-7 11-7"/><path d="M2.5 13.5h11"/></svg>
+      </button>
+      <button aria-label="Fill (F)" style="width: 40px; height: 40px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><path d="M2.5 8l4.5-4.5 5.5 5.5-4.5 4.5z" stroke-linejoin="round"/><path d="M4.5 8h7"/></svg>
+      </button>
+      <button aria-label="Lasso (P)" style="width: 40px; height: 40px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><ellipse cx="8" cy="6.5" rx="6" ry="3.8" stroke-dasharray="2.2 1.6"/><path d="M4.5 10c-1 1.4-.4 2.7 1 3.1"/></svg>
+      </button>
+      <button aria-label="Grow border (O)" style="width: 40px; height: 40px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><path d="M3.5 3v10M7 8h6M10.5 5.5L13 8l-2.5 2.5"/></svg>
+      </button>
+      <button aria-label="Erase (E)" style="width: 40px; height: 40px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><path d="M3.5 10.5l5.5-7 4.5 3.5-5.5 7H4.5z" stroke-linejoin="round"/><path d="M2.5 14h11"/></svg>
+      </button>
+      <div style="flex: 1 1 auto"></div>
+      <button aria-label="Quick ring (Space)" style="width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.20); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2"/></svg>
+      </button>
+    </nav>
+
+    <!-- Viewports -->
+    <main style="flex: 999 1 560px; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+      <sc-for list="{{panes}}" as="p" hint-placeholder-count="4">
+        <section style="display: flex; flex-direction: column; background: #000000; border: 1px solid {{p.border}}; border-radius: 6px; overflow: hidden; min-height: 330px">
+          <div style="height: 30px; flex: 0 0 30px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,0.08); background: #0C0C0C; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: {{p.dot}}"></span>
+            <span style="color: #F4F4F4">{{p.name}}</span>
+            <span style="color: #858787">{{p.sub}}</span>
+            <span style="flex: 1 1 auto"></span>
+            <span style="color: #9B9D9D">{{p.meta}}</span>
+          </div>
+          <div style="position: relative; flex: 1 1 auto; min-height: 280px">
+            <img src="{{p.img}}" alt="{{p.alt}}" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block">
+            <span style="position: absolute; left: 10px; bottom: 8px; font-family: 'Doto', monospace; font-weight: 700; font-size: 15px; color: rgba(244,244,244,0.85)">{{p.readout}}</span>
+          </div>
+        </section>
+      </sc-for>
+    </main>
+
+    <!-- Inspector -->
+    <aside style="flex: 1 1 320px; max-width: 360px; display: flex; flex-direction: column; gap: 8px">
+
+      <section style="background: rgba(28,28,28,0.62); -webkit-backdrop-filter: blur(24px) saturate(1.1); backdrop-filter: blur(24px) saturate(1.1); border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px">
+        <div style="display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: #9B9D9D"><span>01 / Cursor</span><span>World · mm</span></div>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px">
+          <div><div style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">X</div><div style="font-family: 'Doto', monospace; font-weight: 700; font-size: 26px; line-height: 1.1">79.02</div></div>
+          <div><div style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">Y</div><div style="font-family: 'Doto', monospace; font-weight: 700; font-size: 26px; line-height: 1.1">29.84</div></div>
+          <div><div style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">Z</div><div style="font-family: 'Doto', monospace; font-weight: 700; font-size: 26px; line-height: 1.1">22.55</div></div>
+        </div>
+        <div style="display: flex; gap: 16px; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.08); font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.04em">
+          <span style="color: #9B9D9D">VOX <span style="color: #F4F4F4">12 150 189</span></span>
+          <span style="color: #9B9D9D">INT <span style="color: #F4F4F4">1579</span></span>
+          <span style="color: #9B9D9D">THK <span style="color: #F4F4F4">2.84 mm</span></span>
+        </div>
+      </section>
+
+      <section style="background: rgba(28,28,28,0.62); -webkit-backdrop-filter: blur(24px) saturate(1.1); backdrop-filter: blur(24px) saturate(1.1); border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: #9B9D9D"><span>02 / Tool</span><span style="color: #F4F4F4">Brush</span></div>
+        <div style="display: flex; align-items: center; justify-content: space-between">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">RADIUS</span>
+          <div style="display: flex; align-items: center; gap: 6px">
+            <button aria-label="Smaller brush" style="width: 32px; height: 32px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; font-family: 'Geist Mono', monospace">−</button>
+            <span style="min-width: 76px; text-align: center; font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">1.5<span style="font-family: 'Geist Mono', monospace; font-weight: 400; font-size: 11px; color: #9B9D9D"> MM</span></span>
+            <button aria-label="Larger brush" style="width: 32px; height: 32px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; font-family: 'Geist Mono', monospace">+</button>
+          </div>
+        </div>
+        <div role="group" aria-label="Scope" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px">
+          <button style="height: 30px; border: none; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">2D SLICE</button>
+          <button style="height: 30px; border: none; border-radius: 4px; background: transparent; color: #9B9D9D; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">3D SPHERE</button>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <div style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; margin-bottom: 4px">LABELS</div>
+          <sc-for list="{{labels}}" as="l" hint-placeholder-count="4">
+            <div style="display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px; border-radius: 4px; background: {{l.bg}}; font-size: 13px">
+              <span style="width: 20px; font-family: 'Geist Mono', monospace; font-size: 11px; color: #858787">{{l.id}}</span>
+              <span style="width: 10px; height: 10px; border-radius: 2px; background: {{l.color}}"></span>
+              <span style="flex: 1 1 auto; color: {{l.text}}">{{l.name}}</span>
+              <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">{{l.flags}}</span>
+            </div>
+          </sc-for>
+          <div style="display: flex; gap: 6px; margin-top: 8px">
+            <button style="height: 30px; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">+ NEW LABEL</button>
+            <span style="flex: 1 1 auto"></span>
+            <button style="height: 30px; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">IMPORT</button>
+            <button style="height: 30px; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">EXPORT</button>
+          </div>
+        </div>
+      </section>
+
+      <section style="background: rgba(28,28,28,0.62); -webkit-backdrop-filter: blur(24px) saturate(1.1); backdrop-filter: blur(24px) saturate(1.1); border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: #9B9D9D"><span>06 / Notes</span><span style="color: #F4F4F4">2 open</span></div>
+        <div style="border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 6px">
+          <div style="display: flex; align-items: center; gap: 8px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.04em"><span style="width: 6px; height: 6px; border-radius: 50%; background: #4C9AFF"></span><span>BEN → @ME</span><span style="flex: 1 1 auto"></span><span style="color: #858787">12 MIN</span></div>
+          <div style="font-size: 13px; line-height: 1.4">岛叶这里 WM 边界漏到 GM 了，帮忙看一下</div>
+          <div style="display: flex; gap: 6px"><a href="Notes.dc.html" style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-decoration: underline; text-underline-offset: 3px">GO TO &gt;</a></div>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <!-- Status line -->
+  <footer style="height: 30px; display: flex; flex-wrap: wrap; align-items: center; gap: 18px; padding: 0 14px; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #9B9D9D">
+    <span style="display: flex; align-items: center; gap: 7px"><span style="width: 6px; height: 6px; border-radius: 50%; background: #F4F4F4"></span>Image ready</span>
+    <span>GPU · 1024 slots</span>
+    <span>Undo 4 · Redo 0</span>
+    <span style="flex: 1 1 auto"></span>
+    <span><span style="color: #F4F4F4">Space</span> quick ring</span>
+    <span><span style="color: #F4F4F4">;</span> note</span>
+    <span><span style="color: #F4F4F4">⇧ right drag</span> oblique</span>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"signal":{"editor":"color","default":"#C8102E","options":["#C8102E","#FFC700","#F4F4F4"]},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const signal = this.props.signal ?? '#C8102E';
+    const pane = (name, sub, meta, img, alt, readout, active) => ({
+      name, sub, meta, img, alt, readout,
+      dot: active ? signal : 'rgba(255,255,255,0.28)',
+      border: active ? 'rgba(244,244,244,0.55)' : 'rgba(255,255,255,0.10)'
+    });
+    return {
+      signal,
+      // Glyph: 3×8 dots. Row 1 = who is editing (one lit dot per person),
+      // row 2 = recent activity (decaying), row 3 = notes for me (red).
+      glyph: [
+        '#F4F4F4', '#F4F4F4', '#F4F4F4', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)',
+        '#F4F4F4', 'rgba(244,244,244,0.75)', 'rgba(244,244,244,0.5)', 'rgba(244,244,244,0.3)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)',
+        signal, signal, 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0.14)'
+      ],
+      panes: [
+        pane('Axial', 'Oblique 12°', 'Z 22.55 mm', '/_blob/76bd7fbb00655e2e97baa2db0303ee3f', 'Axial slice of a 7T MP2RAGE brain with labels', '1.00×', true),
+        pane('Coronal', '', 'Y 29.84 mm', '/_blob/3a0012740c2430541173a024d4d74656', 'Coronal slice with labels', '', false),
+        pane('Sagittal', '', 'X 79.02 mm', '/_blob/14808f73e10c0c86eb479f9748074251', 'Sagittal slice with labels', '', false),
+        pane('Surface', '3D', '1.24M tri · half res', '/_blob/d15faf59a070e605915a37565124e473', '3D surface of the segmentation', '', false)
+      ],
+      labels: [
+        { id: '01', name: 'CSF border', color: '#4C9AFF', flags: '', bg: 'transparent', text: '#F4F4F4' },
+        { id: '02', name: 'WM border', color: '#FF6B4A', flags: 'LOCKED', bg: 'transparent', text: '#F4F4F4' },
+        { id: '03', name: '灰质 GM', color: '#39C08A', flags: 'ACTIVE', bg: 'rgba(255,255,255,0.08)', text: '#FFFFFF' },
+        { id: '04', name: 'Vessel', color: '#B57BFF', flags: 'HIDDEN', bg: 'transparent', text: '#858787' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

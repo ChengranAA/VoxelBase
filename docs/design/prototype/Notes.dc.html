@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Notes board</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+a{color:#F4F4F4}a:hover{color:#FFFFFF}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+</style>
+</helmet>
+<div style="width: 420px; height: 900px; box-sizing: border-box; padding: 16px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 10px">
+
+  <!-- Toast (incoming note) -->
+  <div role="status" style="display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; background: #F4F4F4; color: #040404; border-radius: 6px">
+    <span style="margin-top: 5px; width: 7px; height: 7px; border-radius: 50%; background: #C8102E; flex: 0 0 7px"></span>
+    <div style="display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">BEN ASKED YOU TO LOOK</span>
+      <span style="font-size: 13px; line-height: 1.4">岛叶这里 WM 边界漏到 GM 了，帮忙看一下</span>
+    </div>
+    <a href="#n1" style="color: #040404; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap">GO &gt;</a>
+  </div>
+
+  <section style="flex: 1 1 auto; display: flex; flex-direction: column; gap: 12px; background: rgba(24,24,24,0.86); border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; overflow: hidden">
+    <div style="display: flex; align-items: baseline; justify-content: space-between">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">06 / NOTES</span>
+      <span style="display: flex; align-items: baseline; gap: 6px"><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 28px; line-height: 1">02</span><span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">OPEN</span></span>
+    </div>
+
+    <!-- Composer -->
+    <label for="note" style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">PIN AT CROSSHAIR · ;</label>
+    <div style="display: flex; gap: 6px">
+      <input id="note" placeholder="@名字 写下要同事看的地方…" style="flex: 1 1 auto; min-width: 0; height: 40px; box-sizing: border-box; padding: 0 12px; border-radius: 4px; border: 1px solid rgba(244,244,244,0.55); background: #0A0A0A; font-size: 13px; outline: none">
+      <button style="height: 40px; padding: 0 12px; border: none; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">POST &gt;</button>
+    </div>
+
+    <!-- Filter -->
+    <div role="group" aria-label="Filter" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 3px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px">
+      <button style="height: 28px; border: none; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">OPEN</button>
+      <button style="height: 28px; border: none; border-radius: 4px; background: transparent; color: #9B9D9D; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">@ME</button>
+      <button style="height: 28px; border: none; border-radius: 4px; background: transparent; color: #9B9D9D; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">RESOLVED · 3</button>
+    </div>
+
+    <!-- Notes -->
+    <sc-for list="{{notes}}" as="n" hint-placeholder-count="3">
+      <article id="{{n.id}}" style="border: 1px solid {{n.border}}; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: {{n.bg}}">
+        <div style="display: flex; align-items: center; gap: 8px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.06em">
+          <span style="width: 7px; height: 7px; border-radius: 50%; background: {{n.color}}"></span>
+          <span style="color: {{n.head}}">{{n.who}}</span>
+          <span style="flex: 1 1 auto"></span>
+          <span style="color: #858787">{{n.when}}</span>
+        </div>
+        <p style="margin: 0; font-size: 13px; line-height: 1.45; color: {{n.text}}">{{n.body}}</p>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 13px; color: #9B9D9D">{{n.at}}</span>
+          <span style="flex: 1 1 auto"></span>
+          <a href="Main.dc.html" style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-decoration: underline; text-underline-offset: 3px">GO TO</a>
+          <button style="height: 28px; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.16); background: transparent; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">{{n.action}}</button>
+        </div>
+      </article>
+    </sc-for>
+  </section>
+
+  <!-- Legend -->
+  <div style="display: flex; gap: 16px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">
+    <span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 50%; background: #F4F4F4"></span>ON SLICE</span>
+    <span style="display: flex; align-items: center; gap: 6px"><span style="width: 6px; height: 6px; border-radius: 50%; background: rgba(244,244,244,0.4)"></span>WITHIN 6 MM</span>
+    <span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 50%; border: 1px solid #C8102E"></span>FOCUSED</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":420,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      notes: [
+        { id: 'n1', who: 'BEN → @ME', when: '12 MIN', body: '岛叶这里 WM 边界漏到 GM 了，帮忙看一下', at: '41.2  -8.6  12.0', color: '#4C9AFF', head: '#FFFFFF', text: '#F4F4F4', border: 'rgba(244,244,244,0.55)', bg: 'rgba(255,255,255,0.05)', action: 'RESOLVE' },
+        { id: 'n2', who: 'CAI', when: '1 H', body: 'Calcarine sulcus: GM too thick on slices 120–126, please re-check after interpolation.', at: '-6.4  -72.1  4.8', color: '#FF6B4A', head: '#F4F4F4', text: '#F4F4F4', border: 'rgba(255,255,255,0.10)', bg: 'transparent', action: 'RESOLVE' },
+        { id: 'n3', who: 'ME → @BEN', when: '2 D', body: 'Handle near the left precentral gyrus fixed. Topology check: genus 0.', at: '-38.0  -12.4  52.6', color: '#9B9D9D', head: '#9B9D9D', text: '#9B9D9D', border: 'rgba(255,255,255,0.06)', bg: 'transparent', action: 'REOPEN' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

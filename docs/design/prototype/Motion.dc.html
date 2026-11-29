@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Progress and motion</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer}
+@keyframes vbMarch{0%,100%{opacity:.16}50%{opacity:1}}
+@keyframes vbOrbit{0%{opacity:1}100%{opacity:.12}}
+@keyframes vbFill{from{opacity:.16}to{opacity:1}}
+.vb-march span{animation:vbMarch 1.2s ease-in-out infinite}
+.vb-orbit span{animation:vbOrbit .9s linear infinite}
+.vb-btn{transition:background-color 120ms ease-out,border-color 120ms ease-out,transform 80ms ease-out}
+.vb-btn:hover{background-color:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.28)}
+.vb-btn:active{transform:scale(0.97);background-color:rgba(255,255,255,0.12)}
+.vb-tool{position:relative;transition:background-color 120ms ease-out,border-color 120ms ease-out}
+.vb-tool:hover{background-color:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.28)}
+.vb-tool .vb-tip{opacity:0;transform:translateX(-4px);transition:opacity 140ms ease-out 250ms,transform 140ms ease-out 250ms;pointer-events:none}
+.vb-tool:hover .vb-tip{opacity:1;transform:none}
+.vb-row{transition:background-color 120ms ease-out}
+.vb-row .vb-go{opacity:0;transform:translateX(-4px);transition:opacity 120ms ease-out,transform 120ms ease-out}
+.vb-row:hover{background-color:rgba(255,255,255,0.06)}
+.vb-row:hover .vb-go{opacity:1;transform:none}
+.vb-dots span{transition:background-color 90ms linear}
+.vb-dots:hover span{background-color:#F4F4F4}
+.vb-dots:hover span:nth-child(2){transition-delay:30ms}.vb-dots:hover span:nth-child(3){transition-delay:60ms}.vb-dots:hover span:nth-child(4){transition-delay:90ms}.vb-dots:hover span:nth-child(5){transition-delay:120ms}
+.vb-save{transition:background-color 120ms ease-out}
+.vb-save:hover{background-color:#FFD233}
+.vb-save .vb-chev{display:inline-block;transition:transform 160ms ease-out}
+.vb-save:hover .vb-chev{transform:translateX(3px)}
+.vb-pane{transition:border-color 160ms ease-out}
+.vb-pane:hover{border-color:rgba(244,244,244,0.30)}
+.vb-pane .vb-ctl{opacity:0;transition:opacity 160ms ease-out}
+.vb-pane:hover .vb-ctl{opacity:1}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div style="width: 1240px; height: 940px; box-sizing: border-box; padding: 32px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-content: start">
+
+  <!-- Progress: never block -->
+  <section style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 18px; display: flex; flex-direction: column; gap: 18px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">A · PROGRESS · THE UI NEVER WAITS</span>
+
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">DETERMINATE · DOT BAR (KNOWN TILES)</span>
+      <div style="display: flex; align-items: center; gap: 12px">
+        <div role="img" aria-label="Depth 58 percent" style="display: flex; gap: 4px"><sc-for list="{{bar}}" as="b" hint-placeholder-count="24"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{b}}"></span></sc-for></div>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px">58%</span>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">DEPTH · 37/64 TILES</span>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">INDETERMINATE · 3×3 ORBIT (UNKNOWN LENGTH)</span>
+      <div style="display: flex; align-items: center; gap: 12px">
+        <div class="vb-orbit" role="img" aria-label="Working" style="display: grid; grid-template-columns: repeat(3, 5px); gap: 3px">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; animation-delay: 0s"></span>
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; animation-delay: .1125s"></span>
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; animation-delay: .225s"></span>
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; animation-delay: .7875s"></span>
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: transparent"></span>
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; animation-delay: .3375s"></span>
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; animation-delay: .675s"></span>
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; animation-delay: .5625s"></span>
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; animation-delay: .45s"></span>
+        </div>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">MESHING · HALF RES</span>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">IN THE PANE STRIP · RESULTS FILL IN AS TILES FINISH</span>
+      <div style="border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; overflow: hidden">
+        <div style="height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #0C0C0C; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: #C8102E"></span><span style="font-family: 'Geist', sans-serif">轴位</span><span style="color: #858787">AXIAL</span><span style="flex: 1 1 auto"></span>
+          <span class="vb-march" style="display: flex; gap: 3px"><sc-for list="{{march}}" as="m" hint-placeholder-count="5"><span style="width: 4px; height: 4px; border-radius: 50%; background: #F4F4F4; animation-delay: {{m}}s"></span></sc-for></span>
+          <span style="color: #9B9D9D">LAYERS 58%</span>
+        </div>
+        <div style="height: 90px; background: #000; display: grid; grid-template-columns: repeat(8, 1fr)">
+          <sc-for list="{{tiles}}" as="t" hint-placeholder-count="16"><span style="background: {{t}}; border: 1px solid #000"></span></sc-for>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">FOOTER · BACKGROUND JOBS</span>
+      <div style="display: flex; align-items: center; gap: 14px; height: 30px; padding: 0 12px; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; color: #9B9D9D">
+        <span style="display: flex; align-items: center; gap: 7px"><span style="width: 6px; height: 6px; border-radius: 50%; background: #F4F4F4"></span>IMAGE READY</span>
+        <span style="flex: 1 1 auto"></span>
+        <span style="display: flex; align-items: center; gap: 8px; color: #F4F4F4">2 JOBS <span style="display: flex; gap: 2px"><span style="width: 4px; height: 4px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 4px; height: 4px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 4px; height: 4px; border-radius: 50%; background: rgba(255,255,255,0.2)"></span></span></span>
+        <span style="color: #858787">ESC CANCEL</span>
+      </div>
+    </div>
+    <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">开启分层、厚度、拓扑、网格都在后台按块计算；旧结果保留到新结果就绪，已完成的块先显示。超过 300ms 才出现进度，避免闪烁。</span>
+  </section>
+
+  <!-- Motion: hover these -->
+  <section style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 18px; display: flex; flex-direction: column; gap: 18px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">B · HOVER &amp; PRESS · TRY THEM</span>
+
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+      <button class="vb-btn" style="height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">IMPORT</button>
+      <button class="vb-save" style="height: 34px; padding: 0 14px; border-radius: 4px; border: none; background: #FFC700; color: #040404; font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em">SAVE ⌘S <span class="vb-chev">&gt;</span></button>
+      <button class="vb-tool" aria-label="Brush (B)" style="width: 40px; height: 40px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; display: grid; place-items: center">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="1.2" fill="#F4F4F4"/></svg>
+        <span class="vb-tip" style="position: absolute; left: 48px; top: 6px; white-space: nowrap; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em">BRUSH <span style="opacity: 0.6">B</span></span>
+      </button>
+      <span style="width: 70px"></span>
+      <span class="vb-dots" role="img" aria-label="Dots light up in sequence on hover" style="display: flex; gap: 4px; padding: 10px; border: 1px solid rgba(255,255,255,0.10); border-radius: 4px">
+        <span style="width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.18)"></span><span style="width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.18)"></span><span style="width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.18)"></span><span style="width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.18)"></span><span style="width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.18)"></span>
+      </span>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 2px; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 4px">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="3">
+        <div class="vb-row" style="display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 4px">
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: {{r.dot}}"></span>
+          <span style="font-size: 13px">{{r.name}}</span>
+          <span style="flex: 1 1 auto"></span>
+          <span class="vb-go" style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em">OPEN &gt;</span>
+        </div>
+      </sc-for>
+    </div>
+
+    <div class="vb-pane" style="border: 1px solid rgba(255,255,255,0.10); border-radius: 6px; overflow: hidden">
+      <div style="height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 12px; background: #0C0C0C; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">
+        <span style="width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.28)"></span><span style="font-family: 'Geist', sans-serif">冠状</span><span style="color: #858787">CORONAL</span><span style="flex: 1 1 auto"></span>
+        <span class="vb-ctl" style="display: flex; gap: 6px; color: #B1B3B3">− 1.00× + · FIT · ⤢</span>
+      </div>
+      <div style="height: 70px; background: #000"></div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+      <sc-for list="{{tokens}}" as="t" hint-placeholder-count="6">
+        <div style="display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border: 1px solid rgba(255,255,255,0.08); border-radius: 4px">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">{{t.k}}</span>
+          <span style="font-size: 12px; color: #B1B3B3">{{t.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"progress":{"editor":"range","default":0.58,"min":0,"max":1,"step":0.01},"$preview":{"width":1240,"height":940}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const t = this.props.progress ?? 0.58;
+    const P = '#F4F4F4', F = 'rgba(255,255,255,0.16)';
+    const bar = Array.from({ length: 24 }, (_, i) => (i + 0.5) / 24 <= t ? P : F);
+    const ramp = ['#2B8A8C', '#3FA787', '#335F86', '#9CC94A', '#46226A', '#E5D33A'];
+    const tiles = Array.from({ length: 16 }, (_, i) => (i + 0.5) / 16 <= t ? ramp[(i * 5) % 6] + '55' : '#000000');
+    return {
+      bar, tiles,
+      march: [0, 0.12, 0.24, 0.36, 0.48],
+      rows: [
+        { name: 'sub-02 · T1w', dot: 'rgba(244,244,244,0.45)' },
+        { name: 'sub-03 · T1w', dot: 'rgba(255,255,255,0.16)' },
+        { name: 'sub-04 · T1w', dot: '#F4F4F4' }
+      ],
+      tokens: [
+        { k: 'HOVER', v: '填充 6% + 边框提亮 · 120ms ease-out' },
+        { k: 'PRESS', v: '缩到 97% · 80ms · 松开回弹' },
+        { k: 'TOOLTIP', v: '停留 250ms 后滑出，纸白底，带快捷键' },
+        { k: 'DOTS', v: '点阵逐点点亮，每点延迟 30ms' },
+        { k: 'PANE', v: '悬停时显示视图控件，绘制时隐藏' },
+        { k: 'REDUCED MOTION', v: '系统减少动态效果时全部关闭' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

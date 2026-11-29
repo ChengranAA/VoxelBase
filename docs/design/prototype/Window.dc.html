@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Window chrome</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 1440px; height: 680px; box-sizing: border-box; padding: 32px; background-color: #1E1E1E; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 20px">
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+    <sc-for list="{{wins}}" as="w" hint-placeholder-count="3">
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #B1B3B3">{{w.caption}}</span>
+        <!-- A native window: system title bar in the app's ink, then our UI -->
+        <div style="border-radius: {{w.radius}}; overflow: hidden; border: 1px solid {{w.frame}}; box-shadow: 0 18px 50px rgba(0,0,0,0.5); opacity: {{w.opacity}}">
+          <div style="height: {{w.barH}}px; display: flex; align-items: center; gap: 8px; padding: 0 0 0 12px; background: #040404; border-bottom: 1px solid rgba(255,255,255,0.06)">
+            <sc-if value="{{w.mac}}">
+              <span role="img" aria-label="Window controls" style="display: flex; gap: 8px">
+                <span style="width: 12px; height: 12px; border-radius: 50%; background: {{w.c1}}"></span>
+                <span style="width: 12px; height: 12px; border-radius: 50%; background: {{w.c2}}"></span>
+                <span style="width: 12px; height: 12px; border-radius: 50%; background: {{w.c3}}"></span>
+              </span>
+            </sc-if>
+            <sc-if value="{{w.icon}}">
+              <span role="img" aria-label="App icon" style="display: grid; grid-template-columns: repeat(5, 2px); gap: 1px; padding: 2px; background: #131313; border-radius: 3px"><sc-for list="{{vIcon}}" as="d" hint-placeholder-count="35"><span style="width: 2px; height: 2px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
+            </sc-if>
+            <span style="flex: 1 1 auto; text-align: {{w.align}}; font-size: 12px; color: {{w.title}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">VoxelBase — sub-01 · ses-1 · T1w</span>
+            <sc-if value="{{w.win}}">
+              <span style="display: flex">
+                <span style="width: 44px; height: {{w.barH}}px; display: grid; place-items: center; color: {{w.title}}; font-size: 12px">—</span>
+                <span style="width: 44px; height: {{w.barH}}px; display: grid; place-items: center; color: {{w.title}}; font-size: 11px">☐</span>
+                <span style="width: 44px; height: {{w.barH}}px; display: grid; place-items: center; color: {{w.title}}; font-size: 13px">✕</span>
+              </span>
+            </sc-if>
+            <sc-if value="{{w.gtk}}">
+              <span style="display: flex; gap: 6px; padding-right: 8px">
+                <span style="width: 22px; height: 22px; border-radius: 50%; background: rgba(255,255,255,0.08); display: grid; place-items: center; color: {{w.title}}; font-size: 10px">—</span>
+                <span style="width: 22px; height: 22px; border-radius: 50%; background: rgba(255,255,255,0.08); display: grid; place-items: center; color: {{w.title}}; font-size: 9px">☐</span>
+                <span style="width: 22px; height: 22px; border-radius: 50%; background: rgba(255,255,255,0.08); display: grid; place-items: center; color: {{w.title}}; font-size: 10px">✕</span>
+              </span>
+            </sc-if>
+          </div>
+          <!-- Our UI below, unchanged: the header keeps the animated wordmark -->
+          <div style="background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 16px 16px; padding: 6px; display: flex; flex-direction: column; gap: 6px; height: 260px; box-sizing: border-box">
+            <div style="height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 10px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 6px">
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 14px; letter-spacing: 0.04em">VOXELBASE</span>
+              <span style="width: 1px; height: 12px; background: rgba(255,255,255,0.16)"></span>
+              <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #9B9D9D">SUB-01 / SES-1 / T1W</span>
+              <span style="flex: 1 1 auto"></span>
+              <span style="height: 22px; padding: 0 8px; border-radius: 3px; background: #FFC700; color: #040404; display: grid; place-items: center; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em">SAVE</span>
+            </div>
+            <div style="flex: 1 1 auto; display: grid; grid-template-columns: 30px 1fr 1fr 90px; gap: 6px">
+              <span style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 6px"></span>
+              <span style="background: #000; border: 1px solid rgba(244,244,244,0.55); border-radius: 4px"></span>
+              <span style="background: #000; border: 1px solid rgba(255,255,255,0.10); border-radius: 4px"></span>
+              <span style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 6px"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+
+  <!-- Swatches: what each system is told -->
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; padding: 16px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+    <sc-for list="{{spec}}" as="s" hint-placeholder-count="4">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">{{s.k}}</span>
+        <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">{{s.v}}</span>
+      </div>
+    </sc-for>
+  </section>
+  <div style="display: flex; gap: 18px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #B1B3B3">
+    <span style="display: flex; align-items: center; gap: 6px"><span style="width: 12px; height: 12px; border-radius: 2px; background: #040404; border: 1px solid rgba(255,255,255,0.2)"></span>TITLE BAR #040404 = APP GROUND</span>
+    <span style="display: flex; align-items: center; gap: 6px"><span style="width: 12px; height: 12px; border-radius: 2px; background: #F4F4F4"></span>TITLE #F4F4F4 · UNFOCUSED #858787</span>
+    <span style="display: flex; align-items: center; gap: 6px"><span style="width: 12px; height: 12px; border-radius: 2px; background: #2A2A2A"></span>BORDER #2A2A2A</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":680}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const V = [17, 17, 17, 17, 17, 10, 4];
+    const vIcon = [];
+    for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++) vIcon.push((V[r] & (1 << (4 - c))) ? '#F4F4F4' : 'transparent');
+    return {
+      vIcon,
+      wins: [
+        { caption: 'MACOS · NATIVE TITLE BAR, DARK, INK FILL', mac: true, win: false, gtk: false, icon: false, c1: '#FF5F57', c2: '#FEBC2E', c3: '#28C840', barH: 28, align: 'center', title: '#F4F4F4', frame: '#2A2A2A', radius: '10px', opacity: 1 },
+        { caption: 'WINDOWS 11 · NATIVE CAPTION, COLOUR SET TO INK', mac: false, win: true, gtk: false, icon: true, barH: 32, align: 'left', title: '#F4F4F4', frame: '#2A2A2A', radius: '8px', opacity: 1 },
+        { caption: 'LINUX · SYSTEM DECORATIONS, DARK VARIANT', mac: false, win: false, gtk: true, icon: false, barH: 36, align: 'center', title: '#F4F4F4', frame: '#2A2A2A', radius: '10px 10px 0 0', opacity: 1 }
+      ],
+      spec: [
+        { k: 'PRINCIPLE', v: '系统标题栏和按钮保持原生，用户熟悉的移动、缩放、贴靠、全屏都不变；只把颜色调成和应用一致，字标与动画留在我们自己的顶栏里。' },
+        { k: 'MACOS', v: '深色外观 + 标题栏填充墨黑 #040404，与窗口底色无缝；标题居中，失焦时标题变灰由系统处理。' },
+        { k: 'WINDOWS 11', v: '开启深色模式标题栏，并把标题栏颜色设为 #040404、文字 #F4F4F4、边框 #2A2A2A；按钮仍是系统按钮。' },
+        { k: 'LINUX', v: '请求深色主题变体，由窗口管理器 / GTK 主题绘制；不支持时退回系统默认，不影响使用。' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

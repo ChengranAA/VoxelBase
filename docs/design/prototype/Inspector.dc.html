@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Inspector folding</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+</style>
+</helmet>
+<div style="width: 1240px; height: 960px; box-sizing: border-box; padding: 32px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', 'Noto Sans SC', sans-serif; display: grid; grid-template-columns: 328px 328px 456px; gap: 32px; align-content: start">
+
+  <!-- A. Folded inspector: one line per section, current tool open -->
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">A · FOLDED — ONE OPEN AT A TIME</span>
+    <sc-for list="{{folded}}" as="s" hint-placeholder-count="5">
+      <button aria-expanded="false" style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; text-align: left">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">{{s.n}} / {{s.title}}</span>
+        <span style="flex: 1 1 auto"></span>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #F4F4F4">{{s.summary}}</span>
+        <span style="width: 6px; height: 6px; border-radius: 50%; background: {{s.dot}}"></span>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#858787" stroke-width="1.4" aria-hidden="true"><path d="M3.5 2l3 3-3 3"/></svg>
+      </button>
+    </sc-for>
+    <!-- Open section: tool, contextual -->
+    <section aria-label="Tool, expanded" style="background: #131313; border: 1px solid rgba(244,244,244,0.30); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 12px">
+      <div style="display: flex; align-items: center; gap: 10px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D"><span>02 / TOOL</span><span style="flex: 1 1 auto"></span><span style="font-family: 'Geist', sans-serif; font-size: 12px; letter-spacing: 0; color: #F4F4F4">球形画笔</span><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#F4F4F4" stroke-width="1.4" aria-hidden="true"><path d="M2 3.5l3 3 3-3"/></svg></div>
+      <div style="display: flex; align-items: center; justify-content: space-between"><span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">RADIUS  [ ]</span><span style="display: flex; align-items: flex-end; gap: 4px"><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px; line-height: 1">1.5</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #9B9D9D">MM</span></span></div>
+      <div role="group" aria-label="Scope" style="display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px"><button style="height: 28px; border: none; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">2D SLICE</button><button style="height: 28px; border: none; border-radius: 4px; background: transparent; color: #9B9D9D; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">3D SPHERE</button></div>
+      <div style="display: flex; align-items: center; gap: 8px"><span style="width: 10px; height: 10px; border-radius: 2px; background: #39C08A"></span><span style="font-size: 13px">灰质 GM</span><span style="flex: 1 1 auto"></span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">1–9 · 3 LABELS &gt;</span></div>
+      <!-- Pinned options -->
+      <div style="display: flex; flex-wrap: wrap; gap: 6px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; padding: 5px 8px; border-radius: 4px; background: #F4F4F4; color: #040404">PROTECT K</span>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; padding: 5px 8px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14)">INTENSITY 820–1400</span>
+      </div>
+      <button style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 4px; border: 1px dashed rgba(255,255,255,0.20); background: transparent; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #B1B3B3">+ 6 MORE OPTIONS<span style="flex: 1 1 auto"></span><span style="color: #858787">⌘K</span></button>
+    </section>
+  </div>
+
+  <!-- B. Per-tool content: what shows for each tool -->
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">B · ONLY WHAT THE TOOL USES</span>
+    <section style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 6px 0">
+      <div style="display: grid; grid-template-columns: 1.2fr repeat(5, 1fr); font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #858787; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+        <span></span><span>SIZE</span><span>SCOPE</span><span>LABEL</span><span>RANGE</span><span>PROT.</span>
+      </div>
+      <sc-for list="{{matrix}}" as="r" hint-placeholder-count="8">
+        <div style="display: grid; grid-template-columns: 1.2fr repeat(5, 1fr); align-items: center; height: 34px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,0.05)">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #F4F4F4">{{r.tool}}</span>
+          <span style="width: 7px; height: 7px; border-radius: 50%; background: {{r.a}}"></span>
+          <span style="width: 7px; height: 7px; border-radius: 50%; background: {{r.b}}"></span>
+          <span style="width: 7px; height: 7px; border-radius: 50%; background: {{r.c}}"></span>
+          <span style="width: 7px; height: 7px; border-radius: 50%; background: {{r.d}}"></span>
+          <span style="width: 7px; height: 7px; border-radius: 50%; background: {{r.e}}"></span>
+        </div>
+      </sc-for>
+      <div style="display: flex; gap: 14px; padding: 10px 12px 6px; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #858787">
+        <span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #F4F4F4"></span>SHOWN</span>
+        <span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 50%; background: rgba(244,244,244,0.4)"></span>UNDER MORE</span>
+        <span style="display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.12)"></span>HIDDEN</span>
+      </div>
+    </section>
+    <section style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">RULES</span>
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="4">
+        <div style="display: flex; gap: 8px; font-size: 12px; line-height: 1.5; color: #B1B3B3"><span style="font-family: 'Doto', monospace; font-weight: 700; color: #F4F4F4">{{r.n}}</span><span>{{r.t}}</span></div>
+      </sc-for>
+    </section>
+  </div>
+
+  <!-- C. Command palette: everything, searchable -->
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">C · ⌘K — EVERY ACTION, SEARCHABLE</span>
+    <section role="dialog" aria-label="Command palette" style="background: #131313; border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); overflow: hidden">
+      <div style="display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 52px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#9B9D9D" stroke-width="1.4" aria-hidden="true"><circle cx="6" cy="6" r="4.5"/><path d="M9.5 9.5L13 13"/></svg>
+        <label for="cmd" style="position: absolute; width: 1px; height: 1px; overflow: hidden">Search actions</label>
+        <input id="cmd" value="inten" style="flex: 1 1 auto; min-width: 0; border: none; background: transparent; outline: none; font-size: 15px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">ESC</span>
+      </div>
+      <div style="padding: 6px; display: flex; flex-direction: column; gap: 2px">
+        <sc-for list="{{commands}}" as="c" hint-placeholder-count="7">
+          <div style="display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: 4px; background: {{c.bg}}; color: {{c.fg}}">
+            <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; width: 52px; color: {{c.groupFg}}">{{c.group}}</span>
+            <span style="font-size: 13px">{{c.name}}</span>
+            <span style="flex: 1 1 auto"></span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: {{c.groupFg}}">{{c.state}}</span>
+            <span style="min-width: 22px; text-align: center; font-family: 'Geist Mono', monospace; font-size: 10px; padding: 2px 5px; border-radius: 3px; border: 1px solid {{c.keyBorder}}">{{c.key}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display: flex; gap: 16px; padding: 10px 14px; border-top: 1px solid rgba(255,255,255,0.08); font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">
+        <span><span style="color: #F4F4F4">↵</span> RUN</span><span><span style="color: #F4F4F4">⌥↵</span> PIN TO INSPECTOR</span><span><span style="color: #F4F4F4">⇧↵</span> ADD TO RING</span>
+      </div>
+    </section>
+    <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">快捷环放最常用的 7 个，检查器放当前工具的必要项和你钉住的选项，其余全部在 ⌘K 里，带快捷键提示。</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1240,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const S = '#F4F4F4', M = 'rgba(244,244,244,0.4)', H = 'rgba(255,255,255,0.12)';
+    return {
+      folded: [
+        { n: '01', title: 'CURSOR', summary: '3.56 36.62 2.04', dot: 'transparent' },
+        { n: '03', title: 'LAYERS', summary: 'OFF', dot: 'transparent' },
+        { n: '05', title: 'SURFACE QC', summary: 'GENUS 0', dot: 'transparent' },
+        { n: '06', title: 'NOTES', summary: '2 OPEN', dot: '#C8102E' },
+        { n: '04', title: 'COLLAB', summary: 'LIVE · 2', dot: 'transparent' }
+      ],
+      matrix: [
+        { tool: 'NAVIGATE', a: H, b: H, c: H, d: H, e: H },
+        { tool: 'BRUSH', a: S, b: S, c: S, d: M, e: M },
+        { tool: 'ADAPTIVE', a: S, b: S, c: S, d: S, e: M },
+        { tool: 'GEODESIC', a: S, b: H, c: S, d: S, e: M },
+        { tool: 'GROW/SHRINK', a: S, b: S, c: S, d: M, e: S },
+        { tool: 'FILL', a: H, b: S, c: S, d: S, e: S },
+        { tool: 'LASSO', a: H, b: H, c: S, d: M, e: S },
+        { tool: 'ERASE', a: S, b: S, c: H, d: M, e: M }
+      ],
+      rules: [
+        { n: '1', t: '一次只展开一个区块；折叠时右侧一行摘要（坐标、开关状态、待处理数）。' },
+        { n: '2', t: '工具卡只显示当前工具用得到的项，其他收进 MORE。' },
+        { n: '3', t: '常用选项可以钉住，以小标签留在工具卡里，点一下即开关。' },
+        { n: '4', t: '有提醒的区块（@我、冲突、拓扑问题）折叠时也亮红点。' }
+      ],
+      commands: [
+        { group: 'TOOL', name: '仅绘制强度范围内', state: 'OFF', key: 'W', bg: '#F4F4F4', fg: '#040404', groupFg: 'rgba(4,4,4,0.6)', keyBorder: 'rgba(4,4,4,0.3)' },
+        { group: 'TOOL', name: '强度范围 · 取十字线处的值', state: '', key: '', bg: 'transparent', fg: '#F4F4F4', groupFg: '#858787', keyBorder: 'transparent' },
+        { group: 'VIEW', name: '强度窗口 · 自动', state: '', key: 'A', bg: 'transparent', fg: '#F4F4F4', groupFg: '#858787', keyBorder: 'rgba(255,255,255,0.16)' },
+        { group: 'QC', name: '按厚度着色', state: '', key: 'J', bg: 'transparent', fg: '#F4F4F4', groupFg: '#858787', keyBorder: 'rgba(255,255,255,0.16)' },
+        { group: 'LABEL', name: '层间插值当前标签', state: '', key: 'Z', bg: 'transparent', fg: '#F4F4F4', groupFg: '#858787', keyBorder: 'rgba(255,255,255,0.16)' },
+        { group: 'FILE', name: '打开下一个待做的图像', state: '', key: '⌥↓', bg: 'transparent', fg: '#F4F4F4', groupFg: '#858787', keyBorder: 'rgba(255,255,255,0.16)' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

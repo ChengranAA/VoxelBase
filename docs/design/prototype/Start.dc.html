@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Start screen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+a{color:#F4F4F4}a:hover{color:#FFFFFF}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 900px; box-sizing: border-box; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; padding: 8px; gap: 8px">
+
+  <!-- Minimal header: no file yet -->
+  <header style="display: flex; align-items: center; gap: 16px; height: 52px; padding: 0 12px 0 16px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">NO FILE OPEN</span>
+    <span style="flex: 1 1 auto"></span>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; color: #9B9D9D">GPU · LLVMPIPE · CACHE 1.2 GB</span>
+  </header>
+
+  <main style="flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 8px; min-height: 760px">
+    <!-- Left: big wordmark + actions + drop zone -->
+    <section style="display: flex; flex-direction: column; justify-content: space-between; padding: 56px 56px 40px; border: 1px dashed rgba(255,255,255,0.16); border-radius: 8px">
+      <div style="display: flex; flex-direction: column; gap: 24px">
+        <!-- Generated wordmark, 5x7 dots, 4x size -->
+        <div role="img" aria-label="VoxelBase" style="display: grid; grid-template-columns: repeat(53, 9px); grid-auto-rows: 9px; gap: 2px">
+          <sc-for list="{{mark}}" as="d" hint-placeholder-count="371"><span style="width: 7px; height: 7px; border-radius: 50%; background: {{d}}"></span></sc-for>
+        </div>
+        <div style="font-size: 22px; line-height: 1.4; max-width: 560px">7T 皮层分层分割，一起做。</div>
+        <div style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #858787">HOVER THE MARK · IT REARRANGES ITSELF</div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-width: 620px">
+        <sc-for list="{{actions}}" as="a" hint-placeholder-count="4">
+          <button style="display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; min-height: 96px; border-radius: 6px; border: {{a.border}}; background: {{a.bg}}; color: {{a.fg}}; text-align: left">
+            <span style="display: flex; align-items: center; gap: 8px; width: 100%; font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em">{{a.title}}<span style="flex: 1 1 auto"></span><span style="font-size: 10px; opacity: 0.6">{{a.key}}</span></span>
+            <span style="font-size: 12px; line-height: 1.45; opacity: 0.75">{{a.text}}</span>
+          </button>
+        </sc-for>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 10px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">
+        <span style="display: flex; gap: 3px"><span style="width: 4px; height: 4px; border-radius: 50%; background: #9B9D9D"></span><span style="width: 4px; height: 4px; border-radius: 50%; background: #9B9D9D"></span><span style="width: 4px; height: 4px; border-radius: 50%; background: #9B9D9D"></span></span>
+        DROP A NIFTI OR A FOLDER ANYWHERE
+      </div>
+    </section>
+
+    <!-- Right: recent workspaces + rooms -->
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <div style="flex: 1 1 auto; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+        <div style="display: flex; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D"><span>RECENT</span><span style="flex: 1 1 auto"></span><span>⌘1–9</span></div>
+        <sc-for list="{{recent}}" as="r" hint-placeholder-count="4">
+          <button style="display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.10); background: transparent; text-align: left">
+            <span style="display: flex; align-items: center; gap: 8px; width: 100%">
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 14px; color: #858787">{{r.n}}</span>
+              <span style="font-size: 14px">{{r.name}}</span>
+              <span style="flex: 1 1 auto"></span>
+              <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; border: 1px solid rgba(255,255,255,0.2); border-radius: 3px; padding: 1px 5px">{{r.kind}}</span>
+            </span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.04em; color: #858787">{{r.path}}</span>
+            <span style="display: flex; align-items: center; gap: 10px; width: 100%">
+              <span role="img" aria-label="{{r.alt}}" style="display: flex; gap: 3px; flex-wrap: wrap; max-width: 200px"><sc-for list="{{r.dots}}" as="d" hint-placeholder-count="22"><span style="width: 5px; height: 5px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
+              <span style="flex: 1 1 auto"></span>
+              <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">{{r.when}}</span>
+            </span>
+          </button>
+        </sc-for>
+      </div>
+      <div style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">ROOMS ON YOUR SERVER</span>
+        <sc-for list="{{rooms}}" as="r" hint-placeholder-count="2">
+          <div style="display: flex; align-items: center; gap: 10px; height: 36px">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: {{r.dot}}"></span>
+            <span style="font-size: 13px">{{r.name}}</span>
+            <span style="flex: 1 1 auto"></span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">{{r.who}}</span>
+            <button style="height: 28px; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.16); background: transparent; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">JOIN</button>
+          </div>
+        </sc-for>
+      </div>
+    </section>
+  </main>
+
+  <footer style="height: 30px; display: flex; align-items: center; gap: 18px; padding: 0 14px; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; color: #9B9D9D">
+    <span>VOXELBASE 0.1</span><span style="flex: 1 1 auto"></span>
+    <span><span style="color: #F4F4F4">⌘O</span> OPEN</span><span><span style="color: #F4F4F4">⌘⇧O</span> FOLDER</span><span><span style="color: #F4F4F4">⌘K</span> COMMANDS</span>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const G = {
+      V: [17, 17, 17, 17, 17, 10, 4], O: [14, 17, 17, 17, 17, 17, 14], X: [17, 17, 10, 4, 10, 17, 17],
+      E: [31, 16, 16, 30, 16, 16, 31], L: [16, 16, 16, 16, 16, 16, 31], B: [30, 17, 17, 30, 17, 17, 30],
+      A: [14, 17, 17, 31, 17, 17, 17], S: [15, 16, 16, 14, 1, 1, 30]
+    };
+    const word = 'VOXELBASE';
+    const mark = [];
+    for (let r = 0; r < 7; r++) {
+      for (let c = 0; c < 53; c++) {
+        const li = Math.floor(c / 6), lc = c % 6;
+        const on = lc < 5 && li < 9 && (G[word[li]][r] & (1 << (4 - lc)));
+        mark.push(on ? '#F4F4F4' : 'rgba(255,255,255,0.06)');
+      }
+    }
+    const P = '#F4F4F4', H = 'rgba(244,244,244,0.45)', F = 'rgba(255,255,255,0.16)';
+    return {
+      mark,
+      actions: [
+        { title: 'OPEN FOLDER', key: '⌘⇧O', text: 'BIDS 数据集或任意文件夹，逐个分割其中的图像。', bg: '#F4F4F4', fg: '#040404', border: 'none' },
+        { title: 'OPEN FILE', key: '⌘O', text: '单个 NIfTI，可同时选分割文件。', bg: 'transparent', fg: '#F4F4F4', border: '1px solid rgba(255,255,255,0.16)' },
+        { title: 'JOIN A ROOM', key: '⌘J', text: '连接协作服务器，打开同事正在编辑的文件。', bg: 'transparent', fg: '#F4F4F4', border: '1px solid rgba(255,255,255,0.16)' },
+        { title: 'TRY THE PHANTOM', key: '', text: '合成 MP2RAGE 体模，熟悉工具不需要数据。', bg: 'transparent', fg: '#F4F4F4', border: '1px solid rgba(255,255,255,0.16)' }
+      ],
+      recent: [
+        { n: '1', name: 'ds001168', kind: 'BIDS', path: '~/DATA/DS001168', when: '2 H AGO', alt: '3 of 22 subjects edited', dots: [P, H, H, P, F, H, F, F, P, H, F, F, H, F, F, F, F, F, F, F, F, F] },
+        { n: '2', name: 'pilot_scans', kind: 'FOLDER', path: '~/PROJECTS/LAMINAR/PILOT_SCANS', when: 'YESTERDAY', alt: '1 of 5 images edited', dots: [P, H, F, F, F] },
+        { n: '3', name: 'sub-01_ses-1_T1w.nii.gz', kind: 'FILE', path: '~/DOWNLOADS', when: '3 D AGO', alt: 'single file, edited', dots: [P] }
+      ],
+      rooms: [
+        { name: 'ds001168 · sub-04 · T1w', who: 'BEN · CAI', dot: '#C8102E' },
+        { name: 'pilot_scans · uni', who: 'EMPTY', dot: 'rgba(255,255,255,0.28)' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

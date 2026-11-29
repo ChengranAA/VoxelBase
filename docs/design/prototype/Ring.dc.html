@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Quick ring</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="position: relative; width: 560px; height: 560px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', sans-serif; overflow: hidden">
+
+  <!-- Ring body -->
+  <div style="position: absolute; left: 130px; top: 130px; width: 300px; height: 300px; border-radius: 50%; background: rgba(24,24,24,0.86); border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 24px 60px rgba(0,0,0,0.55)"></div>
+  <!-- Hover sector (right) as a soft highlight -->
+  <div style="position: absolute; left: 130px; top: 130px; width: 300px; height: 300px; border-radius: 50%; background: conic-gradient(from 67.5deg, rgba(255,255,255,0.10) 0deg 45deg, transparent 45deg 360deg); -webkit-mask: radial-gradient(circle, transparent 92px, #000 93px); mask: radial-gradient(circle, transparent 92px, #000 93px)"></div>
+  <!-- Inner well -->
+  <div style="position: absolute; left: 190px; top: 190px; width: 180px; height: 180px; border-radius: 50%; background: #0A0A0A; border: 1px solid rgba(255,255,255,0.08)"></div>
+
+  <!-- Dot-matrix size dial -->
+  <sc-for list="{{dots}}" as="d" hint-placeholder-count="40">
+    <span style="position: absolute; left: {{d.x}}px; top: {{d.y}}px; width: {{d.s}}px; height: {{d.s}}px; border-radius: 50%; background: {{d.c}}"></span>
+  </sc-for>
+
+  <!-- Readout -->
+  <div style="position: absolute; left: 220px; top: 236px; width: 120px; display: flex; flex-direction: column; align-items: center; gap: 4px">
+    <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 40px; line-height: 1">{{size}}</span>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.12em; color: #9B9D9D">MM · RADIUS</span>
+    <span style="display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px"><span style="width: 8px; height: 8px; border-radius: 2px; background: #39C08A"></span>灰质 GM</span>
+  </div>
+
+  <!-- Slots -->
+  <sc-for list="{{slots}}" as="s" hint-placeholder-count="8">
+    <button aria-label="{{s.aria}}" style="position: absolute; left: {{s.x}}px; top: {{s.y}}px; width: 64px; height: 44px; border: none; border-radius: 6px; background: {{s.bg}}; color: {{s.fg}}; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px">
+      <span style="width: 5px; height: 5px; border-radius: 50%; background: {{s.dot}}"></span>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">{{s.label}}</span>
+    </button>
+  </sc-for>
+
+  <!-- Caption -->
+  <div style="position: absolute; left: 24px; bottom: 22px; right: 24px; display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #9B9D9D">
+    <span><span style="color: #F4F4F4">Space</span> open · release on a slot</span>
+    <span>Drag dots · size</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"value":{"editor":"range","default":0.5,"min":0,"max":1,"step":0.01},"$preview":{"width":560,"height":560}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const t = this.props.value ?? 0.5;
+    const cx = 280, cy = 280, r = 74, n = 37;
+    const dots = [];
+    for (let k = 0; k < n; k++) {
+      const f = k / (n - 1);
+      const a = (135 + 270 * f) * Math.PI / 180;
+      const on = f <= t + 1e-9;
+      const knob = Math.abs(f - t) < 0.5 / (n - 1);
+      const s = knob ? 9 : 4;
+      dots.push({
+        x: Math.round(cx + r * Math.cos(a) - s / 2),
+        y: Math.round(cy + r * Math.sin(a) - s / 2),
+        s,
+        c: knob ? '#C8102E' : (on ? '#F4F4F4' : 'rgba(255,255,255,0.16)')
+      });
+    }
+    const size = (0.2 * Math.pow(75, t)).toFixed(1);
+    const names = [['BRUSH', 'Brush', true], ['ADAPT', 'Adaptive brush', false], ['FILL', 'Fill', false], ['3D', 'Toggle 2D/3D', false], ['', 'Customise', false], ['ERASE', 'Erase', false], ['UNDO', 'Undo', false], ['NAV', 'Navigate', false]];
+    const slots = names.map(([label, aria, on], i) => {
+      const a = (270 + 45 * i) * Math.PI / 180;
+      const hover = i === 2;
+      return {
+        label: label || 'EDIT',
+        aria,
+        x: Math.round(cx + 122 * Math.cos(a) - 32),
+        y: Math.round(cy + 122 * Math.sin(a) - 22),
+        bg: on ? '#F4F4F4' : 'transparent',
+        fg: on ? '#040404' : (hover ? '#FFFFFF' : '#B1B3B3'),
+        dot: on ? '#C8102E' : (i === 4 ? 'transparent' : (hover ? '#F4F4F4' : 'rgba(255,255,255,0.28)'))
+      };
+    });
+    return { dots, size, slots };
+  }
+}
+</script>
+</body>
+</html>

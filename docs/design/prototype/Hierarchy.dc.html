@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Information tiers</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 980px; box-sizing: border-box; padding: 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+
+  <div style="display: flex; align-items: flex-end; gap: 40px">
+    <div style="display: flex; flex-direction: column; gap: 10px; max-width: 640px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">PRINCIPLE</span>
+      <span style="font-size: 30px; line-height: 1.3">影像是主角。界面只在被需要的那一刻出现。</span>
+      <span style="font-size: 14px; line-height: 1.6; color: #B1B3B3">我们可以不是最好用的，但一定要是最好看的。每个元素必须回答：它现在需要被看见吗？不需要的就下沉一层。</span>
+    </div>
+    <div style="flex: 1 1 auto"></div>
+    <div style="display: flex; gap: 28px">
+      <sc-for list="{{budget}}" as="b" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 4px; align-items: flex-end">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 44px; line-height: 1; color: {{b.c}}">{{b.n}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">{{b.k}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+    <sc-for list="{{tiers}}" as="t" hint-placeholder-count="4">
+      <section style="display: flex; flex-direction: column; gap: 12px; padding: 18px; min-height: 520px; background: #131313; border: 1px solid {{t.border}}; border-radius: 8px">
+        <div style="display: flex; align-items: center; gap: 10px">
+          <span style="display: flex; gap: 3px"><sc-for list="{{t.level}}" as="d" hint-placeholder-count="4"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">{{t.code}}</span>
+        </div>
+        <span style="font-size: 20px">{{t.name}}</span>
+        <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{t.rule}}</span>
+        <div style="height: 1px; background: rgba(255,255,255,0.08)"></div>
+        <sc-for list="{{t.items}}" as="i" hint-placeholder-count="8">
+          <div style="display: flex; align-items: baseline; gap: 8px; font-size: 12px; line-height: 1.45">
+            <span style="width: 4px; height: 4px; border-radius: 50%; background: #858787; flex: 0 0 4px; transform: translateY(-2px)"></span>
+            <span>{{i}}</span>
+          </div>
+        </sc-for>
+      </section>
+    </sc-for>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+    <sc-for list="{{rules}}" as="r" hint-placeholder-count="3">
+      <div style="display: flex; gap: 12px; padding: 14px 16px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px; line-height: 1">{{r.n}}</span>
+        <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span>
+      </div>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":980}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P = '#F4F4F4', F = 'rgba(255,255,255,0.16)';
+    const lv = n => [0, 1, 2, 3].map(i => i < n ? P : F);
+    return {
+      budget: [
+        { n: '83', k: 'NOW', c: '#858787' },
+        { n: '18', k: 'AT REST', c: '#F4F4F4' },
+        { n: '1', k: 'ACCENT · SAVE', c: '#FFC700' }
+      ],
+      tiers: [
+        { code: 'T0 · ALWAYS', name: '常驻', level: lv(4), border: 'rgba(244,244,244,0.4)', rule: '不看也知道自己在哪、在干什么。只放影像与“我此刻的笔”。',
+          items: ['三视图与 3D 影像、十字线', '字标（动画）与文件名（只有最后一段）', '工具栏 8 个图标（不带字母）', '当前标签色块 + 笔刷尺寸（点阵数字）', '保存：有未保存时按钮上一个点', '协作 Glyph（3×8 点阵，替代 LIVE / SYNCED / 头像）'] },
+        { code: 'T1 · ON HOVER', name: '悬停', level: lv(3), border: 'rgba(255,255,255,0.1)', rule: '指针停在哪里，哪里才说话。250ms 后淡入，移开即走。',
+          items: ['视图标题条：位置 mm、倍率控件、FIT', '文件名 → 完整路径与几何', '工具 → 名称与快捷键提示', 'Glyph → 在线的人、同步状态', '导航器文件行 → 大小 / OPEN >', '时间轴点 → 帧号、时间、DVARS'] },
+        { code: 'T2 · ON DEMAND', name: '展开', level: lv(2), border: 'rgba(255,255,255,0.1)', rule: '一次只展开一处，点外面即收起。展开时其余界面不动。',
+          items: ['检查器区块（页签点阵，一次一页）', '文件导航器（` 键，默认关）', '记录板、冲突、拓扑、分层参数', '4D 的模式、显示方式与采样集', '快捷环（空格）'] },
+        { code: 'T3 · COMMAND', name: '命令', level: lv(1), border: 'rgba(255,255,255,0.1)', rule: '其余一切都在 ⌘K 里，带快捷键。界面上不再写快捷键。',
+          items: ['撤销 / 重做（⌘Z / ⌘⇧Z）', '导入导出、标签操作、着色切换', 'GPU 信息、缓存、版本', '全部快捷键（不再放在状态栏）', '后台任务：只在进行时浮现，完成即消失'] }
+      ],
+      rules: [
+        { n: '1', t: '静止时不超过 18 个可读元素；影像区域里除十字线外不放常驻文字。' },
+        { n: '2', t: '同一件事只说一次：保存状态只在保存按钮上，协作状态只在 Glyph 里。' },
+        { n: '3', t: '溢出不靠截断：标题条按优先级逐项隐藏（位置 → 倍率 → 轴名），永远不画到框外。' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

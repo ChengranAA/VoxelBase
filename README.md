@@ -3,7 +3,7 @@
 Collaborative, high-resolution segmentation and viewing for 7T laminar MRI.
 Work in progress, not clinically validated.
 
-The design lives in [`docs/DESIGN.md`](docs/DESIGN.md). The original C99 + raylib
+The design lives in [`docs/DESIGN.md`](docs/DESIGN.md); current status, design principles and next steps are in [`docs/HANDOFF.md`](docs/HANDOFF.md). The original C99 + raylib
 viewer is kept in [`legacy/`](legacy/) as a porting reference.
 
 ## Crates

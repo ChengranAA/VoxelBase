@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Dot matrix system</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+@keyframes vbWave{0%,100%{opacity:.16}50%{opacity:1}}
+@keyframes vbOrbit{0%{opacity:1}100%{opacity:.14}}
+.vb-wave span{animation:vbWave 1.4s ease-in-out infinite}
+.vb-orbit span{animation:vbOrbit .9s linear infinite}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1080px; box-sizing: border-box; padding: 36px; background-color: #040404; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 24px">
+
+  <div style="display: grid; grid-template-columns: 1.1fr 1fr; gap: 32px">
+    <!-- Anatomy -->
+    <section style="display: flex; flex-direction: column; gap: 14px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">ONE MODEL · DOTFIELD</span>
+      <span style="font-size: 22px; line-height: 1.35">所有点阵都是同一个东西：一个 列 × 行 的亮度场，由一个画师按间距和点径画出来。</span>
+      <div style="display: flex; gap: 28px; align-items: center; padding: 18px; background: #131313; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px">
+        <span role="img" aria-label="A 5 by 7 dot letter V with pitch and dot size marked" style="position: relative; display: grid; grid-template-columns: repeat(5, 14px); grid-auto-rows: 14px; gap: 4px">
+          <sc-for list="{{v}}" as="d" hint-placeholder-count="35"><span style="width: 14px; height: 14px; border-radius: 50%; background: {{d}}"></span></sc-for>
+        </span>
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <sc-for list="{{anatomy}}" as="a" hint-placeholder-count="5">
+            <div style="display: flex; gap: 12px; align-items: baseline">
+              <span style="width: 64px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">{{a.k}}</span>
+              <span style="font-size: 12px; color: #B1B3B3">{{a.v}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+      <div style="display: flex; gap: 10px; align-items: center">
+        <sc-for list="{{levels}}" as="l" hint-placeholder-count="5">
+          <span style="display: flex; align-items: center; gap: 6px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D"><span style="width: 10px; height: 10px; border-radius: 50%; background: {{l.c}}"></span>{{l.k}}</span>
+        </sc-for>
+      </div>
+    </section>
+
+    <!-- API -->
+    <section style="display: flex; flex-direction: column; gap: 14px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">ONE API · vb_app::dots + ui::dots</span>
+      <pre style="margin: 0; padding: 18px; background: #0A0A0A; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; font-family: 'Geist Mono', monospace; font-size: 12px; line-height: 1.65; color: #B1B3B3; white-space: pre-wrap">{{code}}</pre>
+      <div style="display: flex; gap: 24px">
+        <sc-for list="{{inventory}}" as="i" hint-placeholder-count="2">
+          <div style="display: flex; flex-direction: column; gap: 4px">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 40px; line-height: 1; color: {{i.c}}">{{i.n}}</span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">{{i.k}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </section>
+  </div>
+
+  <!-- Primitives -->
+  <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">PRIMITIVES · EVERY DOT IN THE APP IS ONE OF THESE</span>
+  <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
+    <sc-for list="{{prims}}" as="p" hint-placeholder-count="10">
+      <section style="display: flex; flex-direction: column; gap: 12px; padding: 16px; min-height: 196px; box-sizing: border-box; background: #131313; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px">
+        <div style="display: flex; align-items: baseline; gap: 8px"><span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em">{{p.name}}</span><span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #858787">{{p.ctor}}</span></div>
+        <div class="{{p.cls}}" role="img" aria-label="{{p.alt}}" style="flex: 1 1 auto; display: grid; grid-template-columns: repeat({{p.cols}}, {{p.d}}px); grid-auto-rows: {{p.d}}px; gap: {{p.g}}px; align-content: center">
+          <sc-for list="{{p.dots}}" as="d" hint-placeholder-count="40"><span style="width: {{p.d}}px; height: {{p.d}}px; border-radius: 50%; background: {{d.c}}; animation-delay: {{d.t}}s"></span></sc-for>
+        </div>
+        <span style="font-size: 11px; line-height: 1.45; color: #9B9D9D">{{p.uses}}</span>
+      </section>
+    </sc-for>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+    <sc-for list="{{rules}}" as="r" hint-placeholder-count="3">
+      <div style="display: flex; gap: 12px; padding: 14px 16px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px; line-height: 1">{{r.n}}</span>
+        <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span>
+      </div>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P = '#F4F4F4', H = 'rgba(244,244,244,0.45)', F = 'rgba(255,255,255,0.14)', R = '#C8102E';
+    const V = [17, 17, 17, 17, 17, 10, 4];
+    const v = [];
+    for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++) v.push((V[r] & (1 << (4 - c))) ? P : F);
+    const dots = (arr, delay) => arr.map((c, i) => ({ c, t: delay ? (i * delay).toFixed(3) : 0 }));
+    const bar = (n, k) => Array.from({ length: n }, (_, i) => i < k ? P : F);
+    const plot = () => {
+      const cols = 20, rows = 6, out = [];
+      const ys = Array.from({ length: cols }, (_, i) => Math.round(2.5 + 2 * Math.sin(i / 2.7) + (i % 5 === 0 ? 1 : 0)));
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) out.push(rows - 1 - r === ys[c] ? (c === 13 ? R : P) : 'transparent');
+      return out;
+    };
+    const glyph = [P, P, F, F, F, F, F, F, P, H, H, F, F, F, F, F, R, F, F, F, F, F, F, F];
+    const orbit = [P, P, P, P, 'transparent', P, P, P, P];
+    const orbitDelay = [0, 0.1125, 0.225, 0.7875, 0, 0.3375, 0.675, 0.5625, 0.45];
+    const track = Array.from({ length: 40 }, (_, i) => i === 26 ? '#FFFFFF' : [7, 31].includes(i) ? R : (i > 12 && i < 22) ? P : F);
+    const matrix = Array.from({ length: 33 }, (_, i) => [0, 3, 8].includes(i) ? P : [1, 2, 9, 12, 20].includes(i) ? H : F);
+    const dial = Array.from({ length: 21 }, (_, i) => i === 8 ? R : i < 8 ? P : F);
+    const mark = [];
+    const W = [[14, 17, 17, 17, 17, 17, 14], [17, 17, 10, 4, 10, 17, 17]];
+    for (let r = 0; r < 7; r++) for (const g of W) { for (let c = 0; c < 5; c++) mark.push((g[r] & (1 << (4 - c))) ? P : F); mark.push(F); }
+    return {
+      v,
+      anatomy: [
+        { k: 'FIELD', v: '列 × 行 个亮度，0..1；可以来自文字、数值、序列、位图' },
+        { k: 'PITCH', v: '点心距：5 · 7 · 9 · 11 px' },
+        { k: 'DOT', v: '点径：2 · 3 · 4 · 5 · 7 px，永远是圆' },
+        { k: 'INK', v: '亮度映射到纸白；红点是唯一的强调' },
+        { k: 'MOTION', v: '逐点延迟的溶解 / 波 / 绕行；减少动态时静止' }
+      ],
+      levels: [{ k: 'ON 1.0', c: P }, { k: 'DIM .45', c: H }, { k: 'OFF .14', c: F }, { k: 'LIVE', c: R }, { k: 'DATA', c: '#39C08A' }],
+      code: `// model (UI-free, tested)
+let field = DotField::text("VOXELBASE");        // 5×7 dot font
+let field = DotField::bar(24, 0.58);            // progress
+let field = DotField::track(&frames);           // one per item
+let field = DotField::plot(&course, 20, 6);     // sparkline
+let next  = field.morph(&other, seed, t);       // dissolve
+
+// view (GPUI): one painter for all
+ui::dots(&field).pitch(7.0).dot(5.0).live(&[13])`,
+      inventory: [{ n: '11', k: 'HAND-WRITTEN TODAY', c: '#858787' }, { n: '1', k: 'MODEL + 1 PAINTER', c: P }],
+      prims: [
+        { name: 'MARK', ctor: '::text', cols: 12, d: 5, g: 2, cls: '', alt: 'Dot letters', dots: dots(mark), uses: '字标、启动界面大字；悬停时乱码 → 生命游戏 → 归位。' },
+        { name: 'GLYPH', ctor: '::rows', cols: 8, d: 5, g: 3, cls: '', alt: 'Status rows', dots: dots(glyph), uses: '顶栏协作状态：人 / 同步 / 点名给你。' },
+        { name: 'BAR', ctor: '::bar', cols: 16, d: 5, g: 3, cls: '', alt: 'Progress 9 of 16', dots: dots(bar(16, 9)), uses: '计算进度、打开文件、笔刷尺寸刻度。' },
+        { name: 'WAVE', ctor: '::wave', cols: 16, d: 4, g: 4, cls: 'vb-wave', alt: 'Busy wave', dots: dots(Array(16).fill(P), 0.08), uses: '标题条底边的计算中、任务浮条。' },
+        { name: 'ORBIT', ctor: '::orbit', cols: 3, d: 6, g: 4, cls: 'vb-orbit', alt: 'Spinner', dots: orbit.map((c, i) => ({ c, t: orbitDelay[i] })), uses: '时长未知的等待（网格重建）。' },
+        { name: 'TRACK', ctor: '::track', cols: 20, d: 5, g: 2, cls: '', alt: 'Timeline of 40 frames', dots: dots(track), uses: '4D 时间轴：当前、已选、尖峰。' },
+        { name: 'PLOT', ctor: '::plot', cols: 20, d: 4, g: 2, cls: '', alt: 'Dot sparkline', dots: dots(plot()), uses: '体素时间曲线、层剖面。' },
+        { name: 'MATRIX', ctor: '::cells', cols: 11, d: 6, g: 4, cls: '', alt: 'Per-subject progress', dots: dots(matrix), uses: '每个受试者的进度（导航器、启动页）。' },
+        { name: 'DIAL', ctor: '::arc', cols: 21, d: 4, g: 2, cls: '', alt: 'Dial with knob', dots: dots(dial), uses: '快捷环笔刷尺寸弧；同一模型按极坐标排布。' },
+        { name: 'PAGER', ctor: '::pager', cols: 6, d: 7, g: 8, cls: '', alt: 'Section pager', dots: dots([F, P, F, F, R, F]), uses: '检查器页签、引导步骤。' }
+      ],
+      rules: [
+        { n: '1', t: '点阵只用于数据和状态，不用作装饰底纹（背景网格除外）。' },
+        { n: '2', t: '同一屏里点径不超过三种；同一组件内间距统一。' },
+        { n: '3', t: '所有点阵动画共用一个时钟和缓动；系统减少动态时显示静止的最终状态。' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
