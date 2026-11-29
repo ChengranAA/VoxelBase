@@ -25,6 +25,8 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap, HashMap};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use vb_core::{
     Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, Dims, LabelSource, SEQUENTIAL_LABEL_BASE, Voxel,
@@ -80,6 +82,9 @@ pub struct LayerField {
     /// Local cortical thickness `d_in + d_out` (mm) at GM voxels.
     thickness: HashMap<BrickCoord, Box<[f32]>>,
 }
+
+/// A brick's new layers, depth and thickness.
+type BrickResult = (BrickCoord, Box<[u16]>, Box<[f32]>, Box<[f32]>);
 
 const N26: usize = 26;
 
@@ -306,56 +311,116 @@ impl LayerField {
         (reach / min_sp).ceil() as u32 + 2
     }
 
-    /// Recompute everything, tile by tile (4×4×4 bricks plus the
-    /// dependency margin), so scratch memory stays bounded however large
-    /// the volume; tiles without grey matter are skipped. Gives the same
-    /// result as one box over the whole volume. Returns the bricks whose
-    /// layers changed.
-    pub fn compute_all(&mut self, labels: &dyn LabelSource) -> BTreeSet<BrickCoord> {
-        let before: BTreeSet<BrickCoord> = self.layers.keys().copied().collect();
-        self.layers.clear();
-        self.depth.clear();
-        self.thickness.clear();
-        let mut changed = before;
+    /// Recompute everything, tile by tile (bricks plus the dependency
+    /// margin), so scratch memory stays bounded however large the volume;
+    /// tiles without grey matter are skipped. Tiles run in parallel on all
+    /// cores. Gives the same result as one box over the whole volume.
+    /// Returns the bricks whose layers changed.
+    pub fn compute_all(&mut self, labels: &(dyn LabelSource + Sync)) -> BTreeSet<BrickCoord> {
+        self.compute_all_with(labels, &|_, _| {}, None)
+            .expect("not cancelled")
+    }
+
+    /// [`LayerField::compute_all`] reporting `(tiles done, tiles)` as it
+    /// goes, from any worker thread. Returns `None`, leaving the field
+    /// unchanged, if `cancel` is set before the end.
+    pub fn compute_all_with(
+        &mut self,
+        labels: &(dyn LabelSource + Sync),
+        progress: &(dyn Fn(usize, usize) + Sync),
+        cancel: Option<&AtomicBool>,
+    ) -> Option<BTreeSet<BrickCoord>> {
+        // VOXELBASE_THREADS caps the workers (1 = the old serial path).
+        let threads = std::env::var("VOXELBASE_THREADS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+        // Smaller tiles recompute more margin but keep every core busy and
+        // scratch memory per thread small.
+        let tile = if threads > 1 {
+            2 * BRICK_SIZE
+        } else {
+            4 * BRICK_SIZE
+        };
         let d = self.dims.0;
-        let tile = 4 * BRICK_SIZE;
-        let m = self.margin_voxels();
-        let mut buf = vec![0u16; BRICK_VOXELS];
+        let mut tiles = Vec::new();
         for tz in (0..d[2]).step_by(tile as usize) {
             for ty in (0..d[1]).step_by(tile as usize) {
                 for tx in (0..d[0]).step_by(tile as usize) {
-                    let wlo = [tx, ty, tz];
-                    let whi = [0, 1, 2].map(|a| (wlo[a] + tile).min(d[a]));
-                    // Any grey matter to compute for?
-                    let mut has_gm = false;
-                    'scan: for bz in wlo[2] / BRICK_SIZE..whi[2].div_ceil(BRICK_SIZE) {
-                        for by in wlo[1] / BRICK_SIZE..whi[1].div_ceil(BRICK_SIZE) {
-                            for bx in wlo[0] / BRICK_SIZE..whi[0].div_ceil(BRICK_SIZE) {
-                                labels.copy_brick(BrickCoord([bx, by, bz]), &mut buf);
-                                if buf.contains(&self.params.gm) {
-                                    has_gm = true;
-                                    break 'scan;
-                                }
-                            }
-                        }
-                    }
-                    if !has_gm {
-                        continue;
-                    }
-                    let clo = wlo.map(|x| x.saturating_sub(m));
-                    let chi = [0, 1, 2].map(|a| (whi[a] + m).min(d[a]));
-                    changed.extend(self.compute_box(labels, clo, chi, wlo, whi));
+                    tiles.push([tx, ty, tz]);
                 }
             }
         }
-        changed
+        let total = tiles.len();
+        let next = AtomicUsize::new(0);
+        let done = AtomicUsize::new(0);
+        let out: Mutex<Vec<BrickResult>> = Mutex::new(Vec::new());
+        let m = self.margin_voxels();
+        // A fresh field: tiles never read old results.
+        let fresh = LayerField::new(self.dims, self.affine, self.params);
+        let work = || {
+            let mut buf = vec![0u16; BRICK_VOXELS];
+            loop {
+                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                    return;
+                }
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&wlo) = tiles.get(i) else { return };
+                let whi = [0, 1, 2].map(|a| (wlo[a] + tile).min(d[a]));
+                if fresh.has_gm(labels, wlo, whi, &mut buf) {
+                    let clo = wlo.map(|x| x.saturating_sub(m));
+                    let chi = [0, 1, 2].map(|a| (whi[a] + m).min(d[a]));
+                    let r = fresh.tile_bricks(labels, clo, chi, wlo, whi);
+                    out.lock().unwrap().extend(r);
+                }
+                progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
+            }
+        };
+        std::thread::scope(|sc| {
+            for _ in 1..threads.min(total.max(1)) {
+                sc.spawn(work);
+            }
+            work();
+        });
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return None;
+        }
+        let mut changed: BTreeSet<BrickCoord> = self.layers.keys().copied().collect();
+        self.layers.clear();
+        self.depth.clear();
+        self.thickness.clear();
+        changed.extend(self.apply(out.into_inner().unwrap()));
+        Some(changed)
+    }
+
+    /// Whether `[wlo, whi)` holds any grey matter.
+    fn has_gm(
+        &self,
+        labels: &dyn LabelSource,
+        wlo: [u32; 3],
+        whi: [u32; 3],
+        buf: &mut [u16],
+    ) -> bool {
+        for bz in wlo[2] / BRICK_SIZE..whi[2].div_ceil(BRICK_SIZE) {
+            for by in wlo[1] / BRICK_SIZE..whi[1].div_ceil(BRICK_SIZE) {
+                for bx in wlo[0] / BRICK_SIZE..whi[0].div_ceil(BRICK_SIZE) {
+                    labels.copy_brick(BrickCoord([bx, by, bz]), buf);
+                    if buf.contains(&self.params.gm) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Reference: everything in one box (unbounded scratch memory).
     #[doc(hidden)]
     pub fn compute_all_untiled(&mut self, labels: &dyn LabelSource) -> BTreeSet<BrickCoord> {
         let [nx, ny, nz] = self.dims.0;
-        self.compute_box(labels, [0, 0, 0], [nx, ny, nz], [0, 0, 0], [nx, ny, nz])
+        let r = self.tile_bricks(labels, [0, 0, 0], [nx, ny, nz], [0, 0, 0], [nx, ny, nz]);
+        self.apply(r)
     }
 
     /// Recompute around `dirty` bricks (of the label volume) after an edit.
@@ -386,19 +451,47 @@ impl LayerField {
         // ...and everything they depend on.
         let clo = wlo.map(|x| x.saturating_sub(m));
         let chi = [0, 1, 2].map(|a| (whi[a] + m).min(self.dims.0[a]));
-        changed.extend(self.compute_box(labels, clo, chi, wlo, whi));
+        let r = self.tile_bricks(labels, clo, chi, wlo, whi);
+        changed.extend(self.apply(r));
         changed
     }
 
-    /// Compute in `[clo, chi)`, write results for `[wlo, whi)`.
-    fn compute_box(
-        &mut self,
+    /// Store brick results; returns the bricks whose layers changed.
+    fn apply(&mut self, results: Vec<BrickResult>) -> BTreeSet<BrickCoord> {
+        let mut changed = BTreeSet::new();
+        for (c, lay, dep, thick) in results {
+            let before = self.layers.get(&c);
+            let same = match before {
+                Some(b) => **b == *lay,
+                None => lay.iter().all(|&l| l == 0),
+            };
+            if !same {
+                changed.insert(c);
+            }
+            if lay.iter().all(|&l| l == 0) {
+                self.layers.remove(&c);
+                self.depth.remove(&c);
+                self.thickness.remove(&c);
+            } else {
+                self.layers.insert(c, lay);
+                self.depth.insert(c, dep);
+                self.thickness.insert(c, thick);
+            }
+        }
+        changed
+    }
+
+    /// Compute in `[clo, chi)`; return the new contents of the bricks of
+    /// `[wlo, whi)` (voxels of those bricks outside the box keep their
+    /// current values). Reads `self` only, so tiles can run in parallel.
+    fn tile_bricks(
+        &self,
         labels: &dyn LabelSource,
         clo: [u32; 3],
         chi: [u32; 3],
         wlo: [u32; 3],
         whi: [u32; 3],
-    ) -> BTreeSet<BrickCoord> {
+    ) -> Vec<BrickResult> {
         let p = self.params;
         let r = Region {
             lo: clo,
@@ -450,8 +543,8 @@ impl LayerField {
             }
         }
 
-        // Write results into the bricks of [wlo, whi).
-        let mut changed = BTreeSet::new();
+        // Results for the bricks of [wlo, whi).
+        let mut out = Vec::new();
         let wblo = wlo.map(|x| x / BRICK_SIZE);
         let wbhi = whi.map(|x| x.div_ceil(BRICK_SIZE));
         for bz in wblo[2]..wbhi[2] {
@@ -470,7 +563,6 @@ impl LayerField {
                         || vec![f32::NAN; BRICK_VOXELS].into_boxed_slice(),
                         |b| b.clone(),
                     );
-                    let before = lay.clone();
                     let o = c.origin();
                     for z in 0..BRICK_SIZE {
                         for y in 0..BRICK_SIZE {
@@ -517,22 +609,11 @@ impl LayerField {
                             }
                         }
                     }
-                    if lay != before {
-                        changed.insert(c);
-                    }
-                    if lay.iter().all(|&l| l == 0) {
-                        self.layers.remove(&c);
-                        self.depth.remove(&c);
-                        self.thickness.remove(&c);
-                    } else {
-                        self.layers.insert(c, lay);
-                        self.depth.insert(c, dep);
-                        self.thickness.insert(c, thick);
-                    }
+                    out.push((c, lay, dep, thick));
                 }
             }
         }
-        changed
+        out
     }
 }
 

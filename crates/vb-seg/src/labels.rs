@@ -21,6 +21,9 @@ impl Brick {
     }
 }
 
+/// Writes that revert an op, and per voxel the op whose value they restore.
+pub type RevertWrites = (Vec<(Voxel, u16)>, HashMap<Voxel, OpId>);
+
 /// What a tracked op overwrote at one voxel, for undo.
 #[derive(Debug, Clone, Copy)]
 struct Prev {
@@ -76,6 +79,10 @@ pub struct LabelVolume {
     candidates: HashMap<Voxel, Candidate>,
     /// Undo information for ops by `tracked` authors (normally just the local user).
     undo_logs: HashMap<OpId, HashMap<Voxel, Prev>>,
+    /// For ops that revert another op (undo / redo): at each voxel they
+    /// restored, the op the voxel logically belongs to again. Undoing that
+    /// op later must reach these voxels too.
+    restored: HashMap<OpId, HashMap<Voxel, OpId>>,
     tracked: Option<AuthorId>,
     dirty: BTreeSet<BrickCoord>,
 }
@@ -94,6 +101,7 @@ impl LabelVolume {
             op_index: HashMap::from([(OpId::ORIGIN, 0)]),
             candidates: HashMap::new(),
             undo_logs: HashMap::new(),
+            restored: HashMap::new(),
             tracked: None,
             dirty: BTreeSet::new(),
         }
@@ -321,14 +329,52 @@ impl LabelVolume {
     ///
     /// Returns `None` if `id` is not a tracked op or was already reverted.
     pub fn revert_writes(&mut self, id: OpId) -> Option<Vec<(Voxel, u16)>> {
+        self.revert_writes_attributed(id).map(|(w, _)| w)
+    }
+
+    /// Whether `id` is in `v`'s ownership chain: its owner, or an op whose
+    /// value an undo chain restored there (every op in the chain wrote the
+    /// value the voxel holds now).
+    fn owns(&self, id: OpId, v: Voxel) -> bool {
+        let mut o = self.owner(v);
+        for _ in 0..64 {
+            if o == id {
+                return true;
+            }
+            match self.restored.get(&o).and_then(|m| m.get(&v)) {
+                Some(&p) => o = p,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// [`LabelVolume::revert_writes`], counting voxels that an undo gave
+    /// back to `id` as still `id`'s, and returning, per written voxel, the
+    /// op whose value it restores (pass to
+    /// [`LabelVolume::note_restored`] with the reverting op's id).
+    pub fn revert_writes_attributed(&mut self, id: OpId) -> Option<RevertWrites> {
         let log = self.undo_logs.remove(&id)?;
-        let mut writes: Vec<_> = log
-            .into_iter()
-            .filter(|(v, _)| self.owner(*v) == id)
-            .map(|(v, p)| (v, p.label))
-            .collect();
+        let mut writes = Vec::new();
+        let mut owners = HashMap::new();
+        for (v, p) in log {
+            if !self.owns(id, v) {
+                continue;
+            }
+            writes.push((v, p.label));
+            // The direct previous owner: chains (undo of a redo of an
+            // undo…) stay walkable by `owns`.
+            owners.insert(v, self.ops[p.owner as usize]);
+        }
         writes.sort_unstable_by_key(|(v, _)| (v[2], v[1], v[0]));
-        Some(writes)
+        Some((writes, owners))
+    }
+
+    /// Record that op `by` restored voxels to the given logical owners.
+    pub fn note_restored(&mut self, by: OpId, owners: HashMap<Voxel, OpId>) {
+        if !owners.is_empty() {
+            self.restored.insert(by, owners);
+        }
     }
 
     /// Dense copy, for saving or handing to external tools.

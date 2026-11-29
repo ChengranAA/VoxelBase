@@ -18,6 +18,7 @@ mod qc;
 pub mod quick;
 mod session;
 mod surface;
+pub mod testkit;
 mod tools;
 mod viewer;
 pub mod wordmark;

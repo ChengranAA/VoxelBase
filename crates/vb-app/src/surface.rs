@@ -56,6 +56,9 @@ pub struct Surface {
     drag: Option<Drag>,
     /// The pane's rect at that press.
     drag_rect: Rect,
+    /// Pointer movement (px) of the last orbit step (tests check that the
+    /// view turns in proportion).
+    pub(crate) last_delta: (f64, f64),
     /// Last render, for picking and to skip identical redraws.
     last: RefCell<Option<(Key, Frame)>>,
     /// What the surface colour shows.
@@ -98,6 +101,7 @@ impl Surface {
             pending: BTreeSet::new(),
             drag: None,
             drag_rect: Rect::default(),
+            last_delta: (0.0, 0.0),
             last: RefCell::new(None),
             coloring: crate::qc::Coloring::Labels,
             field: None,
@@ -178,6 +182,11 @@ impl Surface {
     }
 
     /// The mesh generation (changes whenever the surface does).
+    /// Pointer movement of the last orbit step, px.
+    pub fn last_drag_delta(&self) -> Option<(f64, f64)> {
+        Some(self.last_delta)
+    }
+
     pub fn generation(&self) -> u64 {
         self.mesher.generation()
     }
@@ -351,6 +360,7 @@ impl Viewer {
         let moved = moved || (x - start.0).hypot(y - start.1) > 3.0;
         self.surface.drag = Some((start, (x, y), moved));
         if moved {
+            self.surface.last_delta = (x - last.0, y - last.1);
             self.surface.camera.orbit(x - last.0, y - last.1);
         }
         Some(moved)
@@ -381,7 +391,11 @@ impl Viewer {
         if !self.surface.shown || !layout.surface.contains(x, y) {
             return false;
         }
-        self.surface.camera.radius *= 0.9f64.powi(steps);
+        // Bounded: from a close-up of a few voxels to the whole volume small.
+        let home = self.surface.home.radius;
+        self.surface.camera.radius = (self.surface.camera.radius
+            * 0.9f64.powi(steps.clamp(-200, 200)))
+        .clamp(home * 0.06, home * 40.0);
         true
     }
 }

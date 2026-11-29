@@ -42,13 +42,11 @@ impl Camera {
         let (cp, sp) = (self.pitch.cos(), self.pitch.sin());
         let eye_dir = [cp * self.yaw.cos(), cp * self.yaw.sin(), sp];
         let forward = eye_dir.map(|x| -x);
-        let world_up = if sp.abs() > 0.999 {
-            [0.0, 1.0, 0.0]
-        } else {
-            [0.0, 0.0, 1.0]
-        };
-        let right = unit(cross(forward, world_up));
-        let up = cross(right, forward);
+        // Right depends on yaw only: horizontal, continuous at every pitch
+        // (deriving it from a world-up vector that switches near the poles
+        // flipped the view by tens of degrees for a few pixels of drag).
+        let right = [-self.yaw.sin(), self.yaw.cos(), 0.0];
+        let up = unit(cross(right, forward));
         (right, up, forward)
     }
 

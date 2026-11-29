@@ -10,6 +10,8 @@ use vb_seg::{LabelVolume, Replica, StrokeOp};
 
 use crate::edit::{EditSettings, Overlay, Stroke, Tool};
 use crate::layout::{BACKGROUND, Layout, Rect};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
 use vb_layers::{LayerField, LayerParams, Method};
 
 /// Mouse buttons the viewer distinguishes.
@@ -111,6 +113,12 @@ pub struct Viewer {
     edit_dirty: BTreeSet<BrickCoord>,
     /// Cortical layers computed from the labels, when shown.
     layers: Option<LayerField>,
+    /// Layers being computed on a worker thread (the shown field, if any,
+    /// stays until the new one is ready).
+    layers_job: Option<LayersJob>,
+    /// Compute layers on a worker thread instead of blocking (the GUI sets
+    /// this; tests keep the synchronous default).
+    pub compute_in_background: bool,
     pub layer_params: LayerParams,
     /// Bumped when what the label overlay shows changes wholesale (labels
     /// ↔ layers, layer parameters): renderers must re-upload everything.
@@ -120,6 +128,14 @@ pub struct Viewer {
     /// The 3D surface view.
     pub surface: crate::surface::Surface,
     pub(crate) step: f64,
+}
+
+/// A layer field computing on a worker thread.
+pub(crate) struct LayersJob {
+    rx: Option<std::sync::mpsc::Receiver<LayerField>>,
+    done: Arc<AtomicUsize>,
+    total: Arc<AtomicUsize>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl Viewer {
@@ -211,6 +227,8 @@ impl Viewer {
             label_dirty: BTreeSet::new(),
             edit_dirty: BTreeSet::new(),
             layers: None,
+            layers_job: None,
+            compute_in_background: false,
             layer_params: LayerParams {
                 max_thickness_mm: 8.0,
                 ..Default::default()
@@ -260,7 +278,7 @@ impl Viewer {
     pub fn point(&mut self, layout: &Layout, x: f64, y: f64) -> bool {
         match self.world_at(layout, x, y) {
             Some((_, w)) => {
-                self.cursor = w;
+                self.cursor = self.clamp_to_volume(w);
                 true
             }
             None => false,
@@ -356,12 +374,50 @@ impl Viewer {
         let Some((plane, _)) = layout.pane_at(x, y) else {
             return false;
         };
-        self.cursor = add(
+        self.cursor = self.clamp_to_volume(add(
             self.cursor,
             self.plane_normal(plane),
             slices as f64 * self.step,
-        );
+        ));
         true
+    }
+
+    /// Largest world extent of the volume (plus 5 %), mm.
+    pub fn extent(&self) -> f64 {
+        self.extent
+    }
+
+    /// The nearest point of the volume (voxel centres' box) to `w`: clicks
+    /// in a pane's margin and scrolling past the last slice stop at the
+    /// edge.
+    pub fn clamp_to_volume(&self, w: [f64; 3]) -> [f64; 3] {
+        let a = self.image.affine();
+        let Some(inv) = a.inverse() else { return w };
+        let d = self.image.dims().0;
+        let v = inv.apply(w);
+        let c = [0, 1, 2].map(|i| v[i].clamp(0.0, d[i].saturating_sub(1) as f64));
+        if c == v {
+            // Inside: unchanged, without the round trip's rounding.
+            return w;
+        }
+        a.apply(c)
+    }
+
+    /// Axis-aligned world bounding box of the volume's voxel centres.
+    pub fn world_bounds(&self) -> ([f64; 3], [f64; 3]) {
+        let d = self.image.dims().0.map(|n| n.saturating_sub(1) as f64);
+        let a = self.image.affine();
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for k in 0..8 {
+            let c = [0, 1, 2].map(|i| if k & (1 << i) != 0 { d[i] } else { 0.0 });
+            let w = a.apply(c);
+            for i in 0..3 {
+                lo[i] = lo[i].min(w[i]);
+                hi[i] = hi[i].max(w[i]);
+            }
+        }
+        (lo, hi)
     }
 
     /// Zoom towards the crosshair.
@@ -438,7 +494,9 @@ impl Viewer {
             };
             f.update(&overlay, &dirty)
         } else {
-            self.edit_dirty.clear();
+            if self.layers_job.is_none() {
+                self.edit_dirty.clear();
+            }
             std::mem::take(&mut self.label_dirty)
         }
     }
@@ -448,34 +506,128 @@ impl Viewer {
         self.layers.as_ref()
     }
 
+    /// Layers are on (shown, or the first result is being computed).
     pub fn layers_shown(&self) -> bool {
-        self.layers.is_some()
+        self.layers.is_some() || self.layers_job.is_some()
     }
 
     /// Show / hide cortical layers computed from the rim labels.
     pub fn toggle_layers(&mut self) {
-        self.layers = match self.layers {
-            Some(_) => None,
-            None => {
-                let mut f =
-                    LayerField::new(self.image.dims(), self.image.affine(), self.layer_params);
-                f.compute_all(&self.labels());
-                Some(f)
+        if self.layers.is_some() || self.layers_job.is_some() {
+            if let Some(job) = self.layers_job.take() {
+                job.cancel.store(true, Ordering::Relaxed);
             }
-        };
+            self.layers = None;
+        } else {
+            self.start_layers();
+        }
         self.collect_dirty();
         self.edit_dirty.clear();
         self.label_dirty.clear();
         self.display_generation += 1;
     }
 
-    /// Change layer parameters (recomputes if layers are shown).
+    /// Change layer parameters (recomputes if layers are shown; in the
+    /// background the current layers stay on screen until then).
     pub fn set_layer_params(&mut self, params: LayerParams) {
         self.layer_params = params;
-        if self.layers.is_some() {
-            self.layers = None;
-            self.toggle_layers();
+        if self.layers.is_some() || self.layers_job.is_some() {
+            self.start_layers();
+            self.display_generation += 1;
         }
+    }
+
+    /// Compute the layer field now, or start a worker for it.
+    fn start_layers(&mut self) {
+        if let Some(job) = self.layers_job.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        self.collect_dirty();
+        if !self.compute_in_background {
+            let mut f = LayerField::new(self.image.dims(), self.image.affine(), self.layer_params);
+            f.compute_all(&self.labels());
+            self.layers = Some(f);
+            self.edit_dirty.clear();
+            return;
+        }
+        // Edits from here on are applied to the result when it arrives.
+        self.edit_dirty.clear();
+        let snapshot = vb_mesh::LabelSnapshot::of(&self.labels());
+        let (dims, affine, params) = (self.image.dims(), self.image.affine(), self.layer_params);
+        let job = LayersJob {
+            rx: None,
+            done: Arc::new(AtomicUsize::new(0)),
+            total: Arc::new(AtomicUsize::new(0)),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let (done, total, cancel) = (job.done.clone(), job.total.clone(), job.cancel.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut f = LayerField::new(dims, affine, params);
+            let progress = |d: usize, t: usize| {
+                total.store(t, Ordering::Relaxed);
+                done.store(d, Ordering::Relaxed);
+            };
+            if f.compute_all_with(&snapshot, &progress, Some(&cancel))
+                .is_some()
+            {
+                let _ = tx.send(f);
+            }
+        });
+        self.layers_job = Some(LayersJob {
+            rx: Some(rx),
+            ..job
+        });
+    }
+
+    /// Take a finished background layer field, if any (apply the edits
+    /// made meanwhile). Returns true when the display changed.
+    pub fn poll_layers(&mut self) -> bool {
+        let Some(job) = &self.layers_job else {
+            return false;
+        };
+        let Some(rx) = &job.rx else { return false };
+        match rx.try_recv() {
+            Ok(mut f) => {
+                self.layers_job = None;
+                self.collect_dirty();
+                let dirty = std::mem::take(&mut self.edit_dirty);
+                let overlay = Overlay {
+                    base: &self.seg.labels,
+                    pending: self.stroke.as_ref().map(|s| &s.pending),
+                };
+                f.update(&overlay, &dirty);
+                self.layers = Some(f);
+                self.label_dirty.clear();
+                self.display_generation += 1;
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.layers_job = None;
+                false
+            }
+        }
+    }
+
+    /// Block until background layers are ready and shown (tests).
+    pub fn wait_layers(&mut self) {
+        while self.layers_job.is_some() {
+            if !self.poll_layers() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+
+    /// Fraction of the background layer computation done, while it runs.
+    pub fn layers_progress(&self) -> Option<f32> {
+        let job = self.layers_job.as_ref()?;
+        let t = job.total.load(Ordering::Relaxed);
+        Some(if t == 0 {
+            0.0
+        } else {
+            job.done.load(Ordering::Relaxed) as f32 / t as f32
+        })
     }
 
     /// Enter a shared session: adopt `author` and replay what is already
@@ -744,7 +896,7 @@ pub(crate) mod tests {
     #[test]
     fn clicking_moves_crosshair_within_the_plane() {
         let mut v = viewer();
-        let l = Layout::new(600, 600);
+        let l = Layout::new(1200, 900);
         let z0 = v.cursor[2];
         let (_, r) = l.panes[0]; // axial
         assert!(v.point(&l, (r.x + r.w / 2 + 40) as f64, (r.y + r.h / 2 - 20) as f64));

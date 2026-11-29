@@ -307,6 +307,9 @@ fn main() {
     ));
     viewer.wait_thickness();
     r.phase("3D: thickness field ready");
+    viewer.toggle_layers();
+    r.phase("cortical layers (equivolume, whole volume)");
+    viewer.toggle_layers();
     let _ = viewer.surface_image(layout.surface);
     r.phase("3D: thickness-coloured render");
     viewer.set_surface_coloring(vb_app::Coloring::Curvature);

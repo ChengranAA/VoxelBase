@@ -224,13 +224,16 @@ impl Replica {
     }
 
     fn revert(&mut self, target: OpId) -> Option<StrokeOp> {
-        let writes = self.labels.revert_writes(target)?;
+        let (writes, owners) = self.labels.revert_writes_attributed(target)?;
         let op = StrokeOp {
             id: self.clock.tick(),
             base: self.head,
             writes,
         };
         self.labels.apply(&op);
+        // Voxels this undo gave back to earlier ops stay theirs for a later
+        // undo of those ops.
+        self.labels.note_restored(op.id, owners);
         Some(op)
     }
 }

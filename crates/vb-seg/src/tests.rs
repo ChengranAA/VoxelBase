@@ -123,6 +123,50 @@ fn undo_only_reverts_own_voxels_still_owned() {
     assert_eq!(alice.labels.get([7, 5, 5]), rim::WM_BORDER);
 }
 
+/// Overlapping own strokes: undoing the later one gives the voxels back to
+/// the earlier one, so undoing that too restores the start exactly
+/// (found by the headless scenario tests: an undo op used to keep those
+/// voxels as its own, so the earlier stroke's undo skipped them).
+#[test]
+fn undoing_overlapping_own_strokes_restores_the_start() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    for _ in 0..40 {
+        let mut r = Replica::new(1, empty());
+        let mut peer = Replica::new(2, empty());
+        let start = snapshot(&r.labels);
+        let n = 2 + rng.below(5) as usize;
+        let mut ops = Vec::new();
+        for _ in 0..n {
+            ops.push(r.commit(random_stroke(&mut rng)));
+            // Undo / redo in between, too.
+            if rng.below(3) == 0 {
+                ops.extend(r.undo());
+                if rng.below(2) == 0 {
+                    ops.extend(r.redo());
+                }
+            }
+        }
+        while let Some(u) = r.undo() {
+            ops.push(u);
+        }
+        assert_eq!(snapshot(&r.labels), start, "everything undone");
+        // A collaborator receiving the same ops sees the same.
+        for op in &ops {
+            peer.receive(op);
+        }
+        assert_eq!(snapshot(&peer.labels), start);
+        // And redoing everything brings the last state back on both.
+        let mut redone = Vec::new();
+        while let Some(o) = r.redo() {
+            redone.push(o);
+        }
+        for op in &redone {
+            peer.receive(op);
+        }
+        assert_eq!(snapshot(&peer.labels), snapshot(&r.labels));
+    }
+}
+
 #[test]
 fn undo_falls_back_to_late_arriving_older_op() {
     let mut alice = Replica::new(1, empty());

@@ -2642,14 +2642,18 @@ impl VoxelBase {
         // 03 Layers
         let lp = v.layer_params;
         let shown = v.layers_shown();
-        let live: Option<AnyElement> = shown.then(|| {
-            div()
+        let live: Option<AnyElement> = shown.then(|| match v.layers_progress() {
+            // Computing on a worker (dot-bar design pending approval).
+            Some(p) => ui::mono(format!("computing {:.0}%", p * 100.0), 10.0)
+                .text_color(c(TEXT_3))
+                .into_any_element(),
+            None => div()
                 .flex()
                 .items_center()
                 .gap(px(6.0))
                 .child(ui::dot(c(LIVE), 6.0))
                 .child(ui::mono("live", 10.0).text_color(c(TEXT)))
-                .into_any_element()
+                .into_any_element(),
         });
         let ramp = (0..lp.layers).map(|i| {
             let k = (i as usize * (LAYER_RAMP.len() - 1)) / (lp.layers as usize - 1).max(1);
@@ -3117,6 +3121,8 @@ impl Render for VoxelBase {
         if self.dirty || self.panes.is_empty() || (w, h) != self.frame_size || scale != self.scale {
             self.frame_size = (w, h);
             self.scale = scale;
+            // Layers computed in the background replace the overlay when ready.
+            self.viewer.poll_layers();
             self.backend.sync_labels(&mut self.viewer);
             let layout = self.layout();
             let (panes, missing) = self.backend.panes(&self.viewer, &layout, None);
@@ -3146,7 +3152,9 @@ impl Render for VoxelBase {
                 .collect();
             // 3D surface: re-mesh what was edited, render (cached when unchanged).
             self.viewer.update_surface();
-            if (self.viewer.surface.building() || self.viewer.thickness_building())
+            if (self.viewer.surface.building()
+                || self.viewer.thickness_building()
+                || self.viewer.layers_progress().is_some())
                 && !self.refresh_scheduled
             {
                 // Poll the background mesh build.
@@ -3712,6 +3720,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Never block the UI on whole-volume computations.
+    viewer.compute_in_background = true;
     // Never waits for the network: the session connects in the background.
     // Label names and colours: given, or the table saved next to the labels.
     let table = args.label_table.clone().or_else(|| {
