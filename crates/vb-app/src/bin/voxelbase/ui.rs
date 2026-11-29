@@ -348,7 +348,7 @@ pub fn dot_bar(frac: f32, n: usize, d: f32) -> Dots {
 /// Indeterminate activity: five dots pulsing in a wave (on the shared
 /// clock, so every busy indicator moves together).
 pub fn march() -> Dots {
-    field(DotField::wave(5, clock() / 1.2)).dot(4.0).gap(3.0).animate()
+    field(DotField::wave(5, vb_app::rhythm::TEMPO.beats(clock()) / 2.0)).dot(4.0).gap(3.0).animate()
 }
 
 // --- Dot fields -------------------------------------------------------------
@@ -393,6 +393,7 @@ pub struct Dots {
     dot: f32,
     gap: (f32, f32),
     knob: f32,
+    live_scale: f32,
     arc: Option<Arc>,
     size: Option<(f32, f32)>,
     animate: bool,
@@ -405,6 +406,7 @@ pub fn field(f: DotField) -> Dots {
         dot: 5.0,
         gap: (3.0, 3.0),
         knob: 9.0,
+        live_scale: 1.0,
         arc: None,
         size: None,
         animate: false,
@@ -433,6 +435,12 @@ impl Dots {
     /// Diameter of the knob dot (`DotField::knob`).
     pub fn knob(mut self, d: f32) -> Self {
         self.knob = d;
+        self
+    }
+
+    /// Size factor of red dots (the NOTICE swell).
+    pub fn live_scale(mut self, k: f32) -> Self {
+        self.live_scale = k;
         self
     }
 
@@ -473,6 +481,7 @@ impl gpui::RenderOnce for Dots {
             dot,
             gap,
             knob,
+            live_scale,
             arc,
             animate,
             ..
@@ -498,7 +507,10 @@ impl gpui::RenderOnce for Dots {
                             row as f32 * (dot + gap.1) + dot / 2.0,
                         ),
                     };
-                    let d = if f.knob == Some(k) { knob } else { dot };
+                    let mut d = if f.knob == Some(k) { knob } else { dot };
+                    if i == Ink::Live {
+                        d *= live_scale;
+                    }
                     let b = gpui::Bounds::new(
                         bounds.origin + point(px(x - d / 2.0), px(y - d / 2.0)),
                         size(px(d), px(d)),
@@ -553,25 +565,44 @@ impl gpui::Render for Tip {
 }
 
 /// The ink ground with a faint 24 px dot grid (drawn, not an image).
-pub fn dot_grid() -> impl IntoElement {
+/// `drift` (seconds of idleness) lets every dot breathe on its own seeded
+/// phase, 8 beats a cycle, between 60 % and 140 % of its brightness.
+pub fn dot_grid(drift: Option<f64>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
-        |bounds, _, window, _| {
+        move |bounds, _, window, _| {
             let step = 24.0f32;
-            let colour = ca(0xFFFFFF, 0.07);
             let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let mut y = step / 2.0;
+            let cols = (w / step).ceil() as usize + 1;
+            // Fade in over the first two beats of drifting.
+            let (cycle, fade) = match drift {
+                Some(t) => (
+                    vb_app::rhythm::TEMPO.beats(t) / 8.0,
+                    (vb_app::rhythm::TEMPO.beats(t) / 2.0).min(1.0) as f32,
+                ),
+                None => (0.0, 0.0),
+            };
+            let (mut y, mut row) = (step / 2.0, 0usize);
             while y < h {
-                let mut x = step / 2.0;
+                let (mut x, mut col) = (step / 2.0, 0usize);
                 while x < w {
+                    let mut a = 0.07;
+                    if fade > 0.0 {
+                        let k = row * cols + col;
+                        let ph = cycle + vb_app::dots::rand(1, k, 14);
+                        let wave = 0.5 - 0.5 * (std::f64::consts::TAU * ph).cos();
+                        a *= 1.0 + fade * (wave as f32 * 0.8 - 0.4);
+                    }
                     let b = gpui::Bounds::new(
                         bounds.origin + point(px(x - 1.0), px(y - 1.0)),
                         size(px(2.0), px(2.0)),
                     );
-                    window.paint_quad(gpui::fill(b, colour).corner_radii(px(1.0)));
+                    window.paint_quad(gpui::fill(b, ca(0xFFFFFF, a)).corner_radii(px(1.0)));
                     x += step;
+                    col += 1;
                 }
                 y += step;
+                row += 1;
             }
         },
     )
@@ -580,14 +611,16 @@ pub fn dot_grid() -> impl IntoElement {
 }
 
 /// Nothing's Glyph as ambient status: rows of dots in a hairline box.
-pub fn glyph(rows: &[Vec<Ink>]) -> Div {
+/// `swell` > 1 grows the red dots (NOTICE) and keeps redrawing.
+pub fn glyph(rows: &[Vec<Ink>], swell: f32) -> Div {
+    let dots = field(DotField::rows(rows)).dot(4.0).gap(2.0).live_scale(swell);
     div()
         .px(px(6.0))
         .py(px(4.0))
         .border_1()
         .border_color(line(0.12))
         .rounded(px(4.0))
-        .child(field(DotField::rows(rows)).dot(4.0).gap(2.0))
+        .child(if swell > 1.0 { dots.animate() } else { dots })
 }
 
 pub fn icon(name: &'static str) -> Svg {

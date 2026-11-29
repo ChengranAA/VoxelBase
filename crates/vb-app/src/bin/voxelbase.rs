@@ -8,6 +8,8 @@
 mod chrome;
 #[path = "voxelbase/fourd.rs"]
 mod fourd;
+#[path = "voxelbase/motion.rs"]
+mod motion;
 #[path = "voxelbase/nav.rs"]
 mod nav;
 #[path = "voxelbase/palette.rs"]
@@ -370,6 +372,8 @@ struct VoxelBase {
     chrome_applied: bool,
     /// The open image is a 4D series.
     fourd: Option<fourd::FourD>,
+    /// Rhythm: motifs playing over the seams (see `motion`).
+    motion: motion::Motion,
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
     logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
@@ -470,6 +474,10 @@ impl VoxelBase {
                     .save_path
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+                self.motion.play(
+                    vb_app::rhythm::Motif::Cadence,
+                    vb_app::dots::seed_of(&name),
+                );
                 (format!("已保存 · {name} + 标签表"), true)
             }
             Err(e) => (format!("保存失败：{e}"), false),
@@ -731,6 +739,7 @@ impl VoxelBase {
             self.toast_serial += 1;
             let serial = self.toast_serial;
             let text: String = n.text.chars().take(60).collect();
+            self.motion.play(vb_app::rhythm::Motif::Notice, serial);
             self.ask = Some((id, n.author_name.clone(), text, serial));
             cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
                 cx.background_executor().timer(Duration::from_secs(8)).await;
@@ -2246,7 +2255,26 @@ impl VoxelBase {
         }
         let (rows, sentence, live) = self.glyph_state();
         let unsaved = self.unsaved();
+        let swell = motion::Motion::playing(&self.motion.notice)
+            .map_or(1.0, |(ph, p)| ph.live_scale(p));
+        // After a save: one ripple along the header's lower edge, from Save.
+        let cadence = motion::Motion::playing(&self.motion.cadence).map(|(ph, p)| {
+            let w = self.layout().header.w as f32 / self.scale as f32 - 28.0;
+            let n = (w / 8.0).max(1.0) as usize;
+            div()
+                .absolute()
+                .left(px(14.0))
+                .bottom(px(3.0))
+                .child(
+                    ui::field(motion::cadence_row(ph, p, n))
+                        .dot(2.0)
+                        .gap(6.0)
+                        .animate(),
+                )
+        });
         ui::glass(8.0)
+            .relative()
+            .children(cadence)
             .h_full()
             .w_full()
             .flex()
@@ -2290,7 +2318,7 @@ impl VoxelBase {
                             .opacity(0.0)
                             .group_hover("glyph", |s| s.opacity(1.0)),
                     )
-                    .child(ui::glyph(&rows).opacity(
+                    .child(ui::glyph(&rows, swell).opacity(
                         if self.session.is_some() && !live {
                             0.4
                         } else {
@@ -3077,7 +3105,16 @@ impl VoxelBase {
                 .gap(px(8.0))
                 .child(self.pen_card(cx))
                 .child(pager)
-                .children(card),
+                // A page arrives within one beat (ARRIVE, short form).
+                .children(card.map(|card| {
+                    let beat = vb_app::rhythm::TEMPO.beat();
+                    div().child(card).with_animation(
+                        gpui::ElementId::NamedInteger("page".into(), open as u64),
+                        Animation::new(Duration::from_secs_f64(beat * 0.5))
+                            .with_easing(gpui::ease_out_quint()),
+                        |el, t| el.opacity(t).mt(px(-6.0 * (1.0 - t))),
+                    )
+                })),
         )
     }
 
@@ -3197,7 +3234,7 @@ impl VoxelBase {
             .when(!jobs.is_empty(), |d| {
                 d.child(ui::mono(jobs.join(" · "), 10.0).text_color(c(TEXT_3)))
                     .child(
-                        ui::field(vb_app::dots::DotField::wave(16, ui::clock() / 1.6))
+                        ui::field(vb_app::dots::DotField::wave(16, motion::breath_phase(ui::clock())))
                             .dot(4.0)
                             .gap(3.0)
                             .animate(),
@@ -3352,7 +3389,7 @@ impl VoxelBase {
                             .left(px(10.0))
                             .bottom(px(1.0))
                             .child(
-                                ui::field(vb_app::dots::DotField::wave(n, ui::clock() / 1.4))
+                                ui::field(vb_app::dots::DotField::wave(n, motion::breath_phase(ui::clock())))
                                     .dot(2.0)
                                     .gap(3.0)
                                     .animate(),
@@ -3427,6 +3464,37 @@ impl VoxelBase {
                     .rounded_b(px(5.0))
                     .into_any_element(),
             );
+        }
+        // ARRIVE: a just-opened image emerges through an ink cover of
+        // dots, centre first (the only motion ever drawn over images, and
+        // only while they arrive).
+        if let Some((ph, p)) = motion::Motion::playing(&self.motion.arrive) {
+            let rects = self
+                .panes
+                .iter()
+                .map(|(_, r, _)| *r)
+                .chain(self.surface.as_ref().map(|(r, _)| *r));
+            for r in rects {
+                let (w, h) = (r.w as f32 / s, r.h as f32 / s);
+                let pitch = 12.0;
+                out.push(
+                    div()
+                        .absolute()
+                        .left(lp(r.x))
+                        .top(lp(r.y))
+                        .w(px(w))
+                        .h(px(h))
+                        .overflow_hidden()
+                        .rounded_b(px(5.0))
+                        .child(
+                            ui::field(motion::arrive_cover(ph, p, w, h, pitch))
+                                .dot(pitch * 1.45)
+                                .pitch(pitch)
+                                .animate(),
+                        )
+                        .into_any_element(),
+                );
+            }
         }
         out.extend(self.minimaps_overlay(layout, cx));
         out
@@ -3698,9 +3766,31 @@ impl Render for VoxelBase {
                 (layout.surface, to_render_image(i))
             });
             self.dirty = false;
+            if !self.panes.is_empty() {
+                self.motion.shown();
+            }
         }
         let layout = self.layout();
         self.update_ring_backdrop(&layout);
+        // DRIFT: a slow redraw while idle, and a wake-up when idleness
+        // will begin (nothing else would redraw a still window).
+        if !self.motion.drift_scheduled && !self.motion.reduced {
+            let idle = self.motion.last_input.elapsed().as_secs_f64();
+            let wait = if idle >= motion::IDLE_DRIFT {
+                motion::DRIFT_FRAME
+            } else {
+                Duration::from_secs_f64(motion::IDLE_DRIFT - idle + 0.05)
+            };
+            self.motion.drift_scheduled = true;
+            cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                    this.motion.drift_scheduled = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         let s = scale as f32;
         let place = |r: Rect| {
             div()
@@ -3762,11 +3852,12 @@ impl Render for VoxelBase {
             .bg(c(INK))
             .font_family(ui::SANS)
             .text_color(c(TEXT))
-            .child(ui::dot_grid())
+            .child(ui::dot_grid(self.motion.drifting()))
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    this.motion.input();
                     let (x, y) = Self::device_pos(window, e.position);
                     let mods = vb_app::Mods {
                         shift: e.modifiers.shift,
@@ -3783,6 +3874,7 @@ impl Render for VoxelBase {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    this.motion.input();
                     let (x, y) = Self::device_pos(window, e.position);
                     // Shift + right drag tilts the pane's plane (oblique slice).
                     let mods = vb_app::Mods {
@@ -3846,6 +3938,7 @@ impl Render for VoxelBase {
                 }
             }))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
+                this.motion.moved();
                 this.pointer = (
                     f32::from(e.position.x) as f64,
                     f32::from(e.position.y) as f64,
@@ -3893,6 +3986,7 @@ impl Render for VoxelBase {
                 }
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _window, cx| {
+                this.motion.input();
                 if this.key(e, cx) {
                     this.changed(cx);
                 }
@@ -4558,6 +4652,7 @@ fn main() -> ExitCode {
                             window_title: "VoxelBase".into(),
                             chrome_applied: false,
                             fourd: None,
+                            motion: motion::Motion::new(),
                         };
                         if initial.is_none() {
                             // The phantom: --save applies to it.
