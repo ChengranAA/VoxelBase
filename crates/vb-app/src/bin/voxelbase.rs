@@ -378,6 +378,9 @@ struct VoxelBase {
     /// and a counter bumped whenever they change.
     raw: Vec<(Rect, Image)>,
     raw_serial: u64,
+    /// Wordmark hover animation: when the pointer arrived, its seed and
+    /// when it left.
+    logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
     /// The quick ring's blurred backdrop and what it was computed for.
     ring_backdrop: Option<((i64, i64, u64), Arc<RenderImage>)>,
 }
@@ -2231,7 +2234,7 @@ impl VoxelBase {
                     .items_center()
                     .gap(px(12.0))
                     .overflow_hidden()
-                    .child(ui::dots_tracked("VOXELBASE", 20.0, 0.04).text_color(c(TEXT)))
+                    .child(self.wordmark(cx))
                     .child(sep())
                     .child(ui::mono(self.title.clone(), 12.0).text_color(c(TEXT)))
                     .child(
@@ -3374,6 +3377,67 @@ impl Render for VoxelBase {
 }
 
 impl VoxelBase {
+    /// VOXELBASE as a dot matrix; hovering plays a generated animation
+    /// (`vb_app::wordmark`): scramble, a few Game of Life steps, resolve.
+    fn wordmark(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use vb_app::wordmark as wm;
+        let (levels, moving) = match self.logo {
+            Some((start, seed, left)) => {
+                let t_hover = left.unwrap_or_else(std::time::Instant::now) - start;
+                let t_left = left.map(|l| l.elapsed().as_secs_f64());
+                let f = match t_left {
+                    None => wm::hover_frame(seed, t_hover.as_secs_f64()),
+                    Some(tl) => wm::leave_frame(seed, t_hover.as_secs_f64(), tl),
+                };
+                (f, wm::animating(t_left))
+            }
+            None => (
+                wm::letters().into_iter().map(|a| a as u8 as f32).collect(),
+                false,
+            ),
+        };
+        const PITCH: f32 = 2.75;
+        const DOT: f32 = 2.0;
+        let dots = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                for (i, &v) in levels.iter().enumerate() {
+                    if v <= 0.0 {
+                        continue;
+                    }
+                    let (r, col) = (i / wm::COLS, i % wm::COLS);
+                    let o =
+                        bounds.origin + gpui::point(px(col as f32 * PITCH), px(r as f32 * PITCH));
+                    let b = gpui::Bounds::new(o, gpui::size(px(DOT), px(DOT)));
+                    window.paint_quad(
+                        gpui::fill(b, ca(TEXT, v.min(1.0))).corner_radii(px(DOT / 2.0)),
+                    );
+                }
+                if moving {
+                    window.request_animation_frame();
+                }
+            },
+        )
+        .w(px(wm::COLS as f32 * PITCH))
+        .h(px(wm::ROWS as f32 * PITCH));
+        div()
+            .id("wordmark")
+            .py(px(6.0))
+            .child(dots)
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                let now = std::time::Instant::now();
+                if *hovered {
+                    let seed = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(1, |d| d.as_nanos() as u64);
+                    this.logo = Some((now, seed, None));
+                } else if let Some((_, _, left)) = &mut this.logo {
+                    *left = Some(now);
+                }
+                cx.notify();
+            }))
+    }
+
     /// The design's paper card for a note addressed to me: red dot,
     /// "BEN ASKED YOU TO LOOK", the note, GO >.
     fn ask_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -3818,6 +3882,7 @@ fn main() -> ExitCode {
                             raw: Vec::new(),
                             raw_serial: 0,
                             ring_backdrop: None,
+                            logo: None,
                             session,
                         }
                     })

@@ -20,6 +20,7 @@ mod session;
 mod surface;
 mod tools;
 mod viewer;
+pub mod wordmark;
 
 pub use conflicts::{CONFLICT_COLOR, ConflictGroup};
 pub use edit::{BrushKind, EditSettings, FILL_LIMIT_3D, Mods, Tool};

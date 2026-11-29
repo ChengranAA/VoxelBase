@@ -136,13 +136,6 @@ pub fn dots(text: impl Into<SharedString>, size_px: f32) -> Div {
     row
 }
 
-/// A dot-matrix word with tracking (the wordmark).
-pub fn dots_tracked(text: &str, size_px: f32, em: f32) -> Div {
-    tracked(text, DOT, size_px, em)
-        .font_weight(FontWeight::BOLD)
-        .line_height(px(size_px * 1.1))
-}
-
 // --- Materials --------------------------------------------------------------
 
 /// A frosted panel (header, rail, inspector sections, footer).
