@@ -277,7 +277,7 @@ impl VoxelBase {
                 .h(px(r.h as f32 / s))
         };
         let chip = |id: &'static str, t: &'static str| {
-            div()
+            ui::probe_button(div(), id)
                 .id(id)
                 .flex_none()
                 .h(px(24.0))
@@ -404,6 +404,7 @@ impl VoxelBase {
                         .child(
                             div()
                                 .id("play")
+                                .map(|d| ui::probe_button(d, "play"))
                                 .size(px(24.0))
                                 .rounded(px(12.0))
                                 .bg(c(TEXT))

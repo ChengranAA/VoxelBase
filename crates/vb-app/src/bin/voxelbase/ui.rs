@@ -24,6 +24,203 @@ use gpui::{
     Svg, canvas, div, point, px, rgba, size, svg,
 };
 
+// --- Probes (UI lint) -------------------------------------------------------
+//
+// With `VOXELBASE_PROBE=<file>` set, every text label, button and marked
+// region records where it was painted and the visible (clipped) area
+// around it; after each frame that changed, the list is written to the
+// file. `tests/ui_lint.rs` drives the real window and checks it: text
+// fully visible, room inside buttons, controls that do not move, nothing
+// over the images, every button reachable. Off by default and free when
+// off.
+
+/// What a probe marks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Probe {
+    /// A text label: must be fully visible (unless its clip is a `Clip`).
+    Text,
+    /// Something clickable: must have room around its text and be hit by a
+    /// click at its centre.
+    Button,
+    /// A container that may clip its text on purpose (paths, long names).
+    Clip,
+    /// A vertical scroll area: text may leave it at the top or bottom
+    /// (scrolled out of view), never at the sides.
+    Scroll,
+    /// Something floating: must not cover an `Image`.
+    Overlay,
+    /// An image area (views, 3D).
+    Image,
+    /// A tooltip: floats over anything by design.
+    Tip,
+}
+
+struct Probed {
+    kind: Probe,
+    id: String,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    mask: gpui::Bounds<gpui::Pixels>,
+}
+
+struct ProbeLog {
+    path: std::path::PathBuf,
+    frame: Vec<Probed>,
+    clicks: std::collections::BTreeMap<String, u32>,
+    last: String,
+}
+
+fn probe_log() -> Option<&'static std::sync::Mutex<ProbeLog>> {
+    static LOG: std::sync::OnceLock<Option<std::sync::Mutex<ProbeLog>>> =
+        std::sync::OnceLock::new();
+    LOG.get_or_init(|| {
+        std::env::var_os("VOXELBASE_PROBE").map(|p| {
+            std::sync::Mutex::new(ProbeLog {
+                path: p.into(),
+                frame: Vec::new(),
+                clicks: Default::default(),
+                last: String::new(),
+            })
+        })
+    })
+    .as_ref()
+}
+
+/// Whether probes are recording.
+pub fn probing() -> bool {
+    probe_log().is_some()
+}
+
+/// Mark `el` (its own box) as `kind` named `id`.
+pub fn probe<E: ParentElement>(el: E, kind: Probe, id: impl Into<String>) -> E {
+    if !probing() {
+        return el;
+    }
+    let id = id.into();
+    el.child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                if let Some(log) = probe_log() {
+                    let mask = window.content_mask().bounds;
+                    log.lock().unwrap().frame.push(Probed {
+                        kind,
+                        id: id.clone(),
+                        bounds,
+                        mask,
+                    });
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
+}
+
+/// A text label's probe as two pieces: put `start` first among the
+/// label's children (it learns the label's box) and `end` last, in the
+/// flow right after the final character (it learns where the text really
+/// ends). The probe spans from the box's left edge to the end of the text,
+/// so text overflowing a squeezed box is caught.
+pub fn text_probe(label: String, gap: f32) -> Option<(AnyElement, AnyElement)> {
+    if !probing() {
+        return None;
+    }
+    let cell = std::rc::Rc::new(std::cell::Cell::new(None::<gpui::Bounds<gpui::Pixels>>));
+    let c2 = cell.clone();
+    let start = canvas(
+        |_, _, _| (),
+        move |bounds, _, _, _| cell.set(Some(bounds)),
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element();
+    let end = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let (Some(b), Some(log)) = (c2.get(), probe_log()) else {
+                return;
+            };
+            let right = bounds.origin.x.max(b.origin.x);
+            log.lock().unwrap().frame.push(Probed {
+                kind: Probe::Text,
+                id: label.clone(),
+                bounds: gpui::Bounds::new(b.origin, gpui::size(right - b.origin.x, b.size.height)),
+                mask: window.content_mask().bounds,
+            });
+        },
+    )
+    .flex_none()
+    .w(px(0.0))
+    .h(px(1.0))
+    .ml(px(-gap))
+    .into_any_element();
+    Some((start, end))
+}
+
+/// Mark a button: its box, and a click counter (to check it can be hit).
+pub fn probe_button<E: ParentElement + InteractiveElement>(el: E, id: impl Into<String>) -> E {
+    if !probing() {
+        return el;
+    }
+    let id: String = id.into();
+    let name = id.clone();
+    probe(el, Probe::Button, id).on_mouse_down(gpui::MouseButton::Left, move |_, window, _| {
+        if let Some(log) = probe_log() {
+            *log.lock().unwrap().clicks.entry(name.clone()).or_default() += 1;
+        }
+        // A click that changes nothing still gets a frame, so the count
+        // reaches the file.
+        window.refresh();
+    })
+}
+
+/// Paint last in the root: writes the frame's probes when they changed.
+pub fn probe_flush() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        |_, _, window, _| {
+            let Some(log) = probe_log() else { return };
+            let mut log = log.lock().unwrap();
+            let size = window.viewport_size();
+            let f = |p: gpui::Pixels| f32::from(p);
+            let mut out = format!("window\t{}\t{}\n", f(size.width), f(size.height));
+            for p in &log.frame {
+                let (b, m) = (p.bounds, p.mask);
+                out.push_str(&format!(
+                    "{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                    p.kind,
+                    p.id.replace(['\t', '\n'], " "),
+                    f(b.origin.x),
+                    f(b.origin.y),
+                    f(b.size.width),
+                    f(b.size.height),
+                    f(m.origin.x),
+                    f(m.origin.y),
+                    f(m.size.width),
+                    f(m.size.height)
+                ));
+            }
+            for (id, n) in &log.clicks {
+                out.push_str(&format!("click\t{id}\t{n}\n"));
+            }
+            log.frame.clear();
+            if out != log.last {
+                let tmp = log.path.with_extension("tmp");
+                if std::fs::write(&tmp, &out).is_ok() {
+                    let _ = std::fs::rename(&tmp, &log.path);
+                }
+                log.last = out;
+            }
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 // --- Colours --------------------------------------------------------------
 
 /// Window ground.
@@ -97,6 +294,7 @@ pub fn mono(text: impl Into<SharedString>, size_px: f32) -> Div {
 pub fn mono_settling(text: impl Into<SharedString>, size_px: f32, alpha: impl Fn(usize) -> f32) -> Div {
     let text = text.into().to_uppercase();
     let gap = size_px * 0.08;
+    let (start, end) = text_probe(text.clone(), gap).unzip();
     div()
         .flex()
         .flex_none()
@@ -104,6 +302,7 @@ pub fn mono_settling(text: impl Into<SharedString>, size_px: f32, alpha: impl Fn
         .font_family(MONO)
         .text_size(px(size_px))
         .gap(px(gap))
+        .children(start)
         .children(text.chars().enumerate().map(|(i, ch)| {
             if ch == ' ' {
                 div().flex_none().w(px(size_px * 0.6 - gap))
@@ -111,12 +310,14 @@ pub fn mono_settling(text: impl Into<SharedString>, size_px: f32, alpha: impl Fn
                 div().flex_none().opacity(alpha(i)).child(ch.to_string())
             }
         }))
+        .children(end)
 }
 
 /// Text with letter spacing. GPUI has no letter-spacing, so each glyph is
 /// its own box with a gap; fine for the short labels this is used for.
 pub fn tracked(text: impl AsRef<str>, family: &'static str, size_px: f32, em: f32) -> Div {
     let gap = size_px * em;
+    let (start, end) = text_probe(text.as_ref().to_string(), gap).unzip();
     div()
         .flex()
         .flex_none()
@@ -124,6 +325,7 @@ pub fn tracked(text: impl AsRef<str>, family: &'static str, size_px: f32, em: f3
         .font_family(family)
         .text_size(px(size_px))
         .gap(px(gap))
+        .children(start)
         .children(text.as_ref().chars().map(move |ch| {
             // Letters never shrink: a clipped label keeps its spacing.
             if ch == ' ' {
@@ -132,6 +334,7 @@ pub fn tracked(text: impl AsRef<str>, family: &'static str, size_px: f32, em: f3
                 div().flex_none().child(ch.to_string())
             }
         }))
+        .children(end)
 }
 
 /// A dot-matrix number (Doto): coordinates, intensities, sizes, counts.
@@ -141,7 +344,7 @@ pub fn tracked(text: impl AsRef<str>, family: &'static str, size_px: f32, em: f3
 /// same colour).
 pub fn dots(text: impl Into<SharedString>, size_px: f32) -> Div {
     let text: SharedString = text.into();
-    let base = div()
+    let base = probe(div(), Probe::Text, text.to_string())
         .font_family(DOT)
         .font_weight(FontWeight::BOLD)
         .text_size(px(size_px))
@@ -189,7 +392,9 @@ pub fn well(radius: f32) -> Div {
 
 /// A secondary control: hairline outline, no fill; hover lifts the fill.
 pub fn raised(id: impl Into<ElementId>, _radius: f32) -> Stateful<Div> {
-    div()
+    let id: ElementId = id.into();
+    let name = id.to_string();
+    probe_button(div(), name)
         .id(id)
         .relative()
         .border_1()
@@ -202,7 +407,9 @@ pub fn raised(id: impl Into<ElementId>, _radius: f32) -> Stateful<Div> {
 
 /// The yellow primary button (only Save uses it).
 pub fn primary(id: impl Into<ElementId>) -> Stateful<Div> {
-    div()
+    let id: ElementId = id.into();
+    let name = id.to_string();
+    probe_button(div(), name)
         .id(id)
         .relative()
         .h(px(34.0))
@@ -247,7 +454,9 @@ pub fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
 
 /// One segment of a segmented control (selected = paper, ink text).
 pub fn segment(id: impl Into<ElementId>, label: &str, on: bool) -> Stateful<Div> {
-    let base = div()
+    let id: ElementId = id.into();
+    let name = id.to_string();
+    let base = probe_button(div(), name)
         .id(id)
         .flex_1()
         .h_full()
@@ -284,7 +493,9 @@ pub fn segmented() -> Div {
 /// A rail tool: an icon only (name and key live in its tooltip). At rest
 /// it has no frame; hover draws a faint one; the current tool is paper.
 pub fn tool(id: impl Into<ElementId>, icon_name: &'static str, on: bool) -> Stateful<Div> {
-    let b = div()
+    let id: ElementId = id.into();
+    let name = id.to_string();
+    let b = probe_button(div(), name)
         .id(id)
         .size(px(36.0))
         .flex()
@@ -554,7 +765,7 @@ pub struct Tip(pub SharedString, pub SharedString);
 
 impl gpui::Render for Tip {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div()
+        probe(div(), Probe::Tip, "tip")
             .h(px(26.0))
             .px(px(8.0))
             .flex()

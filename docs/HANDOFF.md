@@ -262,6 +262,13 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
   - Esc 收起打开的页（以及 4D 显示菜单）；
   - 点 Glyph 打开 04 协作页；冲突也显示在 Glyph 第三行（红点），N 仍跳到下一处；
   - 导航器文件大小只在悬停时出现，实体名过长时截断，不再画出面板。
+- 界面 lint（2026-11-29）带来的修正：
+  - `;` 会打开记录页，Esc 取消后回到原来的页；
+  - 记录页的键位提示缩短为 "; pin · ↵ post · esc"；
+  - 矮窗口的启动页改用紧凑排版；
+  - 倍率数字占固定宽度，缩放按钮不再跳动；
+  - Glyph 加了悬停底色；
+  - macOS 全屏时不再保留标题栏的 28px。
 
 ---
 
@@ -287,6 +294,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 cargo test --workspace                          # 全部测试
 cargo test -p vb-app --test headless            # 无界面行为测试；VB_SCENARIOS=400 跑更多种子
 VB_GUI_TEST=1 cargo test -p vb-app --test gui     # GUI 端到端（需要 Xvfb、xdotool、ImageMagick）
+VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint # 界面 lint：截断、拥挤、跳动、遮挡、点不到、Esc 回不去（DESIGN §14.8）
 cargo clippy --workspace --all-targets
 cargo run --release -p vb-app -- <image|folder> [--labels rim.nii.gz]
 cargo run --release -p vb-app -- --phantom      # 体模
@@ -404,7 +412,11 @@ cargo run --release -p vb-app -- --screenshot out.png --size 1440x900
 **测试**
 - 单元测试 + bin 测试全部通过，GUI 测试 10 个通过，clippy 无警告。
 
-### 7.5 之后（路线图，未设计）
+### 7.5 界面 lint —— **已完成**
+
+见 DESIGN §14.8。以后改界面后都要跑 `ui_lint`；新增按钮用 `ui::probe_button`，故意截断的容器标 `Clip`，可滚动的容器标 `Scroll`。
+
+### 7.6 之后（路线图，未设计）
 
 - 协作 QC；
 - instacorr；

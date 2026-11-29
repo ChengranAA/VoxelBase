@@ -266,10 +266,13 @@ impl VoxelBase {
                     cx.notify();
                 })),
             );
+        // Short windows: tighter, a smaller mark, no hint about the mark.
+        let compact = (self.frame_size.1 as f64 / self.scale.max(0.1)) < 760.0;
+        let (pitch, dot) = if compact { (6.0, 4.5) } else { (9.0, 7.0) };
         let left = div()
             .flex_1()
             .min_w_0()
-            .p(px(48.0))
+            .p(px(if compact { 28.0 } else { 48.0 }))
             .flex()
             .flex_col()
             .justify_between()
@@ -282,17 +285,19 @@ impl VoxelBase {
                     .flex()
                     .flex_col()
                     .gap(px(24.0))
-                    .child(self.wordmark_sized("wordmark-big", 9.0, 7.0, cx))
+                    .child(self.wordmark_sized("wordmark-big", pitch, dot, cx))
                     .child(
                         div()
                             .text_size(px(22.0))
                             .line_height(px(31.0))
                             .child("7T 皮层分层分割，一起做。"),
                     )
-                    .child(
-                        ui::mono("hover the mark · it rearranges itself", 11.0)
-                            .text_color(c(TEXT_4)),
-                    ),
+                    .when(!compact, |d| {
+                        d.child(
+                            ui::mono("hover the mark · it rearranges itself", 11.0)
+                                .text_color(c(TEXT_4)),
+                        )
+                    }),
             )
             .child(actions)
             .child(

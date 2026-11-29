@@ -530,7 +530,7 @@ impl VoxelBase {
         // Tree.
         let visible: BTreeSet<usize> = self.visible().into_iter().collect();
         let filtered = self.nav.filter != 0 || !self.nav.query.is_empty();
-        let mut tree = div()
+        let mut tree = ui::probe(div(), ui::Probe::Scroll, "nav-tree")
             .id("nav-tree")
             .flex_1()
             .min_h_0()
@@ -745,7 +745,7 @@ impl VoxelBase {
             .child(div().flex_none().text_size(px(13.0)).child(title))
             // Entities shrink and clip; they never push the right edge out.
             .child(
-                ui::mono(detail, 10.0)
+                ui::probe(ui::mono(detail, 10.0), ui::Probe::Clip, "entities")
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
@@ -942,7 +942,7 @@ impl VoxelBase {
                     .unwrap_or_default()
             });
         let btn = |id: &'static str, label: &'static str| {
-            div()
+            ui::probe_button(div(), id)
                 .id(id)
                 .flex_1()
                 .h(px(32.0))

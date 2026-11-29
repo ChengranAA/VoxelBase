@@ -97,6 +97,9 @@ layers: y = cortical layers from the rim (1 CSF border, 2 WM border, 3 GM),
 const SCROLL_PIXELS: f32 = 20.0;
 
 /// Room left for the transparent title bar (macOS traffic lights).
+/// Width kept for the zoom number in a pane strip (fits "1.5×", "32×").
+const ZOOM_SLOT: f32 = 34.0;
+
 const TITLEBAR_INSET: f64 = if cfg!(target_os = "macos") { 28.0 } else { 0.0 };
 
 /// Mini-map side, logical px.
@@ -374,6 +377,11 @@ struct VoxelBase {
     fourd: Option<fourd::FourD>,
     /// Rhythm: motifs playing over the seams (see `motion`).
     motion: motion::Motion,
+    /// Space kept free at the top for the macOS title bar (0 in full
+    /// screen, where there is none).
+    top_inset: f64,
+    /// The inspector page to return to when a note is cancelled.
+    note_return: Option<u8>,
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
     logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
@@ -397,7 +405,7 @@ impl VoxelBase {
                 self.frame_size.1,
                 self.scale,
                 self.nav.open,
-                TITLEBAR_INSET,
+                self.top_inset,
                 timeline,
             )
         };
@@ -702,6 +710,9 @@ impl VoxelBase {
     fn start_note(&mut self) {
         self.composing = Some(String::new());
         self.renaming = None;
+        // The note is written on the notes page: show it (Escape goes back).
+        self.note_return = Some(self.open_section);
+        self.open_section = 6;
     }
 
     /// Keys while a note is being written. Returns true if consumed.
@@ -715,7 +726,12 @@ impl VoxelBase {
                 self.composing = None;
                 self.viewer.add_note(&t);
             }
-            "escape" => self.composing = None,
+            "escape" => {
+                self.composing = None;
+                if let Some(n) = self.note_return.take() {
+                    self.open_section = n;
+                }
+            }
             "backspace" => {
                 if self.preedit.is_empty() {
                     text.pop();
@@ -840,7 +856,7 @@ impl VoxelBase {
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(ui::caption("pin at crosshair · ;  enter post · esc cancel"))
+                .child(ui::caption("; pin · ↵ post · esc"))
                 .child(div().flex().gap(px(6.0)).child(input).child(post)),
         );
 
@@ -2281,7 +2297,7 @@ impl VoxelBase {
                 )
         });
         // The path, the image's name settling in when it has just arrived.
-        let mut crumbs = div()
+        let mut crumbs = ui::probe(div(), ui::Probe::Clip, "crumbs")
             .flex()
             .items_center()
             .gap(px(8.0))
@@ -2326,10 +2342,15 @@ impl VoxelBase {
             .child(
                 div()
                     .id("glyph")
+                    .map(|d| ui::probe_button(d, "glyph"))
                     .flex()
                     .items_center()
                     .gap(px(10.0))
+                    .h(px(32.0))
+                    .px(px(8.0))
+                    .rounded(px(4.0))
                     .cursor_pointer()
+                    .hover(|s| s.bg(line(0.06)))
                     .child(ui::mono(sentence, 10.0).text_color(c(TEXT_3)).whitespace_nowrap())
                     .child(ui::glyph(&rows, swell).opacity(
                         if self.session.is_some() && !live {
@@ -2440,6 +2461,7 @@ impl VoxelBase {
             // Quick ring: opens over the centre of the active view.
             div()
                 .id("t-ring")
+                .map(|d| ui::probe_button(d, "t-ring"))
                 .size(px(32.0))
                 .rounded(px(16.0))
                 .border_1()
@@ -2965,6 +2987,7 @@ impl VoxelBase {
                 let on = open == n;
                 div()
                     .id(SharedId(format!("page-{n}")))
+                    .map(|d| ui::probe_button(d, format!("page-{n}")))
                     .relative()
                     .h(px(40.0))
                     .flex()
@@ -3001,7 +3024,7 @@ impl VoxelBase {
                     }))
             }));
         div().size_full().child(
-            div()
+            ui::probe(div(), ui::Probe::Scroll, "inspector-scroll")
                 .id("inspector-scroll")
                 .size_full()
                 .overflow_y_scroll()
@@ -3085,7 +3108,7 @@ impl VoxelBase {
                         div().text_color(c(TEXT_4)).child("—").into_any_element()
                     } else {
                         let [r, g, b] = v.palette.get(label).0;
-                        div()
+                        ui::probe(div(), ui::Probe::Clip, "cursor-label")
                             .flex()
                             .items_center()
                             .gap(px(6.0))
@@ -3151,6 +3174,7 @@ impl VoxelBase {
             .clamp(1.0, 20.0) as usize;
         ui::glass(8.0)
             .id("pen")
+            .map(|d| ui::probe_button(d, "pen"))
             .flex_none()
             .p(px(16.0))
             .flex()
@@ -3310,7 +3334,7 @@ impl VoxelBase {
             .child(ready)
             .children(jobs)
             .children(v.notice.clone().map(|n| {
-                div()
+                ui::probe(div(), ui::Probe::Clip, "notice")
                     .flex()
                     .items_center()
                     .gap(px(6.0))
@@ -3387,8 +3411,8 @@ impl VoxelBase {
                 room -= 8.0 + 9.0 * t.chars().count() as f32;
             }
             let label = plane.map(|_| self.zoom_label());
-            if let Some(l) = &label {
-                room -= 8.0 + 9.0 * l.chars().count() as f32;
+            if label.is_some() {
+                room -= 8.0 + ZOOM_SLOT;
             }
             let mut fits = |w: f32| {
                 let ok = w + 8.0 <= room;
@@ -3456,9 +3480,11 @@ impl VoxelBase {
                 .when(show_fit, |d| d.child(on_hover(div().child(self.zoom_fit(i, cx)))))
                 .children(tilt.map(|t| ui::dots(t, 12.0).text_color(c(TEXT)).flex_none()))
                 .children(label.map(|l| {
-                    ui::dots(l, 12.0)
-                        .text_color(c(if zoomed { TEXT } else { TEXT_4 }))
-                        .flex_none()
+                    // A fixed slot, right-aligned: "1×" and "16×" take the
+                    // same room, so the controls to its left never move.
+                    div().w(px(ZOOM_SLOT)).flex_none().flex().justify_end().child(
+                        ui::dots(l, 12.0).text_color(c(if zoomed { TEXT } else { TEXT_4 })),
+                    )
                 }))
                 .children(run)
                 .when(busy, |d| {
@@ -3547,6 +3573,23 @@ impl VoxelBase {
                     .into_any_element(),
             );
         }
+        if ui::probing() {
+            let rects = self
+                .panes
+                .iter()
+                .map(|(p, r, _)| (format!("image-{p:?}"), *r))
+                .chain(self.surface.as_ref().map(|(r, _)| ("image-3d".to_string(), *r)));
+            for (id, r) in rects {
+                out.push(
+                    ui::probe(
+                        div().absolute().left(lp(r.x)).top(lp(r.y)).w(lp(r.w)).h(lp(r.h)),
+                        ui::Probe::Image,
+                        id,
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
         out.extend(self.minimaps_overlay(layout, cx));
         out
     }
@@ -3568,7 +3611,7 @@ impl VoxelBase {
         let idx = steps.iter().filter(|&&s| s <= z * 1.001).count();
         let lit = (idx * 6).div_ceil(steps.len());
         let btn = |id: String, t: &'static str| {
-            div()
+            ui::probe_button(div(), id.clone())
                 .id(SharedId(id))
                 .w(px(16.0))
                 .h(px(16.0))
@@ -3604,6 +3647,7 @@ impl VoxelBase {
         let fit = (self.viewer.zoom - 1.0).abs() < 1e-6;
         div()
             .id(SharedId(format!("zf-{i}")))
+            .map(|d| ui::probe_button(d, format!("zf-{i}")))
             .flex_none()
             .h(px(16.0))
             .px(px(5.0))
@@ -3734,6 +3778,16 @@ impl Render for VoxelBase {
             chrome::apply(window);
         }
         self.fourd_update(cx);
+        // Full screen has no title bar: give its strip back to the layout.
+        let inset = if window.is_fullscreen() {
+            0.0
+        } else {
+            TITLEBAR_INSET
+        };
+        if inset != self.top_inset {
+            self.top_inset = inset;
+            self.dirty = true;
+        }
         let scale = window.scale_factor() as f64;
         let vp = window.viewport_size();
         let w = (f32::from(vp.width) as f64 * scale).round().max(1.0) as u32;
@@ -3863,6 +3917,7 @@ impl Render for VoxelBase {
                 .right(px(right))
                 .bottom(px(bottom))
                 .max_w(px(vb_app::chrome::INSPECTOR_W as f32))
+                .map(|d| ui::probe(d, ui::Probe::Overlay, "toast"))
                 .child(
                     div()
                         .relative()
@@ -4073,6 +4128,7 @@ impl Render for VoxelBase {
             .children(self.palette_overlay(&layout, cx))
             .children((!self.start).then(|| self.timeline(&layout, cx)).flatten())
             .children(self.text_input(cx))
+            .when(ui::probing(), |d| d.child(ui::probe_flush()))
     }
 }
 
@@ -4171,6 +4227,7 @@ impl VoxelBase {
                 .right(px(right))
                 .top(px(top))
                 .w(px(vb_app::chrome::INSPECTOR_W as f32))
+                .map(|d| ui::probe(d, ui::Probe::Overlay, "ask-card"))
                 .child(
                     div()
                         .id("ask-card")
@@ -4705,6 +4762,8 @@ fn main() -> ExitCode {
                             chrome_applied: false,
                             fourd: None,
                             motion: motion::Motion::new(),
+                            top_inset: TITLEBAR_INSET,
+                            note_return: None,
                         };
                         if initial.is_none() {
                             // The phantom: --save applies to it.
