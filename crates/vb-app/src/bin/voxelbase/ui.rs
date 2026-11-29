@@ -16,9 +16,10 @@
 use std::borrow::Cow;
 
 use gpui::prelude::FluentBuilder;
+use vb_app::dots::{DotField, Ink};
 
 use gpui::{
-    AnimationExt, AnyElement, AssetSource, Div, ElementId, FontWeight, InteractiveElement,
+    AnyElement, AssetSource, Div, ElementId, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
     Svg, canvas, div, point, px, rgba, size, svg,
 };
@@ -366,35 +367,194 @@ pub fn dot(colour: Rgba, d: f32) -> Div {
 }
 
 /// Determinate progress: `n` dots lit up to `frac`.
-pub fn dot_bar(frac: f32, n: usize, d: f32) -> Div {
-    div()
-        .flex()
-        .gap(px(d * 0.66))
-        .children((0..n).map(move |k| {
-            dot(
-                if (k as f32 + 0.5) / n as f32 <= frac {
-                    c(TEXT)
-                } else {
-                    line(0.16)
-                },
-                d,
-            )
-        }))
+pub fn dot_bar(frac: f32, n: usize, d: f32) -> Dots {
+    field(DotField::bar(n, frac)).dot(d).gap(d * 0.66)
 }
 
-/// Indeterminate activity: five dots pulsing in a wave.
-pub fn march(id: impl Into<SharedString>) -> impl IntoElement {
-    let id: SharedString = id.into();
-    div().flex().gap(px(3.0)).children((0..5).map(move |k| {
-        dot(c(TEXT), 4.0).with_animation(
-            gpui::ElementId::Name(format!("{id}-{k}").into()),
-            gpui::Animation::new(std::time::Duration::from_millis(1200)).repeat(),
-            move |el, t| {
-                let phase = (t - k as f32 * 0.1).rem_euclid(1.0);
-                el.opacity(0.16 + 0.84 * (1.0 - (phase * 2.0 - 1.0).abs()))
+/// Indeterminate activity: five dots pulsing in a wave (on the shared
+/// clock, so every busy indicator moves together).
+pub fn march() -> Dots {
+    field(DotField::wave(5, clock() / 1.2)).dot(4.0).gap(3.0).animate()
+}
+
+// --- Dot fields -------------------------------------------------------------
+//
+// Every dot matrix in the shell is a `vb_app::dots::DotField` drawn by this
+// one painter, so pitch, size and colours stay consistent.
+
+/// Seconds since the shell started: the one clock all dot motion runs on.
+pub fn clock() -> f64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
+/// The colour of a dot.
+pub fn ink(i: Ink) -> Rgba {
+    match i {
+        Ink::Clear => ca(0, 0.0),
+        Ink::Paper(a) => ca(TEXT, a),
+        Ink::Faint(a) => line(a),
+        Ink::Live => c(LIVE),
+        Ink::Data(rgb) => c(rgb),
+        Ink::Tint(rgb, a) => ca(rgb, a),
+    }
+}
+
+/// Dots laid along a circular arc instead of a grid (the quick-ring dial):
+/// dot `k` of `n` sits at angle `start + sweep · k / (n − 1)` (degrees,
+/// clockwise from +x), radius `r` around (`cx`, `cy`) in the element.
+#[derive(Clone, Copy)]
+pub struct Arc {
+    pub cx: f32,
+    pub cy: f32,
+    pub r: f32,
+    pub start_deg: f32,
+    pub sweep_deg: f32,
+}
+
+/// The painter: a [`DotField`] drawn as round dots.
+#[derive(IntoElement)]
+pub struct Dots {
+    field: DotField,
+    dot: f32,
+    gap: (f32, f32),
+    knob: f32,
+    arc: Option<Arc>,
+    size: Option<(f32, f32)>,
+    animate: bool,
+}
+
+/// Draw `f`: 5 px dots, 3 px apart, unless told otherwise.
+pub fn field(f: DotField) -> Dots {
+    Dots {
+        field: f,
+        dot: 5.0,
+        gap: (3.0, 3.0),
+        knob: 9.0,
+        arc: None,
+        size: None,
+        animate: false,
+    }
+}
+
+impl Dots {
+    /// Dot diameter.
+    pub fn dot(mut self, d: f32) -> Self {
+        self.dot = d;
+        self
+    }
+
+    /// Space between dots (both directions).
+    pub fn gap(mut self, g: f32) -> Self {
+        self.gap = (g, g);
+        self
+    }
+
+    /// Centre-to-centre distance (sets the gap from the dot size).
+    pub fn pitch(mut self, p: f32) -> Self {
+        self.gap = (p - self.dot, p - self.dot);
+        self
+    }
+
+    /// Diameter of the knob dot (`DotField::knob`).
+    pub fn knob(mut self, d: f32) -> Self {
+        self.knob = d;
+        self
+    }
+
+    /// Lay the dots along an arc in a `w × h` element.
+    pub fn arc(mut self, arc: Arc, w: f32, h: f32) -> Self {
+        self.arc = Some(arc);
+        self.size = Some((w, h));
+        self
+    }
+
+    /// Fix the element size (default: exactly the dots).
+    pub fn size(mut self, w: f32, h: f32) -> Self {
+        self.size = Some((w, h));
+        self
+    }
+
+    /// Keep redrawing (the field is a function of [`clock`]).
+    pub fn animate(mut self) -> Self {
+        self.animate = true;
+        self
+    }
+
+    /// Natural size of the grid.
+    pub fn extent(&self) -> (f32, f32) {
+        let f = &self.field;
+        let span = |n: usize, g: f32| {
+            if n == 0 { 0.0 } else { n as f32 * self.dot + (n - 1) as f32 * g }
+        };
+        (span(f.cols, self.gap.0), span(f.rows, self.gap.1))
+    }
+}
+
+impl gpui::RenderOnce for Dots {
+    fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
+        let (w, h) = self.size.unwrap_or_else(|| self.extent());
+        let Dots {
+            field: f,
+            dot,
+            gap,
+            knob,
+            arc,
+            animate,
+            ..
+        } = self;
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let n = f.ink.len();
+                for (k, &i) in f.ink.iter().enumerate() {
+                    if !i.visible() {
+                        continue;
+                    }
+                    let (col, row) = (k % f.cols.max(1), k / f.cols.max(1));
+                    // Centre of the dot, relative to the element.
+                    let (x, y) = match arc {
+                        Some(a) => {
+                            let t = if n > 1 { k as f32 / (n - 1) as f32 } else { 0.0 };
+                            let ang = (a.start_deg + a.sweep_deg * t).to_radians();
+                            (a.cx + a.r * ang.cos(), a.cy + a.r * ang.sin())
+                        }
+                        None => (
+                            col as f32 * (dot + gap.0) + dot / 2.0,
+                            row as f32 * (dot + gap.1) + dot / 2.0,
+                        ),
+                    };
+                    let d = if f.knob == Some(k) { knob } else { dot };
+                    let b = gpui::Bounds::new(
+                        bounds.origin + point(px(x - d / 2.0), px(y - d / 2.0)),
+                        size(px(d), px(d)),
+                    );
+                    window.paint_quad(gpui::fill(b, ink(i)).corner_radii(px(d / 2.0)));
+                    if f.ring == Some(k) {
+                        let r = d + 3.0;
+                        let b = gpui::Bounds::new(
+                            bounds.origin + point(px(x - r / 2.0), px(y - r / 2.0)),
+                            size(px(r), px(r)),
+                        );
+                        window.paint_quad(gpui::quad(
+                            b,
+                            px(r / 2.0),
+                            gpui::transparent_black(),
+                            px(1.5),
+                            c(0xFFFFFF),
+                            gpui::BorderStyle::Solid,
+                        ));
+                    }
+                }
+                if animate {
+                    window.request_animation_frame();
+                }
             },
         )
-    }))
+        .w(px(w))
+        .h(px(h))
+        .flex_none()
+    }
 }
 
 /// A paper tooltip: a name and its key.
@@ -445,24 +605,15 @@ pub fn dot_grid() -> impl IntoElement {
     .size_full()
 }
 
-/// Nothing's Glyph as ambient status: rows of dots, each 0..1 brightness
-/// or a red "asked for you" dot (`None` = off).
-pub fn glyph(rows: &[[Option<Rgba>; 8]]) -> Div {
+/// Nothing's Glyph as ambient status: rows of dots in a hairline box.
+pub fn glyph(rows: &[Vec<Ink>]) -> Div {
     div()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
         .px(px(6.0))
         .py(px(4.0))
         .border_1()
         .border_color(line(0.12))
         .rounded(px(4.0))
-        .children(rows.iter().map(|row| {
-            div().flex().gap(px(2.0)).children(
-                row.iter()
-                    .map(|d| dot(d.unwrap_or(ca(0xFFFFFF, 0.14)), 4.0)),
-            )
-        }))
+        .child(field(DotField::rows(rows)).dot(4.0).gap(2.0))
 }
 
 pub fn icon(name: &'static str) -> Svg {

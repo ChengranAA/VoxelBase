@@ -1338,35 +1338,31 @@ impl VoxelBase {
             .child(well);
         // Dial in the well: a dot-matrix arc, lit up to the value, with a
         // red knob dot (Nothing's dot language).
-        let t_now2 = t_now;
-        let dial = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let o = bounds.origin;
-                let dr = (q::DIAL_R0 + q::DIAL_R1) / 2.0;
-                let n = 37;
-                let knob = (t_now2 * (n - 1) as f64).round() as usize;
-                for k in 0..n {
-                    let t = k as f64 / (n - 1) as f64;
-                    let a = (q::DIAL_START_DEG + q::DIAL_SWEEP_DEG * t).to_radians();
-                    let (x, y) = (r + dr * a.cos(), r + dr * a.sin());
-                    let (d, colour) = if k == knob {
-                        (if dial_hot { 10.0 } else { 9.0 }, c(LIVE))
-                    } else if k < knob {
-                        (4.0, c(TEXT))
-                    } else {
-                        (4.0, line(0.16))
-                    };
-                    let b = gpui::Bounds::new(
-                        o + gpui::point(px((x - d / 2.0) as f32), px((y - d / 2.0) as f32)),
-                        gpui::size(px(d as f32), px(d as f32)),
-                    );
-                    window.paint_quad(gpui::fill(b, colour).corner_radii(px(d as f32 / 2.0)));
-                }
+        let n = 37;
+        let knob = (t_now * (n - 1) as f64).round() as usize;
+        let dial = ui::field(
+            vb_app::dots::DotField::row((0..n).map(|k| match k.cmp(&knob) {
+                std::cmp::Ordering::Equal => vb_app::dots::Ink::Live,
+                std::cmp::Ordering::Less => vb_app::dots::ON,
+                std::cmp::Ordering::Greater => vb_app::dots::OFF,
+            }))
+            .with_knob(Some(knob)),
+        )
+        .dot(4.0)
+        .knob(if dial_hot { 10.0 } else { 9.0 })
+        .arc(
+            ui::Arc {
+                cx: r as f32,
+                cy: r as f32,
+                r: ((q::DIAL_R0 + q::DIAL_R1) / 2.0) as f32,
+                start_deg: q::DIAL_START_DEG as f32,
+                sweep_deg: q::DIAL_SWEEP_DEG as f32,
             },
+            (2.0 * r) as f32,
+            (2.0 * r) as f32,
         );
         out = out
-            .child(at(cx0 - r, cy0 - r, 2.0 * r, 2.0 * r).child(dial.size_full()))
+            .child(at(cx0 - r, cy0 - r, 2.0 * r, 2.0 * r).child(dial))
             .child(readout);
         // Slots: icon and short name on the band; no boxes.
         let slot_el =
@@ -2180,10 +2176,11 @@ impl VoxelBase {
             }));
             // Glyph: row 1 = who is here, row 2 = sync state (dimmer while
             // ops are queued), row 3 = notes asking for me (red).
-            let on = c(TEXT);
-            let mut rows = [[None; 8]; 3];
+            use vb_app::dots::{Ink, ON};
+            let off = Ink::Faint(0.14);
+            let mut rows = vec![vec![off; 8]; 3];
             for slot in rows[0].iter_mut().take(avatars.len()) {
-                *slot = Some(on);
+                *slot = ON;
             }
             let synced = if live && pending == 0 {
                 4
@@ -2191,10 +2188,10 @@ impl VoxelBase {
                 pending.min(8)
             };
             for (k, slot) in rows[1].iter_mut().enumerate().take(synced) {
-                *slot = Some(ca(TEXT, 1.0 - 0.2 * k as f32));
+                *slot = Ink::Paper(1.0 - 0.2 * k as f32);
             }
             for slot in rows[2].iter_mut().take(for_me.min(8)) {
-                *slot = Some(c(LIVE));
+                *slot = Ink::Live;
             }
             div()
                 .flex()
@@ -3220,7 +3217,7 @@ impl VoxelBase {
                         .gap(px(8.0))
                         .text_color(c(TEXT))
                         .child(m(format!("{n} job{}", if n > 1 { "s" } else { "" })))
-                        .child(ui::march("march-jobs")),
+                        .child(ui::march()),
                 )
             })
             .children(self.viewer.notice.clone().map(|n| {
@@ -3317,12 +3314,12 @@ impl VoxelBase {
                 }))
                 .child(div().flex_1())
                 .when_some(plane.and(self.viewer.layers_progress()), |d, p| {
-                    d.child(ui::march(format!("march-{i}"))).child(
+                    d.child(ui::march()).child(
                         ui::mono(format!("layers {:.0}%", p * 100.0), 10.0).text_color(c(TEXT_2)),
                     )
                 })
                 .when(plane.is_none() && self.viewer.surface.building(), |d| {
-                    d.child(ui::march("march-3d"))
+                    d.child(ui::march())
                 })
                 .child(div().text_color(c(TEXT_3)).child(pos.to_uppercase()))
                 .children(plane.map(|_| self.zoom_control(i, active, cx)));
@@ -3441,9 +3438,13 @@ impl VoxelBase {
             })
             .child(btn(format!("zo-{i}"), "−").on_click(Self::act(cx, |v| v.zoom_step(-1))))
             .child(
-                div().flex().gap(px(2.0)).children(
-                    (0..6).map(|k| ui::dot(if k < lit { c(TEXT) } else { line(0.18) }, 3.0)),
-                ),
+                ui::field(vb_app::dots::DotField::scale(
+                    6,
+                    lit,
+                    vb_app::dots::Ink::Faint(0.18),
+                ))
+                .dot(3.0)
+                .gap(2.0),
             )
             .child(
                 div()
@@ -3978,29 +3979,11 @@ impl VoxelBase {
                 false,
             ),
         };
-        let (pitch, dot) = (pitch, dot_size);
-        let dots = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                for (i, &v) in levels.iter().enumerate() {
-                    if v <= 0.0 {
-                        continue;
-                    }
-                    let (r, col) = (i / wm::COLS, i % wm::COLS);
-                    let o =
-                        bounds.origin + gpui::point(px(col as f32 * pitch), px(r as f32 * pitch));
-                    let b = gpui::Bounds::new(o, gpui::size(px(dot), px(dot)));
-                    window.paint_quad(
-                        gpui::fill(b, ca(TEXT, v.min(1.0))).corner_radii(px(dot / 2.0)),
-                    );
-                }
-                if moving {
-                    window.request_animation_frame();
-                }
-            },
-        )
-        .w(px(wm::COLS as f32 * pitch))
-        .h(px(wm::ROWS as f32 * pitch));
+        let dots = ui::field(vb_app::dots::DotField::levels(wm::COLS, wm::ROWS, &levels))
+            .dot(dot_size)
+            .pitch(pitch)
+            .size(wm::COLS as f32 * pitch, wm::ROWS as f32 * pitch);
+        let dots = if moving { dots.animate() } else { dots };
         div()
             .id(id)
             .py(px(6.0))

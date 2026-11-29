@@ -265,41 +265,23 @@ impl VoxelBase {
         };
         let (frame, sample, spikes) = (f.frame, f.sample.clone(), f.series.spikes.clone());
         let n_sample = sample.iter().filter(|&&x| x).count();
-        let dots = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                for (t, &in_sample) in sample.iter().enumerate().take(n) {
-                    let (row, col) = (t / per_row, t % per_row);
-                    let o =
-                        bounds.origin + gpui::point(px(col as f32 * PITCH), px(row as f32 * PITCH));
-                    let colour = if spikes.contains(&t) {
-                        c(LIVE)
-                    } else if in_sample {
-                        c(TEXT)
-                    } else {
-                        line(0.16)
-                    };
-                    let b = gpui::Bounds::new(o, gpui::size(px(DOT), px(DOT)));
-                    window.paint_quad(gpui::fill(b, colour).corner_radii(px(DOT / 2.0)));
-                    if t == frame {
-                        let ring = gpui::Bounds::new(
-                            o - gpui::point(px(1.5), px(1.5)),
-                            gpui::size(px(DOT + 3.0), px(DOT + 3.0)),
-                        );
-                        window.paint_quad(gpui::quad(
-                            ring,
-                            px((DOT + 3.0) / 2.0),
-                            gpui::transparent_black(),
-                            px(1.5),
-                            c(0xFFFFFF),
-                            gpui::BorderStyle::Solid,
-                        ));
-                    }
+        let track = vb_app::dots::DotField::cells(
+            sample.iter().take(n).enumerate().map(|(t, &in_sample)| {
+                if spikes.contains(&t) {
+                    vb_app::dots::Ink::Live
+                } else if in_sample {
+                    vb_app::dots::ON
+                } else {
+                    vb_app::dots::OFF
                 }
-            },
+            }),
+            per_row,
         )
-        .w(px(per_row as f32 * PITCH))
-        .h(px(n.div_ceil(per_row) as f32 * PITCH));
+        .with_ring(Some(frame));
+        let dots = ui::field(track)
+            .dot(DOT)
+            .pitch(PITCH)
+            .size(per_row as f32 * PITCH, n.div_ceil(per_row) as f32 * PITCH);
         let legend = |col: Rgba, t: String| {
             div()
                 .flex()
@@ -587,7 +569,7 @@ impl VoxelBase {
                         .flex()
                         .gap(px(8.0))
                         .items_center()
-                        .child(ui::march("march-means"))
+                        .child(ui::march())
                         .child(ui::mono("averaging frames", 10.0)),
                 )
             }

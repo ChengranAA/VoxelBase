@@ -9,6 +9,7 @@
 pub mod backdrop;
 pub mod commands;
 mod conflicts;
+pub mod dots;
 mod edit;
 pub mod files;
 mod labels;
@@ -19,6 +20,7 @@ pub mod open;
 mod qc;
 pub mod quick;
 pub mod recent;
+pub mod rhythm;
 pub mod series;
 mod session;
 mod surface;

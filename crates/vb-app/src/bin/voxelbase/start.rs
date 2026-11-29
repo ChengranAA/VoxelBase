@@ -381,21 +381,17 @@ impl VoxelBase {
                             .flex()
                             .items_center()
                             .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap(px(3.0))
-                                    .max_w(px(240.0))
-                                    .children(r.dots.iter().take(44).map(|&s| {
-                                        ui::dot(
-                                            match s {
-                                                2 => c(TEXT),
-                                                1 => ca(TEXT, 0.45),
-                                                _ => line(0.16),
-                                            },
-                                            5.0,
-                                        )
-                                    })),
+                                // 30 dots of 5 px, 3 px apart, fill 237 of
+                                // the 240 px column.
+                                ui::field(vb_app::dots::DotField::cells(
+                                    r.dots.iter().take(44).map(|&s| match s {
+                                        2 => vb_app::dots::ON,
+                                        1 => vb_app::dots::DIM,
+                                        _ => vb_app::dots::OFF,
+                                    }),
+                                    30,
+                                ))
+                                .gap(3.0),
                             )
                             .child(div().flex_1())
                             .child(ui::mono(ago_short(r.when, now), 10.0).text_color(c(TEXT_3))),
@@ -499,16 +495,7 @@ impl VoxelBase {
             )
             .child(div().text_size(px(16.0)).child(name))
             .when(self.nav.opening.is_some(), |d| {
-                d.child(div().flex().gap(px(4.0)).children((0..n).map(|k| {
-                    ui::dot(
-                        if (k as f32 + 0.5) / n as f32 <= p {
-                            c(TEXT)
-                        } else {
-                            line(0.16)
-                        },
-                        6.0,
-                    )
-                })))
+                d.child(ui::field(vb_app::dots::DotField::bar(n, p)).dot(6.0).gap(4.0))
                 .child(ui::dots(format!("{:.0}%", p * 100.0), 18.0).text_color(c(TEXT)))
                 .child(
                     ui::mono(

@@ -30,41 +30,11 @@ pub const LEAVE: f64 = 0.35;
 const FLICKER_HZ: f64 = 25.0;
 const LIFE_STEP: f64 = 0.075;
 
-fn glyph(ch: char) -> [u8; ROWS] {
-    match ch {
-        'V' => [
-            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
-        ],
-        'O' => [
-            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
-        ],
-        'X' => [
-            0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
-        ],
-        'E' => [
-            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
-        ],
-        'L' => [
-            0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
-        ],
-        'B' => [
-            0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
-        ],
-        'A' => [
-            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
-        ],
-        'S' => [
-            0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110,
-        ],
-        _ => [0; ROWS],
-    }
-}
-
 /// The letters: `COLS * ROWS` dots, row-major.
 pub fn letters() -> Vec<bool> {
     let mut m = vec![false; COLS * ROWS];
     for (i, ch) in "VOXELBASE".chars().enumerate() {
-        let g = glyph(ch);
+        let g = crate::dots::glyph(ch);
         for (r, bits) in g.iter().enumerate() {
             for c in 0..5 {
                 if bits & (1 << (4 - c)) != 0 {
@@ -76,19 +46,7 @@ pub fn letters() -> Vec<bool> {
     m
 }
 
-fn mix(mut x: u64) -> u64 {
-    // splitmix64 finaliser
-    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^ (x >> 31)
-}
-
-/// Uniform 0..1 for (seed, dot, stream).
-fn rand(seed: u64, dot: usize, stream: u64) -> f64 {
-    let h = mix(seed ^ mix(dot as u64 ^ (stream << 40)));
-    (h >> 11) as f64 / (1u64 << 53) as f64
-}
+use crate::dots::rand;
 
 /// Brightness of noise dot `i` at flicker frame `k` (0 = off).
 fn noise(seed: u64, i: usize, k: u64) -> f32 {

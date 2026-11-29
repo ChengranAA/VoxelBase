@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-11-29，分支 `claude/rust-fmri-viewer-8031gh`。
+> 最后更新：2026-11-29，分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 ---
@@ -192,7 +192,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 
 ---
 
-## 4. 实现进度（截至提交 f65799c，全部已推送）
+## 4. 实现进度（全部已推送到 main）
 
 **测试状态**：工作区共 236 个测试，GUI 测试 10 个，全部通过；clippy 无警告。
 
@@ -298,24 +298,12 @@ cargo run --release -p vb-app -- --screenshot out.png --size 1440x900
 
 ## 7. 接下来要做的
 
-### 7.1 第一步：DotField 重构（界面保持像素一致）
+### 7.1 第一步：DotField 重构 —— **已完成**
 
-**目标**：把散落在外壳里的约 11 种手写点阵统一成一个模型和一个画师。
-
-1. 新建 `vb_app::dots`（无界面、可测试）：
-   - `DotField { cols, rows, v: Vec<f32>, live: Vec<usize> }`；
-   - 构造函数：`text`（复用 `wordmark` 的 5×7 字库）、`bar`、`rows`（Glyph）、`track`、`plot`、`cells`、`arc`、`pager`、`wave`、`orbit`；
-   - `morph(&other, seed, t)`。
-2. 外壳 `ui::dots_field(&field).pitch(..).dot(..)`：一个画师。可以用 canvas 一次画完，避免几百个 div。
-3. 逐个替换现有手写点阵，并用 GUI 截图对比保证像素一致：
-   - `dot_bar`、`march`、`glyph`；
-   - 字标；
-   - 快捷环弧；
-   - 4D 时间轴；
-   - 时间曲线和剖面；
-   - 启动页的受试者进度；
-   - 导航器的进度。
-4. 加 `Conductor`（96 BPM）与 `Motif`（先只有接口和 ARRIVE/LEAVE/BREATH 的纯函数及单元测试）。
+- `vb_app::dots` + `vb_app::rhythm`（见 §4.2），外壳只剩一个画师 `ui::field`
+- 已迁移：进度条、march、Glyph、字标、快捷环刻度弧（`.arc`）、视图倍率刻度、4D 时间轴（ring = 当前帧）、导航器头部进度格与每个受试者行、启动页最近打开的进度格与打开进度
+- 有意未迁移：4D 时间曲线卡里的连续 y 曲线（量化成 `DotField::plot` 会改变外观，留给 7.2 的 4D 精简一起做）、背景 24px 点阵网格（装饰底纹，不是点阵组件）、单个状态点 `ui::dot`
+- 验证：体模、BIDS、4D 三个状态整窗截图与重构前逐像素相同（`compare -fuzz 2%` 差 0 像素）
 
 ### 7.2 第二步：静止的分级界面（Calm + States 画板）
 

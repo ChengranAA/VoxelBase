@@ -74,13 +74,18 @@ fn status(e: &Entry) -> u8 {
     }
 }
 
-fn status_colour(s: u8) -> Rgba {
+fn status_ink(s: u8) -> vb_app::dots::Ink {
+    use vb_app::dots::{DIM, OFF, ON};
     match s {
-        2 => c(TEXT),
-        1 => ca(TEXT, 0.45),
-        _ => line(0.16),
+        2 => ON,
+        1 => DIM,
+        _ => OFF,
     }
 }
+
+/// Per-subject (or per-image) progress dots per row in the navigator head:
+/// as many 7 px dots, 5 px apart, as fit the drawer's content width.
+const HEAD_CELLS: usize = 22;
 
 impl VoxelBase {
     /// The open image's index in the workspace.
@@ -382,7 +387,7 @@ impl VoxelBase {
                 .child(ui::dots(format!("{v:02}"), 24.0).text_color(c(TEXT)))
                 .child(ui::mono(what, 9.0).pb(px(3.0)).text_color(c(TEXT_3)))
         };
-        let dots: Vec<Rgba> = if bids {
+        let dots: Vec<vb_app::dots::Ink> = if bids {
             groups
                 .iter()
                 .map(|(_, idx)| {
@@ -391,11 +396,11 @@ impl VoxelBase {
                         .map(|&i| status(&ws.images[i]))
                         .max()
                         .unwrap_or(0);
-                    status_colour(s)
+                    status_ink(s)
                 })
                 .collect()
         } else {
-            ws.images.iter().map(|e| status_colour(status(e))).collect()
+            ws.images.iter().map(|e| status_ink(status(e))).collect()
         };
         let filter_field = div()
             .id("nav-filter")
@@ -501,11 +506,12 @@ impl VoxelBase {
                     .child(num(labelled, "labelled")),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(5.0))
-                    .children(dots.into_iter().take(66).map(|col| ui::dot(col, 7.0))),
+                ui::field(vb_app::dots::DotField::cells(
+                    dots.into_iter().take(3 * HEAD_CELLS),
+                    HEAD_CELLS,
+                ))
+                .dot(7.0)
+                .gap(5.0),
             )
             .child(div().flex().gap(px(6.0)).child(filter_field))
             .child(
@@ -577,11 +583,10 @@ impl VoxelBase {
                     })
                     .child(div().flex_1())
                     .child(
-                        div().flex().gap(px(3.0)).children(
-                            idx.iter()
-                                .take(8)
-                                .map(|&i| ui::dot(status_colour(status(&ws.images[i])), 5.0)),
-                        ),
+                        ui::field(vb_app::dots::DotField::row(
+                            idx.iter().take(8).map(|&i| status_ink(status(&ws.images[i]))),
+                        ))
+                        .gap(3.0),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if !this.nav.expanded.remove(&k2) {
@@ -728,7 +733,7 @@ impl VoxelBase {
                 if current {
                     c(LIVE)
                 } else {
-                    status_colour(status(e))
+                    ui::ink(status_ink(status(e)))
                 },
                 6.0,
             ))
