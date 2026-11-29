@@ -141,6 +141,55 @@ pub(crate) fn settle(ph: Phrase, p: f64, i: usize) -> f32 {
     ((p - at) / 0.2).clamp(0.15, 1.0) as f32
 }
 
+/// How long a ripple in the reserve area lasts: two beats.
+pub(crate) fn ripple_life() -> f64 {
+    2.0 * TEMPO.beat()
+}
+
+/// How far a ripple travels in its life, logical px.
+const RIPPLE_REACH: f32 = 150.0;
+
+/// The reserve area's dot field (design board "Quiet fill", option A):
+/// brightness of the dot at (`x`, `y`) in an area `h` tall, the `k`-th
+/// dot. Denser than the ground grid and fading out towards the top; while
+/// idle every dot breathes on its own phase; the pointer leaves ripples
+/// (`(x, y, age)`), rings that run out and fade within two beats.
+pub(crate) fn fill_alpha(
+    x: f32,
+    y: f32,
+    h: f32,
+    k: usize,
+    drift: Option<f64>,
+    ripples: &[(f32, f32, f64)],
+) -> f32 {
+    // 0 at the bottom edge, 1 at the top.
+    let up = (1.0 - y / h.max(1.0)).clamp(0.0, 1.0);
+    let fade = if up < 0.45 {
+        1.0 - up / 0.45 * 0.65
+    } else {
+        0.35 * (1.0 - (up - 0.45) / 0.55)
+    };
+    let mut a = 0.22 * fade;
+    if let Some(t) = drift {
+        let fade_in = (TEMPO.beats(t) / 2.0).min(1.0) as f32;
+        let ph = TEMPO.beats(t) / 8.0 + vb_app::dots::rand(3, k, 15);
+        let w = (0.5 - 0.5 * (std::f64::consts::TAU * ph).cos()) as f32;
+        a *= 1.0 + fade_in * (w * 0.8 - 0.4);
+    }
+    let life = ripple_life();
+    for &(rx, ry, age) in ripples {
+        if !(0.0..life).contains(&age) {
+            continue;
+        }
+        let p = (age / life) as f32;
+        let r = p * RIPPLE_REACH;
+        let d = ((x - rx).powi(2) + (y - ry).powi(2)).sqrt();
+        let ring = (-((d - r) / 9.0).powi(2)).exp();
+        a += 0.5 * (1.0 - p) * ring * (0.4 + 0.6 * fade);
+    }
+    a.min(0.9)
+}
+
 /// CADENCE along a row of `n` dots, rippling from the right end.
 pub(crate) fn cadence_row(ph: Phrase, p: f64, n: usize) -> DotField {
     let base = DotField::new(n, 1);
@@ -184,6 +233,32 @@ mod tests {
         assert!(Motion::playing(&m.arrive).is_some());
         m.input();
         assert!(m.arrive.is_none());
+    }
+
+    #[test]
+    fn the_fill_fades_up_ripples_and_breathes() {
+        let h = 400.0;
+        let bottom = fill_alpha(50.0, 398.0, h, 0, None, &[]);
+        let middle = fill_alpha(50.0, 200.0, h, 0, None, &[]);
+        let top = fill_alpha(50.0, 2.0, h, 0, None, &[]);
+        assert!(bottom > middle && middle > top, "{bottom} {middle} {top}");
+        assert!(top < 0.01);
+        // A ripple brightens the dots on its ring, then is gone.
+        let life = ripple_life();
+        let age = life * 0.4;
+        let r = (age / life) as f32 * RIPPLE_REACH;
+        let on = fill_alpha(100.0 + r, 300.0, h, 1, None, &[(100.0, 300.0, age)]);
+        let off = fill_alpha(100.0 + r, 300.0, h, 1, None, &[]);
+        assert!(on > off + 0.1, "{on} {off}");
+        let old = fill_alpha(100.0 + r, 300.0, h, 1, None, &[(100.0, 300.0, life * 1.1)]);
+        assert_eq!(old, off);
+        // Idle: dots differ from their still brightness, by at most 40 %.
+        let still = fill_alpha(50.0, 380.0, h, 7, None, &[]);
+        let breathing: Vec<f32> = (0..20)
+            .map(|i| fill_alpha(50.0, 380.0, h, 7, Some(2.0 + i as f64 * 0.3), &[]))
+            .collect();
+        assert!(breathing.iter().any(|a| (a - still).abs() > 0.01));
+        assert!(breathing.iter().all(|a| (a - still).abs() <= still * 0.41));
     }
 
     #[test]

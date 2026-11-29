@@ -382,6 +382,8 @@ struct VoxelBase {
     top_inset: f64,
     /// The inspector page to return to when a note is cancelled.
     note_return: Option<u8>,
+    /// Ripples left by the pointer in the reserve area (window px, when).
+    fill_ripples: Vec<(f32, f32, std::time::Instant)>,
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
     logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
@@ -3043,8 +3045,93 @@ impl VoxelBase {
                             .with_easing(gpui::ease_out_quint()),
                         |el, t| el.opacity(t).mt(px(-6.0 * (1.0 - t))),
                     )
-                })),
+                }))
+                // Whatever room is left: the reserve area, never a hole.
+                .child(self.reserve(cx)),
         )
+    }
+
+    /// The reserve area under the inspector's cards (board "Quiet fill",
+    /// A): a dot field fading upwards; the pointer leaves ripples; it
+    /// breathes when idle. Pure decoration, it gives way to pages.
+    fn reserve(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let life = motion::ripple_life();
+        let ripples: Vec<(f32, f32, f64)> = self
+            .fill_ripples
+            .iter()
+            .map(|(x, y, t)| (*x, *y, t.elapsed().as_secs_f64()))
+            .filter(|r| r.2 < life)
+            .collect();
+        let drift = self.motion.drifting();
+        let moving = !ripples.is_empty();
+        div()
+            .id("reserve")
+            .flex_1()
+            .min_h(px(0.0))
+            .rounded(px(8.0))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let pitch = 8.0f32;
+                        let dot = 2.2f32;
+                        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                        if h < 24.0 {
+                            return;
+                        }
+                        let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                        // Ripple centres relative to the area.
+                        let local: Vec<(f32, f32, f64)> =
+                            ripples.iter().map(|(x, y, a)| (x - ox, y - oy, *a)).collect();
+                        let cols = ((w - dot) / pitch).floor() as usize + 1;
+                        let rows = ((h - dot) / pitch).floor() as usize + 1;
+                        let x0 = (w - (cols - 1) as f32 * pitch) / 2.0;
+                        let y0 = h - (rows - 1) as f32 * pitch - dot;
+                        for r in 0..rows {
+                            for c in 0..cols {
+                                let (x, y) = (x0 + c as f32 * pitch, y0 + r as f32 * pitch);
+                                let a = motion::fill_alpha(x, y, h, r * cols + c, drift, &local);
+                                if a < 0.004 {
+                                    continue;
+                                }
+                                let b = gpui::Bounds::new(
+                                    bounds.origin + gpui::point(px(x - dot / 2.0), px(y - dot / 2.0)),
+                                    gpui::size(px(dot), px(dot)),
+                                );
+                                window.paint_quad(
+                                    gpui::fill(b, ca(TEXT, a)).corner_radii(px(dot / 2.0)),
+                                );
+                            }
+                        }
+                        if moving {
+                            window.request_animation_frame();
+                        }
+                    },
+                )
+                .size_full(),
+            )
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                if this.motion.reduced {
+                    return;
+                }
+                let p = (f32::from(e.position.x), f32::from(e.position.y));
+                // A new ripple every so often, or when the pointer has moved
+                // on; at most a handful alive.
+                let fresh = this.fill_ripples.last().is_none_or(|(x, y, t)| {
+                    t.elapsed().as_secs_f64() > 0.22
+                        || ((x - p.0).powi(2) + (y - p.1).powi(2)).sqrt() > 36.0
+                });
+                if fresh {
+                    let life = motion::ripple_life();
+                    this.fill_ripples
+                        .retain(|r| r.2.elapsed().as_secs_f64() < life);
+                    if this.fill_ripples.len() >= 6 {
+                        this.fill_ripples.remove(0);
+                    }
+                    this.fill_ripples.push((p.0, p.1, std::time::Instant::now()));
+                    cx.notify();
+                }
+            }))
     }
 
     /// Where the crosshair is and what is under it, always in view:
@@ -3346,6 +3433,12 @@ impl VoxelBase {
             }))
             .child(div().flex_1())
             .child(right)
+            // The version, in the bottom-right corner, quietest grey.
+            .child(div().w(px(1.0)).h(px(10.0)).bg(line(0.12)))
+            .child(
+                ui::mono(concat!("v", env!("CARGO_PKG_VERSION")), 10.0)
+                    .text_color(c(0x585A5A)),
+            )
     }
 
     /// The four viewport frames: title strip + image (the 4th is the
@@ -4764,6 +4857,7 @@ fn main() -> ExitCode {
                             motion: motion::Motion::new(),
                             top_inset: TITLEBAR_INSET,
                             note_return: None,
+                            fill_ripples: Vec::new(),
                         };
                         if initial.is_none() {
                             // The phantom: --save applies to it.
