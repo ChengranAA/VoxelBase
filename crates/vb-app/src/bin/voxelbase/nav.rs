@@ -133,9 +133,15 @@ impl VoxelBase {
         let labels = match seg {
             SegChoice::File(p) => Some(p),
             SegChoice::Empty => None,
+            // The best match that is on the image's grid (headers only).
             SegChoice::Default => self.nav.ws.as_ref().and_then(|ws| {
                 let i = ws.find(&path)?;
-                ws.images[i].default_segmentation().map(|s| s.path.clone())
+                let c: Vec<PathBuf> = ws.images[i]
+                    .segmentations
+                    .iter()
+                    .map(|s| s.path.clone())
+                    .collect();
+                vb_app::open::first_fitting(&path, &c)
             }),
         };
         let progress = Arc::new(AtomicU32::new(0));
@@ -204,7 +210,9 @@ impl VoxelBase {
                 }
             }
         });
-        self.backend = Backend::new(o.source, &viewer, self.force_cpu);
+        // Series swap frames constantly: the CPU renderer takes any image.
+        self.backend = Backend::new(o.source, &viewer, self.force_cpu || o.series.is_some());
+        self.fourd = o.series.map(fourd::FourD::new);
         self.saved_at = (viewer.seg.undo_depth(), viewer.seg.redo_depth());
         self.viewer = viewer;
         self.session = session;

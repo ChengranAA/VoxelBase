@@ -111,6 +111,9 @@ pub struct Segmentation {
     pub label: String,
     /// Written by VoxelBase (our derivative or `_voxelbase_dseg`).
     pub ours: bool,
+    /// How specifically it names its image: shared entities, plus one if
+    /// it sits in the same datatype folder (more = better match).
+    pub score: u32,
 }
 
 /// One image in the workspace.
@@ -353,19 +356,40 @@ impl Workspace {
                 path: path.clone(),
                 label,
                 ours,
+                score: 0,
             };
+            let folder = path
+                .parent()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let entities = name
+                .entities
+                .iter()
+                .filter(|(k, _)| {
+                    !["desc", "label", "space", "res", "den", "atlas"].contains(&k.as_str())
+                })
+                .count() as u32;
             let owners: Vec<usize> = if bids && name.get("sub").is_some() {
                 bids_owners(&images, &name)
             } else {
                 folder_owners(&images, &path, &name)
             };
             for i in owners {
-                images[i].segmentations.push(seg.clone());
+                let score = entities + (images[i].group == folder) as u32;
+                images[i].segmentations.push(Segmentation {
+                    score,
+                    ..seg.clone()
+                });
             }
         }
         for e in &mut images {
-            e.segmentations
-                .sort_by(|a, b| b.ours.cmp(&a.ours).then(a.path.cmp(&b.path)));
+            e.segmentations.sort_by(|a, b| {
+                b.ours
+                    .cmp(&a.ours)
+                    .then(b.score.cmp(&a.score))
+                    .then(a.path.cmp(&b.path))
+            });
         }
         images.sort_by(|a, b| {
             (&a.subject, &a.session, &a.group, &a.name.stem).cmp(&(
@@ -716,6 +740,37 @@ mod tests {
         assert!(unit1.edited().is_some());
         assert!(t1.segmentations.is_empty());
         assert_eq!(ws.title(), root.file_name().unwrap().to_string_lossy());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn the_most_specific_segmentation_comes_first() {
+        let root = tmp("specific");
+        std::fs::write(root.join("dataset_description.json"), "{}").unwrap();
+        for f in [
+            "sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz",
+            "sub-01/ses-1/func/sub-01_ses-1_task-rest_acq-pfc_bold.nii.gz",
+            "derivatives/auto/sub-01/ses-1/anat/sub-01_ses-1_desc-rim_dseg.nii.gz",
+            "derivatives/auto/sub-01/ses-1/func/sub-01_ses-1_task-rest_acq-pfc_desc-rim_dseg.nii.gz",
+        ] {
+            touch(&root.join(f));
+        }
+        let ws = Workspace::scan(&root);
+        let bold = ws
+            .images
+            .iter()
+            .find(|e| e.name.suffix.as_deref() == Some("bold"))
+            .unwrap();
+        // Both pair (the session-wide one matches by entities), the
+        // functional one first.
+        assert_eq!(bold.segmentations.len(), 2);
+        assert!(bold.segmentations[0].label.contains("task-rest_acq-pfc"));
+        let t1 = ws
+            .images
+            .iter()
+            .find(|e| e.name.suffix.as_deref() == Some("T1w"))
+            .unwrap();
+        assert_eq!(t1.segmentations.len(), 1);
         std::fs::remove_dir_all(&root).ok();
     }
 

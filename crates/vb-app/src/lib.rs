@@ -19,6 +19,7 @@ pub mod open;
 mod qc;
 pub mod quick;
 pub mod recent;
+pub mod series;
 mod session;
 mod surface;
 pub mod testkit;

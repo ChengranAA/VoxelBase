@@ -316,6 +316,12 @@ impl SliceReader {
         &self.header
     }
 
+    /// Continue with the next frame of the stream (after reading every
+    /// slice of this one).
+    pub fn next_frame(&mut self) {
+        self.next_z = 0;
+    }
+
     /// Next z index to be read.
     pub fn next_z(&self) -> u32 {
         self.next_z
@@ -412,18 +418,38 @@ element!(f32, DataType::F32);
 /// Write a 3D volume as NIfTI-1 (`.nii`, or gzipped when the path ends in `.gz`).
 /// Both sform and qform-less: sform carries the affine.
 pub fn write_volume<T: NiftiElement>(path: impl AsRef<Path>, vol: &Volume<T>) -> Result<()> {
+    write_frames(path, &[vol], 1.0)
+}
+
+/// Write a 4D series (frames on one grid, `tr` seconds apart).
+pub fn write_series<T: NiftiElement>(
+    path: impl AsRef<Path>,
+    frames: &[Volume<T>],
+    tr: f64,
+) -> Result<()> {
+    let refs: Vec<&Volume<T>> = frames.iter().collect();
+    write_frames(path, &refs, tr)
+}
+
+fn write_frames<T: NiftiElement>(
+    path: impl AsRef<Path>,
+    frames: &[&Volume<T>],
+    tr: f64,
+) -> Result<()> {
     let path = path.as_ref();
+    let vol = frames[0];
+    let n = frames.len();
     let mut h = vec![0u8; 352];
     let put = |h: &mut Vec<u8>, off: usize, bytes: &[u8]| {
         h[off..off + bytes.len()].copy_from_slice(bytes)
     };
     put(&mut h, 0, &348i32.to_le_bytes());
     let dims = [
-        3i16,
+        if n > 1 { 4i16 } else { 3 },
         vol.dims.0[0] as i16,
         vol.dims.0[1] as i16,
         vol.dims.0[2] as i16,
-        1,
+        n as i16,
         1,
         1,
         1,
@@ -445,7 +471,7 @@ pub fn write_volume<T: NiftiElement>(path: impl AsRef<Path>, vol: &Volume<T>) ->
         sp[0] as f32,
         sp[1] as f32,
         sp[2] as f32,
-        1.0,
+        tr as f32,
         1.0,
         1.0,
         1.0,
@@ -455,7 +481,7 @@ pub fn write_volume<T: NiftiElement>(path: impl AsRef<Path>, vol: &Volume<T>) ->
     }
     put(&mut h, 108, &352f32.to_le_bytes());
     put(&mut h, 112, &1f32.to_le_bytes());
-    put(&mut h, 123, &[2u8]); // xyzt_units: mm
+    put(&mut h, 123, &[2u8 | 8]); // xyzt_units: mm, s
     put(&mut h, 254, &1i16.to_le_bytes()); // sform_code: scanner
     for r in 0..3 {
         for c in 0..4 {
@@ -468,9 +494,11 @@ pub fn write_volume<T: NiftiElement>(path: impl AsRef<Path>, vol: &Volume<T>) ->
     }
     put(&mut h, 344, b"n+1\0");
 
-    let mut body = Vec::with_capacity(vol.data.len() * dt.size());
-    for v in &vol.data {
-        v.write_le(&mut body);
+    let mut body = Vec::with_capacity(n * vol.data.len() * dt.size());
+    for f in frames {
+        for v in &f.data {
+            v.write_le(&mut body);
+        }
     }
     let file = BufWriter::new(File::create(path)?);
     let gz = path.extension().is_some_and(|e| e == "gz");

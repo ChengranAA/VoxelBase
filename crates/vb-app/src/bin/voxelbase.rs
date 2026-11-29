@@ -6,6 +6,8 @@
 
 #[path = "voxelbase/chrome.rs"]
 mod chrome;
+#[path = "voxelbase/fourd.rs"]
+mod fourd;
 #[path = "voxelbase/nav.rs"]
 mod nav;
 #[path = "voxelbase/palette.rs"]
@@ -366,6 +368,8 @@ struct VoxelBase {
     minimap_drag: bool,
     window_title: String,
     chrome_applied: bool,
+    /// The open image is a 4D series.
+    fourd: Option<fourd::FourD>,
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
     logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
@@ -389,6 +393,11 @@ impl VoxelBase {
             self.scale,
             self.nav.open,
             TITLEBAR_INSET,
+            if self.fourd.as_ref().is_some_and(|f| f.sample_mode) {
+                fourd::TIMELINE_H
+            } else {
+                0.0
+            },
         )
     }
 
@@ -487,6 +496,9 @@ impl VoxelBase {
             || self.rename_key(e)
             || self.filter_key(e)
         {
+            return true;
+        }
+        if self.fourd_key(e, cx) {
             return true;
         }
         let m = &e.keystroke.modifiers;
@@ -2323,9 +2335,39 @@ impl VoxelBase {
                             .border_1()
                             .border_color(line(0.14))
                             .text_color(c(TEXT_3)),
-                    ),
+                    )
+                    .children(self.fourd.as_ref().map(|f| {
+                        ui::mono(
+                            format!("4d · {} vol · tr {:.1} s", f.series.frames, f.series.tr),
+                            11.0,
+                        )
+                        .px(px(7.0))
+                        .py(px(3.0))
+                        .rounded(px(4.0))
+                        .bg(c(TEXT))
+                        .text_color(c(INK))
+                    })),
             )
             .child(div().flex_1())
+            .children(self.fourd.as_ref().map(|f| {
+                let on = f.sample_mode;
+                let tab = |id: &'static str, label: &'static str, sample: bool| {
+                    ui::segment(id, label, on == sample).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            if let Some(f) = &mut this.fourd {
+                                f.sample_mode = sample;
+                            }
+                            this.dirty = true;
+                            cx.notify();
+                        },
+                    ))
+                };
+                ui::segmented()
+                    .h(px(34.0))
+                    .w(px(200.0))
+                    .child(tab("mode-seg", "SEGMENT", false))
+                    .child(tab("mode-sample", "SAMPLE", true))
+            }))
             .children(collab)
             .child(status)
             .child(
@@ -3082,6 +3124,20 @@ impl VoxelBase {
                 .flex_col()
                 .gap(px(8.0))
                 .child(self.fold(1, "cursor", cursor_sum, false, cursor, cx))
+                .children(
+                    self.fourd
+                        .as_ref()
+                        .is_some_and(|f| f.sample_mode)
+                        .then(|| self.course_card())
+                        .flatten(),
+                )
+                .children(
+                    self.fourd
+                        .as_ref()
+                        .is_some_and(|f| f.sample_mode)
+                        .then(|| self.profile_card(cx))
+                        .flatten(),
+                )
                 .child(self.fold(2, "tool", tool_sum, false, tool, cx))
                 .child(self.fold(3, "layers", layers_sum, false, layers, cx))
                 .child(self.fold(5, "surface qc", qc_sum, qc_alert, self.qc_card(cx), cx))
@@ -3097,6 +3153,7 @@ impl VoxelBase {
             + v.thickness_building() as usize
             + v.surface.building() as usize
             + self.nav.opening.is_some() as usize
+            + self.fourd.as_ref().is_some_and(|f| f.means_job.is_some()) as usize
     }
 
     fn footer(&self) -> Div {
@@ -3532,6 +3589,7 @@ impl Render for VoxelBase {
             self.chrome_applied = true;
             chrome::apply(window);
         }
+        self.fourd_update(cx);
         let scale = window.scale_factor() as f64;
         let vp = window.viewport_size();
         let w = (f32::from(vp.width) as f64 * scale).round().max(1.0) as u32;
@@ -3843,6 +3901,7 @@ impl Render for VoxelBase {
             .children(self.guard_card(&layout, cx))
             .children(self.quick_overlay(window, cx))
             .children(self.palette_overlay(&layout, cx))
+            .children((!self.start).then(|| self.timeline(&layout, cx)).flatten())
             .children(self.text_input(cx))
     }
 }
@@ -4508,6 +4567,7 @@ fn main() -> ExitCode {
                             minimap_drag: false,
                             window_title: "VoxelBase".into(),
                             chrome_applied: false,
+                            fourd: None,
                         };
                         if initial.is_none() {
                             // The phantom: --save applies to it.

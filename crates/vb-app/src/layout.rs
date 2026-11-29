@@ -73,6 +73,8 @@ pub struct Layout {
     pub rail: Rect,
     /// File navigator (zero width when closed).
     pub drawer: Rect,
+    /// 4D timeline under the views (zero height when none).
+    pub timeline: Rect,
     pub inspector: Rect,
     pub footer: Rect,
     pub width: u32,
@@ -95,12 +97,20 @@ impl Layout {
 
     /// Layout with the file navigator open (`drawer`) or closed.
     pub fn with_drawer(width: u32, height: u32, scale: f64, drawer: bool) -> Self {
-        Self::with_options(width, height, scale, drawer, 0.0)
+        Self::with_options(width, height, scale, drawer, 0.0, 0.0)
     }
 
     /// [`Layout::with_drawer`] leaving `top_inset` logical px free at the
     /// top (macOS: the transparent title bar with the traffic lights).
-    pub fn with_options(width: u32, height: u32, scale: f64, drawer: bool, top_inset: f64) -> Self {
+    /// `timeline` logical px are kept under the views for a 4D timeline.
+    pub fn with_options(
+        width: u32,
+        height: u32,
+        scale: f64,
+        drawer: bool,
+        top_inset: f64,
+        timeline: f64,
+    ) -> Self {
         use chrome::*;
         let s = scale;
         let (w, h) = (width as f64, height as f64);
@@ -122,7 +132,13 @@ impl Layout {
             dx0
         };
         let vx1 = w - m - INSPECTOR_W * s - g;
-        let (vy0, vy1) = (top, bottom);
+        let tl = timeline * s;
+        let timeline = if tl > 0.0 {
+            Rect::from_f(vx0, bottom - tl, vx1, bottom)
+        } else {
+            Rect::from_f(vx0, bottom, vx1, bottom)
+        };
+        let (vy0, vy1) = (top, if tl > 0.0 { bottom - tl - g } else { bottom });
         let cw = ((vx1 - vx0 - g) / 2.0).max(0.0);
         let chh = ((vy1 - vy0 - g) / 2.0).max(0.0);
         let cell = |col: f64, row: f64| {
@@ -156,6 +172,7 @@ impl Layout {
             header,
             rail,
             drawer,
+            timeline,
             inspector,
             footer,
             width,

@@ -435,6 +435,17 @@ impl Viewer {
         self.pan = self.cursor;
     }
 
+    /// Show another intensity image on the same grid (a 4D series' frame,
+    /// mean or tSNR); labels, layers, notes and edits stay. Returns false
+    /// (and changes nothing) if the grid differs.
+    pub fn set_intensity(&mut self, image: Arc<dyn IntensitySource>) -> bool {
+        if image.dims() != self.image.dims() {
+            return false;
+        }
+        self.image = image;
+        true
+    }
+
     /// The zoom levels the − / + controls step through.
     pub const ZOOM_STEPS: [f64; 11] = [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0];
 

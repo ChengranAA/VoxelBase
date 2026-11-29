@@ -1,0 +1,764 @@
+//! 4D sample mode: timeline, frame / mean / tSNR / sample-mean display,
+//! the voxel time course and the laminar profile of sampled frames.
+
+use std::sync::mpsc::Receiver;
+
+use super::*;
+use vb_app::series::{self, Series};
+use vb_core::{Volume, Voxel};
+use vb_store::MemoryPyramid;
+
+/// Sample mean and baseline mean.
+pub(crate) type MeanPair = (Volume<f32>, Volume<f32>);
+/// (sample generation, sample mean, baseline mean).
+pub(crate) type Means = (u64, Arc<Volume<f32>>, Arc<Volume<f32>>);
+
+/// What the views show of the series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Show {
+    Frame,
+    Mean,
+    Tsnr,
+    SampleMean,
+}
+
+pub(crate) struct FourD {
+    pub series: Arc<Series>,
+    /// SAMPLE (timeline, profiles) or SEGMENT (the usual tools).
+    pub sample_mode: bool,
+    pub show: Show,
+    pub frame: usize,
+    pub sample: Vec<bool>,
+    pub playing: bool,
+    pub fps: f64,
+    /// Time course at a voxel.
+    pub course: Option<(Voxel, Vec<f32>)>,
+    pub radius_mm: f64,
+    /// Bumped when the sample changes.
+    pub sample_gen: u64,
+    /// (sample gen, sample mean, baseline mean).
+    pub means: Option<Means>,
+    pub means_job: Option<(u64, Receiver<MeanPair>)>,
+    /// Timeline drag: first frame and whether it adds or removes.
+    pub drag: Option<(usize, bool)>,
+}
+
+/// Timeline height, logical px.
+pub(crate) const TIMELINE_H: f64 = 118.0;
+const DOT: f32 = 5.0;
+const PITCH: f32 = 7.0;
+
+impl FourD {
+    pub fn new(series: Arc<Series>) -> Self {
+        let n = series.frames;
+        Self {
+            series,
+            sample_mode: true,
+            show: Show::Mean,
+            frame: 0,
+            sample: vec![false; n],
+            playing: false,
+            fps: 8.0,
+            course: None,
+            radius_mm: 6.0,
+            sample_gen: 0,
+            means: None,
+            means_job: None,
+            drag: None,
+        }
+    }
+
+    fn sampled(&self) -> Vec<usize> {
+        (0..self.sample.len()).filter(|&t| self.sample[t]).collect()
+    }
+}
+
+impl VoxelBase {
+    /// Put the chosen image (frame, mean, tSNR, sample mean) into the views.
+    pub(crate) fn fourd_apply(&mut self, rewindow: bool) {
+        let Some(f) = &self.fourd else { return };
+        let vol = match f.show {
+            Show::Frame => match f.series.frame(f.frame) {
+                Ok(v) => v,
+                Err(_) => return,
+            },
+            Show::Mean => f.series.mean.clone(),
+            Show::Tsnr => f.series.tsnr.clone(),
+            Show::SampleMean => match &f.means {
+                Some((g, s, _)) if *g == f.sample_gen => (**s).clone(),
+                _ => f.series.mean.clone(),
+            },
+        };
+        if rewindow {
+            self.viewer.window = vb_app::auto_window(&vol);
+        }
+        let pyr = Arc::new(MemoryPyramid::from_volume(vol));
+        self.viewer.set_intensity(pyr);
+        self.dirty = true;
+    }
+
+    pub(crate) fn fourd_set_frame(&mut self, t: usize) {
+        let Some(f) = &mut self.fourd else { return };
+        f.frame = t.min(f.series.frames - 1);
+        let switch = f.show != Show::Frame;
+        f.show = Show::Frame;
+        self.fourd_apply(switch);
+    }
+
+    pub(crate) fn fourd_show(&mut self, show: Show) {
+        if let Some(f) = &mut self.fourd {
+            f.show = show;
+        }
+        self.fourd_apply(true);
+    }
+
+    pub(crate) fn fourd_toggle_sample(&mut self, t: usize, on: Option<bool>) {
+        let Some(f) = &mut self.fourd else { return };
+        if let Some(s) = f.sample.get_mut(t) {
+            *s = on.unwrap_or(!*s);
+            f.sample_gen += 1;
+        }
+    }
+
+    pub(crate) fn fourd_play(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = &mut self.fourd else { return };
+        f.playing = !f.playing;
+        if !f.playing {
+            return;
+        }
+        let ms = (1000.0 / f.fps) as u64;
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(ms))
+                    .await;
+                let go = this.update(cx, |this: &mut VoxelBase, cx| {
+                    let Some(f) = &this.fourd else { return false };
+                    if !f.playing {
+                        return false;
+                    }
+                    let next = (f.frame + 1) % f.series.frames;
+                    this.fourd_set_frame(next);
+                    cx.notify();
+                    true
+                });
+                if !matches!(go, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Per frame: the time course at the crosshair; the sample / baseline
+    /// means (worker) when the sample changed.
+    pub(crate) fn fourd_update(&mut self, cx: &mut Context<Self>) {
+        let voxel = self.viewer.cursor_voxel();
+        let Some(f) = &mut self.fourd else { return };
+        if let Some(v) = voxel
+            && f.course.as_ref().is_none_or(|(c, _)| *c != v)
+            && let Ok(tc) = f.series.time_course(v)
+        {
+            f.course = Some((v, tc));
+        }
+        // Finished means?
+        if let Some((g, rx)) = &f.means_job
+            && let Ok((s, b)) = rx.try_recv()
+        {
+            f.means = Some((*g, Arc::new(s), Arc::new(b)));
+            f.means_job = None;
+            if f.show == Show::SampleMean {
+                self.fourd_apply(false);
+            }
+            return;
+        }
+        let f = self.fourd.as_mut().unwrap();
+        let fresh = f.means.as_ref().is_some_and(|(g, ..)| *g == f.sample_gen);
+        let running = f
+            .means_job
+            .as_ref()
+            .is_some_and(|(g, _)| *g == f.sample_gen);
+        if !fresh && !running && f.sample.iter().any(|&s| s) {
+            let (series, sampled, generation) = (f.series.clone(), f.sampled(), f.sample_gen);
+            let base = series.baseline_frames(&f.sample);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                if let (Ok(s), Ok(b)) = (series.mean_of(&sampled), series.mean_of(&base)) {
+                    let _ = tx.send((s, b));
+                }
+            });
+            f.means_job = Some((generation, rx));
+            // Poll until done.
+            cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(60))
+                        .await;
+                    let more = this.update(cx, |this: &mut VoxelBase, cx| {
+                        cx.notify();
+                        this.fourd.as_ref().is_some_and(|f| f.means_job.is_some())
+                    });
+                    if !matches!(more, Ok(true)) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+
+    /// Keys in a 4D document. Returns true if used.
+    pub(crate) fn fourd_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let Some(f) = &self.fourd else { return false };
+        if !f.sample_mode
+            || e.keystroke.modifiers.alt
+            || e.keystroke.modifiers.control
+            || e.keystroke.modifiers.platform
+        {
+            return false;
+        }
+        let t = f.frame;
+        match e.keystroke.key.as_str() {
+            "left" => self.fourd_set_frame(t.saturating_sub(1)),
+            "right" => self.fourd_set_frame(t + 1),
+            "enter" => self.fourd_play(cx),
+            "s" => self.fourd_toggle_sample(t, None),
+            _ => return false,
+        }
+        true
+    }
+
+    fn timeline_index(&self, layout: &Layout, pos: gpui::Point<gpui::Pixels>) -> Option<usize> {
+        let f = self.fourd.as_ref()?;
+        let s = self.scale as f32;
+        let r = layout.timeline;
+        let x0 = r.x as f32 / s + 14.0;
+        let y0 = r.y as f32 / s + 56.0;
+        let per_row = (((r.w as f32 / s) - 28.0) / PITCH).floor().max(1.0) as usize;
+        let cx = ((f32::from(pos.x) - x0) / PITCH).floor();
+        let cy = ((f32::from(pos.y) - y0) / PITCH).floor();
+        if cx < 0.0 || cy < 0.0 || cx as usize >= per_row {
+            return None;
+        }
+        let i = cy as usize * per_row + cx as usize;
+        (i < f.series.frames).then_some(i)
+    }
+
+    /// The timeline strip under the views.
+    pub(crate) fn timeline(&self, layout: &Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let f = self.fourd.as_ref()?;
+        if !f.sample_mode {
+            return None;
+        }
+        let s = self.scale as f32;
+        let r = layout.timeline;
+        let n = f.series.frames;
+        let per_row = (((r.w as f32 / s) - 28.0) / PITCH).floor().max(1.0) as usize;
+        let secs = f.frame as f64 * f.series.tr;
+        let show_tab = |id: &'static str, label: &'static str, sh: Show| {
+            ui::segment(id, label, f.show == sh).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.fourd_show(sh);
+                    cx.notify();
+                },
+            ))
+        };
+        let (frame, sample, spikes) = (f.frame, f.sample.clone(), f.series.spikes.clone());
+        let n_sample = sample.iter().filter(|&&x| x).count();
+        let dots = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                for (t, &in_sample) in sample.iter().enumerate().take(n) {
+                    let (row, col) = (t / per_row, t % per_row);
+                    let o =
+                        bounds.origin + gpui::point(px(col as f32 * PITCH), px(row as f32 * PITCH));
+                    let colour = if spikes.contains(&t) {
+                        c(LIVE)
+                    } else if in_sample {
+                        c(TEXT)
+                    } else {
+                        line(0.16)
+                    };
+                    let b = gpui::Bounds::new(o, gpui::size(px(DOT), px(DOT)));
+                    window.paint_quad(gpui::fill(b, colour).corner_radii(px(DOT / 2.0)));
+                    if t == frame {
+                        let ring = gpui::Bounds::new(
+                            o - gpui::point(px(1.5), px(1.5)),
+                            gpui::size(px(DOT + 3.0), px(DOT + 3.0)),
+                        );
+                        window.paint_quad(gpui::quad(
+                            ring,
+                            px((DOT + 3.0) / 2.0),
+                            gpui::transparent_black(),
+                            px(1.5),
+                            c(0xFFFFFF),
+                            gpui::BorderStyle::Solid,
+                        ));
+                    }
+                }
+            },
+        )
+        .w(px(per_row as f32 * PITCH))
+        .h(px(n.div_ceil(per_row) as f32 * PITCH));
+        let legend = |col: Rgba, t: String| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(ui::dot(col, 7.0))
+                .child(ui::mono(t, 10.0))
+        };
+        let lay = *layout;
+        Some(
+            ui::glass(8.0)
+                .id("timeline")
+                .absolute()
+                .left(px(r.x as f32 / s))
+                .top(px(r.y as f32 / s))
+                .w(px(r.w as f32 / s))
+                .h(px(r.h as f32 / s))
+                .px(px(14.0))
+                .py(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .occlude()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .id("play")
+                                .size(px(30.0))
+                                .rounded(px(15.0))
+                                .bg(c(TEXT))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_color(c(INK))
+                                .child(div().text_size(px(12.0)).child(if f.playing {
+                                    "❚❚"
+                                } else {
+                                    "▶"
+                                }))
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| this.fourd_play(cx)),
+                                ),
+                        )
+                        .child(ui::dots(format!("{}", f.frame + 1), 22.0).text_color(c(TEXT)))
+                        .child(
+                            ui::mono(
+                                format!(
+                                    "/ {n} · {}:{:02} · tr {:.2} s",
+                                    (secs / 60.0) as u32,
+                                    secs as u32 % 60,
+                                    f.series.tr
+                                ),
+                                10.0,
+                            )
+                            .text_color(c(TEXT_3)),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            ui::segmented()
+                                .h(px(30.0))
+                                .w(px(340.0))
+                                .child(show_tab("sh-frame", "FRAME", Show::Frame))
+                                .child(show_tab("sh-mean", "MEAN", Show::Mean))
+                                .child(show_tab("sh-tsnr", "TSNR", Show::Tsnr))
+                                .child(show_tab("sh-sample", "SAMPLE MEAN", Show::SampleMean)),
+                        )
+                        .child(ui::mono(format!("{:.0} fps", f.fps), 10.0).text_color(c(TEXT_3))),
+                )
+                .child(
+                    div()
+                        .id("timeline-dots")
+                        .child(dots)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                let Some(t) = this.timeline_index(&lay, e.position) else {
+                                    return;
+                                };
+                                if e.modifiers.shift {
+                                    let on = !this.fourd.as_ref().is_some_and(|f| f.sample[t]);
+                                    this.fourd_toggle_sample(t, Some(on));
+                                    if let Some(f) = &mut this.fourd {
+                                        f.drag = Some((t, on));
+                                    }
+                                } else {
+                                    this.fourd_set_frame(t);
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                            let Some((_, on)) = this.fourd.as_ref().and_then(|f| f.drag) else {
+                                return;
+                            };
+                            if e.pressed_button != Some(MouseButton::Left) {
+                                if let Some(f) = &mut this.fourd {
+                                    f.drag = None;
+                                }
+                                return;
+                            }
+                            if let Some(t) = this.timeline_index(&lay, e.position) {
+                                let (a, b) = {
+                                    let from = this.fourd.as_ref().unwrap().drag.unwrap().0;
+                                    (from.min(t), from.max(t))
+                                };
+                                for k in a..=b {
+                                    this.fourd_toggle_sample(k, Some(on));
+                                }
+                                cx.notify();
+                            }
+                        })),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(18.0))
+                        .text_color(c(TEXT_3))
+                        .child(legend(c(TEXT), format!("in sample · {n_sample}")))
+                        .child(legend(
+                            c(LIVE),
+                            format!("dvars spike · {}", f.series.spikes.len()),
+                        ))
+                        .child(div().flex_1())
+                        .child(ui::mono(
+                            "← → volume · s / ⇧click add · ⇧drag range · ↵ play",
+                            10.0,
+                        )),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// 09 · Time course at the crosshair.
+    pub(crate) fn course_card(&self) -> Option<Div> {
+        let f = self.fourd.as_ref()?;
+        let (v, tc) = f.course.as_ref()?;
+        let n = tc.len();
+        let lo = tc.iter().cloned().fold(f32::INFINITY, f32::min);
+        let hi = tc.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        let span = (hi - lo).max(1e-6);
+        let mean = f.series.mean.get(*v);
+        let tsnr = f.series.tsnr.get(*v);
+        let now = tc[f.frame.min(n - 1)];
+        let delta = if mean.abs() > 1e-6 {
+            (now - mean) / mean * 100.0
+        } else {
+            0.0
+        };
+        let (frame, spikes, tc2) = (f.frame, f.series.spikes.clone(), tc.clone());
+        let plot = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let w = f32::from(bounds.size.width);
+                let h = f32::from(bounds.size.height);
+                let cols = (w / 3.0).floor().max(1.0) as usize;
+                for k in 0..cols.min(n) {
+                    let t = k * n / cols.min(n);
+                    let y = (1.0 - (tc2[t] - lo) / span) * (h - 3.0);
+                    let col = if spikes.contains(&t) {
+                        c(LIVE)
+                    } else {
+                        c(TEXT)
+                    };
+                    let x = k as f32 * w / cols.min(n) as f32;
+                    window.paint_quad(
+                        gpui::fill(
+                            gpui::Bounds::new(
+                                bounds.origin + gpui::point(px(x), px(y)),
+                                gpui::size(px(2.5), px(2.5)),
+                            ),
+                            col,
+                        )
+                        .corner_radii(px(1.25)),
+                    );
+                }
+                let x = frame as f32 / n.max(1) as f32 * w;
+                window.paint_quad(gpui::fill(
+                    gpui::Bounds::new(
+                        bounds.origin + gpui::point(px(x), px(0.0)),
+                        gpui::size(px(1.0), px(h)),
+                    ),
+                    c(LIVE),
+                ));
+            },
+        )
+        .w_full()
+        .h(px(88.0));
+        let stat = |k: &'static str, val: String| {
+            div()
+                .flex()
+                .gap(px(6.0))
+                .child(ui::mono(k, 10.0).text_color(c(TEXT_3)))
+                .child(div().font_family(ui::MONO).text_size(px(11.0)).child(val))
+        };
+        Some(
+            ui::card()
+                .child(ui::section_head(
+                    "09",
+                    "time course",
+                    Some(
+                        ui::mono(format!("voxel {} {} {}", v[0], v[1], v[2]), 10.0)
+                            .text_color(c(TEXT_3))
+                            .into_any_element(),
+                    ),
+                ))
+                .child(
+                    div()
+                        .px(px(14.0))
+                        .pb(px(12.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .pb(px(4.0))
+                                .border_b_1()
+                                .border_color(line(0.10))
+                                .child(plot),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(16.0))
+                                .child(stat("mean", format!("{mean:.0}")))
+                                .child(stat("tsnr", format!("{tsnr:.1}")))
+                                .child(stat("Δ", format!("{delta:+.1}%"))),
+                        ),
+                ),
+        )
+    }
+
+    /// 10 · Laminar profile of the sampled frames around the crosshair.
+    pub(crate) fn profile_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let f = self.fourd.as_ref()?;
+        let n_sample = f.sample.iter().filter(|&&x| x).count();
+        let mut body = div()
+            .px(px(14.0))
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0));
+        let field = self.viewer.layer_field();
+        let means = f.means.as_ref().filter(|(g, ..)| *g == f.sample_gen);
+        let note = |t: &str| {
+            div()
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(c(TEXT_2))
+                .child(t.to_string())
+        };
+        body = body.child(note("在当前分割的分层上按深度采样：区域 = 十字线附近的灰质，对比 = 采样帧 vs 其余帧（去掉 DVARS 尖峰）。"));
+        let mut profile = None;
+        match (field, means) {
+            (None, _) if self.viewer.layers_progress().is_some() => {
+                body = body.child(ui::mono("computing layers…", 10.0))
+            }
+            (None, _) => {
+                body = body
+                    .child(note(
+                        "需要皮层分层：在均值图上画好 CSF/WM 边界与灰质后打开分层（Y）。",
+                    ))
+                    .child(
+                        ui::raised("profile-layers", 4.0)
+                            .h(px(30.0))
+                            .px(px(10.0))
+                            .flex()
+                            .items_center()
+                            .child(ui::mono("turn on layers  y", 10.0))
+                            .on_click(Self::act(cx, |v| v.toggle_layers())),
+                    );
+            }
+            (Some(_), None) if n_sample == 0 => {
+                body = body.child(note("在时间轴上 ⇧ 点击或拖动选择要采样的帧。"))
+            }
+            (Some(_), None) => {
+                body = body.child(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .items_center()
+                        .child(ui::march("march-means"))
+                        .child(ui::mono("averaging frames", 10.0)),
+                )
+            }
+            (Some(field), Some(_))
+                if series::region_by_layer(
+                    field,
+                    &f.series.affine,
+                    self.viewer.cursor,
+                    f.radius_mm,
+                )
+                .iter()
+                .all(Vec::is_empty) =>
+            {
+                body = body.child(note(
+                    "十字线附近没有灰质分层：把十字线移到皮层上，或加大区域。",
+                ));
+            }
+            (Some(field), Some((_, s, b))) => {
+                let region = series::region_by_layer(
+                    field,
+                    &f.series.affine,
+                    self.viewer.cursor,
+                    f.radius_mm,
+                );
+                let p = series::laminar_profile(s, b, &region);
+                let maxabs = p.iter().map(|l| l.psc.abs()).fold(1e-9, f64::max);
+                let ramp = LAYER_RAMP;
+                for l in p.iter().rev() {
+                    let k = ((l.layer - 1) as usize * (ramp.len() - 1)) / (p.len() - 1).max(1);
+                    let name = if l.layer == 1 {
+                        "wm 1".to_string()
+                    } else if l.layer as usize == p.len() {
+                        format!("csf {}", l.layer)
+                    } else {
+                        format!("{}", l.layer)
+                    };
+                    body = body.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(ui::mono(name, 10.0).w(px(40.0)).text_color(c(TEXT_4)))
+                            .child(div().size(px(8.0)).rounded(px(2.0)).bg(c(ramp[k])))
+                            .child(ui::dot_bar((l.psc.abs() / maxabs) as f32, 16, 6.0))
+                            .child(div().flex_1())
+                            .child(
+                                ui::dots(format!("{:+.2}%", l.psc), 13.0)
+                                    .text_color(c(if l.voxels == 0 { TEXT_4 } else { TEXT })),
+                            ),
+                    );
+                }
+                profile = Some(p);
+            }
+        }
+        let radius = f.radius_mm;
+        let tab = |id: &'static str, label: &'static str, mm: f64| {
+            ui::segment(id, label, (radius - mm).abs() < 1e-9).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    if let Some(f) = &mut this.fourd {
+                        f.radius_mm = mm;
+                    }
+                    cx.notify();
+                },
+            ))
+        };
+        body = body.child(
+            ui::segmented()
+                .h(px(30.0))
+                .child(tab("r6", "6 MM", 6.0))
+                .child(tab("r10", "10 MM", 10.0))
+                .child(tab("r15", "15 MM", 15.0)),
+        );
+        let summary = profile.as_ref().map(|p| {
+            p.iter()
+                .map(|l| format!("L{} {:+.2}%", l.layer, l.psc))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        });
+        let btn = |id: &'static str, label: &'static str| {
+            ui::raised(id, 4.0)
+                .flex_1()
+                .h(px(32.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(c(TEXT))
+                .child(ui::mono(label, 10.0))
+        };
+        body = body.child(
+            div()
+                .flex()
+                .gap(px(6.0))
+                .child(
+                    btn("export-tsv", "export tsv")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fourd_export(cx))),
+                )
+                .child(btn("pin-profile", "pin as note").on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        if let Some(sm) = &summary {
+                            this.viewer
+                                .add_note(&format!("层剖面（{n_sample} 帧）：{sm}"));
+                            this.changed(cx);
+                        }
+                    },
+                ))),
+        );
+        Some(
+            ui::card()
+                .child(ui::section_head(
+                    "10",
+                    "laminar profile",
+                    Some(
+                        ui::mono(format!("{n_sample} frames"), 10.0)
+                            .text_color(c(TEXT))
+                            .into_any_element(),
+                    ),
+                ))
+                .child(body),
+        )
+    }
+
+    /// Per-layer time series of the region to TSV, next to the saves.
+    pub(crate) fn fourd_export(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = &self.fourd else { return };
+        let Some(field) = self.viewer.layer_field() else {
+            self.show_toast("先打开皮层分层（Y）".into(), false, cx);
+            return;
+        };
+        let region =
+            series::region_by_layer(field, &f.series.affine, self.viewer.cursor, f.radius_mm);
+        let (s, sample) = (f.series.clone(), f.sample.clone());
+        let stem = self
+            .save_path
+            .file_name()
+            .map(|n| {
+                n.to_string_lossy()
+                    .replace("_dseg.nii.gz", "")
+                    .replace(".nii.gz", "")
+            })
+            .unwrap_or_else(|| "series".into());
+        let out = self
+            .save_path
+            .with_file_name(format!("{stem}_desc-laminar_timeseries.tsv"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let o2 = out.clone();
+        std::thread::spawn(move || {
+            let r = series::layer_timeseries(&s, &region)
+                .and_then(|t| {
+                    if let Some(d) = o2.parent() {
+                        std::fs::create_dir_all(d)?;
+                    }
+                    std::fs::write(&o2, series::timeseries_tsv(&s, &t, &sample))
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(r);
+        });
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if let Ok(r) = rx.try_recv() {
+                    let _ = this.update(cx, |this: &mut VoxelBase, cx| match r {
+                        Ok(()) => this.show_toast(format!("已导出 {}", out.display()), true, cx),
+                        Err(e) => this.show_toast(format!("导出失败：{e}"), false, cx),
+                    });
+                    break;
+                }
+            }
+        })
+        .detach();
+        self.show_toast("正在导出层时间序列…".into(), true, cx);
+    }
+}

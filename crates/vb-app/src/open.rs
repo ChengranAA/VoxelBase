@@ -22,6 +22,8 @@ pub struct Opened {
     pub labels: Option<PathBuf>,
     /// Something the user should know (labels skipped, table unreadable).
     pub warnings: Vec<String>,
+    /// A 4D series (BOLD): the viewer shows its mean.
+    pub series: Option<Arc<crate::series::Series>>,
 }
 
 /// Open `image` (None: the synthetic phantom) with `labels`, converting it
@@ -45,8 +47,12 @@ pub fn open(
             image: None,
             labels: None,
             warnings: Vec::new(),
+            series: None,
         });
     };
+    if crate::series::Series::is_4d(path) {
+        return open_series(path, labels, cache, progress);
+    }
     let store = vb_store::open_or_convert(path, cache, |p| progress(p.fraction()))
         .map_err(|e| format!("{}: {e}", path.display()))?;
     progress(1.0);
@@ -90,6 +96,71 @@ pub fn open(
         image: Some(path.to_path_buf()),
         labels: used,
         warnings,
+        series: None,
+    })
+}
+
+/// The first of `candidates` on `image`'s grid (headers only), so a
+/// segmentation of another acquisition of the session is skipped.
+pub fn first_fitting(image: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
+    let dims = vb_core::nifti::read_header(image).ok()?.dims;
+    candidates
+        .iter()
+        .find(|c| vb_core::nifti::read_header(c).is_ok_and(|h| h.dims == dims))
+        .cloned()
+}
+
+/// Read a segmentation for an image grid: Some if it fits, else a warning.
+fn labels_for(
+    labels: Option<&Path>,
+    dims: vb_core::Dims,
+    warnings: &mut Vec<String>,
+) -> (Option<vb_core::Volume<u16>>, Option<PathBuf>) {
+    let Some(p) = labels else { return (None, None) };
+    match vb_core::nifti::read_labels(p) {
+        Ok(l) if l.dims == dims => (Some(l), Some(p.to_path_buf())),
+        Ok(l) => {
+            warnings.push(format!(
+                "分割 {:?} 与图像 {:?} 网格不一致，只打开了图像",
+                l.dims.0, dims.0
+            ));
+            (None, None)
+        }
+        Err(e) => {
+            warnings.push(format!("{}: {e}", p.display()));
+            (None, None)
+        }
+    }
+}
+
+/// A 4D series: convert once, show its mean (frames on demand later).
+fn open_series(
+    path: &Path,
+    labels: Option<&Path>,
+    cache: Option<&Path>,
+    progress: impl FnMut(f64),
+) -> Result<Opened, String> {
+    let series = crate::series::Series::open(path, cache, progress)?;
+    let mut warnings = Vec::new();
+    let (lab, used) = labels_for(labels, series.dims, &mut warnings);
+    let window = crate::auto_window(&series.mean);
+    let pyramid = Arc::new(MemoryPyramid::from_volume(series.mean.clone()));
+    let mut viewer = Viewer::with_source(pyramid.clone(), window, lab);
+    if let Some(p) = &used {
+        let table = crate::label_table_path(p);
+        if table.exists()
+            && let Err(e) = viewer.load_initial_label_table(&table)
+        {
+            warnings.push(e.to_string());
+        }
+    }
+    Ok(Opened {
+        source: pyramid,
+        viewer,
+        image: Some(path.to_path_buf()),
+        labels: used,
+        warnings,
+        series: Some(Arc::new(series)),
     })
 }
 
