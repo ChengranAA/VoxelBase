@@ -26,6 +26,8 @@ pub mod chrome {
     pub const FOOTER_H: f64 = 30.0;
     pub const PANE_HEAD: f64 = 30.0;
     pub const PANE_BORDER: f64 = 1.0;
+    /// File navigator drawer, between the rail and the views.
+    pub const DRAWER_W: f64 = 300.0;
 }
 
 /// Pixel rectangle in the frame.
@@ -69,6 +71,8 @@ pub struct Layout {
     pub surface: Rect,
     pub header: Rect,
     pub rail: Rect,
+    /// File navigator (zero width when closed).
+    pub drawer: Rect,
     pub inspector: Rect,
     pub footer: Rect,
     pub width: u32,
@@ -86,6 +90,11 @@ impl Layout {
     }
 
     pub fn scaled(width: u32, height: u32, scale: f64) -> Self {
+        Self::with_drawer(width, height, scale, false)
+    }
+
+    /// Layout with the file navigator open (`drawer`) or closed.
+    pub fn with_drawer(width: u32, height: u32, scale: f64, drawer: bool) -> Self {
         use chrome::*;
         let s = scale;
         let (w, h) = (width as f64, height as f64);
@@ -97,7 +106,15 @@ impl Layout {
         let bottom = h - m - FOOTER_H * s - g;
         let rail = Rect::from_f(m, top, m + RAIL_W * s, bottom);
         let inspector = Rect::from_f(w - m - INSPECTOR_W * s, top, w - m, bottom);
-        let (vx0, vx1) = (m + RAIL_W * s + g, w - m - INSPECTOR_W * s - g);
+        let dx0 = m + RAIL_W * s + g;
+        let drawer_w = if drawer { DRAWER_W * s } else { 0.0 };
+        let drawer = Rect::from_f(dx0, top, dx0 + drawer_w, if drawer { bottom } else { top });
+        let vx0 = if drawer_w > 0.0 {
+            dx0 + drawer_w + g
+        } else {
+            dx0
+        };
+        let vx1 = w - m - INSPECTOR_W * s - g;
         let (vy0, vy1) = (top, bottom);
         let cw = ((vx1 - vx0 - g) / 2.0).max(0.0);
         let chh = ((vy1 - vy0 - g) / 2.0).max(0.0);
@@ -131,6 +148,7 @@ impl Layout {
             frames,
             header,
             rail,
+            drawer,
             inspector,
             footer,
             width,
@@ -195,6 +213,20 @@ mod tests {
         // Image = frame minus title strip and border.
         let (_, ax) = l.panes[0];
         assert_eq!((ax.x, ax.y), (73, 98));
+        assert_eq!(l.drawer.w, 0);
+        // With the navigator open the views start after it.
+        let d = Layout::with_drawer(1440, 900, 1.0, true);
+        assert_eq!(
+            d.drawer,
+            Rect {
+                x: 72,
+                y: 68,
+                w: 300,
+                h: 786
+            }
+        );
+        assert_eq!(d.frames[0].x, 380);
+        assert_eq!(d.frames[1].x + d.frames[1].w, 1096);
         assert_eq!(ax.w, l.frames[0].w - 2);
         assert_eq!(
             l.pane_at(ax.x as f64 + 5.0, ax.y as f64 + 5.0).unwrap().0,

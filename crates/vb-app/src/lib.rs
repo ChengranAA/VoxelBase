@@ -9,6 +9,7 @@
 pub mod backdrop;
 mod conflicts;
 mod edit;
+pub mod files;
 mod labels;
 mod layout;
 mod notes;
