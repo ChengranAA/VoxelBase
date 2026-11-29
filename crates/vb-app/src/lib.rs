@@ -17,6 +17,7 @@ mod oblique;
 pub mod open;
 mod qc;
 pub mod quick;
+pub mod recent;
 mod session;
 mod surface;
 pub mod testkit;

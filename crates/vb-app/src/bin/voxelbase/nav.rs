@@ -210,8 +210,18 @@ impl VoxelBase {
         self.session = session;
         self.image_path = o.image;
         self.labels_path = o.labels;
-        self.save_override = None;
+        self.save_override = self.initial_save.take();
         self.save_path = self.compute_save_path();
+        self.start = false;
+        if let Some(p) = self
+            .nav
+            .ws
+            .as_ref()
+            .map(|ws| ws.root.clone())
+            .or(self.image_path.clone())
+        {
+            self.remember(&p)
+        }
         let (title, geometry) = describe(&self.viewer, self.image_path.as_deref());
         self.title = title;
         self.geometry = geometry;
@@ -328,14 +338,7 @@ impl VoxelBase {
             let Some(dir) = paths.into_iter().next() else {
                 return;
             };
-            let _ = this.update(cx, |this: &mut VoxelBase, cx| {
-                let root = vb_app::files::workspace_root(&dir);
-                this.nav.ws = Some(Workspace::scan(&root));
-                this.nav.open = true;
-                this.nav.expanded.clear();
-                this.dirty = true;
-                cx.notify();
-            });
+            let _ = this.update(cx, |this: &mut VoxelBase, cx| this.open_path(&dir, cx));
         })
         .detach();
     }

@@ -6,6 +6,8 @@
 
 #[path = "voxelbase/nav.rs"]
 mod nav;
+#[path = "voxelbase/start.rs"]
+mod start;
 #[path = "voxelbase/ui.rs"]
 mod ui;
 
@@ -22,7 +24,7 @@ use gpui::{
 };
 
 use gpui::{Rgba, Stateful};
-use nav::Nav;
+use nav::{Nav, SegChoice};
 use ui::{INK, LIVE, SURFACE, TEXT, TEXT_2, TEXT_3, TEXT_4, c, ca, line};
 
 /// Conflict hatching colour (matches `vb_app::CONFLICT_COLOR`).
@@ -45,6 +47,7 @@ images are saved to derivatives/voxelbase/.
 options:
   -l, --labels FILE      label / rim image on the same grid
       --cpu              force the CPU renderer
+      --phantom          open the synthetic phantom (no start screen)
       --screenshot FILE  render the layout to a PNG without opening a window
       --size WxH         window / screenshot size in pixels (default 1200x900)
       --cache DIR        brick cache directory (default: $VOXELBASE_CACHE,
@@ -89,6 +92,7 @@ struct Args {
     image: Option<PathBuf>,
     labels: Option<PathBuf>,
     cpu: bool,
+    phantom: bool,
     screenshot: Option<PathBuf>,
     save: Option<PathBuf>,
     cache: Option<PathBuf>,
@@ -105,6 +109,7 @@ fn parse_args() -> Result<Args, String> {
         image: None,
         labels: None,
         cpu: false,
+        phantom: false,
         screenshot: None,
         save: None,
         cache: None,
@@ -122,6 +127,7 @@ fn parse_args() -> Result<Args, String> {
             "-h" | "--help" => return Err(String::new()),
             "-l" | "--labels" => a.labels = Some(value(&arg)?.into()),
             "--cpu" => a.cpu = true,
+            "--phantom" => a.phantom = true,
             "--screenshot" => a.screenshot = Some(value(&arg)?.into()),
             "--save" => a.save = Some(value(&arg)?.into()),
             "--cache" => a.cache = Some(value(&arg)?.into()),
@@ -329,6 +335,12 @@ struct VoxelBase {
     force_cpu: bool,
     /// GPU images of a previous file, dropped at the next frame.
     stale: Vec<Arc<RenderImage>>,
+    /// Nothing opened yet: the start screen (or, with a folder, the
+    /// loading panel) instead of the views.
+    start: bool,
+    recents: Vec<start::RecentInfo>,
+    /// `--save`, for the first file opened.
+    initial_save: Option<PathBuf>,
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
     logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
@@ -463,7 +475,19 @@ impl VoxelBase {
                 return true;
             }
             (true, "o") => {
-                self.open_folder(cx);
+                if m.shift {
+                    self.open_folder(cx);
+                } else {
+                    self.open_file_prompt(cx);
+                }
+                return true;
+            }
+            (true, k) if self.start && k.len() == 1 && k.as_bytes()[0].is_ascii_digit() => {
+                let n = (k.as_bytes()[0] - b'0') as usize;
+                if let Some(r) = n.checked_sub(1).and_then(|i| self.recents.get(i)) {
+                    let p = r.path.clone();
+                    self.open_path(&p, cx);
+                }
                 return true;
             }
             _ => {}
@@ -3146,7 +3170,12 @@ impl Render for VoxelBase {
         let vp = window.viewport_size();
         let w = (f32::from(vp.width) as f64 * scale).round().max(1.0) as u32;
         let h = (f32::from(vp.height) as f64 * scale).round().max(1.0) as u32;
-        if self.dirty || self.panes.is_empty() || (w, h) != self.frame_size || scale != self.scale {
+        if !self.start
+            && (self.dirty
+                || self.panes.is_empty()
+                || (w, h) != self.frame_size
+                || scale != self.scale)
+        {
             self.frame_size = (w, h);
             self.scale = scale;
             // Layers computed in the background replace the overlay when ready.
@@ -3399,15 +3428,28 @@ impl Render for VoxelBase {
                     this.changed(cx);
                 }
             }))
-            // Panels first: their drop shadows must never fall on images.
-            .child(place(layout.header).child(self.header(cx)))
-            .child(place(layout.rail).child(self.rail(cx)))
-            .when(self.nav.open, |d| {
-                d.child(place(layout.drawer).child(self.navigator(cx)))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                this.open_dropped(paths.paths(), cx);
+            }))
+            .map(|root| {
+                if self.start && self.nav.ws.is_none() {
+                    return root.child(self.start_screen(cx));
+                }
+                // Panels first: their drop shadows must never fall on images.
+                let root = root
+                    .child(place(layout.header).child(self.header(cx)))
+                    .child(place(layout.rail).child(self.rail(cx)))
+                    .when(self.nav.open, |d| {
+                        d.child(place(layout.drawer).child(self.navigator(cx)))
+                    })
+                    .child(place(layout.footer).child(self.footer()));
+                if self.start {
+                    root.child(self.loading_panel(&layout))
+                } else {
+                    root.child(place(layout.inspector).child(self.inspector(cx)))
+                        .children(self.frames(&layout))
+                }
             })
-            .child(place(layout.inspector).child(self.inspector(cx)))
-            .child(place(layout.footer).child(self.footer()))
-            .children(self.frames(&layout))
             .children(toast)
             .children(self.ask_card(cx))
             .children(self.guard_card(&layout, cx))
@@ -3457,6 +3499,16 @@ impl VoxelBase {
     /// VOXELBASE as a dot matrix; hovering plays a generated animation
     /// (`vb_app::wordmark`): scramble, a few Game of Life steps, resolve.
     fn wordmark(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        self.wordmark_sized("wordmark", 2.75, 2.0, cx)
+    }
+
+    fn wordmark_sized(
+        &self,
+        id: &'static str,
+        pitch: f32,
+        dot_size: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         use vb_app::wordmark as wm;
         let (levels, moving) = match self.logo {
             Some((start, seed, left)) => {
@@ -3473,8 +3525,7 @@ impl VoxelBase {
                 false,
             ),
         };
-        const PITCH: f32 = 2.75;
-        const DOT: f32 = 2.0;
+        let (pitch, dot) = (pitch, dot_size);
         let dots = canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
@@ -3484,10 +3535,10 @@ impl VoxelBase {
                     }
                     let (r, col) = (i / wm::COLS, i % wm::COLS);
                     let o =
-                        bounds.origin + gpui::point(px(col as f32 * PITCH), px(r as f32 * PITCH));
-                    let b = gpui::Bounds::new(o, gpui::size(px(DOT), px(DOT)));
+                        bounds.origin + gpui::point(px(col as f32 * pitch), px(r as f32 * pitch));
+                    let b = gpui::Bounds::new(o, gpui::size(px(dot), px(dot)));
                     window.paint_quad(
-                        gpui::fill(b, ca(TEXT, v.min(1.0))).corner_radii(px(DOT / 2.0)),
+                        gpui::fill(b, ca(TEXT, v.min(1.0))).corner_radii(px(dot / 2.0)),
                     );
                 }
                 if moving {
@@ -3495,10 +3546,10 @@ impl VoxelBase {
                 }
             },
         )
-        .w(px(wm::COLS as f32 * PITCH))
-        .h(px(wm::ROWS as f32 * PITCH));
+        .w(px(wm::COLS as f32 * pitch))
+        .h(px(wm::ROWS as f32 * pitch));
         div()
-            .id("wordmark")
+            .id(id)
             .py(px(6.0))
             .child(dots)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -3783,9 +3834,17 @@ fn main() -> ExitCode {
             return ExitCode::from(if e.is_empty() { 0 } else { 2 });
         }
     };
+    // With a window, files open after it appears (in the background, with
+    // progress); only --screenshot opens synchronously.
+    let mut args = args;
+    let initial = if args.screenshot.is_none() {
+        args.image.take().map(|p| (p, args.labels.take()))
+    } else {
+        None
+    };
+    let start_screen = args.screenshot.is_none() && !args.phantom;
     // A folder (or a file inside a BIDS dataset / folder) gives a workspace
     // for the navigator; a folder opens its first image still to do.
-    let mut args = args;
     let workspace = args.image.as_ref().map(|p| {
         let ws = vb_app::files::Workspace::scan(&vb_app::files::workspace_root(p));
         eprintln!(
@@ -3872,6 +3931,8 @@ fn main() -> ExitCode {
             .or_else(|| args.cache.as_ref().map(|c| c.join("sessions"))),
     });
     let session = match &args.join {
+        // Sessions start with the first real file.
+        Some(_) if start_screen => None,
         Some(url) => {
             let opts = vb_app::SessionOptions {
                 url: url.clone(),
@@ -3933,7 +3994,8 @@ fn main() -> ExitCode {
 
     let (title, geometry) = nav::describe(&viewer, image_path.as_deref());
     let (w, h) = args.size;
-    let save_override = args.save.clone();
+    let save_override = None;
+    let initial_save = args.save.clone();
     let cache = args.cache.clone();
     let force_cpu = args.cpu;
     let nav = Nav {
@@ -4029,8 +4091,20 @@ fn main() -> ExitCode {
                             session_opts,
                             force_cpu,
                             stale: Vec::new(),
+                            start: start_screen,
+                            recents: Vec::new(),
+                            initial_save,
                         };
+                        if initial.is_none() {
+                            // The phantom: --save applies to it.
+                            app.save_override = app.initial_save.take();
+                        }
                         app.save_path = app.compute_save_path();
+                        app.load_recents(cx);
+                        if let Some((p, labels)) = &initial {
+                            let seg = labels.clone().map(SegChoice::File);
+                            app.open_path_with(p, seg, cx);
+                        }
                         app
                     })
                 },

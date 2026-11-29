@@ -88,6 +88,7 @@ impl Session {
         let app = Kill(
             Command::new(env!("CARGO_BIN_EXE_voxelbase"))
                 .args(["--size", &format!("{W}x{H}")])
+                .arg("--phantom")
                 .arg("--save")
                 .arg(scratch.join("edited.nii.gz"))
                 .args(extra)
