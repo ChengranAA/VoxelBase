@@ -622,7 +622,63 @@ pub struct Arc {
     pub sweep_deg: f32,
 }
 
-/// The painter: a [`DotField`] drawn as round dots.
+/// One dot of any shape, centred at `at` (relative to `origin`), `d` across.
+fn paint_dot(
+    window: &mut gpui::Window,
+    origin: gpui::Point<gpui::Pixels>,
+    at: (f32, f32),
+    d: f32,
+    form: vb_app::dots::Form,
+    colour: Rgba,
+) {
+    use vb_app::dots::Shape;
+    let (x, y) = at;
+    // A polygon through `pts` (unit coordinates, turned by the form's
+    // angle, scaled to `d`).
+    let polygon = |window: &mut gpui::Window, pts: &[(f32, f32)]| {
+        let (s, c) = form.angle.sin_cos();
+        let mut b = gpui::PathBuilder::fill();
+        for (n, &(u, v)) in pts.iter().enumerate() {
+            let p = origin + point(px(x + (u * c - v * s) * d), px(y + (u * s + v * c) * d));
+            if n == 0 {
+                b.move_to(p);
+            } else {
+                b.line_to(p);
+            }
+        }
+        b.close();
+        if let Ok(path) = b.build() {
+            window.paint_path(path, colour);
+        }
+    };
+    let b = gpui::Bounds::new(
+        origin + point(px(x - d / 2.0), px(y - d / 2.0)),
+        size(px(d), px(d)),
+    );
+    match form.shape {
+        Shape::Circle => window.paint_quad(gpui::fill(b, colour).corner_radii(px(d / 2.0))),
+        Shape::Square if form.angle.abs() < 1e-3 => {
+            window.paint_quad(gpui::fill(b, colour).corner_radii(px(d * 0.12)))
+        }
+        Shape::Square => polygon(window, &[(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]),
+        Shape::Diamond => polygon(window, &[(0.0, -0.6), (0.6, 0.0), (0.0, 0.6), (-0.6, 0.0)]),
+        Shape::Ring => window.paint_quad(gpui::quad(
+            b,
+            px(d / 2.0),
+            gpui::transparent_black(),
+            px((d * 0.2).max(1.0)),
+            colour,
+            gpui::BorderStyle::Solid,
+        )),
+        Shape::Dash => polygon(window, &[(-0.8, -0.18), (0.8, -0.18), (0.8, 0.18), (-0.8, 0.18)]),
+        Shape::Cross => {
+            polygon(window, &[(-0.6, -0.14), (0.6, -0.14), (0.6, 0.14), (-0.6, 0.14)]);
+            polygon(window, &[(-0.14, -0.6), (0.14, -0.6), (0.14, 0.6), (-0.14, 0.6)]);
+        }
+    }
+}
+
+/// The painter: a [`DotField`] drawn as dots of any shape.
 #[derive(IntoElement)]
 pub struct Dots {
     field: DotField,
@@ -743,15 +799,16 @@ impl gpui::RenderOnce for Dots {
                             row as f32 * (dot + gap.1) + dot / 2.0,
                         ),
                     };
-                    let mut d = if f.knob == Some(k) { knob } else { dot };
+                    let form = f.form_at(k);
+                    let mut d = if f.knob == Some(k) { knob } else { dot } * form.size;
                     if i == Ink::Live {
                         d *= live_scale;
                     }
-                    let b = gpui::Bounds::new(
-                        bounds.origin + point(px(x - d / 2.0), px(y - d / 2.0)),
-                        size(px(d), px(d)),
-                    );
-                    window.paint_quad(gpui::fill(b, ink(i)).corner_radii(px(d / 2.0)));
+                    if d <= 0.05 {
+                        continue;
+                    }
+                    let (x, y) = (x + form.dx, y + form.dy);
+                    paint_dot(window, bounds.origin, (x, y), d, form, ink(i));
                     if f.ring == Some(k) {
                         let r = d + 3.0;
                         let b = gpui::Bounds::new(

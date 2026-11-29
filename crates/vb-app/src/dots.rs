@@ -76,8 +76,77 @@ impl Ink {
     }
 }
 
+/// The shape of a dot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Shape {
+    /// A round dot (the default).
+    #[default]
+    Circle,
+    /// A square (turned by `Form::angle`).
+    Square,
+    /// A square standing on its corner (turned by `Form::angle`).
+    Diamond,
+    /// An outlined circle.
+    Ring,
+    /// A short stroke along `Form::angle`, like an iron filing.
+    Dash,
+    /// A plus (turned by `Form::angle`).
+    Cross,
+}
+
+/// How one dot is drawn beyond its ink: shape, size, turn and a nudge
+/// off its grid position. Lets fields carry procedural motion (dots that
+/// grow, turn into strokes, align to a flow, tremble) with the same model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Form {
+    pub shape: Shape,
+    /// Size as a multiple of the painter's dot size (0 = invisible).
+    pub size: f32,
+    /// Turn in radians (Square, Diamond, Dash, Cross).
+    pub angle: f32,
+    /// Offset from the grid position, logical px.
+    pub dx: f32,
+    pub dy: f32,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Form {
+            shape: Shape::Circle,
+            size: 1.0,
+            angle: 0.0,
+            dx: 0.0,
+            dy: 0.0,
+        }
+    }
+}
+
+impl Form {
+    pub fn shape(shape: Shape) -> Self {
+        Form {
+            shape,
+            ..Form::default()
+        }
+    }
+
+    /// Between `self` (t = 0) and `to` (t = 1): size, turn and nudge blend;
+    /// the shape changes halfway.
+    pub fn lerp(self, to: Form, t: f32) -> Form {
+        let t = t.clamp(0.0, 1.0);
+        let m = |a: f32, b: f32| a + (b - a) * t;
+        Form {
+            shape: if t < 0.5 { self.shape } else { to.shape },
+            size: m(self.size, to.size),
+            angle: m(self.angle, to.angle),
+            dx: m(self.dx, to.dx),
+            dy: m(self.dy, to.dy),
+        }
+    }
+}
+
 /// `cols × rows` dots, row-major, plus two optional marks: a ring around
-/// one dot (the current item) and a knob (one dot drawn larger).
+/// one dot (the current item) and a knob (one dot drawn larger). Dots are
+/// round and all the same size unless `form` gives each its own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DotField {
     pub cols: usize,
@@ -87,6 +156,8 @@ pub struct DotField {
     pub ring: Option<usize>,
     /// A dot drawn larger (e.g. the dial knob); size chosen by the painter.
     pub knob: Option<usize>,
+    /// Per-dot shape, size, turn and nudge (`None`: plain round dots).
+    pub form: Option<Vec<Form>>,
 }
 
 impl DotField {
@@ -102,6 +173,7 @@ impl DotField {
             ink: vec![ink; cols * rows],
             ring: None,
             knob: None,
+            form: None,
         }
     }
 
@@ -125,6 +197,7 @@ impl DotField {
             ink,
             ring: None,
             knob: None,
+            form: None,
         }
     }
 
@@ -218,6 +291,30 @@ impl DotField {
         self
     }
 
+    /// Every dot drawn as `shape`.
+    pub fn with_shape(mut self, shape: Shape) -> Self {
+        self.form = Some(vec![Form::shape(shape); self.ink.len()]);
+        self
+    }
+
+    /// Give each dot a form from its (col, row), ink and current form.
+    pub fn shaped(mut self, f: impl Fn(usize, usize, Ink, Form) -> Form) -> Self {
+        let cols = self.cols.max(1);
+        let forms = (0..self.ink.len())
+            .map(|k| f(k % cols, k / cols, self.ink[k], self.form_at(k)))
+            .collect();
+        self.form = Some(forms);
+        self
+    }
+
+    /// The form of dot `k` (the default round dot when none is set).
+    pub fn form_at(&self, k: usize) -> Form {
+        self.form
+            .as_ref()
+            .and_then(|f| f.get(k).copied())
+            .unwrap_or_default()
+    }
+
     pub fn with_knob(mut self, i: Option<usize>) -> Self {
         self.knob = i.filter(|&i| i < self.ink.len());
         self
@@ -258,10 +355,18 @@ impl DotField {
     pub fn morph(&self, to: &DotField, seed: u64, t: f64) -> DotField {
         assert_eq!((self.cols, self.rows), (to.cols, to.rows), "morph needs equal sizes");
         let mut out = to.clone();
+        let mut forms = Vec::with_capacity(out.ink.len());
         for (k, ink) in out.ink.iter_mut().enumerate() {
-            if t < rand(seed, k, 7) {
+            let at = rand(seed, k, 7);
+            if t < at {
                 *ink = self.ink[k];
             }
+            // Each dot's form eases over a short span around its moment.
+            let local = ((t - at) / 0.25 + 0.5).clamp(0.0, 1.0) as f32;
+            forms.push(self.form_at(k).lerp(to.form_at(k), local));
+        }
+        if self.form.is_some() || to.form.is_some() {
+            out.form = Some(forms);
         }
         out
     }
@@ -427,6 +532,42 @@ mod tests {
         assert_eq!(mid, a.morph(&b, 1, 0.5));
         assert!(mid.lit() > 5 && mid.lit() < 35, "{}", mid.lit());
         assert_ne!(mid, a.morph(&b, 2, 0.5));
+    }
+
+    #[test]
+    fn forms_default_round_and_blend() {
+        let f = DotField::bar(4, 1.0);
+        assert_eq!(f.form_at(2), Form::default());
+        let d = f.clone().with_shape(Shape::Diamond);
+        assert_eq!(d.form_at(3).shape, Shape::Diamond);
+        // Per-dot: grow along the row, turn the last into a dash.
+        let g = f.clone().shaped(|c, _, _, form| Form {
+            size: 1.0 + c as f32 * 0.5,
+            shape: if c == 3 { Shape::Dash } else { form.shape },
+            ..form
+        });
+        assert_eq!(g.form_at(0).size, 1.0);
+        assert_eq!(g.form_at(3).size, 2.5);
+        assert_eq!(g.form_at(3).shape, Shape::Dash);
+        // Lerp: sizes and turns blend, shape flips halfway.
+        let a = Form::default();
+        let b = Form {
+            shape: Shape::Ring,
+            size: 3.0,
+            angle: 1.0,
+            dx: 2.0,
+            dy: -2.0,
+        };
+        let m = a.lerp(b, 0.25);
+        assert_eq!(m.shape, Shape::Circle);
+        assert!((m.size - 1.5).abs() < 1e-6 && (m.dx - 0.5).abs() < 1e-6);
+        assert_eq!(a.lerp(b, 0.75).shape, Shape::Ring);
+        assert_eq!(a.lerp(b, 1.0), b);
+        // Morph carries forms from one field to the other.
+        let ring = f.clone().with_shape(Shape::Ring);
+        assert_eq!(f.morph(&ring, 3, 0.0).form_at(1).shape, Shape::Circle);
+        assert_eq!(f.morph(&ring, 3, 2.0).form_at(1).shape, Shape::Ring);
+        assert!(f.morph(&f, 3, 0.5).form.is_none(), "plain stays plain");
     }
 
     #[test]
