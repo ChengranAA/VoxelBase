@@ -7,6 +7,7 @@
 //! replaced without touching behaviour.
 
 pub mod backdrop;
+pub mod commands;
 mod conflicts;
 mod edit;
 pub mod files;

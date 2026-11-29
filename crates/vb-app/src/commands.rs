@@ -1,0 +1,421 @@
+//! Every action the user can take, for the ⌘K command palette: the quick
+//! ring's actions plus shell actions (files, save, views). Each has a group,
+//! a name, English search words and its shortcut, so the palette also
+//! teaches the keys.
+
+use crate::quick::QuickAction;
+
+/// Actions the shell carries out (files, dialogs, view state it owns).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellCmd {
+    Save,
+    OpenFile,
+    OpenFolder,
+    PrevImage,
+    NextImage,
+    ToggleFiles,
+    ToggleIntensity,
+    CycleColoring,
+    ToggleDetail,
+    CycleSurfaceLabels,
+    ResetSurface,
+    MergeBlob,
+    ReplaceAll,
+    ImportTable,
+    ExportTable,
+    CycleColormap,
+    ToggleLayerMethod,
+    ZoomIn,
+    ZoomOut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cmd {
+    Quick(QuickAction),
+    Shell(ShellCmd),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Command {
+    pub cmd: Cmd,
+    pub group: &'static str,
+    pub name: &'static str,
+    /// English words for search.
+    pub alias: &'static str,
+    pub key: &'static str,
+}
+
+const fn c(
+    cmd: Cmd,
+    group: &'static str,
+    name: &'static str,
+    alias: &'static str,
+    key: &'static str,
+) -> Command {
+    Command {
+        cmd,
+        group,
+        name,
+        alias,
+        key,
+    }
+}
+
+impl Cmd {
+    /// Stable code (for pins and the ring config).
+    pub fn code(self) -> String {
+        match self {
+            Cmd::Quick(a) => a.code().to_string(),
+            Cmd::Shell(s) => format!("shell:{s:?}").to_lowercase(),
+        }
+    }
+
+    pub fn parse(code: &str) -> Option<Cmd> {
+        if let Some(a) = QuickAction::parse(code) {
+            return Some(Cmd::Quick(a));
+        }
+        all().into_iter().map(|c| c.cmd).find(|c| c.code() == code)
+    }
+
+    /// Options that can be pinned to the tool card as on/off chips.
+    pub fn pinnable(self) -> bool {
+        matches!(
+            self,
+            Cmd::Quick(
+                QuickAction::ToggleKeepOthers
+                    | QuickAction::ToggleErase
+                    | QuickAction::ToggleThreeD
+            ) | Cmd::Shell(ShellCmd::ToggleIntensity)
+        )
+    }
+}
+
+/// The palette's list, in display order for an empty query.
+pub fn all() -> Vec<Command> {
+    use crate::{BrushKind, Tool};
+    use QuickAction as Q;
+    use ShellCmd as S;
+    let q = Cmd::Quick;
+    let s = Cmd::Shell;
+    vec![
+        c(
+            q(Q::Tool(Tool::Navigate)),
+            "TOOL",
+            "导航（十字线）",
+            "navigate crosshair pointer",
+            "V",
+        ),
+        c(
+            q(Q::Tool(Tool::Paint(BrushKind::Sphere))),
+            "TOOL",
+            "球形画笔",
+            "brush paint sphere",
+            "B",
+        ),
+        c(
+            q(Q::Tool(Tool::Paint(BrushKind::Adaptive))),
+            "TOOL",
+            "自适应画笔",
+            "adaptive brush intensity",
+            "A",
+        ),
+        c(
+            q(Q::Tool(Tool::Paint(BrushKind::Geodesic))),
+            "TOOL",
+            "测地线画笔",
+            "geodesic brush",
+            "G",
+        ),
+        c(
+            q(Q::Tool(Tool::Grow)),
+            "TOOL",
+            "边界外推",
+            "grow boundary dilate",
+            "O",
+        ),
+        c(
+            q(Q::Tool(Tool::Shrink)),
+            "TOOL",
+            "边界内收",
+            "shrink boundary erode",
+            "I",
+        ),
+        c(
+            q(Q::Tool(Tool::Fill)),
+            "TOOL",
+            "填充",
+            "fill flood bucket",
+            "F",
+        ),
+        c(
+            q(Q::Tool(Tool::Lasso)),
+            "TOOL",
+            "套索填充",
+            "lasso polygon",
+            "P",
+        ),
+        c(
+            q(Q::ToggleErase),
+            "TOOL",
+            "擦除模式",
+            "erase eraser delete",
+            "E",
+        ),
+        c(
+            q(Q::ToggleThreeD),
+            "TOOL",
+            "2D 当前层 / 3D 球体",
+            "scope 2d 3d sphere slice",
+            "D",
+        ),
+        c(
+            q(Q::ToggleKeepOthers),
+            "TOOL",
+            "保护其他标签",
+            "protect keep others overwrite",
+            "K",
+        ),
+        c(
+            s(S::ToggleIntensity),
+            "TOOL",
+            "仅绘制强度范围内",
+            "intensity range window threshold",
+            "",
+        ),
+        c(q(Q::Undo), "EDIT", "撤销", "undo", "⌘Z"),
+        c(q(Q::Redo), "EDIT", "重做", "redo", "⌘⇧Z"),
+        c(
+            q(Q::Interpolate),
+            "LABEL",
+            "层间插值当前标签",
+            "interpolate slices",
+            "Z",
+        ),
+        c(
+            s(S::MergeBlob),
+            "LABEL",
+            "合并此块到当前标签",
+            "merge blob relabel",
+            "",
+        ),
+        c(
+            s(S::ReplaceAll),
+            "LABEL",
+            "全部替换为当前标签",
+            "replace all relabel",
+            "",
+        ),
+        c(q(Q::NewLabel), "LABEL", "新标签", "new label add", ""),
+        c(
+            s(S::ImportTable),
+            "LABEL",
+            "导入标签表",
+            "import label table itk freesurfer lut",
+            "",
+        ),
+        c(
+            s(S::ExportTable),
+            "LABEL",
+            "导出标签表",
+            "export label table",
+            "",
+        ),
+        c(
+            q(Q::ToggleLabels),
+            "VIEW",
+            "显示 / 隐藏标签",
+            "labels overlay show hide",
+            "L",
+        ),
+        c(
+            s(S::CycleColormap),
+            "VIEW",
+            "切换色图",
+            "colormap gray",
+            "C",
+        ),
+        c(s(S::ZoomIn), "VIEW", "放大", "zoom in", "+"),
+        c(s(S::ZoomOut), "VIEW", "缩小", "zoom out", "−"),
+        c(q(Q::ResetView), "VIEW", "复位视图", "reset view fit", "0"),
+        c(
+            q(Q::ResetTilt),
+            "VIEW",
+            "复位斜切",
+            "reset oblique tilt",
+            "\\",
+        ),
+        c(
+            q(Q::ToggleLayers),
+            "LAYERS",
+            "皮层分层",
+            "cortical layers depth",
+            "Y",
+        ),
+        c(
+            s(S::ToggleLayerMethod),
+            "LAYERS",
+            "等体积 / 等距",
+            "equivolume equidistant method",
+            "U",
+        ),
+        c(
+            q(Q::ToggleSurface),
+            "3D",
+            "3D 表面",
+            "surface mesh 3d show",
+            "S",
+        ),
+        c(
+            s(S::CycleSurfaceLabels),
+            "3D",
+            "3D：全部标签 / 单个标签",
+            "surface labels set",
+            "X",
+        ),
+        c(
+            s(S::ToggleDetail),
+            "3D",
+            "3D：全分辨率 / 半分辨率",
+            "surface detail resolution",
+            "W",
+        ),
+        c(
+            s(S::ResetSurface),
+            "3D",
+            "3D：复位视角",
+            "surface camera reset",
+            "R",
+        ),
+        c(
+            s(S::CycleColoring),
+            "QC",
+            "着色：标签 / 厚度 / 曲率",
+            "coloring thickness curvature qc",
+            "J",
+        ),
+        c(
+            q(Q::TopologyCheck),
+            "QC",
+            "拓扑检查 / 下一处",
+            "topology check genus holes",
+            "Q",
+        ),
+        c(
+            q(Q::NextConflict),
+            "COLLAB",
+            "下一处冲突",
+            "conflict next collaboration",
+            "N",
+        ),
+        c(
+            q(Q::AddNote),
+            "COLLAB",
+            "在十字线处记录",
+            "note pin comment",
+            ";",
+        ),
+        c(s(S::Save), "FILE", "保存", "save write", "⌘S"),
+        c(s(S::OpenFile), "FILE", "打开图像", "open file nifti", "⌘O"),
+        c(
+            s(S::OpenFolder),
+            "FILE",
+            "打开文件夹",
+            "open folder bids dataset",
+            "⌘⇧O",
+        ),
+        c(
+            s(S::NextImage),
+            "FILE",
+            "下一个图像",
+            "next image file",
+            "⌘↓",
+        ),
+        c(
+            s(S::PrevImage),
+            "FILE",
+            "上一个图像",
+            "previous image file",
+            "⌘↑",
+        ),
+        c(
+            s(S::ToggleFiles),
+            "FILE",
+            "文件导航",
+            "files navigator drawer browse",
+            "`",
+        ),
+    ]
+}
+
+/// Commands matching `query`, best first: every whitespace-separated term
+/// must occur in the name, group, English words or key; names that start
+/// with the query, then groups, rank first.
+pub fn search(cmds: &[Command], query: &str) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return (0..cmds.len()).collect();
+    }
+    let terms: Vec<&str> = q.split_whitespace().collect();
+    let mut hits: Vec<(u8, usize)> = cmds
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let name = c.name.to_lowercase();
+            let alias = c.alias.to_lowercase();
+            let group = c.group.to_lowercase();
+            let key = c.key.to_lowercase();
+            let hay = format!("{name} {alias} {group} {key}");
+            if !terms.iter().all(|t| hay.contains(t)) {
+                return None;
+            }
+            let rank = if name.starts_with(&q) || alias.starts_with(&q) {
+                0
+            } else if alias.split_whitespace().any(|w| w.starts_with(terms[0])) {
+                1
+            } else if group.starts_with(terms[0]) {
+                2
+            } else {
+                3
+            };
+            Some((rank, i))
+        })
+        .collect();
+    hits.sort();
+    hits.into_iter().map(|(_, i)| i).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_command_round_trips_and_codes_are_unique() {
+        let cmds = all();
+        let mut codes: Vec<String> = cmds.iter().map(|c| c.cmd.code()).collect();
+        for c in &cmds {
+            assert_eq!(Cmd::parse(&c.cmd.code()), Some(c.cmd), "{}", c.name);
+        }
+        codes.sort();
+        codes.dedup();
+        assert_eq!(codes.len(), cmds.len());
+        // Every quick-ring action is in the palette.
+        for a in QuickAction::ALL {
+            assert!(cmds.iter().any(|c| c.cmd == Cmd::Quick(a)), "{a:?} missing");
+        }
+    }
+
+    #[test]
+    fn search_finds_by_chinese_english_group_and_key() {
+        let cmds = all();
+        let first = |q: &str| cmds[search(&cmds, q)[0]].name;
+        assert_eq!(first("inten"), "仅绘制强度范围内");
+        assert_eq!(first("强度"), "仅绘制强度范围内");
+        assert_eq!(first("thick"), "着色：标签 / 厚度 / 曲率");
+        assert_eq!(first("next image"), "下一个图像");
+        assert!(search(&cmds, "3d").len() >= 4);
+        assert!(search(&cmds, "zzzz").is_empty());
+        assert_eq!(search(&cmds, "").len(), cmds.len());
+        // All terms must match.
+        assert!(search(&cmds, "save topology").is_empty());
+    }
+}

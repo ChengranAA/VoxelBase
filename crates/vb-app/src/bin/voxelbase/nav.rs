@@ -611,6 +611,11 @@ impl VoxelBase {
             .parent()
             .map(|p| p.strip_prefix(&ws.root).unwrap_or(p).display().to_string())
             .unwrap_or_default();
+        let save_rel = if save_rel.is_empty() {
+            ".".to_string()
+        } else {
+            save_rel
+        };
         let foot_btn = |id: &'static str, label: &'static str| {
             ui::raised(id, 4.0)
                 .h(px(28.0))
@@ -795,6 +800,17 @@ impl VoxelBase {
                 )
             })
             .collect();
+        // The loaded segmentation even if nothing pairs it with the image
+        // (given with -l, or chosen from another folder).
+        if let Some(l) = &self.labels_path
+            && !e.segmentations.iter().any(|s| &s.path == l)
+        {
+            let name = l
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            options.insert(0, (name, "file".into(), SegChoice::File(l.clone()), true));
+        }
         options.push((
             "空白 · 新建分割".into(),
             "new".into(),

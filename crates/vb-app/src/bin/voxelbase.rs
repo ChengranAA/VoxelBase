@@ -6,6 +6,8 @@
 
 #[path = "voxelbase/nav.rs"]
 mod nav;
+#[path = "voxelbase/palette.rs"]
+mod palette;
 #[path = "voxelbase/start.rs"]
 mod start;
 #[path = "voxelbase/ui.rs"]
@@ -341,6 +343,14 @@ struct VoxelBase {
     recents: Vec<start::RecentInfo>,
     /// `--save`, for the first file opened.
     initial_save: Option<PathBuf>,
+    /// ⌘K palette, its commands, options pinned to the tool card.
+    palette: Option<palette::Palette>,
+    commands: Vec<vb_app::commands::Command>,
+    pins: Vec<vb_app::commands::Cmd>,
+    /// The inspector section that is open (0 = none).
+    open_section: u8,
+    /// The tool card shows its "more options".
+    tool_more: bool,
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
     logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
@@ -456,11 +466,25 @@ impl VoxelBase {
     }
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        if self.compose_key(e) || self.rename_key(e) || self.filter_key(e) {
+        if self.palette_key(e, cx)
+            || self.compose_key(e)
+            || self.rename_key(e)
+            || self.filter_key(e)
+        {
             return true;
         }
         let m = &e.keystroke.modifiers;
         match (m.control || m.platform, e.keystroke.key.as_str()) {
+            (true, "k") => {
+                self.palette = Some(palette::Palette {
+                    query: String::new(),
+                    sel: 0,
+                });
+                self.composing = None;
+                self.renaming = None;
+                self.nav.filtering = false;
+                return true;
+            }
             (false, "`") => {
                 self.nav.open = !self.nav.open;
                 self.dirty = true;
@@ -2547,10 +2571,31 @@ impl VoxelBase {
             Tool::Fill => "填充",
             Tool::Lasso => "套索填充",
         };
-        let tool_name = if e.erase && matches!(e.tool, Tool::Paint(_) | Tool::Fill | Tool::Lasso) {
-            format!("{tool_name} · 擦除")
-        } else {
-            tool_name.to_string()
+        let tool_name: String =
+            if e.erase && matches!(e.tool, Tool::Paint(_) | Tool::Fill | Tool::Lasso) {
+                format!("{tool_name} · 擦除")
+            } else {
+                tool_name.to_string()
+            };
+        let tool_sum = tool_name.clone();
+        // Only what the tool uses; the rest under "more" (see palette::vis).
+        use palette::{Opt, Vis};
+        let more_n = [
+            Opt::Size,
+            Opt::Scope,
+            Opt::Label,
+            Opt::Range,
+            Opt::Protect,
+            Opt::LabelOps,
+        ]
+        .into_iter()
+        .filter(|&o| palette::vis(e.tool, e.erase, o) == Vis::More)
+        .count();
+        let tool_more = self.tool_more;
+        let show = |o: Opt| match palette::vis(e.tool, e.erase, o) {
+            Vis::Shown => true,
+            Vis::More => tool_more,
+            Vis::Hidden => false,
         };
         let stepper =
             |id: &str, value: String, down: Listener<ClickEvent>, up: Listener<ClickEvent>| {
@@ -2615,7 +2660,16 @@ impl VoxelBase {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(
+            .when(e.tool == Tool::Navigate, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(18.0))
+                        .text_color(c(TEXT_3))
+                        .child("导航：点击移动十字线。选一个绘制工具（B / A / G …）开始编辑，或 ⌘K 搜索所有操作。"),
+                )
+            })
+            .when(show(Opt::Size), |d| d.child(
                 div()
                     .flex()
                     .items_center()
@@ -2631,8 +2685,8 @@ impl VoxelBase {
                             v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(30.0)
                         })),
                     )),
-            )
-            .child(
+            ))
+            .when(show(Opt::Scope), |d| d.child(
                 div()
                     .flex()
                     .flex_col()
@@ -2649,16 +2703,17 @@ impl VoxelBase {
                                     .on_click(Self::act(cx, |v| v.edit.three_d = true)),
                             ),
                     ),
-            )
-            .child(
+            ))
+            .when(show(Opt::Label), |d| d.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
                     .child(ui::caption("labels"))
                     .child(label_rows),
-            )
-            .child(
+            ))
+            .children(self.pinned_chips(cx))
+            .when(show(Opt::Protect), |d| d.child(
                 div()
                     .flex()
                     .items_center()
@@ -2671,9 +2726,36 @@ impl VoxelBase {
                     .child("保护其他标签")
                     .child(div().flex_1())
                     .child(div().text_size(px(11.0)).text_color(c(TEXT_3)).child("K")),
-            )
-            .child(self.intensity_window(cx))
-            .child(self.label_actions(cx));
+            ))
+            .when(show(Opt::Range), |d| d.child(self.intensity_window(cx)))
+            .when(show(Opt::LabelOps), |d| d.child(self.label_actions(cx)))
+            .when(more_n > 0, |d| {
+                d.child(
+                    div()
+                        .id("tool-more")
+                        .h(px(32.0))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(line(0.20))
+                        .text_color(c(TEXT_2))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(line(0.06)))
+                        .child(ui::mono(
+                            if tool_more { "− fewer options".to_string() } else { format!("+ {more_n} more options") },
+                            10.0,
+                        ))
+                        .child(div().flex_1())
+                        .child(ui::mono("⌘k", 10.0).text_color(c(TEXT_4)))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.tool_more = !this.tool_more;
+                            cx.notify();
+                        })),
+                )
+            });
         let tool = ui::card()
             .child(ui::section_head(
                 "02",
@@ -2883,6 +2965,42 @@ impl VoxelBase {
             .session
             .as_ref()
             .map_or(0, |_| self.viewer.peers.len() + 1);
+        // One-line summaries for folded sections.
+        let cursor_sum = format!("{:.1}  {:.1}  {:.1}", v.cursor[0], v.cursor[1], v.cursor[2]);
+        let layers_sum = match (v.layers_shown(), v.layers_progress()) {
+            (false, _) => "off".to_string(),
+            (true, Some(p)) => format!("computing {:.0}%", p * 100.0),
+            (true, None) => format!(
+                "{} layers · {}",
+                v.layer_params.layers,
+                match v.layer_params.method {
+                    Method::Equivolume => "equivol",
+                    Method::Equidistant => "equidist",
+                }
+            ),
+        };
+        let issues = v.topology().map(|(t, _)| t.issues.len());
+        let qc_sum = format!(
+            "{}{}",
+            format!("{:?}", v.surface_coloring()).to_lowercase(),
+            match issues {
+                Some(0) => " · genus ok".to_string(),
+                Some(n) => format!(" · {n} issues"),
+                None => String::new(),
+            }
+        );
+        let qc_alert = issues.is_some_and(|n| n > 0);
+        let open_notes = v.notes().iter().filter(|(_, n)| !n.resolved).count();
+        let notes_sum = format!("{open_notes} open");
+        let notes_alert = v.notes_for_me() > 0;
+        let conflicts = v.conflict_groups().len();
+        let collab_sum = match self.session.as_ref().map(|s| &s.link) {
+            None => "solo".to_string(),
+            Some(vb_app::Link::Online) => format!("live · {n_people}"),
+            Some(vb_app::Link::Connecting) => "connecting".to_string(),
+            Some(vb_app::Link::Offline(_)) => "offline".to_string(),
+        };
+        let collab_alert = conflicts > 0;
         let collab = ui::card()
             .child(ui::section_head(
                 "04",
@@ -2907,12 +3025,12 @@ impl VoxelBase {
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .child(cursor)
-                .child(tool)
-                .child(layers)
-                .child(self.qc_card(cx))
-                .child(self.notes_card(cx))
-                .child(collab),
+                .child(self.fold(1, "cursor", cursor_sum, false, cursor, cx))
+                .child(self.fold(2, "tool", tool_sum, false, tool, cx))
+                .child(self.fold(3, "layers", layers_sum, false, layers, cx))
+                .child(self.fold(5, "surface qc", qc_sum, qc_alert, self.qc_card(cx), cx))
+                .child(self.fold(6, "notes", notes_sum, notes_alert, self.notes_card(cx), cx))
+                .child(self.fold(4, "collab", collab_sum, collab_alert, collab, cx)),
         )
     }
 
@@ -3454,6 +3572,7 @@ impl Render for VoxelBase {
             .children(self.ask_card(cx))
             .children(self.guard_card(&layout, cx))
             .children(self.quick_overlay(window, cx))
+            .children(self.palette_overlay(&layout, cx))
             .children(self.text_input(cx))
     }
 }
@@ -3687,6 +3806,10 @@ impl VoxelBase {
         match (&mut self.composing, &mut self.renaming) {
             (Some(t), _) => Some(t),
             (None, Some((_, t))) => Some(t),
+            _ if self.palette.is_some() => self.palette.as_mut().map(|p| {
+                p.sel = 0;
+                &mut p.query
+            }),
             _ if self.nav.filtering => Some(&mut self.nav.query),
             _ => None,
         }
@@ -3695,7 +3818,11 @@ impl VoxelBase {
     /// While typing, an invisible element registers the window's text
     /// input: keyboard characters and IME commits arrive through it.
     fn text_input(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.composing.is_none() && self.renaming.is_none() && !self.nav.filtering {
+        if self.composing.is_none()
+            && self.renaming.is_none()
+            && !self.nav.filtering
+            && self.palette.is_none()
+        {
             return None;
         }
         let entity = cx.entity();
@@ -4094,6 +4221,11 @@ fn main() -> ExitCode {
                             start: start_screen,
                             recents: Vec::new(),
                             initial_save,
+                            palette: None,
+                            commands: vb_app::commands::all(),
+                            pins: palette::load_pins(),
+                            open_section: 2,
+                            tool_more: false,
                         };
                         if initial.is_none() {
                             // The phantom: --save applies to it.
