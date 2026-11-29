@@ -27,6 +27,10 @@ pub enum ShellCmd {
     ToggleLayerMethod,
     ZoomIn,
     ZoomOut,
+    /// Renderer, version and memory: what the status bar used to say.
+    About,
+    /// Mouse gestures (the status bar's hints).
+    Gestures,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,6 +347,20 @@ pub fn all() -> Vec<Command> {
             "文件导航",
             "files navigator drawer browse",
             "`",
+        ),
+        c(
+            s(S::Gestures),
+            "HELP",
+            "鼠标操作提示",
+            "help mouse gestures hints crosshair oblique",
+            "",
+        ),
+        c(
+            s(S::About),
+            "HELP",
+            "渲染器与版本",
+            "about gpu renderer version info cache",
+            "",
         ),
     ]
 }

@@ -117,7 +117,8 @@ impl VoxelBase {
         } else {
             Some(path.to_path_buf())
         };
-        self.nav.open = path.is_dir() || ws.images.len() > 1;
+        // Calm by default: the navigator waits behind ` and the rail button.
+        self.nav.open = false;
         self.nav.expanded.clear();
         self.nav.ws = Some(ws);
         self.remember(path);

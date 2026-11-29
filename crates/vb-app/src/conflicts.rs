@@ -315,10 +315,12 @@ mod tests {
     #[test]
     fn next_conflict_cycles_through_groups_and_moves_the_crosshair() {
         let (mut a, mut b) = pair();
-        let oa1 = paint(&mut a, 3, (260.0, 250.0));
-        let oa2 = paint(&mut a, 3, (360.0, 330.0));
-        let ob1 = paint(&mut b, 5, (260.0, 250.0));
-        let ob2 = paint(&mut b, 5, (360.0, 330.0));
+        // Two places far enough apart to be separate groups.
+        let (p, q) = ((140.0, 220.0), (300.0, 340.0));
+        let oa1 = paint(&mut a, 3, p);
+        let oa2 = paint(&mut a, 3, q);
+        let ob1 = paint(&mut b, 5, p);
+        let ob2 = paint(&mut b, 5, q);
         for (o, s) in [(&oa1, 1), (&oa2, 2)] {
             a.acknowledge(o.id, s);
             b.apply_remote(o, s);

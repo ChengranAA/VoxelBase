@@ -737,39 +737,27 @@ impl VoxelBase {
                 },
                 6.0,
             ))
-            .child(div().text_size(px(13.0)).child(title))
-            .child(ui::mono(detail, 10.0).text_color(if current {
-                ca(INK, 0.6)
-            } else {
-                c(TEXT_3)
-            }))
-            .child(div().flex_1())
+            .child(div().flex_none().text_size(px(13.0)).child(title))
+            // Entities shrink and clip; they never push the right edge out.
+            .child(
+                ui::mono(detail, 10.0)
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_color(if current { ca(INK, 0.6) } else { c(TEXT_3) }),
+            )
             .child(match opening {
                 Some(p) => ui::dots(format!("{:.0}%", p * 100.0), 13.0).into_any_element(),
                 None if current => ui::mono("editing", 9.0)
                     .text_color(ca(INK, 0.6))
                     .into_any_element(),
-                // Size, swapped for OPEN > on hover.
-                None => div()
-                    .relative()
-                    .child(
-                        ui::mono(mb(e.bytes), 10.0)
-                            .text_color(c(TEXT_4))
-                            .group_hover(SharedString::from(format!("file-{i}")), |s| {
-                                s.opacity(0.0)
-                            }),
-                    )
-                    .child(
-                        ui::mono("open >", 10.0)
-                            .absolute()
-                            .right_0()
-                            .top_0()
-                            .text_color(c(TEXT))
-                            .opacity(0.0)
-                            .group_hover(SharedString::from(format!("file-{i}")), |s| {
-                                s.opacity(1.0)
-                            }),
-                    )
+                // Size and OPEN > only on hover.
+                None => ui::mono(format!("{} · open >", mb(e.bytes)), 10.0)
+                    .flex_none()
+                    .text_color(c(TEXT))
+                    .opacity(0.0)
+                    .group_hover(SharedString::from(format!("file-{i}")), |s| s.opacity(1.0))
                     .into_any_element(),
             });
         row = row.child(line1);
@@ -778,16 +766,7 @@ impl VoxelBase {
             let n = 24;
             row = row
                 .pb(px(6.0))
-                .child(div().flex().gap(px(3.0)).children((0..n).map(|k| {
-                    ui::dot(
-                        if (k as f32 + 0.5) / n as f32 <= p {
-                            c(TEXT)
-                        } else {
-                            line(0.16)
-                        },
-                        5.0,
-                    )
-                })));
+                .child(ui::dot_bar(p, n, 5.0).gap(3.0));
         }
         if current {
             row = row.bg(c(TEXT)).text_color(c(INK));

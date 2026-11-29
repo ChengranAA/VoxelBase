@@ -157,6 +157,27 @@ impl VoxelBase {
                 }
                 ShellCmd::ZoomIn => v.zoom_by(1.25),
                 ShellCmd::ZoomOut => v.zoom_by(0.8),
+                ShellCmd::About => {
+                    let text = format!(
+                        "VoxelBase {} · {} · 撤销 {} · 重做 {}",
+                        env!("CARGO_PKG_VERSION"),
+                        match self.backend.slots() {
+                            Some(n) => format!("GPU · {n} 块"),
+                            None => "CPU 渲染".to_string(),
+                        },
+                        v.seg.undo_depth(),
+                        v.seg.redo_depth()
+                    );
+                    return self.show_toast(text, true, cx);
+                }
+                ShellCmd::Gestures => {
+                    return self.show_toast(
+                        "左键 十字线 / 绘制 · 中键或空格 快捷环 · ; 记录 · ⇧右键拖动 斜切 · ⌘滚轮 放大"
+                            .into(),
+                        true,
+                        cx,
+                    );
+                }
             },
         }
         self.changed(cx);
@@ -422,54 +443,23 @@ impl VoxelBase {
         Some(row)
     }
 
-    /// One inspector section: the card when open, else one line with a
-    /// summary. Clicking the head of an open card folds it.
-    pub(crate) fn fold(
-        &self,
-        n: u8,
-        title: &'static str,
-        summary: String,
-        alert: bool,
-        card: Div,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if self.open_section == n {
-            return card
-                .child(
-                    div()
-                        .id(SharedId(format!("fold-{n}")))
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(42.0))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.open_section = 0;
-                            cx.notify();
-                        })),
-                )
-                .into_any_element();
-        }
-        ui::glass(8.0)
-            .id(SharedId(format!("folded-{n}")))
-            .h(px(44.0))
-            .flex_none()
-            .px(px(14.0))
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .cursor_pointer()
-            .hover(|s| s.border_color(line(0.22)))
-            .child(ui::mono(format!("{n:02} / {title}"), 11.0).text_color(c(TEXT_3)))
-            .child(div().flex_1())
-            .child(ui::mono(summary, 10.0).text_color(c(TEXT)))
-            .when(alert, |d| d.child(ui::dot(c(LIVE), 6.0)))
-            .child(ui::icon("chev").size(px(10.0)).text_color(c(TEXT_4)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.open_section = n;
-                cx.notify();
-            }))
-            .into_any_element()
+    /// An open inspector page: its card, with the header as the close
+    /// target (click the title to fold it back to the page dots).
+    pub(crate) fn page(&self, n: u8, card: Div, cx: &mut Context<Self>) -> AnyElement {
+        card.child(
+            div()
+                .id(SharedId(format!("fold-{n}")))
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(42.0))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.open_section = 0;
+                    cx.notify();
+                })),
+        )
+        .into_any_element()
     }
 }

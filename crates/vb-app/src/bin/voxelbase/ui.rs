@@ -104,10 +104,11 @@ pub fn tracked(text: impl AsRef<str>, family: &'static str, size_px: f32, em: f3
         .text_size(px(size_px))
         .gap(px(gap))
         .children(text.as_ref().chars().map(move |ch| {
+            // Letters never shrink: a clipped label keeps its spacing.
             if ch == ' ' {
-                div().w(px(size_px * 0.6 - gap))
+                div().flex_none().w(px(size_px * 0.6 - gap))
             } else {
-                div().child(ch.to_string())
+                div().flex_none().child(ch.to_string())
             }
         }))
 }
@@ -259,55 +260,28 @@ pub fn segmented() -> Div {
         .rounded(px(6.0))
 }
 
-/// A 40 px tool button: outlined; current = paper with an ink icon and a
-/// red live dot.
-pub fn tool(
-    id: impl Into<ElementId>,
-    icon_name: &'static str,
-    key: &'static str,
-    on: bool,
-) -> Stateful<Div> {
-    let mut b = div()
+/// A rail tool: an icon only (name and key live in its tooltip). At rest
+/// it has no frame; hover draws a faint one; the current tool is paper.
+pub fn tool(id: impl Into<ElementId>, icon_name: &'static str, on: bool) -> Stateful<Div> {
+    let b = div()
         .id(id)
-        .relative()
-        .size(px(40.0))
+        .size(px(36.0))
         .flex()
+        .flex_none()
         .items_center()
         .justify_center()
         .rounded(px(4.0))
-        .border_1()
         .cursor_pointer()
         .child(
             icon(icon_name)
-                .size(px(16.0))
+                .size(px(15.0))
                 .text_color(if on { c(INK) } else { c(TEXT) }),
-        )
-        .child(
-            div()
-                .absolute()
-                .right(px(3.0))
-                .bottom(px(1.0))
-                .font_family(MONO)
-                .text_size(px(8.0))
-                .text_color(if on { ca(INK, 0.6) } else { c(TEXT_4) })
-                .child(key),
         );
     if on {
-        b = b.bg(c(TEXT)).border_color(c(TEXT)).child(
-            div()
-                .absolute()
-                .top(px(4.0))
-                .right(px(4.0))
-                .size(px(5.0))
-                .rounded(px(2.5))
-                .bg(c(LIVE)),
-        );
+        b.bg(c(TEXT))
     } else {
-        b = b
-            .border_color(line(0.14))
-            .hover(|s| s.bg(line(0.06)).border_color(line(0.28)));
+        b.hover(|s| s.bg(line(0.08)))
     }
-    b
 }
 
 /// Section header: "01 / TITLE" in mono, optional right-hand element.

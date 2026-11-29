@@ -763,11 +763,11 @@ fn lasso_and_interpolation() {
     model.edit.label = 9;
     let (cx, cy) = (ax.x + ax.w / 2, ax.y + ax.h / 2);
     let pts = [
-        (cx - 40, cy - 20),
-        (cx, cy - 45),
-        (cx + 40, cy - 20),
-        (cx + 25, cy + 30),
-        (cx - 25, cy + 30),
+        (cx - 56, cy - 28),
+        (cx, cy - 63),
+        (cx + 56, cy - 28),
+        (cx + 35, cy + 42),
+        (cx - 35, cy + 42),
     ];
     s.xdotool(&[
         "mousemove",
