@@ -223,11 +223,6 @@ impl VoxelBase {
         self.session = session;
         self.image_path = o.image;
         self.labels_path = o.labels;
-        // The image emerges through the dots in its own order.
-        if let Some(p) = &self.image_path {
-            self.motion
-                .queue_arrive(vb_app::dots::seed_of(&p.to_string_lossy()));
-        }
         self.save_override = self.initial_save.take();
         self.save_path = self.compute_save_path();
         self.start = false;

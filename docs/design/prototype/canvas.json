@@ -132,6 +132,21 @@
       "w": 1440,
       "h": 1180,
       "title": "Rhythm · 律动"
+    },
+    "Density.dc.html": {
+      "x": 0,
+      "y": 8800,
+      "w": 1440,
+      "h": 1220,
+      "title": "Density · 信息密度"
+    },
+    "Balanced.dc.html": {
+      "x": 1520,
+      "y": 8800,
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "title": "Balanced workspace · 适中密度工作区"
     }
   },
   "createdOnFiles": {
@@ -174,6 +189,14 @@
       "w": 240,
       "x": 0,
       "y": 5860
+    },
+    "t5": {
+      "kind": "title1",
+      "maxW": 2960,
+      "text": "Density — calm, but informative",
+      "w": 240,
+      "x": 0,
+      "y": 8560
     }
   },
   "order": [
@@ -194,7 +217,9 @@
     "Dots.dc.html",
     "Calm.dc.html",
     "States.dc.html",
-    "Rhythm.dc.html"
+    "Rhythm.dc.html",
+    "Density.dc.html",
+    "Balanced.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Nothing-style redesign"

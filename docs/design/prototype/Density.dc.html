@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Information density</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+@keyframes vbRun{0%{clip-path:inset(0 100% 0 0)}60%{clip-path:inset(0 0 0 0);opacity:1}100%{clip-path:inset(0 0 0 0);opacity:0}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1220px; box-sizing: border-box; padding: 40px; background-color: #040404; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+
+  <!-- Principle + the range -->
+  <div style="display: grid; grid-template-columns: 1fr 1.1fr; gap: 40px; align-items: end">
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">DENSITY · 信息密度</span>
+      <span style="font-size: 28px; line-height: 1.35">密度靠层次，不靠隐藏。</span>
+      <span style="font-size: 14px; line-height: 1.65; color: #B1B3B3">v2 把所有东西都放在同一层（83 个），静止版又藏得太狠（18 个），连“我在第几层、十字线在哪”都要悬停才知道。合理的区间是 <b style="color: #F4F4F4">32–48 个</b>：工作中会变、会决定下一步的信息常驻，但用三级灰度压低，不和影像抢。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <div role="img" aria-label="Readable elements at rest: v2 83, calm 18, target 32 to 48" style="position: relative; height: 64px">
+        <div style="position: absolute; left: 0; right: 0; top: 28px; display: flex; gap: 3px">
+          <sc-for list="{{scale}}" as="d" hint-placeholder-count="90"><span style="width: 8px; height: 8px; border-radius: 50%; background: {{d}}"></span></sc-for>
+        </div>
+        <sc-for list="{{marks}}" as="m" hint-placeholder-count="3">
+          <span style="position: absolute; left: {{m.x}}px; top: 0; display: flex; flex-direction: column; align-items: center; transform: translateX(-50%)">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px; color: {{m.c}}">{{m.n}}</span>
+          </span>
+          <span style="position: absolute; left: {{m.x}}px; top: 44px; transform: translateX(-50%); font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: {{m.c}}; white-space: nowrap">{{m.k}}</span>
+        </sc-for>
+      </div>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">可读元素：文字、数字、有含义的点阵。图标不计。白色段是目标区间；右侧“适中密度工作区”画板为 44 个。</span>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: 1fr 1.35fr; gap: 28px">
+    <!-- Rules -->
+    <section style="display: flex; flex-direction: column; gap: 12px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">WHAT STAYS ON SCREEN</span>
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="4">
+        <div style="display: flex; gap: 12px; padding: 12px 14px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px; line-height: 1.1">{{r.n}}</span>
+          <div style="display: flex; flex-direction: column; gap: 4px">
+            <span style="font-size: 13px">{{r.t}}</span>
+            <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{r.d}}</span>
+          </div>
+        </div>
+      </sc-for>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D; margin-top: 6px">THREE GREYS</span>
+      <div style="display: flex; gap: 18px; align-items: baseline">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em; color: #F4F4F4">NOW · T1MAP</span>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em; color: #B1B3B3">CONTEXT · SUB-01</span>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em; color: #858787">REFERENCE · 0.70 MM</span>
+      </div>
+    </section>
+
+    <!-- Promotion table -->
+    <section style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">WHAT CHANGES · V2 → CALM → BALANCED</span>
+      <div style="display: grid; grid-template-columns: 120px 1fr 1fr 1.25fr; gap: 0; font-size: 12px">
+        <sc-for list="{{head}}" as="h" hint-placeholder-count="4"><span style="padding: 6px 8px; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787; border-bottom: 1px solid rgba(255,255,255,0.12)">{{h}}</span></sc-for>
+        <sc-for list="{{rows}}" as="r" hint-placeholder-count="11">
+          <span style="padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.06)">{{r.what}}</span>
+          <span style="padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); color: #858787">{{r.v2}}</span>
+          <span style="padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); color: #858787">{{r.calm}}</span>
+          <span style="padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); color: #F4F4F4">{{r.now}}</span>
+        </sc-for>
+      </div>
+    </section>
+  </div>
+
+  <!-- ARRIVE lives in the UI -->
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: baseline; gap: 14px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">OPENING AN IMAGE · THE IMAGE IS NEVER ANIMATED</span>
+      <span style="font-size: 12px; color: #9B9D9D">影像一到就完整出现、立即可用；律动只发生在它周围的界面上。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px">
+      <sc-for list="{{arrive}}" as="a" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="position: relative; height: 216px; border-radius: 6px; overflow: hidden; background: #000; border: 1px solid {{a.border}}">
+            <div style="position: relative; height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: #0A0A0A; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">
+              <span style="width: 5px; height: 5px; border-radius: 50%; background: #C8102E"></span>
+              <span style="font-family: 'Geist', sans-serif; font-size: 11px; letter-spacing: 0; color: #F4F4F4">轴位</span>
+              <span>Z 2.04 MM</span>
+              <div style="position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; display: {{a.stripShow}}; background-image: radial-gradient(circle, #F4F4F4 1.1px, transparent 1.5px); background-size: 6px 3px; animation: vbRun 1250ms cubic-bezier(.4,0,.2,1) infinite"></div>
+            </div>
+            <img src="/_blob/76bd7fbb00655e2e97baa2db0303ee3f" alt="{{a.alt}}" style="position: absolute; left: 0; right: 0; top: 26px; bottom: 0; width: 100%; height: calc(100% - 26px); object-fit: cover">
+            <div style="position: absolute; inset: 26px 0 0 0; display: {{a.coverShow}}; background-image: radial-gradient(circle, #040404 8.5px, transparent 9px); background-size: 14px 14px"></div>
+          </div>
+          <div style="display: flex; align-items: baseline; gap: 10px">
+            <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: {{a.tc}}">{{a.name}}</span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{a.tag}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{a.d}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1220}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P = '#F4F4F4', F = 'rgba(255,255,255,0.12)', R = '#C8102E';
+    const scale = Array.from({ length: 90 }, (_, i) => (i >= 31 && i <= 47) ? P : F);
+    return {
+      scale,
+      marks: [
+        { n: '18', k: 'CALM · TOO SPARSE', x: 18 * 11 - 6, c: '#858787' },
+        { n: '44', k: 'BALANCED', x: 44 * 11 - 6, c: P },
+        { n: '83', k: 'V2 · TOO DENSE', x: 83 * 11 - 6, c: '#858787' }
+      ],
+      rules: [
+        { n: '1', t: '会变的常驻', d: '工作中会变化的值（十字线、层位、倍率、未保存数、后台进度）一直可见：不然每次都要悬停去确认。' },
+        { n: '2', t: '不变的悬停', d: '路径的全文、快捷键清单、文件大小、帮助说明：看一次就记住，放到悬停或 ⌘K。' },
+        { n: '3', t: '三级灰度代替隐藏', d: '“现在”纸白，“上下文”浅灰，“参考”深灰。信息多了，但视线仍然先落在影像和当前值上。' },
+        { n: '4', t: '一条安静的状态线', d: '底部 24px，不加底板：渲染状态、后台任务、当前工具的两三个手势。随工具变化，所以不是快捷键墙。' }
+      ],
+      head: ['', 'V2', 'CALM', 'BALANCED'],
+      rows: [
+        { what: '面包屑', v2: '全部，亮', calm: '只有图像名', now: '全部；前几段深灰，图像名纸白' },
+        { what: '几何', v2: '描边标签', calm: '悬停', now: '深灰小字常驻' },
+        { what: '协作', v2: 'LIVE + 头像 + SYNCED', calm: '只有 Glyph', now: 'Glyph + 一句短状态' },
+        { what: '未保存', v2: '“3 UNSAVED”文字', calm: '按钮上一个点', now: 'SAVE 上的数字徽标' },
+        { what: '视图位置', v2: '常驻', calm: '悬停', now: '常驻，深灰' },
+        { what: '倍率', v2: '整套控件', calm: '仅非默认', now: '数字常驻；− 刻度 + FIT 悬停' },
+        { what: '十字线读数', v2: '一页', calm: '藏在 01 页', now: '常驻小卡：XYZ、值、标签、层位' },
+        { what: '页签', v2: '整行带摘要', calm: '只有编号', now: '编号 + 一个词' },
+        { what: '状态栏', v2: '10 项', calm: '没有', now: '3 项，随工具变化' },
+        { what: '工具栏', v2: '分组字 + 键位字母', calm: '只有图标', now: '图标 + 分组细线' },
+        { what: '4D 图例', v2: '计数 + 键位', calm: '悬停', now: '计数常驻，键位悬停' },
+        { what: '任务 / 提示', v2: '状态栏', calm: '浮在视图上的条', now: '进状态线；不再浮在影像上' }
+      ],
+      arrive: [
+        { name: 'NOW · HOLES', tag: 'REMOVED', tc: '#858787', border: 'rgba(200,16,46,0.6)', alt: 'Ink dots covering the image', coverShow: 'block', stripShow: 'none',
+          d: '盖在影像上的墨黑大点。违反“影像永不被动画遮挡”，删除。' },
+        { name: 'A · STRIP', tag: 'RECOMMENDED', tc: P, border: 'rgba(244,244,244,0.4)', alt: 'Image shown at once; a dot row runs along the title strip', coverShow: 'none', stripShow: 'block',
+          d: '影像立即完整出现。各视图标题条底边走过一行 2px 的点（2 拍，顺序由文件种子决定），顶栏文件名逐点落定。' },
+        { name: 'B · QUIET', tag: 'ALTERNATIVE', tc: '#B1B3B3', border: 'rgba(255,255,255,0.1)', alt: 'Image shown at once, no motion at all in the views', coverShow: 'none', stripShow: 'none',
+          d: '视图区完全不动，只有顶栏文件名落定。最安静，但换文件的“过门”只剩顶栏一处。' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

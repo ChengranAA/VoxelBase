@@ -1,8 +1,9 @@
 //! Rhythm in the shell: the `vb_app::rhythm` motifs played over the seams
 //! of the workflow (design board "Rhythm", `docs/HANDOFF.md` §2.4).
 //!
-//! - ARRIVE: a newly opened image emerges through the dots, centre first,
-//!   in an order seeded by its path (each file has its own melody).
+//! Motion lives in the interface only: the images of the three views and
+//! the 3D view are never animated, covered or interrupted.
+//!
 //! - CADENCE: after saving, one ripple runs along the header from Save.
 //! - NOTICE: a note addressed to me swells the Glyph's red dots once.
 //! - DRIFT: after 30 s without input the background grid drifts faintly.
@@ -14,7 +15,7 @@
 
 use std::time::{Duration, Instant};
 
-use vb_app::dots::{DotField, Ink};
+use vb_app::dots::DotField;
 use vb_app::rhythm::{Motif, Phrase, TEMPO};
 
 /// Seconds without input before the background starts to drift.
@@ -23,27 +24,22 @@ pub(crate) const IDLE_DRIFT: f64 = 30.0;
 pub(crate) const DRIFT_FRAME: Duration = Duration::from_millis(160);
 
 pub(crate) struct Motion {
-    pub arrive: Option<(Instant, Phrase)>,
     pub cadence: Option<(Instant, Phrase)>,
     pub notice: Option<(Instant, Phrase)>,
     pub last_input: Instant,
     pub reduced: bool,
     /// A drift redraw is already scheduled.
     pub drift_scheduled: bool,
-    /// An ARRIVE waiting for the image's first frame (its seed).
-    pub arrive_queued: Option<u64>,
 }
 
 impl Motion {
     pub fn new() -> Self {
         Motion {
-            arrive: None,
             cadence: None,
             notice: None,
             last_input: Instant::now(),
             reduced: std::env::var("VOXELBASE_REDUCED_MOTION").is_ok_and(|v| v != "0"),
             drift_scheduled: false,
-            arrive_queued: None,
         }
     }
 
@@ -54,33 +50,15 @@ impl Motion {
         }
         let slot = Some((Instant::now(), motif.seeded(seed)));
         match motif {
-            Motif::Arrive => self.arrive = slot,
             Motif::Cadence => self.cadence = slot,
             Motif::Notice => self.notice = slot,
             // Breath and drift are continuous, not started per event.
-            Motif::Leave | Motif::Breath | Motif::Drift => {}
-        }
-    }
-
-    /// ARRIVE once the image is first on screen (opening can take a
-    /// while; the phrase must not be spent before anything shows).
-    pub fn queue_arrive(&mut self, seed: u64) {
-        if !self.reduced {
-            self.arrive_queued = Some(seed);
-        }
-    }
-
-    /// The first frame of a new image is being drawn now.
-    pub fn shown(&mut self) {
-        if let Some(seed) = self.arrive_queued.take() {
-            self.play(Motif::Arrive, seed);
+            Motif::Arrive | Motif::Leave | Motif::Breath | Motif::Drift => {}
         }
     }
 
     /// A key or click: every phrase jumps to its end.
     pub fn input(&mut self) {
-        self.arrive = None;
-        self.arrive_queued = None;
         self.cadence = None;
         self.notice = None;
         self.last_input = Instant::now();
@@ -114,17 +92,6 @@ pub(crate) fn breath_phase(clock: f64) -> f64 {
     TEMPO.beats(clock) / 2.0
 }
 
-/// ARRIVE over a `w × h` (logical px) image: ink dots covering it give
-/// way centre first. `pitch` is the cover's grid; dots overlap so the
-/// cover starts solid.
-pub(crate) fn arrive_cover(ph: Phrase, p: f64, w: f32, h: f32, pitch: f32) -> DotField {
-    let cols = (w / pitch).ceil() as usize + 1;
-    let rows = (h / pitch).ceil() as usize + 1;
-    let from = DotField::filled(cols, rows, Ink::Data(0x040404));
-    let to = DotField::new(cols, rows);
-    ph.at(&from, &to, p, false)
-}
-
 /// CADENCE along a row of `n` dots, rippling from the right end.
 pub(crate) fn cadence_row(ph: Phrase, p: f64, n: usize) -> DotField {
     let base = DotField::new(n, 1);
@@ -139,25 +106,14 @@ mod tests {
     fn input_ends_phrases_and_reduced_motion_plays_none() {
         let mut m = Motion::new();
         m.reduced = false;
-        m.play(Motif::Arrive, 1);
         m.play(Motif::Cadence, 2);
-        assert!(Motion::playing(&m.arrive).is_some());
+        assert!(Motion::playing(&m.cadence).is_some());
         m.input();
-        assert!(Motion::playing(&m.arrive).is_none());
         assert!(Motion::playing(&m.cadence).is_none());
         m.reduced = true;
         m.play(Motif::Notice, 3);
         assert!(m.notice.is_none());
         assert!(m.drifting().is_none());
-    }
-
-    #[test]
-    fn the_cover_starts_solid_and_clears() {
-        let ph = Motif::Arrive.seeded(7);
-        let start = arrive_cover(ph, 0.0, 100.0, 60.0, 10.0);
-        assert!(start.ink.iter().all(|i| *i == Ink::Data(0x040404)));
-        let end = arrive_cover(ph, 1.0, 100.0, 60.0, 10.0);
-        assert!(end.ink.iter().all(|i| !i.visible()));
     }
 
     #[test]

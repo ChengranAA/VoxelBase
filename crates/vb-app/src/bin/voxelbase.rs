@@ -3465,37 +3465,6 @@ impl VoxelBase {
                     .into_any_element(),
             );
         }
-        // ARRIVE: a just-opened image emerges through an ink cover of
-        // dots, centre first (the only motion ever drawn over images, and
-        // only while they arrive).
-        if let Some((ph, p)) = motion::Motion::playing(&self.motion.arrive) {
-            let rects = self
-                .panes
-                .iter()
-                .map(|(_, r, _)| *r)
-                .chain(self.surface.as_ref().map(|(r, _)| *r));
-            for r in rects {
-                let (w, h) = (r.w as f32 / s, r.h as f32 / s);
-                let pitch = 12.0;
-                out.push(
-                    div()
-                        .absolute()
-                        .left(lp(r.x))
-                        .top(lp(r.y))
-                        .w(px(w))
-                        .h(px(h))
-                        .overflow_hidden()
-                        .rounded_b(px(5.0))
-                        .child(
-                            ui::field(motion::arrive_cover(ph, p, w, h, pitch))
-                                .dot(pitch * 1.45)
-                                .pitch(pitch)
-                                .animate(),
-                        )
-                        .into_any_element(),
-                );
-            }
-        }
         out.extend(self.minimaps_overlay(layout, cx));
         out
     }
@@ -3766,9 +3735,6 @@ impl Render for VoxelBase {
                 (layout.surface, to_render_image(i))
             });
             self.dirty = false;
-            if !self.panes.is_empty() {
-                self.motion.shown();
-            }
         }
         let layout = self.layout();
         self.update_ring_backdrop(&layout);

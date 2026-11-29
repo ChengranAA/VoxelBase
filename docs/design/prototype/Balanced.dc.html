@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Balanced workspace</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer}
+.vb-pane .vb-more{opacity:0;transition:opacity 160ms ease-out}
+.vb-pane:hover .vb-more{opacity:1}
+.vb-tool{position:relative}
+.vb-tool .vb-tip{opacity:0;transition:opacity 140ms ease-out 250ms;pointer-events:none}
+.vb-tool:hover .vb-tip{opacity:1}
+</style>
+</helmet>
+<div style="min-height: 900px; box-sizing: border-box; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 8px; padding: 8px">
+
+  <!-- Header: where am I (full crumb, dim), grid, people, save with count. -->
+  <header style="display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 8px 0 14px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+    <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px; letter-spacing: 0.04em">VOXELBASE</span>
+    <span style="width: 1px; height: 16px; background: rgba(255,255,255,0.16)"></span>
+    <span style="display: flex; gap: 8px; align-items: center; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; white-space: nowrap">
+      <span style="color: #858787">DS001168</span><span style="color: #585A5A">/</span><span style="color: #858787">SUB-01</span><span style="color: #585A5A">/</span><span style="color: #858787">SES-1</span><span style="color: #585A5A">/</span><span>T1MAP</span>
+    </span>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787; white-space: nowrap">0.70 MM · 240×320×320</span>
+    <span style="flex: 1 1 auto"></span>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">BEN · SYNCED</span>
+    <span role="img" aria-label="Ben is here, all synced" style="display: grid; grid-template-columns: repeat(8, 3px); gap: 2px; padding: 4px; border: 1px solid rgba(255,255,255,0.12); border-radius: 4px">
+      <sc-for list="{{glyph}}" as="g" hint-placeholder-count="24"><span style="width: 3px; height: 3px; border-radius: 50%; background: {{g}}"></span></sc-for>
+    </span>
+    <button style="height: 30px; border-radius: 4px; border: none; background: #FFC700; color: #040404; padding: 0 10px 0 12px; display: flex; align-items: center; gap: 8px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">SAVE<span style="min-width: 16px; height: 16px; border-radius: 8px; background: #040404; color: #FFC700; display: grid; place-items: center; font-family: 'Doto', monospace; font-weight: 700; font-size: 10px">3</span></button>
+  </header>
+
+  <div style="flex: 1 1 auto; display: flex; gap: 8px; min-height: 0">
+    <!-- Rail: icons, grouped by hairlines (files · view · edit). -->
+    <nav aria-label="Tools" style="flex: 0 0 48px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+      <sc-for list="{{tools}}" as="t" hint-placeholder-count="10">
+        <span style="display: {{t.sep}}; width: 20px; height: 1px; background: rgba(255,255,255,0.12); margin: 4px 0"></span>
+        <button class="vb-tool" aria-label="{{t.name}}" style="width: 36px; height: 36px; border-radius: 4px; border: none; background: {{t.bg}}; display: grid; place-items: center">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="{{t.fg}}" stroke-width="1.5" aria-hidden="true"><path d="{{t.d}}" stroke-linejoin="round"/></svg>
+          <span class="vb-tip" style="position: absolute; left: 44px; top: 5px; z-index: 2; white-space: nowrap; display: flex; gap: 8px; align-items: center; height: 26px; padding: 0 8px; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em">{{t.name}} <span style="opacity: 0.55">{{t.key}}</span></span>
+        </button>
+      </sc-for>
+      <span style="flex: 1 1 auto"></span>
+      <button aria-label="Quick ring (Space)" style="width: 32px; height: 32px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2); background: transparent; display: grid; place-items: center"><span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4"></span></button>
+    </nav>
+
+    <!-- Views: name + position + zoom always (they change as you work); scale & FIT on hover. -->
+    <main style="flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 8px">
+      <sc-for list="{{panes}}" as="p" hint-placeholder-count="4">
+        <section class="vb-pane" style="display: flex; flex-direction: column; background: #000; border: 1px solid {{p.border}}; border-radius: 6px; overflow: hidden; min-height: 320px">
+          <div style="height: 26px; flex: 0 0 26px; display: flex; align-items: center; gap: 8px; padding: 0 10px; overflow: hidden; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; white-space: nowrap">
+            <span style="width: 5px; height: 5px; border-radius: 50%; background: {{p.dot}}; flex: none"></span>
+            <span style="font-family: 'Geist', sans-serif; font-size: 11px; letter-spacing: 0; color: {{p.fg}}">{{p.zh}}</span>
+            <span style="color: #858787">{{p.pos}}</span>
+            <span style="flex: 1 1 auto"></span>
+            <span class="vb-more" style="display: flex; align-items: center; gap: 8px; color: #9B9D9D">−<span style="display: flex; gap: 2px"><span style="width: 3px; height: 3px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,0.2)"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: rgba(255,255,255,0.2)"></span></span>+ <span style="border: 1px solid rgba(255,255,255,0.2); border-radius: 3px; padding: 0 4px">FIT</span></span>
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 12px; letter-spacing: 0; color: {{p.zoomFg}}">{{p.zoom}}</span>
+          </div>
+          <div style="position: relative; flex: 1 1 auto"><img src="{{p.img}}" alt="{{p.alt}}" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover"></div>
+        </section>
+      </sc-for>
+    </main>
+
+    <!-- Inspector: pen + cursor always; pages with short words. -->
+    <aside style="flex: 0 0 280px; display: flex; flex-direction: column; gap: 8px">
+      <section style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; align-items: center; gap: 10px">
+          <span style="width: 14px; height: 14px; border-radius: 3px; background: #39C08A"></span>
+          <span style="font-size: 15px">灰质 GM</span>
+          <span style="flex: 1 1 auto"></span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">BRUSH · 2D</span>
+        </div>
+        <div style="display: flex; align-items: flex-end; gap: 6px">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 40px; line-height: 0.9">1.5</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; padding-bottom: 3px">MM</span>
+          <span style="flex: 1 1 auto"></span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787; padding-bottom: 3px">KEEP OTHERS</span>
+        </div>
+        <span role="img" aria-label="Brush size on a log scale" style="display: flex; gap: 4px"><sc-for list="{{size}}" as="d" hint-placeholder-count="20"><span style="width: 4px; height: 4px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
+      </section>
+
+      <section style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px">
+          <sc-for list="{{xyz}}" as="a" hint-placeholder-count="3">
+            <div style="display: flex; flex-direction: column; gap: 2px">
+              <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{a.k}}</span>
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px">{{a.v}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div style="height: 1px; background: rgba(255,255,255,0.08)"></div>
+        <sc-for list="{{readout}}" as="r" hint-placeholder-count="3">
+          <div style="display: flex; align-items: center; gap: 8px; font-size: 12px">
+            <span style="width: 44px; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{r.k}}</span>
+            <span style="width: 8px; height: 8px; border-radius: 2px; background: {{r.sw}}; display: {{r.swShow}}"></span>
+            <span style="color: {{r.fg}}">{{r.v}}</span>
+          </div>
+        </sc-for>
+      </section>
+
+      <nav aria-label="Sections" style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 6px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
+        <sc-for list="{{pages}}" as="g" hint-placeholder-count="5">
+          <button aria-label="{{g.name}}" style="position: relative; height: 40px; border: none; border-radius: 4px; background: {{g.bg}}; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 11px; color: {{g.fg}}">{{g.n}}</span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 8px; letter-spacing: 0.1em; color: {{g.lfg}}">{{g.name}}</span>
+            <span style="position: absolute; top: 4px; right: 5px; width: 4px; height: 4px; border-radius: 50%; background: {{g.dot}}"></span>
+          </button>
+        </sc-for>
+      </nav>
+      <span style="flex: 1 1 auto"></span>
+    </aside>
+  </div>
+
+  <!-- Status line: 24 px, three quiet facts that change as you work. -->
+  <footer style="height: 24px; display: flex; align-items: center; gap: 16px; padding: 0 12px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">
+    <span style="display: flex; align-items: center; gap: 6px"><span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4"></span>READY · GPU</span>
+    <span style="display: flex; align-items: center; gap: 8px; color: #B1B3B3">LAYERS<span style="display: flex; gap: 3px"><sc-for list="{{job}}" as="d" hint-placeholder-count="12"><span style="width: 3px; height: 3px; border-radius: 50%; background: {{d}}"></span></sc-for></span>62%</span>
+    <span style="flex: 1 1 auto"></span>
+    <span><span style="color: #F4F4F4">LEFT</span> PAINT · <span style="color: #F4F4F4">[ ]</span> SIZE · <span style="color: #F4F4F4">E</span> ERASE · <span style="color: #F4F4F4">SPACE</span> RING</span>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P = '#F4F4F4', F = 'rgba(255,255,255,0.14)', R = '#C8102E';
+    const tool = (name, key, d, on, sep) => ({ name, key, d, sep: sep ? 'block' : 'none', bg: on ? P : 'transparent', fg: on ? '#040404' : P });
+    return {
+      glyph: [P, P, F, F, F, F, F, F, P, P, P, P, F, F, F, F, F, F, F, F, F, F, F, F],
+      tools: [
+        tool('FILES', '`', 'M2 4.5h4l1.5 1.5H14v6.5H2z', false),
+        tool('NAVIGATE', 'V', 'M3 2.5l9 4.5-4 1.3L6.5 12.5z', false, true),
+        tool('BRUSH', 'B', 'M8 3a5 5 0 1 0 0.01 0M8 7.2v1.6', true, true),
+        tool('ADAPTIVE', 'A', 'M8 3a5 5 0 1 0 0.01 0M5.5 8h5M8 5.5v5', false),
+        tool('GEODESIC', 'G', 'M2.5 11.5c3-5.5 5.5-7 11-7M2.5 13.5h11', false),
+        tool('GROW', 'O', 'M3.5 3v10M7 8h6M10.5 5.5L13 8l-2.5 2.5', false),
+        tool('SHRINK', 'I', 'M12.5 3v10M9 8H3M5.5 5.5L3 8l2.5 2.5', false),
+        tool('FILL', 'F', 'M2.5 8l4.5-4.5 5.5 5.5-4.5 4.5zM4.5 8h7', false),
+        tool('LASSO', 'P', 'M2 6.5c0-2 2.7-3.8 6-3.8s6 1.8 6 3.8-2.7 3.8-6 3.8M4.5 10c-1 1.4-.4 2.7 1 3.1', false),
+        tool('ERASE', 'E', 'M3.5 10.5l5.5-7 4.5 3.5-5.5 7H4.5zM2.5 14h11', false)
+      ],
+      panes: [
+        { zh: '轴位', pos: 'Z 2.04 MM', zoom: '1×', zoomFg: '#858787', img: '/_blob/76bd7fbb00655e2e97baa2db0303ee3f', alt: 'Axial slice', border: 'rgba(244,244,244,0.4)', dot: R, fg: P },
+        { zh: '冠状', pos: 'Y 36.62 MM', zoom: '4×', zoomFg: P, img: '/_blob/3a0012740c2430541173a024d4d74656', alt: 'Coronal slice', border: 'rgba(255,255,255,0.08)', dot: 'rgba(255,255,255,0.28)', fg: '#B1B3B3' },
+        { zh: '矢状', pos: 'X 3.56 MM', zoom: '1×', zoomFg: '#858787', img: '/_blob/14808f73e10c0c86eb479f9748074251', alt: 'Sagittal slice', border: 'rgba(255,255,255,0.08)', dot: 'rgba(255,255,255,0.28)', fg: '#B1B3B3' },
+        { zh: '3D', pos: 'GM · 1.24M TRI', zoom: '', zoomFg: '#858787', img: '/_blob/d15faf59a070e605915a37565124e473', alt: '3D surface', border: 'rgba(255,255,255,0.08)', dot: 'rgba(255,255,255,0.28)', fg: '#B1B3B3' }
+      ],
+      size: Array.from({ length: 20 }, (_, i) => i < 7 ? P : F),
+      xyz: [{ k: 'X', v: '3.56' }, { k: 'Y', v: '36.62' }, { k: 'Z', v: '2.04' }],
+      readout: [
+        { k: 'VALUE', v: '1 842', fg: P, sw: 'transparent', swShow: 'none' },
+        { k: 'LABEL', v: '3 · 灰质 GM', fg: P, sw: '#39C08A', swShow: 'block' },
+        { k: 'DEPTH', v: '第 3 / 6 层 · 0.46', fg: '#B1B3B3', sw: 'transparent', swShow: 'none' }
+      ],
+      pages: [
+        { n: '02', name: 'TOOL', bg: 'transparent', fg: '#9B9D9D', lfg: '#858787', dot: 'transparent' },
+        { n: '03', name: 'LAYERS', bg: 'transparent', fg: '#9B9D9D', lfg: '#858787', dot: 'transparent' },
+        { n: '05', name: 'QC', bg: 'transparent', fg: '#9B9D9D', lfg: '#858787', dot: 'transparent' },
+        { n: '06', name: 'NOTES', bg: 'transparent', fg: '#9B9D9D', lfg: '#858787', dot: R },
+        { n: '04', name: 'COLLAB', bg: 'transparent', fg: '#9B9D9D', lfg: '#858787', dot: 'transparent' }
+      ],
+      job: Array.from({ length: 12 }, (_, i) => i < 7 ? P : F)
+    };
+  }
+}
+</script>
+</body>
+</html>
