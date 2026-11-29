@@ -4,6 +4,8 @@
 //! `Viewer::compose_panes`; this file lays out the glass UI from the design
 //! canvas around them and maps input. Behaviour lives in `vb_app::Viewer`.
 
+#[path = "voxelbase/chrome.rs"]
+mod chrome;
 #[path = "voxelbase/nav.rs"]
 mod nav;
 #[path = "voxelbase/palette.rs"]
@@ -25,7 +27,7 @@ use gpui::{
     WindowBounds, WindowOptions, canvas, div, img, prelude::*, px, size,
 };
 
-use gpui::{Rgba, Stateful};
+use gpui::{Rgba, SharedString, Stateful};
 use nav::{Nav, SegChoice};
 use ui::{INK, LIVE, SURFACE, TEXT, TEXT_2, TEXT_3, TEXT_4, c, ca, line};
 
@@ -89,6 +91,12 @@ layers: y = cortical layers from the rim (1 CSF border, 2 WM border, 3 GM),
 
 /// Trackpad scroll distance (logical px) per slice.
 const SCROLL_PIXELS: f32 = 20.0;
+
+/// Room left for the transparent title bar (macOS traffic lights).
+const TITLEBAR_INSET: f64 = if cfg!(target_os = "macos") { 28.0 } else { 0.0 };
+
+/// Mini-map side, logical px.
+const MINIMAP: f32 = 92.0;
 
 struct Args {
     image: Option<PathBuf>,
@@ -335,8 +343,10 @@ struct VoxelBase {
     /// How to (re)join collaboration when another file is opened.
     session_opts: Option<vb_app::SessionOptions>,
     force_cpu: bool,
-    /// GPU images of a previous file, dropped at the next frame.
-    stale: Vec<Arc<RenderImage>>,
+    /// GPU images no longer shown, freed a little later: GPUI may render
+    /// again before flushing an image's upload, and freeing it then
+    /// panics.
+    stale: Vec<(std::time::Instant, Arc<RenderImage>)>,
     /// Nothing opened yet: the start screen (or, with a folder, the
     /// loading panel) instead of the views.
     start: bool,
@@ -351,6 +361,11 @@ struct VoxelBase {
     open_section: u8,
     /// The tool card shows its "more options".
     tool_more: bool,
+    /// Mini-map images per pane (while zoomed in), and a drag on one.
+    minimaps: Vec<(Plane, Arc<RenderImage>)>,
+    minimap_drag: bool,
+    window_title: String,
+    chrome_applied: bool,
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
     logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
@@ -368,11 +383,12 @@ type Listener<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
 
 impl VoxelBase {
     fn layout(&self) -> Layout {
-        Layout::with_drawer(
+        Layout::with_options(
             self.frame_size.0,
             self.frame_size.1,
             self.scale,
             self.nav.open,
+            TITLEBAR_INSET,
         )
     }
 
@@ -555,8 +571,8 @@ impl VoxelBase {
                 return true;
             }
             (true, _, _) => return false,
-            (_, _, "=" | "+") => v.zoom_by(1.25),
-            (_, _, "-") => v.zoom_by(0.8),
+            (_, _, "=" | "+") => v.zoom_step(1),
+            (_, _, "-") => v.zoom_step(-1),
             (_, _, "0") => v.reset_view(),
             (_, _, "\\") => {
                 let p = v.active_plane;
@@ -2325,9 +2341,14 @@ impl VoxelBase {
                     })))
                     .child(
                         ui::primary("save")
+                            .group("save")
                             .child("SAVE")
                             .child(div().text_color(ca(INK, 0.6)).child("⌘S"))
-                            .child(ui::icon("chev").size(px(10.0)).text_color(c(INK)))
+                            .child(
+                                div()
+                                    .group_hover("save", |s| s.ml(px(3.0)))
+                                    .child(ui::icon("chev").size(px(10.0)).text_color(c(INK))),
+                            )
                             .on_click(
                                 cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| this.save(cx)),
                             ),
@@ -2375,6 +2396,18 @@ impl VoxelBase {
             }
             rail = rail.child(
                 ui::tool(id, icon, key, e.tool == tool)
+                    .tooltip(move |_, cx| {
+                        let name = vb_app::commands::all()
+                            .into_iter()
+                            .find(|c| {
+                                c.cmd
+                                    == vb_app::commands::Cmd::Quick(
+                                        vb_app::quick::QuickAction::Tool(tool),
+                                    )
+                            })
+                            .map_or("", |c| c.name);
+                        cx.new(|_| ui::Tip(name.into(), key.into())).into()
+                    })
                     .on_click(Self::act(cx, move |v| v.edit.tool = tool)),
             );
         }
@@ -2796,6 +2829,29 @@ impl VoxelBase {
             .flex()
             .flex_col()
             .gap(px(14.0))
+            .when_some(v.layers_progress(), |d, p| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(ui::dot_bar(p, 24, 6.0))
+                                .child(
+                                    ui::dots(format!("{:.0}%", p * 100.0), 16.0)
+                                        .text_color(c(TEXT)),
+                                ),
+                        )
+                        .child(
+                            ui::mono("depth · all cores · keep editing", 10.0)
+                                .text_color(c(TEXT_4)),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -3034,6 +3090,15 @@ impl VoxelBase {
         )
     }
 
+    /// Background work in progress (layers, thickness, meshing, opening).
+    fn jobs(&self) -> usize {
+        let v = &self.viewer;
+        v.layers_progress().is_some() as usize
+            + v.thickness_building() as usize
+            + v.surface.building() as usize
+            + self.nav.opening.is_some() as usize
+    }
+
     fn footer(&self) -> Div {
         let e = &self.viewer.edit;
         let m = |t: String| ui::mono(t, 11.0);
@@ -3089,6 +3154,18 @@ impl VoxelBase {
                 self.viewer.seg.undo_depth(),
                 self.viewer.seg.redo_depth()
             )))
+            .when(self.jobs() > 0, |d| {
+                let n = self.jobs();
+                d.child(sep()).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_color(c(TEXT))
+                        .child(m(format!("{n} job{}", if n > 1 { "s" } else { "" })))
+                        .child(ui::march("march-jobs")),
+                )
+            })
             .children(self.viewer.notice.clone().map(|n| {
                 div()
                     .flex()
@@ -3107,7 +3184,7 @@ impl VoxelBase {
 
     /// The four viewport frames: title strip + image (the 4th is the
     /// reserved 3D cell).
-    fn frames(&self, layout: &Layout) -> Vec<AnyElement> {
+    fn frames(&self, layout: &Layout, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let s = self.scale as f32;
         let lp = |v: u32| px(v as f32 / s);
         let mut out = Vec::new();
@@ -3182,13 +3259,18 @@ impl VoxelBase {
                         .child(format!("OBLIQUE {:.0}° · \\", self.viewer.tilt_degrees(p)))
                 }))
                 .child(div().flex_1())
+                .when_some(plane.and(self.viewer.layers_progress()), |d, p| {
+                    d.child(ui::march(format!("march-{i}"))).child(
+                        ui::mono(format!("layers {:.0}%", p * 100.0), 10.0).text_color(c(TEXT_2)),
+                    )
+                })
+                .when(plane.is_none() && self.viewer.surface.building(), |d| {
+                    d.child(ui::march("march-3d"))
+                })
                 .child(div().text_color(c(TEXT_3)).child(pos.to_uppercase()))
-                .children(active.then(|| {
-                    div()
-                        .text_color(c(TEXT_4))
-                        .child(format!("{:.2}×", self.viewer.zoom))
-                }));
+                .children(plane.map(|_| self.zoom_control(i, active, cx)));
             let mut frame = div()
+                .group(SharedString::from(format!("pane-{i}")))
                 .absolute()
                 .left(lp(f.x))
                 .top(lp(f.y))
@@ -3256,6 +3338,154 @@ impl VoxelBase {
                     .into_any_element(),
             );
         }
+        out.extend(self.minimaps_overlay(layout, cx));
+        out
+    }
+
+    /// − ●●●○○○ 4.0× + | FIT in a pane's title strip (always on the
+    /// active pane, on hover on the others).
+    fn zoom_control(&self, i: usize, active: bool, cx: &mut Context<Self>) -> AnyElement {
+        let z = self.viewer.zoom;
+        let steps = Viewer::ZOOM_STEPS;
+        let idx = steps.iter().filter(|&&s| s <= z * 1.001).count();
+        let lit = (idx * 6).div_ceil(steps.len());
+        let fit = (z - 1.0).abs() < 1e-6;
+        let label = if z >= 10.0 || (z - z.round()).abs() < 1e-6 {
+            format!("{z:.0}×")
+        } else {
+            format!("{z:.1}×")
+        };
+        let btn = |id: String, t: &'static str| {
+            div()
+                .id(SharedId(id))
+                .w(px(18.0))
+                .h(px(18.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.0))
+                .text_color(c(TEXT_2))
+                .cursor_pointer()
+                .hover(|s| s.bg(line(0.08)).text_color(c(TEXT)))
+                .child(t)
+        };
+        div()
+            .h(px(22.0))
+            .px(px(2.0))
+            .flex()
+            .items_center()
+            .gap(px(3.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(line(0.14))
+            .when(!active, |d| {
+                d.opacity(0.0)
+                    .group_hover(SharedString::from(format!("pane-{i}")), |s| s.opacity(1.0))
+            })
+            .child(btn(format!("zo-{i}"), "−").on_click(Self::act(cx, |v| v.zoom_step(-1))))
+            .child(
+                div().flex().gap(px(2.0)).children(
+                    (0..6).map(|k| ui::dot(if k < lit { c(TEXT) } else { line(0.18) }, 3.0)),
+                ),
+            )
+            .child(
+                div()
+                    .min_w(px(36.0))
+                    .flex()
+                    .justify_center()
+                    .child(ui::dots(label, 13.0).text_color(c(TEXT))),
+            )
+            .child(btn(format!("zi-{i}"), "+").on_click(Self::act(cx, |v| v.zoom_step(1))))
+            .child(div().w(px(1.0)).h(px(12.0)).bg(line(0.14)))
+            .child(
+                div()
+                    .id(SharedId(format!("zf-{i}")))
+                    .h(px(18.0))
+                    .px(px(5.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(3.0))
+                    .cursor_pointer()
+                    .when(fit, |d| d.bg(c(TEXT)).text_color(c(INK)))
+                    .when(!fit, |d| {
+                        d.text_color(c(TEXT_2)).hover(|s| s.bg(line(0.08)))
+                    })
+                    .child(ui::mono("fit", 9.0))
+                    .on_click(Self::act(cx, |v| v.reset_view())),
+            )
+            .into_any_element()
+    }
+
+    /// Mini maps while zoomed in: the whole slice, the visible part
+    /// outlined; drag to pan. Hidden while drawing.
+    fn minimaps_overlay(&self, layout: &Layout, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.viewer.zoom <= 1.01 || self.viewer.stroking() {
+            return Vec::new();
+        }
+        let s = self.scale as f32;
+        let size_dev = (MINIMAP as f64 * self.scale).round() as u32;
+        let mut out = Vec::new();
+        for (plane, image) in &self.minimaps {
+            let Some(&(_, r)) = layout.panes.iter().find(|(p, _)| p == plane) else {
+                continue;
+            };
+            let (x0, y0, x1, y1) = self.viewer.minimap_viewport(*plane, r, size_dev);
+            let k = 1.0 / s as f64;
+            let plane = *plane;
+            let left = (r.x + r.w) as f32 / s - MINIMAP - 10.0;
+            let top = (r.y + r.h) as f32 / s - MINIMAP - 10.0;
+            let pan = move |this: &mut Self, e_pos: gpui::Point<gpui::Pixels>| {
+                let lx = (f32::from(e_pos.x) - left) as f64 * this.scale;
+                let ly = (f32::from(e_pos.y) - top) as f64 * this.scale;
+                let map = this.viewer.minimap_view(plane, size_dev);
+                let w = map.pixel_to_world(lx, ly);
+                this.viewer.pan_to(plane, w);
+            };
+            let pan2 = pan;
+            out.push(
+                div()
+                    .id(SharedId(format!("minimap-{plane:?}")))
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .size(px(MINIMAP))
+                    .rounded(px(4.0))
+                    .bg(ca(ui::FROSTED, 0.9))
+                    .border_1()
+                    .border_color(line(0.14))
+                    .overflow_hidden()
+                    .occlude()
+                    .cursor_pointer()
+                    .child(img(image.clone()).size_full().opacity(0.65))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px((x0 * k) as f32))
+                            .top(px((y0 * k) as f32))
+                            .w(px(((x1 - x0) * k).max(3.0) as f32))
+                            .h(px(((y1 - y0) * k).max(3.0) as f32))
+                            .border_1()
+                            .border_color(c(TEXT))
+                            .rounded(px(2.0)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.minimap_drag = true;
+                            pan(this, e.position);
+                            this.changed(cx);
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                        if this.minimap_drag && e.pressed_button == Some(MouseButton::Left) {
+                            pan2(this, e.position);
+                            this.changed(cx);
+                        }
+                    }))
+                    .into_any_element(),
+            );
+        }
         out
     }
 }
@@ -3281,8 +3511,26 @@ impl From<SharedId> for gpui::ElementId {
 
 impl Render for VoxelBase {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for old in self.stale.drain(..) {
-            window.drop_image(old).ok();
+        let now = std::time::Instant::now();
+        let (old, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stale)
+            .into_iter()
+            .partition(|(t, _)| now.duration_since(*t) > Duration::from_millis(1000));
+        self.stale = keep;
+        for (_, img) in old {
+            window.drop_image(img).ok();
+        }
+        let title = match &self.image_path {
+            Some(_) => format!("VoxelBase — {}", self.breadcrumb_parts().join(" / ")),
+            None => "VoxelBase".to_string(),
+        };
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
+        // Native frame colours, once the window exists on screen.
+        if !self.chrome_applied {
+            self.chrome_applied = true;
+            chrome::apply(window);
         }
         let scale = window.scale_factor() as f64;
         let vp = window.viewport_size();
@@ -3316,10 +3564,24 @@ impl Render for VoxelBase {
                 })
                 .detach();
             }
-            for (_, _, old) in self.panes.drain(..) {
-                window.drop_image(old).ok();
-            }
+            let now = std::time::Instant::now();
+            self.stale
+                .extend(self.panes.drain(..).map(|(_, _, i)| (now, i)));
             self.raw = panes.iter().map(|(_, r, i)| (*r, i.clone())).collect();
+            // Mini maps (CPU, tiny) while zoomed in.
+            self.stale
+                .extend(self.minimaps.drain(..).map(|(_, i)| (now, i)));
+            // Only when shown this frame: GPUI panics when freeing an image
+            // it never painted.
+            if self.viewer.zoom > 1.01 && !self.viewer.stroking() {
+                let n = (MINIMAP as f64 * scale).round() as u32;
+                for (plane, _) in layout.panes {
+                    let view = self.viewer.minimap_view(plane, n);
+                    let img =
+                        render_cpu_palette(&*self.viewer.image, None, &view, &self.viewer.palette);
+                    self.minimaps.push((plane, to_render_image(img)));
+                }
+            }
             self.raw_serial += 1;
             self.panes = panes
                 .into_iter()
@@ -3346,7 +3608,7 @@ impl Render for VoxelBase {
                 .detach();
             }
             if let Some((_, old)) = self.surface.take() {
-                window.drop_image(old).ok();
+                self.stale.push((now, old));
             }
             self.surface = self.viewer.surface_image(layout.surface).map(|i| {
                 self.raw.push((layout.surface, i.clone()));
@@ -3355,7 +3617,7 @@ impl Render for VoxelBase {
             self.dirty = false;
         }
         let layout = self.layout();
-        self.update_ring_backdrop(&layout, window);
+        self.update_ring_backdrop(&layout);
         let s = scale as f32;
         let place = |r: Rect| {
             div()
@@ -3464,6 +3726,7 @@ impl Render for VoxelBase {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.minimap_drag = false;
                     // Also ends 3D drags and picks, which commit nothing.
                     this.viewer.pointer_up();
                     this.changed(cx);
@@ -3472,6 +3735,7 @@ impl Render for VoxelBase {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.minimap_drag = false;
                     // Also ends 3D drags and picks, which commit nothing.
                     this.viewer.pointer_up();
                     this.changed(cx);
@@ -3511,6 +3775,9 @@ impl Render for VoxelBase {
                     Some(MouseButton::Right) => Some(Button::Secondary),
                     _ => None,
                 };
+                if this.minimap_drag {
+                    return;
+                }
                 if this.viewer.pointer_move(&this.layout(), x, y, held) {
                     this.changed(cx);
                 }
@@ -3532,7 +3799,10 @@ impl Render for VoxelBase {
                     return;
                 }
                 if e.modifiers.control || e.modifiers.platform {
-                    this.viewer.zoom_by(1.1f64.powi(steps));
+                    // Around the pointer, as in image viewers.
+                    let (x, y) = Self::device_pos(window, e.position);
+                    this.viewer
+                        .zoom_at(&this.layout(), x, y, 1.1f64.powi(steps));
                     this.changed(cx);
                     return;
                 }
@@ -3565,7 +3835,7 @@ impl Render for VoxelBase {
                     root.child(self.loading_panel(&layout))
                 } else {
                     root.child(place(layout.inspector).child(self.inspector(cx)))
-                        .children(self.frames(&layout))
+                        .children(self.frames(&layout, cx))
                 }
             })
             .children(toast)
@@ -3580,6 +3850,20 @@ impl Render for VoxelBase {
 impl VoxelBase {
     /// DATASET / SUB-01 / SES-1 / T1W in a BIDS workspace, else the file.
     fn breadcrumb(&self) -> Div {
+        let parts = self.breadcrumb_parts();
+        let n = parts.len();
+        let mut row = div().flex().items_center().gap(px(8.0)).overflow_hidden();
+        for (k, p) in parts.into_iter().enumerate() {
+            if k > 0 {
+                row = row.child(ui::mono("/", 12.0).text_color(c(0x585A5A)));
+            }
+            row =
+                row.child(ui::mono(p, 12.0).text_color(c(if k + 1 == n { TEXT } else { TEXT_3 })));
+        }
+        row
+    }
+
+    fn breadcrumb_parts(&self) -> Vec<String> {
         let mut parts: Vec<String> = Vec::new();
         if let (Some(ws), Some(i)) = (&self.nav.ws, self.current_entry()) {
             let e = &ws.images[i];
@@ -3603,16 +3887,7 @@ impl VoxelBase {
         } else {
             parts.push(self.title.clone());
         }
-        let n = parts.len();
-        let mut row = div().flex().items_center().gap(px(8.0)).overflow_hidden();
-        for (k, p) in parts.into_iter().enumerate() {
-            if k > 0 {
-                row = row.child(ui::mono("/", 12.0).text_color(c(0x585A5A)));
-            }
-            row =
-                row.child(ui::mono(p, 12.0).text_color(c(if k + 1 == n { TEXT } else { TEXT_3 })));
-        }
-        row
+        parts
     }
 
     /// VOXELBASE as a dot matrix; hovering plays a generated animation
@@ -3753,10 +4028,10 @@ impl VoxelBase {
 
     /// Frosted glass under the quick ring: the panes behind it, blurred
     /// and tinted (GPUI has no backdrop filter; see `vb_app::backdrop`).
-    fn update_ring_backdrop(&mut self, layout: &Layout, window: &mut Window) {
+    fn update_ring_backdrop(&mut self, layout: &Layout) {
         let Some(m) = &self.menu else {
             if let Some((_, old)) = self.ring_backdrop.take() {
-                window.drop_image(old).ok();
+                self.stale.push((std::time::Instant::now(), old));
             }
             return;
         };
@@ -3797,7 +4072,7 @@ impl VoxelBase {
             (4.0 * s).round() as u32,
         );
         if let Some((_, old)) = self.ring_backdrop.replace((key, to_render_image(img))) {
-            window.drop_image(old).ok();
+            self.stale.push((std::time::Instant::now(), old));
         }
     }
 
@@ -4142,7 +4417,10 @@ fn main() -> ExitCode {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
                         title: Some("VoxelBase".into()),
-                        ..Default::default()
+                        // macOS: the window's ink shows through the title bar.
+                        appears_transparent: cfg!(target_os = "macos"),
+                        traffic_light_position: cfg!(target_os = "macos")
+                            .then(|| gpui::point(px(14.0), px(9.0))),
                     }),
                     ..Default::default()
                 },
@@ -4226,6 +4504,10 @@ fn main() -> ExitCode {
                             pins: palette::load_pins(),
                             open_section: 2,
                             tool_more: false,
+                            minimaps: Vec::new(),
+                            minimap_drag: false,
+                            window_title: "VoxelBase".into(),
+                            chrome_applied: false,
                         };
                         if initial.is_none() {
                             // The phantom: --save applies to it.

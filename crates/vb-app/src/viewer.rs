@@ -260,6 +260,15 @@ impl Viewer {
             0.0
         };
         v.label_steps = self.layer_params.layers as u32;
+        // Voxel grid from 8 screen pixels per voxel, fully in by 12.
+        let px_per_voxel = self
+            .image
+            .spacing()
+            .iter()
+            .cloned()
+            .fold(f64::INFINITY, f64::min)
+            / mm;
+        v.voxel_grid = (((px_per_voxel - 8.0) / 4.0).clamp(0.0, 1.0) * 0.35) as f32;
         v.crosshair = Some(self.cursor);
         v
     }
@@ -424,6 +433,86 @@ impl Viewer {
     pub fn zoom_by(&mut self, factor: f64) {
         self.zoom = (self.zoom * factor).clamp(0.5, 64.0);
         self.pan = self.cursor;
+    }
+
+    /// The zoom levels the − / + controls step through.
+    pub const ZOOM_STEPS: [f64; 11] = [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0];
+
+    /// Next zoom step up (`dir` > 0) or down from the current zoom,
+    /// around the crosshair.
+    pub fn zoom_step(&mut self, dir: i32) {
+        let z = self.zoom;
+        let next = if dir > 0 {
+            Self::ZOOM_STEPS
+                .iter()
+                .copied()
+                .find(|&s| s > z * 1.001)
+                .unwrap_or(64.0)
+        } else {
+            Self::ZOOM_STEPS
+                .iter()
+                .rev()
+                .copied()
+                .find(|&s| s < z / 1.001)
+                .unwrap_or(0.5)
+        };
+        self.zoom_by(next / z);
+    }
+
+    /// A stroke is being drawn.
+    pub fn stroking(&self) -> bool {
+        self.stroke.is_some()
+    }
+
+    /// Zoom by `factor` keeping the world point under device pixel (x, y)
+    /// where it is (wheel zoom). Outside a pane: around the crosshair.
+    pub fn zoom_at(&mut self, layout: &Layout, x: f64, y: f64, factor: f64) {
+        let Some((plane, w)) = self.world_at(layout, x, y) else {
+            return self.zoom_by(factor);
+        };
+        let old = self.zoom;
+        self.zoom = (self.zoom * factor).clamp(0.5, 64.0);
+        let k = old / self.zoom - 1.0;
+        // Move the pan in the pane's plane only.
+        let (u, v, _) = self.pane_frame(plane);
+        let d = [0, 1, 2].map(|a| self.pan[a] - w[a]);
+        let (du, dv) = (dot(d, u), dot(d, v));
+        self.pan = [0, 1, 2].map(|a| self.pan[a] + k * (du * u[a] + dv * v[a]));
+    }
+
+    /// Centre the panes (in `plane`) on world point `w`, keeping the zoom.
+    pub fn pan_to(&mut self, plane: Plane, w: [f64; 3]) {
+        let (u, v, _) = self.pane_frame(plane);
+        let d = [0, 1, 2].map(|a| w[a] - self.pan[a]);
+        let (du, dv) = (dot(d, u), dot(d, v));
+        self.pan = [0, 1, 2].map(|a| self.pan[a] + du * u[a] + dv * v[a]);
+    }
+
+    /// The whole slice of `plane` at the crosshair, fitted into a square
+    /// of `size` pixels (the mini map).
+    pub fn minimap_view(&self, plane: Plane, size: u32) -> View {
+        let (u, vv, n) = self.pane_frame(plane);
+        let d = self.image.dims().0.map(|d| (d as f64 - 1.0) / 2.0);
+        let mid = self.image.affine().apply(d);
+        let center = add(mid, n, dot([0, 1, 2].map(|a| self.cursor[a] - mid[a]), n));
+        let mm = self.extent / size.max(1) as f64;
+        let mut v = View::oblique(center, u, vv, mm, size.max(1), size.max(1));
+        v.window = self.window;
+        v.colormap = self.colormap;
+        v.label_opacity = 0.0;
+        v
+    }
+
+    /// Where the pane `rect` of `plane` shows, in mini-map pixels
+    /// (x0, y0, x1, y1).
+    pub fn minimap_viewport(&self, plane: Plane, rect: Rect, size: u32) -> (f64, f64, f64, f64) {
+        let view = self.view(plane, rect);
+        let map = self.minimap_view(plane, size);
+        let a = view.pixel_to_world(-0.5, -0.5);
+        let b = view.pixel_to_world(rect.w as f64 - 0.5, rect.h as f64 - 0.5);
+        let pa = map.world_to_pixel(a);
+        let pb = map.world_to_pixel(b);
+        (pa.0 as f64, pa.1 as f64, pb.0 as f64, pb.1 as f64)
     }
 
     pub fn reset_view(&mut self) {

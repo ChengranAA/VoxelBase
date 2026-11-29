@@ -22,7 +22,7 @@ pub(crate) struct Params {
     pub size: [u32; 4],
     /// lo, hi, label_opacity, sequential label steps
     pub window: [f32; 4],
-    /// crosshair column, row (-1 = none), unused, unused
+    /// crosshair column, row (-1 = none), voxel grid opacity ‰, unused
     pub cross: [i32; 4],
     /// Label brick grid: bricks along x, y, z, unused.
     pub grid: [u32; 4],
@@ -56,7 +56,12 @@ impl Params {
                 view.label_opacity,
                 view.label_steps as f32,
             ],
-            cross: [c[0], c[1], 0, 0],
+            cross: [
+                c[0],
+                c[1],
+                (view.voxel_grid.clamp(0.0, 1.0) * 1000.0) as i32,
+                0,
+            ],
             grid: [
                 dims[0].div_ceil(vb_core::BRICK_SIZE),
                 dims[1].div_ceil(vb_core::BRICK_SIZE),
@@ -199,6 +204,15 @@ pub(crate) fn shade(
                 if a > 0.0 {
                     c = mix(c, [u(0), u(8), u(16)], p.window[2] * a);
                 }
+            }
+        }
+        // Voxel grid: a line where the next pixel right or down is another
+        // voxel (exact for oblique planes too).
+        if p.cross[2] > 0 {
+            let other =
+                |d: usize| (0..3).any(|a| ((cont[a] + p.m[d][a]) + 0.5).floor() != vox[a] as f32);
+            if other(0) || other(1) {
+                c = mix(c, [0.0; 3], p.cross[2] as f32 / 1000.0);
             }
         }
     }

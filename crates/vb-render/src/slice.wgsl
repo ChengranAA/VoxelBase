@@ -118,6 +118,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
             }
         }
+        // Voxel grid: a line where the next pixel right or down is another voxel.
+        if p.cross.z > 0 {
+            let r = floor((cont + p.m0.xyz) + 0.5);
+            let d = floor((cont + p.m1.xyz) + 0.5);
+            if any(r != vox) || any(d != vox) {
+                c = mix(c, vec3<f32>(0.0), f32(p.cross.z) / 1000.0);
+            }
+        }
     }
     if i32(x) == p.cross.x || i32(y) == p.cross.y {
         c = mix(c, CROSSHAIR, CROSSHAIR_ALPHA);

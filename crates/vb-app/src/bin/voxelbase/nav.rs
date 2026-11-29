@@ -226,9 +226,15 @@ impl VoxelBase {
         self.title = title;
         self.geometry = geometry;
         // GPU images of the old file are dropped at the next frame.
-        self.stale.extend(self.panes.drain(..).map(|(_, _, i)| i));
-        self.stale.extend(self.surface.take().map(|(_, i)| i));
-        self.stale.extend(self.ring_backdrop.take().map(|(_, i)| i));
+        let now = std::time::Instant::now();
+        self.stale
+            .extend(self.panes.drain(..).map(|(_, _, i)| (now, i)));
+        self.stale
+            .extend(self.surface.take().map(|(_, i)| (now, i)));
+        self.stale
+            .extend(self.ring_backdrop.take().map(|(_, i)| (now, i)));
+        self.stale
+            .extend(self.minimaps.drain(..).map(|(_, i)| (now, i)));
         self.raw.clear();
         self.renaming = None;
         self.composing = None;
@@ -695,6 +701,7 @@ impl VoxelBase {
         let path = e.path.clone();
         let mut row = div()
             .id(SharedId(format!("file-{i}")))
+            .group(SharedString::from(format!("file-{i}")))
             .ml(px(18.0))
             .min_h(px(32.0))
             .px(px(8.0))
@@ -729,8 +736,27 @@ impl VoxelBase {
                 None if current => ui::mono("editing", 9.0)
                     .text_color(ca(INK, 0.6))
                     .into_any_element(),
-                None => ui::mono(mb(e.bytes), 10.0)
-                    .text_color(c(TEXT_4))
+                // Size, swapped for OPEN > on hover.
+                None => div()
+                    .relative()
+                    .child(
+                        ui::mono(mb(e.bytes), 10.0)
+                            .text_color(c(TEXT_4))
+                            .group_hover(SharedString::from(format!("file-{i}")), |s| {
+                                s.opacity(0.0)
+                            }),
+                    )
+                    .child(
+                        ui::mono("open >", 10.0)
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .text_color(c(TEXT))
+                            .opacity(0.0)
+                            .group_hover(SharedString::from(format!("file-{i}")), |s| {
+                                s.opacity(1.0)
+                            }),
+                    )
                     .into_any_element(),
             });
         row = row.child(line1);

@@ -44,6 +44,9 @@ pub struct View {
     /// Steps of the sequential label palette (labels at
     /// `SEQUENTIAL_LABEL_BASE + 1..=n`, e.g. cortical layers).
     pub label_steps: u32,
+    /// Opacity (0..1) of lines between voxels, drawn when zoomed in far
+    /// enough to see single voxels.
+    pub voxel_grid: f32,
     /// World point drawn as a crosshair.
     pub crosshair: Option<[f64; 3]>,
 }
@@ -98,6 +101,7 @@ impl View {
             colormap: Colormap::Gray,
             label_opacity: 0.5,
             label_steps: 0,
+            voxel_grid: 0.0,
             crosshair: None,
         }
     }

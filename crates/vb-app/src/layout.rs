@@ -95,14 +95,21 @@ impl Layout {
 
     /// Layout with the file navigator open (`drawer`) or closed.
     pub fn with_drawer(width: u32, height: u32, scale: f64, drawer: bool) -> Self {
+        Self::with_options(width, height, scale, drawer, 0.0)
+    }
+
+    /// [`Layout::with_drawer`] leaving `top_inset` logical px free at the
+    /// top (macOS: the transparent title bar with the traffic lights).
+    pub fn with_options(width: u32, height: u32, scale: f64, drawer: bool, top_inset: f64) -> Self {
         use chrome::*;
         let s = scale;
         let (w, h) = (width as f64, height as f64);
         let m = MARGIN * s;
         let g = GAP * s;
-        let header = Rect::from_f(m, m, w - m, m + HEADER_H * s);
+        let t = top_inset * s;
+        let header = Rect::from_f(m, t + m, w - m, t + m + HEADER_H * s);
         let footer = Rect::from_f(m, h - m - FOOTER_H * s, w - m, h - m);
-        let top = m + HEADER_H * s + g;
+        let top = t + m + HEADER_H * s + g;
         let bottom = h - m - FOOTER_H * s - g;
         let rail = Rect::from_f(m, top, m + RAIL_W * s, bottom);
         let inspector = Rect::from_f(w - m - INSPECTOR_W * s, top, w - m, bottom);

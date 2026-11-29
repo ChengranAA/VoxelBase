@@ -252,7 +252,18 @@ fn compare_panes(shot: &Image, expected: &Image) -> Result<(), String> {
     }
     let layout = Layout::new(W, H);
     for (plane, r) in layout.panes {
-        let d = crop(shot, r.x, r.y, r.w, r.h).diff(&crop(expected, r.x, r.y, r.w, r.h), TOL);
+        let mut got = crop(shot, r.x, r.y, r.w, r.h);
+        let want = crop(expected, r.x, r.y, r.w, r.h);
+        // The mini map (bottom-right, while zoomed in) is not part of the
+        // rendered slice: compare everything else.
+        let m = 92 + 10 + 1;
+        for y in r.h.saturating_sub(m)..r.h {
+            for x in r.w.saturating_sub(m)..r.w {
+                let i = (4 * (y * r.w + x)) as usize;
+                got.rgba[i..i + 4].copy_from_slice(&want.rgba[i..i + 4]);
+            }
+        }
+        let d = got.diff(&want, TOL);
         if d.bad_fraction() > MAX_BAD_FRACTION {
             return Err(format!(
                 "{plane:?} pane: {} of {} pixels differ (max {})",
@@ -317,7 +328,7 @@ fn gui_matches_viewer_logic() {
 
     // Zoom in and hide labels from the keyboard.
     s.key("plus");
-    model.zoom_by(1.25);
+    model.zoom_step(1);
     s.key("l");
     model.show_labels = false;
     s.capture_matching("zoom_hide_labels", &model.compose_cpu(W, H));
@@ -373,6 +384,9 @@ fn gui_matches_viewer_logic() {
     s.capture_matching("layers", &model.compose_cpu(W, H));
 
     // Grow the WM border with layers on: layers update with the edit.
+    // (Back to the fitted view first, so the border is on screen.)
+    s.key("0");
+    model.reset_view();
     for k in ["t", "t", "t", "2"] {
         s.key(k);
     }

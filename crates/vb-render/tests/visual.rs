@@ -51,7 +51,25 @@ fn cases(img: &Volume<f32>) -> Vec<Case> {
     let mut oblique = View::oblique(center, [0.8, 0.5, 0.3], [-0.2, 0.3, -1.0], 0.4, 160, 128);
     oblique.window = (500.0, 3200.0);
     oblique.label_opacity = 0.35;
+    // Zoomed in to single voxels, with the voxel grid, axis-aligned and oblique.
+    let mut grid = View::orthogonal(Plane::Axial, center, 0.06, 128, 128);
+    grid.window = (0.0, 3500.0);
+    grid.voxel_grid = 0.35;
+    let mut grid_oblique =
+        View::oblique(center, [0.8, 0.5, 0.3], [-0.2, 0.3, -1.0], 0.07, 128, 128);
+    grid_oblique.window = (0.0, 3500.0);
+    grid_oblique.voxel_grid = 0.35;
     vec![
+        Case {
+            name: "voxel_grid",
+            view: grid,
+            with_labels: true,
+        },
+        Case {
+            name: "voxel_grid_oblique",
+            view: grid_oblique,
+            with_labels: true,
+        },
         Case {
             name: "axial_labels",
             view: base(Plane::Axial),

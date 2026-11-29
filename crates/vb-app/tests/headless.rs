@@ -272,3 +272,44 @@ fn strokes_leaving_their_pane() {
             .unwrap_or_else(|e| panic!("{tool:?}: {e}"));
     }
 }
+
+/// Wheel zoom keeps the point under the pointer; the steps go through the
+/// design's levels; the mini map outlines what the pane shows.
+#[test]
+fn zoom_at_pointer_steps_and_minimap() {
+    let mut h = harness();
+    let (_, r) = h.layout.panes[0];
+    let (x, y) = (r.x as f64 + r.w as f64 * 0.7, r.y as f64 + r.h as f64 * 0.3);
+    for f in [1.1, 1.1, 2.0, 0.5, 4.0, 0.25] {
+        h.step(&Act::ZoomAt { x, y, factor: f })
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    h.step(&Act::ResetView).unwrap();
+    let mut seen = vec![h.v.zoom];
+    for _ in 0..12 {
+        h.step(&Act::ZoomStep(1)).unwrap();
+        seen.push(h.v.zoom);
+    }
+    assert_eq!(&seen[..11], &Viewer::ZOOM_STEPS[..]);
+    assert_eq!(h.v.zoom, 64.0);
+    h.step(&Act::ZoomStep(-1)).unwrap();
+    assert_eq!(h.v.zoom, 32.0);
+    // Mini map: at 4× the outline is about a quarter of the map's width.
+    h.step(&Act::ResetView).unwrap();
+    for _ in 0..4 {
+        h.step(&Act::ZoomStep(1)).unwrap();
+    }
+    assert_eq!(h.v.zoom, 4.0);
+    let (x0, _, x1, _) = h.v.minimap_viewport(vb_render::Plane::Axial, r, 92);
+    let frac = (x1 - x0) / 92.0;
+    let aspect = r.w as f64 / r.w.min(r.h) as f64;
+    assert!((frac - 0.25 * aspect).abs() < 0.05, "{frac}");
+    // Panning there moves the view, not the crosshair.
+    let c = h.v.cursor;
+    let w =
+        h.v.minimap_view(vb_render::Plane::Axial, 92)
+            .pixel_to_world(10.0, 10.0);
+    h.v.pan_to(vb_render::Plane::Axial, w);
+    assert_eq!(h.v.cursor, c);
+    h.check().unwrap();
+}

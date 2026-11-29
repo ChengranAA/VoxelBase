@@ -15,10 +15,12 @@
 
 use std::borrow::Cow;
 
+use gpui::prelude::FluentBuilder;
+
 use gpui::{
-    AnyElement, AssetSource, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, Svg, canvas,
-    div, point, px, rgba, size, svg,
+    AnimationExt, AnyElement, AssetSource, Div, ElementId, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Svg, canvas, div, point, px, rgba, size, svg,
 };
 
 // --- Colours --------------------------------------------------------------
@@ -361,6 +363,59 @@ pub fn dot(colour: Rgba, d: f32) -> Div {
         .rounded(px(d / 2.0))
         .bg(colour)
         .flex_none()
+}
+
+/// Determinate progress: `n` dots lit up to `frac`.
+pub fn dot_bar(frac: f32, n: usize, d: f32) -> Div {
+    div()
+        .flex()
+        .gap(px(d * 0.66))
+        .children((0..n).map(move |k| {
+            dot(
+                if (k as f32 + 0.5) / n as f32 <= frac {
+                    c(TEXT)
+                } else {
+                    line(0.16)
+                },
+                d,
+            )
+        }))
+}
+
+/// Indeterminate activity: five dots pulsing in a wave.
+pub fn march(id: impl Into<SharedString>) -> impl IntoElement {
+    let id: SharedString = id.into();
+    div().flex().gap(px(3.0)).children((0..5).map(move |k| {
+        dot(c(TEXT), 4.0).with_animation(
+            gpui::ElementId::Name(format!("{id}-{k}").into()),
+            gpui::Animation::new(std::time::Duration::from_millis(1200)).repeat(),
+            move |el, t| {
+                let phase = (t - k as f32 * 0.1).rem_euclid(1.0);
+                el.opacity(0.16 + 0.84 * (1.0 - (phase * 2.0 - 1.0).abs()))
+            },
+        )
+    }))
+}
+
+/// A paper tooltip: a name and its key.
+pub struct Tip(pub SharedString, pub SharedString);
+
+impl gpui::Render for Tip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .h(px(26.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .rounded(px(4.0))
+            .bg(c(TEXT))
+            .text_color(c(INK))
+            .child(mono(self.0.clone(), 10.0))
+            .when(!self.1.is_empty(), |d| {
+                d.child(mono(self.1.clone(), 10.0).opacity(0.6))
+            })
+    }
 }
 
 /// The ink ground with a faint 24 px dot grid (drawn, not an image).

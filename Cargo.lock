@@ -6570,6 +6570,7 @@ dependencies = [
  "gpui",
  "image",
  "log",
+ "raw-window-handle",
  "rayon",
  "vb-core",
  "vb-layers",
@@ -6578,6 +6579,8 @@ dependencies = [
  "vb-seg",
  "vb-store",
  "vb-sync",
+ "windows-sys 0.59.0",
+ "x11rb",
 ]
 
 [[package]]

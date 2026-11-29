@@ -55,6 +55,14 @@ pub enum Act {
         steps: i32,
     },
     Zoom(f64),
+    /// Wheel zoom at a point (ctrl / cmd + wheel).
+    ZoomAt {
+        x: f64,
+        y: f64,
+        factor: f64,
+    },
+    /// − / + buttons.
+    ZoomStep(i32),
     ResetView,
     Tool(Tool),
     Erase(bool),
@@ -185,6 +193,8 @@ impl Harness {
                 v.scroll(&l, x, y, steps);
             }
             Act::Zoom(f) => v.zoom_by(f),
+            Act::ZoomAt { x, y, factor } => v.zoom_at(&l, x, y, factor),
+            Act::ZoomStep(d) => v.zoom_step(d),
             Act::ResetView => v.reset_view(),
             Act::Tool(t) => v.edit.tool = t,
             Act::Erase(e) => v.edit.erase = e,
@@ -210,6 +220,17 @@ impl Harness {
     pub fn step(&mut self, a: &Act) -> Result<(), Violation> {
         let before = self.v.surface.camera.basis();
         self.v.surface.last_delta = (0.0, 0.0);
+        // Wheel zoom must keep the point under the pointer in place.
+        let anchor = match *a {
+            Act::ZoomAt { x, y, .. } => self.layout.pane_at(x, y).map(|(p, r)| {
+                let w = self
+                    .v
+                    .view(p, r)
+                    .pixel_to_world((x - r.x as f64).floor(), (y - r.y as f64).floor());
+                (p, r, x, y, w)
+            }),
+            _ => None,
+        };
         self.act(a);
         self.step += 1;
         let fail = |what: String| Violation {
@@ -236,6 +257,18 @@ impl Harness {
                         budget.to_degrees()
                     )));
                 }
+            }
+        }
+        if let Some((p, r, x, y, w)) = anchor {
+            let (px, py) = self.v.view(p, r).world_to_pixel(w);
+            let (ex, ey) = (
+                (x - r.x as f64).floor() as i64,
+                (y - r.y as f64).floor() as i64,
+            );
+            if (px - ex).abs() > 1 || (py - ey).abs() > 1 {
+                return Err(fail(format!(
+                    "wheel zoom moved the point under the pointer from ({ex}, {ey}) to ({px}, {py})"
+                )));
             }
         }
         if self.compose_every > 0 && self.step.is_multiple_of(self.compose_every) {
@@ -501,7 +534,18 @@ impl Scenario {
                             steps,
                         }
                     }
-                    10 => Act::Zoom([0.01, 0.5, 0.8, 1.25, 2.0, 100.0][rng.below(6)]),
+                    10 => match rng.below(3) {
+                        0 => Act::Zoom([0.01, 0.5, 0.8, 1.25, 2.0, 100.0][rng.below(6)]),
+                        1 => {
+                            let (x, y) = point(&mut rng);
+                            Act::ZoomAt {
+                                x,
+                                y,
+                                factor: [0.5, 0.9, 1.1, 2.0][rng.below(4)],
+                            }
+                        }
+                        _ => Act::ZoomStep(if rng.chance(0.5) { 1 } else { -1 }),
+                    },
                     11 => {
                         let tools = [
                             Tool::Navigate,

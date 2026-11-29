@@ -8,7 +8,7 @@ license.workspace = true
 [features]
 default = ["gui"]
 # The GPUI shell. Disable to test the viewer logic without building GPUI.
-gui = ["dep:gpui", "dep:image", "dep:env_logger", "dep:log"]
+gui = ["dep:gpui", "dep:image", "dep:env_logger", "dep:log", "dep:x11rb", "dep:windows-sys", "dep:raw-window-handle"]
 
 [dependencies]
 vb-core.workspace = true
@@ -23,6 +23,14 @@ gpui = { version = "0.2.2", optional = true }
 image = { version = "0.25", default-features = false, optional = true }
 env_logger = { version = "0.11", optional = true }
 log = { version = "0.4", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+
+# Native window colours (title bar in the app's ink).
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
 
 [[bin]]
 name = "voxelbase"
