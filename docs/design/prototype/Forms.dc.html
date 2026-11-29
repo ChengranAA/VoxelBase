@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Dot forms</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.f-circle{border-radius:50%}
+.f-square{border-radius:1px}
+.f-diamond{border-radius:1px;transform:rotate(45deg) scale(.85)}
+.f-ring{border-radius:50%;background:transparent!important;box-shadow:inset 0 0 0 1.5px #F4F4F4}
+.f-dash{border-radius:1px;height:2px!important;width:12px!important}
+.f-cross{background:transparent!important;position:relative}
+.f-cross::before,.f-cross::after{content:"";position:absolute;background:#F4F4F4;border-radius:1px}
+.f-cross::before{left:0;right:0;top:40%;height:20%}
+.f-cross::after{top:0;bottom:0;left:40%;width:20%}
+/* demos */
+@keyframes filings{0%,100%{transform:rotate(var(--a)) scaleX(1);border-radius:50%;width:3px}35%{transform:rotate(var(--a)) scaleX(1);border-radius:1px;width:9px}70%{border-radius:50%;width:3px}}
+.d-filings span{animation:filings 2.4s ease-in-out infinite;animation-delay:var(--t)}
+@keyframes swell{0%,100%{transform:scale(.5);opacity:.35}50%{transform:scale(1.25);opacity:1}}
+.d-swell span{animation:swell 1.25s ease-in-out infinite;animation-delay:var(--t)}
+@keyframes glyphs{0%,30%,100%{border-radius:50%;transform:rotate(0)}45%{border-radius:1px;transform:rotate(45deg) scale(.85)}60%{border-radius:1px;transform:rotate(0)}75%{border-radius:50%;transform:scale(.6)}}
+.d-glyphs span{animation:glyphs 2.8s ease-in-out infinite;animation-delay:var(--t)}
+@keyframes runner{0%{transform:translateX(-40px) scaleX(.3);opacity:0}20%{opacity:1}100%{transform:translateX(240px) scaleX(1);opacity:0}}
+.d-run span{animation:runner 1.25s cubic-bezier(.4,0,.2,1) infinite;animation-delay:var(--t)}
+@keyframes ringpulse{0%,100%{transform:scale(1);box-shadow:inset 0 0 0 5px #C8102E}35%{transform:scale(2);box-shadow:inset 0 0 0 1px #C8102E}}
+.d-notice span{animation:ringpulse 1.25s ease-out infinite}
+@keyframes ringrun{0%,100%{box-shadow:inset 0 0 0 3px rgba(244,244,244,.5)}40%{box-shadow:inset 0 0 0 1px #F4F4F4;transform:scale(1.4)}}
+.d-cadence span{animation:ringrun 1.9s ease-out infinite;animation-delay:var(--t)}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1000px; box-sizing: border-box; padding: 40px; background-color: #040404; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+
+  <div style="display: grid; grid-template-columns: 1fr 1.2fr; gap: 40px; align-items: end">
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">DOT FORMS · 点的形状与大小</span>
+      <span style="font-size: 26px; line-height: 1.35">每个点都可以有自己的形状、大小、角度和位移。</span>
+      <span style="font-size: 13px; line-height: 1.65; color: #B1B3B3">点阵模块已经支持（vb_app::dots::Form，已实现、已测试）。点的形状变化本身就是一种程序生成的语汇：圆是静止，方是确定，菱形是过渡，环是空着/等待，短划是方向，十字是标记。下面是可以用上它的地方，请挑。</span>
+    </div>
+    <div style="display: flex; gap: 26px; align-items: center; padding: 22px; background: #131313; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px">
+      <sc-for list="{{shapes}}" as="sh" hint-placeholder-count="6">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 10px">
+          <span style="height: 22px; display: grid; place-items: center"><span class="{{sh.cls}}" style="display: block; width: 12px; height: 12px; background: #F4F4F4"></span></span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #9B9D9D">{{sh.name}}</span>
+          <span style="font-size: 11px; color: #858787">{{sh.zh}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px">
+    <sc-for list="{{uses}}" as="u" hint-placeholder-count="6">
+      <section style="display: flex; flex-direction: column; gap: 12px; padding: 16px; background: #131313; border: 1px solid {{u.border}}; border-radius: 8px; min-height: 250px; box-sizing: border-box">
+        <div style="display: flex; align-items: baseline; gap: 10px">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px">{{u.n}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em">{{u.name}}</span>
+          <span style="flex: 1 1 auto"></span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: {{u.tagc}}">{{u.tag}}</span>
+        </div>
+        <div class="{{u.cls}}" role="img" aria-label="{{u.alt}}" style="height: 92px; position: relative; overflow: hidden; display: grid; grid-template-columns: repeat({{u.cols}}, 1fr); align-items: center; justify-items: center; background: #0A0A0A; border-radius: 6px; padding: 8px 12px">
+          <sc-for list="{{u.dots}}" as="d" hint-placeholder-count="40"><span style="display: block; width: {{d.s}}px; height: {{d.s}}px; background: {{d.c}}; border-radius: 50%; --a: {{d.a}}deg; --t: {{d.t}}ms"></span></sc-for>
+        </div>
+        <span style="font-size: 12px; line-height: 1.5">{{u.where}}</span>
+        <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">{{u.how}}</span>
+      </section>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const P = '#F4F4F4', D = 'rgba(244,244,244,0.45)', R = '#C8102E';
+    const grid = (cols, rows, fn) => Array.from({ length: cols * rows }, (_, i) => fn(i % cols, Math.floor(i / cols), i));
+    return {
+      shapes: [
+        { cls: 'f-circle', name: 'CIRCLE', zh: '静止' },
+        { cls: 'f-square', name: 'SQUARE', zh: '确定' },
+        { cls: 'f-diamond', name: 'DIAMOND', zh: '过渡' },
+        { cls: 'f-ring', name: 'RING', zh: '空 / 等待' },
+        { cls: 'f-dash', name: 'DASH', zh: '方向' },
+        { cls: 'f-cross', name: 'CROSS', zh: '标记' }
+      ],
+      uses: [
+        { n: '1', name: 'FILINGS', tag: 'RECOMMENDED', tagc: P, border: 'rgba(244,244,244,0.4)', cls: 'd-filings', cols: 10, alt: 'Dots near the pointer turn into short strokes circling it',
+          where: '预备区的扰动：指针附近的点变成短划，绕着指针排成一圈（像磁场里的铁屑），离开后缩回圆点。',
+          how: '在“轻微扰动”上加形状：推开的同时变成沿切线的 DASH，尺寸 1 → 2.5。',
+          dots: grid(10, 4, (x, y) => ({ c: D, s: 3, a: Math.round(Math.atan2(y - 1.5, x - 4.5) * 180 / Math.PI + 90), t: Math.round(Math.hypot(x - 4.5, y - 1.5) * 90) })) },
+        { n: '2', name: 'SWELL', tag: 'RECOMMENDED', tagc: P, border: 'rgba(244,244,244,0.4)', cls: 'd-swell', cols: 12, alt: 'A row of dots swelling and shrinking in a wave',
+          where: '所有“等待”的点阵波（标题条底边、状态线任务、march）：用大小起伏代替明暗。',
+          how: '点径 0.5 ↔ 1.25 倍，两拍一遍；比闪烁更像呼吸，也更容易一眼看出“在动”。',
+          dots: grid(12, 1, (x) => ({ c: P, s: 7, a: 0, t: x * 90 })) },
+        { n: '3', name: 'GLYPH SHIFT', tag: 'OPTION', tagc: '#9B9D9D', border: 'rgba(255,255,255,0.1)', cls: 'd-glyphs', cols: 10, alt: 'Dots of the wordmark change shape in waves',
+          where: '字标悬停：乱码阶段的点在 圆 → 菱形 → 方 → 小圆 之间变形，再归位。',
+          how: '形状随生命游戏的代数变化；归位时全部回到圆。',
+          dots: grid(10, 3, (x, y) => ({ c: P, s: 7, a: 0, t: (x + y * 3) * 70 })) },
+        { n: '4', name: 'DASH RUN', tag: 'OPTION', tagc: '#9B9D9D', border: 'rgba(255,255,255,0.1)', cls: 'd-run', cols: 1, alt: 'Short strokes running along a strip',
+          where: '换文件时标题条底边那一行：点拉长成短划跑过去。',
+          how: '跑动的点按速度拉长（DASH，长度随速度），停下变回圆点。',
+          dots: grid(1, 1, () => ({ c: P, s: 4, a: 0, t: 0 })).concat(grid(1, 2, (x, y) => ({ c: D, s: 3, a: 0, t: 160 + y * 160 }))) },
+        { n: '5', name: 'RING NOTICE', tag: 'OPTION', tagc: '#9B9D9D', border: 'rgba(255,255,255,0.1)', cls: 'd-notice', cols: 1, alt: 'A red dot opening into a ring and back',
+          where: '@我：Glyph 的红点张开成一个红环再收回。',
+          how: '实心 → 环 → 实心，一次，两拍。比单纯放大更容易察觉，又不闪。',
+          dots: [{ c: 'transparent', s: 10, a: 0, t: 0 }] },
+        { n: '6', name: 'RING CADENCE', tag: 'OPTION', tagc: '#9B9D9D', border: 'rgba(255,255,255,0.1)', cls: 'd-cadence', cols: 14, alt: 'Dots opening into rings one after another',
+          where: '保存：顶栏那一行涟漪经过的点短暂变成环。',
+          how: '涟漪的波前处 圆 → 环 → 圆，读起来像“落下”。',
+          dots: grid(14, 1, (x) => ({ c: 'transparent', s: 7, a: 0, t: (13 - x) * 80 })) }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
