@@ -2193,7 +2193,7 @@ impl VoxelBase {
         let mut rows = vec![vec![off; 8]; 3];
         let Some(s) = self.session.as_ref() else {
             rows[0][0] = ON;
-            return (rows, "SOLO · NOT SHARED".into(), true);
+            return (rows, "SOLO".into(), true);
         };
         let pending = s.pending();
         let for_me = self.viewer.notes_for_me();
@@ -2242,21 +2242,29 @@ impl VoxelBase {
         (rows, words.join(" · "), live)
     }
 
-    /// Calm header: the wordmark, the file's name, the Glyph and Save.
-    /// The path and geometry appear on hovering the name, the Glyph's
-    /// sentence on hovering the Glyph; undo / redo live in ⌘Z and ⌘K.
+    /// The header: wordmark; where I am (the full path, dim, the image in
+    /// paper); the grid in reference grey; who is here in a few words and
+    /// the Glyph; Save with the number of unsaved edits.
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let parts = self.breadcrumb_parts();
-        let name = parts.last().cloned().unwrap_or_default();
-        let mut path: Vec<String> = parts[..parts.len().saturating_sub(1)].to_vec();
-        path.push(self.geometry.clone());
+        let n = parts.len();
+        let mut grid = self.geometry.clone();
         if let Some(f) = &self.fourd {
-            path.push(format!("{} vol · tr {:.1} s", f.series.frames, f.series.tr));
+            grid = format!("{grid} · {} vol · tr {:.1} s", f.series.frames, f.series.tr);
         }
         let (rows, sentence, live) = self.glyph_state();
-        let unsaved = self.unsaved();
+        let unsaved = if self.unsaved() {
+            self.viewer
+                .seg
+                .undo_depth()
+                .abs_diff(self.saved_at.0)
+                .max(1)
+        } else {
+            0
+        };
         let swell = motion::Motion::playing(&self.motion.notice)
             .map_or(1.0, |(ph, p)| ph.live_scale(p));
+        let arrive = motion::Motion::playing(&self.motion.arrive);
         // After a save: one ripple along the header's lower edge, from Save.
         let cadence = motion::Motion::playing(&self.motion.cadence).map(|(ph, p)| {
             let w = self.layout().header.w as f32 / self.scale as f32 - 28.0;
@@ -2272,6 +2280,30 @@ impl VoxelBase {
                         .animate(),
                 )
         });
+        // The path, the image's name settling in when it has just arrived.
+        let mut crumbs = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .min_w_0()
+            .overflow_hidden();
+        let mut at = 0usize;
+        for (k, p) in parts.into_iter().enumerate() {
+            if k > 0 {
+                crumbs = crumbs.child(ui::mono("/", 11.0).text_color(c(0x585A5A)));
+            }
+            let colour = c(if k + 1 == n { TEXT } else { TEXT_4 });
+            let start = at;
+            at += p.chars().count();
+            crumbs = crumbs.child(match arrive {
+                Some((ph, prog)) => {
+                    ui::mono_settling(p, 11.0, move |i| motion::settle(ph, prog, start + i))
+                        .text_color(colour)
+                }
+                None => ui::mono(p, 11.0).text_color(colour),
+            });
+        }
+        // (The title strips' runs keep redrawing while this settles.)
         ui::glass(8.0)
             .relative()
             .children(cadence)
@@ -2283,41 +2315,22 @@ impl VoxelBase {
             .pl(px(14.0))
             .pr(px(7.0))
             .child(self.wordmark(cx))
+            .child(div().w(px(1.0)).h(px(16.0)).bg(line(0.16)).flex_none())
+            .child(crumbs)
             .child(
-                div()
-                    .id("file-name")
-                    .group("file-name")
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(div().w(px(1.0)).h(px(16.0)).bg(line(0.16)))
-                    .child(ui::mono(name, 12.0).text_color(c(TEXT)).flex_none())
-                    .child(
-                        ui::mono(path.join(" · "), 11.0)
-                            .text_color(c(TEXT_4))
-                            .whitespace_nowrap()
-                            .opacity(0.0)
-                            .group_hover("file-name", |s| s.opacity(1.0)),
-                    ),
+                ui::mono(grid, 10.0)
+                    .text_color(c(TEXT_4))
+                    .whitespace_nowrap(),
             )
             .child(div().flex_1())
             .child(
                 div()
                     .id("glyph")
-                    .group("glyph")
                     .flex()
                     .items_center()
                     .gap(px(10.0))
                     .cursor_pointer()
-                    .child(
-                        ui::mono(sentence, 10.0)
-                            .text_color(c(TEXT_2))
-                            .whitespace_nowrap()
-                            .opacity(0.0)
-                            .group_hover("glyph", |s| s.opacity(1.0)),
-                    )
+                    .child(ui::mono(sentence, 10.0).text_color(c(TEXT_3)).whitespace_nowrap())
                     .child(ui::glyph(&rows, swell).opacity(
                         if self.session.is_some() && !live {
                             0.4
@@ -2333,16 +2346,23 @@ impl VoxelBase {
             .child(
                 ui::primary("save")
                     .h(px(30.0))
-                    .px(px(12.0))
+                    .pl(px(12.0))
+                    .pr(px(if unsaved > 0 { 8.0 } else { 12.0 }))
+                    .gap(px(8.0))
                     .text_size(px(11.0))
                     .child("SAVE")
-                    .when(unsaved, |d| {
+                    .when(unsaved > 0, |d| {
                         d.child(
                             div()
-                                .absolute()
-                                .top(px(4.0))
-                                .right(px(4.0))
-                                .child(ui::dot(c(INK), 4.0)),
+                                .min_w(px(16.0))
+                                .h(px(16.0))
+                                .px(px(4.0))
+                                .rounded(px(8.0))
+                                .bg(c(INK))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(ui::dots(unsaved.to_string(), 10.0).text_color(c(ui::SIGNAL))),
                         )
                     })
                     .tooltip(|_, cx| cx.new(|_| ui::Tip("save".into(), "⌘S".into())).into())
@@ -2384,9 +2404,12 @@ impl VoxelBase {
                     })),
             );
         for (i, (id, icon, key, tool)) in tools.into_iter().enumerate() {
+            // Hairlines between files · view · edit.
+            if i < 2 {
+                rail = rail.child(div().w(px(20.0)).h(px(1.0)).my(px(4.0)).bg(line(0.12)));
+            }
             rail = rail.child(
                 ui::tool(id, icon, e.tool == tool)
-                    .when(i == 0, |d| d.mt(px(10.0)))
                     .tooltip(move |_, cx| {
                         let name = vb_app::commands::all()
                             .into_iter()
@@ -2454,126 +2477,6 @@ impl VoxelBase {
     fn inspector(&self, cx: &mut Context<Self>) -> Div {
         let v = &self.viewer;
         let e = &v.edit;
-        let mono = |t: String| div().font_family(ui::MONO).text_color(c(TEXT)).child(t);
-
-        // 01 Cursor
-        let w = v.cursor;
-        let voxel = v.cursor_voxel();
-        let mut readouts = div()
-            .px(px(14.0))
-            .pb(px(12.0))
-            .flex()
-            .flex_col()
-            .gap(px(7.0));
-        let axis = |k: &'static str, x: f64| {
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(ui::mono(k, 10.0).text_color(c(TEXT_4)))
-                .child(ui::dots(format!("{x:.2}"), 24.0).text_color(c(TEXT)))
-        };
-        readouts = readouts.child(
-            div()
-                .flex()
-                .gap(px(8.0))
-                .pb(px(8.0))
-                .mb(px(2.0))
-                .border_b_1()
-                .border_color(line(0.08))
-                .child(axis("x", w[0]))
-                .child(axis("y", w[1]))
-                .child(axis("z", w[2])),
-        );
-        match voxel {
-            Some(p) => {
-                let label = v.labels().label(p);
-                let (lname, lcol) = if label == 0 {
-                    ("—".to_string(), 0x6E757D)
-                } else {
-                    let [r, g, b] = v.palette.get(label).0;
-                    (
-                        format!("{label} · {}", v.label_name(label)),
-                        ((r as u32) << 16) | ((g as u32) << 8) | b as u32,
-                    )
-                };
-                // Design row: VOX i j k · INT value · THK mm (when known).
-                let kv = |k: &str, val: String| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(ui::mono(k.to_string(), 11.0).text_color(c(TEXT_3)))
-                        .child(
-                            div()
-                                .font_family(ui::MONO)
-                                .text_size(px(12.0))
-                                .text_color(c(TEXT))
-                                .child(val),
-                        )
-                };
-                readouts = readouts
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_x(px(16.0))
-                            .gap_y(px(6.0))
-                            .child(kv("vox", format!("{} {} {}", p[0], p[1], p[2])))
-                            .child(kv("int", format!("{:.0}", v.image.value(p))))
-                            .children(
-                                v.thickness_at_cursor()
-                                    .map(|t| kv("thk", format!("{t:.2} mm"))),
-                            ),
-                    )
-                    .child(ui::readout(
-                        "label",
-                        if label == 0 {
-                            mono("—".into())
-                        } else {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(ui::swatch(lcol, false))
-                                .child(lname)
-                        },
-                    ));
-                let depth = match v.layer_field() {
-                    Some(f) => match f.depth(p) {
-                        Some(d) => {
-                            format!("第 {} / {} 层 · {:.2}", f.layer(p), f.params().layers, d)
-                        }
-                        None => "不在皮层内".into(),
-                    },
-                    None => "开启分层后显示".into(),
-                };
-                readouts = readouts.child(ui::readout(
-                    "depth",
-                    div().text_color(c(TEXT_2)).child(depth),
-                ));
-            }
-            None => {
-                readouts = readouts.child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(c(TEXT_3))
-                        .child("十字线在体积外"),
-                )
-            }
-        }
-        let cursor = ui::card()
-            .child(ui::section_head(
-                "01",
-                "cursor",
-                Some(
-                    ui::mono("world · mm", 10.0)
-                        .text_color(c(TEXT_4))
-                        .into_any_element(),
-                ),
-            ))
-            .child(readouts);
 
         // 02 Tool
         let tool_name = match e.tool {
@@ -3027,20 +2930,18 @@ impl VoxelBase {
         // The pen (always), the page dots, then at most one open page.
         let sample = self.fourd.as_ref().is_some_and(|f| f.sample_mode);
         let mut pages: Vec<(u8, &'static str, bool)> = vec![
-            (1, "cursor", false),
             (2, "tool", false),
             (3, "layers", false),
-            (5, "surface qc", qc_alert),
+            (5, "qc", qc_alert),
             (6, "notes", notes_alert),
             (4, "collab", collab_alert),
         ];
         if sample {
-            pages.push((9, "time course", false));
-            pages.push((10, "laminar profile", false));
+            pages.push((9, "course", false));
+            pages.push((10, "profile", false));
         }
         let open = self.open_section;
         let card: Option<AnyElement> = match open {
-            1 => Some(self.page(1, cursor, cx)),
             2 => Some(self.page(2, tool, cx)),
             3 => Some(self.page(3, layers, cx)),
             5 => Some(self.page(5, self.qc_card(cx), cx)),
@@ -3056,40 +2957,44 @@ impl VoxelBase {
         };
         let pager = ui::glass(8.0)
             .flex_none()
-            .px(px(10.0))
-            .py(px(8.0))
-            .flex()
-            .flex_wrap()
-            .justify_between()
-            .gap_y(px(4.0))
+            .p(px(6.0))
+            .grid()
+            .grid_cols(5)
+            .gap(px(2.0))
             .children(pages.into_iter().map(|(n, name, alert)| {
                 let on = open == n;
                 div()
                     .id(SharedId(format!("page-{n}")))
                     .relative()
-                    .size(px(30.0))
+                    .h(px(40.0))
                     .flex()
+                    .flex_col()
                     .items_center()
                     .justify_center()
+                    .gap(px(3.0))
                     .rounded(px(4.0))
                     .cursor_pointer()
                     .when(on, |d| d.bg(c(TEXT)))
                     .when(!on, |d| d.hover(|s| s.bg(line(0.08))))
-                    .child(ui::dots(format!("{n:02}"), 12.0).text_color(if on {
+                    .child(ui::dots(format!("{n:02}"), 11.0).text_color(if on {
                         c(INK)
                     } else {
                         c(TEXT_3)
+                    }))
+                    .child(ui::mono(name, 8.0).text_color(if on {
+                        ca(INK, 0.7)
+                    } else {
+                        c(TEXT_4)
                     }))
                     .when(alert, |d| {
                         d.child(
                             div()
                                 .absolute()
-                                .top(px(3.0))
-                                .right(px(3.0))
+                                .top(px(4.0))
+                                .right(px(5.0))
                                 .child(ui::dot(c(LIVE), 4.0)),
                         )
                     })
-                    .tooltip(move |_, cx| cx.new(|_| ui::Tip(name.into(), "".into())).into())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.open_section = if this.open_section == n { 0 } else { n };
                         cx.notify();
@@ -3104,6 +3009,7 @@ impl VoxelBase {
                 .flex_col()
                 .gap(px(8.0))
                 .child(self.pen_card(cx))
+                .child(self.cursor_card())
                 .child(pager)
                 // A page arrives within one beat (ARRIVE, short form).
                 .children(card.map(|card| {
@@ -3118,6 +3024,113 @@ impl VoxelBase {
         )
     }
 
+    /// Where the crosshair is and what is under it, always in view:
+    /// x y z, the value, the label and the cortical depth.
+    fn cursor_card(&self) -> Div {
+        let v = &self.viewer;
+        let w = v.cursor;
+        let axis = |k: &'static str, x: f64| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(ui::mono(k, 9.0).text_color(c(TEXT_4)))
+                .child(ui::dots(format!("{x:.2}"), 18.0).text_color(c(TEXT)))
+        };
+        let row = |k: &'static str, body: AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_size(px(12.0))
+                .child(div().w(px(44.0)).flex_none().child(ui::mono(k, 9.0).text_color(c(TEXT_4))))
+                .child(body)
+        };
+        let mut card = ui::glass(8.0)
+            .flex_none()
+            .px(px(16.0))
+            .py(px(14.0))
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(
+                div()
+                    .grid()
+                    .grid_cols(3)
+                    .gap(px(8.0))
+                    .child(axis("x", w[0]))
+                    .child(axis("y", w[1]))
+                    .child(axis("z", w[2])),
+            )
+            .child(div().h(px(1.0)).bg(line(0.08)));
+        match v.cursor_voxel() {
+            Some(p) => {
+                let label = v.labels().label(p);
+                let value = v.image.value(p);
+                card = card.child(row(
+                    "value",
+                    div()
+                        .font_family(ui::MONO)
+                        .text_color(c(TEXT))
+                        .child(if value.abs() >= 100.0 {
+                            format!("{value:.0}")
+                        } else {
+                            format!("{value:.3}")
+                        })
+                        .into_any_element(),
+                ));
+                card = card.child(row(
+                    "label",
+                    if label == 0 {
+                        div().text_color(c(TEXT_4)).child("—").into_any_element()
+                    } else {
+                        let [r, g, b] = v.palette.get(label).0;
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(
+                                div()
+                                    .size(px(8.0))
+                                    .flex_none()
+                                    .rounded(px(2.0))
+                                    .bg(c(((r as u32) << 16) | ((g as u32) << 8) | b as u32)),
+                            )
+                            .child(format!("{label} · {}", v.label_name(label)))
+                            .into_any_element()
+                    },
+                ));
+                let depth = match v.layer_field() {
+                    Some(f) => match f.depth(p) {
+                        Some(d) => format!("第 {} / {} 层 · {:.2}", f.layer(p), f.params().layers, d),
+                        None => "不在皮层内".into(),
+                    },
+                    None => "分层未开启 · Y".into(),
+                };
+                let depth = match v.thickness_at_cursor() {
+                    Some(t) => format!("{depth} · {t:.2} mm"),
+                    None => depth,
+                };
+                card = card.child(row(
+                    "depth",
+                    div().text_color(c(TEXT_2)).child(depth).into_any_element(),
+                ));
+            }
+            None => {
+                card = card.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(c(TEXT_3))
+                        .child("十字线在体积外"),
+                );
+            }
+        }
+        card
+    }
+
     /// The pen: the current label and brush size, always in view. Click
     /// for the tool page.
     fn pen_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3126,6 +3139,12 @@ impl VoxelBase {
         let [r, g, b] = v.palette.get(e.label).0;
         let colour = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
         let erasing = e.erase && matches!(e.tool, Tool::Paint(_) | Tool::Fill | Tool::Lasso);
+        // The tool and where it acts, in a few letters.
+        let mode = format!(
+            "{} · {}",
+            e.tool.name(),
+            if e.three_d { "3d" } else { "2d" }
+        );
         // Radius 0.2–30 mm on a log scale of 20 dots.
         let lit = ((e.radius_mm / 0.2).ln() / (150f64).ln() * 20.0)
             .round()
@@ -3153,6 +3172,8 @@ impl VoxelBase {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_size(px(15.0))
                             .text_color(c(TEXT))
                             .whitespace_nowrap()
@@ -3162,7 +3183,8 @@ impl VoxelBase {
                             } else {
                                 v.label_name(e.label)
                             }),
-                    ),
+                    )
+                    .child(ui::mono(mode, 10.0).text_color(c(TEXT_3))),
             )
             .child(
                 div()
@@ -3170,7 +3192,11 @@ impl VoxelBase {
                     .items_end()
                     .gap(px(6.0))
                     .child(ui::dots(format!("{:.1}", e.radius_mm), 40.0).text_color(c(TEXT)))
-                    .child(ui::mono("mm", 10.0).pb(px(5.0)).text_color(c(TEXT_4))),
+                    .child(ui::mono("mm", 10.0).pb(px(5.0)).text_color(c(TEXT_4)))
+                    .child(div().flex_1())
+                    .when(!e.overwrite, |d| {
+                        d.child(ui::mono("keep others", 10.0).pb(px(5.0)).text_color(c(TEXT_4)))
+                    }),
             )
             .child(
                 ui::field(vb_app::dots::DotField::scale(20, lit, vb_app::dots::Ink::Faint(0.14)))
@@ -3183,82 +3209,119 @@ impl VoxelBase {
             }))
     }
 
-    /// Background work as a chip floating over the views: present only
-    /// while something runs (or a one-line notice is showing), then gone.
-    /// Replaces the status bar.
-    fn job_chip(&self, layout: &Layout) -> Option<AnyElement> {
+    /// The status line: quiet facts that change as you work, on the
+    /// ground without a panel. Left: the renderer, background work and the
+    /// latest notice; right: the current tool's gestures.
+    fn status_line(&self) -> Div {
         let v = &self.viewer;
-        let jobs: Vec<&str> = [
-            (v.layers_progress().is_some(), "layers"),
-            (v.thickness_building(), "thickness"),
-            (v.surface.building(), "mesh"),
-            (self.nav.opening.is_some(), "opening"),
-            (
-                self.fourd.as_ref().is_some_and(|f| f.means_job.is_some()),
-                "4d means",
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(on, name)| on.then_some(name))
-        .collect();
-        let notice = v.notice.clone();
-        if jobs.is_empty() && notice.is_none() {
-            return None;
-        }
-        let s = self.scale as f32;
-        let (x0, x1) = (
-            layout.frames[0].x as f32 / s,
-            (layout.frames[1].x + layout.frames[1].w) as f32 / s,
-        );
-        let bottom = if layout.timeline.h > 0 {
-            (layout.height - layout.timeline.y) as f32 / s + 12.0
+        let m = |t: String| ui::mono(t, 10.0);
+        let ready = if self.streaming > 0 {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(ui::dot(ca(TEXT, 0.45), 5.0))
+                .child(m(format!("streaming {}", self.streaming)))
         } else {
-            (vb_app::chrome::MARGIN as f32) + 12.0
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(ui::dot(c(TEXT), 5.0))
+                .child(m(match self.backend.slots() {
+                    Some(_) => "ready · gpu".into(),
+                    None => "ready · cpu".into(),
+                }))
         };
-        let chip = div()
-            .h(px(30.0))
+        let breath = motion::breath_phase(ui::clock());
+        let job = |name: &'static str, progress: Option<f32>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_color(c(TEXT_2))
+                .child(m(name.into()))
+                .child(match progress {
+                    Some(p) => ui::dot_bar(p, 12, 3.0).gap(3.0).into_any_element(),
+                    None => ui::field(vb_app::dots::DotField::wave(12, breath))
+                        .dot(3.0)
+                        .gap(3.0)
+                        .animate()
+                        .into_any_element(),
+                })
+                .children(progress.map(|p| m(format!("{:.0}%", p * 100.0))))
+        };
+        let mut jobs: Vec<Div> = Vec::new();
+        if let Some(p) = v.layers_progress() {
+            jobs.push(job("layers", Some(p)));
+        }
+        if v.thickness_building() {
+            jobs.push(job("thickness", None));
+        }
+        if v.surface.building() {
+            jobs.push(job("mesh", None));
+        }
+        if let Some(o) = &self.nav.opening {
+            let p = o.progress.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0;
+            jobs.push(job("opening", Some(p)));
+        }
+        if self.fourd.as_ref().is_some_and(|f| f.means_job.is_some()) {
+            jobs.push(job("4d means", None));
+        }
+        let e = &v.edit;
+        let hints: &[(&str, &str)] = match e.tool {
+            Tool::Navigate => &[
+                ("left", "crosshair"),
+                ("wheel", "slice"),
+                ("⌘ wheel", "zoom"),
+                ("space", "ring"),
+            ],
+            Tool::Paint(_) => &[
+                ("left", "paint"),
+                ("[ ]", "size"),
+                ("e", "erase"),
+                ("space", "ring"),
+            ],
+            Tool::Grow | Tool::Shrink => &[
+                ("left", "push border"),
+                ("[ ]", "size"),
+                ("space", "ring"),
+            ],
+            Tool::Fill => &[("left", "fill"), ("d", "2d / 3d"), ("space", "ring")],
+            Tool::Lasso => &[("left drag", "lasso"), ("z", "interpolate"), ("space", "ring")],
+        };
+        let mut right = div().flex().items_center().gap(px(10.0));
+        for (k, (key, what)) in hints.iter().enumerate() {
+            if k > 0 {
+                right = right.child(m("·".into()).text_color(c(0x585A5A)));
+            }
+            right = right
+                .child(m((*key).into()).text_color(c(TEXT)))
+                .child(m((*what).into()));
+        }
+        div()
+            .size_full()
             .px(px(12.0))
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .rounded(px(15.0))
-            .bg(c(ui::FROSTED))
-            .border_1()
-            .border_color(line(0.12))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0.0, 0.0, 0.0, 0.5),
-                offset: gpui::point(px(0.0), px(10.0)),
-                blur_radius: px(30.0),
-                spread_radius: px(0.0),
-            }])
-            .when(!jobs.is_empty(), |d| {
-                d.child(ui::mono(jobs.join(" · "), 10.0).text_color(c(TEXT_3)))
-                    .child(
-                        ui::field(vb_app::dots::DotField::wave(16, motion::breath_phase(ui::clock())))
-                            .dot(4.0)
-                            .gap(3.0)
-                            .animate(),
-                    )
-            })
-            .children(notice.map(|n| {
+            .gap(px(16.0))
+            .overflow_hidden()
+            .text_color(c(TEXT_4))
+            .child(ready)
+            .children(jobs)
+            .children(v.notice.clone().map(|n| {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(6.0))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .child(ui::dot(c(TEXT), 5.0))
-                    .child(div().text_size(px(12.0)).text_color(c(TEXT)).child(n))
-            }));
-        Some(
-            div()
-                .absolute()
-                .left(px(x0))
-                .w(px(x1 - x0))
-                .bottom(px(bottom))
-                .flex()
-                .justify_center()
-                .child(chip)
-                .into_any_element(),
-        )
+                    .child(div().text_size(px(11.0)).text_color(c(TEXT)).child(n))
+            }))
+            .child(div().flex_1())
+            .child(right)
     }
 
     /// The four viewport frames: title strip + image (the 4th is the
@@ -3334,14 +3397,31 @@ impl VoxelBase {
                 }
                 ok
             };
-            let show_fit = plane.is_some() && fits(28.0);
-            let show_scale = plane.is_some() && fits(64.0);
+            // Position stays (it changes as you work); the zoom controls
+            // are on hover and go first when the strip is narrow.
             let show_pos = !pos.is_empty() && fits(7.0 * pos.chars().count() as f32);
+            let show_scale = plane.is_some() && fits(64.0);
+            let show_fit = plane.is_some() && fits(28.0);
             let group = SharedString::from(format!("pane-{i}"));
             let on_hover = |d: Div| {
                 let g = group.clone();
                 d.opacity(0.0).group_hover(g, |s| s.opacity(1.0))
             };
+            // ARRIVE: a run of dots along the strip's lower edge (never on
+            // the image), seeded per pane.
+            let run = motion::Motion::playing(&self.motion.arrive).map(|(ph, p)| {
+                let n = ((fw - 20.0) / 5.0).max(1.0) as usize;
+                let ph = vb_app::rhythm::Phrase {
+                    seed: ph.seed.wrapping_add(i as u64),
+                    ..ph
+                };
+                div().absolute().left(px(10.0)).bottom(px(1.0)).child(
+                    ui::field(motion::strip_run(ph, p, n))
+                        .dot(2.0)
+                        .gap(3.0)
+                        .animate(),
+                )
+            });
             let head = div()
                 .relative()
                 .h(px(25.0))
@@ -3362,23 +3442,25 @@ impl VoxelBase {
                         .text_color(c(if active { TEXT } else { TEXT_2 }))
                         .child(zh),
                 )
-                .child(div().flex_1())
                 .when(show_pos, |d| {
-                    d.child(on_hover(
+                    d.child(
                         div()
                             .flex_none()
                             .whitespace_nowrap()
-                            .text_color(c(TEXT_3))
+                            .text_color(c(TEXT_4))
                             .child(pos.to_uppercase()),
-                    ))
+                    )
                 })
+                .child(div().flex_1())
                 .when(show_scale, |d| d.child(on_hover(self.zoom_scale(i, cx))))
+                .when(show_fit, |d| d.child(on_hover(div().child(self.zoom_fit(i, cx)))))
                 .children(tilt.map(|t| ui::dots(t, 12.0).text_color(c(TEXT)).flex_none()))
                 .children(label.map(|l| {
-                    let n = ui::dots(l, 12.0).text_color(c(TEXT)).flex_none();
-                    if zoomed { n } else { on_hover(n) }
+                    ui::dots(l, 12.0)
+                        .text_color(c(if zoomed { TEXT } else { TEXT_4 }))
+                        .flex_none()
                 }))
-                .when(show_fit, |d| d.child(on_hover(div().child(self.zoom_fit(i, cx)))))
+                .children(run)
                 .when(busy, |d| {
                     // Computing: one row of dots breathing along the
                     // strip's bottom edge, no words.
@@ -3735,6 +3817,9 @@ impl Render for VoxelBase {
                 (layout.surface, to_render_image(i))
             });
             self.dirty = false;
+            if !self.panes.is_empty() {
+                self.motion.shown();
+            }
         }
         let layout = self.layout();
         self.update_ring_backdrop(&layout);
@@ -3768,14 +3853,16 @@ impl Render for VoxelBase {
         };
 
         let toast = self.toast.as_ref().map(|(text, ok, serial)| {
-            let right = (vb_app::chrome::MARGIN
-                + vb_app::chrome::INSPECTOR_W
-                + 2.0 * vb_app::chrome::GAP) as f32;
-            let bottom = (vb_app::chrome::MARGIN + 2.0 * vb_app::chrome::GAP) as f32;
+            // Over the inspector column, never over the images.
+            let right = vb_app::chrome::MARGIN as f32;
+            let bottom = (vb_app::chrome::MARGIN
+                + vb_app::chrome::FOOTER_H
+                + vb_app::chrome::GAP) as f32;
             div()
                 .absolute()
                 .right(px(right))
                 .bottom(px(bottom))
+                .max_w(px(vb_app::chrome::INSPECTOR_W as f32))
                 .child(
                     div()
                         .relative()
@@ -3970,7 +4057,8 @@ impl Render for VoxelBase {
                     .child(place(layout.rail).child(self.rail(cx)))
                     .when(self.nav.open, |d| {
                         d.child(place(layout.drawer).child(self.navigator(cx)))
-                    });
+                    })
+                    .child(place(layout.footer).child(self.status_line()));
                 if self.start {
                     root.child(self.loading_panel(&layout))
                 } else {
@@ -3979,7 +4067,6 @@ impl Render for VoxelBase {
                 }
             })
             .children(toast)
-            .children((!self.start).then(|| self.job_chip(&layout)).flatten())
             .children(self.ask_card(cx))
             .children(self.guard_card(&layout, cx))
             .children(self.quick_overlay(window, cx))
@@ -4074,17 +4161,16 @@ impl VoxelBase {
     /// "BEN ASKED YOU TO LOOK", the note, GO >.
     fn ask_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, who, text, serial) = self.ask.clone()?;
-        let right = (vb_app::chrome::MARGIN
-            + vb_app::chrome::INSPECTOR_W
-            + 2.0 * vb_app::chrome::GAP) as f32;
+        // Over the inspector column, never over the images.
+        let right = vb_app::chrome::MARGIN as f32;
         let top =
-            (vb_app::chrome::MARGIN + vb_app::chrome::HEADER_H + 2.0 * vb_app::chrome::GAP) as f32;
+            (vb_app::chrome::MARGIN + vb_app::chrome::HEADER_H + vb_app::chrome::GAP) as f32;
         Some(
             div()
                 .absolute()
                 .right(px(right))
                 .top(px(top))
-                .w(px(380.0))
+                .w(px(vb_app::chrome::INSPECTOR_W as f32))
                 .child(
                     div()
                         .id("ask-card")

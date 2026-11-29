@@ -1,8 +1,8 @@
 //! Screen layout in device pixels, following the design grid.
 //!
-//! Logical sizes (multiplied by the display scale), the calm layout of the
-//! "Calm workspace" board: no status bar, a slim header and rail, and a
-//! narrow inspector, so the images get the room.
+//! Logical sizes (multiplied by the display scale), the layout of the
+//! "Balanced workspace" board: a slim header and rail, a narrow inspector,
+//! and a quiet 24 px status line without a panel under everything.
 //!
 //! ```text
 //! ┌──────────────────── header 44 ─────────────────────┐   margin 8 all round,
@@ -11,7 +11,7 @@
 //! │       │ │  image   │ │  image   │     │            │
 //! │       │ └──────────┘ └──────────┘     │            │
 //! │       │ ┌ title 26 ┐ ┌ 3D        ┐    │            │
-//! └───────┴───────────────────────────────┴────────────┘
+//! ├───────┴──────── status line 24 ───────┴────────────┤
 //! ```
 //!
 //! Images never sit under any overlay: titles are a strip above each image.
@@ -26,6 +26,8 @@ pub mod chrome {
     pub const RAIL_W: f64 = 48.0;
     pub const INSPECTOR_W: f64 = 280.0;
     pub const PANE_HEAD: f64 = 26.0;
+    /// The status line: text on the ground, no panel.
+    pub const FOOTER_H: f64 = 24.0;
     pub const PANE_BORDER: f64 = 1.0;
     /// File navigator drawer, between the rail and the views.
     pub const DRAWER_W: f64 = 300.0;
@@ -77,6 +79,8 @@ pub struct Layout {
     /// 4D timeline under the views (zero height when none).
     pub timeline: Rect,
     pub inspector: Rect,
+    /// The status line along the bottom.
+    pub footer: Rect,
     pub width: u32,
     pub height: u32,
     pub scale: f64,
@@ -119,7 +123,8 @@ impl Layout {
         let t = top_inset * s;
         let header = Rect::from_f(m, t + m, w - m, t + m + HEADER_H * s);
         let top = t + m + HEADER_H * s + g;
-        let bottom = h - m;
+        let footer = Rect::from_f(m, h - m - FOOTER_H * s, w - m, h - m);
+        let bottom = h - m - FOOTER_H * s - g;
         let rail = Rect::from_f(m, top, m + RAIL_W * s, bottom);
         let inspector = Rect::from_f(w - m - INSPECTOR_W * s, top, w - m, bottom);
         let dx0 = m + RAIL_W * s + g;
@@ -173,6 +178,7 @@ impl Layout {
             drawer,
             timeline,
             inspector,
+            footer,
             width,
             height,
             scale,
@@ -193,13 +199,14 @@ mod tests {
         let l = Layout::new(1440, 900);
         let r = |x, y, w, h| Rect { x, y, w, h };
         assert_eq!(l.header, r(8, 8, 1424, 44));
-        assert_eq!(l.rail, r(8, 60, 48, 832));
-        assert_eq!(l.inspector, r(1152, 60, 280, 832));
+        assert_eq!(l.rail, r(8, 60, 48, 800));
+        assert_eq!(l.inspector, r(1152, 60, 280, 800));
+        assert_eq!(l.footer, r(8, 868, 1424, 24));
         // Viewports between rail and inspector, 2×2 with 8 px gaps.
         assert_eq!(l.frames[0].x, 64);
         assert_eq!(l.frames[1].x + l.frames[1].w, 1144);
-        // No status bar: the views reach the bottom margin.
-        assert_eq!(l.frames[2].y + l.frames[2].h, 892);
+        // The views end a gap above the status line.
+        assert_eq!(l.frames[2].y + l.frames[2].h, 860);
         assert_eq!(l.frames[1].x - (l.frames[0].x + l.frames[0].w), 8);
         // Image = frame minus title strip and border.
         let (_, ax) = l.panes[0];
@@ -209,7 +216,7 @@ mod tests {
         let d = Layout::with_drawer(1440, 900, 1.0, true);
         assert_eq!(
             d.drawer,
-            r(64, 60, 300, 832)
+            r(64, 60, 300, 800)
         );
         assert_eq!(d.frames[0].x, 372);
         assert_eq!(d.frames[1].x + d.frames[1].w, 1144);

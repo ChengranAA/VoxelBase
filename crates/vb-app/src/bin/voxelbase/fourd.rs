@@ -447,7 +447,7 @@ impl VoxelBase {
                                 })),
                         )
                         .child(div().flex_1())
-                        .child(hover(
+                        .child(
                             div()
                                 .flex()
                                 .items_center()
@@ -472,8 +472,8 @@ impl VoxelBase {
                                             10.0,
                                         )),
                                 )
-                                .child(ui::mono("⇧drag add", 10.0)),
-                        ))
+                                .child(hover(ui::mono("⇧drag add", 10.0))),
+                        )
                         .child(chip("to-segment", "segment").on_click(cx.listener(
                             |this, _: &ClickEvent, _, cx| {
                                 if let Some(f) = &mut this.fourd {

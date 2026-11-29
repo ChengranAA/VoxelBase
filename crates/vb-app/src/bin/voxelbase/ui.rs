@@ -92,6 +92,27 @@ pub fn mono(text: impl Into<SharedString>, size_px: f32) -> Div {
     tracked(text.into().to_uppercase(), MONO, size_px, 0.08)
 }
 
+/// [`mono`] with each character at its own opacity (`alpha(index)`): a
+/// label settling letter by letter.
+pub fn mono_settling(text: impl Into<SharedString>, size_px: f32, alpha: impl Fn(usize) -> f32) -> Div {
+    let text = text.into().to_uppercase();
+    let gap = size_px * 0.08;
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .font_family(MONO)
+        .text_size(px(size_px))
+        .gap(px(gap))
+        .children(text.chars().enumerate().map(|(i, ch)| {
+            if ch == ' ' {
+                div().flex_none().w(px(size_px * 0.6 - gap))
+            } else {
+                div().flex_none().opacity(alpha(i)).child(ch.to_string())
+            }
+        }))
+}
+
 /// Text with letter spacing. GPUI has no letter-spacing, so each glyph is
 /// its own box with a gap; fine for the short labels this is used for.
 pub fn tracked(text: impl AsRef<str>, family: &'static str, size_px: f32, em: f32) -> Div {
@@ -306,21 +327,6 @@ pub fn section_head(
 /// Small caption text.
 pub fn caption(text: impl Into<SharedString>) -> Div {
     mono(text, 10.0).text_color(c(TEXT_4))
-}
-
-/// A key-value readout row: mono key, value.
-pub fn readout(key: &str, value: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(10.0))
-        .text_size(px(12.0))
-        .child(
-            mono(key.to_string(), 10.0)
-                .w(px(44.0))
-                .text_color(c(TEXT_4)),
-        )
-        .child(value)
 }
 
 pub fn swatch(colour: u32, round: bool) -> Div {
