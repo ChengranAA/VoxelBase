@@ -6,6 +6,7 @@
 //! visually regression tested without a window, and the shell's look can be
 //! replaced without touching behaviour.
 
+pub mod backdrop;
 mod conflicts;
 mod edit;
 mod labels;

@@ -358,7 +358,10 @@ struct VoxelBase {
     composing: Option<String>,
     /// IME composition (preedit) text, shown but not yet committed.
     preedit: String,
-    show_resolved: bool,
+    /// Notes board filter: 0 open, 1 addressed to me, 2 resolved.
+    note_filter: u8,
+    /// "X asked you to look" card: note, author, text, serial.
+    ask: Option<(vb_app::OpId, String, String, u64)>,
     /// Quick (radial) menu: slot assignment, its file, the open ring.
     quick: vb_app::quick::QuickMenu,
     quick_path: PathBuf,
@@ -371,6 +374,12 @@ struct VoxelBase {
     streaming: usize,
     refresh_scheduled: bool,
     session: Option<Session>,
+    /// Raw pixels of the panes and the 3D view (for frosted backdrops),
+    /// and a counter bumped whenever they change.
+    raw: Vec<(Rect, Image)>,
+    raw_serial: u64,
+    /// The quick ring's blurred backdrop and what it was computed for.
+    ring_backdrop: Option<((i64, i64, u64), Arc<RenderImage>)>,
 }
 
 impl Focusable for VoxelBase {
@@ -622,75 +631,151 @@ impl VoxelBase {
 
     /// Toast new notes from collaborators.
     fn announce_notes(&mut self, cx: &mut Context<Self>) {
+        // Only notes addressed to me interrupt (the header glyph and the
+        // board show the rest).
         let me = self.viewer.user_name.clone();
-        for (_, n) in self.viewer.take_incoming_notes() {
-            let text: String = n.text.chars().take(40).collect();
-            let msg = match &n.to {
-                Some(to) if *to == me => format!("{} 请你看一下：{text}", n.author_name),
-                Some(to) => format!("{} → @{to}：{text}", n.author_name),
-                None => format!("{} 记录：{text}", n.author_name),
-            };
-            self.show_toast(msg, true, cx);
+        for (id, n) in self.viewer.take_incoming_notes() {
+            if n.to.as_deref() != Some(me.as_str()) {
+                continue;
+            }
+            self.toast_serial += 1;
+            let serial = self.toast_serial;
+            let text: String = n.text.chars().take(60).collect();
+            self.ask = Some((id, n.author_name.clone(), text, serial));
+            cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+                cx.background_executor().timer(Duration::from_secs(8)).await;
+                let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                    if this.ask.as_ref().is_some_and(|a| a.3 == serial) {
+                        this.ask = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+            cx.notify();
         }
     }
 
-    /// 06 · Notes board: write, list, jump, resolve.
+    /// 06 · Notes board: write, filter (open / @me / resolved), jump,
+    /// resolve.
     fn notes_card(&self, cx: &mut Context<Self>) -> Div {
         let v = &self.viewer;
         let now = vb_app::now_secs();
+        let me = v.user_name.clone();
         let notes: Vec<(vb_app::OpId, vb_app::Note)> = v
             .notes()
             .into_iter()
             .map(|(id, n)| (id, n.clone()))
             .collect();
         let open = notes.iter().filter(|(_, n)| !n.resolved).count();
+        let resolved = notes.len() - open;
         let mut body = div()
-            .px(px(12.0))
+            .px(px(14.0))
             .pb(px(12.0))
             .flex()
             .flex_col()
-            .gap(px(6.0));
-        body = body.child(match &self.composing {
-            Some(t) => div()
-                .min_h(px(32.0))
-                .px(px(10.0))
-                .py(px(6.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(ca(TEXT, 0.55))
-                .bg(c(SURFACE))
-                .text_size(px(12.0))
-                .child(if t.is_empty() && self.preedit.is_empty() {
-                    div()
-                        .text_color(c(TEXT_3))
-                        .child("▏在十字线处记录…  @名字 可指定同事，回车发布，Esc 取消")
-                } else {
-                    div()
-                        .text_color(c(TEXT))
-                        .child(format!("{t}{}▏", self.preedit))
-                })
-                .into_any_element(),
-            None => ui::raised("note-new", 8.0)
-                .h(px(30.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.0))
-                .text_size(px(12.0))
-                .text_color(c(TEXT))
-                .child(ui::icon("note").size(px(13.0)).text_color(c(TEXT)))
-                .child("在十字线处记录")
-                .child(ui::mono(";", 10.0).text_color(c(TEXT_4)))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .gap(px(10.0));
+
+        // Composer: label, input, POST.
+        let typing = self.composing.as_ref();
+        let input = div()
+            .id("note-input")
+            .flex_1()
+            .min_w_0()
+            .min_h(px(40.0))
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(if typing.is_some() {
+                ca(TEXT, 0.55)
+            } else {
+                line(0.14)
+            })
+            .bg(c(SURFACE))
+            .text_size(px(13.0))
+            .cursor_text()
+            .child(match typing {
+                Some(t) if !t.is_empty() || !self.preedit.is_empty() => div()
+                    .text_color(c(TEXT))
+                    .child(format!("{t}{}▏", self.preedit)),
+                Some(_) => div()
+                    .text_color(c(TEXT_4))
+                    .child("▏@名字 写下要同事看的地方…"),
+                None => div()
+                    .text_color(c(TEXT_4))
+                    .child("@名字 写下要同事看的地方…"),
+            })
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                if this.composing.is_none() {
                     this.start_note();
+                }
+                cx.notify();
+            }));
+        let post = div()
+            .id("note-post")
+            .h(px(40.0))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .rounded(px(4.0))
+            .bg(c(TEXT))
+            .text_color(c(INK))
+            .cursor_pointer()
+            .hover(|s| s.bg(c(0xFFFFFF)))
+            .child(ui::mono("post >", 11.0))
+            .on_click(
+                cx.listener(|this, _: &ClickEvent, _, cx| match this.composing.take() {
+                    Some(t) if !t.trim().is_empty() => {
+                        this.viewer.add_note(&t);
+                        this.changed(cx);
+                    }
+                    Some(_) | None => {
+                        this.start_note();
+                        cx.notify();
+                    }
+                }),
+            );
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(ui::caption("pin at crosshair · ;  enter post · esc cancel"))
+                .child(div().flex().gap(px(6.0)).child(input).child(post)),
+        );
+
+        // Filter.
+        let for_me = |n: &vb_app::Note| n.to.as_deref() == Some(me.as_str());
+        let mine_open = notes
+            .iter()
+            .filter(|(_, n)| !n.resolved && for_me(n))
+            .count();
+        let filter = self.note_filter;
+        let tab = |id: &'static str, label: String, k: u8| {
+            ui::segment(id, &label, filter == k).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.note_filter = k;
                     cx.notify();
-                }))
-                .into_any_element(),
-        });
+                },
+            ))
+        };
+        body = body.child(
+            ui::segmented()
+                .child(tab("nf-open", "OPEN".into(), 0))
+                .child(tab("nf-me", format!("@ME · {mine_open}"), 1))
+                .child(tab("nf-done", format!("RESOLVED · {resolved}"), 2)),
+        );
+
         let focus = v.focused_note();
         let mut shown = 0;
         for (id, n) in notes.iter() {
-            if n.resolved && !self.show_resolved {
+            let keep = match filter {
+                0 => !n.resolved,
+                1 => !n.resolved && for_me(n),
+                _ => n.resolved,
+            };
+            if !keep {
                 continue;
             }
             shown += 1;
@@ -700,69 +785,89 @@ impl VoxelBase {
             let id = *id;
             let col = vb_app::peer_color(id.author);
             let rgb = ((col[0] as u32) << 16) | ((col[1] as u32) << 8) | col[2] as u32;
-            let me = n.to.as_deref() == Some(v.user_name.as_str());
+            let mine = for_me(n);
+            let dim = n.resolved;
+            let who = match &n.to {
+                Some(t) if *t == me => format!("{} → @ME", n.author_name),
+                Some(t) => format!("{} → @{t}", n.author_name),
+                None => n.author_name.clone(),
+            };
+            let done_id = SharedId(format!("note-done-{}-{}", id.author, id.lamport));
             let row = div()
                 .id(SharedId(format!("note-{}-{}", id.author, id.lamport)))
-                .p(px(10.0))
+                .p(px(12.0))
                 .rounded(px(6.0))
                 .border_1()
-                .border_color(if focus == Some(id) {
+                .border_color(if focus == Some(id) || (mine && !dim) {
                     ca(TEXT, 0.55)
-                } else if n.resolved {
+                } else if dim {
                     line(0.06)
                 } else {
                     line(0.10)
                 })
-                .bg(if me && !n.resolved {
-                    line(0.05)
-                } else {
-                    ca(0xFFFFFF, 0.0)
-                })
+                .when(mine && !dim, |d| d.bg(line(0.05)))
                 .cursor_pointer()
-                .hover(|s| s.bg(ca(0xFFFFFF, 0.06)))
+                .hover(|s| s.bg(line(0.06)))
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(px(8.0))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
-                        .font_family(ui::MONO)
-                        .text_size(px(11.0))
-                        .child(ui::dot(c(rgb), 7.0))
+                        .gap(px(8.0))
+                        .child(ui::dot(if dim { c(TEXT_3) } else { c(rgb) }, 7.0))
+                        .child(ui::mono(who, 11.0).text_color(c(if dim {
+                            TEXT_3
+                        } else if mine {
+                            0xFFFFFF
+                        } else {
+                            TEXT
+                        })))
+                        .when(mine && !dim, |d| d.child(ui::dot(c(LIVE), 5.0)))
+                        .child(div().flex_1())
+                        .child(ui::mono(ago_short(n.created, now), 11.0).text_color(c(TEXT_4))),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(19.0))
+                        .text_color(c(if dim { TEXT_3 } else { TEXT }))
+                        .child(n.text.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
                         .child(
-                            div()
-                                .text_color(c(TEXT))
-                                .child(n.author_name.to_uppercase()),
+                            ui::dots(
+                                format!("{:.1}  {:.1}  {:.1}", n.at[0], n.at[1], n.at[2]),
+                                13.0,
+                            )
+                            .text_color(c(TEXT_3)),
                         )
-                        .children(n.to.as_ref().map(|t| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.0))
-                                .text_color(c(if me { TEXT } else { TEXT_3 }))
-                                .child(format!("→ @{}", t.to_uppercase()))
-                                .when(me && !n.resolved, |d| d.child(ui::dot(c(LIVE), 5.0)))
-                        }))
                         .child(div().flex_1())
                         .child(
                             div()
-                                .text_color(c(TEXT_3))
-                                .child(vb_app::ago(n.created, now)),
+                                .border_b_1()
+                                .border_color(c(TEXT))
+                                .text_color(c(TEXT))
+                                .child(ui::mono("go to", 11.0)),
                         )
                         .child(
                             div()
-                                .id(SharedId(format!("note-done-{}-{}", id.author, id.lamport)))
-                                .px(px(7.0))
-                                .py(px(2.0))
+                                .id(done_id)
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .flex()
+                                .items_center()
                                 .rounded(px(4.0))
                                 .border_1()
                                 .border_color(line(0.16))
-                                .text_size(px(10.0))
-                                .text_color(c(if n.resolved { TEXT_3 } else { TEXT }))
+                                .text_color(c(TEXT))
                                 .hover(|s| s.bg(line(0.08)))
-                                .child(if n.resolved { "REOPEN" } else { "RESOLVE" })
+                                .child(ui::mono(if dim { "reopen" } else { "resolve" }, 10.0))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     cx.stop_propagation();
                                     let resolved =
@@ -772,62 +877,37 @@ impl VoxelBase {
                                 })),
                         ),
                 )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(c(if n.resolved { TEXT_3 } else { TEXT }))
-                        .child(n.text.clone()),
+                .children(
+                    n.resolved_by
+                        .as_ref()
+                        .map(|r| ui::mono(format!("resolved by {r}"), 10.0).text_color(c(TEXT_4))),
                 )
-                .children(n.resolved_by.as_ref().map(|r| {
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(c(TEXT_3))
-                        .child(format!("{r} 已解决"))
-                }))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.viewer.go_to_note(id);
                     this.changed(cx);
                 }));
             body = body.child(row);
         }
-        let resolved = notes.len() - open;
-        if resolved > 0 {
-            body = body.child(
-                div()
-                    .id("notes-resolved")
-                    .text_size(px(11.0))
-                    .text_color(c(TEXT_3))
-                    .cursor_pointer()
-                    .child(if self.show_resolved {
-                        format!("隐藏已解决（{resolved}）")
-                    } else {
-                        format!("显示已解决（{resolved}）")
-                    })
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.show_resolved = !this.show_resolved;
-                        cx.notify();
-                    })),
-            );
-        }
-        if notes.is_empty() && self.composing.is_none() {
-            body = body.child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(c(TEXT_3))
-                    .child("还没有记录 · 发现问题时在十字线处留言，同事会收到提醒"),
-            );
+        if shown == 0 {
+            body = body.child(div().text_size(px(12.0)).text_color(c(TEXT_3)).child(
+                match filter {
+                    0 => "没有待处理的记录 · 发现问题时在十字线处留言，同事会收到提醒",
+                    1 => "没有点名给你的记录",
+                    _ => "还没有已解决的记录",
+                },
+            ));
         }
         ui::card()
             .child(ui::section_head(
                 "06",
-                "记录板",
+                "notes",
                 Some(
                     div()
                         .flex()
-                        .items_baseline()
+                        .items_end()
                         .gap(px(6.0))
-                        .child(ui::dots(format!("{open:02}"), 20.0).text_color(c(TEXT)))
-                        .child(ui::mono("open", 10.0).text_color(c(TEXT_4)))
+                        .child(ui::dots(format!("{open:02}"), 26.0).text_color(c(TEXT)))
+                        .child(ui::mono("open", 10.0).pb(px(3.0)).text_color(c(TEXT_3)))
                         .into_any_element(),
                 ),
             ))
@@ -1000,6 +1080,14 @@ impl VoxelBase {
             _ => None,
         };
         let hover_wedge = sector_of(m.hover);
+        // Selected slots are paper wedges that follow the ring.
+        let mut on_wedges: Vec<f64> = (0..q::SLOTS)
+            .filter(|&i| self.quick.slots[i].is_on(v))
+            .map(q::slot_angle)
+            .collect();
+        if m.editing.is_some() {
+            on_wedges.push(q::SETTINGS_ANGLE);
+        }
         let edit_wedge = m.editing.flatten().map(q::slot_angle);
         let t_now = q::dial_position(v.edit.radius_mm);
         let dial_hot = matches!(m.hover, Hit::Dial(_)) || m.dialing;
@@ -1034,14 +1122,19 @@ impl VoxelBase {
                     b.build()
                 };
                 if let Some(d) = hover_wedge
-                    && let Ok(path) = wedge(d, well_r + 3.0, r - 4.0)
+                    && let Ok(path) = wedge(d, well_r + 4.0, r - 5.0)
                 {
-                    window.paint_path(path, line(0.08));
+                    window.paint_path(path, line(0.10));
                 }
                 if let Some(d) = edit_wedge
-                    && let Ok(path) = wedge(d, well_r + 3.0, r - 4.0)
+                    && let Ok(path) = wedge(d, well_r + 4.0, r - 5.0)
                 {
-                    window.paint_path(path, line(0.16));
+                    window.paint_path(path, line(0.18));
+                }
+                for &d in &on_wedges {
+                    if let Ok(path) = wedge(d, well_r + 4.0, r - 5.0) {
+                        window.paint_path(path, c(TEXT));
+                    }
                 }
                 // Hairline dividers between sectors.
                 for k in 0..8 {
@@ -1058,9 +1151,22 @@ impl VoxelBase {
         // Band: frosted glass disc; well: darker inset disc.
         let band = at(cx0 - r, cy0 - r, 2.0 * r, 2.0 * r)
             .rounded(px(r as f32))
-            .bg(ca(ui::PANEL, 0.90))
-            .border_1()
-            .border_color(line(0.14))
+            .bg(c(ui::FROSTED))
+            .children(self.ring_backdrop.as_ref().map(|(_, image)| {
+                img(image.clone())
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(px(r as f32))
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(r as f32))
+                    .border_1()
+                    .border_color(line(0.14)),
+            )
             .shadow(vec![gpui::BoxShadow {
                 color: gpui::Hsla::from(ca(0x000000, 0.55)),
                 offset: gpui::point(px(0.0), px(24.0)),
@@ -1210,8 +1316,6 @@ impl VoxelBase {
                     TEXT_2
                 };
                 at(x, y, w, h)
-                    .rounded(px(6.0))
-                    .when(on, |d| d.bg(c(TEXT)))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -1222,8 +1326,8 @@ impl VoxelBase {
                     .children(on.then(|| {
                         div()
                             .absolute()
-                            .top(px(4.0))
-                            .right(px(5.0))
+                            .top(px(-1.0))
+                            .right(px(9.0))
                             .size(px(5.0))
                             .rounded(px(2.5))
                             .bg(c(LIVE))
@@ -1393,39 +1497,38 @@ impl VoxelBase {
     /// Interpolate between slices; merge the label under the crosshair.
     fn label_actions(&self, cx: &mut Context<Self>) -> Div {
         let action = |id: &'static str, label: &'static str, key: &'static str| {
-            ui::raised(id, 7.0)
+            ui::raised(id, 4.0)
                 .flex_1()
-                .h(px(28.0))
+                .h(px(30.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(px(6.0))
-                .text_size(px(12.0))
                 .text_color(c(TEXT))
-                .child(label)
-                .child(div().text_size(px(10.0)).text_color(c(TEXT_3)).child(key))
+                .child(ui::mono(label, 10.0))
+                .child(ui::mono(key, 10.0).text_color(c(TEXT_4)))
         };
         div()
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(ui::caption("标签操作"))
+            .child(ui::caption("label ops"))
             .child(
                 div()
                     .flex()
                     .gap(px(6.0))
                     .child(
-                        action("act-interp", "层间插值", "Z").on_click(Self::act(cx, |v| {
+                        action("act-interp", "INTERPOLATE", "Z").on_click(Self::act(cx, |v| {
                             v.interpolate_label();
                         })),
                     )
                     .child(
-                        action("act-merge", "合并此块", "").on_click(Self::act(cx, |v| {
+                        action("act-merge", "MERGE BLOB", "").on_click(Self::act(cx, |v| {
                             v.merge_label_at_cursor(true);
                         })),
                     )
                     .child(
-                        action("act-merge-all", "全部替换", "").on_click(Self::act(cx, |v| {
+                        action("act-merge-all", "REPLACE ALL", "").on_click(Self::act(cx, |v| {
                             v.merge_label_at_cursor(false);
                         })),
                     ),
@@ -1461,16 +1564,16 @@ impl VoxelBase {
                 div()
                     .id(SharedId(format!("{name}-{id}")))
                     .size(px(22.0))
-                    .rounded(px(5.0))
+                    .rounded(px(4.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(|s| s.bg(ca(0xFFFFFF, 0.08)))
+                    .hover(|s| s.bg(line(0.08)))
                     .child(ui::icon(icon).size(px(13.0)).text_color(c(if active {
-                        TEXT
+                        TEXT_2
                     } else {
-                        TEXT_3
+                        TEXT_4
                     })))
             };
             let name: AnyElement = match renaming {
@@ -1494,29 +1597,44 @@ impl VoxelBase {
                     .into_any_element(),
                 None => div()
                     .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
                     .overflow_hidden()
-                    .text_color(c(if info.visible { TEXT } else { TEXT_3 }))
-                    .child(info.name.clone())
+                    .child(
+                        div()
+                            .text_color(c(if !info.visible {
+                                TEXT_4
+                            } else if on {
+                                0xFFFFFF
+                            } else {
+                                TEXT
+                            }))
+                            .child(info.name.clone()),
+                    )
+                    .child(div().flex_1())
+                    .children(on.then(|| ui::mono("active", 9.0).text_color(c(TEXT_4))))
                     .into_any_element(),
             };
             let mut row = div()
                 .id(SharedId(format!("label-{id}")))
                 .relative()
-                .h(px(32.0))
-                .px(px(6.0))
+                .h(px(34.0))
+                .px(px(8.0))
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .rounded(px(8.0))
+                .gap(px(10.0))
+                .rounded(px(4.0))
                 .border_1()
                 .text_size(px(13.0))
                 .cursor_pointer()
                 .child(
                     div()
-                        .w(px(22.0))
+                        .w(px(20.0))
+                        .font_family(ui::MONO)
                         .text_size(px(11.0))
-                        .text_color(c(TEXT_3))
-                        .child(id.to_string()),
+                        .text_color(c(TEXT_4))
+                        .child(format!("{id:02}")),
                 )
                 .child(
                     div()
@@ -1579,14 +1697,13 @@ impl VoxelBase {
             rows = rows.child(row);
         }
         let action = |id: &'static str, label: &'static str| {
-            ui::raised(id, 7.0)
-                .h(px(26.0))
-                .px(px(9.0))
+            ui::raised(id, 4.0)
+                .h(px(30.0))
+                .px(px(8.0))
                 .flex()
                 .items_center()
-                .text_size(px(12.0))
                 .text_color(c(TEXT))
-                .child(label)
+                .child(ui::mono(label, 10.0))
         };
         let selected = e.label;
         rows.child(
@@ -1594,7 +1711,7 @@ impl VoxelBase {
                 .mt(px(4.0))
                 .flex()
                 .gap(px(6.0))
-                .child(action("label-add", "+ 新标签").on_click(cx.listener(
+                .child(action("label-add", "+ NEW").on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
                         if let Some(id) = this.viewer.add_label(None) {
                             this.renaming = Some((id, String::new()));
@@ -1602,7 +1719,7 @@ impl VoxelBase {
                         this.changed(cx);
                     },
                 )))
-                .child(action("label-del", "删除").on_click(cx.listener(
+                .child(action("label-del", "DELETE").on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         this.viewer.remove_label(selected);
                         this.renaming = None;
@@ -1610,12 +1727,12 @@ impl VoxelBase {
                     },
                 )))
                 .child(div().flex_1())
-                .child(action("label-import", "导入").on_click(cx.listener(
+                .child(action("label-import", "IMPORT").on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
                         this.import_label_table(cx);
                     },
                 )))
-                .child(action("label-export", "导出").on_click(cx.listener(
+                .child(action("label-export", "EXPORT").on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
                         this.export_label_table(cx);
                     },
@@ -1713,16 +1830,16 @@ impl VoxelBase {
                 .on_click(Self::act(cx, move |v| v.set_surface_coloring(m)))
         };
         let mut body = div()
-            .px(px(12.0))
+            .px(px(14.0))
             .pb(px(12.0))
             .flex()
             .flex_col()
             .gap(px(12.0))
             .child({
                 let (a, b, d) = (
-                    seg("col-lab", "标签", Coloring::Labels),
-                    seg("col-thick", "厚度", Coloring::Thickness),
-                    seg("col-curv", "曲率", Coloring::Curvature),
+                    seg("col-lab", "LABELS", Coloring::Labels),
+                    seg("col-thick", "THICKNESS", Coloring::Thickness),
+                    seg("col-curv", "CURVATURE", Coloring::Curvature),
                 );
                 ui::segmented().child(a).child(b).child(d)
             });
@@ -1793,9 +1910,9 @@ impl VoxelBase {
                         .text_size(px(12.0))
                         .text_color(c(TEXT))
                         .child(if issues.is_empty() || stale {
-                            "拓扑检查"
+                            "TOPOLOGY"
                         } else {
-                            "下一处"
+                            "NEXT ISSUE"
                         })
                         .child(div().text_size(px(10.0)).text_color(c(TEXT_3)).child("Q"))
                         .on_click(Self::act(cx, |v| {
@@ -1858,7 +1975,7 @@ impl VoxelBase {
             );
         }
         ui::card()
-            .child(ui::section_head("05", "3D 质控", None))
+            .child(ui::section_head("05", "surface qc", None))
             .child(body.child(list))
     }
 
@@ -1872,61 +1989,72 @@ impl VoxelBase {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .text_size(px(12.0))
-            .child(div().size(px(8.0)).rounded(px(1.5)).bg(c(CONFLICT)))
-            .child(if groups.is_empty() {
-                "无冲突".to_string()
-            } else {
-                format!("冲突 {} 处 · {} 体素", groups.len(), v.conflict_count())
-            })
+            .border_t_1()
+            .border_color(line(0.08))
+            .child(ui::dot(
+                if groups.is_empty() {
+                    line(0.3)
+                } else {
+                    c(CONFLICT)
+                },
+                7.0,
+            ))
+            .child(
+                ui::mono(
+                    if groups.is_empty() {
+                        "no conflicts".to_string()
+                    } else {
+                        format!("{} conflicts · {} vox", groups.len(), v.conflict_count())
+                    },
+                    11.0,
+                )
+                .text_color(c(if groups.is_empty() { TEXT_3 } else { TEXT })),
+            )
             .child(div().flex_1())
             .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(c(TEXT_3))
-                    .child(match &focus {
-                        Some(g) if g.mine_won => "我的生效".to_string(),
-                        Some(_) => "对方生效".to_string(),
-                        None => String::new(),
-                    }),
+                ui::mono(
+                    match &focus {
+                        Some(g) if g.mine_won => "mine wins",
+                        Some(_) => "theirs wins",
+                        None => "",
+                    },
+                    10.0,
+                )
+                .text_color(c(TEXT_3)),
             );
         let mut panel = div().mt(px(6.0)).flex().flex_col().gap(px(6.0)).child(head);
         if groups.is_empty() {
             return panel;
         }
-        let scope = if focus.is_some() { "" } else { "全部" };
+        let scope = if focus.is_some() { "" } else { "all " };
         let button = |id: &'static str, label: String, key: &'static str| {
-            ui::raised(id, 8.0)
+            ui::raised(id, 4.0)
                 .flex_1()
                 .h(px(30.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(px(6.0))
-                .text_size(px(12.0))
                 .text_color(c(TEXT))
-                .child(label)
-                .child(div().text_size(px(10.0)).text_color(c(TEXT_3)).child(key))
+                .child(ui::mono(label, 10.0))
+                .child(ui::mono(key, 10.0).text_color(c(TEXT_4)))
         };
         panel = panel.child(
             div()
                 .flex()
                 .gap(px(6.0))
                 .child(
-                    button("c-next", "下一处".into(), "N").on_click(Self::act(cx, |v| {
+                    button("c-next", "next".into(), "N").on_click(Self::act(cx, |v| {
                         v.next_conflict();
                     })),
                 )
                 .child(
-                    button("c-mine", format!("{scope}保留我的"), "M").on_click(Self::act(
-                        cx,
-                        |v| {
-                            v.resolve_conflicts(vb_app::Resolution::KeepMine);
-                        },
-                    )),
+                    button("c-mine", format!("{scope}mine"), "M").on_click(Self::act(cx, |v| {
+                        v.resolve_conflicts(vb_app::Resolution::KeepMine);
+                    })),
                 )
                 .child(
-                    button("c-theirs", format!("{scope}接受对方"), "H").on_click(Self::act(
+                    button("c-theirs", format!("{scope}theirs"), "H").on_click(Self::act(
                         cx,
                         |v| {
                             v.resolve_conflicts(vb_app::Resolution::AcceptTheirs);
@@ -1989,12 +2117,18 @@ impl VoxelBase {
                         .gap(px(6.0))
                         .text_color(c(if live { TEXT } else { TEXT_3 }))
                         .child(ui::dot(if live { c(LIVE) } else { line(0.3) }, 6.0))
-                        .child(if live && pending == 0 {
-                            format!("{text} · {}", avatars.len())
-                        } else {
-                            text
-                        }),
+                        .child(ui::mono(
+                            if live && pending == 0 {
+                                format!("{text} · {}", avatars.len())
+                            } else {
+                                text
+                            },
+                            11.0,
+                        )),
                 )
+                .when(live && pending == 0, |d| {
+                    d.child(ui::mono("synced", 11.0).text_color(c(TEXT_3)))
+                })
                 .when(for_me > 0, |d| {
                     d.child(
                         div()
@@ -2003,7 +2137,7 @@ impl VoxelBase {
                             .rounded(px(4.0))
                             .bg(c(TEXT))
                             .text_color(c(INK))
-                            .child(format!("@我 {for_me}")),
+                            .child(ui::mono(format!("@me {for_me}"), 11.0)),
                     )
                 })
                 .when(conflicts > 0, |d| {
@@ -2064,7 +2198,7 @@ impl VoxelBase {
                 .text_size(px(12.0))
                 .text_color(c(TEXT))
                 .child(ui::dot(c(TEXT), 6.0))
-                .child(format!("{n} 处未保存"))
+                .child(ui::mono(format!("{n} unsaved"), 11.0))
         } else {
             div()
                 .flex()
@@ -2073,7 +2207,7 @@ impl VoxelBase {
                 .text_size(px(12.0))
                 .text_color(c(TEXT_3))
                 .child(ui::icon("check").size(px(12.0)).text_color(c(TEXT_3)))
-                .child("已保存")
+                .child(ui::mono("saved", 11.0))
         };
         let square = |id: &'static str, icon: &'static str| {
             ui::raised(id, 4.0)
@@ -2097,7 +2231,7 @@ impl VoxelBase {
                     .items_center()
                     .gap(px(12.0))
                     .overflow_hidden()
-                    .child(ui::dots("VOXELBASE", 20.0).text_color(c(TEXT)))
+                    .child(ui::dots_tracked("VOXELBASE", 20.0, 0.04).text_color(c(TEXT)))
                     .child(sep())
                     .child(ui::mono(self.title.clone(), 12.0).text_color(c(TEXT)))
                     .child(
@@ -2169,6 +2303,7 @@ impl VoxelBase {
             );
         }
         let erasing = e.erase && matches!(e.tool, Tool::Paint(_));
+        let ring_open = self.menu.is_some();
         rail.child(
             ui::tool("t-erase", "erase", "E", erasing).on_click(Self::act(cx, |v| {
                 v.edit.erase = !v.edit.erase;
@@ -2176,6 +2311,52 @@ impl VoxelBase {
                     v.edit.tool = Tool::Paint(BrushKind::Sphere);
                 }
             })),
+        )
+        .child(div().flex_1())
+        .child(
+            // Quick ring: opens over the centre of the active view.
+            div()
+                .id("t-ring")
+                .size(px(40.0))
+                .rounded(px(20.0))
+                .border_1()
+                .border_color(if ring_open { c(TEXT) } else { line(0.20) })
+                .when(ring_open, |d| d.bg(c(TEXT)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.border_color(line(0.4)))
+                .child(
+                    div()
+                        .size(px(16.0))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(if ring_open { c(INK) } else { c(TEXT) })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(ui::dot(if ring_open { c(INK) } else { c(TEXT) }, 5.0)),
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    if this.menu.is_some() {
+                        this.menu = None;
+                        cx.notify();
+                        return;
+                    }
+                    let layout = this.layout();
+                    let r = layout
+                        .panes
+                        .iter()
+                        .find(|(p, _)| *p == this.viewer.active_plane)
+                        .map_or(layout.surface, |(_, r)| *r);
+                    let s = this.scale;
+                    let p = (
+                        (r.x as f64 + r.w as f64 / 2.0) / s,
+                        (r.y as f64 + r.h as f64 / 2.0) / s,
+                    );
+                    this.open_menu(p, window, cx);
+                })),
         )
     }
 
@@ -2226,17 +2407,37 @@ impl VoxelBase {
                         ((r as u32) << 16) | ((g as u32) << 8) | b as u32,
                     )
                 };
+                // Design row: VOX i j k · INT value · THK mm (when known).
+                let kv = |k: &str, val: String| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(ui::mono(k.to_string(), 11.0).text_color(c(TEXT_3)))
+                        .child(
+                            div()
+                                .font_family(ui::MONO)
+                                .text_size(px(12.0))
+                                .text_color(c(TEXT))
+                                .child(val),
+                        )
+                };
                 readouts = readouts
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(px(16.0))
+                            .gap_y(px(6.0))
+                            .child(kv("vox", format!("{} {} {}", p[0], p[1], p[2])))
+                            .child(kv("int", format!("{:.0}", v.image.value(p))))
+                            .children(
+                                v.thickness_at_cursor()
+                                    .map(|t| kv("thk", format!("{t:.2} mm"))),
+                            ),
+                    )
                     .child(ui::readout(
-                        "体素",
-                        mono(format!("{}  {}  {}", p[0], p[1], p[2])),
-                    ))
-                    .child(ui::readout(
-                        "强度",
-                        ui::dots(format!("{:.1}", v.image.value(p)), 16.0).text_color(c(TEXT)),
-                    ))
-                    .child(ui::readout(
-                        "标签",
+                        "label",
                         if label == 0 {
                             mono("—".into())
                         } else {
@@ -2258,7 +2459,7 @@ impl VoxelBase {
                     None => "开启分层后显示".into(),
                 };
                 readouts = readouts.child(ui::readout(
-                    "深度",
+                    "depth",
                     div().text_color(c(TEXT_2)).child(depth),
                 ));
             }
@@ -2274,7 +2475,7 @@ impl VoxelBase {
         let cursor = ui::card()
             .child(ui::section_head(
                 "01",
-                "光标",
+                "cursor",
                 Some(
                     ui::mono("world · mm", 10.0)
                         .text_color(c(TEXT_4))
@@ -2316,13 +2517,20 @@ impl VoxelBase {
                             .child("−")
                             .on_click(down),
                     )
-                    .child(
+                    .child({
+                        let (num, unit) = match value.split_once(' ') {
+                            Some((n, u)) => (n.to_string(), u.to_string()),
+                            None => (value, String::new()),
+                        };
                         div()
-                            .min_w(px(72.0))
+                            .min_w(px(76.0))
                             .flex()
+                            .items_end()
                             .justify_center()
-                            .child(ui::dots(value, 18.0).text_color(c(TEXT))),
-                    )
+                            .gap(px(4.0))
+                            .child(ui::dots(num, 22.0).text_color(c(TEXT)))
+                            .child(ui::mono(unit, 10.0).pb(px(3.0)).text_color(c(TEXT_3)))
+                    })
                     .child(
                         ui::raised(SharedId(format!("{id}-up")), 7.0)
                             .w(px(30.0))
@@ -2350,7 +2558,7 @@ impl VoxelBase {
             );
         }
         let tool_body = div()
-            .px(px(12.0))
+            .px(px(14.0))
             .pb(px(12.0))
             .flex()
             .flex_col()
@@ -2360,7 +2568,7 @@ impl VoxelBase {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(ui::caption("半径  [ ]"))
+                    .child(ui::caption("radius  [ ]"))
                     .child(stepper(
                         "radius",
                         format!("{:.1} mm", e.radius_mm),
@@ -2377,15 +2585,15 @@ impl VoxelBase {
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(ui::caption("作用范围  D"))
+                    .child(ui::caption("scope  D"))
                     .child(
                         ui::segmented()
                             .child(
-                                ui::segment("scope-2d", "2D 当前层", !e.three_d)
+                                ui::segment("scope-2d", "2D SLICE", !e.three_d)
                                     .on_click(Self::act(cx, |v| v.edit.three_d = false)),
                             )
                             .child(
-                                ui::segment("scope-3d", "3D 球体", e.three_d)
+                                ui::segment("scope-3d", "3D SPHERE", e.three_d)
                                     .on_click(Self::act(cx, |v| v.edit.three_d = true)),
                             ),
                     ),
@@ -2395,7 +2603,7 @@ impl VoxelBase {
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(ui::caption("目标标签"))
+                    .child(ui::caption("labels"))
                     .child(label_rows),
             )
             .child(
@@ -2415,7 +2623,17 @@ impl VoxelBase {
             .child(self.intensity_window(cx))
             .child(self.label_actions(cx));
         let tool = ui::card()
-            .child(ui::section_head("02", format!("工具 · {tool_name}"), None))
+            .child(ui::section_head(
+                "02",
+                "tool",
+                Some(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(c(TEXT))
+                        .child(tool_name)
+                        .into_any_element(),
+                ),
+            ))
             .child(tool_body);
 
         // 03 Layers
@@ -2435,7 +2653,7 @@ impl VoxelBase {
             div().flex_1().h_full().bg(c(LAYER_RAMP[k]))
         });
         let layers_body = div()
-            .px(px(12.0))
+            .px(px(14.0))
             .pb(px(12.0))
             .flex()
             .flex_col()
@@ -2456,7 +2674,7 @@ impl VoxelBase {
             .child(
                 ui::segmented()
                     .child(
-                        ui::segment("ev", "等体积", lp.method == Method::Equivolume).on_click(
+                        ui::segment("ev", "EQUIVOLUME", lp.method == Method::Equivolume).on_click(
                             Self::act(cx, |v| {
                                 let mut p = v.layer_params;
                                 p.method = Method::Equivolume;
@@ -2465,13 +2683,12 @@ impl VoxelBase {
                         ),
                     )
                     .child(
-                        ui::segment("ed", "等距", lp.method == Method::Equidistant).on_click(
-                            Self::act(cx, |v| {
+                        ui::segment("ed", "EQUIDISTANT", lp.method == Method::Equidistant)
+                            .on_click(Self::act(cx, |v| {
                                 let mut p = v.layer_params;
                                 p.method = Method::Equidistant;
                                 v.set_layer_params(p);
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
@@ -2479,7 +2696,7 @@ impl VoxelBase {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(ui::caption("层数  , ."))
+                    .child(ui::caption("layers  , ."))
                     .child(stepper(
                         "count",
                         lp.layers.to_string(),
@@ -2512,7 +2729,7 @@ impl VoxelBase {
                     ),
             );
         let layers = ui::card()
-            .child(ui::section_head("03", "皮层分层", live))
+            .child(ui::section_head("03", "layers", live))
             .child(layers_body);
 
         // 04 Collaboration
@@ -2525,7 +2742,7 @@ impl VoxelBase {
                 .child("未连接 · 启动时加 --join ws://服务器:7878/"),
             Some(s) => {
                 let mut list = div()
-                    .px(px(12.0))
+                    .px(px(14.0))
                     .pb(px(12.0))
                     .flex()
                     .flex_col()
@@ -2538,45 +2755,48 @@ impl VoxelBase {
                         .flex()
                         .items_center()
                         .gap(px(10.0))
-                        .child(ui::swatch(
-                            ((me[0] as u32) << 16) | ((me[1] as u32) << 8) | me[2] as u32,
-                            true,
+                        .child(ui::dot(
+                            c(((me[0] as u32) << 16) | ((me[1] as u32) << 8) | me[2] as u32),
+                            7.0,
                         ))
-                        .child("我")
+                        .child(ui::mono(format!("{} (me)", v.user_name), 11.0).text_color(c(TEXT)))
                         .child(div().flex_1())
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(c(TEXT_3))
-                                .child(format!("#{}", s.author())),
-                        ),
+                        .child(ui::mono(format!("#{}", s.author()), 10.0).text_color(c(TEXT_4))),
                 );
                 for (a, p) in &v.peers {
                     let col = vb_app::peer_color(*a);
                     let same = p.cursor.is_some_and(|q| (q[2] - v.cursor[2]).abs() < 0.5);
-                    list = list.child(
-                        div()
-                            .h(px(30.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(ui::swatch(
-                                ((col[0] as u32) << 16) | ((col[1] as u32) << 8) | col[2] as u32,
-                                false,
-                            ))
-                            .child(p.name.clone())
-                            .child(div().flex_1())
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(c(if same { TEXT_2 } else { TEXT_3 }))
-                                    .child(if same {
-                                        "同层".to_string()
+                    list =
+                        list.child(
+                            div()
+                                .h(px(30.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(ui::dot(
+                                    c(((col[0] as u32) << 16)
+                                        | ((col[1] as u32) << 8)
+                                        | col[2] as u32),
+                                    7.0,
+                                ))
+                                .child(ui::mono(p.name.clone(), 11.0).text_color(c(TEXT)))
+                                .child(div().flex_1())
+                                .child(
+                                    ui::mono(
+                                        if same {
+                                            "same slice".to_string()
+                                        } else {
+                                            format!("#{a}")
+                                        },
+                                        10.0,
+                                    )
+                                    .text_color(c(if same {
+                                        TEXT_2
                                     } else {
-                                        format!("#{a}")
-                                    }),
-                            ),
-                    );
+                                        TEXT_4
+                                    })),
+                                ),
+                        );
                 }
                 if let vb_app::Link::Offline(why) = &s.link {
                     list = list.child(
@@ -2610,12 +2830,14 @@ impl VoxelBase {
         let collab = ui::card()
             .child(ui::section_head(
                 "04",
-                "协作",
+                "collab",
                 Some(
                     div()
-                        .text_size(px(11.0))
-                        .text_color(c(TEXT_2))
-                        .child(format!("{n_people} 人"))
+                        .flex()
+                        .items_end()
+                        .gap(px(6.0))
+                        .child(ui::dots(format!("{n_people:02}"), 20.0).text_color(c(TEXT)))
+                        .child(ui::mono("online", 10.0).pb(px(2.0)).text_color(c(TEXT_3)))
                         .into_any_element(),
                 ),
             ))
@@ -2640,53 +2862,59 @@ impl VoxelBase {
 
     fn footer(&self) -> Div {
         let e = &self.viewer.edit;
+        let m = |t: String| ui::mono(t, 11.0);
         let sep = || div().w(px(1.0)).h(px(12.0)).bg(line(0.10));
-        let key = |k: &'static str| div().text_color(c(TEXT)).child(k);
+        let hint = |k: &'static str, what: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(ui::mono(k, 11.0).text_color(c(TEXT)))
+                .child(ui::mono(what, 11.0))
+        };
         let stream = if self.streaming > 0 {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(7.0))
                 .child(ui::dot(ca(TEXT, 0.45), 6.0))
-                .child(format!("流式加载 {} BRICK", self.streaming))
+                .child(m(format!("streaming {} bricks", self.streaming)))
         } else {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(7.0))
                 .child(ui::dot(c(TEXT), 6.0))
-                .child("影像已就绪")
+                .child(m("image ready".into()))
         };
         let left = if e.tool == Tool::Navigate {
-            "定位"
+            "crosshair"
         } else {
-            "绘制"
+            "paint"
         };
         div()
             .size_full()
             .px(px(14.0))
             .flex()
             .items_center()
-            .gap(px(16.0))
+            .gap(px(18.0))
             .bg(c(INK))
             .border_1()
             .border_color(line(0.08))
             .rounded(px(6.0))
-            .font_family(ui::MONO)
-            .text_size(px(11.0))
             .text_color(c(TEXT_3))
             .child(stream)
             .child(sep())
-            .child(match self.backend.slots() {
-                Some(n) => format!("GPU · {n} 槽"),
-                None => "CPU 渲染".to_string(),
-            })
+            .child(m(match self.backend.slots() {
+                Some(n) => format!("gpu · {n} slots"),
+                None => "cpu renderer".to_string(),
+            }))
             .child(sep())
-            .child(format!(
-                "撤销 {} · 重做 {}",
+            .child(m(format!(
+                "undo {} · redo {}",
                 self.viewer.seg.undo_depth(),
                 self.viewer.seg.redo_depth()
-            ))
+            )))
             .children(self.viewer.notice.clone().map(|n| {
                 div()
                     .flex()
@@ -2694,26 +2922,13 @@ impl VoxelBase {
                     .gap(px(6.0))
                     .child(sep())
                     .child(ui::dot(c(TEXT), 6.0))
-                    .child(div().text_color(c(TEXT)).child(n))
+                    .child(div().text_size(px(11.0)).text_color(c(TEXT)).child(n))
             }))
             .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .gap(px(5.0))
-                    .child(key("⇧左键"))
-                    .child("直线  ·")
-                    .child(key("⌥左键"))
-                    .child("取色  ·")
-                    .child(key("左键"))
-                    .child(format!("{left}  ·"))
-                    .child(key("右键"))
-                    .child("定位  ·")
-                    .child(key("滚轮"))
-                    .child("换层  ·")
-                    .child(key("⌘滚轮"))
-                    .child("缩放"),
-            )
+            .child(hint("left", left))
+            .child(hint("space", "quick ring"))
+            .child(hint(";", "note"))
+            .child(hint("⇧ right drag", "oblique"))
     }
 
     /// The four viewport frames: title strip + image (the 4th is the
@@ -2741,24 +2956,26 @@ impl VoxelBase {
                 None if self.viewer.surface.shown => {
                     let t = self.viewer.surface.triangle_count();
                     let which = match self.viewer.surface.label_set() {
-                        vb_app::LabelSet::NonZero => "全部标签".to_string(),
+                        vb_app::LabelSet::NonZero => "all labels".to_string(),
                         vb_app::LabelSet::Only(v) if v.len() == 1 => self.viewer.label_name(v[0]),
-                        vb_app::LabelSet::Only(v) => format!("标签 {v:?}"),
+                        vb_app::LabelSet::Only(v) => format!("labels {v:?}"),
                     };
-                    let t = if t >= 10_000 {
+                    let t = if t >= 1_000_000 {
+                        format!("{:.2}M", t as f64 / 1e6)
+                    } else if t >= 10_000 {
                         format!("{}k", t / 1000)
                     } else {
                         t.to_string()
                     };
                     let detail = if self.viewer.surface.full_detail() {
-                        "全分辨率"
+                        "full res"
                     } else {
-                        "半分辨率"
+                        "half res"
                     };
                     if self.viewer.surface.building() {
-                        format!("{which} · 正在重建网格…")
+                        format!("{which} · meshing…")
                     } else {
-                        format!("{which} · {detail} {t} 面 · X/W 切换 · R 复位")
+                        format!("{which} · {t} tri · {detail}")
                     }
                 }
                 None => String::new(),
@@ -2766,6 +2983,8 @@ impl VoxelBase {
             let head = div()
                 .h(px(29.0))
                 .px(px(12.0))
+                .bg(c(0x0C0C0C))
+                .rounded_t(px(5.0))
                 .flex()
                 .items_center()
                 .gap(px(10.0))
@@ -2867,6 +3086,16 @@ impl VoxelBase {
     }
 }
 
+/// "NOW", "12 MIN", "3 H", "2 D".
+fn ago_short(created: u64, now: u64) -> String {
+    match now.saturating_sub(created) {
+        0..=59 => "now".into(),
+        s @ 60..=3599 => format!("{} min", s / 60),
+        s @ 3600..=86_399 => format!("{} h", s / 3600),
+        s => format!("{} d", s / 86_400),
+    }
+}
+
 /// An element id from a runtime string.
 struct SharedId(String);
 
@@ -2906,6 +3135,8 @@ impl Render for VoxelBase {
             for (_, _, old) in self.panes.drain(..) {
                 window.drop_image(old).ok();
             }
+            self.raw = panes.iter().map(|(_, r, i)| (*r, i.clone())).collect();
+            self.raw_serial += 1;
             self.panes = panes
                 .into_iter()
                 .map(|(p, r, i)| (p, r, to_render_image(i)))
@@ -2931,13 +3162,14 @@ impl Render for VoxelBase {
             if let Some((_, old)) = self.surface.take() {
                 window.drop_image(old).ok();
             }
-            self.surface = self
-                .viewer
-                .surface_image(layout.surface)
-                .map(|i| (layout.surface, to_render_image(i)));
+            self.surface = self.viewer.surface_image(layout.surface).map(|i| {
+                self.raw.push((layout.surface, i.clone()));
+                (layout.surface, to_render_image(i))
+            });
             self.dirty = false;
         }
         let layout = self.layout();
+        self.update_ring_backdrop(&layout, window);
         let s = scale as f32;
         let place = |r: Rect| {
             div()
@@ -3135,12 +3367,129 @@ impl Render for VoxelBase {
             .child(place(layout.footer).child(self.footer()))
             .children(self.frames(&layout))
             .children(toast)
+            .children(self.ask_card(cx))
             .children(self.quick_overlay(window, cx))
             .children(self.text_input(cx))
     }
 }
 
 impl VoxelBase {
+    /// The design's paper card for a note addressed to me: red dot,
+    /// "BEN ASKED YOU TO LOOK", the note, GO >.
+    fn ask_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (id, who, text, serial) = self.ask.clone()?;
+        let right = (vb_app::chrome::MARGIN
+            + vb_app::chrome::INSPECTOR_W
+            + 2.0 * vb_app::chrome::GAP) as f32;
+        let top =
+            (vb_app::chrome::MARGIN + vb_app::chrome::HEADER_H + 2.0 * vb_app::chrome::GAP) as f32;
+        Some(
+            div()
+                .absolute()
+                .right(px(right))
+                .top(px(top))
+                .w(px(380.0))
+                .child(
+                    div()
+                        .id("ask-card")
+                        .occlude()
+                        .flex()
+                        .items_start()
+                        .gap(px(12.0))
+                        .px(px(14.0))
+                        .py(px(12.0))
+                        .rounded(px(6.0))
+                        .bg(c(TEXT))
+                        .text_color(c(INK))
+                        .shadow(vec![gpui::BoxShadow {
+                            color: gpui::hsla(0.0, 0.0, 0.0, 0.5),
+                            offset: gpui::point(px(0.0), px(16.0)),
+                            blur_radius: px(40.0),
+                            spread_radius: px(0.0),
+                        }])
+                        .child(ui::dot(c(LIVE), 7.0).mt(px(5.0)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(ui::mono(format!("{who} asked you to look"), 11.0))
+                                .child(div().text_size(px(13.0)).line_height(px(18.0)).child(text)),
+                        )
+                        .child(
+                            div()
+                                .id("ask-go")
+                                .border_b_1()
+                                .border_color(c(INK))
+                                .cursor_pointer()
+                                .child(ui::mono("go >", 11.0))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.viewer.go_to_note(id);
+                                    this.ask = None;
+                                    this.changed(cx);
+                                })),
+                        ),
+                )
+                .with_animation(
+                    gpui::ElementId::NamedInteger("ask".into(), serial),
+                    Animation::new(Duration::from_millis(180)).with_easing(gpui::ease_out_quint()),
+                    move |el, t| el.mt(px(-8.0 * (1.0 - t))).opacity(t),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Frosted glass under the quick ring: the panes behind it, blurred
+    /// and tinted (GPUI has no backdrop filter; see `vb_app::backdrop`).
+    fn update_ring_backdrop(&mut self, layout: &Layout, window: &mut Window) {
+        let Some(m) = &self.menu else {
+            if let Some((_, old)) = self.ring_backdrop.take() {
+                window.drop_image(old).ok();
+            }
+            return;
+        };
+        let s = self.scale;
+        let key = (
+            (m.center.0 * s).round() as i64,
+            (m.center.1 * s).round() as i64,
+            self.raw_serial,
+        );
+        if self.ring_backdrop.as_ref().is_some_and(|(k, _)| *k == key) {
+            return;
+        }
+        let r = vb_app::quick::RING_R * s;
+        let region = Rect {
+            x: (key.0 as f64 - r).max(0.0) as u32,
+            y: (key.1 as f64 - r).max(0.0) as u32,
+            w: (2.0 * r).round() as u32,
+            h: (2.0 * r).round() as u32,
+        };
+        let frosted = |r: Rect| (r, ui::rgb8(ui::FROSTED));
+        let mut rects = vec![
+            frosted(layout.header),
+            frosted(layout.rail),
+            (layout.footer, ui::rgb8(INK)),
+        ];
+        rects.extend(layout.frames.iter().map(|f| (*f, ui::rgb8(SURFACE))));
+        rects.push((layout.surface, [2, 2, 2]));
+        let scene = vb_app::backdrop::Scene {
+            ground: ui::rgb8(INK),
+            rects,
+            images: self.raw.iter().map(|(r, i)| (*r, i)).collect(),
+        };
+        let img = vb_app::backdrop::frosted(
+            &scene,
+            region,
+            24.0 * s,
+            ui::RING_TINT,
+            (4.0 * s).round() as u32,
+        );
+        if let Some((_, old)) = self.ring_backdrop.replace((key, to_render_image(img))) {
+            window.drop_image(old).ok();
+        }
+    }
+
     /// The text being typed (a note or a label name), if any.
     fn typing(&mut self) -> Option<&mut String> {
         match (&mut self.composing, &mut self.renaming) {
@@ -3454,7 +3803,8 @@ fn main() -> ExitCode {
                             renaming: None,
                             composing: None,
                             preedit: String::new(),
-                            show_resolved: false,
+                            note_filter: 0,
+                            ask: None,
                             quick: vb_app::quick::QuickMenu::load(
                                 &vb_app::quick::QuickMenu::default_path(),
                             ),
@@ -3465,6 +3815,9 @@ fn main() -> ExitCode {
                             toast_serial: 0,
                             streaming: 0,
                             refresh_scheduled: false,
+                            raw: Vec::new(),
+                            raw_serial: 0,
+                            ring_backdrop: None,
                             session,
                         }
                     })

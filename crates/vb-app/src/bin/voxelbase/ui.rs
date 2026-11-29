@@ -6,8 +6,12 @@
 //! - yellow is the single primary action (Save); red marks live states and
 //!   "asked for you", always as a dot, never as text;
 //! - Geist for text, Geist Mono for labels, Doto (dot matrix) for numbers;
-//! - frosted panels. GPUI has no in-window backdrop blur, so the panel is
-//!   the design's reduced-transparency form: #181818 at 86%.
+//! - frosted panels: rgba(28,28,28,0.62) over a 24 px blur of what lies
+//!   behind. GPUI has no custom shaders or backdrop filters, so the blur is
+//!   ours: fixed panels sit on the plain ink ground, whose blur is uniform
+//!   ink, so the composite is exact as a flat colour ([`FROSTED`]); layers
+//!   that float over images (the quick ring) get a real blurred backdrop
+//!   computed from the pane pixels (see `backdrop.rs`).
 
 use std::borrow::Cow;
 
@@ -25,6 +29,9 @@ pub const INK: u32 = 0x040404;
 pub const SURFACE: u32 = 0x0A0A0A;
 /// Panels.
 pub const PANEL: u32 = 0x181818;
+/// The frosted material over the ink ground (blurred ink = ink):
+/// 0.62 * 28 + 0.38 * 4.
+pub const FROSTED: u32 = 0x131313;
 /// Primary text, selected controls.
 pub const TEXT: u32 = 0xF4F4F4;
 pub const TEXT_2: u32 = 0xB1B3B3;
@@ -53,6 +60,13 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     ]
 }
 
+/// Tint of the quick ring's frosted band (over a 24 px blur).
+pub const RING_TINT: [f32; 4] = [24.0, 24.0, 24.0, 0.70];
+
+pub fn rgb8(hex: u32) -> [u8; 3] {
+    [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8]
+}
+
 pub fn c(hex: u32) -> Rgba {
     rgba((hex << 8) | 0xFF)
 }
@@ -69,13 +83,30 @@ pub fn line(a: f32) -> Rgba {
 
 // --- Type -------------------------------------------------------------------
 
-/// Uppercase Geist Mono: labels, buttons, captions of numbers.
+/// Uppercase Geist Mono with 0.08 em tracking: labels, buttons, captions
+/// of numbers.
 pub fn mono(text: impl Into<SharedString>, size_px: f32) -> Div {
-    let t: SharedString = text.into();
+    tracked(text.into().to_uppercase(), MONO, size_px, 0.08)
+}
+
+/// Text with letter spacing. GPUI has no letter-spacing, so each glyph is
+/// its own box with a gap; fine for the short labels this is used for.
+pub fn tracked(text: impl AsRef<str>, family: &'static str, size_px: f32, em: f32) -> Div {
+    let gap = size_px * em;
     div()
-        .font_family(MONO)
+        .flex()
+        .flex_none()
+        .items_center()
+        .font_family(family)
         .text_size(px(size_px))
-        .child(SharedString::from(t.to_uppercase()))
+        .gap(px(gap))
+        .children(text.as_ref().chars().map(move |ch| {
+            if ch == ' ' {
+                div().w(px(size_px * 0.6 - gap))
+            } else {
+                div().child(ch.to_string())
+            }
+        }))
 }
 
 /// A dot-matrix number (Doto): coordinates, intensities, sizes, counts.
@@ -88,21 +119,28 @@ pub fn dots(text: impl Into<SharedString>, size_px: f32) -> Div {
         .child(text.into())
 }
 
+/// A dot-matrix word with tracking (the wordmark).
+pub fn dots_tracked(text: &str, size_px: f32, em: f32) -> Div {
+    tracked(text, DOT, size_px, em)
+        .font_weight(FontWeight::BOLD)
+        .line_height(px(size_px * 1.1))
+}
+
 // --- Materials --------------------------------------------------------------
 
 /// A frosted panel (header, rail, inspector sections, footer).
 pub fn glass(radius: f32) -> Div {
     div()
         .relative()
-        .bg(ca(PANEL, 0.86))
+        .bg(c(FROSTED))
         .border_1()
         .border_color(line(0.10))
         .rounded(px(radius))
 }
 
-/// An inspector section: its own frosted panel.
+/// An inspector section: its own frosted panel, 14 px padding.
 pub fn card() -> Div {
-    glass(8.0).pb(px(4.0))
+    glass(8.0).pb(px(6.0))
 }
 
 /// An inset well: readouts, tracks, inputs.
@@ -182,7 +220,8 @@ pub fn segment(id: impl Into<ElementId>, label: &str, on: bool) -> Stateful<Div>
         .items_center()
         .justify_center()
         .rounded(px(4.0))
-        .text_size(px(12.0))
+        .font_family(MONO)
+        .text_size(px(11.0))
         .cursor_pointer()
         .child(label.to_string());
     if on {
@@ -265,35 +304,21 @@ pub fn section_head(
     right: Option<AnyElement>,
 ) -> Div {
     div()
-        .h(px(40.0))
+        .h(px(42.0))
         .px(px(14.0))
         .flex()
         .items_center()
         .gap(px(8.0))
-        .child(
-            div()
-                .font_family(MONO)
-                .text_size(px(11.0))
-                .text_color(c(TEXT_4))
-                .child(format!("{number} /")),
-        )
-        .child(
-            div()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(c(TEXT))
-                .child(title.into()),
-        )
+        .text_color(c(TEXT_3))
+        .child(mono(format!("{number} /"), 11.0))
+        .child(mono(title.into(), 11.0))
         .child(div().flex_1())
         .children(right)
 }
 
 /// Small caption text.
 pub fn caption(text: impl Into<SharedString>) -> Div {
-    div()
-        .text_size(px(12.0))
-        .text_color(c(TEXT_3))
-        .child(text.into())
+    mono(text, 10.0).text_color(c(TEXT_4))
 }
 
 /// A key-value readout row: mono key, value.
@@ -304,12 +329,9 @@ pub fn readout(key: &str, value: impl IntoElement) -> Div {
         .gap(px(10.0))
         .text_size(px(12.0))
         .child(
-            div()
+            mono(key.to_string(), 10.0)
                 .w(px(44.0))
-                .font_family(MONO)
-                .text_size(px(10.0))
-                .text_color(c(TEXT_4))
-                .child(key.to_string()),
+                .text_color(c(TEXT_4)),
         )
         .child(value)
 }

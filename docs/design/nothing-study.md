@@ -52,8 +52,12 @@ the same kind: Geist and Geist Mono (which Nothing itself uses) and Doto
 ## Status
 
 Implemented in the GPUI shell (`crates/vb-app/src/bin/voxelbase/ui.rs`).
-Deviations from the canvas: GPUI has no in-window backdrop blur, so panels
-are #181818 at 86% instead of 62% + blur; Doto is embedded as a static bold
-instance with round dots (ROND 100); crosshair, lasso path and open-note
-markers on the image use the signal red.
-
+Panels use the canvas material exactly: over the uniform ink ground a
+24 px blur changes nothing, so rgba(28,28,28,0.62) composites to #131313.
+GPUI has no custom shaders or backdrop filters, so the quick ring, which
+floats over images, gets a backdrop we compute ourselves
+(`vb_app::backdrop`: the pane pixels blurred with σ = 24 px and tinted).
+GPUI also has no letter-spacing; mono labels are laid out glyph by glyph
+with 0.08 em gaps. Doto is embedded as a static bold instance with round
+dots (ROND 100); crosshair, lasso path and open-note markers on the image
+use the signal red.
