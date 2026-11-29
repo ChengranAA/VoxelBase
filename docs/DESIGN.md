@@ -442,6 +442,15 @@ StrokeOp {
 - 首轮就找出并修复了 5 个问题：3D 视图在接近极点时突然翻转（上方向在 87° 附近切换）；3D 缩放无界；滚轮可把十字线滚出体积；缩小后点视图黑边会把十字线放到体积外很远处；**先后两笔重叠时全部撤销不能恢复原状**（撤销操作把体素记在自己名下，导致更早一笔的撤销跳过它们；现在记录每个被恢复体素的直接前任，撤销/重做链可以逐级追溯）
 - `cargo test -p vb-app --test headless`；`VB_SCENARIOS=400` 跑更多随机种子
 
+## 14.4 多文件与 BIDS（已实现）
+
+- `vb_app::files` 扫描文件夹或 BIDS 数据集（有 `dataset_description.json`）：解析文件名实体，按受试者 → 会话 → 数据类型分组；分割按实体（derivatives/*）或文件名前缀（普通文件夹）与图像配对；我们的编辑优先作为默认分割
+- 保存位置：BIDS 为 `derivatives/voxelbase/sub-XX/ses-YY/<datatype>/<实体>_desc-voxelbase_dseg.nii.gz`，首次保存时写好该派生数据集的 `dataset_description.json`；普通文件夹为图像旁的 `<图像>_voxelbase_dseg.nii.gz`
+- `vb_app::open` 在后台线程打开图像（首次转换缓存时导航器行内显示点阵进度），完成后整体替换 Viewer、渲染器与协作会话（换文件即换房间）；旧 GPU 图像在下一帧释放
+- 有未保存修改时切换文件会先弹出确认卡：保存并打开 / 放弃 / 留下
+- 快捷键：` 开关导航器，⌘↑/⌘↓（Linux/Windows 为 Ctrl）上一个/下一个图像，⌘O 打开文件夹。设计稿里的 ⌥↑↓ 已被斜切占用，所以改用 ⌘↑↓
+- 扫描最多访问 5 万个目录项，在很大的文件夹里打开单个文件也不会卡住
+
 ## 15. 界面（已落地 GPUI）
 
 - 设计稿：v2 按 Nothing 的设计语言重做（研究见 `docs/design/nothing-study.md`，变量见 `docs/design/tokens.json`）

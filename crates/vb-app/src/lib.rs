@@ -14,6 +14,7 @@ mod labels;
 mod layout;
 mod notes;
 mod oblique;
+pub mod open;
 mod qc;
 pub mod quick;
 mod session;

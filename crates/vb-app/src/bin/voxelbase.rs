@@ -4,6 +4,8 @@
 //! `Viewer::compose_panes`; this file lays out the glass UI from the design
 //! canvas around them and maps input. Behaviour lives in `vb_app::Viewer`.
 
+#[path = "voxelbase/nav.rs"]
+mod nav;
 #[path = "voxelbase/ui.rs"]
 mod ui;
 
@@ -19,6 +21,8 @@ use gpui::{
     WindowBounds, WindowOptions, canvas, div, img, prelude::*, px, size,
 };
 
+use gpui::{Rgba, Stateful};
+use nav::Nav;
 use ui::{INK, LIVE, SURFACE, TEXT, TEXT_2, TEXT_3, TEXT_4, c, ca, line};
 
 /// Conflict hatching colour (matches `vb_app::CONFLICT_COLOR`).
@@ -29,12 +33,14 @@ use vb_layers::Method;
 use vb_render::{
     Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, Plane, SliceRenderer, View, render_cpu_palette,
 };
-use vb_store::MemoryPyramid;
 
 const USAGE: &str = "\
-usage: voxelbase [IMAGE.nii[.gz]] [options]
+usage: voxelbase [IMAGE.nii[.gz] | FOLDER] [options]
 
-With no IMAGE a synthetic MP2RAGE-like phantom is shown.
+With no IMAGE a synthetic MP2RAGE-like phantom is shown. A FOLDER (or a
+BIDS dataset) opens the file navigator on it (` toggles it, ctrl/cmd+up/down
+= previous / next image, ctrl/cmd+o = open another folder); edits of BIDS
+images are saved to derivatives/voxelbase/.
 
 options:
   -l, --labels FILE      label / rim image on the same grid
@@ -146,73 +152,6 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     Ok(a)
-}
-
-fn save_path(args: &Args) -> PathBuf {
-    if let Some(p) = &args.save {
-        return p.clone();
-    }
-    match &args.labels {
-        Some(l) => {
-            let name = l
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let stem = name.trim_end_matches(".gz").trim_end_matches(".nii");
-            l.with_file_name(format!("{stem}_edited.nii.gz"))
-        }
-        None => PathBuf::from("labels_edited.nii.gz"),
-    }
-}
-
-/// The volume as both a brick source (for the GPU) and an intensity source
-/// (for brushes and status), plus the viewer.
-type Loaded = (Arc<dyn BrickSource>, Viewer);
-
-fn load(args: &Args) -> Result<Loaded, String> {
-    let Some(path) = &args.image else {
-        if args.labels.is_some() {
-            return Err("--labels needs an IMAGE".into());
-        }
-        let (img, lab) = vb_core::synthetic::mp2rage_phantom();
-        let window = vb_app::auto_window(&img);
-        let pyramid = Arc::new(MemoryPyramid::from_volume(img));
-        return Ok((
-            pyramid.clone(),
-            Viewer::with_source(pyramid, window, Some(lab)),
-        ));
-    };
-    // Convert once into the brick cache; later opens reuse it.
-    let mut last = -1i64;
-    let store = vb_store::open_or_convert(path, args.cache.as_deref(), |p| {
-        let pct = (p.fraction() * 100.0) as i64;
-        if pct != last {
-            last = pct;
-            eprint!("\rconverting {} … {pct:3}%", path.display());
-        }
-    })
-    .map_err(|e| format!("{}: {e}", path.display()))?;
-    if last >= 0 {
-        eprintln!();
-    }
-    eprintln!("cache: {}", store.root().display());
-    let store = Arc::new(store);
-    let dims = store.base().dims;
-    let labels = match &args.labels {
-        Some(p) => {
-            let l = vb_core::nifti::read_labels(p).map_err(|e| format!("{}: {e}", p.display()))?;
-            if l.dims != dims {
-                return Err(format!(
-                    "labels {:?} do not match image {:?}",
-                    l.dims.0, dims.0
-                ));
-            }
-            Some(l)
-        }
-        None => None,
-    };
-    let window = store.window();
-    Ok((store.clone(), Viewer::with_source(store, window, labels)))
 }
 
 enum Backend {
@@ -378,6 +317,18 @@ struct VoxelBase {
     /// and a counter bumped whenever they change.
     raw: Vec<(Rect, Image)>,
     raw_serial: u64,
+    /// The file navigator and the open image's files.
+    nav: Nav,
+    image_path: Option<PathBuf>,
+    labels_path: Option<PathBuf>,
+    /// `--save` for the first file.
+    save_override: Option<PathBuf>,
+    cache: Option<PathBuf>,
+    /// How to (re)join collaboration when another file is opened.
+    session_opts: Option<vb_app::SessionOptions>,
+    force_cpu: bool,
+    /// GPU images of a previous file, dropped at the next frame.
+    stale: Vec<Arc<RenderImage>>,
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
     logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
@@ -395,7 +346,12 @@ type Listener<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
 
 impl VoxelBase {
     fn layout(&self) -> Layout {
-        Layout::scaled(self.frame_size.0, self.frame_size.1, self.scale)
+        Layout::with_drawer(
+            self.frame_size.0,
+            self.frame_size.1,
+            self.scale,
+            self.nav.open,
+        )
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -429,7 +385,18 @@ impl VoxelBase {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         // Labels, and the table next to them (rim.nii.gz → rim.labels.txt).
+        // BIDS: derivatives/voxelbase/… with its dataset_description.json.
         let table = vb_app::label_table_path(&self.save_path);
+        if let Some(dir) = self
+            .save_path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            && let Err(e) = std::fs::create_dir_all(dir)
+                .and_then(|()| vb_app::files::ensure_derivative_description(&self.save_path))
+        {
+            self.show_toast(format!("保存失败：{e}"), false, cx);
+            return;
+        }
         let result = self
             .viewer
             .save_labels(&self.save_path)
@@ -442,6 +409,9 @@ impl VoxelBase {
         let (text, ok) = match result {
             Ok(()) => {
                 self.saved_at = (self.viewer.seg.undo_depth(), self.viewer.seg.redo_depth());
+                // Statuses change, and the saved file is now the one loaded.
+                self.labels_path = Some(self.save_path.clone());
+                self.rescan();
                 let name = self
                     .save_path
                     .file_name()
@@ -474,8 +444,29 @@ impl VoxelBase {
     }
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        if self.compose_key(e) || self.rename_key(e) {
+        if self.compose_key(e) || self.rename_key(e) || self.filter_key(e) {
             return true;
+        }
+        let m = &e.keystroke.modifiers;
+        match (m.control || m.platform, e.keystroke.key.as_str()) {
+            (false, "`") => {
+                self.nav.open = !self.nav.open;
+                self.dirty = true;
+                return true;
+            }
+            (true, "up") => {
+                self.step_image(-1, cx);
+                return true;
+            }
+            (true, "down") => {
+                self.step_image(1, cx);
+                return true;
+            }
+            (true, "o") => {
+                self.open_folder(cx);
+                return true;
+            }
+            _ => {}
         }
         if e.keystroke.key == ";" {
             self.start_note();
@@ -1796,6 +1787,29 @@ impl VoxelBase {
     }
 
     /// Keys while a label is being renamed. Returns true if consumed.
+    /// Keys while the navigator's filter has the keyboard.
+    fn filter_key(&mut self, e: &KeyDownEvent) -> bool {
+        if !self.nav.filtering {
+            return false;
+        }
+        match e.keystroke.key.as_str() {
+            "enter" | "escape" => {
+                if e.keystroke.key == "escape" {
+                    self.nav.query.clear();
+                }
+                self.nav.filtering = false;
+            }
+            "backspace" => {
+                if self.preedit.is_empty() {
+                    self.nav.query.pop();
+                }
+            }
+            _ if e.keystroke.modifiers.control || e.keystroke.modifiers.platform => return false,
+            _ => {}
+        }
+        true
+    }
+
     fn rename_key(&mut self, e: &KeyDownEvent) -> bool {
         let Some((id, text)) = &mut self.renaming else {
             return false;
@@ -2236,7 +2250,7 @@ impl VoxelBase {
                     .overflow_hidden()
                     .child(self.wordmark(cx))
                     .child(sep())
-                    .child(ui::mono(self.title.clone(), 12.0).text_color(c(TEXT)))
+                    .child(self.breadcrumb())
                     .child(
                         ui::mono(self.geometry.clone(), 11.0)
                             .px(px(7.0))
@@ -2293,6 +2307,17 @@ impl VoxelBase {
             .items_center()
             .gap(px(6.0))
             .py(px(10.0))
+            .child(group("files"))
+            .child(
+                ui::tool("t-files", "folder", "`", self.nav.open).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.nav.open = !this.nav.open;
+                        this.dirty = true;
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(div().w(px(24.0)).h(px(1.0)).my(px(4.0)).bg(line(0.12)))
             .child(group("view"));
         for (i, (id, icon, key, tool)) in tools.into_iter().enumerate() {
             if i == 1 {
@@ -3114,6 +3139,9 @@ impl From<SharedId> for gpui::ElementId {
 
 impl Render for VoxelBase {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        for old in self.stale.drain(..) {
+            window.drop_image(old).ok();
+        }
         let scale = window.scale_factor() as f64;
         let vp = window.viewport_size();
         let w = (f32::from(vp.width) as f64 * scale).round().max(1.0) as u32;
@@ -3374,17 +3402,58 @@ impl Render for VoxelBase {
             // Panels first: their drop shadows must never fall on images.
             .child(place(layout.header).child(self.header(cx)))
             .child(place(layout.rail).child(self.rail(cx)))
+            .when(self.nav.open, |d| {
+                d.child(place(layout.drawer).child(self.navigator(cx)))
+            })
             .child(place(layout.inspector).child(self.inspector(cx)))
             .child(place(layout.footer).child(self.footer()))
             .children(self.frames(&layout))
             .children(toast)
             .children(self.ask_card(cx))
+            .children(self.guard_card(&layout, cx))
             .children(self.quick_overlay(window, cx))
             .children(self.text_input(cx))
     }
 }
 
 impl VoxelBase {
+    /// DATASET / SUB-01 / SES-1 / T1W in a BIDS workspace, else the file.
+    fn breadcrumb(&self) -> Div {
+        let mut parts: Vec<String> = Vec::new();
+        if let (Some(ws), Some(i)) = (&self.nav.ws, self.current_entry()) {
+            let e = &ws.images[i];
+            parts.push(
+                ws.root
+                    .file_name()
+                    .map_or_else(|| ws.title(), |n| n.to_string_lossy().to_string()),
+            );
+            if ws.is_bids() {
+                parts.push(format!("sub-{}", e.subject));
+                if !e.session.is_empty() {
+                    parts.push(format!("ses-{}", e.session));
+                }
+                parts.push(e.title());
+            } else {
+                if !e.group.is_empty() {
+                    parts.push(e.group.clone());
+                }
+                parts.push(e.name.stem.clone());
+            }
+        } else {
+            parts.push(self.title.clone());
+        }
+        let n = parts.len();
+        let mut row = div().flex().items_center().gap(px(8.0)).overflow_hidden();
+        for (k, p) in parts.into_iter().enumerate() {
+            if k > 0 {
+                row = row.child(ui::mono("/", 12.0).text_color(c(0x585A5A)));
+            }
+            row =
+                row.child(ui::mono(p, 12.0).text_color(c(if k + 1 == n { TEXT } else { TEXT_3 })));
+        }
+        row
+    }
+
     /// VOXELBASE as a dot matrix; hovering plays a generated animation
     /// (`vb_app::wordmark`): scramble, a few Game of Life steps, resolve.
     fn wordmark(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3567,6 +3636,7 @@ impl VoxelBase {
         match (&mut self.composing, &mut self.renaming) {
             (Some(t), _) => Some(t),
             (None, Some((_, t))) => Some(t),
+            _ if self.nav.filtering => Some(&mut self.nav.query),
             _ => None,
         }
     }
@@ -3574,7 +3644,7 @@ impl VoxelBase {
     /// While typing, an invisible element registers the window's text
     /// input: keyboard characters and IME commits arrive through it.
     fn text_input(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.composing.is_none() && self.renaming.is_none() {
+        if self.composing.is_none() && self.renaming.is_none() && !self.nav.filtering {
             return None;
         }
         let entity = cx.entity();
@@ -3713,24 +3783,77 @@ fn main() -> ExitCode {
             return ExitCode::from(if e.is_empty() { 0 } else { 2 });
         }
     };
-    let (source, mut viewer) = match load(&args) {
-        Ok(v) => v,
+    // A folder (or a file inside a BIDS dataset / folder) gives a workspace
+    // for the navigator; a folder opens its first image still to do.
+    let mut args = args;
+    let workspace = args.image.as_ref().map(|p| {
+        let ws = vb_app::files::Workspace::scan(&vb_app::files::workspace_root(p));
+        eprintln!(
+            "workspace: {} ({}, {} images)",
+            ws.root.display(),
+            if ws.is_bids() { "BIDS" } else { "folder" },
+            ws.images.len()
+        );
+        ws
+    });
+    if args.image.as_ref().is_some_and(|p| p.is_dir()) {
+        let ws = workspace.as_ref().unwrap();
+        let first = ws
+            .images
+            .iter()
+            .find(|e| e.edited().is_none())
+            .or(ws.images.first());
+        args.image = first.map(|e| e.path.clone());
+        if args.labels.is_none() {
+            args.labels = first
+                .and_then(|e| e.default_segmentation())
+                .map(|s| s.path.clone());
+        }
+    } else if args.labels.is_none()
+        && let (Some(ws), Some(img)) = (&workspace, &args.image)
+        && let Some(i) = ws.find(img)
+    {
+        // The segmentation that belongs to the file (our edits first).
+        args.labels = ws.images[i].default_segmentation().map(|s| s.path.clone());
+    }
+    if let Some(l) = &args.labels {
+        eprintln!("labels: {}", l.display());
+    }
+    let mut last = -1i64;
+    let opened = vb_app::open::open(
+        args.image.as_deref(),
+        args.labels.as_deref(),
+        args.cache.as_deref(),
+        |f| {
+            let pct = (f * 100.0) as i64;
+            if pct != last && pct < 100 {
+                last = pct;
+                eprint!("\rconverting … {pct:3}%");
+            }
+        },
+    );
+    if last >= 0 {
+        eprintln!();
+    }
+    let opened = match opened {
+        Ok(o) => o,
         Err(e) => {
             eprintln!("error: {e}");
             return ExitCode::FAILURE;
         }
     };
+    for w in &opened.warnings {
+        eprintln!("warning: {w}");
+    }
+    let source = opened.source;
+    let mut viewer = opened.viewer;
+    let (image_path, labels_path) = (opened.image, opened.labels);
     // Never block the UI on whole-volume computations.
     viewer.compute_in_background = true;
     // Never waits for the network: the session connects in the background.
-    // Label names and colours: given, or the table saved next to the labels.
-    let table = args.label_table.clone().or_else(|| {
-        args.labels
-            .as_ref()
-            .map(|l| vb_app::label_table_path(l))
-            .filter(|p| p.exists())
-    });
-    if let Some(t) = table {
+    // Label names and colours: an explicit table (the one next to the
+    // labels is read when opening).
+    if let Some(t) = args.label_table.clone() {
         match viewer.load_initial_label_table(&t) {
             Ok(n) => eprintln!("label table: {} ({n} labels)", t.display()),
             Err(e) => {
@@ -3739,6 +3862,15 @@ fn main() -> ExitCode {
             }
         }
     }
+    let session_opts = args.join.as_ref().map(|url| vb_app::SessionOptions {
+        url: url.clone(),
+        name: args.name.clone(),
+        author: args.author,
+        journal_dir: args
+            .journal
+            .clone()
+            .or_else(|| args.cache.as_ref().map(|c| c.join("sessions"))),
+    });
     let session = match &args.join {
         Some(url) => {
             let opts = vb_app::SessionOptions {
@@ -3799,21 +3931,16 @@ fn main() -> ExitCode {
         };
     }
 
-    let title = args.image.as_ref().and_then(|p| p.file_name()).map_or_else(
-        || "合成 MP2RAGE 体模".to_string(),
-        |n| n.to_string_lossy().to_string(),
-    );
-    let sp = viewer.image.spacing();
-    let d = viewer.image.dims().0;
-    let geometry = format!(
-        "{:.2} mm · {}×{}×{}",
-        sp.iter().cloned().fold(f64::INFINITY, f64::min),
-        d[0],
-        d[1],
-        d[2]
-    );
+    let (title, geometry) = nav::describe(&viewer, image_path.as_deref());
     let (w, h) = args.size;
-    let save_path = save_path(&args);
+    let save_override = args.save.clone();
+    let cache = args.cache.clone();
+    let force_cpu = args.cpu;
+    let nav = Nav {
+        open: workspace.as_ref().is_some_and(|ws| ws.images.len() > 1),
+        ws: workspace,
+        ..Default::default()
+    };
     Application::new()
         .with_assets(ui::Icons)
         .run(move |cx: &mut App| {
@@ -3834,7 +3961,7 @@ fn main() -> ExitCode {
                     cx.new(|cx| {
                         let focus = cx.focus_handle();
                         window.focus(&focus);
-                        if session.is_some() {
+                        if session_opts.is_some() {
                             // Apply what collaborators send, ~30 times a second.
                             cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
                                 loop {
@@ -3859,7 +3986,7 @@ fn main() -> ExitCode {
                             })
                             .detach();
                         }
-                        VoxelBase {
+                        let mut app = VoxelBase {
                             saved_at: (viewer.seg.undo_depth(), viewer.seg.redo_depth()),
                             viewer,
                             backend,
@@ -3870,7 +3997,7 @@ fn main() -> ExitCode {
                             dirty: true,
                             focus,
                             scroll_accum: 0.0,
-                            save_path,
+                            save_path: PathBuf::new(),
                             title,
                             geometry,
                             toast: None,
@@ -3894,7 +4021,17 @@ fn main() -> ExitCode {
                             ring_backdrop: None,
                             logo: None,
                             session,
-                        }
+                            nav,
+                            image_path,
+                            labels_path,
+                            save_override,
+                            cache,
+                            session_opts,
+                            force_cpu,
+                            stale: Vec::new(),
+                        };
+                        app.save_path = app.compute_save_path();
+                        app
                     })
                 },
             )

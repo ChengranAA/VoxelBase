@@ -500,6 +500,10 @@ const ICONS: &[(&str, &str)] = &[
     ),
     ("dot", r##"<circle cx="9" cy="9" r="3.2" fill="#000"/>"##),
     (
+        "folder",
+        r##"<path d="M2.5 5h4.5l1.7 1.7h6.8v7.3H2.5z" fill="none" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/>"##,
+    ),
+    (
         "lasso",
         r##"<path d="M9 3c4 0 7 2 7 4.5S13 12 9 12 2 10 2 7.5 5 3 9 3z" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="2.5 1.8"/><path d="M5 11.5c-1 1.5-.5 3 1 3.5" fill="none" stroke="#000" stroke-width="1.5"/>"##,
     ),

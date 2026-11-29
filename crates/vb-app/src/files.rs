@@ -174,8 +174,12 @@ fn skip_dir(name: &str) -> bool {
     name.starts_with('.') || name == "sourcedata" || name.ends_with(".zarr") || name == "code"
 }
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>) {
-    if depth > 8 {
+/// Directory entries visited at most per scan (a file opened from a huge
+/// folder such as a home directory must not stall).
+const MAX_ENTRIES: usize = 50_000;
+
+fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>, budget: &mut usize) {
+    if depth > 8 || *budget == 0 {
         return;
     }
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -184,6 +188,10 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>) {
     let mut items: Vec<_> = rd.flatten().collect();
     items.sort_by_key(|e| e.file_name());
     for e in items {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
         let name = e.file_name().to_string_lossy().to_string();
         let Ok(ft) = e.file_type() else { continue };
         let path = e.path();
@@ -199,7 +207,7 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>) {
         };
         if is_dir {
             if !skip_dir(&name) {
-                walk(&path, depth + 1, out);
+                walk(&path, depth + 1, out, budget);
             }
         } else if is_file && (name.ends_with(".nii") || name.ends_with(".nii.gz")) {
             let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
@@ -269,7 +277,7 @@ impl Workspace {
             Kind::Folder
         };
         let mut files = Vec::new();
-        walk(&root, 0, &mut files);
+        walk(&root, 0, &mut files, &mut MAX_ENTRIES.clone());
         let mut images = Vec::new();
         let mut segs: Vec<(PathBuf, Name, String, bool)> = Vec::new();
         for (path, bytes) in files {

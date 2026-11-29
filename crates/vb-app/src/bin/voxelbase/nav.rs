@@ -1,0 +1,1027 @@
+//! File navigator: the workspace drawer, opening images in the background,
+//! the unsaved-edits guard, and choosing the segmentation to open with.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use super::*;
+use vb_app::files::{Entry, Kind, Workspace};
+use vb_app::open::Opened;
+
+/// Which segmentation to open an image with.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SegChoice {
+    /// Our edits, else the first one found.
+    Default,
+    File(PathBuf),
+    /// No segmentation: start a new one.
+    Empty,
+}
+
+/// An image being opened on a worker thread.
+pub(crate) struct Opening {
+    pub path: PathBuf,
+    /// Conversion progress, ‰.
+    pub progress: Arc<AtomicU32>,
+    pub rx: std::sync::mpsc::Receiver<Result<Opened, String>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Nav {
+    pub ws: Option<Workspace>,
+    pub open: bool,
+    /// Expanded groups (subjects / folders).
+    pub expanded: BTreeSet<String>,
+    /// 0 all, 1 to do (no edits), 2 edited.
+    pub filter: u8,
+    pub query: String,
+    /// The filter field has the keyboard.
+    pub filtering: bool,
+    pub opening: Option<Opening>,
+    /// Open waiting for a decision about unsaved edits.
+    pub guard: Option<(PathBuf, SegChoice)>,
+}
+
+fn mb(bytes: u64) -> String {
+    if bytes >= 1 << 30 {
+        format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64)
+    } else {
+        format!(
+            "{} MB",
+            (bytes as f64 / (1u64 << 20) as f64).round().max(1.0)
+        )
+    }
+}
+
+/// `~/…` for paths under the home directory.
+pub(crate) fn short_path(p: &Path) -> String {
+    let s = p.display().to_string();
+    match std::env::var("HOME") {
+        Ok(h) if !h.is_empty() && s.starts_with(&h) => format!("~{}", &s[h.len()..]),
+        _ => s,
+    }
+}
+
+/// Status of an image: 2 edited by us, 1 has a segmentation, 0 none.
+fn status(e: &Entry) -> u8 {
+    if e.edited().is_some() {
+        2
+    } else if !e.segmentations.is_empty() {
+        1
+    } else {
+        0
+    }
+}
+
+fn status_colour(s: u8) -> Rgba {
+    match s {
+        2 => c(TEXT),
+        1 => ca(TEXT, 0.45),
+        _ => line(0.16),
+    }
+}
+
+impl VoxelBase {
+    /// The open image's index in the workspace.
+    pub(crate) fn current_entry(&self) -> Option<usize> {
+        let ws = self.nav.ws.as_ref()?;
+        ws.find(self.image_path.as_deref()?)
+    }
+
+    /// Indices of images that pass the filter, in tree order.
+    fn visible(&self) -> Vec<usize> {
+        let Some(ws) = &self.nav.ws else {
+            return Vec::new();
+        };
+        let terms: Vec<String> = self
+            .nav
+            .query
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        (0..ws.images.len())
+            .filter(|&i| {
+                let e = &ws.images[i];
+                let ok = match self.nav.filter {
+                    1 => status(e) < 2,
+                    2 => status(e) == 2,
+                    _ => true,
+                };
+                let rel = e.rel.to_string_lossy().to_lowercase();
+                ok && terms.iter().all(|t| rel.contains(t.as_str()))
+            })
+            .collect()
+    }
+
+    /// Open `path`, asking first if there are unsaved edits.
+    pub(crate) fn request_open(&mut self, path: PathBuf, seg: SegChoice, cx: &mut Context<Self>) {
+        if self.nav.opening.as_ref().is_some_and(|o| o.path == path) {
+            return;
+        }
+        if self.unsaved() && self.nav.guard.as_ref() != Some(&(path.clone(), seg.clone())) {
+            self.nav.guard = Some((path, seg));
+            cx.notify();
+            return;
+        }
+        self.nav.guard = None;
+        self.start_open(path, seg, cx);
+    }
+
+    fn start_open(&mut self, path: PathBuf, seg: SegChoice, cx: &mut Context<Self>) {
+        let labels = match seg {
+            SegChoice::File(p) => Some(p),
+            SegChoice::Empty => None,
+            SegChoice::Default => self.nav.ws.as_ref().and_then(|ws| {
+                let i = ws.find(&path)?;
+                ws.images[i].default_segmentation().map(|s| s.path.clone())
+            }),
+        };
+        let progress = Arc::new(AtomicU32::new(0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (p, cache, prog) = (path.clone(), self.cache.clone(), progress.clone());
+        std::thread::spawn(move || {
+            let r = vb_app::open::open(Some(&p), labels.as_deref(), cache.as_deref(), |f| {
+                prog.store((f * 1000.0) as u32, Ordering::Relaxed)
+            });
+            let _ = tx.send(r);
+        });
+        self.nav.opening = Some(Opening { path, progress, rx });
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(40))
+                    .await;
+                let more = this.update(cx, |this: &mut VoxelBase, cx| this.poll_open(cx));
+                if !matches!(more, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Returns whether to keep polling.
+    fn poll_open(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(o) = &self.nav.opening else {
+            return false;
+        };
+        match o.rx.try_recv() {
+            Ok(Ok(opened)) => {
+                self.nav.opening = None;
+                self.install(opened, cx);
+                false
+            }
+            Ok(Err(e)) => {
+                self.nav.opening = None;
+                self.show_toast(format!("打开失败：{e}"), false, cx);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                cx.notify();
+                true
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.nav.opening = None;
+                false
+            }
+        }
+    }
+
+    /// Swap in a freshly opened image: new viewer, renderer and session.
+    pub(crate) fn install(&mut self, o: Opened, cx: &mut Context<Self>) {
+        let mut viewer = o.viewer;
+        viewer.compute_in_background = true;
+        let mut warnings = o.warnings;
+        let session = self.session_opts.as_ref().and_then(|opts| {
+            match Session::start(opts, &*o.source, &mut viewer) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    warnings.push(format!("协作：{e}"));
+                    None
+                }
+            }
+        });
+        self.backend = Backend::new(o.source, &viewer, self.force_cpu);
+        self.saved_at = (viewer.seg.undo_depth(), viewer.seg.redo_depth());
+        self.viewer = viewer;
+        self.session = session;
+        self.image_path = o.image;
+        self.labels_path = o.labels;
+        self.save_override = None;
+        self.save_path = self.compute_save_path();
+        let (title, geometry) = describe(&self.viewer, self.image_path.as_deref());
+        self.title = title;
+        self.geometry = geometry;
+        // GPU images of the old file are dropped at the next frame.
+        self.stale.extend(self.panes.drain(..).map(|(_, _, i)| i));
+        self.stale.extend(self.surface.take().map(|(_, i)| i));
+        self.stale.extend(self.ring_backdrop.take().map(|(_, i)| i));
+        self.raw.clear();
+        self.renaming = None;
+        self.composing = None;
+        self.menu = None;
+        self.ask = None;
+        if let Some(i) = self.current_entry() {
+            let key = self.group_key(i);
+            self.nav.expanded.insert(key);
+        }
+        self.dirty = true;
+        if warnings.is_empty() {
+            let name = self.title.clone();
+            self.show_toast(format!("已打开 {name}"), true, cx);
+        } else {
+            self.show_toast(warnings.join(" · "), false, cx);
+        }
+        cx.notify();
+    }
+
+    fn group_key(&self, i: usize) -> String {
+        let ws = self.nav.ws.as_ref().unwrap();
+        let e = &ws.images[i];
+        if ws.is_bids() {
+            e.subject.clone()
+        } else {
+            e.group.clone()
+        }
+    }
+
+    /// Where Save writes: our derivative (BIDS) or next to the image; a
+    /// `--save` path given at start wins for the first file.
+    pub(crate) fn compute_save_path(&self) -> PathBuf {
+        if let Some(p) = &self.save_override {
+            return p.clone();
+        }
+        if let (Some(ws), Some(i)) = (&self.nav.ws, self.current_entry()) {
+            return ws.save_target(i);
+        }
+        match (&self.labels_path, &self.image_path) {
+            // Our own output (saved before): keep writing it.
+            (Some(l), _)
+                if l.to_string_lossy().ends_with("_edited.nii.gz")
+                    || l.to_string_lossy().contains(vb_app::files::PIPELINE) =>
+            {
+                l.clone()
+            }
+            (Some(l), _) => {
+                let name = l
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let stem = name.trim_end_matches(".gz").trim_end_matches(".nii");
+                l.with_file_name(format!("{stem}_edited.nii.gz"))
+            }
+            (None, Some(img)) => {
+                let name = img
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let stem = name.trim_end_matches(".gz").trim_end_matches(".nii");
+                img.with_file_name(format!("{stem}_{}_dseg.nii.gz", vb_app::files::PIPELINE))
+            }
+            (None, None) => PathBuf::from("labels_edited.nii.gz"),
+        }
+    }
+
+    /// Re-read the workspace (after a save, or on request).
+    pub(crate) fn rescan(&mut self) {
+        if let Some(ws) = &self.nav.ws {
+            self.nav.ws = Some(Workspace::scan(&ws.root));
+        }
+        self.save_path = self.compute_save_path();
+    }
+
+    /// Open the previous / next visible image.
+    pub(crate) fn step_image(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let vis = self.visible();
+        if vis.is_empty() {
+            return;
+        }
+        let at = self
+            .current_entry()
+            .and_then(|c| vis.iter().position(|&i| i == c));
+        let next = match at {
+            Some(k) => (k as i64 + delta as i64).clamp(0, vis.len() as i64 - 1) as usize,
+            None => 0,
+        };
+        if Some(next) == at {
+            return;
+        }
+        let path = self.nav.ws.as_ref().unwrap().images[vis[next]].path.clone();
+        self.request_open(path, SegChoice::Default, cx);
+    }
+
+    /// Choose a folder to browse.
+    pub(crate) fn open_folder(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("打开文件夹".into()),
+        });
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                let root = vb_app::files::workspace_root(&dir);
+                this.nav.ws = Some(Workspace::scan(&root));
+                this.nav.open = true;
+                this.nav.expanded.clear();
+                this.dirty = true;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // --- Drawing --------------------------------------------------------------
+
+    pub(crate) fn navigator(&self, cx: &mut Context<Self>) -> Div {
+        let panel = ui::glass(8.0)
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden();
+        let Some(ws) = &self.nav.ws else {
+            return panel.child(self.nav_empty(cx));
+        };
+        let current = self.current_entry();
+        let bids = ws.is_bids();
+        let (n, labelled, edited) = ws.progress();
+        let groups = ws.groups();
+
+        // Head: kind, name, path, counts, progress dots, filter.
+        let num = |v: usize, what: &'static str| {
+            div()
+                .flex()
+                .items_end()
+                .gap(px(5.0))
+                .child(ui::dots(format!("{v:02}"), 24.0).text_color(c(TEXT)))
+                .child(ui::mono(what, 9.0).pb(px(3.0)).text_color(c(TEXT_3)))
+        };
+        let dots: Vec<Rgba> = if bids {
+            groups
+                .iter()
+                .map(|(_, idx)| {
+                    let s = idx
+                        .iter()
+                        .map(|&i| status(&ws.images[i]))
+                        .max()
+                        .unwrap_or(0);
+                    status_colour(s)
+                })
+                .collect()
+        } else {
+            ws.images.iter().map(|e| status_colour(status(e))).collect()
+        };
+        let filter_field = div()
+            .id("nav-filter")
+            .flex_1()
+            .h(px(30.0))
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(if self.nav.filtering {
+                ca(TEXT, 0.55)
+            } else {
+                line(0.14)
+            })
+            .bg(c(SURFACE))
+            .font_family(ui::MONO)
+            .text_size(px(11.0))
+            .cursor_text()
+            .child(if self.nav.query.is_empty() && !self.nav.filtering {
+                div().text_color(c(TEXT_4)).child("FILTER  sub-0…  T1w")
+            } else {
+                div().text_color(c(TEXT)).child(format!(
+                    "{}{}",
+                    self.nav.query,
+                    if self.nav.filtering { "▏" } else { "" }
+                ))
+            })
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.nav.filtering = true;
+                this.composing = None;
+                this.renaming = None;
+                cx.notify();
+            }));
+        let todo = ws.images.iter().filter(|e| status(e) < 2).count();
+        let tab = |id: &'static str, label: String, k: u8| {
+            ui::segment(id, &label, self.nav.filter == k).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.nav.filter = k;
+                    cx.notify();
+                },
+            ))
+        };
+        let head = div()
+            .flex_none()
+            .px(px(14.0))
+            .pt(px(12.0))
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .border_b_1()
+            .border_color(line(0.08))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .text_color(c(TEXT_3))
+                    .child(ui::mono("07 / files", 11.0))
+                    .child(div().flex_1())
+                    .child(match &ws.kind {
+                        Kind::Bids { .. } => ui::mono("bids", 9.0)
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(3.0))
+                            .bg(c(TEXT))
+                            .text_color(c(INK)),
+                        Kind::Folder => ui::mono("folder", 9.0)
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(3.0))
+                            .border_1()
+                            .border_color(line(0.24))
+                            .text_color(c(TEXT)),
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .line_height(px(19.0))
+                    .text_color(c(TEXT))
+                    .max_h(px(38.0))
+                    .overflow_hidden()
+                    .child(ws.title()),
+            )
+            .child(
+                div()
+                    .font_family(ui::MONO)
+                    .text_size(px(10.0))
+                    .text_color(c(TEXT_4))
+                    .overflow_hidden()
+                    .child(short_path(&ws.root)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(14.0))
+                    .child(num(
+                        if bids { groups.len() } else { n },
+                        if bids { "subj" } else { "images" },
+                    ))
+                    .child(num(edited, "edited"))
+                    .child(num(labelled, "labelled")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(5.0))
+                    .children(dots.into_iter().take(66).map(|col| ui::dot(col, 7.0))),
+            )
+            .child(div().flex().gap(px(6.0)).child(filter_field))
+            .child(
+                ui::segmented()
+                    .h(px(30.0))
+                    .child(tab("nf-all", "ALL".into(), 0))
+                    .child(tab("nf-todo", format!("TODO · {todo}"), 1))
+                    .child(tab("nf-ed", format!("EDITED · {edited}"), 2)),
+            );
+
+        // Tree.
+        let visible: BTreeSet<usize> = self.visible().into_iter().collect();
+        let filtered = self.nav.filter != 0 || !self.nav.query.is_empty();
+        let mut tree = div()
+            .id("nav-tree")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(8.0))
+            .py(px(6.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0));
+        for (key, idx) in &groups {
+            let shown: Vec<usize> = idx
+                .iter()
+                .copied()
+                .filter(|i| visible.contains(i))
+                .collect();
+            if shown.is_empty() {
+                continue;
+            }
+            let expanded = filtered || self.nav.expanded.contains(key) || groups.len() == 1;
+            let k2 = key.clone();
+            let title = if bids {
+                format!("sub-{key}")
+            } else if key.is_empty() {
+                "./".to_string()
+            } else {
+                format!("{key}/")
+            };
+            let sessions: BTreeSet<&str> =
+                idx.iter().map(|&i| ws.images[i].session.as_str()).collect();
+            tree = tree.child(
+                div()
+                    .id(SharedId(format!("grp-{key}")))
+                    .h(px(30.0))
+                    .px(px(6.0))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(8.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(line(0.05)))
+                    .child(ui::icon("chev").size(px(10.0)).text_color(c(TEXT_3)).when(
+                        expanded,
+                        |i| {
+                            i.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                                std::f32::consts::FRAC_PI_2,
+                            )))
+                        },
+                    ))
+                    .child(ui::mono(title, 11.0).text_color(c(TEXT)))
+                    .when(bids && sessions.len() > 1, |d| {
+                        d.child(
+                            ui::mono(format!("{} ses", sessions.len()), 10.0).text_color(c(TEXT_4)),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        div().flex().gap(px(3.0)).children(
+                            idx.iter()
+                                .take(8)
+                                .map(|&i| ui::dot(status_colour(status(&ws.images[i])), 5.0)),
+                        ),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if !this.nav.expanded.remove(&k2) {
+                            this.nav.expanded.insert(k2.clone());
+                        }
+                        cx.notify();
+                    })),
+            );
+            if !expanded {
+                continue;
+            }
+            let mut last_sub = None;
+            for i in shown {
+                let e = &ws.images[i];
+                let sub = (e.session.clone(), e.group.clone());
+                if bids && last_sub.as_ref() != Some(&sub) {
+                    let label = match (e.session.is_empty(), e.group.is_empty()) {
+                        (false, false) => format!("ses-{} · {}", e.session, e.group),
+                        (false, true) => format!("ses-{}", e.session),
+                        (true, _) => e.group.clone(),
+                    };
+                    tree = tree.child(
+                        ui::mono(label, 10.0)
+                            .text_color(c(TEXT_4))
+                            .pl(px(24.0))
+                            .pt(px(6.0))
+                            .pb(px(2.0)),
+                    );
+                    last_sub = Some(sub);
+                }
+                tree = tree.child(self.file_row(i, e, current == Some(i), cx));
+                if current == Some(i) {
+                    tree = tree.child(self.seg_choices(e, cx));
+                }
+            }
+        }
+
+        // Foot.
+        let save_rel = self
+            .save_path
+            .parent()
+            .map(|p| p.strip_prefix(&ws.root).unwrap_or(p).display().to_string())
+            .unwrap_or_default();
+        let foot_btn = |id: &'static str, label: &'static str| {
+            ui::raised(id, 4.0)
+                .h(px(28.0))
+                .px(px(8.0))
+                .flex()
+                .items_center()
+                .text_color(c(TEXT))
+                .child(ui::mono(label, 10.0))
+        };
+        let foot =
+            div()
+                .flex_none()
+                .px(px(14.0))
+                .py(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .border_t_1()
+                .border_color(line(0.08))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6.0))
+                        .overflow_hidden()
+                        .child(ui::mono("saves to", 10.0).text_color(c(TEXT_4)))
+                        .child(
+                            div()
+                                .font_family(ui::MONO)
+                                .text_size(px(10.0))
+                                .text_color(c(TEXT_2))
+                                .child(format!("{save_rel}/")),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(foot_btn("nav-open", "open folder").on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.open_folder(cx)),
+                        ))
+                        .child(foot_btn("nav-rescan", "rescan").on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.rescan();
+                                cx.notify();
+                            },
+                        )))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(4.0))
+                                .child(ui::mono("⌘↑↓", 10.0).text_color(c(TEXT)))
+                                .child(ui::mono("prev/next", 10.0).text_color(c(TEXT_4))),
+                        ),
+                );
+        panel.child(head).child(tree).child(foot)
+    }
+
+    fn file_row(
+        &self,
+        i: usize,
+        e: &Entry,
+        current: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let opening = self
+            .nav
+            .opening
+            .as_ref()
+            .filter(|o| o.path == e.path)
+            .map(|o| o.progress.load(Ordering::Relaxed) as f32 / 1000.0);
+        let (title, detail) = match (&e.name.suffix, e.subject.is_empty()) {
+            (Some(s), false) => (s.clone(), e.name.detail().join(" ")),
+            _ => (e.name.stem.clone(), String::new()),
+        };
+        let path = e.path.clone();
+        let mut row = div()
+            .id(SharedId(format!("file-{i}")))
+            .ml(px(18.0))
+            .min_h(px(32.0))
+            .px(px(8.0))
+            .flex()
+            .flex_none()
+            .flex_col()
+            .justify_center()
+            .gap(px(6.0))
+            .rounded(px(4.0))
+            .cursor_pointer();
+        let line1 = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(ui::dot(
+                if current {
+                    c(LIVE)
+                } else {
+                    status_colour(status(e))
+                },
+                6.0,
+            ))
+            .child(div().text_size(px(13.0)).child(title))
+            .child(ui::mono(detail, 10.0).text_color(if current {
+                ca(INK, 0.6)
+            } else {
+                c(TEXT_3)
+            }))
+            .child(div().flex_1())
+            .child(match opening {
+                Some(p) => ui::dots(format!("{:.0}%", p * 100.0), 13.0).into_any_element(),
+                None if current => ui::mono("editing", 9.0)
+                    .text_color(ca(INK, 0.6))
+                    .into_any_element(),
+                None => ui::mono(mb(e.bytes), 10.0)
+                    .text_color(c(TEXT_4))
+                    .into_any_element(),
+            });
+        row = row.child(line1);
+        if let Some(p) = opening {
+            // Dot progress bar while converting into the brick cache.
+            let n = 24;
+            row = row
+                .pb(px(6.0))
+                .child(div().flex().gap(px(3.0)).children((0..n).map(|k| {
+                    ui::dot(
+                        if (k as f32 + 0.5) / n as f32 <= p {
+                            c(TEXT)
+                        } else {
+                            line(0.16)
+                        },
+                        5.0,
+                    )
+                })));
+        }
+        if current {
+            row = row.bg(c(TEXT)).text_color(c(INK));
+        } else {
+            row = row
+                .text_color(c(TEXT))
+                .hover(|s| s.bg(line(0.06)))
+                .when(opening.is_some(), |d| {
+                    d.border_1().border_color(ca(TEXT, 0.55))
+                });
+        }
+        row.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if this.image_path.as_deref() != Some(path.as_path()) {
+                this.request_open(path.clone(), SegChoice::Default, cx);
+            }
+        }))
+    }
+
+    /// Under the open image: which segmentation is loaded, and the others.
+    fn seg_choices(&self, e: &Entry, cx: &mut Context<Self>) -> Div {
+        let mut card = div()
+            .ml(px(18.0))
+            .mt(px(4.0))
+            .mb(px(6.0))
+            .p(px(8.0))
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(2.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(line(0.10))
+            .child(ui::caption("segmentation").px(px(4.0)).pb(px(4.0)));
+        let mut options: Vec<(String, String, SegChoice, bool)> = e
+            .segmentations
+            .iter()
+            .map(|s| {
+                let on = self.labels_path.as_deref() == Some(s.path.as_path());
+                let name = if s.ours {
+                    "voxelbase · 已编辑".to_string()
+                } else {
+                    s.label.clone()
+                };
+                (
+                    name,
+                    if s.ours { "ours".into() } else { "dseg".into() },
+                    SegChoice::File(s.path.clone()),
+                    on,
+                )
+            })
+            .collect();
+        options.push((
+            "空白 · 新建分割".into(),
+            "new".into(),
+            SegChoice::Empty,
+            self.labels_path.is_none(),
+        ));
+        let path = e.path.clone();
+        for (k, (name, meta, choice, on)) in options.into_iter().enumerate() {
+            let path = path.clone();
+            card = card.child(
+                div()
+                    .id(SharedId(format!("seg-{k}")))
+                    .min_h(px(28.0))
+                    .px(px(4.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(line(0.06)))
+                    .hover(|s| s.bg(line(0.06)))
+                    .child(
+                        div()
+                            .size(px(10.0))
+                            .rounded(px(5.0))
+                            .border_1()
+                            .border_color(if on { c(TEXT) } else { line(0.35) })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(ui::dot(if on { c(TEXT) } else { ca(TEXT, 0.0) }, 4.0)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_size(px(12.0))
+                            .text_color(c(if on { TEXT } else { TEXT_2 }))
+                            .child(name),
+                    )
+                    .child(ui::mono(meta, 9.0).text_color(c(TEXT_4)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if !on {
+                            this.request_open(path.clone(), choice.clone(), cx);
+                        }
+                    })),
+            );
+        }
+        card
+    }
+
+    fn nav_empty(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .p(px(14.0))
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(ui::mono("07 / files", 11.0).text_color(c(TEXT_3)))
+            .child(div().text_size(px(15.0)).line_height(px(21.0)).child("打开一个文件夹，逐个分割其中的图像。"))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(18.0))
+                    .text_color(c(TEXT_2))
+                    .child("含 dataset_description.json 的文件夹按 BIDS 显示：受试者 → 会话 → 数据类型，分割存到 derivatives/voxelbase。"),
+            )
+            .child(
+                div()
+                    .id("nav-open-empty")
+                    .h(px(40.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .bg(c(TEXT))
+                    .text_color(c(INK))
+                    .cursor_pointer()
+                    .child(ui::mono("open folder >", 11.0))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_folder(cx))),
+            )
+    }
+
+    /// Paper card: unsaved edits before opening another image.
+    pub(crate) fn guard_card(&self, layout: &Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (path, _) = self.nav.guard.clone()?;
+        let s = self.scale as f32;
+        let r = if layout.drawer.w > 0 {
+            layout.drawer
+        } else {
+            layout.rail
+        };
+        let n = self
+            .viewer
+            .seg
+            .undo_depth()
+            .abs_diff(self.saved_at.0)
+            .max(1);
+        let target = self
+            .nav
+            .ws
+            .as_ref()
+            .and_then(|ws| ws.find(&path).map(|i| ws.images[i].title()))
+            .unwrap_or_else(|| {
+                path.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            });
+        let btn = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .flex_1()
+                .h(px(32.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(ca(INK, 0.3))
+                .cursor_pointer()
+                .hover(|s| s.bg(ca(INK, 0.06)))
+                .child(ui::mono(label, 10.0))
+        };
+        Some(
+            div()
+                .absolute()
+                .left(px((r.x + r.w) as f32 / s + 8.0))
+                .top(px(r.y as f32 / s + 8.0))
+                .w(px(300.0))
+                .child(
+                    div()
+                        .id("guard")
+                        .occlude()
+                        .p(px(14.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .rounded(px(8.0))
+                        .bg(c(TEXT))
+                        .text_color(c(INK))
+                        .shadow(vec![gpui::BoxShadow {
+                            color: gpui::hsla(0.0, 0.0, 0.0, 0.5),
+                            offset: gpui::point(px(0.0), px(16.0)),
+                            blur_radius: px(40.0),
+                            spread_radius: px(0.0),
+                        }])
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(ui::dot(c(LIVE), 7.0))
+                                .child(ui::mono(format!("{n} unsaved edits"), 11.0)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .line_height(px(19.0))
+                                .child(format!(
+                                    "{} 还有未保存的修改。打开 {target} 之前：",
+                                    self.title
+                                )),
+                        )
+                        .child(
+                            div()
+                                .id("guard-save")
+                                .h(px(36.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.0))
+                                .bg(c(ui::SIGNAL))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(c(0xFFD233)))
+                                .child(ui::mono("save & open >", 11.0))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    if let Some((p, seg)) = this.nav.guard.take() {
+                                        this.save(cx);
+                                        if !this.unsaved() {
+                                            this.start_open(p, seg, cx);
+                                        }
+                                    }
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.0))
+                                .child(btn("guard-discard", "discard").on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        if let Some((p, seg)) = this.nav.guard.take() {
+                                            this.start_open(p, seg, cx);
+                                        }
+                                    },
+                                )))
+                                .child(btn("guard-stay", "stay").on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.nav.guard = None;
+                                        cx.notify();
+                                    },
+                                ))),
+                        )
+                        .when(self.session.is_some(), |d| {
+                            d.child(
+                                ui::mono(
+                                    "shared room: edits are synced; save writes the file",
+                                    9.0,
+                                )
+                                .text_color(ca(INK, 0.6)),
+                            )
+                        }),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// Header title and geometry for a viewer.
+pub(crate) fn describe(viewer: &Viewer, image: Option<&Path>) -> (String, String) {
+    let title = image.and_then(|p| p.file_name()).map_or_else(
+        || "合成 MP2RAGE 体模".to_string(),
+        |n| n.to_string_lossy().to_string(),
+    );
+    let sp = viewer.image.spacing();
+    let d = viewer.image.dims().0;
+    let geometry = format!(
+        "{:.2} mm · {}×{}×{}",
+        sp.iter().cloned().fold(f64::INFINITY, f64::min),
+        d[0],
+        d[1],
+        d[2]
+    );
+    (title, geometry)
+}
