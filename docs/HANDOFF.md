@@ -24,7 +24,8 @@
 - **窗口保持原生。** 只把标题栏颜色和主界面统一，不做自绘窗口。
 - **默认用中文回复。** 界面里的标签用英文大写等宽字，内容（标签名、说明、记录）用中文。
 - **Git：**
-  - 在 `claude/rust-fmri-viewer-8031gh` 上开发、提交并推送；没有要求就不开 PR。
+  - 在 `main` 上开发、提交并推送；没有要求就不开 PR。
+  - 2026-11-29 用户同意把 Rust 版合并进 `main`；原来的 C 版本 `main` 保存在 `legacy` 分支；`claude/rust-fmri-viewer-8031gh` 是合并前的开发分支，不再使用。
   - 提交信息和代码里不写模型名。
 - **用户邮箱是私有信息。** 不要写进任何文件或外部请求。
 
@@ -194,7 +195,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 
 ## 4. 实现进度（全部已推送到 main）
 
-**测试状态**：工作区共 236 个测试，GUI 测试 10 个，全部通过；clippy 无警告。
+**测试状态**：工作区共 251 个测试，GUI 测试 10 个，全部通过；clippy 无警告。
 
 ### 4.1 Crates
 
@@ -220,6 +221,8 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | `commands` | ⌘K 的 42 个命令 |
 | `series` | 4D 帧缓存、均值、tSNR、DVARS 与稳健尖峰检测、层剖面、TSV 导出 |
 | `wordmark` | 程序生成的 5×7 点阵字标，悬停时乱码 → 生命游戏 → 归位 |
+| `dots` | **点阵统一模型** `DotField`：列 × 行的 `Ink`（Clear / Paper / Faint / Live / Data / Tint），可带 ring（外圈）和 knob（大点）；构造函数 `text`（5×7 字库 A–Z、0–9）、`bar`、`scale`、`row`、`rows`、`cells`、`levels`、`plot`、`wave`；`morph` 溶解；`rand` / `seed_of` 是所有生成动效唯一的随机源 |
+| `rhythm` | **律动**：`TEMPO`（96 BPM 的 `Conductor`）、六个 `Motif`、纯函数 `Phrase::at(from, to, phase, reduced)`、`finish`、`live_scale`；已测试，尚未接入界面 |
 | `backdrop` | 快捷环下的背景模糊 |
 | 其他 | `labels`、`notes`、`conflicts`、`qc`、`quick`、`oblique`、`surface`、`tools`、`edit`、`session` |
 
@@ -228,7 +231,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | 文件 | 行数 | 内容 |
 |---|---|---|
 | `voxelbase.rs` | 约 4600 | 主外壳：状态、键盘、布局、顶栏、工具栏、视图、检查器、状态栏 |
-| `voxelbase/ui.rs` | 约 620 | 设计变量与组件（`glass`、`mono`、`dots`、`dot`、`dot_bar`、`march`、`dot_grid`、`glyph`、`Tip`） |
+| `voxelbase/ui.rs` | 约 700 | 设计变量与组件（`glass`、`mono`、`dots` 数字、`dot`、`dot_grid`、`Tip`）；**唯一的点阵画师** `ui::field(DotField)`（`.dot` `.gap` `.pitch` `.knob` `.arc` `.size` `.animate`）、`ui::ink`、共享时钟 `ui::clock()`；`dot_bar`、`march`、`glyph` 是它的薄封装 |
 | `voxelbase/nav.rs` | — | 导航器、打开流程、未保存确认卡 |
 | `voxelbase/start.rs` | — | 启动界面、最近打开、拖放、加载面板 |
 | `voxelbase/palette.rs` | — | ⌘K、工具 × 选项表、钉住（`pins.txt`） |
