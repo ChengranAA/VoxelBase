@@ -110,13 +110,30 @@ pub fn tracked(text: impl AsRef<str>, family: &'static str, size_px: f32, em: f3
 }
 
 /// A dot-matrix number (Doto): coordinates, intensities, sizes, counts.
+///
+/// Doto's own full stop is a small cross of dots that reads like "+", so
+/// decimal points are set in Geist (a round dot on the baseline, in the
+/// same colour).
 pub fn dots(text: impl Into<SharedString>, size_px: f32) -> Div {
-    div()
+    let text: SharedString = text.into();
+    let base = div()
         .font_family(DOT)
         .font_weight(FontWeight::BOLD)
         .text_size(px(size_px))
-        .line_height(px(size_px * 1.1))
-        .child(text.into())
+        .line_height(px(size_px * 1.1));
+    if !text.contains('.') {
+        return base.child(text);
+    }
+    let mut row = base.flex().flex_none();
+    for (i, part) in text.split('.').enumerate() {
+        if i > 0 {
+            row = row.child(div().font_family(SANS).px(px(size_px * 0.06)).child("."));
+        }
+        if !part.is_empty() {
+            row = row.child(div().child(part.to_string()));
+        }
+    }
+    row
 }
 
 /// A dot-matrix word with tracking (the wordmark).
