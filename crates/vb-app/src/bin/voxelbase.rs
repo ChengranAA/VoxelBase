@@ -447,6 +447,22 @@ impl VoxelBase {
         (f32::from(p.x) as f64 * s, f32::from(p.y) as f64 * s)
     }
 
+    /// Layer computation progress, as shown (the UI lint can pin it with
+    /// `VOXELBASE_PROBE_PROGRESS` to check the busy states' layout).
+    fn layers_progress(&self) -> Option<f32> {
+        ui::forced_progress().or(self.viewer.layers_progress())
+    }
+
+    /// The 3D mesh is being rebuilt (as shown).
+    fn meshing(&self) -> bool {
+        ui::forced_progress().is_some() || self.viewer.surface.building()
+    }
+
+    /// The thickness map is being computed (as shown).
+    fn thickness_busy(&self) -> bool {
+        ui::forced_progress().is_some() || self.viewer.thickness_building()
+    }
+
     fn unsaved(&self) -> bool {
         (self.viewer.seg.undo_depth(), self.viewer.seg.redo_depth()) != self.saved_at
     }
@@ -1989,7 +2005,7 @@ impl VoxelBase {
                 _ => (format!("{lo:.0}"), format!("{hi:.0} {unit}")),
             };
             let here = match mode {
-                Coloring::Thickness if v.thickness_building() => Some("正在计算厚度…".to_string()),
+                Coloring::Thickness if self.thickness_busy() => Some("正在计算厚度…".to_string()),
                 Coloring::Thickness => v
                     .thickness_at_cursor()
                     .map(|t| format!("十字线处 {t:.2} mm")),
@@ -2714,7 +2730,7 @@ impl VoxelBase {
         // 03 Layers
         let lp = v.layer_params;
         let shown = v.layers_shown();
-        let live: Option<AnyElement> = shown.then(|| match v.layers_progress() {
+        let live: Option<AnyElement> = shown.then(|| match self.layers_progress() {
             // Computing on a worker (dot-bar design pending approval).
             Some(p) => ui::mono(format!("computing {:.0}%", p * 100.0), 10.0)
                 .text_color(c(TEXT_3))
@@ -2737,7 +2753,7 @@ impl VoxelBase {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .when_some(v.layers_progress(), |d, p| {
+            .when_some(self.layers_progress(), |d, p| {
                 d.child(
                     div()
                         .flex()
@@ -2748,7 +2764,9 @@ impl VoxelBase {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
-                                .child(ui::dot_bar(p, 24, 6.0))
+                                // 18 × 5 px: leaves room for "100%" in the card.
+                                .child(ui::dot_bar(p, 18, 5.0))
+                                .child(div().flex_1())
                                 .child(
                                     ui::dots(format!("{:.0}%", p * 100.0), 16.0)
                                         .text_color(c(TEXT)),
@@ -3066,7 +3084,7 @@ impl VoxelBase {
         let drift = self.motion.drifting();
         let moving = !touches.is_empty();
         let clock = ui::clock();
-        div()
+        ui::probe(div(), ui::Probe::Region, "reserve")
             .id("reserve")
             .flex_1()
             .min_h(px(0.0))
@@ -3369,23 +3387,28 @@ impl VoxelBase {
                 })
                 .children(progress.map(|p| m(format!("{:.0}%", p * 100.0))))
         };
-        let mut jobs: Vec<Div> = Vec::new();
-        if let Some(p) = v.layers_progress() {
-            jobs.push(job("layers", Some(p)));
+        let mut jobs_named: Vec<(&'static str, Option<f32>)> = Vec::new();
+        if let Some(p) = self.layers_progress() {
+            jobs_named.push(("layers", Some(p)));
         }
-        if v.thickness_building() {
-            jobs.push(job("thickness", None));
+        if self.thickness_busy() {
+            jobs_named.push(("thickness", None));
         }
-        if v.surface.building() {
-            jobs.push(job("mesh", None));
+        if self.meshing() {
+            jobs_named.push(("mesh", None));
         }
         if let Some(o) = &self.nav.opening {
             let p = o.progress.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0;
-            jobs.push(job("opening", Some(p)));
+            jobs_named.push(("opening", Some(p)));
         }
         if self.fourd.as_ref().is_some_and(|f| f.means_job.is_some()) {
-            jobs.push(job("4d means", None));
+            jobs_named.push(("4d means", None));
         }
+        let jobs: Vec<Div> = jobs_named.iter().map(|(n, p)| job(n, *p)).collect();
+        let jobs_w: f32 = jobs_named
+            .iter()
+            .map(|(name, p)| 16.0 + name.chars().count() as f32 * 6.8 + 8.0 + 69.0 + if p.is_some() { 35.0 } else { 0.0 })
+            .sum();
         let e = &v.edit;
         let hints: &[(&str, &str)] = match e.tool {
             Tool::Navigate => &[
@@ -3408,8 +3431,32 @@ impl VoxelBase {
             Tool::Fill => &[("left", "fill"), ("d", "2d / 3d"), ("space", "ring")],
             Tool::Lasso => &[("left drag", "lasso"), ("z", "interpolate"), ("space", "ring")],
         };
-        let mut right = div().flex().items_center().gap(px(10.0));
+        // Never wider than the window: background work first, then the
+        // version, then as many gestures as fit (from the first).
+        let chars = |t: &str| t.chars().count() as f32 * 6.8;
+        let mut room = self.layout().footer.w as f32 / self.scale as f32 - 24.0;
+        room -= chars("streaming 0000") + 11.0;
+        room -= jobs_w;
+        if let Some(n) = &v.notice {
+            room -= 16.0 + 11.0 + n.chars().count() as f32 * 7.0;
+        }
+        let version = concat!("v", env!("CARGO_PKG_VERSION"));
+        let show_version = room >= 16.0 + 17.0 + chars(version);
+        if show_version {
+            room -= 16.0 + 17.0 + chars(version);
+        }
+        room -= 16.0;
+        let mut shown = 0;
         for (k, (key, what)) in hints.iter().enumerate() {
+            let w = chars(key) + chars(what) + 10.0 + if k > 0 { 27.0 } else { 0.0 };
+            if w > room {
+                break;
+            }
+            room -= w;
+            shown += 1;
+        }
+        let mut right = div().flex().items_center().gap(px(10.0));
+        for (k, (key, what)) in hints.iter().take(shown).enumerate() {
             if k > 0 {
                 right = right.child(m("·".into()).text_color(c(0x585A5A)));
             }
@@ -3417,7 +3464,7 @@ impl VoxelBase {
                 .child(m((*key).into()).text_color(c(TEXT)))
                 .child(m((*what).into()));
         }
-        div()
+        ui::probe(div(), ui::Probe::Region, "status-line")
             .size_full()
             .px(px(12.0))
             .flex()
@@ -3441,11 +3488,10 @@ impl VoxelBase {
             .child(div().flex_1())
             .child(right)
             // The version, in the bottom-right corner, quietest grey.
-            .child(div().w(px(1.0)).h(px(10.0)).bg(line(0.12)))
-            .child(
-                ui::mono(concat!("v", env!("CARGO_PKG_VERSION")), 10.0)
-                    .text_color(c(0x585A5A)),
-            )
+            .when(show_version, |d| {
+                d.child(div().w(px(1.0)).h(px(10.0)).bg(line(0.12)))
+                    .child(ui::mono(version, 10.0).text_color(c(0x585A5A)))
+            })
     }
 
     /// The four viewport frames: title strip + image (the 4th is the
@@ -3494,8 +3540,8 @@ impl VoxelBase {
                 None => String::new(),
             };
             let busy = match plane {
-                Some(_) => self.viewer.layers_progress().is_some(),
-                None => self.viewer.surface.building(),
+                Some(_) => self.layers_progress().is_some(),
+                None => self.meshing(),
             };
             // At rest: the name, plus a number only when the view is not
             // at its default (zoomed in, tilted). On hover: position,
@@ -3604,7 +3650,7 @@ impl VoxelBase {
                             ),
                     )
                 });
-            let mut frame = div()
+            let mut frame = ui::probe(div(), ui::Probe::Panel, format!("frame-{i}"))
                 .group(SharedString::from(format!("pane-{i}")))
                 .absolute()
                 .left(lp(f.x))
@@ -3892,6 +3938,12 @@ impl Render for VoxelBase {
         let vp = window.viewport_size();
         let w = (f32::from(vp.width) as f64 * scale).round().max(1.0) as u32;
         let h = (f32::from(vp.height) as f64 * scale).round().max(1.0) as u32;
+        if self.start {
+            // The loading panel and status line lay out with the real
+            // window size too, before any image is drawn.
+            self.frame_size = (w, h);
+            self.scale = scale;
+        }
         if !self.start
             && (self.dirty
                 || self.panes.is_empty()

@@ -8,6 +8,10 @@
 //!
 //! - **text visible**: no label is cut by its container or the window,
 //!   except inside a region marked as clipping on purpose (long paths);
+//! - **text inside its panel**: a label never spills out of the card or
+//!   frame it sits in (cards do not clip, so this is checked separately);
+//! - **clean gutters** (pixels): nothing bright is painted in the gaps
+//!   between panels, which catches overflow of any text, probed or not;
 //! - **room in buttons**: text sits inside its button with space around it;
 //! - **no overlaps**: two labels never draw over each other;
 //! - **buttons whole**: no button is cut off;
@@ -18,7 +22,10 @@
 //! - **Escape undoes opening**: whatever a key or click opened, Escape
 //!   closes it and the screen is as before.
 //!
-//! Needs `Xvfb` and `xdotool`; enable with
+//! Brief states (computing layers, meshing) are pinned on screen with
+//! `VOXELBASE_PROBE_PROGRESS` so their layout is checked too.
+//!
+//! Needs `Xvfb`, `xdotool` and ImageMagick `import`; enable with
 //! `VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint`.
 
 use std::collections::BTreeMap;
@@ -183,6 +190,21 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
         if on_purpose(t) {
             continue;
         }
+        // The topmost panel under the label's centre (probes are in paint
+        // order: the last one drawn) must hold it.
+        let (cx, cy) = t.b.centre();
+        let panel = d
+            .of("Panel")
+            .filter(|p| cx > p.b.x && cx < p.b.right() && cy > p.b.y && cy < p.b.bottom())
+            .last();
+        if let Some(p) = panel
+            && !p.b.contains(&t.b, TOL)
+        {
+            out.push(format!(
+                "{ctx}: text {:?} spills out of its panel: {:?} in {:?}",
+                t.id, t.b, p.b
+            ));
+        }
         if !win.contains(&t.b, TOL) {
             out.push(format!("{ctx}: text {:?} outside the window at {:?}", t.id, t.b));
         } else if !t.m.contains(&t.b, TOL) {
@@ -242,6 +264,58 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
     out
 }
 
+/// Bright pixels in the gutters: outside every panel, image, region and
+/// floating element, only the ground and its faint grid may show.
+fn lint_pixels(d: &Dump, shot: &vb_render::Image, ctx: &str) -> Vec<String> {
+    let allowed: Vec<R> = d
+        .probes
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.kind.as_str(),
+                "Panel" | "Image" | "Region" | "Overlay" | "Tip" | "Scroll" | "Clip"
+            )
+        })
+        .map(|p| R {
+            x: p.b.x - 1.0,
+            y: p.b.y - 1.0,
+            w: p.b.w + 2.0,
+            h: p.b.h + 2.0,
+        })
+        .collect();
+    let (w, h) = (shot.width as usize, shot.height as usize);
+    let mut n = 0usize;
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let m = shot.rgba[i].max(shot.rgba[i + 1]).max(shot.rgba[i + 2]);
+            if m <= 70 {
+                continue;
+            }
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            if allowed
+                .iter()
+                .any(|r| fx >= r.x && fx < r.right() && fy >= r.y && fy < r.bottom())
+            {
+                continue;
+            }
+            n += 1;
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    if n > 4 {
+        vec![format!(
+            "{ctx}: {n} bright pixels in the gutters, within x {x0}..{x1}, y {y0}..{y1}"
+        )]
+    } else {
+        Vec::new()
+    }
+}
+
 // --- The app under Xvfb ------------------------------------------------
 
 struct Kill(Child);
@@ -265,6 +339,7 @@ fn run(cmd: &mut Command) -> String {
 struct App {
     display: String,
     window: String,
+    shot: PathBuf,
     probe: PathBuf,
     size: (u32, u32),
     _app: Kill,
@@ -279,6 +354,10 @@ fn scratch(name: &str) -> PathBuf {
 
 impl App {
     fn launch(size: (u32, u32), args: &[&str], dir: &Path) -> Self {
+        Self::launch_env(size, args, dir, &[])
+    }
+
+    fn launch_env(size: (u32, u32), args: &[&str], dir: &Path, env: &[(&str, &str)]) -> Self {
         let mut xvfb = Command::new("Xvfb")
             .args(["-displayfd", "1", "-screen", "0", "2000x1300x24"])
             .args(["-extension", "COMPOSITE", "-nolisten", "tcp"])
@@ -304,6 +383,7 @@ impl App {
                 .env("VOXELBASE_CACHE", dir.join("cache"))
                 .env("VOXELBASE_PROBE", &probe)
                 .env("VOXELBASE_REDUCED_MOTION", "1")
+                .envs(env.iter().copied())
                 .env_remove("WAYLAND_DISPLAY")
                 .stdout(Stdio::null())
                 .stderr(Stdio::inherit())
@@ -317,6 +397,7 @@ impl App {
         let a = App {
             display,
             window,
+            shot: dir.join("shot.png"),
             probe,
             size,
             _app: app,
@@ -375,6 +456,22 @@ impl App {
         d
     }
 
+    /// The window's pixels now.
+    fn capture(&self) -> vb_render::Image {
+        run(Command::new("import")
+            .args(["-window", &self.window, &format!("PNG32:{}", self.shot.display())])
+            .env("DISPLAY", &self.display));
+        vb_render::Image::load_png(&self.shot).expect("capture")
+    }
+
+    /// The settled frame, checked: probes and pixels.
+    fn check(&self, ctx: &str) -> Vec<String> {
+        let d = self.settle();
+        let mut out = lint(&d, ctx);
+        out.extend(lint_pixels(&d, &self.capture(), ctx));
+        out
+    }
+
     /// Do something, then the settled frame.
     fn after(&self, act: impl FnOnce(&App)) -> Dump {
         act(self);
@@ -412,7 +509,7 @@ fn pages(d: &Dump) -> Vec<String> {
 /// Lint the current state, every tool, and every inspector page open.
 fn sweep(app: &App, ctx: &str, problems: &mut Vec<String>) {
     let d = app.settle();
-    problems.extend(lint(&d, &format!("{ctx} · rest")));
+    problems.extend(app.check(&format!("{ctx} · rest")));
     for (key, tool) in [
         ("b", "brush"),
         ("a", "adaptive"),
@@ -423,25 +520,26 @@ fn sweep(app: &App, ctx: &str, problems: &mut Vec<String>) {
         ("p", "lasso"),
         ("v", "navigate"),
     ] {
-        let d = app.after(|a| a.key(key));
-        problems.extend(lint(&d, &format!("{ctx} · tool {tool}")));
+        app.after(|a| a.key(key));
+        problems.extend(app.check(&format!("{ctx} · tool {tool}")));
     }
     for page in pages(&d) {
         let Some(b) = d.button(&page).map(|p| p.b) else {
             continue;
         };
         let (x, y) = b.centre();
-        let open = app.after(|a| {
+        app.after(|a| {
             a.click(x, y);
             a.rest();
         });
-        problems.extend(lint(&open, &format!("{ctx} · {page} open")));
+        problems.extend(app.check(&format!("{ctx} · {page} open")));
         app.after(|a| a.key("Escape"));
     }
 }
 
-fn phantom(size: (u32, u32)) -> (App, PathBuf) {
-    let dir = scratch(&format!("phantom-{}x{}", size.0, size.1));
+fn phantom(size: (u32, u32), test: &str) -> (App, PathBuf) {
+    // One directory per test and size: tests run in parallel.
+    let dir = scratch(&format!("{test}-{}x{}", size.0, size.1));
     let app = App::launch(size, &["--phantom"], &dir);
     (app, dir)
 }
@@ -485,8 +583,30 @@ fn every_state_at_every_size() {
     }
     let mut problems = Vec::new();
     for size in [(1440, 900), (1200, 820), (1024, 700), (880, 620), (1920, 1080)] {
-        let (app, _dir) = phantom(size);
+        let (app, _dir) = phantom(size, "states");
         sweep(&app, &format!("phantom {}x{}", size.0, size.1), &mut problems);
+    }
+    report(problems);
+}
+
+#[test]
+fn busy_states() {
+    if !enabled() {
+        return;
+    }
+    // Computing layers, meshing, thickness: pinned at 62 % so their dot
+    // bars and labels stay on screen long enough to check, with layers on.
+    let mut problems = Vec::new();
+    for size in [(1440, 900), (1024, 700), (880, 620)] {
+        let dir = scratch(&format!("busy-{}x{}", size.0, size.1));
+        let app = App::launch_env(
+            size,
+            &["--phantom"],
+            &dir,
+            &[("VOXELBASE_PROBE_PROGRESS", "0.62")],
+        );
+        app.after(|a| a.key("y"));
+        sweep(&app, &format!("busy {}x{}", size.0, size.1), &mut problems);
     }
     report(problems);
 }
@@ -510,7 +630,7 @@ fn zoom_controls_stay_put() {
     if !enabled() {
         return;
     }
-    let (app, _dir) = phantom((1200, 820));
+    let (app, _dir) = phantom((1200, 820), "zoom");
     let mut problems = Vec::new();
     let ids = ["zo-0", "zi-0", "zf-0", "zo-1", "zi-1", "zf-1"];
     let first = app.settle();
@@ -538,7 +658,7 @@ fn buttons_answer_and_toggles_come_back() {
     if !enabled() {
         return;
     }
-    let (app, _dir) = phantom((1440, 900));
+    let (app, _dir) = phantom((1440, 900), "buttons");
     let mut problems = Vec::new();
     let d0 = app.settle();
     // Buttons safe to press in any order (no dialogs, no files written).

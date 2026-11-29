@@ -269,7 +269,7 @@ impl VoxelBase {
         // Short windows: tighter, a smaller mark, no hint about the mark.
         let compact = (self.frame_size.1 as f64 / self.scale.max(0.1)) < 760.0;
         let (pitch, dot) = if compact { (6.0, 4.5) } else { (9.0, 7.0) };
-        let left = div()
+        let left = ui::probe(div(), ui::Probe::Panel, "start-left")
             .flex_1()
             .min_w_0()
             .p(px(if compact { 28.0 } else { 48.0 }))
@@ -300,20 +300,7 @@ impl VoxelBase {
                     }),
             )
             .child(actions)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .text_color(c(TEXT_3))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(3.0))
-                            .children((0..3).map(|_| ui::dot(c(TEXT_3), 4.0))),
-                    )
-                    .child(ui::mono("drop a nifti or a folder anywhere", 11.0)),
-            );
+;
         let now = vb_app::now_secs();
         let mut recent = ui::glass(8.0)
             .w(px(460.0))
@@ -407,7 +394,7 @@ impl VoxelBase {
                     ),
             );
         }
-        let footer = div()
+        let footer = ui::probe(div(), ui::Probe::Panel, "start-footer")
             .h(px(30.0))
             .flex_none()
             .px(px(14.0))
@@ -423,6 +410,8 @@ impl VoxelBase {
                 11.0,
             ))
             .child(div().flex_1())
+            // Drop works anywhere: said once, down here.
+            .child(ui::mono("drop a file or folder", 11.0))
             .child(
                 div()
                     .flex()

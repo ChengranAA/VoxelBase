@@ -348,7 +348,7 @@ impl VoxelBase {
         let lay = *layout;
         let menu = f.show_menu.then(|| {
             // Opens upwards from the display chip, over the views' margin.
-            div()
+            ui::probe(div(), ui::Probe::Panel, "display-menu")
                 .absolute()
                 .bottom(px(r.h as f32 / s - PAD_Y + 4.0))
                 .left(px(PAD_X + 120.0))
@@ -657,7 +657,7 @@ impl VoxelBase {
         body = body.child(note("在当前分割的分层上按深度采样：区域 = 十字线附近的灰质，对比 = 采样帧 vs 其余帧（去掉 DVARS 尖峰）。"));
         let mut profile = None;
         match (field, means) {
-            (None, _) if self.viewer.layers_progress().is_some() => {
+            (None, _) if self.layers_progress().is_some() => {
                 body = body.child(ui::mono("computing layers…", 10.0))
             }
             (None, _) => {

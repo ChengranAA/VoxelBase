@@ -53,6 +53,12 @@ pub enum Probe {
     Image,
     /// A tooltip: floats over anything by design.
     Tip,
+    /// A panel (frosted card, view frame): text inside it must stay
+    /// inside it.
+    Panel,
+    /// An area that may paint on the ground without a panel (status line,
+    /// reserve dots): exempt from the gutter check.
+    Region,
 }
 
 struct Probed {
@@ -83,6 +89,19 @@ fn probe_log() -> Option<&'static std::sync::Mutex<ProbeLog>> {
         })
     })
     .as_ref()
+}
+
+/// For the UI lint: `VOXELBASE_PROBE_PROGRESS=0.62` shows every
+/// progress display (layers, meshing, thickness) as busy at that value, so
+/// the busy states' layout can be checked; they are too brief otherwise.
+pub fn forced_progress() -> Option<f32> {
+    static P: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *P.get_or_init(|| {
+        std::env::var("VOXELBASE_PROBE_PROGRESS")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .map(|p| p.clamp(0.0, 1.0))
+    })
 }
 
 /// Whether probes are recording.
@@ -368,7 +387,7 @@ pub fn dots(text: impl Into<SharedString>, size_px: f32) -> Div {
 
 /// A frosted panel (header, rail, inspector sections, footer).
 pub fn glass(radius: f32) -> Div {
-    div()
+    probe(div(), Probe::Panel, "panel")
         .relative()
         .bg(c(FROSTED))
         .border_1()

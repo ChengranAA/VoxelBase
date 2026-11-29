@@ -343,7 +343,7 @@ impl VoxelBase {
                     }),
                 )
                 .child(
-                    div()
+                    ui::probe(div(), ui::Probe::Panel, "palette")
                         .id("palette")
                         .absolute()
                         .left(px(cxm - w / 2.0))
