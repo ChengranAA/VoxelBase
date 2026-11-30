@@ -159,7 +159,7 @@ pub fn render<'a>(
         .zip(&projected)
         .map(|(ch, pr)| {
             let mut bins = vec![Vec::new(); nbands];
-            for (ti, t) in ch.indices.chunks_exact(3).enumerate() {
+            for (ti, t) in ch.indices.as_chunks::<3>().0.iter().enumerate() {
                 let p = [
                     pr.xy[t[0] as usize],
                     pr.xy[t[1] as usize],

@@ -8,7 +8,7 @@ license.workspace = true
 [features]
 default = ["gui"]
 # The GPUI shell. Disable to test the viewer logic without building GPUI.
-gui = ["dep:gpui", "dep:image", "dep:env_logger", "dep:log", "dep:x11rb", "dep:windows-sys", "dep:raw-window-handle"]
+gui = ["dep:gpui", "dep:image", "dep:env_logger", "dep:log", "dep:x11rb", "dep:windows-sys", "dep:raw-window-handle", "dep:objc2", "dep:core-graphics"]
 
 [dependencies]
 vb-core.workspace = true
@@ -24,6 +24,10 @@ image = { version = "0.25", default-features = false, optional = true }
 env_logger = { version = "0.11", optional = true }
 log = { version = "0.4", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+core-graphics = { version = "0.24", optional = true }
 
 # Native window colours (title bar in the app's ink).
 [target.'cfg(target_os = "linux")'.dependencies]

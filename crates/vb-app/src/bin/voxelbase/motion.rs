@@ -35,6 +35,7 @@ pub(crate) struct Motion {
     pub notice: Option<(Instant, Phrase)>,
     pub last_input: Instant,
     pub reduced: bool,
+    pub ambient: bool,
     /// A drift redraw is already scheduled.
     pub drift_scheduled: bool,
 }
@@ -48,8 +49,18 @@ impl Motion {
             notice: None,
             last_input: Instant::now(),
             reduced: std::env::var("VOXELBASE_REDUCED_MOTION").is_ok_and(|v| v != "0"),
+            ambient: true,
             drift_scheduled: false,
         }
+    }
+
+    pub fn set_level(&mut self, level: super::workspace_menu::MotionLevel) {
+        use super::workspace_menu::MotionLevel;
+        let constrained =
+            std::env::var("VOXELBASE_REDUCED_MOTION").is_ok_and(|v| v != "0") || system_reduced();
+        self.reduced = constrained || level == MotionLevel::Off;
+        self.ambient = !constrained && level == MotionLevel::Full;
+        self.input();
     }
 
     /// Start `motif` (seeded) now, unless motion is reduced.
@@ -105,12 +116,23 @@ impl Motion {
 
     /// Seconds of drift so far (None while someone is working).
     pub fn drifting(&self) -> Option<f64> {
-        if self.reduced {
+        if self.reduced || !self.ambient {
             return None;
         }
         let idle = self.last_input.elapsed().as_secs_f64();
         (idle >= IDLE_DRIFT).then_some(idle - IDLE_DRIFT)
     }
+}
+
+fn system_reduced() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        let workspace: &AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        msg_send![workspace, accessibilityDisplayShouldReduceMotion]
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// Phase of the waiting wave (pane strips, job chip, busy marks): one

@@ -107,6 +107,8 @@ pub struct Form {
     /// Offset from the grid position, logical px.
     pub dx: f32,
     pub dy: f32,
+    /// Soft edge reach in logical pixels. Zero selects the sharp painter.
+    pub spread: f32,
 }
 
 impl Default for Form {
@@ -117,6 +119,7 @@ impl Default for Form {
             angle: 0.0,
             dx: 0.0,
             dy: 0.0,
+            spread: 0.0,
         }
     }
 }
@@ -140,6 +143,7 @@ impl Form {
             angle: m(self.angle, to.angle),
             dx: m(self.dx, to.dx),
             dy: m(self.dy, to.dy),
+            spread: m(self.spread, to.spread),
         }
     }
 }
@@ -161,6 +165,14 @@ pub struct DotField {
 }
 
 impl DotField {
+    /// Geometric center in grid coordinates, independent of ink and forms.
+    pub fn center(&self) -> [f32; 2] {
+        [
+            self.cols.saturating_sub(1) as f32 * 0.5,
+            self.rows.saturating_sub(1) as f32 * 0.5,
+        ]
+    }
+
     /// All clear.
     pub fn new(cols: usize, rows: usize) -> Self {
         Self::filled(cols, rows, Ink::Clear)
@@ -576,9 +588,11 @@ mod tests {
             angle: 1.0,
             dx: 2.0,
             dy: -2.0,
+            spread: 4.0,
         };
         let m = a.lerp(b, 0.25);
         assert_eq!(m.shape, Shape::Circle);
+        assert_eq!(m.spread, 1.0);
         assert!((m.size - 1.5).abs() < 1e-6 && (m.dx - 0.5).abs() < 1e-6);
         assert_eq!(a.lerp(b, 0.75).shape, Shape::Ring);
         assert_eq!(a.lerp(b, 1.0), b);

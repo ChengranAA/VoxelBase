@@ -94,7 +94,9 @@ impl Image {
             bad_pixels: 0,
             total_pixels: (self.width * self.height) as usize,
         };
-        for (a, b) in self.rgba.chunks_exact(4).zip(other.rgba.chunks_exact(4)) {
+        let (a, _) = self.rgba.as_chunks::<4>();
+        let (b, _) = other.rgba.as_chunks::<4>();
+        for (a, b) in a.iter().zip(b) {
             let m = (0..4).map(|i| a[i].abs_diff(b[i])).max().unwrap();
             d.max_delta = d.max_delta.max(m);
             if m > tol {
@@ -107,7 +109,9 @@ impl Image {
     /// Visualise differences: bad pixels magenta over a dimmed copy of `self`.
     pub fn diff_image(&self, other: &Image, tol: u8) -> Image {
         let mut out = self.clone();
-        for (o, b) in out.rgba.chunks_exact_mut(4).zip(other.rgba.chunks_exact(4)) {
+        let (pixels, _) = out.rgba.as_chunks_mut::<4>();
+        let (other, _) = other.rgba.as_chunks::<4>();
+        for (o, b) in pixels.iter_mut().zip(other) {
             let bad = (0..4).any(|i| o[i].abs_diff(b[i]) > tol);
             if bad {
                 o.copy_from_slice(&[255, 0, 255, 255]);

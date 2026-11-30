@@ -322,7 +322,8 @@ fn compare_panes(shot: &Image, expected: &Image, model: Option<&Viewer>) -> Resu
     // The info pane must show text, i.e. not be a flat colour.
     let i = layout.inspector;
     let info = crop(shot, i.x, i.y, i.w, i.h);
-    if info.rgba.chunks_exact(4).all(|p| p == &info.rgba[..4]) {
+    let (pixels, _) = info.rgba.as_chunks::<4>();
+    if pixels.iter().all(|p| p == &info.rgba[..4]) {
         return Err("info pane is empty".into());
     }
     Ok(())

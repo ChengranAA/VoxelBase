@@ -56,8 +56,11 @@ fn write_f32s(path: &Path, v: &[f32]) -> std::io::Result<()> {
 fn read_f32s(path: &Path) -> std::io::Result<Vec<f32>> {
     let mut b = Vec::new();
     File::open(path)?.read_to_end(&mut b)?;
-    Ok(b.chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+    Ok(b.as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(f32::from_le_bytes)
         .collect())
 }
 
@@ -237,8 +240,11 @@ impl Series {
             dims: self.dims,
             affine: self.affine,
             data: b
-                .chunks_exact(4)
-                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(f32::from_le_bytes)
                 .collect(),
         })
     }

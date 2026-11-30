@@ -118,6 +118,11 @@ impl Replica {
         self.redo.len()
     }
 
+    /// Identity of the latest applied local edit, including after a branch in undo history.
+    pub fn undo_tip(&self) -> Option<OpId> {
+        self.undo.last().copied()
+    }
+
     /// Adopt an author id assigned by a sync server. Only possible before
     /// this replica made any edit of its own (ids must stay unique).
     pub fn set_author(&mut self, author: AuthorId) -> bool {

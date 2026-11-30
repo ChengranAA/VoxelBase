@@ -19,6 +19,11 @@ pub(crate) enum SegChoice {
     Empty,
 }
 
+pub(super) enum Guard {
+    Open(PathBuf, SegChoice),
+    Start,
+}
+
 /// An image being opened on a worker thread.
 pub(crate) struct Opening {
     pub path: PathBuf,
@@ -40,7 +45,7 @@ pub(crate) struct Nav {
     pub filtering: bool,
     pub opening: Option<Opening>,
     /// Open waiting for a decision about unsaved edits.
-    pub guard: Option<(PathBuf, SegChoice)>,
+    pub(super) guard: Option<Guard>,
 }
 
 fn mb(bytes: u64) -> String {
@@ -125,13 +130,63 @@ impl VoxelBase {
         if self.nav.opening.as_ref().is_some_and(|o| o.path == path) {
             return;
         }
-        if self.unsaved() && self.nav.guard.as_ref() != Some(&(path.clone(), seg.clone())) {
-            self.nav.guard = Some((path, seg));
+        if self.unsaved() {
+            self.nav.guard = Some(Guard::Open(path, seg));
             cx.notify();
             return;
         }
         self.nav.guard = None;
         self.start_open(path, seg, cx);
+    }
+
+    pub(super) fn request_start(&mut self, cx: &mut Context<Self>) {
+        self.workspace_menu_open = false;
+        self.workspace_menu_hover = None;
+        self.leave_file_filter();
+        if self.unsaved() {
+            self.nav.guard = Some(Guard::Start);
+            cx.notify();
+        } else {
+            self.return_to_start(cx);
+        }
+    }
+
+    fn return_to_start(&mut self, cx: &mut Context<Self>) {
+        let opened = match vb_app::open::open(None, None, None, |_| {}) {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.show_toast(error, false, cx);
+                return;
+            }
+        };
+        self.nav = Nav::default();
+        self.install_document(opened, true, cx);
+        self.toast = None;
+        self.open_section = 0;
+        self.tool_more = false;
+        self.palette = None;
+        self.logo = None;
+        self.motion.input();
+        self.fill_touches.clear();
+        self.note_return = None;
+        self.brush_scale_hover = None;
+        self.brush_scale_drag = None;
+        self.minimap_drag = false;
+        self.load_recents(cx);
+    }
+
+    fn proceed_guard(&mut self, save: bool, cx: &mut Context<Self>) {
+        if save {
+            self.save(cx);
+            if self.unsaved() {
+                return;
+            }
+        }
+        match self.nav.guard.take() {
+            Some(Guard::Open(path, seg)) => self.start_open(path, seg, cx),
+            Some(Guard::Start) => self.return_to_start(cx),
+            None => {}
+        }
     }
 
     fn start_open(&mut self, path: PathBuf, seg: SegChoice, cx: &mut Context<Self>) {
@@ -203,22 +258,30 @@ impl VoxelBase {
 
     /// Swap in a freshly opened image: new viewer, renderer and session.
     pub(crate) fn install(&mut self, o: Opened, cx: &mut Context<Self>) {
+        self.install_document(o, false, cx);
+    }
+
+    fn install_document(&mut self, o: Opened, start: bool, cx: &mut Context<Self>) {
         let mut viewer = o.viewer;
         viewer.compute_in_background = true;
         let mut warnings = o.warnings;
-        let session = self.session_opts.as_ref().and_then(|opts| {
-            match Session::start(opts, &*o.source, &mut viewer) {
+        let session = self
+            .session_opts
+            .as_ref()
+            .filter(|_| !start)
+            .and_then(|opts| match Session::start(opts, &*o.source, &mut viewer) {
                 Ok(s) => Some(s),
                 Err(e) => {
                     warnings.push(format!("协作：{e}"));
                     None
                 }
-            }
-        });
+            });
         // Series swap frames constantly: the CPU renderer takes any image.
         self.backend = Backend::new(o.source, &viewer, self.force_cpu || o.series.is_some());
         self.fourd = o.series.map(fourd::FourD::new);
         self.saved_at = (viewer.seg.undo_depth(), viewer.seg.redo_depth());
+        self.saved_tip = viewer.seg.undo_tip();
+        self.saved_table = viewer.seg.table.clone();
         self.viewer = viewer;
         self.session = session;
         self.image_path = o.image;
@@ -230,7 +293,9 @@ impl VoxelBase {
         }
         self.save_override = self.initial_save.take();
         self.save_path = self.compute_save_path();
-        self.start = false;
+        self.start = start;
+        self.workspace_menu_open = false;
+        self.workspace_menu_hover = None;
         if let Some(p) = self
             .nav
             .ws
@@ -263,11 +328,13 @@ impl VoxelBase {
             self.nav.expanded.insert(key);
         }
         self.dirty = true;
-        if warnings.is_empty() {
-            let name = self.title.clone();
-            self.show_toast(format!("已打开 {name}"), true, cx);
-        } else {
-            self.show_toast(warnings.join(" · "), false, cx);
+        if !start {
+            if warnings.is_empty() {
+                let prefix = self.tr("已打开", "Opened");
+                self.show_toast(format!("{prefix} {}", self.title), true, cx);
+            } else {
+                self.show_toast(warnings.join(" · "), false, cx);
+            }
         }
         cx.notify();
     }
@@ -353,7 +420,7 @@ impl VoxelBase {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("打开文件夹".into()),
+            prompt: Some(self.tr("打开文件夹", "Open a folder").into()),
         });
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -407,9 +474,10 @@ impl VoxelBase {
         } else {
             ws.images.iter().map(|e| status_ink(status(e))).collect()
         };
-        let filter_field = div()
+        let filter_field = ui::probe_button(div(), "nav-filter")
             .id("nav-filter")
             .flex_1()
+            .min_w_0()
             .h(px(30.0))
             .px(px(10.0))
             .flex()
@@ -428,18 +496,58 @@ impl VoxelBase {
             .child(if self.nav.query.is_empty() && !self.nav.filtering {
                 div().text_color(c(TEXT_4)).child("FILTER  sub-0…  T1w")
             } else {
-                div().text_color(c(TEXT)).child(format!(
-                    "{}{}",
-                    self.nav.query,
-                    if self.nav.filtering { "▏" } else { "" }
-                ))
+                div()
+                    .min_w_0()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_color(c(TEXT))
+                    .child(format!(
+                        "{}{}{}",
+                        self.nav.query,
+                        if self.nav.filtering {
+                            &self.preedit
+                        } else {
+                            ""
+                        },
+                        if self.nav.filtering { "▏" } else { "" }
+                    ))
             })
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.nav.filtering = true;
                 this.composing = None;
                 this.renaming = None;
+                this.preedit.clear();
+                this.focus.focus(window);
                 cx.notify();
+            }))
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                if this.nav.filtering {
+                    this.leave_file_filter();
+                    cx.notify();
+                }
             }));
+        let clear_filter = (!self.nav.query.is_empty()).then(|| {
+            ui::probe_button(div(), "nav-filter-clear")
+                .id("nav-filter-clear")
+                .size(px(30.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(line(0.08)))
+                .child(ui::mono("×", 15.0).text_color(c(TEXT_3)))
+                .tooltip(|_, cx| {
+                    cx.new(|_| ui::Tip("clear filter".into(), "ESC".into()))
+                        .into()
+                })
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.nav.query.clear();
+                    this.leave_file_filter();
+                    cx.notify();
+                }))
+        });
         let todo = ws.images.iter().filter(|e| status(e) < 2).count();
         let tab = |id: &'static str, label: String, k: u8| {
             ui::segment(id, &label, self.nav.filter == k).on_click(cx.listener(
@@ -518,7 +626,13 @@ impl VoxelBase {
                 .dot(7.0)
                 .gap(5.0),
             )
-            .child(div().flex().gap(px(6.0)).child(filter_field))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.0))
+                    .child(filter_field)
+                    .children(clear_filter),
+            )
             .child(
                 ui::segmented()
                     .h(px(30.0))
@@ -572,12 +686,14 @@ impl VoxelBase {
                     .rounded(px(4.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(line(0.05)))
-                    .child(ui::icon("chev").size(px(10.0)).text_color(c(TEXT_3)).when(
-                        expanded,
-                        |i| {
-                            i.with_transformation(gpui::Transformation::rotate(gpui::radians(
-                                std::f32::consts::FRAC_PI_2,
-                            )))
+                    .child(ui::icon_rotated(
+                        "chev",
+                        10.0,
+                        c(TEXT_3),
+                        if expanded {
+                            std::f32::consts::FRAC_PI_2
+                        } else {
+                            0.0
                         },
                     ))
                     .child(ui::mono(title, 11.0).text_color(c(TEXT)))
@@ -811,7 +927,8 @@ impl VoxelBase {
             .map(|s| {
                 let on = self.labels_path.as_deref() == Some(s.path.as_path());
                 let name = if s.ours {
-                    "voxelbase · 已编辑".to_string()
+                    self.tr("voxelbase · 已编辑", "voxelbase · edited")
+                        .to_string()
                 } else {
                     s.label.clone()
                 };
@@ -835,7 +952,8 @@ impl VoxelBase {
             options.insert(0, (name, "file".into(), SegChoice::File(l.clone()), true));
         }
         options.push((
-            "空白 · 新建分割".into(),
+            self.tr("空白 · 新建分割", "Empty · new segmentation")
+                .into(),
             "new".into(),
             SegChoice::Empty,
             self.labels_path.is_none(),
@@ -892,13 +1010,13 @@ impl VoxelBase {
             .flex_col()
             .gap(px(14.0))
             .child(ui::mono("07 / files", 11.0).text_color(c(TEXT_3)))
-            .child(div().text_size(px(15.0)).line_height(px(21.0)).child("打开一个文件夹，逐个分割其中的图像。"))
+            .child(div().text_size(px(15.0)).line_height(px(21.0)).child(self.tr("打开一个文件夹，逐个分割其中的图像。", "Open a folder to segment its images.")))
             .child(
                 div()
                     .text_size(px(12.0))
                     .line_height(px(18.0))
                     .text_color(c(TEXT_2))
-                    .child("含 dataset_description.json 的文件夹按 BIDS 显示：受试者 → 会话 → 数据类型，分割存到 derivatives/voxelbase。"),
+                    .child(self.tr("含 dataset_description.json 的文件夹按 BIDS 显示：受试者 → 会话 → 数据类型，分割存到 derivatives/voxelbase。", "Folders with dataset_description.json follow the BIDS hierarchy. Segmentations are saved in derivatives/voxelbase.")),
             )
             .child(
                 div()
@@ -918,9 +1036,10 @@ impl VoxelBase {
 
     /// Paper card: unsaved edits before opening another image.
     pub(crate) fn guard_card(&self, layout: &Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (path, _) = self.nav.guard.clone()?;
+        let guard = self.nav.guard.as_ref()?;
+        let returning = matches!(guard, Guard::Start);
         let s = self.scale as f32;
-        let r = if layout.drawer.w > 0 {
+        let r = if !returning && layout.drawer.w > 0 {
             layout.drawer
         } else {
             layout.rail
@@ -931,16 +1050,35 @@ impl VoxelBase {
             .undo_depth()
             .abs_diff(self.saved_at.0)
             .max(1);
-        let target = self
-            .nav
-            .ws
-            .as_ref()
-            .and_then(|ws| ws.find(&path).map(|i| ws.images[i].title()))
-            .unwrap_or_else(|| {
-                path.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            });
+        let message = match guard {
+            Guard::Start => self
+                .tr(
+                    "当前影像还有未保存的修改。返回起始页前要保存吗？",
+                    "This image has unsaved edits. Save before returning to Start?",
+                )
+                .into(),
+            Guard::Open(path, _) => {
+                let target = self
+                    .nav
+                    .ws
+                    .as_ref()
+                    .and_then(|ws| ws.find(path).map(|i| ws.images[i].title()))
+                    .unwrap_or_else(|| {
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    });
+                match self.preferences.language {
+                    super::workspace_menu::Language::Chinese => {
+                        format!("{} 还有未保存的修改。打开 {target} 之前：", self.title)
+                    }
+                    super::workspace_menu::Language::English => format!(
+                        "{} has unsaved edits. Save before opening {target}?",
+                        self.title
+                    ),
+                }
+            }
+        };
         let btn = |id: &'static str, label: &'static str| {
             ui::probe_button(div(), id)
                 .id(id)
@@ -960,7 +1098,12 @@ impl VoxelBase {
             div()
                 .absolute()
                 .left(px((r.x + r.w) as f32 / s + 8.0))
-                .top(px(r.y as f32 / s + 8.0))
+                .when(returning, |d| {
+                    d.bottom(px((self.frame_size.1 - layout.rail.y - layout.rail.h)
+                        as f32
+                        / s))
+                })
+                .when(!returning, |d| d.top(px(r.y as f32 / s + 8.0)))
                 .w(px(300.0))
                 .child(
                     div()
@@ -991,13 +1134,10 @@ impl VoxelBase {
                             div()
                                 .text_size(px(13.0))
                                 .line_height(px(19.0))
-                                .child(format!(
-                                    "{} 还有未保存的修改。打开 {target} 之前：",
-                                    self.title
-                                )),
+                                .child(message),
                         )
                         .child(
-                            div()
+                            ui::probe_button(div(), "guard-save")
                                 .id("guard-save")
                                 .h(px(36.0))
                                 .flex()
@@ -1007,33 +1147,44 @@ impl VoxelBase {
                                 .bg(c(ui::SIGNAL))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(c(0xFFD233)))
-                                .child(ui::mono("save & open >", 11.0))
+                                .child(ui::mono(
+                                    if returning {
+                                        "save & return"
+                                    } else {
+                                        "save & open >"
+                                    },
+                                    11.0,
+                                ))
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    if let Some((p, seg)) = this.nav.guard.take() {
-                                        this.save(cx);
-                                        if !this.unsaved() {
-                                            this.start_open(p, seg, cx);
-                                        }
-                                    }
+                                    this.proceed_guard(true, cx);
                                 })),
                         )
                         .child(
                             div()
                                 .flex()
                                 .gap(px(6.0))
-                                .child(btn("guard-discard", "discard").on_click(cx.listener(
-                                    |this, _: &ClickEvent, _, cx| {
-                                        if let Some((p, seg)) = this.nav.guard.take() {
-                                            this.start_open(p, seg, cx);
-                                        }
-                                    },
-                                )))
-                                .child(btn("guard-stay", "stay").on_click(cx.listener(
-                                    |this, _: &ClickEvent, _, cx| {
-                                        this.nav.guard = None;
-                                        cx.notify();
-                                    },
-                                ))),
+                                .child(
+                                    btn(
+                                        "guard-discard",
+                                        if returning {
+                                            "discard & return"
+                                        } else {
+                                            "discard"
+                                        },
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _, cx| {
+                                            this.proceed_guard(false, cx);
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    btn("guard-stay", if returning { "cancel" } else { "stay" })
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            this.nav.guard = None;
+                                            cx.notify();
+                                        })),
+                                ),
                         )
                         .when(self.session.is_some(), |d| {
                             d.child(

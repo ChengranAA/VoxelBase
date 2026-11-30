@@ -20,8 +20,8 @@ use vb_app::dots::{DotField, Ink};
 
 use gpui::{
     AnyElement, AssetSource, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, Svg, canvas,
-    div, point, px, rgba, size, svg,
+    ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, canvas, div,
+    point, px, rgba, size,
 };
 
 // --- Probes (UI lint) -------------------------------------------------------
@@ -386,7 +386,7 @@ pub fn dots(text: impl Into<SharedString>, size_px: f32) -> Div {
 
 // --- Materials --------------------------------------------------------------
 
-/// A frosted panel (header, rail, inspector sections, footer).
+/// A frosted panel for the rail, inspector and other cards.
 pub fn glass(radius: f32) -> Div {
     probe(div(), Probe::Panel, "panel")
         .relative()
@@ -524,11 +524,7 @@ pub fn tool(id: impl Into<ElementId>, icon_name: &'static str, on: bool) -> Stat
         .justify_center()
         .rounded(px(4.0))
         .cursor_pointer()
-        .child(
-            icon(icon_name)
-                .size(px(15.0))
-                .text_color(if on { c(INK) } else { c(TEXT) }),
-        );
+        .child(icon(icon_name, 15.0, if on { c(INK) } else { c(TEXT) }));
     if on {
         b.bg(c(TEXT))
     } else {
@@ -582,16 +578,15 @@ pub fn dot_bar(frac: f32, n: usize, d: f32) -> Dots {
     field(DotField::bar(n, frac)).dot(d).gap(d * 0.66)
 }
 
-/// Indeterminate activity: five dots pulsing in a wave (on the shared
-/// clock, so every busy indicator moves together).
-pub fn march() -> Dots {
-    field(DotField::wave(
-        5,
-        vb_app::rhythm::TEMPO.beats(clock()) / 2.0,
-    ))
-    .dot(4.0)
-    .gap(3.0)
-    .animate()
+/// Indeterminate activity on the shared dot clock, or a steady row.
+pub fn waiting_dots(n: usize, diameter: f32, gap: f32, animated: bool) -> Dots {
+    let marks = if animated {
+        DotField::wave(n, super::motion::breath_phase(clock()))
+    } else {
+        DotField::row(std::iter::repeat_n(Ink::Paper(0.45), n))
+    };
+    let dots = field(marks).dot(diameter).gap(gap);
+    if animated { dots.animate() } else { dots }
 }
 
 // --- Dot fields -------------------------------------------------------------
@@ -632,7 +627,67 @@ pub struct Arc {
 }
 
 /// One dot of any shape, centred at `at` (relative to `origin`), `d` across.
-fn paint_dot(
+pub(super) fn paint_dot(
+    window: &mut gpui::Window,
+    origin: gpui::Point<gpui::Pixels>,
+    at: (f32, f32),
+    d: f32,
+    form: vb_app::dots::Form,
+    colour: Rgba,
+) {
+    dot_samples(at, form.spread, colour.a, |at, a| {
+        paint_sharp_dot(window, origin, at, d, form, Rgba { a, ..colour });
+    });
+}
+
+pub(super) fn dot_samples(
+    at: (f32, f32),
+    spread: f32,
+    alpha: f32,
+    mut draw: impl FnMut((f32, f32), f32),
+) {
+    if !spread.is_finite() || spread <= 0.0 {
+        draw(at, alpha);
+        return;
+    }
+
+    // Approximate a separable Gaussian by drawing translated copies of the
+    // same silhouette. This softens both edges of a ring and works for paths
+    // as well as quads. Compound opacity keeps the interior from brightening.
+    const NARROW: [(f32, f32); 5] = [
+        (-1.0, 0.06),
+        (-0.5, 0.24),
+        (0.0, 0.40),
+        (0.5, 0.24),
+        (1.0, 0.06),
+    ];
+    // Keep translations close enough that the samples do not resolve into
+    // separate marks at the wide end of the control.
+    const WIDE: [(f32, f32); 9] = [
+        (-1.0, 0.028),
+        (-0.75, 0.066),
+        (-0.5, 0.124),
+        (-0.25, 0.180),
+        (0.0, 0.204),
+        (0.25, 0.180),
+        (0.5, 0.124),
+        (0.75, 0.066),
+        (1.0, 0.028),
+    ];
+    let spread = spread.min(5.0);
+    let taps: &[_] = if spread > 2.5 { &WIDE } else { &NARROW };
+    let transmission = 1.0 - alpha.min(0.98);
+    for &(x, wx) in taps {
+        for &(y, wy) in taps {
+            draw(
+                (at.0 + spread * x, at.1 + spread * y),
+                1.0 - transmission.powf(wx * wy),
+            );
+        }
+    }
+}
+
+fn paint_sharp_dot(
     window: &mut gpui::Window,
     origin: gpui::Point<gpui::Pixels>,
     at: (f32, f32),
@@ -948,8 +1003,34 @@ pub fn glyph(rows: &[Vec<Ink>], swell: f32) -> Div {
         .child(if swell > 1.0 { dots.animate() } else { dots })
 }
 
-pub fn icon(name: &'static str) -> Svg {
-    svg().path(SharedString::from(format!("icons/{name}.svg")))
+pub fn icon(name: &'static str, side: f32, color: Rgba) -> impl IntoElement {
+    icon_rotated(name, side, color, 0.0)
+}
+
+pub fn icon_rotated(name: &'static str, side: f32, color: Rgba, radians: f32) -> impl IntoElement {
+    let path = SharedString::from(format!("icons/{name}.svg"));
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            // GPUI 0.2 rejects SVG rasters when either layout dimension is 0.
+            if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+                return;
+            }
+            let mut matrix = gpui::TransformationMatrix::unit();
+            if radians != 0.0 {
+                let center = bounds.center().scale(window.scale_factor());
+                matrix = matrix
+                    .translate(center)
+                    .rotate(gpui::radians(radians))
+                    .translate(center * -1.0);
+            }
+            if let Err(err) = window.paint_svg(bounds, path, matrix, color.into(), cx) {
+                log::error!("could not paint icon {name}: {err}");
+            }
+        },
+    )
+    .size(px(side))
+    .flex_none()
 }
 
 /// Icons embedded in the binary (stroke paths from the design canvas).

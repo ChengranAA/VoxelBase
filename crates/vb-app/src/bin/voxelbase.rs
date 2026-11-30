@@ -6,6 +6,8 @@
 
 #[path = "voxelbase/chrome.rs"]
 mod chrome;
+#[path = "voxelbase/dot_preview.rs"]
+mod dot_preview;
 #[path = "voxelbase/fourd.rs"]
 mod fourd;
 #[path = "voxelbase/motion.rs"]
@@ -14,10 +16,16 @@ mod motion;
 mod nav;
 #[path = "voxelbase/palette.rs"]
 mod palette;
+#[path = "voxelbase/screenshot.rs"]
+mod screenshot;
 #[path = "voxelbase/start.rs"]
 mod start;
+#[path = "voxelbase/start_motion.rs"]
+mod start_motion;
 #[path = "voxelbase/ui.rs"]
 mod ui;
+#[path = "voxelbase/workspace_menu.rs"]
+mod workspace_menu;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -37,6 +45,10 @@ use ui::{INK, LIVE, SURFACE, TEXT, TEXT_2, TEXT_3, TEXT_4, c, ca, line};
 
 /// Conflict hatching colour (matches `vb_app::CONFLICT_COLOR`).
 const CONFLICT: u32 = 0xFF40C8;
+const BRUSH_RADIUS_MIN: f64 = 0.2;
+const BRUSH_RADIUS_MAX: f64 = 30.0;
+const BRUSH_SCALE_POINTS: usize = 20;
+const BRUSH_SCALE_PITCH: f32 = 8.0;
 use vb_app::{BrushKind, Button, Layout, Rect, Session, Tool, Viewer};
 use vb_core::{BrickSource, LabelSource};
 use vb_layers::Method;
@@ -56,7 +68,9 @@ options:
   -l, --labels FILE      label / rim image on the same grid
       --cpu              force the CPU renderer
       --phantom          open the synthetic phantom (no start screen)
-      --screenshot FILE  render the layout to a PNG without opening a window
+      --screenshot FILE  capture the start window, or render slices / dot preview to a PNG
+      --dot-preview      open the standalone 2D / 3D dot preview
+      --dot-xyz FILE     open the dot preview with a custom XYZ point set
       --size WxH         window / screenshot size in pixels (default 1200x900)
       --cache DIR        brick cache directory (default: $VOXELBASE_CACHE,
                          $XDG_CACHE_HOME/voxelbase or ~/.cache/voxelbase)
@@ -110,6 +124,8 @@ struct Args {
     labels: Option<PathBuf>,
     cpu: bool,
     phantom: bool,
+    dot_preview: bool,
+    dot_xyz: Option<PathBuf>,
     screenshot: Option<PathBuf>,
     save: Option<PathBuf>,
     cache: Option<PathBuf>,
@@ -127,6 +143,8 @@ fn parse_args() -> Result<Args, String> {
         labels: None,
         cpu: false,
         phantom: false,
+        dot_preview: false,
+        dot_xyz: None,
         screenshot: None,
         save: None,
         cache: None,
@@ -145,7 +163,12 @@ fn parse_args() -> Result<Args, String> {
             "-l" | "--labels" => a.labels = Some(value(&arg)?.into()),
             "--cpu" => a.cpu = true,
             "--phantom" => a.phantom = true,
-            "--screenshot" => a.screenshot = Some(value(&arg)?.into()),
+            "--dot-preview" => a.dot_preview = true,
+            "--dot-xyz" => {
+                a.dot_preview = true;
+                a.dot_xyz = Some(value(&arg)?.into());
+            }
+            "--screenshot" | "--screen-shot" => a.screenshot = Some(value(&arg)?.into()),
             "--save" => a.save = Some(value(&arg)?.into()),
             "--cache" => a.cache = Some(value(&arg)?.into()),
             "--join" => a.join = Some(value(&arg)?),
@@ -285,7 +308,7 @@ impl Backend {
 
 fn to_render_image(img: Image) -> Arc<RenderImage> {
     let mut bgra = img.rgba;
-    for p in bgra.chunks_exact_mut(4) {
+    for p in bgra.as_chunks_mut::<4>().0 {
         p.swap(0, 2);
     }
     let buf = image::RgbaImage::from_raw(img.width, img.height, bgra).expect("frame size");
@@ -312,6 +335,8 @@ struct VoxelBase {
     geometry: String,
     /// (undo, redo) depth at the last save: anything else is unsaved.
     saved_at: (usize, usize),
+    saved_tip: Option<vb_app::OpId>,
+    saved_table: vb_app::LabelTable,
     /// Feedback toast and its serial (to restart the animation / timer).
     toast: Option<(String, bool, u64)>,
     /// Label being renamed and the text typed so far.
@@ -368,6 +393,11 @@ struct VoxelBase {
     open_section: u8,
     /// The tool card shows its "more options".
     tool_more: bool,
+    preferences: workspace_menu::Preferences,
+    workspace_menu_open: bool,
+    workspace_menu_hover: Option<(&'static str, std::time::Instant)>,
+    brush_scale_hover: Option<usize>,
+    brush_scale_drag: Option<gpui::Pixels>,
     /// Mini-map images per pane (while zoomed in), and a drag on one.
     minimaps: Vec<(Plane, Arc<RenderImage>)>,
     minimap_drag: bool,
@@ -387,6 +417,7 @@ struct VoxelBase {
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
     logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
+    start_motion: start_motion::StartMotion,
     /// The quick ring's blurred backdrop and what it was computed for.
     ring_backdrop: Option<((i64, i64, u64), Arc<RenderImage>)>,
 }
@@ -465,6 +496,8 @@ impl VoxelBase {
 
     fn unsaved(&self) -> bool {
         (self.viewer.seg.undo_depth(), self.viewer.seg.redo_depth()) != self.saved_at
+            || self.viewer.seg.undo_tip() != self.saved_tip
+            || self.viewer.seg.table != self.saved_table
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -478,7 +511,8 @@ impl VoxelBase {
             && let Err(e) = std::fs::create_dir_all(dir)
                 .and_then(|()| vb_app::files::ensure_derivative_description(&self.save_path))
         {
-            self.show_toast(format!("保存失败：{e}"), false, cx);
+            let prefix = self.tr("保存失败", "Save failed");
+            self.show_toast(format!("{prefix}: {e}"), false, cx);
             return;
         }
         let result = self
@@ -493,6 +527,8 @@ impl VoxelBase {
         let (text, ok) = match result {
             Ok(()) => {
                 self.saved_at = (self.viewer.seg.undo_depth(), self.viewer.seg.redo_depth());
+                self.saved_tip = self.viewer.seg.undo_tip();
+                self.saved_table = self.viewer.seg.table.clone();
                 // Statuses change, and the saved file is now the one loaded.
                 self.labels_path = Some(self.save_path.clone());
                 self.rescan();
@@ -502,9 +538,14 @@ impl VoxelBase {
                     .map_or_else(String::new, |n| n.to_string_lossy().to_string());
                 self.motion
                     .play(vb_app::rhythm::Motif::Cadence, vb_app::dots::seed_of(&name));
-                (format!("已保存 · {name} + 标签表"), true)
+                let prefix = self.tr("已保存", "Saved");
+                let labels = self.tr("标签表", "label table");
+                (format!("{prefix} · {name} + {labels}"), true)
             }
-            Err(e) => (format!("保存失败：{e}"), false),
+            Err(e) => (
+                format!("{}: {e}", self.tr("保存失败", "Save failed")),
+                false,
+            ),
         };
         self.show_toast(text, ok, cx);
     }
@@ -530,6 +571,15 @@ impl VoxelBase {
     }
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if self.workspace_modal() {
+            if e.keystroke.key == "escape" {
+                self.workspace_menu_open = false;
+                self.workspace_menu_hover = None;
+                self.nav.guard = None;
+                return true;
+            }
+            return false;
+        }
         if self.palette_key(e, cx)
             || self.compose_key(e)
             || self.rename_key(e)
@@ -549,12 +599,11 @@ impl VoxelBase {
                 });
                 self.composing = None;
                 self.renaming = None;
-                self.nav.filtering = false;
+                self.leave_file_filter();
                 return true;
             }
             (false, "`") => {
-                self.nav.open = !self.nav.open;
-                self.dirty = true;
+                self.toggle_navigator();
                 return true;
             }
             (true, "up") => {
@@ -660,8 +709,8 @@ impl VoxelBase {
             (_, _, "e") => v.edit.erase = !v.edit.erase,
             (_, _, "d") => v.edit.three_d = !v.edit.three_d,
             (_, _, "k") => v.edit.overwrite = !v.edit.overwrite,
-            (_, _, "[") => v.edit.radius_mm = (v.edit.radius_mm / 1.25).max(0.2),
-            (_, _, "]") => v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(30.0),
+            (_, _, "[") => v.edit.radius_mm = (v.edit.radius_mm / 1.25).max(BRUSH_RADIUS_MIN),
+            (_, _, "]") => v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(BRUSH_RADIUS_MAX),
             (_, _, "escape") => {
                 // A stroke in progress first; otherwise fold the open page
                 // (and the 4D display menu) back.
@@ -830,12 +879,14 @@ impl VoxelBase {
                 Some(t) if !t.is_empty() || !self.preedit.is_empty() => div()
                     .text_color(c(TEXT))
                     .child(format!("{t}{}▏", self.preedit)),
-                Some(_) => div()
-                    .text_color(c(TEXT_4))
-                    .child("▏@名字 写下要同事看的地方…"),
-                None => div()
-                    .text_color(c(TEXT_4))
-                    .child("@名字 写下要同事看的地方…"),
+                Some(_) => div().text_color(c(TEXT_4)).child(self.tr(
+                    "▏@名字 写下要同事看的地方…",
+                    "▏@name Leave a note for a teammate…",
+                )),
+                None => div().text_color(c(TEXT_4)).child(self.tr(
+                    "@名字 写下要同事看的地方…",
+                    "@name Leave a note for a teammate…",
+                )),
             })
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 if this.composing.is_none() {
@@ -1022,9 +1073,12 @@ impl VoxelBase {
         if shown == 0 {
             body = body.child(div().text_size(px(12.0)).text_color(c(TEXT_3)).child(
                 match filter {
-                    0 => "没有待处理的记录 · 发现问题时在十字线处留言，同事会收到提醒",
-                    1 => "没有点名给你的记录",
-                    _ => "还没有已解决的记录",
+                    0 => self.tr(
+                        "没有待处理的记录 · 发现问题时在十字线处留言，同事会收到提醒",
+                        "No open notes. Leave a note at the crosshair to alert teammates.",
+                    ),
+                    1 => self.tr("没有点名给你的记录", "No notes addressed to you."),
+                    _ => self.tr("还没有已解决的记录", "No resolved notes yet."),
                 },
             ));
         }
@@ -1314,7 +1368,7 @@ impl VoxelBase {
         let lc = ((lr as u32) << 16) | ((lg as u32) << 8) | lb as u32;
         let cr = q::CENTER_R;
         let name = if v.edit.erase {
-            "擦除".to_string()
+            self.tr("擦除", "Erase").to_string()
         } else {
             v.label_name(v.edit.label)
                 .chars()
@@ -1448,7 +1502,7 @@ impl VoxelBase {
                     .items_center()
                     .justify_center()
                     .gap(px(3.0))
-                    .child(ui::icon(icon).size(px(15.0)).text_color(c(tone)))
+                    .child(ui::icon(icon, 15.0, c(tone)))
                     .child(div().text_size(px(10.0)).text_color(c(tone)).child(name))
                     .children(on.then(|| {
                         div()
@@ -1465,7 +1519,7 @@ impl VoxelBase {
             out = out.child(slot_el(
                 q::slot_angle(i),
                 a.icon(),
-                a.name(),
+                self.quick_name(a),
                 a.is_on(v),
                 m.hover == Hit::Slot(i),
             ));
@@ -1533,12 +1587,12 @@ impl VoxelBase {
                         } else {
                             ca(0xFFFFFF, 0.0)
                         })
-                        .child(ui::icon(a.icon()).size(px(13.0)).text_color(c(if current {
-                            INK
-                        } else {
-                            TEXT_2
-                        })))
-                        .child(a.name()),
+                        .child(ui::icon(
+                            a.icon(),
+                            13.0,
+                            c(if current { INK } else { TEXT_2 }),
+                        ))
+                        .child(self.quick_name(a)),
                 );
             }
         }
@@ -1574,7 +1628,7 @@ impl VoxelBase {
                             },
                         )),
                     )
-                    .child("仅绘制强度范围内")
+                    .child(self.tr("仅绘制强度范围内", "Paint within the intensity range only"))
                     .child(div().flex_1())
                     .children(v.edit.intensity.map(|(a, b)| {
                         ui::dots(format!("{a:.0}–{b:.0}"), 14.0).text_color(c(TEXT))
@@ -1600,12 +1654,16 @@ impl VoxelBase {
                     }))
             };
             let (a, b) = (
-                nudge("iw-lo-", "下限 −", |w, s| w.0 -= s),
-                nudge("iw-lo+", "下限 +", |w, s| w.0 += s),
+                nudge("iw-lo-", self.tr("下限 −", "Lower −"), |w, s| {
+                    w.0 -= s
+                }),
+                nudge("iw-lo+", self.tr("下限 +", "Lower +"), |w, s| w.0 += s),
             );
             let (c2, d) = (
-                nudge("iw-hi-", "上限 −", |w, s| w.1 -= s),
-                nudge("iw-hi+", "上限 +", |w, s| w.1 += s),
+                nudge("iw-hi-", self.tr("上限 −", "Upper −"), |w, s| {
+                    w.1 -= s
+                }),
+                nudge("iw-hi+", self.tr("上限 +", "Upper +"), |w, s| w.1 += s),
             );
             body = body.child(
                 div()
@@ -1664,7 +1722,7 @@ impl VoxelBase {
                 div()
                     .text_size(px(11.0))
                     .text_color(c(TEXT_3))
-                    .child("合并/替换：把十字线处的标签改成当前标签（擦除模式下删除）"),
+                    .child(self.tr("合并/替换：把十字线处的标签改成当前标签（擦除模式下删除）", "Merge or replace the label at the crosshair with the current label. Erase removes it.")),
             )
     }
 
@@ -1697,11 +1755,11 @@ impl VoxelBase {
                     .justify_center()
                     .cursor_pointer()
                     .hover(|s| s.bg(line(0.08)))
-                    .child(ui::icon(icon).size(px(13.0)).text_color(c(if active {
-                        TEXT_2
-                    } else {
-                        TEXT_4
-                    })))
+                    .child(ui::icon(
+                        icon,
+                        13.0,
+                        c(if active { TEXT_2 } else { TEXT_4 }),
+                    ))
             };
             let name: AnyElement = match renaming {
                 Some(t) => div()
@@ -1873,7 +1931,7 @@ impl VoxelBase {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("导入标签表".into()),
+            prompt: Some(self.tr("导入标签表", "Import label table").into()),
         });
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -1919,19 +1977,33 @@ impl VoxelBase {
         .detach();
     }
 
-    /// Keys while a label is being renamed. Returns true if consumed.
+    fn leave_file_filter(&mut self) {
+        if std::mem::take(&mut self.nav.filtering) {
+            self.preedit.clear();
+        }
+    }
+
+    fn toggle_navigator(&mut self) {
+        self.leave_file_filter();
+        self.nav.open = !self.nav.open;
+        self.dirty = true;
+    }
+
     /// Keys while the navigator's filter has the keyboard.
     fn filter_key(&mut self, e: &KeyDownEvent) -> bool {
+        if self.nav.open
+            && e.keystroke.key == "escape"
+            && (self.nav.filtering || !self.nav.query.is_empty())
+        {
+            self.nav.query.clear();
+            self.leave_file_filter();
+            return true;
+        }
         if !self.nav.filtering {
             return false;
         }
         match e.keystroke.key.as_str() {
-            "enter" | "escape" => {
-                if e.keystroke.key == "escape" {
-                    self.nav.query.clear();
-                }
-                self.nav.filtering = false;
-            }
+            "enter" => self.leave_file_filter(),
             "backspace" => {
                 if self.preedit.is_empty() {
                     self.nav.query.pop();
@@ -1943,6 +2015,7 @@ impl VoxelBase {
         true
     }
 
+    /// Keys while a label is being renamed. Returns true if consumed.
     fn rename_key(&mut self, e: &KeyDownEvent) -> bool {
         let Some((id, text)) = &mut self.renaming else {
             return false;
@@ -2003,7 +2076,9 @@ impl VoxelBase {
                 _ => (format!("{lo:.0}"), format!("{hi:.0} {unit}")),
             };
             let here = match mode {
-                Coloring::Thickness if self.thickness_busy() => Some("正在计算厚度…".to_string()),
+                Coloring::Thickness if self.thickness_busy() => {
+                    Some(self.tr("正在计算厚度…", "Computing thickness…").to_string())
+                }
                 Coloring::Thickness => v
                     .thickness_at_cursor()
                     .map(|t| format!("十字线处 {t:.2} mm")),
@@ -2031,7 +2106,11 @@ impl VoxelBase {
         }
         // Topology.
         let (summary, issues, stale) = match v.topology() {
-            None => ("尚未检查".to_string(), Vec::new(), false),
+            None => (
+                self.tr("尚未检查", "Unchecked").to_string(),
+                Vec::new(),
+                false,
+            ),
             Some((t, stale)) => {
                 let genus: u32 = t.components.iter().filter_map(|c| c.genus).sum();
                 (
@@ -2332,7 +2411,7 @@ impl VoxelBase {
             });
         }
         // (The title strips' runs keep redrawing while this settles.)
-        ui::glass(8.0)
+        ui::probe(div(), ui::Probe::Region, "workspace-header")
             .relative()
             .children(cadence)
             .h_full()
@@ -2340,8 +2419,8 @@ impl VoxelBase {
             .flex()
             .items_center()
             .gap(px(14.0))
-            .pl(px(14.0))
-            .pr(px(7.0))
+            .pl(px(15.0))
+            .pr(px(8.0))
             .child(self.wordmark(cx))
             .child(div().w(px(1.0)).h(px(16.0)).bg(line(0.16)).flex_none())
             .child(crumbs)
@@ -2437,8 +2516,7 @@ impl VoxelBase {
                 ui::tool("t-files", "folder", self.nav.open)
                     .tooltip(tip("files", "`"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.nav.open = !this.nav.open;
-                        this.dirty = true;
+                        this.toggle_navigator();
                         cx.notify();
                     })),
             );
@@ -2447,28 +2525,19 @@ impl VoxelBase {
             if i < 2 {
                 rail = rail.child(div().w(px(20.0)).h(px(1.0)).my(px(4.0)).bg(line(0.12)));
             }
+            let name = self.quick_name(vb_app::quick::QuickAction::Tool(tool));
             rail = rail.child(
                 ui::tool(id, icon, e.tool == tool)
-                    .tooltip(move |_, cx| {
-                        let name = vb_app::commands::all()
-                            .into_iter()
-                            .find(|c| {
-                                c.cmd
-                                    == vb_app::commands::Cmd::Quick(
-                                        vb_app::quick::QuickAction::Tool(tool),
-                                    )
-                            })
-                            .map_or("", |c| c.name);
-                        cx.new(|_| ui::Tip(name.into(), key.into())).into()
-                    })
+                    .tooltip(move |_, cx| cx.new(|_| ui::Tip(name.into(), key.into())).into())
                     .on_click(Self::act(cx, move |v| v.edit.tool = tool)),
             );
         }
         let erasing = e.erase && matches!(e.tool, Tool::Paint(_));
+        let ring_tip = self.tr("快捷环", "Quick ring");
         let ring_open = self.menu.is_some();
         rail.child(
             ui::tool("t-erase", "erase", erasing)
-                .tooltip(tip("擦除", "E"))
+                .tooltip(tip(self.tr("擦除", "Erase"), "E"))
                 .on_click(Self::act(cx, |v| {
                     v.edit.erase = !v.edit.erase;
                     if !matches!(v.edit.tool, Tool::Paint(_)) {
@@ -2493,7 +2562,7 @@ impl VoxelBase {
                 .cursor_pointer()
                 .hover(|s| s.border_color(line(0.4)))
                 .child(ui::dot(if ring_open { c(INK) } else { c(TEXT) }, 5.0))
-                .tooltip(|_, cx| cx.new(|_| ui::Tip("快捷环".into(), "SPACE".into())).into())
+                .tooltip(move |_, cx| cx.new(|_| ui::Tip(ring_tip.into(), "SPACE".into())).into())
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     if this.menu.is_some() {
                         this.menu = None;
@@ -2514,6 +2583,9 @@ impl VoxelBase {
                     this.open_menu(p, window, cx);
                 })),
         )
+        .when(!self.start, |rail| {
+            rail.child(self.workspace_menu_button(cx))
+        })
     }
 
     fn inspector(&self, cx: &mut Context<Self>) -> Div {
@@ -2522,18 +2594,18 @@ impl VoxelBase {
 
         // 02 Tool
         let tool_name = match e.tool {
-            Tool::Navigate => "导航",
-            Tool::Paint(BrushKind::Sphere) => "球形画笔",
-            Tool::Paint(BrushKind::Adaptive) => "自适应画笔",
-            Tool::Paint(BrushKind::Geodesic) => "测地线画笔",
-            Tool::Grow => "边界外推",
-            Tool::Shrink => "边界内收",
-            Tool::Fill => "填充",
-            Tool::Lasso => "套索填充",
+            Tool::Navigate => self.tr("导航", "Navigate"),
+            Tool::Paint(BrushKind::Sphere) => self.tr("球形画笔", "Sphere brush"),
+            Tool::Paint(BrushKind::Adaptive) => self.tr("自适应画笔", "Adaptive brush"),
+            Tool::Paint(BrushKind::Geodesic) => self.tr("测地线画笔", "Geodesic brush"),
+            Tool::Grow => self.tr("边界外推", "Grow boundary"),
+            Tool::Shrink => self.tr("边界内收", "Shrink boundary"),
+            Tool::Fill => self.tr("填充", "Fill"),
+            Tool::Lasso => self.tr("套索填充", "Lasso fill"),
         };
         let tool_name: String =
             if e.erase && matches!(e.tool, Tool::Paint(_) | Tool::Fill | Tool::Lasso) {
-                format!("{tool_name} · 擦除")
+                format!("{tool_name} · {}", self.tr("擦除", "Erase"))
             } else {
                 tool_name.to_string()
             };
@@ -2625,7 +2697,7 @@ impl VoxelBase {
                         .text_size(px(12.0))
                         .line_height(px(18.0))
                         .text_color(c(TEXT_3))
-                        .child("导航：点击移动十字线。选一个绘制工具（B / A / G …）开始编辑，或 ⌘K 搜索所有操作。"),
+                        .child(self.tr("导航：点击移动十字线。选一个绘制工具（B / A / G …）开始编辑，或 ⌘K 搜索所有操作。", "Click to move the crosshair. Choose a tool (B / A / G …) to edit, or press ⌘K to search commands.")),
                 )
             })
             .when(show(Opt::Size), |d| d.child(
@@ -2638,10 +2710,10 @@ impl VoxelBase {
                         "radius",
                         format!("{:.1} mm", e.radius_mm),
                         Box::new(Self::act(cx, |v| {
-                            v.edit.radius_mm = (v.edit.radius_mm / 1.25).max(0.2)
+                            v.edit.radius_mm = (v.edit.radius_mm / 1.25).max(BRUSH_RADIUS_MIN)
                         })),
                         Box::new(Self::act(cx, |v| {
-                            v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(30.0)
+                            v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(BRUSH_RADIUS_MAX)
                         })),
                     )),
             ))
@@ -2682,7 +2754,7 @@ impl VoxelBase {
                         ui::switch("keep", !e.overwrite)
                             .on_click(Self::act(cx, |v| v.edit.overwrite = !v.edit.overwrite)),
                     )
-                    .child("保护其他标签")
+                    .child(self.tr("保护其他标签", "Protect other labels"))
                     .child(div().flex_1())
                     .child(div().text_size(px(11.0)).text_color(c(TEXT_3)).child("K")),
             ))
@@ -2789,7 +2861,7 @@ impl VoxelBase {
                     .child(
                         ui::switch("layers", shown).on_click(Self::act(cx, |v| v.toggle_layers())),
                     )
-                    .child("显示分层")
+                    .child(self.tr("显示分层", "Show layers"))
                     .child(div().flex_1())
                     .child(div().text_size(px(11.0)).text_color(c(TEXT_3)).child("Y")),
             )
@@ -2846,8 +2918,8 @@ impl VoxelBase {
                             .justify_between()
                             .text_size(px(11.0))
                             .text_color(c(TEXT_3))
-                            .child("WM 侧 · 第 1 层")
-                            .child("CSF 侧"),
+                            .child(self.tr("WM 侧 · 第 1 层", "WM side · Layer 1"))
+                            .child(self.tr("CSF 侧", "CSF side")),
                     ),
             );
         let layers = ui::card()
@@ -2861,7 +2933,10 @@ impl VoxelBase {
                 .pb(px(12.0))
                 .text_size(px(12.0))
                 .text_color(c(TEXT_3))
-                .child("未连接 · 启动时加 --join ws://服务器:7878/"),
+                .child(self.tr(
+                    "未连接 · 启动时加 --join ws://服务器:7878/",
+                    "Offline · launch with --join ws://server:7878/",
+                )),
             Some(s) => {
                 let mut list = div()
                     .px(px(14.0))
@@ -3047,8 +3122,7 @@ impl VoxelBase {
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .child(self.pen_card(cx))
-                .child(self.cursor_card())
+                .child(self.inspector_readouts(cx))
                 .child(pager)
                 // A page arrives within one beat (ARRIVE, short form).
                 .children(card.map(|card| {
@@ -3063,6 +3137,26 @@ impl VoxelBase {
                 // Whatever room is left: the reserve area, never a hole.
                 .child(self.reserve(cx)),
         )
+    }
+
+    fn inspector_readouts(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(8.0))
+            .child(self.pen_card(cx))
+            .child(self.cursor_card())
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .m(px(2.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(line(0.16)),
+            )
     }
 
     /// The reserve area under the inspector's cards (board "Quiet fill",
@@ -3084,7 +3178,7 @@ impl VoxelBase {
             .id("reserve")
             .flex_1()
             .min_h(px(0.0))
-            .rounded(px(8.0))
+            .bg(c(INK))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -3100,8 +3194,8 @@ impl VoxelBase {
                             .iter()
                             .map(|(x, y, a)| (x - ox, y - oy, *a))
                             .collect();
-                        // On the ground grid's lattice (24 px, offset 12): every
-                        // ground dot coincides with a field dot.
+                        // Preserve alignment with the ground grid across the
+                        // boundary. The ink background masks it inside the field.
                         let snap = |o: f32| {
                             let first = o + dot;
                             first + (4.0 - first).rem_euclid(pitch) - o
@@ -3188,13 +3282,24 @@ impl VoxelBase {
                 )
                 .child(body)
         };
-        let mut card = ui::glass(8.0)
+        let mut card = ui::probe(div(), ui::Probe::Region, "cursor-readout")
+            .relative()
             .flex_none()
             .px(px(16.0))
-            .py(px(14.0))
+            .pt(px(20.0))
+            .pb(px(14.0))
             .flex()
             .flex_col()
             .gap(px(9.0))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(16.0))
+                    .right(px(16.0))
+                    .h(px(1.0))
+                    .bg(line(0.15)),
+            )
             .child(
                 div()
                     .grid()
@@ -3248,9 +3353,9 @@ impl VoxelBase {
                         Some(d) => {
                             format!("第 {} / {} 层 · {:.2}", f.layer(p), f.params().layers, d)
                         }
-                        None => "不在皮层内".into(),
+                        None => self.tr("不在皮层内", "Outside the cortex").into(),
                     },
-                    None => "分层未开启 · Y".into(),
+                    None => self.tr("分层未开启 · Y", "Layers off · Y").into(),
                 };
                 let depth = match v.thickness_at_cursor() {
                     Some(t) => format!("{depth} · {t:.2} mm"),
@@ -3266,15 +3371,14 @@ impl VoxelBase {
                     div()
                         .text_size(px(12.0))
                         .text_color(c(TEXT_3))
-                        .child("十字线在体积外"),
+                        .child(self.tr("十字线在体积外", "Crosshair outside volume")),
                 );
             }
         }
         card
     }
 
-    /// The pen: the current label and brush size, always in view. Click
-    /// for the tool page.
+    /// The pen readout opens the tool page. Its scale adjusts the radius directly.
     fn pen_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let v = &self.viewer;
         let e = &v.edit;
@@ -3287,20 +3391,16 @@ impl VoxelBase {
             e.tool.name(),
             if e.three_d { "3d" } else { "2d" }
         );
-        // Radius 0.2–30 mm on a log scale of 20 dots.
-        let lit = ((e.radius_mm / 0.2).ln() / (150f64).ln() * 20.0)
-            .round()
-            .clamp(1.0, 20.0) as usize;
-        ui::glass(8.0)
+        let readout = div()
             .id("pen")
             .map(|d| ui::probe_button(d, "pen"))
-            .flex_none()
-            .p(px(16.0))
+            .relative()
+            .rounded(px(6.0))
             .flex()
             .flex_col()
             .gap(px(14.0))
             .cursor_pointer()
-            .hover(|s| s.border_color(line(0.2)))
+            .hover(|s| s.bg(line(0.035)))
             .child(
                 div()
                     .flex()
@@ -3322,7 +3422,7 @@ impl VoxelBase {
                             .whitespace_nowrap()
                             .overflow_hidden()
                             .child(if erasing {
-                                "擦除".to_string()
+                                self.tr("擦除", "Erase").to_string()
                             } else {
                                 v.label_name(e.label)
                             }),
@@ -3345,19 +3445,110 @@ impl VoxelBase {
                         )
                     }),
             )
-            .child(
-                ui::field(vb_app::dots::DotField::scale(
-                    20,
-                    lit,
-                    vb_app::dots::Ink::Faint(0.14),
-                ))
-                .dot(4.0)
-                .gap(4.0),
-            )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.open_section = if this.open_section == 2 { 0 } else { 2 };
                 cx.notify();
+            }));
+        ui::probe(div(), ui::Probe::Region, "pen-readout")
+            .flex_none()
+            .p(px(16.0))
+            .pb(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(readout)
+            .child(self.brush_scale(cx))
+    }
+
+    fn brush_scale_index(x: gpui::Pixels, left: gpui::Pixels) -> usize {
+        ((f32::from(x - left) / BRUSH_SCALE_PITCH).floor() as usize).min(BRUSH_SCALE_POINTS - 1)
+    }
+
+    fn set_brush_scale(&mut self, index: usize, cx: &mut Context<Self>) {
+        let t = index as f64 / (BRUSH_SCALE_POINTS - 1) as f64;
+        let radius = BRUSH_RADIUS_MIN * (BRUSH_RADIUS_MAX / BRUSH_RADIUS_MIN).powf(t);
+        if self.viewer.edit.radius_mm != radius {
+            self.viewer.edit.radius_mm = radius;
+            self.changed(cx);
+        }
+    }
+
+    fn brush_scale(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use vb_app::dots::{DotField, Form, Ink};
+
+        let t = (self.viewer.edit.radius_mm / BRUSH_RADIUS_MIN).ln()
+            / (BRUSH_RADIUS_MAX / BRUSH_RADIUS_MIN).ln();
+        let selected = (t.clamp(0.0, 1.0) * (BRUSH_SCALE_POINTS - 1) as f64).round() as usize;
+        let hover = self.brush_scale_hover;
+        let mut marks = DotField::row((0..BRUSH_SCALE_POINTS).map(|i| {
+            if hover.is_some_and(|target| i > selected.min(target) && i <= selected.max(target)) {
+                Ink::Faint(0.45)
+            } else if i <= selected {
+                Ink::Paper(1.0)
+            } else {
+                Ink::Faint(0.14)
+            }
+        }));
+        if let Some(target) = hover {
+            let mut forms = vec![Form::default(); BRUSH_SCALE_POINTS];
+            for (i, (ink, form)) in marks.ink.iter_mut().zip(&mut forms).enumerate() {
+                let Some(&focus) = [1.0, 0.4, 0.15].get(i.abs_diff(target)) else {
+                    continue;
+                };
+                let alpha = match *ink {
+                    Ink::Faint(alpha) => alpha,
+                    _ => 0.96,
+                };
+                *ink = Ink::Faint(alpha + (1.0 - alpha) * focus);
+                form.spread = 2.25 * focus;
+            }
+            marks.form = Some(forms);
+        }
+        let left = std::rc::Rc::new(std::cell::Cell::new(px(0.0)));
+        let measure = left.clone();
+        let hover_left = left.clone();
+
+        ui::probe_button(div(), "brush-scale")
+            .id("brush-scale")
+            .relative()
+            .w(px(BRUSH_SCALE_POINTS as f32 * BRUSH_SCALE_PITCH))
+            .h(px(20.0))
+            .flex()
+            .items_center()
+            .pl(px(2.0))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, _, _| measure.set(bounds.origin.x),
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(ui::field(marks).dot(4.0).pitch(BRUSH_SCALE_PITCH))
+            .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                if !inside && this.brush_scale_hover.take().is_some() {
+                    cx.notify();
+                }
             }))
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                let index = Self::brush_scale_index(e.position.x, hover_left.get());
+                if this.brush_scale_hover != Some(index) {
+                    this.brush_scale_hover = Some(index);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.motion.input();
+                    this.brush_scale_drag = Some(left.get());
+                    let index = Self::brush_scale_index(e.position.x, left.get());
+                    this.brush_scale_hover = Some(index);
+                    this.set_brush_scale(index, cx);
+                    cx.notify();
+                }),
+            )
     }
 
     /// The status line: quiet facts that change as you work, on the
@@ -3384,7 +3575,6 @@ impl VoxelBase {
                     None => "ready · cpu".into(),
                 }))
         };
-        let breath = motion::breath_phase(ui::clock());
         let job = |name: &'static str, progress: Option<f32>| {
             div()
                 .flex()
@@ -3394,11 +3584,7 @@ impl VoxelBase {
                 .child(m(name.into()))
                 .child(match progress {
                     Some(p) => ui::dot_bar(p, 12, 3.0).gap(3.0).into_any_element(),
-                    None => ui::field(vb_app::dots::DotField::wave(12, breath))
-                        .dot(3.0)
-                        .gap(3.0)
-                        .animate()
-                        .into_any_element(),
+                    None => ui::waiting_dots(12, 3.0, 3.0, self.motion.ambient).into_any_element(),
                 })
                 .children(progress.map(|p| m(format!("{:.0}%", p * 100.0))))
         };
@@ -3531,9 +3717,9 @@ impl VoxelBase {
             ][i];
             let active = plane == Some(self.viewer.active_plane);
             let (zh, axis) = match plane {
-                Some(Plane::Axial) => ("轴位", Some(("z", 2))),
-                Some(Plane::Coronal) => ("冠状", Some(("y", 1))),
-                Some(Plane::Sagittal) => ("矢状", Some(("x", 0))),
+                Some(Plane::Axial) => (self.tr("轴位", "Axial"), Some(("z", 2))),
+                Some(Plane::Coronal) => (self.tr("冠状", "Coronal"), Some(("y", 1))),
+                Some(Plane::Sagittal) => (self.tr("矢状", "Sagittal"), Some(("x", 0))),
                 None => ("3D", None),
             };
             let pos = match axis {
@@ -3665,15 +3851,11 @@ impl VoxelBase {
                     // strip's bottom edge, no words.
                     let n = ((fw - 20.0) / 5.0).max(1.0) as usize;
                     d.child(
-                        div().absolute().left(px(10.0)).bottom(px(1.0)).child(
-                            ui::field(vb_app::dots::DotField::wave(
-                                n,
-                                motion::breath_phase(ui::clock()),
-                            ))
-                            .dot(2.0)
-                            .gap(3.0)
-                            .animate(),
-                        ),
+                        div()
+                            .absolute()
+                            .left(px(10.0))
+                            .bottom(px(1.0))
+                            .child(ui::waiting_dots(n, 2.0, 3.0, self.motion.ambient)),
                     )
                 });
             let mut frame = ui::probe(div(), ui::Probe::Panel, format!("frame-{i}"))
@@ -3711,7 +3893,7 @@ impl VoxelBase {
                             div()
                                 .text_size(px(13.0))
                                 .text_color(c(TEXT_2))
-                                .child("3D 表面已关闭"),
+                                .child(self.tr("3D 表面已关闭", "3D surface off")),
                         )
                         .child(
                             ui::mono("S · open · incremental surface nets", 10.0)
@@ -4068,7 +4250,8 @@ impl Render for VoxelBase {
         self.update_ring_backdrop(&layout);
         // DRIFT: a slow redraw while idle, and a wake-up when idleness
         // will begin (nothing else would redraw a still window).
-        if !self.motion.drift_scheduled && !self.motion.reduced {
+        let on_start = self.start && self.nav.ws.is_none();
+        if !on_start && !self.motion.drift_scheduled && self.motion.ambient {
             let idle = self.motion.last_input.elapsed().as_secs_f64();
             let wait = if idle >= motion::IDLE_DRIFT {
                 motion::DRIFT_FRAME
@@ -4085,6 +4268,12 @@ impl Render for VoxelBase {
             })
             .detach();
         }
+        let start_background = if on_start {
+            Some(self.start_background(cx))
+        } else {
+            self.clear_start_glass();
+            None
+        };
         let s = scale as f32;
         let place = |r: Rect| {
             div()
@@ -4125,10 +4314,7 @@ impl Render for VoxelBase {
                         .text_size(px(13.0))
                         .text_color(c(INK))
                         .child(if *ok {
-                            ui::icon("check")
-                                .size(px(14.0))
-                                .text_color(c(INK))
-                                .into_any_element()
+                            ui::icon("check", 14.0, c(INK)).into_any_element()
                         } else {
                             ui::dot(c(LIVE), 7.0).into_any_element()
                         })
@@ -4148,12 +4334,15 @@ impl Render for VoxelBase {
             .bg(c(INK))
             .font_family(ui::SANS)
             .text_color(c(TEXT))
-            .child(ui::dot_grid(self.motion.drifting()))
+            .when(!on_start, |d| d.child(ui::dot_grid(self.motion.drifting())))
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     this.motion.input();
+                    if this.workspace_modal() {
+                        return;
+                    }
                     let (x, y) = Self::device_pos(window, e.position);
                     let mods = vb_app::Mods {
                         shift: e.modifiers.shift,
@@ -4171,6 +4360,9 @@ impl Render for VoxelBase {
                 MouseButton::Right,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     this.motion.input();
+                    if this.workspace_modal() {
+                        return;
+                    }
                     let (x, y) = Self::device_pos(window, e.position);
                     // Shift + right drag tilts the pane's plane (oblique slice).
                     let mods = vb_app::Mods {
@@ -4196,6 +4388,7 @@ impl Render for VoxelBase {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
                     this.minimap_drag = false;
+                    this.brush_scale_drag = None;
                     // Also ends 3D drags and picks, which commit nothing.
                     this.viewer.pointer_up();
                     this.changed(cx);
@@ -4205,6 +4398,7 @@ impl Render for VoxelBase {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
                     this.minimap_drag = false;
+                    this.brush_scale_drag = None;
                     // Also ends 3D drags and picks, which commit nothing.
                     this.viewer.pointer_up();
                     this.changed(cx);
@@ -4213,6 +4407,9 @@ impl Render for VoxelBase {
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    if this.workspace_modal() {
+                        return;
+                    }
                     let p = (
                         f32::from(e.position.x) as f64,
                         f32::from(e.position.y) as f64,
@@ -4239,6 +4436,16 @@ impl Render for VoxelBase {
                     f32::from(e.position.x) as f64,
                     f32::from(e.position.y) as f64,
                 );
+                if this.workspace_modal() {
+                    return;
+                }
+                if let Some(left) = this.brush_scale_drag.take()
+                    && e.pressed_button == Some(MouseButton::Left)
+                {
+                    this.brush_scale_drag = Some(left);
+                    this.set_brush_scale(Self::brush_scale_index(e.position.x, left), cx);
+                    return;
+                }
                 let (x, y) = Self::device_pos(window, e.position);
                 let held = match e.pressed_button {
                     Some(MouseButton::Left) => Some(Button::Primary),
@@ -4253,6 +4460,9 @@ impl Render for VoxelBase {
                 }
             }))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
+                if this.workspace_modal() {
+                    return;
+                }
                 // One wheel notch = one slice, whatever the platform's line
                 // multiplier (X11 reports 3 lines per notch). Trackpad pixel
                 // deltas accumulate, one slice per SCROLL_PIXELS.
@@ -4291,8 +4501,8 @@ impl Render for VoxelBase {
                 this.open_dropped(paths.paths(), cx);
             }))
             .map(|root| {
-                if self.start && self.nav.ws.is_none() {
-                    return root.child(self.start_screen(cx));
+                if let Some(background) = start_background {
+                    return root.child(self.start_screen(background, cx));
                 }
                 // Panels first: their drop shadows must never fall on images.
                 let root = root
@@ -4311,6 +4521,10 @@ impl Render for VoxelBase {
             })
             .children(toast)
             .children(self.ask_card(cx))
+            .children(self.workspace_menu_panel(&layout, cx))
+            .when(matches!(self.nav.guard, Some(nav::Guard::Start)), |d| {
+                d.child(div().absolute().inset_0().occlude().bg(ca(INK, 0.24)))
+            })
             .children(self.guard_card(&layout, cx))
             .children(self.quick_overlay(window, cx))
             .children(self.palette_overlay(&layout, cx))
@@ -4344,7 +4558,12 @@ impl VoxelBase {
                 parts.push(e.name.stem.clone());
             }
         } else {
-            parts.push(self.title.clone());
+            parts.push(if self.image_path.is_none() {
+                self.tr("合成 MP2RAGE 体模", "Synthetic MP2RAGE phantom")
+                    .into()
+            } else {
+                self.title.clone()
+            });
         }
         parts
     }
@@ -4363,33 +4582,76 @@ impl VoxelBase {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         use vb_app::wordmark as wm;
-        let (levels, moving) = match self.logo {
-            Some((start, seed, left)) => {
-                let t_hover = left.unwrap_or_else(std::time::Instant::now) - start;
-                let t_left = left.map(|l| l.elapsed().as_secs_f64());
-                let f = match t_left {
-                    None => wm::hover_frame(seed, t_hover.as_secs_f64()),
-                    Some(tl) => wm::leave_frame(seed, t_hover.as_secs_f64(), tl),
-                };
-                (f, wm::animating(t_left))
+        let large = id == "wordmark-big";
+        let preview = self
+            .start_motion
+            .debug_frame()
+            .filter(|(phase, _)| large && !self.motion.reduced && *phase < 3.0);
+        let resolve_start = wm::RESOLVE_END - 0.3;
+        let settle = |time: f64| (time - resolve_start) / (wm::RESOLVE_END - resolve_start);
+        let (levels, moving, strength) = if let Some((phase, seed)) = preview {
+            let time = phase * wm::RESOLVE_END / 3.0;
+            let mut levels = wm::hover_frame(seed, time);
+            start_motion::settle_mark(&mut levels, seed, self.start_motion.anchor, settle(time));
+            (levels, false, settle(time).clamp(0.0, 1.0) as f32)
+        } else {
+            match self.logo.filter(|(entered, _, left)| {
+                !self.motion.reduced
+                    && (self.motion.ambient
+                        || left.is_some()
+                        || entered.elapsed().as_secs_f64() < wm::RESOLVE_END)
+            }) {
+                Some((start, seed, left)) => {
+                    let t_hover =
+                        (left.unwrap_or_else(std::time::Instant::now) - start).as_secs_f64();
+                    let t_left = left.map(|l| l.elapsed().as_secs_f64());
+                    let mut levels = match t_left {
+                        None => wm::hover_frame(seed, t_hover),
+                        Some(tl) => wm::leave_frame(seed, t_hover, tl),
+                    };
+                    let progress =
+                        t_left.map_or_else(|| settle(t_hover % wm::CYCLE), |t| t / wm::LEAVE);
+                    if large && t_hover < wm::RESOLVE_END {
+                        start_motion::settle_mark(
+                            &mut levels,
+                            seed,
+                            self.start_motion.anchor,
+                            progress,
+                        );
+                    }
+                    (
+                        levels,
+                        wm::animating(t_left),
+                        progress.clamp(0.0, 1.0) as f32,
+                    )
+                }
+                None => (
+                    wm::letters().into_iter().map(|a| a as u8 as f32).collect(),
+                    false,
+                    1.0,
+                ),
             }
-            None => (
-                wm::letters().into_iter().map(|a| a as u8 as f32).collect(),
-                false,
-            ),
         };
-        let dots = ui::field(vb_app::dots::DotField::levels(wm::COLS, wm::ROWS, &levels))
+        let field = vb_app::dots::DotField::levels(wm::COLS, wm::ROWS, &levels);
+        let field = wm::styled(field, strength, pitch);
+        let dots = ui::field(field)
             .dot(dot_size)
             .pitch(pitch)
             .size(wm::COLS as f32 * pitch, wm::ROWS as f32 * pitch);
         let dots = if moving { dots.animate() } else { dots };
-        div()
-            .id(id)
-            .py(px(6.0))
-            .child(dots)
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+        div().id(id).py(px(6.0)).child(dots).on_hover(cx.listener(
+            move |this, hovered: &bool, window, cx| {
+                if this.motion.reduced || (large && this.start_motion.debug_frame().is_some()) {
+                    return;
+                }
                 let now = std::time::Instant::now();
                 if *hovered {
+                    if large {
+                        let left = if pitch <= 6.0 { 36.0 } else { 56.0 };
+                        let x = f32::from(window.mouse_position().x);
+                        this.start_motion.anchor =
+                            ((x - left) / (wm::COLS as f32 * pitch)).clamp(0.0, 1.0);
+                    }
                     let seed = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(1, |d| d.as_nanos() as u64);
@@ -4398,7 +4660,8 @@ impl VoxelBase {
                     *left = Some(now);
                 }
                 cx.notify();
-            }))
+            },
+        ))
     }
 
     /// The design's paper card for a note addressed to me: red dot,
@@ -4492,7 +4755,7 @@ impl VoxelBase {
             h: (2.0 * r).round() as u32,
         };
         let frosted = |r: Rect| (r, ui::rgb8(ui::FROSTED));
-        let mut rects = vec![frosted(layout.header), frosted(layout.rail)];
+        let mut rects = vec![frosted(layout.rail)];
         rects.extend(layout.frames.iter().map(|f| (*f, ui::rgb8(SURFACE))));
         rects.push((layout.surface, [2, 2, 2]));
         let scene = vb_app::backdrop::Scene {
@@ -4601,7 +4864,8 @@ impl gpui::EntityInputHandler for VoxelBase {
         let base = self
             .composing
             .as_ref()
-            .or(self.renaming.as_ref().map(|(_, t)| t))?;
+            .or(self.renaming.as_ref().map(|(_, t)| t))
+            .or_else(|| self.nav.filtering.then_some(&self.nav.query))?;
         (!self.preedit.is_empty()).then(|| {
             let n = utf16_len(base);
             n..n + utf16_len(&self.preedit)
@@ -4672,6 +4936,20 @@ fn main() -> ExitCode {
             return ExitCode::from(if e.is_empty() { 0 } else { 2 });
         }
     };
+    if args.dot_preview {
+        let result = if let Some(out) = &args.screenshot {
+            dot_preview::screenshot(args.size, args.dot_xyz.as_deref(), out)
+        } else {
+            dot_preview::run(args.size, args.dot_xyz.as_deref())
+        };
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("voxelbase: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     // With a window, files open after it appears (in the background, with
     // progress); only --screenshot opens synchronously.
     let mut args = args;
@@ -4680,7 +4958,8 @@ fn main() -> ExitCode {
     } else {
         None
     };
-    let start_screen = args.screenshot.is_none() && !args.phantom;
+    let start_capture = args.screenshot.is_some() && args.image.is_none() && !args.phantom;
+    let start_screen = (args.screenshot.is_none() || start_capture) && !args.phantom;
     // A folder (or a file inside a BIDS dataset / folder) gives a workspace
     // for the navigator; a folder opens its first image still to do.
     let workspace = args.image.as_ref().map(|p| {
@@ -4800,7 +5079,9 @@ fn main() -> ExitCode {
     };
     let mut backend = Backend::new(source, &viewer, args.cpu);
 
-    if let Some(out) = &args.screenshot {
+    if let Some(out) = &args.screenshot
+        && !start_capture
+    {
         // Slice views only, on the window background, at scale 1.
         let (w, h) = args.size;
         let layout = Layout::new(w, h);
@@ -4841,6 +5122,7 @@ fn main() -> ExitCode {
         ws: workspace,
         ..Default::default()
     };
+    let capture_path = args.screenshot;
     Application::new()
         .with_assets(ui::Icons)
         .run(move |cx: &mut App| {
@@ -4891,6 +5173,8 @@ fn main() -> ExitCode {
                         }
                         let mut app = VoxelBase {
                             saved_at: (viewer.seg.undo_depth(), viewer.seg.redo_depth()),
+                            saved_tip: viewer.seg.undo_tip(),
+                            saved_table: viewer.seg.table.clone(),
                             viewer,
                             backend,
                             panes: Vec::new(),
@@ -4923,6 +5207,7 @@ fn main() -> ExitCode {
                             raw_serial: 0,
                             ring_backdrop: None,
                             logo: None,
+                            start_motion: start_motion::StartMotion::new(),
                             session,
                             nav,
                             image_path,
@@ -4940,6 +5225,11 @@ fn main() -> ExitCode {
                             pins: palette::load_pins(),
                             open_section: 0,
                             tool_more: false,
+                            preferences: workspace_menu::Preferences::load(),
+                            workspace_menu_open: false,
+                            workspace_menu_hover: None,
+                            brush_scale_hover: None,
+                            brush_scale_drag: None,
                             minimaps: Vec::new(),
                             minimap_drag: false,
                             window_title: "VoxelBase".into(),
@@ -4950,12 +5240,45 @@ fn main() -> ExitCode {
                             note_return: None,
                             fill_touches: Vec::new(),
                         };
+                        app.motion.set_level(app.preferences.motion);
                         if initial.is_none() {
                             // The phantom: --save applies to it.
                             app.save_override = app.initial_save.take();
                         }
                         app.save_path = app.compute_save_path();
-                        app.load_recents(cx);
+                        if let Some(path) = capture_path {
+                            app.recents = VoxelBase::recent_entries();
+                            window.on_next_frame(move |window, cx| {
+                                let id = screenshot::window_id(window);
+                                cx.spawn(async move |cx| {
+                                    // Let the first GPUI frame reach the compositor.
+                                    cx.background_executor()
+                                        .timer(Duration::from_millis(350))
+                                        .await;
+                                    let outcome = match id {
+                                        Ok(id) => {
+                                            cx.background_executor()
+                                                .spawn(
+                                                    async move { screenshot::capture(id, &path) },
+                                                )
+                                                .await
+                                        }
+                                        Err(err) => Err(err),
+                                    };
+                                    // AppKit termination would otherwise discard our CLI exit status.
+                                    match outcome {
+                                        Ok(()) => std::process::exit(0),
+                                        Err(err) => {
+                                            eprintln!("error: {err}");
+                                            std::process::exit(1);
+                                        }
+                                    }
+                                })
+                                .detach();
+                            });
+                        } else {
+                            app.load_recents(cx);
+                        }
                         if let Some((p, labels)) = &initial {
                             let seg = labels.clone().map(SegChoice::File);
                             app.open_path_with(p, seg, cx);
@@ -4967,5 +5290,10 @@ fn main() -> ExitCode {
             .expect("open window");
             cx.activate(true);
         });
-    ExitCode::SUCCESS
+    if start_capture {
+        eprintln!("error: start window closed before capture");
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }

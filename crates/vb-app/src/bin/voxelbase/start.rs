@@ -62,12 +62,18 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
 }
 
 impl VoxelBase {
+    pub(super) fn recent_entries() -> Vec<RecentInfo> {
+        vb_app::recent::load(&vb_app::recent::default_path())
+            .iter()
+            .map(info)
+            .collect()
+    }
+
     /// Load the recent list and describe each entry on a worker thread.
     pub(crate) fn load_recents(&mut self, cx: &mut Context<Self>) {
-        let list = vb_app::recent::load(&vb_app::recent::default_path());
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(list.iter().map(info).collect::<Vec<_>>());
+            let _ = tx.send(Self::recent_entries());
         });
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
             loop {
@@ -118,6 +124,16 @@ impl VoxelBase {
             Some(path.to_path_buf())
         };
         // Calm by default: the navigator waits behind ` and the rail button.
+        self.leave_file_filter();
+        if self
+            .nav
+            .ws
+            .as_ref()
+            .is_none_or(|current| current.root != root)
+        {
+            self.nav.query.clear();
+            self.nav.filter = 0;
+        }
         self.nav.open = false;
         self.nav.expanded.clear();
         self.nav.ws = Some(ws);
@@ -125,7 +141,15 @@ impl VoxelBase {
         self.dirty = true;
         match target {
             Some(t) => self.request_open(t, seg.unwrap_or(SegChoice::Default), cx),
-            None => self.show_toast("这个文件夹里没有 NIfTI 图像".into(), false, cx),
+            None => self.show_toast(
+                self.tr(
+                    "这个文件夹里没有 NIfTI 图像",
+                    "This folder contains no NIfTI images.",
+                )
+                .into(),
+                false,
+                cx,
+            ),
         }
         cx.notify();
     }
@@ -135,7 +159,7 @@ impl VoxelBase {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("打开图像".into()),
+            prompt: Some(self.tr("打开图像", "Open an image").into()),
         });
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -155,35 +179,26 @@ impl VoxelBase {
                 || vb_app::files::Name::parse(&p.file_name().unwrap_or_default().to_string_lossy())
                     .is_some()
         }) else {
-            self.show_toast("只能打开 NIfTI 文件或文件夹".into(), false, cx);
+            self.show_toast(
+                self.tr(
+                    "只能打开 NIfTI 文件或文件夹",
+                    "Choose a NIfTI file or a folder.",
+                )
+                .into(),
+                false,
+                cx,
+            );
             return;
         };
         self.open_path(&p.clone(), cx);
     }
 
     /// The full start screen (nothing open, no folder).
-    pub(crate) fn start_screen(&self, cx: &mut Context<Self>) -> Div {
-        let gpu = match &self.backend {
-            Backend::Gpu(r, ..) => format!(
-                "gpu · {}",
-                r.adapter_info()
-                    .name
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-            ),
-            Backend::Cpu => "cpu renderer".into(),
-        };
-        let header = ui::glass(8.0)
-            .h(px(52.0))
-            .flex_none()
-            .px(px(16.0))
-            .flex()
-            .items_center()
-            .gap(px(16.0))
-            .child(ui::mono("no file open", 11.0).text_color(c(TEXT_3)))
-            .child(div().flex_1())
-            .child(ui::mono(gpu, 11.0).text_color(c(TEXT_3)));
+    pub(crate) fn start_screen(
+        &self,
+        background: super::start_motion::Background,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let action = |id: &'static str,
                       title: &'static str,
                       key: &'static str,
@@ -237,7 +252,7 @@ impl VoxelBase {
                     "st-folder",
                     "OPEN FOLDER",
                     "⌘⇧O",
-                    "BIDS 数据集或任意文件夹，逐个分割其中的图像。",
+                    self.tr("BIDS 数据集或任意文件夹，逐个分割其中的图像。", "Open a BIDS dataset or any folder to segment its images."),
                     true,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_folder(cx))),
@@ -247,7 +262,7 @@ impl VoxelBase {
                     "st-file",
                     "OPEN FILE",
                     "⌘O",
-                    "单个 NIfTI；同名分割和我们的编辑会自动载入。",
+                    self.tr("单个 NIfTI；同名分割和我们的编辑会自动载入。", "Open one NIfTI. Matching segmentations and saved edits load automatically."),
                     false,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_file_prompt(cx))),
@@ -257,7 +272,7 @@ impl VoxelBase {
                     "st-phantom",
                     "TRY THE PHANTOM",
                     "",
-                    "合成 MP2RAGE 体模，熟悉工具不需要数据。",
+                    self.tr("合成 MP2RAGE 体模，熟悉工具不需要数据。", "Explore the tools with a synthetic MP2RAGE phantom."),
                     false,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -266,10 +281,10 @@ impl VoxelBase {
                     cx.notify();
                 })),
             );
-        // Short windows: tighter, a smaller mark, no hint about the mark.
+        // Short windows: tighter spacing and a smaller mark.
         let compact = (self.frame_size.1 as f64 / self.scale.max(0.1)) < 760.0;
         let (pitch, dot) = if compact { (6.0, 4.5) } else { (9.0, 7.0) };
-        let left = ui::probe(div(), ui::Probe::Panel, "start-left")
+        let left = ui::probe(div(), ui::Probe::Region, "start-left")
             .flex_1()
             .min_w_0()
             .p(px(if compact { 28.0 } else { 48.0 }))
@@ -277,37 +292,47 @@ impl VoxelBase {
             .flex_col()
             .justify_between()
             .gap(px(24.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(line(0.16))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(24.0))
+                    .gap(px(if compact { 16.0 } else { 24.0 }))
                     .child(self.wordmark_sized("wordmark-big", pitch, dot, cx))
                     .child(
                         div()
                             .text_size(px(22.0))
                             .line_height(px(31.0))
-                            .child("7T 皮层分层分割，一起做。"),
+                            .child(self.tr(
+                                "高性能神经影像平台",
+                                "High-performance neuroimaging platform",
+                            )),
                     )
-                    .when(!compact, |d| {
-                        d.child(
-                            ui::mono("hover the mark · it rearranges itself", 11.0)
-                                .text_color(c(TEXT_4)),
-                        )
-                    }),
+                    .child(ui::mono("VIEW / DRAW / COLLABORATE", 10.0).text_color(c(TEXT_4))),
             )
             .child(actions);
         let now = vb_app::now_secs();
-        let mut recent = ui::glass(8.0)
-            .w(px(460.0))
+        let recent_width =
+            start_motion::recent_width((f64::from(self.frame_size.0) / self.scale.max(0.1)) as f32);
+        let glass = background.glass;
+        let mut recent = ui::probe(div(), ui::Probe::Panel, "start-recent")
+            .relative()
+            .rounded(px(8.0))
+            .w(px(recent_width))
             .flex_none()
             .p(px(14.0))
             .flex()
             .flex_col()
             .gap(px(8.0))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let _ = window.paint_image(bounds, px(8.0).into(), glass, 0, false);
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
             .child(
                 div()
                     .flex()
@@ -321,7 +346,10 @@ impl VoxelBase {
                 div()
                     .text_size(px(12.0))
                     .text_color(c(TEXT_3))
-                    .child("打开过的文件夹和文件会出现在这里。"),
+                    .child(self.tr(
+                        "打开过的文件夹和文件会出现在这里。",
+                        "Recently opened files and folders will appear here.",
+                    )),
             );
         }
         for (k, r) in self.recents.iter().enumerate() {
@@ -336,6 +364,7 @@ impl VoxelBase {
                     .rounded(px(6.0))
                     .border_1()
                     .border_color(line(0.10))
+                    .bg(ca(INK, 0.17))
                     .cursor_pointer()
                     .hover(|s| s.bg(line(0.05)).border_color(line(0.24)))
                     .child(
@@ -393,16 +422,13 @@ impl VoxelBase {
                     ),
             );
         }
-        let footer = ui::probe(div(), ui::Probe::Panel, "start-footer")
+        let footer = ui::probe(div(), ui::Probe::Region, "start-footer")
             .h(px(30.0))
             .flex_none()
             .px(px(14.0))
             .flex()
             .items_center()
             .gap(px(18.0))
-            .border_1()
-            .border_color(line(0.08))
-            .rounded(px(6.0))
             .text_color(c(TEXT_3))
             .child(ui::mono(
                 format!("voxelbase {}", env!("CARGO_PKG_VERSION")),
@@ -428,11 +454,31 @@ impl VoxelBase {
         div()
             .absolute()
             .inset_0()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        use vb_app::dots::Form;
+                        for p in background.dots {
+                            ui::paint_dot(
+                                window,
+                                bounds.origin,
+                                (p.x, p.y),
+                                p.radius * 2.0,
+                                Form::default(),
+                                ca(TEXT, p.alpha),
+                            );
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
             .p(px(8.0))
+            .pt(px(8.0 + self.top_inset as f32))
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child(header)
             .child(
                 div()
                     .flex_1()

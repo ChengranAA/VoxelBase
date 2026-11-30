@@ -161,6 +161,65 @@
       "w": 1440,
       "h": 1000,
       "title": "Dot forms · 点的形状与大小"
+    },
+    "StartMotion.dc.html": {
+      "x": 3040,
+      "y": 10100,
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "title": "Start motion · 启动页的 3D 点阵"
+    },
+    "Readouts.dc.html": {
+      "x": 1520,
+      "y": 10940,
+      "w": 828,
+      "h": 530,
+      "title": "Fixed readouts · 笔刷与十字线"
+    },
+    "ReadoutEdges.dc.html": {
+      "x": 2540,
+      "y": 11250,
+      "w": 1160,
+      "h": 590,
+      "title": "Readout edges · 仪表盘上沿"
+    },
+    "ReadoutCorners.dc.html": {
+      "x": 3850,
+      "y": 11250,
+      "w": 830,
+      "h": 590,
+      "title": "Readout corners · 四角对照"
+    },
+    "InspectorSurface.dc.html": {
+      "x": 4820,
+      "y": 11250,
+      "w": 1100,
+      "h": 670,
+      "title": "Inspector surface · 连续侧栏"
+    },
+    "ReadoutDots.dc.html": {
+      "x": 6060,
+      "y": 11250,
+      "w": 830,
+      "h": 590,
+      "title": "Readout dots · 点阵分隔"
+    },
+    "Triptych.dc.html": {
+      "x": 1520,
+      "y": 12050,
+      "w": 1440,
+      "h": 850,
+      "expand": "fill",
+      "title": "Triptych · 中央共享画布"
+    },
+    "ReturnStart.dc.html": {
+      "x": 3040,
+      "y": 12050,
+      "w": 1440,
+      "h": 850,
+      "expand": "fill",
+      "title": "Workspace Menu · 工作区菜单"
     }
   },
   "createdOnFiles": {
@@ -224,6 +283,7 @@
     "Zoom.dc.html",
     "Window.dc.html",
     "Start.dc.html",
+    "StartMotion.dc.html",
     "FourD.dc.html",
     "Motion.dc.html",
     "Audit.dc.html",
@@ -234,6 +294,13 @@
     "Rhythm.dc.html",
     "Density.dc.html",
     "Balanced.dc.html",
+    "Triptych.dc.html",
+    "ReturnStart.dc.html",
+    "Readouts.dc.html",
+    "ReadoutEdges.dc.html",
+    "ReadoutCorners.dc.html",
+    "ReadoutDots.dc.html",
+    "InspectorSurface.dc.html",
     "Fill.dc.html",
     "Forms.dc.html"
   ],
