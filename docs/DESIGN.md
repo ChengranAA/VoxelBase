@@ -1,7 +1,7 @@
 # VoxelBase（Rust 版）设计文档
 
-> 状态：草案 v0.1 · 分支 `claude/rust-fmri-viewer-8031gh`
-> C 版实现保留在 `legacy/` 目录，作为移植参考。
+> 状态：草案 v0.1 · 分支 `main`
+> C 版实现在 `legacy` 分支（不再放在主分支的 `legacy/` 目录）；尚未移植的功能见 `docs/HANDOFF.md` §7.15。
 
 ## 1. 定位
 
