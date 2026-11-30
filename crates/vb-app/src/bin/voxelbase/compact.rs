@@ -7,16 +7,51 @@ use vb_app::dots::{DotField, Ink, rand};
 use vb_app::dots3d::{Dot, DotCamera, DotField3d, ProjectedDot};
 use vb_app::{ease, rhythm::TEMPO, wordmark};
 
+/// How long the window size must stay put before the screens switch
+/// (dragging a window edge does not flip back and forth).
+pub(super) const SETTLE_RESIZE: Duration = Duration::from_millis(300);
+
 #[derive(Default)]
 pub(super) struct Compact {
     pub active: bool,
     since: Option<Instant>,
     seed: u64,
     tick_scheduled: bool,
+    /// The window size last seen and since when.
+    size: (u32, u32),
+    size_since: Option<Instant>,
+    pub settle_scheduled: bool,
+    /// Where the compact screen's wordmark is (logical x, y, pitch, dot),
+    /// for the glide to the header.
+    pub mark: Option<(f32, f32, f32, f32)>,
 }
 
 impl Compact {
-    pub fn update(&mut self, layout: &Layout, start: bool, animated: bool) -> bool {
+    /// Note the window size; true once it has stayed the same for
+    /// [`SETTLE_RESIZE`].
+    pub fn resized(&mut self, size: (u32, u32)) -> bool {
+        if size != self.size {
+            // The first size is settled at once (nothing to wait for).
+            let first = self.size == (0, 0);
+            self.size = size;
+            self.size_since = (!first).then(Instant::now);
+        }
+        self.size_since.is_none_or(|t| t.elapsed() >= SETTLE_RESIZE)
+    }
+
+    /// `delay`: seconds before the compact screen's own arrival begins
+    /// (the workspace folds away first).
+    pub fn update(
+        &mut self,
+        layout: &Layout,
+        start: bool,
+        animated: bool,
+        settled: bool,
+        delay: f64,
+    ) -> bool {
+        if !settled {
+            return false;
+        }
         // A little extra space on recovery keeps live resizing from toggling
         // the two screens repeatedly at the same pixel.
         let active = !fits(layout, start, if self.active { 8.0 } else { 0.0 });
@@ -24,7 +59,7 @@ impl Compact {
             return false;
         }
         self.active = active;
-        self.since = animated.then(Instant::now);
+        self.since = animated.then(|| Instant::now() + Duration::from_secs_f64(delay));
         if active {
             self.seed = ui::clock().to_bits();
         }
@@ -36,11 +71,17 @@ impl Compact {
     }
 }
 
+/// The smallest window (logical px) the workspace (or start screen) needs.
+fn needed(start: bool) -> (f64, f64) {
+    (if start { 700.0 } else { 760.0 }, 540.0)
+}
+
 fn fits(layout: &Layout, start: bool, margin: f64) -> bool {
     let scale = layout.scale;
     let width = f64::from(layout.width) / scale;
     let height = f64::from(layout.height) / scale;
-    if width < (if start { 700.0 } else { 760.0 }) + margin || height < 540.0 + margin {
+    let (need_w, need_h) = needed(start);
+    if width < need_w + margin || height < need_h + margin {
         return false;
     }
     start
@@ -186,8 +227,37 @@ impl VoxelBase {
             .min(height / 12.0)
             .clamp(0.01, 5.2);
         let diameter = pitch * 0.64;
-        let mark = if let Some(time) = arriving {
+        // Layout (design board "Compact2", option A): the wordmark, the
+        // readouts under it, the size meter along the bottom.
+        let st = self.stage;
+        let (mark_w, mark_h) = (wordmark::COLS as f32 * pitch, wordmark::ROWS as f32 * pitch);
+        let column = (width - 48.0).clamp(120.0, 440.0);
+        let reads = self.compact_readouts();
+        let per_row = if column >= 340.0 { 2 } else { 1 };
+        let row_h = 46.0f32;
+        let meter_h = 52.0f32;
+        let wanted = reads.len().div_ceil(per_row) as f32 * row_h;
+        // One group, centred: wordmark, readouts, meter (no empty band
+        // between them). On short windows the meter keeps to the bottom and
+        // the readouts give way row by row.
+        let block = mark_h + 28.0 + wanted + 24.0 + meter_h;
+        let top = ((height - block) / 2.0).max(16.0);
+        let meter_top = (top + mark_h + 28.0 + wanted + 24.0).min(height - 16.0 - meter_h);
+        let mark_x = (width - mark_w) / 2.0;
+        let reads_y = top + mark_h + 28.0;
+        let fit_rows = ((meter_top - 8.0 - reads_y) / row_h).floor().max(0.0) as usize;
+        let reads: Vec<_> = reads.into_iter().take(fit_rows * per_row).collect();
+        self.compact.mark = Some((mark_x, top, pitch, diameter));
+        // Gliding to the header: the overlay draws the mark instead.
+        let gliding = self
+            .scene
+            .is_some_and(|r| r.scene == transition::Scene::FromCompact);
+        let mark = if gliding {
+            div().into_any_element()
+        } else if let Some(time) = arriving {
             let points = projected_wordmark(seed, time, width, height, pitch);
+            // The projection is centred in its box: centre the box on the mark.
+            let (cx_, cy_) = (mark_x + mark_w / 2.0, top + mark_h / 2.0);
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
@@ -204,23 +274,66 @@ impl VoxelBase {
                 },
             )
             .absolute()
-            .inset_0()
+            .left(px(cx_ - width / 2.0))
+            .top(px(cy_ - height / 2.0))
+            .w(px(width))
+            .h(px(height))
             .into_any_element()
         } else {
             let marks = wordmark::styled(DotField::text("VOXELBASE"), 1.0, pitch);
-            ui::field(marks)
-                .dot(diameter)
-                .pitch(pitch)
+            div()
+                .absolute()
+                .left(px(mark_x))
+                .top(px(top))
+                .child(
+                    ui::field(marks)
+                        .dot(diameter)
+                        .pitch(pitch)
+                        .size(mark_w, mark_h),
+                )
                 .into_any_element()
         };
+        // Readouts rise in after the wordmark has gathered.
+        let rise = |k: usize| match arriving {
+            Some(t) => transition::Look::arrive(
+                t,
+                ARRIVE_SECS * 0.55 + k as f64 * vb_app::ease::STAGGER,
+                0.0,
+                8.0,
+            ),
+            None => st.compact_reads,
+        };
+        let cell_w = (column - (per_row as f32 - 1.0) * 16.0) / per_row as f32;
+        let grid_el = div()
+            .absolute()
+            .left(px((width - column) / 2.0))
+            .top(px(reads_y))
+            .w(px(column))
+            .flex()
+            .flex_wrap()
+            .gap_x(px(16.0))
+            .children(reads.into_iter().enumerate().map(|(k, (key, value))| {
+                rise(k).on(div()
+                    .w(px(cell_w))
+                    .h(px(row_h))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(ui::mono(key, 9.0).text_color(c(TEXT_4)))
+                    .child(value))
+            }));
+        let meter = self.size_meter(width, height, column);
+        let meter_look = match arriving {
+            Some(t) => transition::Look::arrive(t, ARRIVE_SECS * 0.7, 0.0, 6.0),
+            None => st.compact_meter,
+        };
+        let layout = self.layout();
         ui::probe(div(), ui::Probe::Region, "compact-screen")
             .id("compact-screen")
             .size_full()
+            .relative()
             .overflow_hidden()
             .bg(c(INK))
-            .flex()
-            .items_center()
-            .justify_center()
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
                 let was_drifting = this.motion.drifting().is_some();
@@ -236,6 +349,7 @@ impl VoxelBase {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .opacity(st.compact_ground)
                     .child(
                         ui::field(grid(cols, rows, grid_seed, burst))
                             .dot(1.45)
@@ -243,8 +357,146 @@ impl VoxelBase {
                     ),
             )
             .child(mark)
+            .child(grid_el)
+            .child(
+                div()
+                    .absolute()
+                    .left(px((width - column) / 2.0))
+                    .top(px(meter_top))
+                    .w(px(column))
+                    // (The look moves the content: the box stays placed.)
+                    .child(meter_look.on(meter)),
+            )
+            .children(self.wordmark_glide(&layout))
             .when(ui::probing(), |d| d.child(ui::probe_flush()))
             .into_any_element()
+    }
+
+    /// What the compact screen says (keys in the interface's mono caps).
+    fn compact_readouts(&self) -> Vec<(&'static str, AnyElement)> {
+        let v = &self.viewer;
+        let name = |t: String| {
+            div()
+                .text_size(px(13.0))
+                .text_color(c(TEXT))
+                .truncate()
+                .child(t)
+                .into_any_element()
+        };
+        let mut out = vec![
+            ("image", name(vb_app::i18n::clip(&self.title, 30))),
+            (
+                "crosshair · mm",
+                ui::dots(
+                    format!("{:.2} {:.2} {:.2}", v.cursor[0], v.cursor[1], v.cursor[2]),
+                    16.0,
+                )
+                .text_color(c(TEXT))
+                .into_any_element(),
+            ),
+            (
+                "label · size",
+                name(format!(
+                    "{} · {:.1} mm",
+                    vb_app::i18n::clip(&v.label_name(v.edit.label), 16),
+                    v.edit.radius_mm
+                )),
+            ),
+        ];
+        if let Some(f) = &self.fourd {
+            out.push((
+                "frame",
+                ui::dots(format!("{} / {}", f.frame + 1, f.series.frames), 16.0)
+                    .text_color(c(TEXT))
+                    .into_any_element(),
+            ));
+        }
+        if self.unsaved() {
+            let n = v.seg.undo_depth().abs_diff(self.saved_at.0).max(1);
+            out.push((
+                "unsaved",
+                ui::dots(format!("{n}"), 16.0)
+                    .text_color(c(ui::SIGNAL))
+                    .into_any_element(),
+            ));
+        }
+        let mine = v.notes_for_me();
+        if self.session.is_some() || mine > 0 {
+            let people = self.session.as_ref().map_or(0, |_| v.peers.len() + 1);
+            out.push((
+                "collab",
+                ui::mono(format!("{people} online · {mine} for me"), 11.0)
+                    .text_color(c(TEXT_2))
+                    .into_any_element(),
+            ));
+        }
+        out
+    }
+
+    /// How far the window is from fitting: a row of dots each for width
+    /// and height, lit up to the current size.
+    fn size_meter(&self, width: f32, height: f32, column: f32) -> Div {
+        let landing = self.start && self.nav.ws.is_none();
+        let (need_w, need_h) = needed(landing);
+        let n = ((column - 110.0) / 7.0).clamp(8.0, 40.0) as usize;
+        let row = |key: &'static str, have: f32, need: f64| {
+            let lit = ((have as f64 / need).min(1.0) * n as f64).round() as usize;
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(ui::mono(key, 9.0).w(px(10.0)).text_color(c(TEXT_4)))
+                .child(
+                    ui::field(DotField::scale(n, lit, Ink::Faint(0.16)))
+                        .dot(4.0)
+                        .gap(3.0),
+                )
+                .child(ui::mono(format!("{:.0} / {need:.0}", have), 9.0).text_color(c(TEXT_3)))
+        };
+        let short_w = (need_w - width as f64).max(0.0);
+        let short_h = (need_h - height as f64).max(0.0);
+        let en = vb_app::i18n::english();
+        let more = match (short_w > 0.0, short_h > 0.0) {
+            (true, true) => Some((
+                format!("再加宽 {short_w:.0} px、加高 {short_h:.0} px 即可回到工作区"),
+                format!("{short_w:.0} px wider and {short_h:.0} px taller to get back"),
+            )),
+            (true, false) => Some((
+                format!("再加宽 {short_w:.0} px 即可回到工作区"),
+                format!("{short_w:.0} px wider to get back to the workspace"),
+            )),
+            (false, true) => Some((
+                format!("再加高 {short_h:.0} px 即可回到工作区"),
+                format!("{short_h:.0} px taller to get back to the workspace"),
+            )),
+            (false, false) => None,
+        };
+        let hint = if let Some((zh, english)) = more {
+            if en { english } else { zh }
+        } else if !self.compact.active {
+            // Unfolding: the window is big enough already.
+            self.tr("尺寸够了，回到工作区", "Big enough: back to the workspace")
+                .to_string()
+        } else {
+            self.tr(
+                "视图还太小：再放大一点即可回到工作区",
+                "The views are still too small: a little larger",
+            )
+            .to_string()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(row("w", width, need_w))
+            .child(row("h", height, need_h))
+            .child(
+                div()
+                    .mt(px(2.0))
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3))
+                    .child(ui::prose(hint)),
+            )
     }
 }
 
@@ -276,10 +528,10 @@ mod tests {
         assert!(fits(&layout(1024, 700, true, 110.0), false, 0.0));
         assert!(!fits(&layout(1000, 510, false, 0.0), false, 0.0));
         let mut compact = Compact::default();
-        assert!(compact.update(&layout(750, 600, false, 0.0), false, false));
-        assert!(!compact.update(&layout(763, 600, false, 0.0), false, false));
+        assert!(compact.update(&layout(750, 600, false, 0.0), false, false, true, 0.0));
+        assert!(!compact.update(&layout(763, 600, false, 0.0), false, false, true, 0.0));
         assert!(compact.active);
-        assert!(compact.update(&layout(780, 600, false, 0.0), false, false));
+        assert!(compact.update(&layout(780, 600, false, 0.0), false, false, true, 0.0));
         assert!(!compact.active);
     }
 }

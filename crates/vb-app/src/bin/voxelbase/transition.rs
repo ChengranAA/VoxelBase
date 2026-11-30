@@ -24,6 +24,12 @@ use vb_app::ease::{GLIDE, LEAVE, SETTLE, STAGGER};
 pub(crate) enum Scene {
     Enter,
     Leave,
+    /// The window became too small: the workspace folds away, then the
+    /// compact screen takes over (it plays its own arrival).
+    ToCompact,
+    /// The window is big enough again: the compact screen's readouts leave,
+    /// the wordmark glides to the header, the workspace arrives.
+    FromCompact,
 }
 
 /// How far (px) and how visible a piece of the interface is right now.
@@ -62,8 +68,9 @@ impl Look {
     }
 
     /// `el` moved and faded accordingly (nothing added at rest). A look
-    /// that only fades leaves the element's position alone, so it also
-    /// suits absolutely placed elements.
+    /// that moves makes `el` relatively placed: give it an element in the
+    /// flow (wrap an absolutely placed box's content, not the box). A look
+    /// that only fades leaves the position alone.
     pub fn on(self, el: Div) -> Div {
         if self == Look::REST {
             return el;
@@ -93,12 +100,19 @@ pub(crate) fn glide_secs() -> f64 {
     vb_app::rhythm::TEMPO.beat() * 5.0 / 8.0
 }
 
+/// When the folded workspace hands over to the compact screen.
+pub(crate) fn compact_swap() -> f64 {
+    LEAVE.secs() + STAGGER
+}
+
 pub(crate) fn total(scene: Scene) -> f64 {
     match scene {
-        Scene::Enter => enter_leave() + 3.0 * STAGGER + SETTLE.secs(),
-        Scene::Leave => leave_swap() + 2.0 * STAGGER + SETTLE.secs(),
+        Scene::Enter | Scene::FromCompact => {
+            (enter_leave() + 3.0 * STAGGER + SETTLE.secs()).max(glide_secs())
+        }
+        Scene::Leave => (leave_swap() + 2.0 * STAGGER + SETTLE.secs()).max(glide_secs()),
+        Scene::ToCompact => compact_swap(),
     }
-    .max(glide_secs())
 }
 
 /// The pieces of the screen during a scene change, `t` s in.
@@ -118,8 +132,15 @@ pub(crate) struct Stage {
     pub start_left: Look,
     pub start_recent: Look,
     pub start_footer: Look,
-    /// The wordmark's way from the start screen (0) to the header (1).
+    /// The wordmark's way from the start screen or the compact screen (0)
+    /// to the header (1).
     pub mark: f32,
+    /// Show the compact screen (else the workspace or the start screen).
+    pub compact: bool,
+    /// The compact screen's readouts, size meter and ground dots.
+    pub compact_reads: Look,
+    pub compact_meter: Look,
+    pub compact_ground: f32,
 }
 
 impl Stage {
@@ -135,6 +156,10 @@ impl Stage {
         start_recent: Look::REST,
         start_footer: Look::REST,
         mark: 1.0,
+        compact: false,
+        compact_reads: Look::REST,
+        compact_meter: Look::REST,
+        compact_ground: 1.0,
     };
 
     pub fn at(scene: Scene, t: f64) -> Stage {
@@ -150,6 +175,39 @@ impl Stage {
                         start_left: Look::depart(t, 0.0, 0.0, -8.0),
                         start_recent: Look::depart(t, s / 2.0, 16.0, 0.0),
                         start_footer: Look::depart(t, s / 2.0, 0.0, 6.0),
+                        mark: glide,
+                        ..Stage::WORKSPACE
+                    }
+                } else {
+                    Stage {
+                        header: Look::arrive(t, l, 0.0, -10.0),
+                        rail: Look::arrive(t, l + s, -10.0, 0.0),
+                        inspector: Look::arrive(t, l + 2.0 * s, 14.0, 0.0),
+                        footer: Look::arrive(t, l + 3.0 * s, 0.0, 6.0),
+                        mark: glide,
+                        ..Stage::WORKSPACE
+                    }
+                }
+            }
+            Scene::ToCompact => Stage {
+                images: t < LEAVE.secs(),
+                frames: Look::depart(t, 0.0, 0.0, 0.0),
+                inspector: Look::depart(t, 0.0, 14.0, 0.0),
+                rail: Look::depart(t, s / 2.0, -10.0, 0.0),
+                header: Look::depart(t, s, 0.0, -10.0),
+                footer: Look::depart(t, s, 0.0, 6.0),
+                compact: t >= compact_swap(),
+                ..Stage::WORKSPACE
+            },
+            Scene::FromCompact => {
+                let l = enter_leave();
+                if t < l {
+                    Stage {
+                        compact: true,
+                        images: false,
+                        compact_reads: Look::depart(t, 0.0, 0.0, -8.0),
+                        compact_meter: Look::depart(t, s / 2.0, 0.0, 6.0),
+                        compact_ground: 1.0 - LEAVE.at(t / l) as f32,
                         mark: glide,
                         ..Stage::WORKSPACE
                     }
@@ -281,6 +339,24 @@ mod tests {
         let end = Stage::at(Scene::Leave, total(Scene::Leave));
         assert!(end.start && end.start_left == Look::REST && end.start_footer == Look::REST);
         assert_eq!(end.mark, 0.0);
+    }
+
+    #[test]
+    fn folding_to_compact_and_back() {
+        let s = Stage::at(Scene::ToCompact, 0.0);
+        assert!(!s.compact && s.images && s.header == Look::REST);
+        let cut = Stage::at(Scene::ToCompact, LEAVE.secs() + 0.001);
+        assert!(!cut.images && !cut.compact && cut.inspector.o < 0.01);
+        assert!(Stage::at(Scene::ToCompact, compact_swap()).compact);
+
+        let b = Stage::at(Scene::FromCompact, 0.0);
+        assert!(b.compact && b.compact_reads == Look::REST && b.mark == 0.0);
+        let half = Stage::at(Scene::FromCompact, enter_leave() * 0.9);
+        assert!(half.compact && half.compact_reads.o < 0.5 && half.compact_ground < 0.5);
+        let back = Stage::at(Scene::FromCompact, enter_leave() + 0.001);
+        assert!(!back.compact && back.images, "images at once");
+        let end = Stage::at(Scene::FromCompact, total(Scene::FromCompact));
+        assert_eq!(end, Stage::WORKSPACE);
     }
 
     #[test]

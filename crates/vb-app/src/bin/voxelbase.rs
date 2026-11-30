@@ -4520,29 +4520,83 @@ impl Render for VoxelBase {
         let h = (f32::from(vp.height) as f64 * scale).round().max(1.0) as u32;
         let candidate = self.layout_at(w, h, scale);
         let landing = self.start && self.nav.ws.is_none();
-        let switched = self
-            .compact
-            .update(&candidate, landing, self.motion.transitions());
-        if self.compact.active {
-            if switched {
-                self.motion.input();
-                self.viewer.end_tilt();
-                if self.viewer.pointer_up().is_some() {
-                    self.changed(cx);
-                }
-                if let Some(f) = &mut self.fourd {
-                    f.suspend_input();
-                }
-                self.brush_scale_hover.set(None);
-                self.brush_scale_drag = None;
-                self.minimap_drag = false;
-                self.menu = None;
-                self.workspace_menu_open = false;
-                self.workspace_menu_hover = None;
-                self.leave_file_filter();
-                self.clear_start_glass();
-                self.dirty = true;
+        // Screens switch only once a resize pauses (no flicker while a
+        // window edge is dragged across the limit).
+        let settled = self.compact.resized((w, h));
+        if !settled && !self.compact.settle_scheduled {
+            self.compact.settle_scheduled = true;
+            cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+                cx.background_executor()
+                    .timer(compact::SETTLE_RESIZE + Duration::from_millis(20))
+                    .await;
+                let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                    this.compact.settle_scheduled = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        // The workspace folds away (or unfolds) around the compact screen;
+        // the start screen switches at once.
+        let fold = self.motion.transitions() && !landing;
+        let was_compact = self.compact.active;
+        let switched = self.compact.update(
+            &candidate,
+            landing,
+            self.motion.transitions(),
+            settled,
+            if fold && !was_compact {
+                transition::compact_swap()
+            } else {
+                0.0
+            },
+        );
+        if switched && fold {
+            self.scene = Some(transition::SceneRun {
+                scene: if self.compact.active {
+                    transition::Scene::ToCompact
+                } else {
+                    transition::Scene::FromCompact
+                },
+                since: std::time::Instant::now(),
+            });
+        }
+        if self.scene.is_some_and(|r| r.done()) {
+            self.scene = None;
+        }
+        let folding = self.scene.filter(|r| {
+            matches!(
+                r.scene,
+                transition::Scene::ToCompact | transition::Scene::FromCompact
+            )
+        });
+        if let Some(r) = folding {
+            self.stage = r.stage();
+            window.request_animation_frame();
+        } else if self.compact.active {
+            self.stage = transition::Stage::WORKSPACE;
+        }
+        let show_compact = folding.map_or(self.compact.active, |_| self.stage.compact);
+        if self.compact.active && switched {
+            self.motion.input();
+            self.viewer.end_tilt();
+            if self.viewer.pointer_up().is_some() {
+                self.changed(cx);
             }
+            if let Some(f) = &mut self.fourd {
+                f.suspend_input();
+            }
+            self.brush_scale_hover.set(None);
+            self.brush_scale_drag = None;
+            self.minimap_drag = false;
+            self.menu = None;
+            self.workspace_menu_open = false;
+            self.workspace_menu_hover = None;
+            self.leave_file_filter();
+            self.clear_start_glass();
+            self.dirty = true;
+        }
+        if show_compact {
             self.frame_size = (w, h);
             self.scale = scale;
             return self.compact_screen(window, cx);
@@ -4670,19 +4724,6 @@ impl Render for VoxelBase {
         self.stage = self
             .scene
             .map_or(transition::Stage::WORKSPACE, |r| r.stage());
-        if self.scene.is_none()
-            && !on_start
-            && self.motion.transitions()
-            && let Some(elapsed) = self.compact.elapsed()
-            && elapsed < vb_app::ease::SETTLE.secs()
-        {
-            let look = transition::Look::arrive(elapsed, 0.0, 0.0, 0.0);
-            self.stage.header = look;
-            self.stage.rail = look;
-            self.stage.inspector = look;
-            self.stage.footer = look;
-            window.request_animation_frame();
-        }
         let show_start = match self.scene {
             Some(_) => self.stage.start,
             None => on_start,
@@ -5046,6 +5087,12 @@ impl VoxelBase {
 
     /// VOXELBASE as a dot matrix; hovering plays a generated animation
     /// (`vb_app::wordmark`): scramble, a few Game of Life steps, resolve.
+    /// A scene change is carrying the wordmark to or from the header.
+    fn mark_gliding(&self) -> bool {
+        self.scene
+            .is_some_and(|r| r.scene != transition::Scene::ToCompact)
+    }
+
     /// The inspector's pages in the order of their tabs.
     fn page_order(&self) -> Vec<u8> {
         let mut order = vec![2, 3, 5, 6, 4];
@@ -5059,7 +5106,9 @@ impl VoxelBase {
     /// start screen and the header (both real ones are hidden meanwhile).
     fn wordmark_glide(&self, layout: &Layout) -> Option<Div> {
         use vb_app::wordmark as wm;
-        self.scene?;
+        if !self.mark_gliding() {
+            return None;
+        }
         let k = self.stage.mark;
         let s = self.scale as f32;
         // The start screen's mark (see `start_screen`): window padding, the
@@ -5070,7 +5119,11 @@ impl VoxelBase {
         } else {
             (9.0, 7.0, 48.0)
         };
-        let from = (8.0 + pad, 8.0 + self.top_inset as f32 + pad + 6.0);
+        let (from, sp, sd) = match (self.scene.map(|r| r.scene), self.compact.mark) {
+            // From the compact screen's mark.
+            (Some(transition::Scene::FromCompact), Some((x, y, p, d))) => ((x, y), p, d),
+            _ => ((8.0 + pad, 8.0 + self.top_inset as f32 + pad + 6.0), sp, sd),
+        };
         // The header's (see `header`): 15 px in, centred.
         let (hp, hd) = (2.75, 2.0);
         let h = layout.header;
@@ -5174,7 +5227,7 @@ impl VoxelBase {
             .id(id)
             .py(px(6.0))
             // Gliding between its two places: drawn by `wordmark_glide`.
-            .when(self.scene.is_some(), |d| d.opacity(0.0))
+            .when(self.mark_gliding(), |d| d.opacity(0.0))
             .child(dots)
             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 if this.motion.reduced || (large && this.start_motion.debug_frame().is_some()) {
