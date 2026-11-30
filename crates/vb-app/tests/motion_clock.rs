@@ -71,7 +71,10 @@ fn the_shell_reads_time_only_through_its_clock() {
 #[test]
 fn the_check_catches_wall_clock_reads() {
     assert_eq!(wall_clock("let t = std::time::Instant::now();").len(), 1);
-    assert_eq!(wall_clock("use std::time::{Duration, Instant};\nlet t = Instant::now();").len(), 2);
+    assert_eq!(
+        wall_clock("use std::time::{Duration, Instant};\nlet t = Instant::now();").len(),
+        2
+    );
     assert_eq!(wall_clock("let s = SystemTime::now();").len(), 1);
     assert!(wall_clock("let t = std::time::Instant::now(); // clock: real").is_empty());
     assert!(wall_clock("use super::clock::Instant;\nlet t = Instant::now();").is_empty());

@@ -171,7 +171,7 @@ pub(crate) fn settle(ph: Phrase, p: f64, i: usize) -> f32 {
 
 /// How long the pointer's touch lingers in the reserve area: one beat.
 pub(crate) fn touch_life() -> f64 {
-    TEMPO.beat()
+    vb_app::motion::FILL_TOUCH.secs()
 }
 
 /// How far the pointer's touch reaches, logical px (gaussian radius).

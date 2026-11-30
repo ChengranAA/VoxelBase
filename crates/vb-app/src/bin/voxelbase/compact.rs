@@ -199,7 +199,7 @@ fn fits(layout: &Layout, margin: f64) -> bool {
         })
 }
 
-const ARRIVE_SECS: f64 = 0.75;
+const ARRIVE_SECS: f64 = vb_app::motion::COMPACT_ARRIVE.beats * 0.625;
 
 fn projected_wordmark(
     seed: u64,

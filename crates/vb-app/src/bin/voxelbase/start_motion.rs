@@ -1,7 +1,7 @@
 //! The start page's projected ripple surface and its frosted Recent layer.
 
-use std::sync::Arc;
 use super::clock::{self, Instant};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::RenderImage;
@@ -36,9 +36,7 @@ impl StartMotion {
             seed: std::env::var("VOXELBASE_START_SEED")
                 .ok()
                 .and_then(|s| s.parse().ok())
-                .unwrap_or_else(|| {
-                    clock::seed()
-                }),
+                .unwrap_or_else(clock::seed),
             fixed_phase: std::env::var("VOXELBASE_START_PHASE")
                 .ok()
                 .and_then(|s| s.parse::<f64>().ok())

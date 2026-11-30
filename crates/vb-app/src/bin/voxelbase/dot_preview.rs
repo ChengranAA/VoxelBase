@@ -1,9 +1,9 @@
 //! Standalone native preview for evaluating dots away from the MRI workspace.
 
+use super::clock::Instant;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
-use super::clock::Instant;
 
 use gpui::{
     App, Application, Bounds, Context, FocusHandle, MouseButton, Pixels, Point, Window,

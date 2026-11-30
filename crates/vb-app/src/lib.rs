@@ -17,6 +17,7 @@ pub mod files;
 pub mod i18n;
 mod labels;
 mod layout;
+pub mod motion;
 mod notes;
 mod oblique;
 pub mod open;

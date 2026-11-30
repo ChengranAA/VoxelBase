@@ -853,7 +853,8 @@ impl DotHover {
         let Some((index, since)) = self.0 else {
             return field(marks);
         };
-        let phase = (since.elapsed().as_secs_f32() / 0.12).min(1.0);
+        let phase =
+            (since.elapsed().as_secs_f64() / vb_app::motion::DOT_HOVER.secs()).min(1.0) as f32;
         if reduced {
             marks.focus_row(index, 0.55, 0.0);
             return field(marks);

@@ -18,7 +18,10 @@ use std::time::Duration;
 enum Mode {
     Real,
     /// Virtual nanoseconds since `t0`, moved only by `advance`.
-    Manual { t0: std::time::Instant, nanos: AtomicU64 },
+    Manual {
+        t0: std::time::Instant,
+        nanos: AtomicU64,
+    },
 }
 
 fn mode() -> &'static Mode {

@@ -84,9 +84,9 @@ impl DrawerRun {
             || secs
                 >= if self.opening {
                     // Leave time for the seeded status dots after the panel settles.
-                    vb_app::rhythm::TEMPO.beat()
+                    vb_app::motion::FILES_OPEN.secs()
                 } else {
-                    self.curve().secs()
+                    vb_app::motion::FILES_CLOSE.secs()
                 }
     }
 }
@@ -1397,5 +1397,52 @@ mod drawer_tests {
         assert!(!close.done(0.0));
         close.finish = true;
         assert!(close.done(0.0));
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::DrawerRun;
+    use vb_app::motion::{FILES_CLOSE, FILES_OPEN, jumps, last_change};
+
+    fn run(from: f32, opening: bool) -> DrawerRun {
+        DrawerRun {
+            from,
+            opening,
+            since: None,
+            finish: false,
+        }
+    }
+
+    #[test]
+    fn the_files_panel_turns_round_without_a_jump() {
+        // Opening, reversed at any moment: the closing run starts where
+        // the opening one was (rule M6), and neither jumps (M5).
+        for k in 1..10 {
+            let at = FILES_OPEN.secs() * k as f64 / 20.0;
+            let open = run(0.0, true);
+            let close = run(open.opacity_at(at), false);
+            let both = |t: f64| {
+                vec![if t < at {
+                    open.opacity_at(t)
+                } else {
+                    close.opacity_at(t - at)
+                }]
+            };
+            assert!(
+                jumps(both, 0.0, at + FILES_CLOSE.secs(), 0.02).is_empty(),
+                "reversed at {at}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_files_panel_runs_as_long_as_its_cards() {
+        let close = run(1.0, false);
+        let end = last_change(|t| vec![close.opacity_at(t)], 0.0, 1.0, 1e-6);
+        assert!((end - FILES_CLOSE.secs()).abs() <= 1.0 / 60.0, "{end}");
+        assert!(run(1.0, false).done(FILES_CLOSE.secs()));
+        assert!(!run(0.0, true).done(FILES_OPEN.secs() - 0.01));
+        assert_eq!(run(0.0, true).opacity_at(FILES_OPEN.secs()), 1.0);
     }
 }

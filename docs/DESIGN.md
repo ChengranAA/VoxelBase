@@ -610,6 +610,13 @@ StrokeOp {
 - 必须跟真实时间走的（GPU 图像延迟约 1 秒释放）用 `std::time::Instant` 并在行内标 `// clock: real`。
 - `tests/motion_clock.rs` 扫描 `src/bin`：`clock.rs` 以外出现 `std::time::Instant`、从 std 导入的 `Instant::now`、`SystemTime` 而没有标记就失败。
 
+## 14.13 动画目录（2026-11-30，`vb_app::motion`）
+
+- 每个动画一张 `Spec`：角色（ENTER / EXIT / MOVE / SCENE / RESPOND / PHRASE / AMBIENT）、形状（三条曲线之一、FOLD、SEQUENCE、MOTIF、CUSTOM）、拍长、是否循环、输入时的行为、减少动态时的行为。外壳的时长从卡片取（`MARK_GLIDE`、`TAB_GLIDE`、`PAGE_RISE`、`FILES_OPEN/CLOSE`、`FOLD`、`COMPACT_ARRIVE`、`DOT_HOVER`、`MENU_DOTS`、`FILL_TOUCH`），场景总长由测试对照。
+- `card_problems`：只看卡片就能判断的规则（角色配曲线 M3、输入行为 M6、是否 1/16 拍的整数倍）。
+- `jumps(f, from, to, eps)`：对任意 `f(t) -> Vec<f32>` 找跳变。每 1/240 s 取样，变化超过 `eps` 时把这一步细分 8 份、再细分三层，最大的一份仍占一半以上就是跳变（平滑运动每细分一次缩小约 8 倍）。`last_change` 给出实测时长。第 3 步的帧轨迹会用同一套函数。
+- 场景测试把 `Stage` 换算成“屏幕上看得见的数”：不在当前画面的部分不透明度为 0，位移乘以不透明度（看不见的东西在哪儿不算）；图像和画面切换本身是设计上的直切，不算。
+
 ## 15. 界面（已落地 GPUI）
 
 - 设计语言：`docs/design/language.md`（总纲；起点是对 Nothing 的研究 `docs/design/nothing-study.md`），变量见 `docs/design/tokens.json`，画板见 `docs/design/prototype/`

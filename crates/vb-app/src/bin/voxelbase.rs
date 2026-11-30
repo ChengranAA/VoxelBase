@@ -3471,8 +3471,10 @@ impl VoxelBase {
                             .child(card)
                             .with_animation(
                                 gpui::ElementId::NamedInteger("page".into(), open as u64),
-                                Animation::new(Duration::from_secs_f64(settle.secs()))
-                                    .with_easing(move |t| settle.at(t as f64) as f32),
+                                Animation::new(Duration::from_secs_f64(
+                                    vb_app::motion::PAGE_RISE.secs(),
+                                ))
+                                .with_easing(move |t| settle.at(t as f64) as f32),
                                 |el, t| el.opacity(t).top(px(6.0 * (1.0 - t))),
                             )
                             .into_any_element()
@@ -3637,8 +3639,7 @@ impl VoxelBase {
                     if this.fill_touches.len() >= 12 {
                         this.fill_touches.remove(0);
                     }
-                    this.fill_touches
-                        .push((p.0, p.1, clock::Instant::now()));
+                    this.fill_touches.push((p.0, p.1, clock::Instant::now()));
                     cx.notify();
                 }
             }))
@@ -5285,8 +5286,7 @@ impl VoxelBase {
                         || entered.elapsed().as_secs_f64() < wm::RESOLVE_END)
             }) {
                 Some((start, seed, left)) => {
-                    let t_hover =
-                        (left.unwrap_or_else(clock::Instant::now) - start).as_secs_f64();
+                    let t_hover = (left.unwrap_or_else(clock::Instant::now) - start).as_secs_f64();
                     let t_left = left.map(|l| l.elapsed().as_secs_f64());
                     let mut levels = match t_left {
                         None => wm::hover_frame(seed, t_hover),
