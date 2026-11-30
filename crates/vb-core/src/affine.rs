@@ -31,6 +31,13 @@ impl Affine {
         out
     }
 
+    /// Apply `rhs` first, then this transform.
+    pub fn compose(self, rhs: Self) -> Self {
+        Self(std::array::from_fn(|r| {
+            std::array::from_fn(|c| (0..4).map(|k| self.0[r][k] * rhs.0[k][c]).sum())
+        }))
+    }
+
     /// Length of each voxel axis in world mm (column norms of the 3x3 part).
     pub fn spacing(&self) -> [f64; 3] {
         let m = &self.0;

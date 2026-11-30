@@ -43,6 +43,51 @@ Start-window screenshots open the normal GPUI window and exit after capture
 (macOS or X11 with ImageMagick `import`). An image path or `--phantom` selects
 the existing offscreen slice render.
 
+### Surface and mesh readers
+
+The standalone library API in `vb_mesh::import` reads FreeSurfer binary
+triangle surfaces such as `lh.white` and `rh.pial`, OBJ geometry with
+triangles or convex polygon faces, and ASCII or binary STL. OBJ and STL
+retain their native coordinates. OBJ import uses geometry without materials
+or textures.
+
+The FreeSurfer reader preserves vertex order for future surface overlays
+and exposes valid embedded reconstruction geometry. The `vb_core::mgh`
+module exposes the same geometry model and frame reads for MGH/MGZ images
+with valid RAS information. For a standard tkReg RAS surface, use
+`Geometry::tkr_to_scanner` with that surface's reconstruction geometry.
+Use an explicit matching reference when the embedded geometry is absent.
+The readers are available independently of the viewer.
+
+`vb_mesh::freesurfer::FreeSurferSubject::open(path)` catalogs a single
+subject directory such as `$SUBJECTS_DIR/sub-01`. It discovers `white` and
+`pial` surfaces for either hemisphere and `orig`, `T1`, `brain` and
+`brainmask` volumes. Partial directories are supported. Browse the
+catalog with `surfaces()` and `volumes()`, then read selected files on
+demand. A volume name with both extensions prefers `.mgz`. Surface
+alignment uses embedded reconstruction geometry or an explicitly
+selected matching reference.
+
+The opt-in integration tests compare an actual FreeSurfer reconstruction
+and the distributed `fsaverage` surface with NiBabel, and use public OBJ
+and STL fixtures:
+
+```sh
+qa=target/surface-qa
+mkdir -p "$qa/sample/surf" "$qa/sample/mri" "$qa/meshes"
+mne=https://raw.githubusercontent.com/mne-tools/mne-testing-data/20cc221d737a37a6ee3a9c007e91bd69541fefe9/subjects/sample
+for file in surf/lh.white mri/T1.mgz; do
+    curl -fsSL "$mne/$file" -o "$qa/sample/$file" || exit 1
+done
+gzip -dc "$qa/sample/mri/T1.mgz" > "$qa/sample/mri/T1.mgh"
+models=https://raw.githubusercontent.com/mikedh/trimesh/28802bd988de46663ed599de475f72f3315f5d7c/models
+for file in groups.obj quadknot.obj teapot.stl; do
+    curl -fsSL "$models/$file" -o "$qa/meshes/$file" || exit 1
+done
+VOXELBASE_SURFACE_QA="$qa" VOXELBASE_FSAVERAGE="$FREESURFER_HOME/subjects/fsaverage" \
+    cargo test -p vb-mesh --test real_import -- --ignored
+```
+
 The interface has its own design language
 ([`docs/design/language.md`](docs/design/language.md)), which grew out of a
 study of Nothing's: the image comes first and is never covered or animated;
