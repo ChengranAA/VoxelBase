@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Layouts</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;border:0}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 28px">
+
+  <section style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">LAYOUTS · 布局与多影像 · P1 / P2</span>
+    <span style="font-size: 20px; line-height: 1.45">同一块黑底，五种排法。数字键 1–5 直接切换，不经过菜单。</span>
+    <sc-for list="{{presets}}" as="p" hint-placeholder-count="5">
+      <button onClick="{{p.pick}}" style="text-align: left; display: flex; gap: 12px; align-items: flex-start; padding: 9px 12px; border-radius: 8px; border: 1px solid {{p.border}}; background: {{p.bg}}">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: {{p.fg}}; width: 12px">{{p.key}}</span>
+        <span style="display: flex; flex-direction: column; gap: 3px">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: {{p.fg}}">{{p.name}}</span>
+          <span style="font-size: 12px; line-height: 1.5; color: {{p.sub}}">{{p.text}}</span>
+        </span>
+      </button>
+    </sc-for>
+    <button onClick="{{toggleStrip}}" style="display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); text-align: left">
+      <span style="width: 26px; height: 14px; border-radius: 7px; background: {{stripTrack}}; position: relative; flex: none"><span style="position: absolute; top: 3px; left: {{stripKnob}}; width: 8px; height: 8px; border-radius: 50%; background: {{stripKnobC}}"></span></span>
+      <span style="display: flex; flex-direction: column; gap: 2px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em">K · NEIGHBOUR STRIP</span>
+        <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">主视图下一行前后层的小切片（ffs）。改分割时最有用。</span>
+      </span>
+    </button>
+    <span style="margin-top: auto; font-size: 12px; line-height: 1.6; color: #9B9D9D">点任一视图让它成为当前视图（红点）；1+3 里点小图就和大图交换。十字线在所有视图、所有影像之间共享。</span>
+  </section>
+
+  <section style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+    <div style="display: grid; flex: 1; min-height: 0; gap: 12px; grid-template-columns: {{cols}}; grid-template-rows: {{rows}}; grid-template-areas: {{areas}}">
+      <sc-for list="{{views}}" as="v" hint-placeholder-count="4">
+        <div style="grid-area: {{v.area}}; min-width: 0; min-height: 0; display: {{v.display}}; flex-direction: column; gap: 6px">
+          <div style="height: 20px; flex: none; display: flex; align-items: center; gap: 8px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; white-space: nowrap; overflow: hidden">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: {{v.dot}}; flex: none"></span>
+            <span style="color: #F4F4F4">{{v.name}}</span><span>{{v.sub}}</span>
+            <span style="margin-left: auto; color: {{v.chipC}}">{{v.chip}}</span>
+          </div>
+          <button aria-label="{{v.aria}}" onClick="{{v.pick}}" style="position: relative; flex: 1; min-height: 0; border-radius: 8px; overflow: hidden; background: #000; cursor: crosshair">
+            <img src="{{v.src}}" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform: scale({{v.scale}}); filter: brightness({{v.bright}})">
+            <sc-if value="{{v.cross}}" hint-placeholder-val="{{ true }}">
+              <span style="position: absolute; left: {{crossX}}; top: 0; bottom: 0; width: 1px; background: rgba(200,16,46,0.5)"></span>
+              <span style="position: absolute; top: {{crossY}}; left: 0; right: 0; height: 1px; background: rgba(200,16,46,0.5)"></span>
+            </sc-if>
+          </button>
+        </div>
+      </sc-for>
+    </div>
+
+    <sc-if value="{{stripOn}}" hint-placeholder-val="{{ false }}">
+      <div style="height: 96px; flex: none; display: flex; gap: 6px; align-items: stretch">
+        <sc-for list="{{strip}}" as="c" hint-placeholder-count="9">
+          <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; align-items: center">
+            <div style="position: relative; width: 100%; flex: 1; border-radius: 4px; overflow: hidden; background: #000; border: 1px solid {{c.border}}">
+              <img src="assets/phantom-axial.png" alt="" style="position: absolute; width: 400%; height: 400%; left: {{cropL}}; top: {{cropT}}; object-fit: contain; filter: brightness({{c.bright}})">
+            </div>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 9px; color: {{c.fg}}">{{c.label}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { lay: 'quad', main: 'axial', strip: false, cx: 0.5, cy: 0.46 }; }
+  renderVals() {
+    const s = this.state;
+    const IMG = { axial: 'assets/phantom-axial.png', coronal: 'assets/phantom-coronal.png', sagittal: 'assets/phantom-sagittal.png', surface: 'assets/phantom-surface.png' };
+    const NAME = { axial: 'AXIAL', coronal: 'CORONAL', sagittal: 'SAGITTAL', surface: '3D' };
+    const SUB = { axial: 'Z 18 MM', coronal: 'Y −12 MM', sagittal: 'X 4 MM', surface: '61K TRI' };
+    const move = (id) => (e) => {
+      const b = e.currentTarget.getBoundingClientRect();
+      const patch = { main: id };
+      if (id !== 'surface') { patch.cx = (e.clientX - b.left) / b.width; patch.cy = (e.clientY - b.top) / b.height; }
+      this.setState(patch);
+    };
+    const plane = (id, area, extra) => ({
+      area, display: 'flex', name: NAME[id], sub: SUB[id], src: IMG[id], scale: 1, bright: 1,
+      dot: s.main === id ? '#C8102E' : 'rgba(255,255,255,0.3)', chip: '', chipC: '#858787',
+      cross: id !== 'surface', aria: 'Make ' + NAME[id] + ' the active view', pick: move(id), ...extra,
+    });
+    const hidden = (id) => ({ ...plane(id, 'x'), display: 'none' });
+    let views = [], cols = '1fr', rows = '1fr', areas = '"m"';
+    const order = ['axial', 'coronal', 'sagittal', 'surface'];
+    if (s.lay === 'quad') {
+      cols = 'repeat(2, minmax(0, 1fr))'; rows = 'repeat(2, minmax(0, 1fr))'; areas = '"a c" "s d"';
+      views = [plane('axial', 'a'), plane('coronal', 'c'), plane('sagittal', 's'), plane('surface', 'd')];
+    } else if (s.lay === 'main') {
+      cols = 'minmax(0, 3fr) minmax(0, 1fr)'; rows = 'repeat(3, minmax(0, 1fr))'; areas = '"m r1" "m r2" "m r3"';
+      const rest = order.filter((o) => o !== s.main);
+      views = [plane(s.main, 'm'), ...rest.map((o, i) => plane(o, 'r' + (i + 1), { sub: '' }))];
+    } else if (s.lay === 'single') {
+      views = [plane(s.main, 'm'), ...order.filter((o) => o !== s.main).map(hidden)];
+    } else if (s.lay === 'montage') {
+      cols = 'repeat(4, minmax(0, 1fr))'; rows = 'repeat(3, minmax(0, 1fr))';
+      areas = '"m0 m1 m2 m3" "m4 m5 m6 m7" "m8 m9 m10 m11"';
+      for (let i = 0; i < 12; i++) {
+        const z = -26 + i * 6, d = Math.abs(i - 5.5);
+        views.push(plane('axial', 'm' + i, { name: 'Z ' + z, sub: '', scale: (1.02 - d * 0.025).toFixed(3), bright: (1 - d * 0.04).toFixed(2), dot: i === 7 ? '#C8102E' : 'rgba(255,255,255,0.3)', cross: i === 7, chip: i === 0 ? 'STEP 6 MM' : '' }));
+      }
+    } else if (s.lay === 'pair') {
+      cols = 'repeat(2, minmax(0, 1fr))'; rows = 'minmax(0, 1fr)'; areas = '"a b"';
+      views = [
+        plane('axial', 'a', { name: 'SUB-01 · UNI', sub: 'Z 18 MM', chip: 'LINKED · XHAIR ZOOM FRAME', chipC: '#B1B3B3' }),
+        plane('axial', 'b', { name: 'SUB-01 · UNI · RUN 2', sub: 'Z 18 MM', bright: 0.82, dot: 'rgba(255,255,255,0.3)', chip: 'Δ 0.4 MM', chipC: '#858787' }),
+      ];
+    }
+    const preset = (id, key, name, text) => {
+      const on = s.lay === id;
+      return { key, name, text, pick: () => this.setState({ lay: id }), bg: on ? '#F4F4F4' : 'transparent', fg: on ? '#040404' : '#F4F4F4', sub: on ? 'rgba(4,4,4,0.7)' : '#B1B3B3', border: on ? '#F4F4F4' : 'rgba(255,255,255,0.12)' };
+    };
+    const strip = [];
+    for (let i = -4; i <= 4; i++) {
+      const here = i === 0;
+      strip.push({ label: here ? 'HERE' : (i > 0 ? '+' : '') + i, border: here ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.08)', fg: here ? '#F4F4F4' : '#858787', bright: (1 - Math.abs(i) * 0.05).toFixed(2) });
+    }
+    return {
+      presets: [
+        preset('quad', '1', '2×2 · 现在的样子', '三个正交切片加 3D，等大。'),
+        preset('main', '2', '1+3 · 主视图（BrainVoyager / Freeview）', '当前视图放大，其他三个排成一列。'),
+        preset('single', '3', 'SINGLE · 单视图', '只看一个方向，适合读片和截图。'),
+        preset('montage', '4', 'MONTAGE · 蒙太奇（AFNI）', '同方向连续多层；步长在标题条悬停时调。'),
+        preset('pair', '5', 'PAIR · 两个影像并排', '两个文件或两次扫描，十字线、缩放、帧号联动；每项可单独解开。'),
+      ],
+      views, cols, rows, areas,
+      crossX: s.cx * 100 + '%', crossY: s.cy * 100 + '%',
+      stripOn: s.strip,
+      toggleStrip: () => this.setState({ strip: !s.strip }),
+      stripTrack: s.strip ? '#F4F4F4' : 'rgba(255,255,255,0.16)', stripKnob: s.strip ? '15px' : '3px', stripKnobC: s.strip ? '#040404' : '#B1B3B3',
+      strip, cropL: (50 - s.cx * 400) + '%', cropT: (50 - s.cy * 400) + '%',
+    };
+  }
+}
+</script>
+</body>
+</html>

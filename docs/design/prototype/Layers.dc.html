@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Layers and threshold</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;border:0}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 28px">
+
+  <!-- Rationale -->
+  <section style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">LAYERS · 图层与阈值 · P1</span>
+    <span style="font-size: 20px; line-height: 1.45">浏览时，检查器顶部是“层卡”：当前层的名字、色条和阈值。拿起笔刷才换回笔卡。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">图层列表学 Freeview：体、统计、标签、表面放在同一张表里。阈值学 AFNI：拖动时同时读出 z、p、q；FADE 让阈下的体素变淡而不是消失，边界一圈细线。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">试试：点阈值点阵或按 − +；换 SIGN 和 EDGE；点图层行切换当前层；点 CLUSTER 页里的一行跳到峰值；点影像移动十字线。</span>
+    <div style="margin-top: 4px; display: grid; grid-template-columns: 64px minmax(0, 1fr); row-gap: 7px; column-gap: 10px; font-size: 12px; color: #B1B3B3">
+      <sc-for list="{{keys}}" as="k" hint-placeholder-count="8">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #F4F4F4">{{k.k}}</span><span>{{k.d}}</span>
+      </sc-for>
+    </div>
+    <span style="margin-top: auto; font-size: 12px; line-height: 1.6; color: #9B9D9D">色图是数据，所以可以彩色；控件仍然单色。旋钮是唯一的红点。</span>
+  </section>
+
+  <!-- Stage -->
+  <section style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+    <div style="height: 26px; display: flex; align-items: center; gap: 10px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #C8102E"></span>
+      <span style="color: #F4F4F4">AXIAL</span>
+      <span>Z {{zmm}} MM</span>
+      <span style="margin-left: auto">{{stageNote}}</span>
+    </div>
+    <button aria-label="Move the crosshair" onClick="{{moveCross}}" style="position: relative; width: 100%; flex: 1; border-radius: 8px; overflow: hidden; background: #000; cursor: crosshair">
+      <img src="assets/phantom-axial.png" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: {{underOpacity}}">
+      <sc-for list="{{blobs}}" as="b" hint-placeholder-count="6">
+        <span style="position: absolute; left: {{b.left}}; top: {{b.top}}; width: {{b.size}}; height: {{b.size}}; transform: translate(-50%, -50%); border-radius: 50%; background: {{b.bg}}; opacity: {{b.op}}; mix-blend-mode: screen; pointer-events: none"></span>
+        <span style="position: absolute; left: {{b.left}}; top: {{b.top}}; width: {{b.ring}}; height: {{b.ring}}; transform: translate(-50%, -50%); border-radius: 50%; border: 1px solid {{b.ringC}}; pointer-events: none"></span>
+      </sc-for>
+      <sc-if value="{{meshOn}}" hint-placeholder-val="{{ true }}">
+        <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none">
+          <ellipse cx="50" cy="50" rx="30" ry="37" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="0.25"></ellipse>
+          <ellipse cx="50" cy="50" rx="25" ry="32" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="0.25" stroke-dasharray="0.6 0.8"></ellipse>
+        </svg>
+      </sc-if>
+      <span style="position: absolute; left: {{crossX}}; top: 0; bottom: 0; width: 1px; background: rgba(200,16,46,0.55); pointer-events: none"></span>
+      <span style="position: absolute; top: {{crossY}}; left: 0; right: 0; height: 1px; background: rgba(200,16,46,0.55); pointer-events: none"></span>
+    </button>
+  </section>
+
+  <!-- Inspector -->
+  <aside style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 10px">
+    <!-- Layer card (T0) -->
+    <div style="padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 8px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">
+        <span>LAYER {{selNo}} / 5</span><span>·</span><span>{{selKind}}</span><span style="margin-left: auto">{{selMode}}</span>
+      </div>
+      <span style="font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{selName}}</span>
+      <div style="display: flex; gap: 3px; align-items: center">
+        <sc-for list="{{strip}}" as="d" hint-placeholder-count="22">
+          <span style="width: 9px; height: 9px; border-radius: 50%; background: {{d.c}}"></span>
+        </sc-for>
+        <span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #B1B3B3">{{cmapName}}</span>
+      </div>
+      <div style="display: flex; align-items: baseline; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">{{statSym}} ≥</span>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 28px; line-height: 1">{{thrText}}</span>
+        <span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; color: #B1B3B3">{{pText}}</span>
+      </div>
+    </div>
+
+    <!-- Crosshair readout (T0) -->
+    <div style="padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 6px">
+      <div style="display: flex; align-items: baseline; gap: 10px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">XYZ</span>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 17px">{{xyz}}</span>
+        <span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">MNI</span>
+      </div>
+      <sc-for list="{{readout}}" as="r" hint-placeholder-count="4">
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: {{r.fg}}">
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: {{r.dot}}; flex: none"></span>
+          <span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.name}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px">{{r.val}}</span>
+        </div>
+      </sc-for>
+    </div>
+
+    <!-- Page tabs -->
+    <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px">
+      <sc-for list="{{tabs}}" as="t" hint-placeholder-count="5">
+        <button onClick="{{t.pick}}" style="display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 7px; border-radius: 5px; background: {{t.bg}}; color: {{t.fg}}">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 11px">{{t.n}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em">{{t.name}}</span>
+        </button>
+      </sc-for>
+    </div>
+
+    <!-- Page: LAYERS -->
+    <sc-if value="{{pageLayers}}" hint-placeholder-val="{{ true }}">
+      <div style="flex: 1; min-height: 0; padding: 12px; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <sc-for list="{{layers}}" as="l" hint-placeholder-count="5">
+            <div style="display: flex; align-items: center; gap: 6px; border-radius: 5px; background: {{l.bg}}; color: {{l.fg}}">
+              <button aria-label="{{l.eyeLabel}}" onClick="{{l.eye}}" style="width: 26px; height: 28px; display: grid; place-items: center"><span style="width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid {{l.eyeC}}; background: {{l.eyeFill}}"></span></button>
+              <button onClick="{{l.pick}}" style="flex: 1; min-width: 0; height: 28px; display: flex; align-items: center; gap: 8px; text-align: left; padding-right: 8px">
+                <span style="width: 22px; height: 6px; border-radius: 3px; background: {{l.ramp}}; flex: none"></span>
+                <span style="flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{l.name}}</span>
+                <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; opacity: 0.7">{{l.kind}}</span>
+              </button>
+            </div>
+          </sc-for>
+        </div>
+        <div style="height: 1px; background: rgba(255,255,255,0.08)"></div>
+        <sc-if value="{{isStat}}" hint-placeholder-val="{{ true }}">
+          <div style="display: flex; flex-direction: column; gap: 10px">
+            <div style="display: flex; align-items: center; gap: 8px">
+              <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; width: 70px">THRESHOLD</span>
+              <button aria-label="Lower threshold" onClick="{{thrDown}}" style="width: 22px; height: 22px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.16); font-family: 'Geist Mono', monospace; font-size: 12px">−</button>
+              <div style="flex: 1; display: flex; justify-content: space-between; align-items: center">
+                <sc-for list="{{thrDots}}" as="d" hint-placeholder-count="24">
+                  <button aria-label="{{d.label}}" onClick="{{d.pick}}" style="width: 6px; height: 22px; display: grid; place-items: center"><span style="width: {{d.s}}; height: {{d.s}}; border-radius: 50%; background: {{d.c}}"></span></button>
+                </sc-for>
+              </div>
+              <button aria-label="Raise threshold" onClick="{{thrUp}}" style="width: 22px; height: 22px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.16); font-family: 'Geist Mono', monospace; font-size: 12px">+</button>
+            </div>
+            <sc-for list="{{seg}}" as="g" hint-placeholder-count="3">
+              <div style="display: flex; align-items: center; gap: 8px">
+                <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; width: 70px">{{g.label}}</span>
+                <div style="flex: 1; display: flex; gap: 3px; padding: 3px; border-radius: 6px; background: #0A0A0A">
+                  <sc-for list="{{g.opts}}" as="o" hint-placeholder-count="3">
+                    <button onClick="{{o.pick}}" style="flex: 1; height: 22px; border-radius: 4px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; background: {{o.bg}}; color: {{o.fg}}">{{o.name}}</button>
+                  </sc-for>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{notStat}}" hint-placeholder-val="{{ false }}">
+          <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">{{plainNote}}</span>
+        </sc-if>
+      </div>
+    </sc-if>
+
+    <!-- Page: CLUSTER -->
+    <sc-if value="{{pageClusters}}" hint-placeholder-val="{{ false }}">
+      <div style="flex: 1; min-height: 0; padding: 12px; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; gap: 4px">
+        <div style="display: grid; grid-template-columns: 22px 54px 48px minmax(0, 1fr); gap: 8px; padding: 0 6px 6px; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">
+          <span>#</span><span>VOX</span><span>PEAK</span><span>XYZ</span>
+        </div>
+        <sc-for list="{{clusters}}" as="c" hint-placeholder-count="4">
+          <button onClick="{{c.go}}" style="display: grid; grid-template-columns: 22px 54px 48px minmax(0, 1fr); gap: 8px; align-items: center; padding: 6px; border-radius: 5px; text-align: left; font-family: 'Geist Mono', monospace; font-size: 11px; background: {{c.bg}}; color: {{c.fg}}">
+            <span>{{c.n}}</span><span>{{c.vox}}</span><span>{{c.peak}}</span><span>{{c.xyz}}</span>
+          </button>
+        </sc-for>
+        <span style="margin-top: auto; font-size: 11px; line-height: 1.5; color: #858787">随阈值实时重算。⌘K「下一个聚类」或 ⌥→ 依次跳。</span>
+      </div>
+    </sc-if>
+  </aside>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      sel: 1, page: 'layers', cx: 0.56, cy: 0.42, hot: -1,
+      vis: [true, true, false, true, true],
+      L: {
+        1: { thr: 3.1, sign: 'both', edge: 'fade', cmap: 'HOT' },
+        2: { thr: 0.3, sign: 'both', edge: 'hard', cmap: 'COOLWARM' },
+      },
+    };
+  }
+  renderVals() {
+    const s = this.state;
+    const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const lerp = (a, b, t) => { const A = hex(a), B = hex(b); return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+    const ramp = (stops, t) => { const f = Math.max(0, Math.min(0.999, t)) * (stops.length - 1); const i = Math.floor(f); return lerp(stops[i], stops[i + 1], f - i); };
+    const CM = {
+      HOT: { pos: ['#7A1A0C', '#E0521F', '#FFB347', '#FFF1C9'], neg: ['#0C2A6B', '#2F66D8', '#7FB2FF', '#E1EEFF'] },
+      COOLWARM: { pos: ['#6E1F14', '#C8553D', '#EE9A7A', '#F7D3C2'], neg: ['#16306E', '#3B6BD0', '#8AAEEF', '#D6E2FA'] },
+      VIRIDIS: { pos: ['#3B528B', '#21918C', '#5EC962', '#FDE725'], neg: ['#440154', '#46327E', '#365C8D', '#277F8E'] },
+      MAGMA: { pos: ['#51127C', '#B73779', '#FC8961', '#FCFDBF'], neg: ['#1A0A3A', '#2C115F', '#51127C', '#721F81'] },
+    };
+    const erfc = (x) => { const t = 1 / (1 + 0.5 * x); return t * Math.exp(-x * x - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277))))))))); };
+    const fmtP = (p) => (p < 0.0001 ? p.toExponential(1) : p.toFixed(4));
+
+    const layerDefs = [
+      { name: 'sub-01 · MP2RAGE UNI', kind: 'UNDER', mode: 'FILE', ramp: 'linear-gradient(90deg,#111,#eee)' },
+      { name: 'task-motor · zstat1', kind: 'STAT', mode: 'FILE' },
+      { name: 'InstaCorr · seed', kind: 'CORR', mode: 'INSTA' },
+      { name: 'aparc+aseg', kind: 'LABEL', mode: 'FILE', ramp: 'linear-gradient(90deg,#4D8DFF,#39C08A,#E5D33A,#C77DFF)' },
+      { name: 'lh.white · lh.pial', kind: 'MESH', mode: 'FILE', ramp: 'linear-gradient(90deg,rgba(255,255,255,0.6),rgba(255,255,255,0.25))' },
+    ];
+    const blobDefs = {
+      1: [[0.34, 0.30, 7.2, 0.15], [0.66, 0.31, 6.1, 0.13], [0.52, 0.58, 4.4, 0.10], [0.30, 0.66, -4.8, 0.11], [0.72, 0.70, 3.6, 0.08], [0.46, 0.22, -3.3, 0.07]],
+      2: [[0.56, 0.42, 0.92, 0.12], [0.40, 0.46, 0.61, 0.13], [0.62, 0.66, 0.48, 0.10], [0.36, 0.72, -0.44, 0.10], [0.70, 0.28, 0.36, 0.08]],
+    };
+    const cur = s.L[s.sel];
+    const setL = (id, patch) => this.setState({ L: { ...s.L, [id]: { ...s.L[id], ...patch } } });
+
+    // Blobs from every visible overlay layer.
+    const blobs = [];
+    [1, 2].forEach((id) => {
+      if (!s.vis[id]) return;
+      const st = s.L[id], cm = CM[st.cmap], max = id === 1 ? 8 : 1;
+      blobDefs[id].forEach(([x, y, peak, r]) => {
+        const a = Math.abs(peak), pos = peak > 0;
+        if ((st.sign === 'pos' && !pos) || (st.sign === 'neg' && pos)) return;
+        const above = a >= st.thr;
+        if (!above && st.edge === 'hard') return;
+        const stops = pos ? cm.pos : cm.neg, t = a / max;
+        const scale = above ? Math.sqrt(1 - (st.thr / a) * 0.55) : 0.9;
+        const size = r * 100 * (st.edge === 'fade' ? 1 : scale);
+        blobs.push({
+          left: x * 100 + '%', top: y * 100 + '%', size: size + '%',
+          bg: 'radial-gradient(circle, ' + ramp(stops, t) + ' 0%, ' + ramp(stops, t * 0.7) + ' 32%, ' + ramp(stops, t * 0.35) + ' 58%, transparent 71%)',
+          op: above ? 0.95 : Math.max(0.12, 0.45 * (a / st.thr)),
+          ring: (above && st.edge === 'fade' ? r * 100 * scale * 0.72 : 0) + '%',
+          ringC: above && st.edge === 'fade' ? 'rgba(255,255,255,0.55)' : 'transparent',
+        });
+      });
+    });
+
+    const strip = [];
+    const cm = CM[(cur || s.L[1]).cmap];
+    for (let i = 0; i < 22; i++) {
+      const neg = i < 11, t = neg ? (10 - i) / 10 : (i - 11) / 10;
+      strip.push({ c: ramp(neg ? cm.neg : cm.pos, 0.15 + 0.85 * t) });
+    }
+
+    const zAt = (id) => blobDefs[id].reduce((acc, [x, y, peak, r]) => acc + peak * Math.exp(-(((s.cx - x) ** 2 + (s.cy - y) ** 2) / (2 * (r * 0.45) ** 2))), 0);
+    const region = s.cy < 0.4 ? (s.cx < 0.5 ? '左侧中央前回' : '右侧中央前回') : s.cy < 0.65 ? (s.cx < 0.5 ? '左侧丘脑' : '右侧壳核') : (s.cx < 0.5 ? '左侧枕叶外侧' : '右侧舌回');
+    const mm = (v, span) => Math.round((v - 0.5) * span);
+    const xyz = mm(s.cx, 180) + ' ' + mm(0.5 - s.cy + 0.5, 216) + ' 18';
+
+    const readout = [
+      { name: 'UNI', val: String(Math.round(1800 + 900 * Math.cos(s.cx * 9) * Math.sin(s.cy * 7))), dot: 'rgba(255,255,255,0.5)', fg: s.vis[0] ? '#F4F4F4' : '#858787' },
+      { name: 'zstat1', val: zAt(1).toFixed(2), dot: ramp(CM[s.L[1].cmap].pos, 0.8), fg: s.vis[1] ? '#F4F4F4' : '#858787' },
+      { name: 'InstaCorr r', val: zAt(2).toFixed(2), dot: ramp(CM[s.L[2].cmap].pos, 0.8), fg: s.vis[2] ? '#F4F4F4' : '#858787' },
+      { name: region, val: 'LUT 1024', dot: '#39C08A', fg: s.vis[3] ? '#F4F4F4' : '#858787' },
+    ];
+
+    const layers = layerDefs.map((d, i) => {
+      const on = s.sel === i, v = s.vis[i];
+      const r = d.ramp || ('linear-gradient(90deg,' + CM[s.L[i].cmap].neg[2] + ',' + CM[s.L[i].cmap].neg[0] + ' 45%,' + CM[s.L[i].cmap].pos[0] + ' 55%,' + CM[s.L[i].cmap].pos[3] + ')');
+      return {
+        name: d.name, kind: d.kind, ramp: r,
+        bg: on ? '#F4F4F4' : 'transparent', fg: on ? '#040404' : (v ? '#F4F4F4' : '#858787'),
+        eyeC: on ? '#040404' : '#B1B3B3', eyeFill: v ? (on ? '#040404' : '#B1B3B3') : 'transparent',
+        eyeLabel: (v ? 'Hide ' : 'Show ') + d.name,
+        eye: () => { const nv = s.vis.slice(); nv[i] = !nv[i]; this.setState({ vis: nv }); },
+        pick: () => this.setState({ sel: i, page: 'layers' }),
+      };
+    });
+
+    const isStat = s.sel === 1 || s.sel === 2;
+    const max = s.sel === 2 ? 1 : 8, step = s.sel === 2 ? 0.05 : 0.1;
+    const thrDots = [];
+    for (let i = 0; i < 24; i++) {
+      const v = (i / 23) * max, knob = isStat && Math.abs(v - cur.thr) <= max / 46;
+      thrDots.push({
+        s: knob ? '7px' : '4px',
+        c: knob ? '#C8102E' : (isStat && v >= cur.thr ? '#F4F4F4' : 'rgba(255,255,255,0.22)'),
+        label: 'Threshold ' + v.toFixed(2),
+        pick: () => isStat && setL(s.sel, { thr: +v.toFixed(2) }),
+      });
+    }
+    const segOpt = (key, val, name) => ({ name, bg: isStat && cur[key] === val ? '#F4F4F4' : 'transparent', fg: isStat && cur[key] === val ? '#040404' : '#B1B3B3', pick: () => isStat && setL(s.sel, { [key]: val }) });
+    const seg = [
+      { label: 'SIGN', opts: [segOpt('sign', 'both', '±'), segOpt('sign', 'pos', '+'), segOpt('sign', 'neg', '−')] },
+      { label: 'EDGE', opts: [segOpt('edge', 'fade', 'FADE'), segOpt('edge', 'hard', 'HARD')] },
+      { label: 'MAP', opts: [segOpt('cmap', 'HOT', 'HOT'), segOpt('cmap', 'COOLWARM', 'C-WARM'), segOpt('cmap', 'VIRIDIS', 'VIRID'), segOpt('cmap', 'MAGMA', 'MAGMA')] },
+    ];
+
+    const statL = s.L[1];
+    const clusters = blobDefs[1]
+      .filter(([, , p]) => Math.abs(p) >= statL.thr && !((statL.sign === 'pos' && p < 0) || (statL.sign === 'neg' && p > 0)))
+      .map(([x, y, p, r]) => ({ x, y, p, vox: Math.round(r * r * 3.14 * 9000 * (1 - statL.thr / Math.abs(p) * 0.55)) }))
+      .sort((a, b) => b.vox - a.vox)
+      .map((c, i) => ({
+        n: String(i + 1).padStart(2, '0'), vox: String(c.vox), peak: c.p.toFixed(1),
+        xyz: mm(c.x, 180) + ' ' + mm(1 - c.y, 216) + ' 18',
+        bg: s.hot === i ? '#F4F4F4' : 'transparent', fg: s.hot === i ? '#040404' : '#F4F4F4',
+        go: () => this.setState({ cx: c.x, cy: c.y, hot: i }),
+      }));
+
+    const p2 = isStat && s.sel === 1 ? erfc(cur.thr / Math.SQRT2) : null;
+    const tabs = [['01', 'LAYERS', 'layers'], ['02', 'CLUSTER', 'clusters'], ['03', 'TOOL', 'x'], ['04', 'QC', 'x'], ['05', 'NOTES', 'x']].map(([n, name, id]) => ({
+      n, name, bg: s.page === id ? '#F4F4F4' : 'transparent', fg: s.page === id ? '#040404' : '#B1B3B3',
+      pick: () => id !== 'x' && this.setState({ page: id }),
+    }));
+
+    return {
+      keys: [
+        { k: '[  ]', d: '上一层 / 下一层' }, { k: '{  }', d: '把当前层下移 / 上移' }, { k: 'U', d: '设为底图' }, { k: 'O', d: '叠加开关' },
+        { k: 'T  ⇧T', d: '阈值升 / 降' }, { k: 'S', d: '换符号 ± + −' }, { k: 'A', d: '边缘 FADE / HARD' }, { k: 'C', d: '下一个色图' },
+      ],
+      zmm: '18', stageNote: s.vis[1] && s.sel === 1 ? clusters.length + ' CLUSTERS ≥ ' + cur.thr.toFixed(1) : '',
+      underOpacity: s.vis[0] ? 1 : 0.15,
+      blobs, meshOn: s.vis[4],
+      crossX: s.cx * 100 + '%', crossY: s.cy * 100 + '%',
+      moveCross: (e) => { const b = e.currentTarget.getBoundingClientRect(); this.setState({ cx: (e.clientX - b.left) / b.width, cy: (e.clientY - b.top) / b.height, hot: -1 }); },
+      selNo: s.sel + 1, selKind: layerDefs[s.sel].kind, selMode: layerDefs[s.sel].mode, selName: layerDefs[s.sel].name,
+      strip, cmapName: isStat ? cur.cmap : (s.sel === 3 ? 'LUT' : s.sel === 4 ? 'OUTLINE' : 'GRAY'),
+      statSym: s.sel === 2 ? '|r|' : 'Z', thrText: isStat ? cur.thr.toFixed(s.sel === 2 ? 2 : 1) : '—',
+      pText: p2 !== null ? 'p ' + fmtP(p2) + ' · q ' + fmtP(Math.min(1, p2 * 14)) : (s.sel === 2 ? 'SEED ' + xyz : ''),
+      xyz, readout, tabs,
+      pageLayers: s.page === 'layers', pageClusters: s.page === 'clusters',
+      layers, isStat, notStat: !isStat,
+      plainNote: s.sel === 0 ? '底图只有亮度窗：拖动影像上的右键调窗宽窗位，或按 W 自动。' : s.sel === 3 ? '标签层：十字线读出分区名；轮廓 / 填充在 ⌘K 里切换。' : '表面层：white 实线、pial 点线，画在切片上；在 3D 里同样可见。',
+      thrDots, seg, clusters,
+      thrDown: () => isStat && setL(s.sel, { thr: Math.max(0, +(cur.thr - step).toFixed(2)) }),
+      thrUp: () => isStat && setL(s.sel, { thr: Math.min(max, +(cur.thr + step).toFixed(2)) }),
+    };
+  }
+}
+</script>
+</body>
+</html>

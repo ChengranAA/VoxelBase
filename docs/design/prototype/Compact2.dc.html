@@ -222,10 +222,10 @@ class Component extends DCLogic {
       hint: W >= need ? '够大了：松开即回到工作区' : '再放大 ' + (need - W) + ' px 宽即可回到工作区',
     };
     const panes = [
-      { img: '/_blob/76bd7fbb00655e2e97baa2db0303ee3f', alt: 'Axial' },
-      { img: '/_blob/3a0012740c2430541173a024d4d74656', alt: 'Coronal' },
-      { img: '/_blob/14808f73e10c0c86eb479f9748074251', alt: 'Sagittal' },
-      { img: '/_blob/d15faf59a070e605915a37565124e473', alt: '3D' },
+      { img: 'assets/real-axial.png', alt: 'Axial' },
+      { img: 'assets/real-coronal.png', alt: 'Coronal' },
+      { img: 'assets/real-sagittal.png', alt: 'Sagittal' },
+      { img: 'assets/real-surface.png', alt: '3D' },
     ].map((q, i) => {
       const pw = (W - 60) / 2, ph = (H - 60) / 2;
       return { ...q, x: 46 + (i % 2) * (pw + 4), y: 44 + Math.floor(i / 2) * (ph + 4), w: pw, h: ph };

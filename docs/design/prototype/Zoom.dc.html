@@ -35,7 +35,7 @@ button{font:inherit;color:inherit;cursor:pointer}
           </div>
         </div>
         <div style="position: relative; height: 420px; overflow: hidden">
-          <img src="/_blob/76bd7fbb00655e2e97baa2db0303ee3f" alt="{{p.alt}}" style="position: absolute; left: {{p.x}}; top: {{p.y}}; width: {{p.w}}; height: auto; image-rendering: {{p.render}}">
+          <img src="assets/real-axial.png" alt="{{p.alt}}" style="position: absolute; left: {{p.x}}; top: {{p.y}}; width: {{p.w}}; height: auto; image-rendering: {{p.render}}">
           <!-- Voxel grid appears from 8× -->
           <sc-if value="{{p.grid}}">
             <div aria-hidden="true" style="position: absolute; inset: 0; background-image: linear-gradient(rgba(0,0,0,0.35) 1px, transparent 1px), linear-gradient(90deg, rgba(0,0,0,0.35) 1px, transparent 1px); background-size: 14px 14px"></div>
@@ -43,7 +43,7 @@ button{font:inherit;color:inherit;cursor:pointer}
           <!-- Mini map: only while zoomed in, hidden during a stroke -->
           <sc-if value="{{p.map}}">
             <div aria-label="Mini map" style="position: absolute; right: 10px; bottom: 10px; width: 92px; height: 92px; border-radius: 4px; background: rgba(19,19,19,0.9); border: 1px solid rgba(255,255,255,0.14); overflow: hidden">
-              <img src="/_blob/76bd7fbb00655e2e97baa2db0303ee3f" alt="" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.6">
+              <img src="assets/real-axial.png" alt="" style="width: 100%; height: 100%; object-fit: cover; opacity: 0.6">
               <span style="position: absolute; left: {{p.mx}}px; top: {{p.my}}px; width: {{p.mw}}px; height: {{p.mw}}px; border: 1.5px solid #F4F4F4; border-radius: 2px"></span>
             </div>
           </sc-if>
