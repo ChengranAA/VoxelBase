@@ -61,6 +61,48 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
     }
 }
 
+/// The same landing layout at every window size. The reveal follows the
+/// viewport directly, so reversing a resize reverses the fade immediately.
+pub(super) struct StartLayout {
+    pub reveal: f32,
+    pub recent_reveal: f32,
+    pub recent_width: f32,
+    pub recent_space: f32,
+    pub pad: f32,
+    pub pitch: f32,
+    pub left: f32,
+    pub actions_max: f32,
+}
+
+impl StartLayout {
+    pub fn new(width: f32, height: f32) -> Self {
+        let glide = |t: f32| vb_app::ease::GLIDE.at(f64::from(t)) as f32;
+        let progress = ((width - 700.0) / 180.0).min((height - 500.0) / 120.0);
+        let reveal = glide(progress);
+        // Keep the entire Recent panel visible until it has faded away.
+        let recent_reveal = glide((progress - 0.45) / 0.55);
+        let recent_width = start_motion::recent_width(width);
+        let recent_space = (recent_width + 8.0) * glide(progress / 0.45);
+        let room = glide((height - 620.0) / 140.0);
+        let pad = 28.0 + 20.0 * room;
+        let left = width - 16.0 - recent_space;
+        let pitch = (6.0 + 3.0 * room)
+            .min((left - 2.0 * pad) / vb_app::wordmark::COLS as f32)
+            .max(1.0);
+        let actions_max = (width - recent_width - 80.0).clamp(440.0, 620.0);
+        Self {
+            reveal,
+            recent_reveal,
+            recent_width,
+            recent_space,
+            pad,
+            pitch,
+            left,
+            actions_max,
+        }
+    }
+}
+
 impl VoxelBase {
     pub(super) fn recent_entries() -> Vec<RecentInfo> {
         vb_app::recent::load(&vb_app::recent::default_path())
@@ -193,12 +235,46 @@ impl VoxelBase {
         self.open_path(&p.clone(), cx);
     }
 
-    /// The full start screen (nothing open, no folder).
+    /// The start screen (nothing open, no folder).
     pub(crate) fn start_screen(
         &self,
         background: super::start_motion::Background,
         cx: &mut Context<Self>,
     ) -> Div {
+        let scale = self.scale.max(0.1) as f32;
+        let layout = StartLayout::new(
+            self.frame_size.0 as f32 / scale,
+            self.frame_size.1 as f32 / scale,
+        );
+        let reveal = layout.reveal;
+        let dots = background.dots;
+        let root = div()
+            .absolute()
+            .inset_0()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        use vb_app::dots::Form;
+                        for p in dots.iter() {
+                            ui::paint_dot(
+                                window,
+                                bounds.origin,
+                                (p.x, p.y),
+                                p.radius * 2.0,
+                                Form::default(),
+                                ca(TEXT, p.alpha),
+                            );
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .p(px(8.0))
+            .pt(px(8.0 + self.top_inset as f32))
+            .flex()
+            .flex_col();
         let action = |id: &'static str,
                       title: &'static str,
                       key: &'static str,
@@ -207,11 +283,11 @@ impl VoxelBase {
             ui::hit(id)
                 .flex_1()
                 .min_w(px(220.0))
-                .min_h(px(96.0))
+                .min_h(px(52.0 + 44.0 * reveal))
                 .p(px(16.0))
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(8.0 * reveal))
                 .rounded(px(6.0))
                 .cursor_pointer()
                 .when(primary, |d| {
@@ -230,22 +306,28 @@ impl VoxelBase {
                         .flex()
                         .items_center()
                         .child(ui::mono(title, 12.0))
-                        .child(div().flex_1())
-                        .child(ui::mono(key, 10.0).opacity(0.6)),
+                        .when(reveal > 0.0, |d| {
+                            d.child(div().flex_1())
+                                .child(ui::mono(key, 10.0).opacity(0.6 * reveal))
+                        }),
                 )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(18.0))
-                        .opacity(0.75)
-                        .child(ui::prose(text)),
-                )
+                .when(reveal > 0.0, |d| {
+                    d.child(
+                        div()
+                            .h(px(36.0 * reveal))
+                            .overflow_hidden()
+                            .text_size(px(12.0))
+                            .line_height(px(18.0))
+                            .opacity(0.75 * reveal)
+                            .child(ui::prose(text)),
+                    )
+                })
         };
         let actions = div()
             .flex()
             .flex_wrap()
             .gap(px(8.0))
-            .max_w(px(620.0))
+            .max_w(px(layout.actions_max))
             .child(
                 action(
                     "st-folder",
@@ -265,28 +347,11 @@ impl VoxelBase {
                     false,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_file_prompt(cx))),
-            )
-            .child(
-                action(
-                    "st-phantom",
-                    "TRY THE PHANTOM",
-                    "",
-                    self.tr("合成 MP2RAGE 体模，熟悉工具不需要数据。", "Explore the tools with a synthetic MP2RAGE phantom."),
-                    false,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.start = false;
-                    this.dirty = true;
-                    cx.notify();
-                })),
             );
-        // Short windows: tighter spacing and a smaller mark.
-        let compact = (self.frame_size.1 as f64 / self.scale.max(0.1)) < 760.0;
-        let (pitch, dot) = if compact { (6.0, 4.5) } else { (9.0, 7.0) };
         let left = ui::probe(div(), ui::Probe::Region, "start-left")
             .flex_1()
             .min_w_0()
-            .p(px(if compact { 28.0 } else { 48.0 }))
+            .p(px(layout.pad))
             .flex()
             .flex_col()
             .justify_between()
@@ -295,24 +360,99 @@ impl VoxelBase {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(if compact { 16.0 } else { 24.0 }))
-                    .child(self.wordmark_sized("wordmark-big", pitch, dot, cx))
-                    .child(
-                        div()
-                            .text_size(px(22.0))
-                            .line_height(px(31.0))
-                            .child(self.tr(
-                                "高性能神经影像平台",
-                                "High-performance neuroimaging platform",
-                            )),
-                    )
-                    .child(ui::mono("VIEW / DRAW / COLLABORATE", 10.0).text_color(c(TEXT_4))),
+                    .gap(px(16.0 * reveal))
+                    .child(self.wordmark_sized(
+                        "wordmark-big",
+                        layout.pitch,
+                        layout.pitch * 0.76,
+                        cx,
+                    ))
+                    .when(reveal > 0.0, |d| {
+                        d.child(
+                            div()
+                                .opacity(reveal)
+                                .text_size(px(22.0))
+                                .line_height(px(31.0))
+                                .child(self.tr(
+                                    "高性能神经影像平台",
+                                    "High-performance neuroimaging platform",
+                                )),
+                        )
+                        .child(
+                            ui::mono("VIEW / DRAW / COLLABORATE", 10.0)
+                                .text_color(c(TEXT_4))
+                                .opacity(reveal),
+                        )
+                    }),
             )
             .child(actions);
+        let content = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(self.stage.start_left.on(left));
+        if reveal == 0.0 {
+            return root.pb(px(46.0)).child(content);
+        }
+        let content = content.child(
+            div()
+                .flex_none()
+                .flex()
+                .w(px(layout.recent_space))
+                .opacity(layout.recent_reveal)
+                .when(layout.recent_reveal > 0.0, |d| {
+                    d.pl(px(8.0))
+                        .child(self.stage.start_recent.on(self.start_recent(
+                            layout.recent_width,
+                            background.glass,
+                            cx,
+                        )))
+                }),
+        );
+        let footer = ui::probe(div(), ui::Probe::Region, "start-footer")
+            .h(px(30.0))
+            .flex_none()
+            .px(px(14.0))
+            .flex()
+            .items_center()
+            .gap(px(18.0))
+            .text_color(c(TEXT_3))
+            .child(ui::mono(
+                format!("voxelbase {}", env!("CARGO_PKG_VERSION")),
+                11.0,
+            ))
+            .child(div().flex_1())
+            // Drop works anywhere: said once, down here.
+            .child(ui::mono("drop a file or folder", 11.0))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.0))
+                    .child(ui::mono("⌘o", 11.0).text_color(c(TEXT)))
+                    .child(ui::mono("open", 11.0)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(6.0))
+                    .child(ui::mono("⌘⇧o", 11.0).text_color(c(TEXT)))
+                    .child(ui::mono("folder", 11.0)),
+            );
+        root.gap(px(8.0)).child(content).child(
+            div()
+                .flex_none()
+                .opacity(reveal)
+                .child(self.stage.start_footer.on(footer)),
+        )
+    }
+
+    fn start_recent(
+        &self,
+        recent_width: f32,
+        glass: Arc<RenderImage>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let now = vb_app::now_secs();
-        let recent_width =
-            start_motion::recent_width((f64::from(self.frame_size.0) / self.scale.max(0.1)) as f32);
-        let glass = background.glass;
         let mut recent = ui::probe(div(), ui::Probe::Panel, "start-recent")
             .relative()
             .rounded(px(8.0))
@@ -417,73 +557,7 @@ impl VoxelBase {
                     ),
             );
         }
-        let footer = ui::probe(div(), ui::Probe::Region, "start-footer")
-            .h(px(30.0))
-            .flex_none()
-            .px(px(14.0))
-            .flex()
-            .items_center()
-            .gap(px(18.0))
-            .text_color(c(TEXT_3))
-            .child(ui::mono(
-                format!("voxelbase {}", env!("CARGO_PKG_VERSION")),
-                11.0,
-            ))
-            .child(div().flex_1())
-            // Drop works anywhere: said once, down here.
-            .child(ui::mono("drop a file or folder", 11.0))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(6.0))
-                    .child(ui::mono("⌘o", 11.0).text_color(c(TEXT)))
-                    .child(ui::mono("open", 11.0)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(6.0))
-                    .child(ui::mono("⌘⇧o", 11.0).text_color(c(TEXT)))
-                    .child(ui::mono("folder", 11.0)),
-            );
-        div()
-            .absolute()
-            .inset_0()
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        use vb_app::dots::Form;
-                        for p in background.dots.iter() {
-                            ui::paint_dot(
-                                window,
-                                bounds.origin,
-                                (p.x, p.y),
-                                p.radius * 2.0,
-                                Form::default(),
-                                ca(TEXT, p.alpha),
-                            );
-                        }
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .p(px(8.0))
-            .pt(px(8.0 + self.top_inset as f32))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .gap(px(8.0))
-                    .child(self.stage.start_left.on(left))
-                    .child(self.stage.start_recent.on(recent)),
-            )
-            .child(self.stage.start_footer.on(footer))
+        recent
     }
 
     /// Where the views go, while the first image of a folder opens.

@@ -163,11 +163,11 @@ impl Geometry {
 impl Compact {
     /// Whether the window (just) became too small for the workspace, or
     /// big enough again; switches at the limit itself.
-    pub fn update(&mut self, layout: &Layout, start: bool, animated: bool) -> bool {
+    pub fn update(&mut self, layout: &Layout, animated: bool) -> bool {
         let first = !std::mem::replace(&mut self.decided, true);
         // A little extra space on recovery keeps live resizing from toggling
         // the two screens repeatedly at the same pixel.
-        let active = !fits(layout, start, if self.active { 8.0 } else { 0.0 });
+        let active = !fits(layout, if self.active { 8.0 } else { 0.0 });
         if active == self.active {
             return false;
         }
@@ -184,21 +184,17 @@ impl Compact {
     }
 }
 
-/// The smallest window (logical px) the workspace (or start screen) needs.
-fn needed(start: bool) -> (f64, f64) {
-    (if start { 700.0 } else { 760.0 }, 540.0)
-}
+/// The minimum size of the full workspace, in logical pixels.
+const WORKSPACE_MIN: (f64, f64) = (760.0, 540.0);
 
-fn fits(layout: &Layout, start: bool, margin: f64) -> bool {
+fn fits(layout: &Layout, margin: f64) -> bool {
     let scale = layout.scale;
     let width = f64::from(layout.width) / scale;
     let height = f64::from(layout.height) / scale;
-    let (need_w, need_h) = needed(start);
-    if width < need_w + margin || height < need_h + margin {
-        return false;
-    }
-    start
-        || layout.panes.iter().all(|(_, pane)| {
+    let (need_w, need_h) = WORKSPACE_MIN;
+    width >= need_w + margin
+        && height >= need_h + margin
+        && layout.panes.iter().all(|(_, pane)| {
             f64::from(pane.w) / scale >= 96.0 + margin && f64::from(pane.h) / scale >= 96.0 + margin
         })
 }
@@ -590,8 +586,7 @@ impl VoxelBase {
     /// How far the window is from fitting: a row of dots each for width
     /// and height, lit up to the current size.
     fn size_meter(&self, width: f32, height: f32, column: f32, clock: f64, wait: f32) -> Div {
-        let landing = self.start && self.nav.ws.is_none();
-        let (need_w, need_h) = needed(landing);
+        let (need_w, need_h) = WORKSPACE_MIN;
         let n = ((column - 110.0) / 7.0).clamp(8.0, 40.0) as usize;
         let row = |key: &'static str, have: f32, need: f64| {
             let lit = ((have as f64 / need).min(1.0) * n as f64).round() as usize;
@@ -721,16 +716,16 @@ mod tests {
     fn minimum_size_depends_on_the_drawer_and_timeline() {
         let layout =
             |w, h, drawer, timeline| Layout::with_options(w, h, 1.0, drawer, 28.0, timeline);
-        assert!(fits(&layout(880, 620, false, 0.0), false, 0.0));
-        assert!(!fits(&layout(660, 660, true, 1100.0), false, 0.0));
-        assert!(!fits(&layout(880, 620, true, 370.0), false, 0.0));
-        assert!(fits(&layout(1024, 700, true, 110.0), false, 0.0));
-        assert!(!fits(&layout(1000, 510, false, 0.0), false, 0.0));
+        assert!(fits(&layout(880, 620, false, 0.0), 0.0));
+        assert!(!fits(&layout(660, 660, true, 1100.0), 0.0));
+        assert!(!fits(&layout(880, 620, true, 370.0), 0.0));
+        assert!(fits(&layout(1024, 700, true, 110.0), 0.0));
+        assert!(!fits(&layout(1000, 510, false, 0.0), 0.0));
         let mut compact = Compact::default();
-        assert!(compact.update(&layout(750, 600, false, 0.0), false, false));
-        assert!(!compact.update(&layout(763, 600, false, 0.0), false, false));
+        assert!(compact.update(&layout(750, 600, false, 0.0), false));
+        assert!(!compact.update(&layout(763, 600, false, 0.0), false));
         assert!(compact.active);
-        assert!(compact.update(&layout(780, 600, false, 0.0), false, false));
+        assert!(compact.update(&layout(780, 600, false, 0.0), false));
         assert!(!compact.active);
     }
 }

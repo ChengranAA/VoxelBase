@@ -227,8 +227,9 @@ impl VoxelBase {
                 None
             };
             if let Some((age, seed)) = reply.filter(|(age, _)| (0.0..3.7).contains(age)) {
-                let pitch = if h < 760.0 { 6.0 } else { 9.0 };
-                let left = if h < 760.0 { 36.0 } else { 56.0 };
+                let layout = super::start::StartLayout::new(w, h);
+                let pitch = layout.pitch;
+                let left = 8.0 + layout.pad;
                 for (i, j) in drop_cells(seed, state.anchor) {
                     let y = -0.59 + (j / wordmark::COLS) as f32 * 0.055;
                     let screen_x = left + ((j % wordmark::COLS) as f32 + 0.5) * pitch;
@@ -276,25 +277,26 @@ impl VoxelBase {
 
 fn surface(w: f32, h: f32, seed: u64, duck: f32, sources: &[Source]) -> Vec<Dot> {
     let mut dots = Vec::with_capacity(49 * 37);
-    let left = w - recent_width(w) - 16.0;
-    let compact = h < 760.0;
-    let pad = if compact { 36.0 } else { 56.0 };
-    let action_h = if left - pad * 2.0 < 448.0 {
-        304.0
+    let layout = super::start::StartLayout::new(w, h);
+    let left = layout.left;
+    let pad = 8.0 + layout.pad;
+    let button_height = 52.0 + 44.0 * layout.reveal;
+    let action_h = if (left - 2.0 * layout.pad).min(layout.actions_max) < 448.0 {
+        2.0 * button_height + 8.0
     } else {
-        200.0
+        button_height
     };
     let rects = [
         [
             pad,
             28.0 + pad,
             left - pad,
-            if compact { 183.0 } else { 262.0 },
+            28.0 + pad + layout.pitch * 7.0 + 18.0 + layout.reveal * 72.0,
         ],
         [
             pad,
             h - 46.0 - pad - action_h,
-            (left - pad).min(pad + 620.0),
+            (left - pad).min(pad + layout.actions_max),
             h - 46.0 - pad,
         ],
         [8.0, h - 38.0, w - 8.0, h],

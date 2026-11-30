@@ -63,7 +63,7 @@ use vb_render::{
 const USAGE: &str = "\
 usage: voxelbase [IMAGE.nii[.gz] | FOLDER] [options]
 
-With no IMAGE a synthetic MP2RAGE-like phantom is shown. A FOLDER (or a
+With no IMAGE the start screen is shown. A FOLDER (or a
 BIDS dataset) opens the file navigator on it (` toggles it, ctrl/cmd+up/down
 = previous / next image, ctrl/cmd+o = open another folder); edits of BIDS
 images are saved to derivatives/voxelbase/.
@@ -71,7 +71,6 @@ images are saved to derivatives/voxelbase/.
 options:
   -l, --labels FILE      label / rim image on the same grid
       --cpu              force the CPU renderer
-      --phantom          open the synthetic phantom (no start screen)
       --screenshot FILE  capture the start window, or render slices / dot preview to a PNG
       --dot-preview      open the standalone 2D / 3D dot preview
       --dot-xyz FILE     open the dot preview with a custom XYZ point set
@@ -166,7 +165,7 @@ fn parse_args() -> Result<Args, String> {
             "-h" | "--help" => return Err(String::new()),
             "-l" | "--labels" => a.labels = Some(value(&arg)?.into()),
             "--cpu" => a.cpu = true,
-            "--phantom" => a.phantom = true,
+            "--phantom" => a.phantom = true, // Internal GUI and rendering tests.
             "--dot-preview" => a.dot_preview = true,
             "--dot-xyz" => {
                 a.dot_preview = true;
@@ -4525,27 +4524,26 @@ impl Render for VoxelBase {
         // The window crossing the size limit folds the workspace into the
         // compact screen (or back) at once; a fold under way turns round
         // where it is when the window crosses back.
-        let switched = self
-            .compact
-            .update(&candidate, landing, self.motion.transitions());
+        let switched = !landing && self.compact.update(&candidate, self.motion.transitions());
+        let compact_workspace = !landing && self.compact.active;
         self.fold.aim(
-            if self.compact.active { 1.0 } else { 0.0 },
-            self.motion.transitions() && !landing,
+            if compact_workspace { 1.0 } else { 0.0 },
+            self.motion.transitions() && !landing && !self.was_on_start,
         );
         let p = self.fold.advance();
         let folding = self.fold.moving();
         if folding {
             self.stage = transition::Stage::folding(p);
             window.request_animation_frame();
-        } else if self.compact.active {
+        } else if compact_workspace {
             self.stage = transition::Stage::WORKSPACE;
         }
         let show_compact = if folding {
             p >= transition::COMPACT_FROM
         } else {
-            self.compact.active
+            compact_workspace
         };
-        if self.compact.active && switched {
+        if compact_workspace && switched {
             self.motion.input();
             self.viewer.end_tilt();
             if self.viewer.pointer_up().is_some() {
@@ -4564,7 +4562,8 @@ impl Render for VoxelBase {
             self.clear_start_glass();
             self.dirty = true;
         }
-        if show_compact {
+        if show_compact && !landing {
+            self.was_on_start = false;
             self.frame_size = (w, h);
             self.scale = scale;
             // The views are not drawn meanwhile: whatever size the window
@@ -5085,12 +5084,8 @@ impl VoxelBase {
         let s = self.scale as f32;
         // The start screen's mark (see `start_screen`): window padding, the
         // left column's padding, the mark's own 6 px.
-        let compact = (self.frame_size.1 as f64 / self.scale.max(0.1)) < 760.0;
-        let (sp, sd, pad) = if compact {
-            (6.0, 4.5, 28.0)
-        } else {
-            (9.0, 7.0, 48.0)
-        };
+        let start =
+            start::StartLayout::new(self.frame_size.0 as f32 / s, self.frame_size.1 as f32 / s);
         let (from, sp, sd) = if self.fold.moving() {
             // Between the header and the compact screen's mark.
             let g = compact::Geometry::new(
@@ -5100,7 +5095,14 @@ impl VoxelBase {
             );
             ((g.mark_x, g.top), g.pitch, g.diameter)
         } else {
-            ((8.0 + pad, 8.0 + self.top_inset as f32 + pad + 6.0), sp, sd)
+            (
+                (
+                    8.0 + start.pad,
+                    8.0 + self.top_inset as f32 + start.pad + 6.0,
+                ),
+                start.pitch,
+                start.pitch * 0.76,
+            )
         };
         // The header's (see `header`): 15 px in, centred.
         let (hp, hd) = (2.75, 2.0);
@@ -5216,7 +5218,9 @@ impl VoxelBase {
                 let now = std::time::Instant::now();
                 if *hovered {
                     if large {
-                        let left = if pitch <= 6.0 { 36.0 } else { 56.0 };
+                        let size = window.viewport_size();
+                        let left = 8.0
+                            + start::StartLayout::new(size.width.into(), size.height.into()).pad;
                         let x = f32::from(window.mouse_position().x);
                         this.start_motion.anchor =
                             ((x - left) / (wm::COLS as f32 * pitch)).clamp(0.0, 1.0);

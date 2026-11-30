@@ -103,7 +103,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 
       <!-- Start content -->
       <div style="position: absolute; left: 44px; top: 112px; opacity: {{tag.o}}; transform: translateY({{tag.d}}px); font-size: 15px">高性能神经影像平台</div>
-      <sc-for list="{{startCards}}" as="s" hint-placeholder-count="3">
+      <sc-for list="{{startCards}}" as="s" hint-placeholder-count="2">
         <div style="position: absolute; left: {{s.x}}px; top: {{s.y}}px; width: {{s.w}}px; height: 62px; border-radius: 6px; box-sizing: border-box; padding: 10px 12px; background: {{s.bg}}; color: {{s.fg}}; border: 1px solid rgba(255,255,255,0.14); opacity: {{s.o}}; transform: translateY({{s.d}}px); font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em">{{s.t}}</div>
       </sc-for>
       <div style="position: absolute; left: 560px; top: 16px; width: 344px; height: 516px; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); box-sizing: border-box; padding: 12px; opacity: {{recent.o}}; transform: translateX({{recent.d}}px); font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #9B9D9D">RECENT</div>
@@ -190,7 +190,7 @@ class Component extends DCLogic {
     if (s.kind === 'enter') {
       const leaveEnd = BEAT / 4;
       tag = depart(0, -8); recent = depart(0, 16);
-      sc = [0, 1, 2].map((i) => depart(i * step / 2, -8));
+      sc = [0, 1].map((i) => depart(i * step / 2, -8));
       showImages = t >= leaveEnd;
       hdr = arrive(leaveEnd, -10); rail = arrive(leaveEnd + step, -10);
       cardA = arrive(leaveEnd + 2 * step, 14); cardB = arrive(leaveEnd + 3 * step, 14); cardC = arrive(leaveEnd + 4 * step, 14);
@@ -201,12 +201,12 @@ class Component extends DCLogic {
       const leaveEnd = BEAT / 4 + 2 * step;
       showImages = t < BEAT / 4;
       tag = arrive(leaveEnd, 8); recent = arrive(leaveEnd + step, 16);
-      sc = [0, 1, 2].map((i) => arrive(leaveEnd + (i + 1) * step, 8));
+      sc = [0, 1].map((i) => arrive(leaveEnd + (i + 1) * step, 8));
       mark = lerp(markWork, markStart, p(0, BEAT * 5 / 8, GLIDE));
     } else {
       const a = work ? shown : hidden, b = work ? hidden : shown;
       hdr = a; rail = a; cardA = a; cardB = a; cardC = a; showImages = work;
-      tag = b; recent = b; sc = [b, b, b];
+      tag = b; recent = b; sc = [b, b];
       mark = work ? markWork : markStart;
     }
     // Tab switch: the pill glides, the old page leaves, the new one rises.
@@ -235,9 +235,8 @@ class Component extends DCLogic {
     ];
     const tiles = ['02', '03', '05', '06', '04'].map((n, i) => ({ n, c: Math.abs(tileX(i) - pill.x) < 20 ? '#040404' : '#9B9D9D' }));
     const startCards = [
-      { x: 44, y: 330, w: 236, t: 'OPEN FOLDER', bg: T, fg: '#040404' },
-      { x: 288, y: 330, w: 236, t: 'OPEN FILE', bg: 'transparent', fg: T },
-      { x: 44, y: 400, w: 480, t: 'TRY THE PHANTOM', bg: 'transparent', fg: T },
+      { x: 44, y: 400, w: 236, t: 'OPEN FOLDER', bg: T, fg: '#040404' },
+      { x: 288, y: 400, w: 236, t: 'OPEN FILE', bg: 'transparent', fg: T },
     ].map((c, i) => ({ ...c, o: sc[i].o, d: sc[i].d }));
     const curve = (f, c) => {
       const out = [];

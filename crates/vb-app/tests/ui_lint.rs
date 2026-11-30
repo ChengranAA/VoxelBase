@@ -1085,11 +1085,63 @@ fn the_start_screen() {
             let app = App::launch(size, &[], &dir);
             let ctx = format!("start {}x{} {lang}", size.0, size.1);
             let d = app.settle();
+            for id in ["st-folder", "st-file"] {
+                if d.button(id).is_none() {
+                    problems.push(format!("{ctx}: missing {id}"));
+                }
+            }
+            if d.button("st-phantom").is_some() {
+                problems.push(format!("{ctx}: exposed internal phantom fixture"));
+            }
             problems.extend(lint(&d, &ctx));
             // The background moves, so the gutters are not checked here;
             // the room in its buttons is.
             problems.extend(lint_room(&d, &app.capture(), &ctx));
         }
+    }
+    report(problems);
+}
+
+#[test]
+fn a_small_start_window_keeps_its_open_buttons() {
+    if !enabled() {
+        return;
+    }
+    let dir = scratch("small-start");
+    let app = App::launch((1200, 800), &[], &dir);
+    app.settle();
+    let mut problems = Vec::new();
+    for (width, height) in [(400, 420), (660, 620), (880, 500)] {
+        let d = app.after(|a| a.resize(width, height));
+        let ctx = format!("small start {width}x{height}");
+        problems.extend(lint(&d, &ctx));
+        if !d.of("Region").any(|p| p.id == "start-left")
+            || d.of("Region")
+                .any(|p| p.id == "compact-screen" || p.id == "start-footer")
+            || d.panels().any(|p| p.id == "start-recent")
+        {
+            problems.push(format!(
+                "{ctx}: expected the start layout with details hidden"
+            ));
+        }
+        let mut buttons: Vec<_> = d.of("Button").map(|p| p.id.as_str()).collect();
+        buttons.sort_unstable();
+        if buttons != ["st-file", "st-folder"] {
+            problems.push(format!("{ctx}: unexpected buttons {buttons:?}"));
+        }
+    }
+    let mid = app.after(|a| a.resize(830, 620));
+    if !mid
+        .panels()
+        .any(|p| p.id == "start-recent" && p.m.contains(&p.b, 1.0))
+        || !mid.of("Region").any(|p| p.id == "start-left")
+        || mid.button("st-folder").is_none_or(|p| p.b.x > 40.0)
+    {
+        problems.push("startup columns lost their anchors during the resize".into());
+    }
+    let d = app.after(|a| a.resize(1200, 800));
+    if !d.panels().any(|p| p.id == "start-recent") {
+        problems.push("full start screen did not return after growing".into());
     }
     report(problems);
 }
@@ -1102,16 +1154,21 @@ fn transitions_hold_their_shape() {
     // Scene changes held at a few moments (VOXELBASE_FREEZE_TRANSITION):
     // whatever is half-way in or out still obeys the rules.
     let mut problems = Vec::new();
+    let fixture_dir = scratch("transition-image");
+    let image = fixture_dir.join("fixture.nii.gz");
+    let (volume, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &volume).unwrap();
     for t in ["0.1", "0.2", "0.3", "0.45"] {
         let dir = scratch(&format!("enter-{t}"));
+        vb_app::recent::touch(&dir.join("config/recent.txt"), &image, vb_app::now_secs()).unwrap();
         let env = [
             ("VOXELBASE_REDUCED_MOTION", "0"),
             ("VOXELBASE_FREEZE_TRANSITION", t),
         ];
         let app = App::launch_env((1440, 900), &[], &dir, &env);
         let d = app.settle();
-        let Some(b) = d.button("st-phantom").map(|p| p.b) else {
-            problems.push("no phantom card on the start screen".into());
+        let Some(b) = d.button("recent-0").map(|p| p.b) else {
+            problems.push("no recent image on the start screen".into());
             continue;
         };
         let (x, y) = b.centre();

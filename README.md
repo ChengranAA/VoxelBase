@@ -36,11 +36,11 @@ does not yet.
 ```sh
 cargo run --release -p vb-app -- [image.nii.gz] [--labels rim.nii.gz]
 cargo run --release -p vb-app -- --screen-shot start.png --size 1200x900  # capture the start window
-cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1200x900  # offscreen slices
+cargo run --release -p vb-app -- image.nii.gz --screen-shot out.png --size 1200x900  # offscreen slices
 ```
 
 Start-window screenshots open the normal GPUI window and exit after capture
-(macOS or X11 with ImageMagick `import`). An image path or `--phantom` selects
+(macOS or X11 with ImageMagick `import`). An image path selects
 the existing offscreen slice render.
 
 The interface has its own design language
@@ -56,8 +56,8 @@ Behaviour lives in `vb_app::Viewer`; the look lives in
 
 Opening an image converts it once into a brick cache (`--cache DIR`, default
 `~/.cache/voxelbase`); later opens reuse it, and only the bricks on screen are
-read and sent to the GPU, so volumes larger than RAM or VRAM work. Without an
-image a synthetic MP2RAGE-like phantom is shown.
+read and sent to the GPU, so volumes larger than RAM or VRAM work. Launch
+without an image to open the start screen.
 
 | | |
 |---|---|
