@@ -1810,7 +1810,11 @@ impl VoxelBase {
                             } else {
                                 TEXT
                             }))
-                            .child(vb_app::i18n::label_name(&info.name).into_owned()),
+                            // Room for the ACTIVE tag on the current row.
+                            .child(vb_app::i18n::clip(
+                                &vb_app::i18n::label_name(&info.name),
+                                if on { 10 } else { 20 },
+                            )),
                     )
                     .children(on.then(|| ui::mono("active", 9.0).flex_none().text_color(c(TEXT_4))))
                     .into_any_element(),
