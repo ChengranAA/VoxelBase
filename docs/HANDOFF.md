@@ -649,6 +649,17 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 读取层在两个未合并分支：`codex/nifti-zstd-dicom`（比 main 落后 17 个提交，与 `README.md`、`bin/voxelbase.rs`、`bin/voxelbase/start.rs` 冲突）和 `codex/surface-formats`（可直接合并）。合并是工作包 F0，等用户同意。
 - 等用户确认：formats.md §7 的五个问题（方向；P3 要哪些格式；DICOM 病人信息不显示；DICOM 分割存哪；是否导出 NIfTI）。
 
+### 7.25 动画标准与自动测试（方案已确认；第 1 步已完成）
+
+用户 2026-11-30：现在靠 LLM 快速截图检查动画，不可靠，要一套动画标准和自动测试框架。方案在 [`docs/design/motion.md`](design/motion.md)：每个动画一张规格卡（`CATALOG`），十二条可断言的规则 M1–M12，四层测试（可控时钟 → 纯函数 → 手动时钟下的数值轨迹 → 给人看的胶片，截图只用来解释失败）。
+
+用户的决定：时长不设统一上限，只要求登记且实测一致；“匀速进度 + 每个元素套分段曲线”是可反向动画的标准形式；中间帧 lint 每 1/16 拍查一次。
+
+- 第 1 步 · 一个时钟 —— **已完成**：外壳 `clock.rs`（`clock::Instant` 代替 `std::time::Instant`，`clock::seed()` 代替用系统时间做种子）；`VOXELBASE_CLOCK=manual` 时时钟从 0 开始、只由 `clock::advance` 推进，种子固定。GPU 图像延迟释放仍用真实时间（标 `// clock: real`）。静态检查 `tests/motion_clock.rs`（M1）。行为不变：启动页截图在真实 / 手动时钟下逐像素相同。
+- 第 2 步 · 目录与纯函数测试 —— 待做。会列出现有动画中不合规的地方给用户决定。
+- 第 3 步 · 手动时钟的驱动管道（测试发 `step`、等外壳回报帧完成）、探针记录动画属性、轨迹快照与十个场景 —— 待做；`VOXELBASE_FREEZE_TRANSITION` 届时并入时钟。
+- 第 4 步 · 胶片工具与文档 —— 待做。
+
 ### 7.19 之后（路线图，未设计）
 
 - 协作 QC；

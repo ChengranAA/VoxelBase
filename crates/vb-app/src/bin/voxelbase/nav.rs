@@ -54,7 +54,7 @@ pub(crate) struct Nav {
 pub(crate) struct DrawerRun {
     pub from: f32,
     pub opening: bool,
-    pub since: Option<std::time::Instant>,
+    pub since: Option<super::clock::Instant>,
     pub finish: bool,
 }
 
@@ -207,7 +207,7 @@ impl VoxelBase {
         self.leaving = true;
         self.scene = Some(super::transition::SceneRun {
             scene: super::transition::Scene::Leave,
-            since: std::time::Instant::now(),
+            since: super::clock::Instant::now(),
         });
         let wait = std::time::Duration::from_secs_f64(super::transition::leave_swap());
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
@@ -416,7 +416,7 @@ impl VoxelBase {
         self.title = title;
         self.geometry = geometry;
         // GPU images of the old file are dropped at the next frame.
-        let now = std::time::Instant::now();
+        let now = std::time::Instant::now(); // clock: real
         self.stale
             .extend(self.panes.drain(..).map(|(_, _, i)| (now, i)));
         self.stale

@@ -194,6 +194,7 @@ VoxelBase 正在成为大而全的核磁浏览平台，从 AFNI、BrainVoyager�
 - **界面 lint**（`crates/vb-app/tests/ui_lint.rs`，DESIGN §14.8）：截断、拥挤、跳动、遮挡、点不到、Esc 回不去、按钮留白；中英文各跑一遍。
 - **渲染可信**（`crates/vb-app/tests/pixels.rs`，DESIGN §14.9）：1 / 1.5 / 2 倍屏下屏幕逐像素等于渲染。
 - **双语检查**（`crates/vb-app/tests/i18n.rs`）：中文字符串没有英文对应就失败。
+- **动画**（`docs/design/motion.md`）：规则 M1–M12；已上线 M1 一个时钟（`tests/motion_clock.rs`）。
 - **视觉回归**（`crates/vb-render/tests/visual.rs`）：GPU 与 CPU 参考逐像素一致，并与 golden 比较。
 
 ---

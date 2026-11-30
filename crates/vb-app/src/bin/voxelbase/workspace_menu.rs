@@ -130,7 +130,7 @@ impl VoxelBase {
             .cursor_pointer()
             .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
                 if *inside {
-                    this.workspace_menu_hover = Some((id, std::time::Instant::now()));
+                    this.workspace_menu_hover = Some((id, super::clock::Instant::now()));
                 } else if this
                     .workspace_menu_hover
                     .is_some_and(|(current, _)| current == id)

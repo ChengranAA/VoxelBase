@@ -6,6 +6,9 @@
 
 #[path = "voxelbase/chrome.rs"]
 mod chrome;
+/// The one animation clock (docs/design/motion.md).
+#[path = "voxelbase/clock.rs"]
+mod clock;
 #[path = "voxelbase/compact.rs"]
 mod compact;
 #[path = "voxelbase/dot_preview.rs"]
@@ -377,7 +380,7 @@ struct VoxelBase {
     quick: vb_app::quick::QuickMenu,
     quick_path: PathBuf,
     menu: Option<vb_app::quick::OpenMenu>,
-    menu_opened: std::time::Instant,
+    menu_opened: clock::Instant,
     /// Last pointer position, logical px.
     pointer: (f64, f64),
     toast_serial: u64,
@@ -402,7 +405,7 @@ struct VoxelBase {
     /// GPU images no longer shown, freed a little later: GPUI may render
     /// again before flushing an image's upload, and freeing it then
     /// panics.
-    stale: Vec<(std::time::Instant, Arc<RenderImage>)>,
+    stale: Vec<(std::time::Instant, Arc<RenderImage>)>, // clock: real
     /// Nothing opened yet: the start screen (or, with a folder, the
     /// loading panel) instead of the views.
     start: bool,
@@ -432,7 +435,7 @@ struct VoxelBase {
     tool_more: bool,
     preferences: workspace_menu::Preferences,
     workspace_menu_open: bool,
-    workspace_menu_hover: Option<(&'static str, std::time::Instant)>,
+    workspace_menu_hover: Option<(&'static str, clock::Instant)>,
     brush_scale_hover: ui::DotHover,
     brush_scale_drag: Option<gpui::Pixels>,
     compact: compact::Compact,
@@ -455,10 +458,10 @@ struct VoxelBase {
     /// The inspector page to return to when a note is cancelled.
     note_return: Option<u8>,
     /// Where the pointer just passed in the reserve area (window px, when).
-    fill_touches: Vec<(f32, f32, std::time::Instant)>,
+    fill_touches: Vec<(f32, f32, clock::Instant)>,
     /// Wordmark hover animation: when the pointer arrived, its seed and
     /// when it left.
-    logo: Option<(std::time::Instant, u64, Option<std::time::Instant>)>,
+    logo: Option<(clock::Instant, u64, Option<clock::Instant>)>,
     start_motion: start_motion::StartMotion,
     /// The quick ring's blurred backdrop and what it was computed for.
     ring_backdrop: Option<((i64, i64, u64), Arc<RenderImage>)>,
@@ -760,7 +763,7 @@ impl VoxelBase {
                     self.frame_size.0 as f64 / self.scale,
                     self.frame_size.1 as f64 / self.scale,
                 ));
-                self.menu_opened = std::time::Instant::now();
+                self.menu_opened = clock::Instant::now();
                 return true;
             }
             ("space", true)
@@ -1223,7 +1226,7 @@ impl VoxelBase {
             f32::from(vp.width) as f64,
             f32::from(vp.height) as f64,
         ));
-        self.menu_opened = std::time::Instant::now();
+        self.menu_opened = clock::Instant::now();
         cx.notify();
     }
 
@@ -3635,7 +3638,7 @@ impl VoxelBase {
                         this.fill_touches.remove(0);
                     }
                     this.fill_touches
-                        .push((p.0, p.1, std::time::Instant::now()));
+                        .push((p.0, p.1, clock::Instant::now()));
                     cx.notify();
                 }
             }))
@@ -4553,7 +4556,7 @@ impl From<SharedId> for gpui::ElementId {
 
 impl Render for VoxelBase {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = std::time::Instant::now();
+        let now = std::time::Instant::now(); // clock: real
         let (old, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stale)
             .into_iter()
             .partition(|(t, _)| now.duration_since(*t) > Duration::from_millis(1000));
@@ -4694,7 +4697,7 @@ impl Render for VoxelBase {
                 // Bricks are still streaming in: redraw shortly.
                 self.retry_render(cx, if entering_workspace { entry_wait } else { 0.03 });
             }
-            let now = std::time::Instant::now();
+            let now = std::time::Instant::now(); // clock: real
             self.stale
                 .extend(self.panes.drain(..).map(|(_, _, i)| (now, i)));
             self.raw = panes.iter().map(|(_, r, i)| (*r, i.clone())).collect();
@@ -4743,7 +4746,7 @@ impl Render for VoxelBase {
             self.surface_dirty = false;
             let layout = self.layout();
             if let Some((_, old)) = self.surface.take() {
-                self.stale.push((std::time::Instant::now(), old));
+                self.stale.push((std::time::Instant::now(), old)); // clock: real
             }
             self.raw.retain(|(r, _)| *r != layout.surface);
             self.surface = self.viewer.surface_image(layout.surface).map(|i| {
@@ -4761,7 +4764,7 @@ impl Render for VoxelBase {
         if self.was_on_start && !on_start && self.motion.transitions() {
             self.scene = Some(transition::SceneRun {
                 scene: transition::Scene::Enter,
-                since: std::time::Instant::now(),
+                since: clock::Instant::now(),
             });
         }
         self.was_on_start = on_start;
@@ -4789,7 +4792,7 @@ impl Render for VoxelBase {
                 (Some(from), Some(to)) if !self.motion.reduced => Some(transition::TabRun {
                     from,
                     to,
-                    since: std::time::Instant::now(),
+                    since: clock::Instant::now(),
                 }),
                 _ => None,
             };
@@ -4826,7 +4829,7 @@ impl Render for VoxelBase {
         };
         if let Some(run) = &mut self.nav.drawer_run {
             // Budget the full animation after the drawer's layout is ready.
-            run.since.get_or_insert_with(std::time::Instant::now);
+            run.since.get_or_insert_with(clock::Instant::now);
         }
         let s = scale as f32;
         let place = |r: Rect| {
@@ -5283,7 +5286,7 @@ impl VoxelBase {
             }) {
                 Some((start, seed, left)) => {
                     let t_hover =
-                        (left.unwrap_or_else(std::time::Instant::now) - start).as_secs_f64();
+                        (left.unwrap_or_else(clock::Instant::now) - start).as_secs_f64();
                     let t_left = left.map(|l| l.elapsed().as_secs_f64());
                     let mut levels = match t_left {
                         None => wm::hover_frame(seed, t_hover),
@@ -5329,7 +5332,7 @@ impl VoxelBase {
                 if this.motion.reduced || (large && this.start_motion.debug_frame().is_some()) {
                     return;
                 }
-                let now = std::time::Instant::now();
+                let now = clock::Instant::now();
                 if *hovered {
                     if large {
                         let size = window.viewport_size();
@@ -5339,9 +5342,7 @@ impl VoxelBase {
                         this.start_motion.anchor =
                             ((x - left) / (wm::COLS as f32 * pitch)).clamp(0.0, 1.0);
                     }
-                    let seed = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(1, |d| d.as_nanos() as u64);
+                    let seed = clock::seed();
                     this.logo = Some((now, seed, None));
                 } else if let Some((_, _, left)) = &mut this.logo {
                     *left = Some(now);
@@ -5419,7 +5420,7 @@ impl VoxelBase {
     fn update_ring_backdrop(&mut self, layout: &Layout) {
         let Some(m) = &self.menu else {
             if let Some((_, old)) = self.ring_backdrop.take() {
-                self.stale.push((std::time::Instant::now(), old));
+                self.stale.push((std::time::Instant::now(), old)); // clock: real
             }
             return;
         };
@@ -5456,7 +5457,7 @@ impl VoxelBase {
             (4.0 * s).round() as u32,
         );
         if let Some((_, old)) = self.ring_backdrop.replace((key, to_render_image(img))) {
-            self.stale.push((std::time::Instant::now(), old));
+            self.stale.push((std::time::Instant::now(), old)); // clock: real
         }
     }
 
@@ -5889,7 +5890,7 @@ fn main() -> ExitCode {
                             ),
                             quick_path: vb_app::quick::QuickMenu::default_path(),
                             menu: None,
-                            menu_opened: std::time::Instant::now(),
+                            menu_opened: clock::Instant::now(),
                             pointer: (0.0, 0.0),
                             toast_serial: 0,
                             streaming: 0,

@@ -15,7 +15,7 @@
 //! Images are never animated. Motion "off" switches at once; "reduced"
 //! keeps only the tab highlight's glide.
 
-use std::time::Instant;
+use super::clock::Instant;
 
 use gpui::{Div, Styled, px};
 use vb_app::ease::{GLIDE, LEAVE, SETTLE, STAGGER};

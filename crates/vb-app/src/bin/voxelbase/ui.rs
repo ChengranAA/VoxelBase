@@ -623,8 +623,8 @@ pub fn waiting_dots(n: usize, diameter: f32, gap: f32, animated: bool) -> Dots {
 
 /// Seconds since the shell started: the one clock all dot motion runs on.
 pub fn clock() -> f64 {
-    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    T0.get_or_init(std::time::Instant::now)
+    static T0: std::sync::OnceLock<super::clock::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(super::clock::Instant::now)
         .elapsed()
         .as_secs_f64()
 }
@@ -834,7 +834,7 @@ fn paint_sharp_dot(
 
 /// Pointer focus for a row or a wrapped group of dots.
 #[derive(Default)]
-pub(super) struct DotHover(Option<(usize, std::time::Instant)>);
+pub(super) struct DotHover(Option<(usize, super::clock::Instant)>);
 
 impl DotHover {
     pub(super) fn target(&self) -> Option<usize> {
@@ -845,7 +845,7 @@ impl DotHover {
         if self.target() == target {
             return false;
         }
-        self.0 = target.map(|index| (index, std::time::Instant::now()));
+        self.0 = target.map(|index| (index, super::clock::Instant::now()));
         true
     }
 

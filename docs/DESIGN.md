@@ -603,6 +603,13 @@ StrokeOp {
 - **十字线**像素永不被覆盖。
 - **预览**：`cargo run -p vb-render --example overlay_preview -- out.png`，体模上 6 个面板（HOT FADE / HARD / 仅正 / COOLWARM / VIRIDIS / MAGMA 高阈值），叠加层在 2.4 mm 网格上。
 
+## 14.12 动画时钟（2026-11-30，外壳 `clock.rs`，标准见 `docs/design/motion.md`）
+
+- 外壳里所有动画通过 `clock::Instant`（与 `std::time::Instant` 同样的接口：`now`、`elapsed`、`duration_since`、加减 `Duration`）读时间，种子来自 `clock::seed()`。
+- `VOXELBASE_CLOCK=manual`：时钟从 0 开始，只在 `clock::advance(d)` 时前进；种子是固定序列。驱动管道见 motion.md §2.3（待做）。
+- 必须跟真实时间走的（GPU 图像延迟约 1 秒释放）用 `std::time::Instant` 并在行内标 `// clock: real`。
+- `tests/motion_clock.rs` 扫描 `src/bin`：`clock.rs` 以外出现 `std::time::Instant`、从 std 导入的 `Instant::now`、`SystemTime` 而没有标记就失败。
+
 ## 15. 界面（已落地 GPUI）
 
 - 设计语言：`docs/design/language.md`（总纲；起点是对 Nothing 的研究 `docs/design/nothing-study.md`），变量见 `docs/design/tokens.json`，画板见 `docs/design/prototype/`

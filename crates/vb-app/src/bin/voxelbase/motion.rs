@@ -17,7 +17,8 @@
 //! Any key or click jumps every phrase to its end; nothing waits for
 //! motion. `VOXELBASE_REDUCED_MOTION=1` turns phrases off entirely.
 
-use std::time::{Duration, Instant};
+use super::clock::Instant;
+use std::time::Duration;
 
 use vb_app::dots::{DotField, Ink};
 use vb_app::rhythm::{Motif, Phrase, TEMPO};

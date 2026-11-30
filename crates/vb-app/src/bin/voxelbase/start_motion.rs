@@ -1,7 +1,8 @@
 //! The start page's projected ripple surface and its frosted Recent layer.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use super::clock::{self, Instant};
+use std::time::Duration;
 
 use gpui::RenderImage;
 use vb_app::dots::rand;
@@ -36,9 +37,7 @@ impl StartMotion {
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or_else(|| {
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map_or(1, |d| d.as_nanos() as u64)
+                    clock::seed()
                 }),
             fixed_phase: std::env::var("VOXELBASE_START_PHASE")
                 .ok()
@@ -249,7 +248,7 @@ impl VoxelBase {
                 dots: dots.into(),
             };
             if let Some((_, old)) = state.background.replace((key, next)) {
-                self.stale.push((Instant::now(), old.glass));
+                self.stale.push((std::time::Instant::now(), old.glass)); // clock: real
             }
         }
         if live && !state.scheduled {
@@ -270,7 +269,7 @@ impl VoxelBase {
 
     pub(super) fn clear_start_glass(&mut self) {
         if let Some((_, old)) = self.start_motion.background.take() {
-            self.stale.push((Instant::now(), old.glass));
+            self.stale.push((std::time::Instant::now(), old.glass)); // clock: real
         }
     }
 }
