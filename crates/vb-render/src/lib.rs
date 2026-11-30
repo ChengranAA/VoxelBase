@@ -3,6 +3,8 @@
 //! * [`SliceRenderer`]: wgpu compute renderer, no window needed
 //! * [`render_cpu`]: bit-for-bit reference of the same shading, used as a
 //!   test oracle and as a fallback where no GPU is available
+//! * [`composite`]: statistical overlays (threshold, sign, colour map)
+//!   blended over a rendered slice
 //! * [`Image`]: RGBA8 + PNG IO + tolerant diff for visual regression
 //!
 //! The GPUI app will display these images; keeping the renderer UI-free is
@@ -10,6 +12,7 @@
 
 mod gpu;
 mod image;
+mod overlay;
 mod palette;
 mod shade;
 mod streamer;
@@ -17,6 +20,7 @@ mod view;
 
 pub use gpu::{DEFAULT_POOL_BYTES, GpuContext, GpuError, Residency, SliceRenderer};
 pub use image::{Diff, Image, ImageError};
+pub use overlay::{Edge, Overlay, OverlayMap, OverlayStyle, Sampling, Sign, composite};
 pub use palette::{PALETTE_SIZE, Palette};
 pub use shade::MAX_LEVELS;
 pub use view::{Colormap, Plane, View};
