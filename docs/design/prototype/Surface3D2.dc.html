@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>3D labels, take two</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer;padding:0}
+</style>
+</helmet>
+<div style="width: 1440px; height: 860px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 32px">
+
+  <section style="width: 330px; flex: none; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">3D LABELS · 第二版</span>
+    <span style="font-size: 20px; line-height: 1.45">标题条只留一句话：隐藏了几个。开关本身放到有空间、能滚动的地方。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">上一版的问题：标签芯片打断了标题条"一行等宽小字"的语言；标签一多就放不下。下面三个方向都能装下几十个标签，而且静止时 3D 视图上什么都不多。</span>
+    <sc-for list="{{opts}}" as="o" hint-placeholder-count="3">
+      <button onClick="{{o.pick}}" style="text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid {{o.border}}; background: {{o.bg}}">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: {{o.fg}}">{{o.name}}</span>
+        <span style="font-size: 12px; line-height: 1.5; color: {{o.sub}}">{{o.text}}</span>
+      </button>
+    </sc-for>
+    <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">建议 B + C：检查器里管理，⌥点击快速剥离。缩放控件（− 点阵 + 倍数）和 RESET 照上一版放在标题条右侧。</span>
+  </section>
+
+  <section style="flex: 1; min-width: 0; display: flex; gap: 16px">
+    <!-- 3D pane -->
+    <div style="position: relative; width: 640px; height: 560px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); overflow: hidden; background: #020202">
+      <div style="position: absolute; left: 0; top: 0; right: 0; height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 12px; background: #0C0C0C; border-bottom: 1px solid rgba(255,255,255,0.06); font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D; z-index: 2">
+        <span style="width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.3)"></span>
+        <span style="color: #F4F4F4; font-family: 'Geist', sans-serif; font-size: 12px; letter-spacing: 0">3D</span>
+        <span>{{summary}}</span>
+        <sc-if value="{{anyHidden}}" hint-placeholder-val="{{ false }}">
+          <button onClick="{{showAll}}" style="border: none; background: transparent; color: #F4F4F4; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; text-decoration: underline; text-underline-offset: 3px">SHOW ALL</button>
+        </sc-if>
+        <span style="flex: 1"></span>
+        <span>− ● ● ● ○ ○ +  1×</span>
+      </div>
+      <img src="/_blob/d15faf59a070e605915a37565124e473" alt="3D surface" style="position: absolute; left: 0; top: 32px; width: 640px; height: 528px; object-fit: contain">
+
+      <!-- A: dot column -->
+      <sc-if value="{{isA}}" hint-placeholder-val="{{ false }}">
+        <div onMouseEnter="{{openA}}" onMouseLeave="{{closeA}}" style="position: absolute; left: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 8px; background: {{aBg}}; max-height: 300px; overflow: hidden">
+          <sc-for list="{{labels}}" as="l" hint-placeholder-count="12">
+            <button aria-label="{{l.aria}}" onClick="{{l.toggle}}" style="display: flex; align-items: center; gap: 8px; height: 20px; border: none; background: transparent; color: {{l.fg}}; font-size: 11px">
+              <span style="width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; background: {{l.fill}}; border: 1.5px solid {{l.col}}"></span>
+              <sc-if value="{{aOpen}}" hint-placeholder-val="{{ false }}"><span style="white-space: nowrap">{{l.name}}</span></sc-if>
+            </button>
+          </sc-for>
+        </div>
+      </sc-if>
+
+      <!-- C: peel hint -->
+      <sc-if value="{{isC}}" hint-placeholder-val="{{ false }}">
+        <div style="position: absolute; left: 12px; bottom: 10px; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">⌥ CLICK A SURFACE · HIDE IT IN 3D</div>
+        <sc-for list="{{peel}}" as="p" hint-placeholder-count="3">
+          <button aria-label="{{p.aria}}" onClick="{{p.toggle}}" style="position: absolute; left: {{p.x}}px; top: {{p.y}}px; width: 26px; height: 26px; border-radius: 50%; border: 1px dashed rgba(255,255,255,0.35); background: transparent"></button>
+        </sc-for>
+      </sc-if>
+    </div>
+
+    <!-- B: inspector page -->
+    <div style="width: 280px; flex: none; display: flex; flex-direction: column; gap: 8px; opacity: {{bOpacity}}">
+      <div style="border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+        <div style="display: flex; align-items: center; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">
+          <span>05 / SURFACE QC</span><span style="flex: 1"></span><span style="color: #858787">{{shownCount}}</span>
+        </div>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787; margin-top: 4px">IN 3D</span>
+        <div style="display: flex; flex-direction: column; gap: 1px; max-height: 360px; overflow-y: auto">
+          <sc-for list="{{labels}}" as="l" hint-placeholder-count="12">
+            <button aria-label="{{l.aria}}" onClick="{{l.toggle}}" style="display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 8px; border-radius: 4px; border: none; background: transparent; color: {{l.fg}}; font-size: 12px; text-align: left">
+              <span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787; width: 18px">{{l.id}}</span>
+              <span style="width: 8px; height: 8px; border-radius: 2px; box-sizing: border-box; background: {{l.fill}}; border: 1.5px solid {{l.col}}"></span>
+              <span style="flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{l.name}}</span>
+              <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: {{l.stateC}}">{{l.state}}</span>
+            </button>
+          </sc-for>
+        </div>
+        <span style="font-size: 11px; line-height: 1.5; color: #858787">只影响 3D；切片里仍按标签表的眼睛显示。</span>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { opt: 'b', off: { 1: true }, aOpen: false }; }
+  renderVals() {
+    const s = this.state;
+    const names = [
+      ['CSF 边界', '#4D8DFF'], ['WM 边界', '#FF6A4D'], ['灰质 GM', '#39C08A'], ['海马', '#E5D33A'],
+      ['杏仁核', '#C77DFF'], ['丘脑', '#2B8A8C'], ['尾状核', '#FF9F1C'], ['壳核', '#9CC94A'],
+      ['血管', '#C8102E'], ['脑室', '#5A8DEE'], ['小脑皮层', '#B5838D'], ['脑干', '#8D99AE'],
+    ];
+    const labels = names.map(([name, col], i) => {
+      const id = i + 1, off = !!s.off[id];
+      return {
+        id: String(id).padStart(2, '0'), name, col,
+        fill: off ? 'transparent' : col,
+        fg: off ? '#858787' : '#F4F4F4',
+        state: off ? 'HIDDEN' : '',
+        stateC: '#858787',
+        aria: (off ? 'Show ' : 'Hide ') + name + ' in 3D',
+        toggle: () => this.setState({ off: { ...s.off, [id]: !off } }),
+      };
+    });
+    const hidden = Object.values(s.off).filter(Boolean).length;
+    const opt = (id, name, text) => {
+      const on = s.opt === id;
+      return { name, text, pick: () => this.setState({ opt: id }), bg: on ? '#F4F4F4' : 'transparent', fg: on ? '#040404' : '#F4F4F4', sub: on ? 'rgba(4,4,4,0.7)' : '#B1B3B3', border: on ? '#F4F4F4' : 'rgba(255,255,255,0.12)' };
+    };
+    // Three spots on the surface standing in for labels 1–3 (C).
+    const peel = [[300, 200, 1], [420, 330, 2], [250, 380, 3]].map(([x, y, id]) => ({ x, y, aria: 'Alt-click label ' + id, toggle: () => this.setState({ off: { ...s.off, [id]: !s.off[id] } }) }));
+    return {
+      opts: [
+        opt('a', 'A · DOT COLUMN 点列', '3D 视图左下角一列颜色点，一个点一个标签，空心 = 隐藏。鼠标移上去才展开名字；太多时滚动。'),
+        opt('b', 'B · INSPECTOR 检查器（建议）', '05 页加一段"IN 3D"：和标签表同样的行，可滚动，能放任意多。3D 视图上没有新东西。'),
+        opt('c', 'C · PEEL 剥离（建议叠加）', '在 3D 里按住 ⌥ 点击一层表面，就把这个标签从 3D 去掉；标题条出现 SHOW ALL。点一下就能剥开外层看里面。'),
+      ],
+      isA: s.opt === 'a', isC: s.opt === 'c' || s.opt === 'b',
+      aOpen: s.aOpen, aBg: s.aOpen ? 'rgba(10,10,10,0.86)' : 'transparent',
+      openA: () => this.setState({ aOpen: true }), closeA: () => this.setState({ aOpen: false }),
+      bOpacity: s.opt === 'b' ? 1 : 0.35,
+      labels, peel,
+      anyHidden: hidden > 0,
+      summary: hidden ? hidden + ' HIDDEN · 41K TRI' : 'ALL LABELS · 61K TRI',
+      showAll: () => this.setState({ off: {} }),
+      shownCount: (12 - hidden) + ' / 12',
+    };
+  }
+}
+</script>
+</body>
+</html>
