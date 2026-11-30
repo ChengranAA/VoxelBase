@@ -141,6 +141,35 @@ impl QuickAction {
         }
     }
 
+    /// The short English name (the ring has room for a word or two).
+    pub fn english(self) -> &'static str {
+        match self {
+            QuickAction::Tool(Tool::Navigate) => "Navigate",
+            QuickAction::Tool(Tool::Paint(BrushKind::Sphere)) => "Brush",
+            QuickAction::Tool(Tool::Paint(BrushKind::Adaptive)) => "Adaptive",
+            QuickAction::Tool(Tool::Paint(BrushKind::Geodesic)) => "Geodesic",
+            QuickAction::Tool(Tool::Grow) => "Grow",
+            QuickAction::Tool(Tool::Shrink) => "Shrink",
+            QuickAction::Tool(Tool::Fill) => "Fill",
+            QuickAction::Tool(Tool::Lasso) => "Lasso",
+            QuickAction::ToggleErase => "Erase",
+            QuickAction::ToggleThreeD => "2D/3D",
+            QuickAction::ToggleKeepOthers => "Protect",
+            QuickAction::Undo => "Undo",
+            QuickAction::Redo => "Redo",
+            QuickAction::Interpolate => "Interpolate",
+            QuickAction::NewLabel => "New label",
+            QuickAction::ToggleLayers => "Layers",
+            QuickAction::ToggleLabels => "Labels",
+            QuickAction::ToggleSurface => "3D",
+            QuickAction::ResetTilt => "Untilt",
+            QuickAction::ResetView => "Reset view",
+            QuickAction::NextConflict => "Conflict",
+            QuickAction::TopologyCheck => "Topology",
+            QuickAction::AddNote => "Note",
+        }
+    }
+
     /// Icon (see the shell's icon set).
     pub fn icon(self) -> &'static str {
         match self {

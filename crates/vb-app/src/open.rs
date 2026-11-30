@@ -67,10 +67,7 @@ pub fn open(
                 Some(l)
             }
             Ok(l) => {
-                warnings.push(format!(
-                    "分割 {:?} 与图像 {:?} 网格不一致，只打开了图像",
-                    l.dims.0, dims.0
-                ));
+                warnings.push(grid_mismatch(l.dims.0, dims.0));
                 None
             }
             Err(e) => {
@@ -120,10 +117,7 @@ fn labels_for(
     match vb_core::nifti::read_labels(p) {
         Ok(l) if l.dims == dims => (Some(l), Some(p.to_path_buf())),
         Ok(l) => {
-            warnings.push(format!(
-                "分割 {:?} 与图像 {:?} 网格不一致，只打开了图像",
-                l.dims.0, dims.0
-            ));
+            warnings.push(grid_mismatch(l.dims.0, dims.0));
             (None, None)
         }
         Err(e) => {
@@ -162,6 +156,17 @@ fn open_series(
         warnings,
         series: Some(Arc::new(series)),
     })
+}
+
+/// The warning when a segmentation does not fit its image.
+fn grid_mismatch(seg: [u32; 3], image: [u32; 3]) -> String {
+    if crate::i18n::english() {
+        format!(
+            "Segmentation grid {seg:?} does not match the image {image:?}; opened the image only"
+        )
+    } else {
+        format!("分割 {seg:?} 与图像 {image:?} 网格不一致，只打开了图像")
+    }
 }
 
 #[cfg(test)]

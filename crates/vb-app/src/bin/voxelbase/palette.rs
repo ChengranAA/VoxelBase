@@ -159,22 +159,28 @@ impl VoxelBase {
                 ShellCmd::ZoomIn => v.zoom_by(1.25),
                 ShellCmd::ZoomOut => v.zoom_by(0.8),
                 ShellCmd::About => {
-                    let text = format!(
-                        "VoxelBase {} · {} · 撤销 {} · 重做 {}",
-                        env!("CARGO_PKG_VERSION"),
-                        match self.backend.slots() {
-                            Some(n) => format!("GPU · {n} 块"),
-                            None => "CPU 渲染".to_string(),
-                        },
-                        v.seg.undo_depth(),
-                        v.seg.redo_depth()
-                    );
+                    let en = vb_app::i18n::english();
+                    let backend = match self.backend.slots() {
+                        Some(n) if en => format!("GPU · {n} bricks"),
+                        Some(n) => format!("GPU · {n} 块"),
+                        None => vb_app::i18n::tr("CPU 渲染", "CPU rendering").to_string(),
+                    };
+                    let (undo, redo) = (v.seg.undo_depth(), v.seg.redo_depth());
+                    let version = env!("CARGO_PKG_VERSION");
+                    let text = if en {
+                        format!("VoxelBase {version} · {backend} · undo {undo} · redo {redo}")
+                    } else {
+                        format!("VoxelBase {version} · {backend} · 撤销 {undo} · 重做 {redo}")
+                    };
                     return self.show_toast(text, true, cx);
                 }
                 ShellCmd::Gestures => {
                     return self.show_toast(
-                        "左键 十字线 / 绘制 · 中键或空格 快捷环 · ; 记录 · ⇧右键拖动 斜切 · ⌘滚轮 放大"
-                            .into(),
+                        self.tr(
+                            "左键 十字线 / 绘制 · 中键或空格 快捷环 · ; 记录 · ⇧右键拖动 斜切 · ⌘滚轮 放大",
+                            "Left click crosshair / draw · middle or Space ring · ; note · ⇧right drag tilt · ⌘wheel zoom",
+                        )
+                        .into(),
                         true,
                         cx,
                     );
@@ -273,8 +279,7 @@ impl VoxelBase {
             let fg = if sel { c(INK) } else { c(TEXT) };
             let sub = if sel { ca(INK, 0.6) } else { c(TEXT_4) };
             list = list.child(
-                div()
-                    .id(SharedId(format!("cmd-{i}")))
+                ui::hit(SharedId(format!("cmd-{i}")))
                     .h(px(38.0))
                     .px(px(10.0))
                     .flex()
@@ -348,7 +353,7 @@ impl VoxelBase {
                     }),
                 )
                 .child(
-                    ui::probe(div(), ui::Probe::Panel, "palette")
+                    ui::probe(div(), ui::Probe::Float, "palette")
                         .id("palette")
                         .absolute()
                         .left(px(cxm - w / 2.0))
@@ -379,7 +384,7 @@ impl VoxelBase {
                                 .child(div().flex_1().text_size(px(15.0)).child(
                                     if p.query.is_empty() && self.preedit.is_empty() {
                                         div().text_color(c(TEXT_4)).child(self.tr(
-                                            "▏搜索操作…  inten · 厚度 · next image",
+                                            "▏搜索操作…  强度 · 厚度 · 下一张",
                                             "▏Search commands…  intensity · thickness · next image",
                                         ))
                                     } else {
@@ -427,9 +432,8 @@ impl VoxelBase {
                 _ => cmd.code(),
             };
             row = row.child(
-                div()
-                    .id(SharedId(format!("pin-{}", cmd.code())))
-                    .px(px(8.0))
+                ui::hit(SharedId(format!("pin-{}", cmd.code())))
+                    .px(px(10.0))
                     .py(px(5.0))
                     .rounded(px(4.0))
                     .cursor_pointer()
@@ -453,8 +457,7 @@ impl VoxelBase {
     /// target (click the title to fold it back to the page dots).
     pub(crate) fn page(&self, n: u8, card: Div, cx: &mut Context<Self>) -> AnyElement {
         card.child(
-            div()
-                .id(SharedId(format!("fold-{n}")))
+            ui::hit(SharedId(format!("fold-{n}")))
                 .absolute()
                 .top_0()
                 .left_0()

@@ -314,6 +314,11 @@ impl VertexColors<'_> {
 /// A short description of an issue, for lists.
 pub fn describe_issue(kind: &IssueKind) -> String {
     match kind {
+        _ if crate::i18n::english() => match kind {
+            IssueKind::Handle { genus } => format!("Handle × {genus} (genus {genus})"),
+            IssueKind::Island { area_mm2 } => format!("Island {area_mm2:.1} mm²"),
+            IssueKind::NonManifold { count } => format!("Non-manifold edges × {count}"),
+        },
         IssueKind::Handle { genus } => format!("环柄 × {genus}（亏格 {genus}）"),
         IssueKind::Island { area_mm2 } => format!("孤岛 {area_mm2:.1} mm²"),
         IssueKind::NonManifold { count } => format!("非流形边 × {count}"),

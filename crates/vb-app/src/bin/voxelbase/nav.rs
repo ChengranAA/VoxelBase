@@ -242,7 +242,8 @@ impl VoxelBase {
             }
             Ok(Err(e)) => {
                 self.nav.opening = None;
-                self.show_toast(format!("打开失败：{e}"), false, cx);
+                let failed = self.tr("打开失败：", "Could not open: ");
+                self.show_toast(format!("{failed}{e}"), false, cx);
                 false
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -272,7 +273,10 @@ impl VoxelBase {
             .and_then(|opts| match Session::start(opts, &*o.source, &mut viewer) {
                 Ok(s) => Some(s),
                 Err(e) => {
-                    warnings.push(format!("协作：{e}"));
+                    warnings.push(format!(
+                        "{}{e}",
+                        vb_app::i18n::tr("协作：", "Collaboration: ")
+                    ));
                     None
                 }
             });
@@ -675,8 +679,7 @@ impl VoxelBase {
             let sessions: BTreeSet<&str> =
                 idx.iter().map(|&i| ws.images[i].session.as_str()).collect();
             tree = tree.child(
-                div()
-                    .id(SharedId(format!("grp-{key}")))
+                ui::hit(SharedId(format!("grp-{key}")))
                     .h(px(30.0))
                     .px(px(6.0))
                     .flex()
@@ -761,7 +764,7 @@ impl VoxelBase {
         let foot_btn = |id: &'static str, label: &'static str| {
             ui::raised(id, 4.0)
                 .h(px(28.0))
-                .px(px(8.0))
+                .px(px(10.0))
                 .flex()
                 .items_center()
                 .text_color(c(TEXT))
@@ -835,12 +838,11 @@ impl VoxelBase {
             _ => (e.name.stem.clone(), String::new()),
         };
         let path = e.path.clone();
-        let mut row = div()
-            .id(SharedId(format!("file-{i}")))
+        let mut row = ui::hit(SharedId(format!("file-{i}")))
             .group(SharedString::from(format!("file-{i}")))
             .ml(px(18.0))
             .min_h(px(32.0))
-            .px(px(8.0))
+            .px(px(10.0))
             .flex()
             .flex_none()
             .flex_col()
@@ -962,8 +964,7 @@ impl VoxelBase {
         for (k, (name, meta, choice, on)) in options.into_iter().enumerate() {
             let path = path.clone();
             card = card.child(
-                div()
-                    .id(SharedId(format!("seg-{k}")))
+                ui::hit(SharedId(format!("seg-{k}")))
                     .min_h(px(28.0))
                     .px(px(4.0))
                     .flex()
@@ -1010,17 +1011,16 @@ impl VoxelBase {
             .flex_col()
             .gap(px(14.0))
             .child(ui::mono("07 / files", 11.0).text_color(c(TEXT_3)))
-            .child(div().text_size(px(15.0)).line_height(px(21.0)).child(self.tr("打开一个文件夹，逐个分割其中的图像。", "Open a folder to segment its images.")))
+            .child(div().text_size(px(15.0)).line_height(px(21.0)).child(ui::prose(self.tr("打开一个文件夹，逐个分割其中的图像。", "Open a folder to segment its images."))))
             .child(
                 div()
                     .text_size(px(12.0))
                     .line_height(px(18.0))
                     .text_color(c(TEXT_2))
-                    .child(self.tr("含 dataset_description.json 的文件夹按 BIDS 显示：受试者 → 会话 → 数据类型，分割存到 derivatives/voxelbase。", "Folders with dataset_description.json follow the BIDS hierarchy. Segmentations are saved in derivatives/voxelbase.")),
+                    .child(ui::prose(self.tr("含 dataset_description.json 的文件夹按 BIDS 显示：受试者 → 会话 → 数据类型，分割存到 derivatives/voxelbase。", "Folders with dataset_description.json follow the BIDS hierarchy. Segmentations are saved in derivatives/voxelbase."))),
             )
             .child(
-                div()
-                    .id("nav-open-empty")
+                ui::hit("nav-open-empty")
                     .h(px(40.0))
                     .flex()
                     .items_center()
@@ -1070,7 +1070,7 @@ impl VoxelBase {
                     });
                 match self.preferences.language {
                     super::workspace_menu::Language::Chinese => {
-                        format!("{} 还有未保存的修改。打开 {target} 之前：", self.title)
+                        format!("{} 还有未保存的修改。打开 {target} 之前：", self.title) // i18n: pair
                     }
                     super::workspace_menu::Language::English => format!(
                         "{} has unsaved edits. Save before opening {target}?",
@@ -1106,7 +1106,7 @@ impl VoxelBase {
                 .when(!returning, |d| d.top(px(r.y as f32 / s + 8.0)))
                 .w(px(300.0))
                 .child(
-                    div()
+                    ui::probe(div(), ui::Probe::Float, "guard")
                         .id("guard")
                         .occlude()
                         .p(px(14.0))
@@ -1134,7 +1134,7 @@ impl VoxelBase {
                             div()
                                 .text_size(px(13.0))
                                 .line_height(px(19.0))
-                                .child(message),
+                                .child(ui::prose(&message)),
                         )
                         .child(
                             ui::probe_button(div(), "guard-save")
@@ -1204,7 +1204,7 @@ impl VoxelBase {
 /// Header title and geometry for a viewer.
 pub(crate) fn describe(viewer: &Viewer, image: Option<&Path>) -> (String, String) {
     let title = image.and_then(|p| p.file_name()).map_or_else(
-        || "合成 MP2RAGE 体模".to_string(),
+        || vb_app::i18n::tr("合成 MP2RAGE 体模", "Synthetic MP2RAGE phantom").to_string(),
         |n| n.to_string_lossy().to_string(),
     );
     let sp = viewer.image.spacing();

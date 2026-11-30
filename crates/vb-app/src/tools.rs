@@ -342,8 +342,15 @@ impl Viewer {
             }
         }
         let op = self.commit_label(voxels, label);
+        let english = crate::i18n::english();
         self.notice = Some(match &op {
+            Some(op) if english => format!(
+                "Interpolated {} voxels ({} slices drawn)",
+                op.writes.len(),
+                keys.len()
+            ),
             Some(op) => format!("插值：{} 个体素（{} 层已画）", op.writes.len(), keys.len()),
+            None if english => format!("Interpolation: label {label} has no gaps between slices"),
             None => format!("插值：标签 {label} 没有可填的层间空隙"),
         });
         op
@@ -390,11 +397,12 @@ impl Viewer {
         self.mark_dirty(writes.iter().map(|&(v, _)| BrickCoord::of(v)));
         let op = self.seg.commit(writes);
         self.outbox.push(op.clone());
-        self.notice = Some(format!(
-            "{} → {}：{n} 个体素",
-            self.label_name(source),
-            self.label_name(target)
-        ));
+        let (a, b) = (self.label_name(source), self.label_name(target));
+        self.notice = Some(if crate::i18n::english() {
+            format!("{a} → {b}: {n} voxels")
+        } else {
+            format!("{a} → {b}：{n} 个体素")
+        });
         Some(op)
     }
 }

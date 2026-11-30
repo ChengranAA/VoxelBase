@@ -220,7 +220,7 @@ impl Viewer {
             conflict_focus: None,
             line_from: None,
             lasso: None,
-            user_name: std::env::var("USER").unwrap_or_else(|_| "我".into()),
+            user_name: std::env::var("USER").unwrap_or_else(|_| "我".into()), // i18n: data
             note_outbox: Vec::new(),
             incoming_notes: Vec::new(),
             note_focus: None,

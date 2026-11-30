@@ -13,6 +13,7 @@ pub mod dots;
 pub mod dots3d;
 mod edit;
 pub mod files;
+pub mod i18n;
 mod labels;
 mod layout;
 mod notes;

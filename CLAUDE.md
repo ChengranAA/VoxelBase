@@ -14,6 +14,8 @@ Standing rules (details in HANDOFF §1):
 - Native window; match colours only. Reply in Chinese by default.
 - "可以不是最好用的，但一定要是最好看的": calm by default, details on demand.
 - Keep HANDOFF.md current when progress or plans change.
+- Every interface string is bilingual: `tr(中文, English)`; body text goes
+  through `ui::prose`; run the UI lint (both languages) after UI changes.
 - Work on `main` (the old C version is on `legacy`).
 - Before committing: `cargo test --workspace` and
   `cargo clippy --workspace --all-targets` clean.

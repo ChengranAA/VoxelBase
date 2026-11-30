@@ -858,8 +858,7 @@ impl VoxelBase {
 
         // Composer: label, input, POST.
         let typing = self.composing.as_ref();
-        let input = div()
-            .id("note-input")
+        let input = ui::hit("note-input")
             .flex_1()
             .min_w_0()
             .min_h(px(40.0))
@@ -894,8 +893,7 @@ impl VoxelBase {
                 }
                 cx.notify();
             }));
-        let post = div()
-            .id("note-post")
+        let post = ui::hit("note-post")
             .h(px(40.0))
             .px(px(12.0))
             .flex()
@@ -1038,8 +1036,7 @@ impl VoxelBase {
                                 .child(ui::mono("go to", 11.0)),
                         )
                         .child(
-                            div()
-                                .id(done_id)
+                            ui::hit(done_id)
                                 .h(px(28.0))
                                 .px(px(10.0))
                                 .flex()
@@ -1071,16 +1068,19 @@ impl VoxelBase {
             body = body.child(row);
         }
         if shown == 0 {
-            body = body.child(div().text_size(px(12.0)).text_color(c(TEXT_3)).child(
-                match filter {
-                    0 => self.tr(
-                        "没有待处理的记录 · 发现问题时在十字线处留言，同事会收到提醒",
-                        "No open notes. Leave a note at the crosshair to alert teammates.",
-                    ),
-                    1 => self.tr("没有点名给你的记录", "No notes addressed to you."),
-                    _ => self.tr("还没有已解决的记录", "No resolved notes yet."),
-                },
-            ));
+            body = body.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(c(TEXT_3))
+                    .child(ui::prose(match filter {
+                        0 => self.tr(
+                            "没有待处理的记录 · 发现问题时在十字线处留言，同事会收到提醒",
+                            "No open notes. Leave a note at the crosshair to alert teammates.",
+                        ),
+                        1 => self.tr("没有点名给你的记录", "No notes addressed to you."),
+                        _ => self.tr("还没有已解决的记录", "No resolved notes yet."),
+                    })),
+            );
         }
         ui::card()
             .child(ui::section_head(
@@ -1370,10 +1370,7 @@ impl VoxelBase {
         let name = if v.edit.erase {
             self.tr("擦除", "Erase").to_string()
         } else {
-            v.label_name(v.edit.label)
-                .chars()
-                .take(7)
-                .collect::<String>()
+            vb_app::i18n::clip(&v.label_name(v.edit.label), 12)
         };
         let readout = at(cx0 - cr, cy0 - cr, 2.0 * cr, 2.0 * cr)
             .rounded(px(cr as f32))
@@ -1527,7 +1524,11 @@ impl VoxelBase {
         out = out.child(slot_el(
             q::SETTINGS_ANGLE,
             "gear",
-            if m.editing.is_some() { "完成" } else { "" },
+            if m.editing.is_some() {
+                vb_app::i18n::tr("完成", "Done")
+            } else {
+                ""
+            },
             m.editing.is_some(),
             m.hover == Hit::Settings,
         ));
@@ -1558,7 +1559,15 @@ impl VoxelBase {
                                 .text_size(px(12.0))
                                 .text_color(c(if sel.is_some() { TEXT } else { TEXT_3 }))
                                 .child(match sel {
-                                    None => "自定义 · 先点选环上的一个位置".to_string(),
+                                    None => self
+                                        .tr(
+                                            "自定义 · 先点选环上的一个位置",
+                                            "Customise · pick a slot on the ring",
+                                        )
+                                        .to_string(),
+                                    Some(i) if vb_app::i18n::english() => {
+                                        format!("Slot {} · choose what goes here", i + 1)
+                                    }
                                     Some(i) => format!("位置 {} · 选择要放的功能", i + 1),
                                 }),
                         ),
@@ -1638,7 +1647,7 @@ impl VoxelBase {
             let mut nudge = |id: &'static str, label: &'static str, f: fn(&mut (f32, f32), f32)| {
                 ui::raised(id, 7.0)
                     .h(px(26.0))
-                    .px(px(8.0))
+                    .px(px(10.0))
                     .flex()
                     .items_center()
                     .text_size(px(12.0))
@@ -1685,6 +1694,7 @@ impl VoxelBase {
             ui::raised(id, 4.0)
                 .flex_1()
                 .h(px(30.0))
+                .px(px(10.0))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1699,14 +1709,14 @@ impl VoxelBase {
             .gap(px(6.0))
             .child(ui::caption("label ops"))
             .child(
+                action("act-interp", "INTERPOLATE", "Z").on_click(Self::act(cx, |v| {
+                    v.interpolate_label();
+                })),
+            )
+            .child(
                 div()
                     .flex()
                     .gap(px(6.0))
-                    .child(
-                        action("act-interp", "INTERPOLATE", "Z").on_click(Self::act(cx, |v| {
-                            v.interpolate_label();
-                        })),
-                    )
                     .child(
                         action("act-merge", "MERGE BLOB", "").on_click(Self::act(cx, |v| {
                             v.merge_label_at_cursor(true);
@@ -1722,7 +1732,7 @@ impl VoxelBase {
                 div()
                     .text_size(px(11.0))
                     .text_color(c(TEXT_3))
-                    .child(self.tr("合并/替换：把十字线处的标签改成当前标签（擦除模式下删除）", "Merge or replace the label at the crosshair with the current label. Erase removes it.")),
+                    .child(ui::prose(self.tr("合并/替换：把十字线处的标签改成当前标签（擦除模式下删除）", "Merge or replace the label at the crosshair with the current label. Erase removes it."))),
             )
     }
 
@@ -1746,8 +1756,7 @@ impl VoxelBase {
                 .filter(|(r, _)| *r == id)
                 .map(|(_, t)| t.clone());
             let toggle = |name: &'static str, icon: &'static str, active: bool| {
-                div()
-                    .id(SharedId(format!("{name}-{id}")))
+                ui::hit(SharedId(format!("{name}-{id}")))
                     .size(px(22.0))
                     .rounded(px(4.0))
                     .flex()
@@ -1773,9 +1782,11 @@ impl VoxelBase {
                     .flex()
                     .items_center()
                     .child(if t.is_empty() {
-                        div()
-                            .text_color(c(TEXT_3))
-                            .child(format!("{}▏ 输入新名称，回车确认", info.name))
+                        div().text_color(c(TEXT_3)).child(format!(
+                            "{}▏ {}",
+                            vb_app::i18n::label_name(&info.name),
+                            self.tr("输入新名称，回车确认", "type a new name, Enter to confirm")
+                        ))
                     } else {
                         div().child(format!("{t}{}▏", self.preedit))
                     })
@@ -1786,8 +1797,12 @@ impl VoxelBase {
                     .items_center()
                     .gap(px(8.0))
                     .overflow_hidden()
+                    // A long name gives way (ellipsis); the tag stays whole.
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_color(c(if !info.visible {
                                 TEXT_4
                             } else if on {
@@ -1795,17 +1810,15 @@ impl VoxelBase {
                             } else {
                                 TEXT
                             }))
-                            .child(info.name.clone()),
+                            .child(vb_app::i18n::label_name(&info.name).into_owned()),
                     )
-                    .child(div().flex_1())
-                    .children(on.then(|| ui::mono("active", 9.0).text_color(c(TEXT_4))))
+                    .children(on.then(|| ui::mono("active", 9.0).flex_none().text_color(c(TEXT_4))))
                     .into_any_element(),
             };
-            let mut row = div()
-                .id(SharedId(format!("label-{id}")))
+            let mut row = ui::hit(SharedId(format!("label-{id}")))
                 .relative()
                 .h(px(34.0))
-                .px(px(8.0))
+                .px(px(10.0))
                 .flex()
                 .items_center()
                 .gap(px(10.0))
@@ -1822,8 +1835,7 @@ impl VoxelBase {
                         .child(format!("{id:02}")),
                 )
                 .child(
-                    div()
-                        .id(SharedId(format!("swatch-{id}")))
+                    ui::hit(SharedId(format!("swatch-{id}")))
                         .child(ui::swatch(rgb(info.color), false))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
@@ -1883,14 +1895,17 @@ impl VoxelBase {
         }
         let action = |id: &'static str, label: &'static str| {
             ui::raised(id, 4.0)
+                .flex_1()
                 .h(px(30.0))
-                .px(px(8.0))
+                .px(px(10.0))
                 .flex()
                 .items_center()
+                .justify_center()
                 .text_color(c(TEXT))
                 .child(ui::mono(label, 10.0))
         };
         let selected = e.label;
+        // Two pairs: edit the table, move it in and out of files.
         rows.child(
             div()
                 .mt(px(4.0))
@@ -1910,8 +1925,12 @@ impl VoxelBase {
                         this.renaming = None;
                         this.changed(cx);
                     },
-                )))
-                .child(div().flex_1())
+                ))),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(6.0))
                 .child(action("label-import", "IMPORT").on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
                         this.import_label_table(cx);
@@ -1942,7 +1961,9 @@ impl VoxelBase {
             };
             let _ = this.update(cx, |this: &mut VoxelBase, cx| {
                 let msg = match this.viewer.load_label_table(&path) {
+                    Ok(n) if vb_app::i18n::english() => (format!("Imported {n} labels"), true),
                     Ok(n) => (format!("已导入 {n} 个标签"), true),
+                    Err(e) if vb_app::i18n::english() => (format!("Import failed: {e}"), false),
                     Err(e) => (format!("导入失败：{e}"), false),
                 };
                 this.show_toast(msg.0, msg.1, cx);
@@ -1968,7 +1989,11 @@ impl VoxelBase {
             let Ok(Ok(Some(path))) = rx.await else { return };
             let _ = this.update(cx, |this: &mut VoxelBase, cx| {
                 let msg = match this.viewer.save_label_table(&path) {
+                    Ok(()) if vb_app::i18n::english() => {
+                        (format!("Label table exported: {}", path.display()), true)
+                    }
                     Ok(()) => (format!("标签表已导出：{}", path.display()), true),
+                    Err(e) if vb_app::i18n::english() => (format!("Export failed: {e}"), false),
                     Err(e) => (format!("导出失败：{e}"), false),
                 };
                 this.show_toast(msg.0, msg.1, cx);
@@ -2072,6 +2097,10 @@ impl VoxelBase {
                 ((r as u32) << 16) | ((g as u32) << 8) | b as u32
             };
             let (left, right) = match mode {
+                Coloring::Curvature if vb_app::i18n::english() => (
+                    format!("concave {lo:+.1}"),
+                    format!("convex {hi:+.1} {unit}"),
+                ),
                 Coloring::Curvature => (format!("凹 {lo:+.1}"), format!("凸 {hi:+.1} {unit}")),
                 _ => (format!("{lo:.0}"), format!("{hi:.0} {unit}")),
             };
@@ -2079,9 +2108,13 @@ impl VoxelBase {
                 Coloring::Thickness if self.thickness_busy() => {
                     Some(self.tr("正在计算厚度…", "Computing thickness…").to_string())
                 }
-                Coloring::Thickness => v
-                    .thickness_at_cursor()
-                    .map(|t| format!("十字线处 {t:.2} mm")),
+                Coloring::Thickness => v.thickness_at_cursor().map(|t| {
+                    if vb_app::i18n::english() {
+                        format!("{t:.2} mm at the crosshair")
+                    } else {
+                        format!("十字线处 {t:.2} mm")
+                    }
+                }),
                 _ => None,
             };
             body = body.child(
@@ -2114,11 +2147,19 @@ impl VoxelBase {
             Some((t, stale)) => {
                 let genus: u32 = t.components.iter().filter_map(|c| c.genus).sum();
                 (
-                    format!(
-                        "{} 个组件 · 亏格 {genus} · 坏边 {}",
-                        t.components.len(),
-                        t.bad_edges
-                    ),
+                    if vb_app::i18n::english() {
+                        format!(
+                            "{} components · genus {genus} · {} bad edges",
+                            t.components.len(),
+                            t.bad_edges
+                        )
+                    } else {
+                        format!(
+                            "{} 个组件 · 亏格 {genus} · 坏边 {}",
+                            t.components.len(),
+                            t.bad_edges
+                        )
+                    },
                     t.issues.clone(),
                     stale,
                 )
@@ -2153,7 +2194,7 @@ impl VoxelBase {
                         .text_size(px(11.0))
                         .text_color(c(if stale { TEXT } else { TEXT_2 }))
                         .child(if stale {
-                            format!("{summary} · 已过期")
+                            format!("{summary} · {}", self.tr("已过期", "out of date"))
                         } else {
                             summary
                         }),
@@ -2165,10 +2206,9 @@ impl VoxelBase {
         for (k, issue) in issues.into_iter().enumerate().take(6) {
             let on = focus == Some(k);
             list = list.child(
-                div()
-                    .id(SharedId(format!("issue-{k}")))
+                ui::hit(SharedId(format!("issue-{k}")))
                     .h(px(26.0))
-                    .px(px(8.0))
+                    .px(px(10.0))
                     .rounded(px(6.0))
                     .flex()
                     .items_center()
@@ -2200,7 +2240,11 @@ impl VoxelBase {
                     .px(px(8.0))
                     .text_size(px(11.0))
                     .text_color(c(TEXT_3))
-                    .child(format!("另有 {} 处 · 按 Q 逐个查看", n - 6)),
+                    .child(if vb_app::i18n::english() {
+                        format!("{} more · press Q to step through", n - 6)
+                    } else {
+                        format!("另有 {} 处 · 按 Q 逐个查看", n - 6)
+                    }),
             );
         }
         ui::card()
@@ -2431,9 +2475,7 @@ impl VoxelBase {
             )
             .child(div().flex_1())
             .child(
-                div()
-                    .id("glyph")
-                    .map(|d| ui::probe_button(d, "glyph"))
+                ui::hit("glyph")
                     .flex()
                     .items_center()
                     .gap(px(10.0))
@@ -2548,9 +2590,7 @@ impl VoxelBase {
         .child(div().flex_1())
         .child(
             // Quick ring: opens over the centre of the active view.
-            div()
-                .id("t-ring")
-                .map(|d| ui::probe_button(d, "t-ring"))
+            ui::hit("t-ring")
                 .size(px(32.0))
                 .rounded(px(16.0))
                 .border_1()
@@ -2682,7 +2722,11 @@ impl VoxelBase {
                     .text_size(px(12.0))
                     .text_color(c(TEXT))
                     .child(ui::dot(c(LIVE), 6.0))
-                    .child(format!("当前标签 {}（不在标签表中，数字键 1–9）", e.label)),
+                    .child(if vb_app::i18n::english() {
+                        format!("Label {} (not in the table; keys 1–9)", e.label)
+                    } else {
+                        format!("当前标签 {}（不在标签表中，数字键 1–9）", e.label)
+                    }),
             );
         }
         let tool_body = div()
@@ -2697,7 +2741,7 @@ impl VoxelBase {
                         .text_size(px(12.0))
                         .line_height(px(18.0))
                         .text_color(c(TEXT_3))
-                        .child(self.tr("导航：点击移动十字线。选一个绘制工具（B / A / G …）开始编辑，或 ⌘K 搜索所有操作。", "Click to move the crosshair. Choose a tool (B / A / G …) to edit, or press ⌘K to search commands.")),
+                        .child(ui::prose(self.tr("导航：点击移动十字线。选一个绘制工具（B\u{a0}/\u{a0}A\u{a0}/\u{a0}G\u{a0}…）开始编辑，或 ⌘K 搜索所有操作。", "Click to move the crosshair. Choose a tool (B\u{a0}/\u{a0}A\u{a0}/\u{a0}G\u{a0}…) to edit, or press ⌘K to search commands."))),
                 )
             })
             .when(show(Opt::Size), |d| d.child(
@@ -2762,8 +2806,7 @@ impl VoxelBase {
             .when(show(Opt::LabelOps), |d| d.child(self.label_actions(cx)))
             .when(more_n > 0, |d| {
                 d.child(
-                    div()
-                        .id("tool-more")
+                    ui::hit("tool-more")
                         .h(px(32.0))
                         .px(px(10.0))
                         .flex()
@@ -3003,7 +3046,11 @@ impl VoxelBase {
                             .text_size(px(12.0))
                             .text_color(c(TEXT))
                             .child(ui::dot(c(LIVE), 6.0).mt(px(5.0)))
-                            .child(format!("离线：{why} · 编辑已保存在本地，重连后自动同步")),
+                            .child(if vb_app::i18n::english() {
+                                format!("Offline: {why} · edits are kept here and sync when back")
+                            } else {
+                                format!("离线：{why} · 编辑已保存在本地，重连后自动同步")
+                            }),
                     );
                 }
                 if let Some(e) = &s.error {
@@ -3014,7 +3061,7 @@ impl VoxelBase {
                             .text_size(px(12.0))
                             .text_color(c(TEXT))
                             .child(ui::dot(c(LIVE), 6.0).mt(px(5.0)))
-                            .child(format!("服务器：{e}")),
+                            .child(format!("{}{e}", self.tr("服务器：", "Server: "))),
                     );
                 }
                 list.child(self.conflict_panel(cx))
@@ -3076,9 +3123,7 @@ impl VoxelBase {
             .gap(px(2.0))
             .children(pages.into_iter().map(|(n, name, alert)| {
                 let on = open == n;
-                div()
-                    .id(SharedId(format!("page-{n}")))
-                    .map(|d| ui::probe_button(d, format!("page-{n}")))
+                ui::hit(SharedId(format!("page-{n}")))
                     .relative()
                     .h(px(40.0))
                     .flex()
@@ -3351,7 +3396,11 @@ impl VoxelBase {
                 let depth = match v.layer_field() {
                     Some(f) => match f.depth(p) {
                         Some(d) => {
-                            format!("第 {} / {} 层 · {:.2}", f.layer(p), f.params().layers, d)
+                            if vb_app::i18n::english() {
+                                format!("Layer {} / {} · {:.2}", f.layer(p), f.params().layers, d)
+                            } else {
+                                format!("第 {} / {} 层 · {:.2}", f.layer(p), f.params().layers, d)
+                            }
                         }
                         None => self.tr("不在皮层内", "Outside the cortex").into(),
                     },
@@ -4008,9 +4057,7 @@ impl VoxelBase {
     /// FIT: back to the whole slice (paper while already there).
     fn zoom_fit(&self, i: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let fit = (self.viewer.zoom - 1.0).abs() < 1e-6;
-        div()
-            .id(SharedId(format!("zf-{i}")))
-            .map(|d| ui::probe_button(d, format!("zf-{i}")))
+        ui::hit(SharedId(format!("zf-{i}")))
             .flex_none()
             .h(px(16.0))
             .px(px(5.0))
@@ -4519,6 +4566,9 @@ impl Render for VoxelBase {
                         .children(self.frames(&layout, cx))
                 }
             })
+            // The 4D timeline belongs to the workspace: under every
+            // floating card, menu and overlay.
+            .children((!self.start).then(|| self.timeline(&layout, cx)).flatten())
             .children(toast)
             .children(self.ask_card(cx))
             .children(self.workspace_menu_panel(&layout, cx))
@@ -4528,7 +4578,6 @@ impl Render for VoxelBase {
             .children(self.guard_card(&layout, cx))
             .children(self.quick_overlay(window, cx))
             .children(self.palette_overlay(&layout, cx))
-            .children((!self.start).then(|| self.timeline(&layout, cx)).flatten())
             .children(self.text_input(cx))
             .when(ui::probing(), |d| d.child(ui::probe_flush()))
     }
@@ -4707,8 +4756,7 @@ impl VoxelBase {
                                 .child(div().text_size(px(13.0)).line_height(px(18.0)).child(text)),
                         )
                         .child(
-                            div()
-                                .id("ask-go")
+                            ui::hit("ask-go")
                                 .border_b_1()
                                 .border_color(c(INK))
                                 .cursor_pointer()

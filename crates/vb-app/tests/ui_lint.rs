@@ -132,6 +132,13 @@ impl Dump {
         self.probes.iter().filter(move |p| p.kind == kind)
     }
 
+    /// Panels, floating ones included.
+    fn panels(&self) -> impl Iterator<Item = &Probe> {
+        self.probes
+            .iter()
+            .filter(|p| p.kind == "Panel" || p.kind == "Float")
+    }
+
     fn button(&self, id: &str) -> Option<&Probe> {
         self.of("Button").find(|p| p.id == id)
     }
@@ -163,9 +170,18 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
     let scrolls: Vec<&Probe> = d.of("Scroll").collect();
     let tips: Vec<&Probe> = d.of("Tip").collect();
     // Tooltips float by design; their own text is not checked.
+    // Floating panels (menus, the palette) are painted after what they
+    // cover: a label painted before a panel that overlaps it is under it.
+    let under = |p: &Probe| {
+        let at = d.probes.iter().position(|q| std::ptr::eq(q, p)).unwrap();
+        d.probes[at + 1..].iter().any(|q| {
+            matches!(q.kind.as_str(), "Panel" | "Float" | "Overlay") && q.b.overlap(&p.b) > 0.0
+        })
+    };
     let texts: Vec<&Probe> = d
         .of("Text")
         .filter(|p| p.b.w > 0.5)
+        .filter(|p| !under(p))
         .filter(|p| {
             let (x, y) = p.b.centre();
             !tips
@@ -180,8 +196,11 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
             .iter()
             .any(|c| c.b.contains(&p.m, 1.0) && p.m.contains(&c.b.intersect(&win), 1.0))
             || scrolls.iter().any(|c| {
+                // Scrolled out at the top or bottom of the scroll area
+                // (sideways is never on purpose).
+                let view = c.b.intersect(&win);
                 c.b.contains(&p.m, 1.0)
-                    && p.m.contains(&c.b.intersect(&win), 1.0)
+                    && ((p.m.y - view.y).abs() < 1.0 || (p.m.bottom() - view.bottom()).abs() < 1.0)
                     && p.b.x >= p.m.x - TOL
                     && p.b.right() <= p.m.right() + TOL
             })
@@ -194,7 +213,7 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
         // order: the last one drawn) must hold it.
         let (cx, cy) = t.b.centre();
         let panel = d
-            .of("Panel")
+            .panels()
             .filter(|p| cx > p.b.x && cx < p.b.right() && cy > p.b.y && cy < p.b.bottom())
             .last();
         if let Some(p) = panel
@@ -257,6 +276,28 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
             }
         }
     }
+    // A floating card or menu stays on top: nothing painted after it may
+    // overlap it, except what it holds.
+    for (i, f) in d.probes.iter().enumerate() {
+        if f.kind != "Float" {
+            continue;
+        }
+        for q in &d.probes[i + 1..] {
+            if matches!(
+                q.kind.as_str(),
+                "Panel" | "Float" | "Overlay" | "Image" | "Text" | "Button"
+            ) && f.b.overlap(&q.b) > 4.0
+                && !f.b.contains(&q.b, 0.5)
+            {
+                out.push(format!(
+                    "{ctx}: {} {:?} painted over the floating {:?}",
+                    q.kind.to_lowercase(),
+                    q.id,
+                    f.id
+                ));
+            }
+        }
+    }
     for o in d.of("Overlay") {
         for im in d.of("Image") {
             if o.b.overlap(&im.b) > 0.0 {
@@ -276,7 +317,7 @@ fn lint_pixels(d: &Dump, shot: &vb_render::Image, ctx: &str) -> Vec<String> {
         .filter(|p| {
             matches!(
                 p.kind.as_str(),
-                "Panel" | "Image" | "Region" | "Overlay" | "Tip" | "Scroll" | "Clip"
+                "Panel" | "Float" | "Image" | "Region" | "Overlay" | "Tip" | "Scroll" | "Clip"
             )
         })
         .map(|p| R {
@@ -319,6 +360,194 @@ fn lint_pixels(d: &Dump, shot: &vb_render::Image, ctx: &str) -> Vec<String> {
     }
 }
 
+/// Breathing room inside buttons, read from the pixels: the box of
+/// everything drawn inside a button (text, icon, dots — probed or not)
+/// against the button's visible frame.
+///
+/// The button's own colour is the median of a ring just inside its
+/// border; "ink" is any pixel inside the border that differs from it. A
+/// button with no frame of its own (no border, no fill: a clickable area
+/// in a card) is measured against the panel it sits in instead.
+///
+/// Text needs more room at its sides than an icon: a label closer than
+/// 10 px to its button's edge reads as crammed.
+const ROOM_TEXT: f32 = 10.0;
+const ROOM_ICON: f32 = 6.0;
+const ROOM_Y: f32 = 5.0;
+
+#[derive(Debug, Clone, Copy)]
+struct Room {
+    l: f32,
+    r: f32,
+    t: f32,
+    b: f32,
+    /// Measured against the enclosing panel (the button has no frame).
+    panel: bool,
+    /// The ink is wider than tall, like a line of text.
+    text: bool,
+}
+
+/// Median colour of the pixels at `ring` px from the box's edge (negative:
+/// outside), corners left out.
+fn ring_colour(shot: &vb_render::Image, b: &R, ring: i32) -> Option<[i32; 3]> {
+    let (x0, y0) = (
+        b.x.ceil() as i32 - ring.min(0).abs(),
+        b.y.ceil() as i32 - ring.min(0).abs(),
+    );
+    let (x1, y1) = (
+        b.right().floor() as i32 + ring.min(0).abs(),
+        b.bottom().floor() as i32 + ring.min(0).abs(),
+    );
+    let d = ring.max(0);
+    let (w, h) = (shot.width as i32, shot.height as i32);
+    let mut v = [Vec::new(), Vec::new(), Vec::new()];
+    let mut push = |x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= w || y >= h {
+            return;
+        }
+        let k = ((y * w + x) * 4) as usize;
+        for (c, ch) in v.iter_mut().enumerate() {
+            ch.push(shot.rgba[k + c] as i32);
+        }
+    };
+    let corner = 6;
+    for x in x0 + corner..x1 - corner {
+        push(x, y0 + d);
+        push(x, y1 - 1 - d);
+    }
+    for y in y0 + corner..y1 - corner {
+        push(x0 + d, y);
+        push(x1 - 1 - d, y);
+    }
+    if v[0].is_empty() {
+        return None;
+    }
+    Some(v.map(|mut c| {
+        c.sort_unstable();
+        c[c.len() / 2]
+    }))
+}
+
+fn colour_diff(a: [i32; 3], b: [i32; 3]) -> i32 {
+    (0..3).map(|k| (a[k] - b[k]).abs()).max().unwrap()
+}
+
+/// Room around the ink of one button, or None when nothing is drawn in
+/// it (or it is hidden under something painted later).
+fn room(d: &Dump, shot: &vb_render::Image, i: usize) -> Option<Room> {
+    let p = &d.probes[i];
+    let win = R {
+        x: 0.0,
+        y: 0.0,
+        w: shot.width as f32,
+        h: shot.height as f32,
+    };
+    let v = p.b.intersect(&p.m).intersect(&win);
+    // Only whole, visible buttons big enough to hold something.
+    if v.w + 0.5 < p.b.w || v.h + 0.5 < p.b.h || p.b.w < 10.0 || p.b.h < 10.0 {
+        return None;
+    }
+    // Something floating painted later over it (menus, cards, tooltips).
+    let covered = d.probes[i + 1..].iter().any(|q| {
+        matches!(q.kind.as_str(), "Panel" | "Float" | "Overlay" | "Tip")
+            && q.b.overlap(&p.b) > 0.0
+            && !q.b.contains(&p.b, 0.5)
+    });
+    if covered {
+        return None;
+    }
+    let inset = 2;
+    let bg = ring_colour(shot, &p.b, inset)?;
+    // Probes sit inside the border: the border is the ring just outside.
+    let edge = ring_colour(shot, &p.b, -1)?;
+    let framed = match ring_colour(shot, &p.b, -3) {
+        Some(out) => colour_diff(edge, out) > 10 || colour_diff(bg, out) > 10,
+        None => true,
+    };
+    let (x0, y0) = (p.b.x.ceil() as i32, p.b.y.ceil() as i32);
+    let (x1, y1) = (p.b.right().floor() as i32, p.b.bottom().floor() as i32);
+    let w = shot.width as i32;
+    let px = |x: i32, y: i32| {
+        let k = ((y * w + x) * 4) as usize;
+        [
+            shot.rgba[k] as i32,
+            shot.rgba[k + 1] as i32,
+            shot.rgba[k + 2] as i32,
+        ]
+    };
+    // Inside the 1 px border and its antialiasing; corners (radius ≤ 6)
+    // are left out.
+    let corner = 6;
+    let inside = |x: i32, y: i32| {
+        let (dx, dy) = ((x - x0).min(x1 - 1 - x), (y - y0).min(y1 - 1 - y));
+        dx >= inset && dy >= inset && !(dx < corner && dy < corner)
+    };
+    let (mut ix0, mut iy0, mut ix1, mut iy1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if !inside(x, y) {
+                continue;
+            }
+            if colour_diff(px(x, y), bg) > 48 {
+                ix0 = ix0.min(x);
+                iy0 = iy0.min(y);
+                ix1 = ix1.max(x);
+                iy1 = iy1.max(y);
+            }
+        }
+    }
+    if ix0 > ix1 {
+        return None;
+    }
+    let frame = if framed {
+        p.b
+    } else {
+        // The smallest panel holding the button.
+        d.panels()
+            .filter(|q| q.b.contains(&p.b, 0.5))
+            .min_by(|a, b| (a.b.w * a.b.h).total_cmp(&(b.b.w * b.b.h)))?
+            .b
+    };
+    Some(Room {
+        l: ix0 as f32 - frame.x,
+        r: frame.right() - (ix1 + 1) as f32,
+        t: iy0 as f32 - frame.y,
+        b: frame.bottom() - (iy1 + 1) as f32,
+        panel: !framed,
+        // One line of text: wide and low (a tile with a number over its
+        // name is held to the icon rule).
+        text: (ix1 - ix0) as f32 > 1.6 * (iy1 - iy0) as f32 && iy1 - iy0 < 16,
+    })
+}
+
+fn lint_room(d: &Dump, shot: &vb_render::Image, ctx: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let report = std::env::var_os("VB_LINT_ROOM").is_some();
+    for (i, p) in d.probes.iter().enumerate() {
+        if p.kind != "Button" {
+            continue;
+        }
+        let Some(r) = room(d, shot, i) else {
+            continue;
+        };
+        let within = if r.panel { "its panel" } else { "its frame" };
+        if report {
+            eprintln!(
+                "room\t{ctx}\t{}\t{:.0}x{:.0}\t{within}\tl {:.0} r {:.0} t {:.0} b {:.0}",
+                p.id, p.b.w, p.b.h, r.l, r.r, r.t, r.b
+            );
+        }
+        let side = if r.text { ROOM_TEXT } else { ROOM_ICON };
+        if r.l.min(r.r) < side || r.t.min(r.b) < ROOM_Y {
+            out.push(format!(
+                "{ctx}: button {:?} ({:.0}×{:.0}) too tight in {within}: {:.0} px left, {:.0} right, {:.0} top, {:.0} bottom",
+                p.id, p.b.w, p.b.h, r.l, r.r, r.t, r.b
+            ));
+        }
+    }
+    out
+}
+
 // --- The app under Xvfb ------------------------------------------------
 
 struct Kill(Child);
@@ -352,6 +581,20 @@ struct App {
 fn scratch(name: &str) -> PathBuf {
     let p = std::env::temp_dir().join(format!("vb-lint-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+/// Interface languages: Chinese is the default; English labels run
+/// longer, so every screen is checked in both.
+const LANGS: [&str; 2] = ["zh", "en"];
+
+/// A scratch directory whose settings pick `lang`.
+fn scratch_lang(name: &str, lang: &str) -> PathBuf {
+    let p = scratch(&format!("{name}-{lang}"));
+    let cfg = p.join("config");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let code = if lang == "en" { "en" } else { "zh-CN" };
+    std::fs::write(cfg.join("interface.txt"), format!("language={code}\n")).unwrap();
     p
 }
 
@@ -485,7 +728,9 @@ impl App {
     fn check(&self, ctx: &str) -> Vec<String> {
         let d = self.settle();
         let mut out = lint(&d, ctx);
-        out.extend(lint_pixels(&d, &self.capture(), ctx));
+        let shot = self.capture();
+        out.extend(lint_pixels(&d, &shot, ctx));
+        out.extend(lint_room(&d, &shot, ctx));
         out
     }
 
@@ -550,13 +795,43 @@ fn sweep(app: &App, ctx: &str, problems: &mut Vec<String>) {
             a.rest();
         });
         problems.extend(app.check(&format!("{ctx} · {page} open")));
+        // A page's folded options, unfolded.
+        if let Some(b) = app.settle().button("tool-more").map(|p| p.b) {
+            let (x, y) = b.centre();
+            app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            problems.extend(app.check(&format!("{ctx} · {page} all options")));
+            app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+        }
         app.after(|a| a.key("Escape"));
     }
+    // The workspace menu and the command palette.
+    if let Some(b) = app.settle().button("workspace-menu").map(|p| p.b) {
+        let (x, y) = b.centre();
+        app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        problems.extend(app.check(&format!("{ctx} · workspace menu")));
+        app.after(|a| a.key("Escape"));
+    }
+    app.after(|a| a.key("ctrl+k"));
+    problems.extend(app.check(&format!("{ctx} · palette")));
+    app.after(|a| a.key("Escape"));
 }
 
 fn phantom(size: (u32, u32), test: &str) -> (App, PathBuf) {
-    // One directory per test and size: tests run in parallel.
-    let dir = scratch(&format!("{test}-{}x{}", size.0, size.1));
+    phantom_lang(size, test, "zh")
+}
+
+fn phantom_lang(size: (u32, u32), test: &str, lang: &str) -> (App, PathBuf) {
+    // One directory per test, size and language: tests run in parallel.
+    let dir = scratch_lang(&format!("{test}-{}x{}", size.0, size.1), lang);
     let app = App::launch(size, &["--phantom"], &dir);
     (app, dir)
 }
@@ -597,6 +872,61 @@ fn lint_rules_catch_what_they_should() {
 }
 
 #[test]
+fn room_and_floats_are_read_right() {
+    // A 100×40 frame: a framed button (border at x 9 and 90) with a
+    // label 4 px from its left inner edge, and a framed icon button.
+    let (w, h) = (100u32, 40u32);
+    let mut rgba = vec![8u8; (w * h * 4) as usize];
+    let mut put = |x: u32, y: u32, v: u8| {
+        let k = ((y * w + x) * 4) as usize;
+        rgba[k..k + 3].fill(v);
+        rgba[k + 3] = 255;
+    };
+    for y in 9..31 {
+        for x in 9..91 {
+            let border = x == 9 || x == 90 || y == 9 || y == 30;
+            put(x, y, if border { 60 } else { 20 });
+        }
+    }
+    // "Text": 60 px wide, 8 px high, starting 4 px inside.
+    for y in 16..24 {
+        for x in 14..74 {
+            put(x, y, 230);
+        }
+    }
+    let shot = vb_render::Image {
+        width: w,
+        height: h,
+        rgba,
+    };
+    let frame = "window\t100\t40\n\
+        Button\tsave\t10\t10\t80\t20\t0\t0\t100\t40\n";
+    let d = parse(frame);
+    let r = room(&d, &shot, 0).expect("ink found");
+    assert!(!r.panel && r.text, "{r:?}");
+    assert_eq!((r.l, r.r), (4.0, 16.0), "{r:?}");
+    let p = lint_room(&d, &shot, "t");
+    assert!(
+        p.iter()
+            .any(|x| x.contains("\"save\"") && x.contains("too tight")),
+        "{p:?}"
+    );
+
+    // A timeline painted after the workspace menu covers it.
+    let frame = "window\t200\t100\n\
+        Float\tworkspace-menu\t10\t10\t80\t60\t0\t0\t200\t100\n\
+        Text\tReturn\t20\t50\t40\t12\t0\t0\t200\t100\n\
+        Panel\ttimeline\t0\t60\t200\t30\t0\t0\t200\t100\n";
+    let p = lint(&parse(frame), "t");
+    assert!(
+        p.iter()
+            .any(|x| x.contains("\"timeline\" painted over the floating \"workspace-menu\"")),
+        "{p:?}"
+    );
+    assert!(!p.iter().any(|x| x.contains("\"Return\" painted")), "{p:?}");
+}
+
+#[test]
 fn every_state_at_every_size() {
     if !enabled() {
         return;
@@ -609,12 +939,14 @@ fn every_state_at_every_size() {
         (880, 620),
         (1920, 1080),
     ] {
-        let (app, _dir) = phantom(size, "states");
-        sweep(
-            &app,
-            &format!("phantom {}x{}", size.0, size.1),
-            &mut problems,
-        );
+        for lang in LANGS {
+            let (app, _dir) = phantom_lang(size, "states", lang);
+            sweep(
+                &app,
+                &format!("phantom {}x{} {lang}", size.0, size.1),
+                &mut problems,
+            );
+        }
     }
     report(problems);
 }
@@ -628,15 +960,21 @@ fn busy_states() {
     // bars and labels stay on screen long enough to check, with layers on.
     let mut problems = Vec::new();
     for size in [(1440, 900), (1024, 700), (880, 620)] {
-        let dir = scratch(&format!("busy-{}x{}", size.0, size.1));
-        let app = App::launch_env(
-            size,
-            &["--phantom"],
-            &dir,
-            &[("VOXELBASE_PROBE_PROGRESS", "0.62")],
-        );
-        app.after(|a| a.key("y"));
-        sweep(&app, &format!("busy {}x{}", size.0, size.1), &mut problems);
+        for lang in LANGS {
+            let dir = scratch_lang(&format!("busy-{}x{}", size.0, size.1), lang);
+            let app = App::launch_env(
+                size,
+                &["--phantom"],
+                &dir,
+                &[("VOXELBASE_PROBE_PROGRESS", "0.62")],
+            );
+            app.after(|a| a.key("y"));
+            sweep(
+                &app,
+                &format!("busy {}x{} {lang}", size.0, size.1),
+                &mut problems,
+            );
+        }
     }
     report(problems);
 }
@@ -648,9 +986,16 @@ fn the_start_screen() {
     }
     let mut problems = Vec::new();
     for size in [(1440, 900), (880, 620)] {
-        let dir = scratch(&format!("start-{}x{}", size.0, size.1));
-        let app = App::launch(size, &[], &dir);
-        problems.extend(lint(&app.settle(), &format!("start {}x{}", size.0, size.1)));
+        for lang in LANGS {
+            let dir = scratch_lang(&format!("start-{}x{}", size.0, size.1), lang);
+            let app = App::launch(size, &[], &dir);
+            let ctx = format!("start {}x{} {lang}", size.0, size.1);
+            let d = app.settle();
+            problems.extend(lint(&d, &ctx));
+            // The background moves, so the gutters are not checked here;
+            // the room in its buttons is.
+            problems.extend(lint_room(&d, &app.capture(), &ctx));
+        }
     }
     report(problems);
 }
@@ -846,9 +1191,14 @@ fn a_bids_folder_and_a_4d_run() {
     vb_core::nifti::write_series(&bold, &frames, 2.0).unwrap();
 
     let mut problems = Vec::new();
-    for size in [(1440, 900), (1024, 700)] {
-        let app = App::launch(size, &[root.to_str().unwrap()], &dir);
-        let ctx = format!("bids {}x{}", size.0, size.1);
+    for (size, lang) in [(1440, 900), (1024, 700)]
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        // The data stays in `dir`; each language has its own settings.
+        let run = scratch_lang(&format!("bids-{}x{}", size.0, size.1), lang);
+        let app = App::launch(size, &[root.to_str().unwrap()], &run);
+        let ctx = format!("bids {}x{} {lang}", size.0, size.1);
         problems.extend(lint(&app.settle(), &format!("{ctx} · rest")));
         let d = app.after(|a| {
             a.key("grave");
@@ -857,8 +1207,8 @@ fn a_bids_folder_and_a_4d_run() {
         problems.extend(lint(&d, &format!("{ctx} · navigator")));
         drop(app);
 
-        let app = App::launch(size, &[bold.to_str().unwrap()], &dir);
-        let ctx = format!("4d {}x{}", size.0, size.1);
+        let app = App::launch(size, &[bold.to_str().unwrap()], &run);
+        let ctx = format!("4d {}x{} {lang}", size.0, size.1);
         sweep(&app, &ctx, &mut problems);
         let d = app.settle();
         if let Some(b) = d.button("show-menu").map(|p| p.b) {

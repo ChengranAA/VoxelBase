@@ -45,7 +45,8 @@ impl Viewer {
     /// the active label. Returns its id.
     pub fn add_label(&mut self, name: Option<&str>) -> Option<u16> {
         let id = self.seg.table.next_free_id()?;
-        let name = name.map_or_else(|| format!("标签 {id}"), str::to_string);
+        // Stored names stay Chinese; `i18n::label_name` shows them in English.
+        let name = name.map_or_else(|| format!("标签 {id}"), str::to_string); // i18n: data
         self.define(
             id,
             Some(LabelInfo::new(name, vb_seg::table::auto_color(id))),
@@ -60,10 +61,9 @@ impl Viewer {
         if id == 0 || id > vb_seg::MAX_LABEL {
             return false;
         }
-        let mut info =
-            self.seg.table.get(id).cloned().unwrap_or_else(|| {
-                LabelInfo::new(format!("标签 {id}"), vb_seg::table::auto_color(id))
-            });
+        let mut info = self.seg.table.get(id).cloned().unwrap_or_else(|| {
+            LabelInfo::new(format!("标签 {id}"), vb_seg::table::auto_color(id)) // i18n: data
+        });
         let before = info.clone();
         f(&mut info);
         if info == before && self.seg.table.get(id).is_some() {
@@ -172,13 +172,14 @@ impl Viewer {
         Ok(n)
     }
 
-    /// Label name for display.
+    /// Label name for display (default names in the interface language).
     pub fn label_name(&self, id: u16) -> String {
-        match self.seg.table.get(id) {
+        let stored = match self.seg.table.get(id) {
             Some(i) => i.name.clone(),
-            None if id == 0 => "背景".into(),
-            None => format!("标签 {id}"),
-        }
+            None if id == 0 => "背景".into(), // i18n: data
+            None => format!("标签 {id}"),     // i18n: data
+        };
+        crate::i18n::label_name(&stored).into_owned()
     }
 }
 

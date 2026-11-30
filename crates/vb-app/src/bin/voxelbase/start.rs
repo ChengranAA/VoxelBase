@@ -204,8 +204,7 @@ impl VoxelBase {
                       key: &'static str,
                       text: &'static str,
                       primary: bool| {
-            div()
-                .id(id)
+            ui::hit(id)
                 .flex_1()
                 .min_w(px(220.0))
                 .min_h(px(96.0))
@@ -239,7 +238,7 @@ impl VoxelBase {
                         .text_size(px(12.0))
                         .line_height(px(18.0))
                         .opacity(0.75)
-                        .child(text),
+                        .child(ui::prose(text)),
                 )
         };
         let actions = div()
@@ -342,21 +341,17 @@ impl VoxelBase {
                     .child(ui::mono("⌘1–9", 11.0)),
             );
         if self.recents.is_empty() {
-            recent = recent.child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(c(TEXT_3))
-                    .child(self.tr(
-                        "打开过的文件夹和文件会出现在这里。",
-                        "Recently opened files and folders will appear here.",
-                    )),
-            );
+            recent = recent.child(div().text_size(px(12.0)).text_color(c(TEXT_3)).child(
+                ui::prose(self.tr(
+                    "打开过的文件夹和文件会出现在这里。",
+                    "Recently opened files and folders will appear here.",
+                )),
+            ));
         }
         for (k, r) in self.recents.iter().enumerate() {
             let p = r.path.clone();
             recent = recent.child(
-                div()
-                    .id(SharedId(format!("recent-{k}")))
+                ui::hit(SharedId(format!("recent-{k}")))
                     .p(px(12.0))
                     .flex()
                     .flex_col()

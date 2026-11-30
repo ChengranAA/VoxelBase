@@ -283,7 +283,7 @@ impl VoxelBase {
                 .id(id)
                 .flex_none()
                 .h(px(24.0))
-                .px(px(9.0))
+                .px(px(10.0))
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -367,8 +367,7 @@ impl VoxelBase {
                         .into_iter()
                         .map(|sh| {
                             let on = f.show == sh;
-                            div()
-                                .id(SharedId(format!("show-{}", show_name(sh))))
+                            ui::hit(SharedId(format!("show-{}", show_name(sh))))
                                 .h(px(26.0))
                                 .px(px(10.0))
                                 .flex()
@@ -404,9 +403,8 @@ impl VoxelBase {
                         .items_center()
                         .gap(px(10.0))
                         .child(
-                            div()
-                                .id("play")
-                                .map(|d| ui::probe_button(d, "play"))
+                            ui::hit("play")
+                                .flex_none()
                                 .size(px(24.0))
                                 .rounded(px(12.0))
                                 .bg(c(TEXT))
@@ -654,7 +652,7 @@ impl VoxelBase {
                 .text_size(px(12.0))
                 .line_height(px(18.0))
                 .text_color(c(TEXT_2))
-                .child(t.to_string())
+                .child(ui::prose(t))
         };
         body = body.child(note(self.tr("在当前分割的分层上按深度采样：区域 = 十字线附近的灰质，对比 = 采样帧 vs 其余帧（去掉 DVARS 尖峰）。", "Sample cortical depth in gray matter near the crosshair. Compare selected frames with the rest, excluding DVARS spikes.")));
         let mut profile = None;
@@ -789,8 +787,11 @@ impl VoxelBase {
                 .child(btn("pin-profile", "pin as note").on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         if let Some(sm) = &summary {
-                            this.viewer
-                                .add_note(&format!("层剖面（{n_sample} 帧）：{sm}"));
+                            this.viewer.add_note(&if vb_app::i18n::english() {
+                                format!("Layer profile ({n_sample} frames): {sm}")
+                            } else {
+                                format!("层剖面（{n_sample} 帧）：{sm}")
+                            });
                             this.changed(cx);
                         }
                     },
@@ -858,8 +859,14 @@ impl VoxelBase {
                     .await;
                 if let Ok(r) = rx.try_recv() {
                     let _ = this.update(cx, |this: &mut VoxelBase, cx| match r {
-                        Ok(()) => this.show_toast(format!("已导出 {}", out.display()), true, cx),
-                        Err(e) => this.show_toast(format!("导出失败：{e}"), false, cx),
+                        Ok(()) => {
+                            let done = this.tr("已导出 ", "Exported ");
+                            this.show_toast(format!("{done}{}", out.display()), true, cx)
+                        }
+                        Err(e) => {
+                            let failed = this.tr("导出失败：", "Export failed: ");
+                            this.show_toast(format!("{failed}{e}"), false, cx)
+                        }
                     });
                     break;
                 }

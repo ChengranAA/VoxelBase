@@ -41,6 +41,7 @@ impl Preferences {
                 }
             }
         }
+        vb_app::i18n::set_english(prefs.language == Language::English);
         prefs
     }
 
@@ -75,17 +76,12 @@ impl VoxelBase {
     }
 
     pub(super) fn quick_name(&self, action: vb_app::quick::QuickAction) -> &'static str {
-        if self.preferences.language == Language::Chinese {
-            return action.name();
-        }
-        self.commands
-            .iter()
-            .find(|command| command.cmd == vb_app::commands::Cmd::Quick(action))
-            .map_or_else(|| action.name(), |command| command.english)
+        self.tr(action.name(), action.english())
     }
 
     fn apply_preferences(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
         self.preferences = prefs;
+        vb_app::i18n::set_english(prefs.language == Language::English);
         self.motion.set_level(prefs.motion);
         self.logo = None;
         self.fill_touches.clear();
@@ -187,7 +183,7 @@ impl VoxelBase {
         };
         let mut languages = div().flex();
         for (id, text, value) in [
-            ("wm-zh", "简体中文", Language::Chinese),
+            ("wm-zh", "简体中文", Language::Chinese), // i18n: data
             ("wm-en", "English", Language::English),
         ] {
             languages = languages.child(
@@ -265,7 +261,7 @@ impl VoxelBase {
                         ),
                 )
                 .child(
-                    ui::glass(8.0)
+                    ui::probe(ui::glass(8.0), ui::Probe::Float, "workspace-menu")
                         .id("workspace-menu-panel")
                         .occlude()
                         .absolute()
@@ -296,7 +292,7 @@ impl VoxelBase {
                                 .min_h(px(30.0))
                                 .text_size(px(11.0))
                                 .text_color(c(TEXT_3))
-                                .child(hint),
+                                .child(ui::prose(hint)),
                         )
                         .child(div().h(px(1.0)).bg(line(0.12)))
                         .child(

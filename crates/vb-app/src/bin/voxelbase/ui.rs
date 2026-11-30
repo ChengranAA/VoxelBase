@@ -59,6 +59,9 @@ pub enum Probe {
     /// An area that may paint on the ground without a panel (status line,
     /// reserve dots): exempt from the gutter check.
     Region,
+    /// A card or menu floating over the workspace (palette, workspace
+    /// menu, save prompt): a panel nothing painted later may cover.
+    Float,
 }
 
 struct Probed {
@@ -192,6 +195,14 @@ pub fn probe_button<E: ParentElement + InteractiveElement>(el: E, id: impl Into<
         // reaches the file.
         window.refresh();
     })
+}
+
+/// A clickable element, probed as a button (its box, room and clicks are
+/// checked by the UI lint).
+pub fn hit(id: impl Into<ElementId>) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let name = id.to_string();
+    probe_button(div(), name).id(id)
 }
 
 /// Paint last in the root: writes the frame's probes when they changed.
@@ -331,6 +342,19 @@ pub fn mono_settling(
             }
         }))
         .children(end)
+}
+
+/// A paragraph that wraps like set type in both languages: Chinese
+/// punctuation never starts a line, an opening bracket never ends one,
+/// and non-breaking spaces hold a group together (`vb_app::i18n::chunks`).
+/// GPUI's own wrapping may break before any Chinese character, "，"
+/// included, so body text goes through here.
+pub fn prose(text: impl AsRef<str>) -> Div {
+    div().flex().flex_wrap().children(
+        vb_app::i18n::chunks(text.as_ref())
+            .into_iter()
+            .map(|piece| div().flex_none().child(piece)),
+    )
 }
 
 /// Text with letter spacing. GPUI has no letter-spacing, so each glyph is

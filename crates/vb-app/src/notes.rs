@@ -21,6 +21,14 @@ pub fn now_secs() -> u64 {
 /// "刚刚", "5 分钟前", "3 小时前", "2 天前".
 pub fn ago(created: u64, now: u64) -> String {
     let s = now.saturating_sub(created);
+    if crate::i18n::english() {
+        return match s {
+            0..=59 => "just now".into(),
+            60..=3599 => format!("{} min ago", s / 60),
+            3600..=86_399 => format!("{} h ago", s / 3600),
+            _ => format!("{} d ago", s / 86_400),
+        };
+    }
     match s {
         0..=59 => "刚刚".into(),
         60..=3599 => format!("{} 分钟前", s / 60),
