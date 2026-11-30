@@ -20,7 +20,7 @@ button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;borde
     <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">CHARTS IN MOTION · 动效与交互</span>
     <span style="font-size: 20px; line-height: 1.45">图表跟着同一个节拍动：来的时候显影，换形时同一批点挪位置，数据变了就滑过去，从不闪一下重画。</span>
     <div style="display: flex; flex-direction: column; gap: 10px">
-      <sc-for list="{{rules}}" as="r" hint-placeholder-count="6">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="7">
         <div style="display: flex; gap: 10px">
           <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 15px; color: #858787; width: 16px; flex: none">{{r.n}}</span>
           <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{r.t}}</span>
@@ -47,13 +47,13 @@ button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;borde
         <span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">2 BEATS · SETTLE</span>
         <button onClick="{{replayArrive}}" style="height: 24px; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.16); font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em">REPLAY</button>
       </div>
-      <svg role="img" aria-label="A time course assembling from the centre" viewBox="0 0 400 220" style="width: 100%; flex: 1; min-height: 0">
-        <polyline points="{{arrLine}}" fill="none" stroke="#F4F4F4" stroke-width="2" stroke-linejoin="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="{{arrDash}}"></polyline>
+      <svg role="img" aria-label="A time course writing itself from the first frame" viewBox="0 0 400 220" style="width: 100%; flex: 1; min-height: 0">
+        <polyline points="{{arrLine}}" fill="none" stroke="#F4F4F4" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
         <sc-for list="{{arrDots}}" as="d" hint-placeholder-count="40">
           <circle cx="{{d.x}}" cy="{{d.y}}" r="{{d.r}}" fill="#F4F4F4" opacity="{{d.o}}"></circle>
         </sc-for>
       </svg>
-      <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">新图出现时，点从中心按种子延迟落位（½ 拍 SETTLE），落齐后连线描出。同一个文件永远是同一段旋律。</span>
+      <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">按数据自己的顺序显影：从第一帧开始，每个点从前一个点长出来、落到自己的值上（½ 拍 SETTLE），线跟着最新的点走，像曲线自己写出来。一点按种子的快慢起伏让每个文件有自己的旋律。</span>
     </div>
 
     <!-- 2 · MORPH -->
@@ -156,15 +156,22 @@ class Component extends DCLogic {
     const lerp = (a, b, k) => a + (b - a) * k;
 
     // 1 · ARRIVE
-    const N = 40, cx = 200, cy = 110;
+    const N = 40;
     const target = Array.from({ length: N }, (_, i) => { const t = i / (N - 1); return [8 + t * 384, 110 - 60 * Math.sin(t * 6.3) * Math.exp(-((t - 0.45) ** 2) * 3) - 18 * Math.sin(t * 17) * 0.4 + (rnd(i) - 0.5) * 10]; });
+    // In the data's own order: frame 1 first. Each point grows out of the
+    // previous one and settles on its value; the line follows the newest
+    // point, so the trace writes itself through time. A small seeded
+    // rubato keeps one file's melody its own.
+    const arrPos = [];
     const arrDots = target.map(([x, y], i) => {
-      const dist = Math.hypot(x - cx, y - cy) / 200;
-      const delay = (dist * 1.1 + rnd(i + 99) * 0.4) * BEAT * speed;
+      const delay = ((i / (N - 1)) * 1.5 + rnd(i + 99) * 0.06) * BEAT * speed;
       const k = SETTLE(prog(s.arriveAt + delay, BEAT / 2));
-      return { x: lerp(cx, x, k).toFixed(1), y: lerp(cy, y, k).toFixed(1), o: k.toFixed(2), r: (1.5 + 1.5 * k).toFixed(2) };
+      const [fx, fy] = i === 0 ? [x, 214] : arrPos[i - 1];
+      const px = lerp(fx, x, k), py = lerp(fy, y, k);
+      arrPos.push([px, py]);
+      return { x: px.toFixed(1), y: py.toFixed(1), o: k > 0 ? k.toFixed(2) : 0, r: (1.5 + 1.5 * k).toFixed(2), k };
     });
-    const lineK = SETTLE(prog(s.arriveAt + 1.6 * BEAT * speed, BEAT / 2));
+    const arrLine = arrDots.filter((d) => d.k > 0).map((d) => d.x + ',' + d.y).join(' ');
 
     // 2 · MORPH (64 voxels)
     const M = 64, vals = Array.from({ length: M }, (_, i) => { const a = rnd(i * 3), b = rnd(i * 3 + 1); return Math.max(-2.8, Math.min(2.8, Math.sqrt(-2 * Math.log(a + 1e-6)) * Math.cos(6.283 * b) * 0.9)); });
@@ -229,16 +236,17 @@ class Component extends DCLogic {
     return {
       rules: [
         { n: '1', t: '所有时长取自 96 BPM：来 ½ 拍 SETTLE，走 ¼ 拍 LEAVE，换位置 ⅜ 拍 GLIDE。' },
-        { n: '2', t: '换形不重画：同一批点从旧位置滑到新位置，身份不断。' },
-        { n: '3', t: '数据变了就滑过去；在等新数据时，旧图留着并变淡，不出骨架屏。' },
-        { n: '4', t: '图表和影像联动，但只有图表在动：叠加层与影像在下一帧直接到位。' },
-        { n: '5', t: '任何输入都让动画跳到终点；拖动时没有延迟。' },
-        { n: '6', t: '减少动态效果时，一切直接显示终点；读数照常。' },
+        { n: '2', t: '显影按数据自己的顺序：时间从第一帧开始，分布从基线升起，排序按名次。' },
+        { n: '3', t: '换形不重画：同一批点从旧位置滑到新位置，身份不断。' },
+        { n: '4', t: '数据变了就滑过去；在等新数据时，旧图留着并变淡，不出骨架屏。' },
+        { n: '5', t: '图表和影像联动，但只有图表在动：叠加层与影像在下一帧直接到位。' },
+        { n: '6', t: '任何输入都让动画跳到终点；拖动时没有延迟。' },
+        { n: '7', t: '减少动态效果时，一切直接显示终点；读数照常。' },
       ],
       toggles: [tog(s.slow, 'SLOW ×4', () => this.setState({ slow: !s.slow })), tog(s.reduced, 'REDUCED', () => this.setState({ reduced: !s.reduced }))],
       clock: ((s.now / (BEAT * speed)) % 4 + 1 | 0) + ' / 4',
       replayArrive: () => this.setState({ arriveAt: s.now }),
-      arrDots, arrLine: target.map(([x, y]) => x.toFixed(1) + ',' + y.toFixed(1)).join(' '), arrDash: (1 - lineK).toFixed(3),
+      arrDots, arrLine,
       forms: [['strip', 'STRIP'], ['hist', 'HIST'], ['rank', 'RANK']].map(([id, name]) => ({ name, bg: s.form === id ? '#F4F4F4' : 'transparent', fg: s.form === id ? '#040404' : '#B1B3B3', pick: () => id !== s.form && this.setState({ morphFrom: currentMorph(), form: id, morphAt: s.now }) })),
       morphDots,
       thrText: z.toFixed(1), clusterCount: String(vis.length), blobs, linkHist, knobX: ((knobPos + 0.5) / B * 100) + '%', cadence, dragThr,
