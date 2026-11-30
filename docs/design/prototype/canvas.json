@@ -220,6 +220,38 @@
       "h": 850,
       "expand": "fill",
       "title": "Workspace Menu · 工作区菜单"
+    },
+    "Ring2.dc.html": {
+      "x": 0,
+      "y": 11600,
+      "w": 1440,
+      "h": 900,
+      "title": "Quick ring redesign · 快捷环重设计",
+      "is_interactive": true
+    },
+    "Transitions.dc.html": {
+      "x": 1520,
+      "y": 11600,
+      "w": 1440,
+      "h": 980,
+      "title": "Transitions & easing · 过渡与速度曲线",
+      "is_interactive": true
+    },
+    "Scatter.dc.html": {
+      "x": 3040,
+      "y": 11600,
+      "w": 1440,
+      "h": 760,
+      "title": "Reserve dots, less regular · 预备区点阵的随机性",
+      "is_interactive": true
+    },
+    "Surface3D.dc.html": {
+      "x": 0,
+      "y": 12700,
+      "w": 1440,
+      "h": 860,
+      "title": "3D view controls · 3D 视图",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -270,6 +302,14 @@
       "w": 240,
       "x": 0,
       "y": 8560
+    },
+    "t6": {
+      "kind": "title1",
+      "maxW": 4480,
+      "text": "Next — ring, transitions, scatter, 3D",
+      "w": 240,
+      "x": 0,
+      "y": 11340
     }
   },
   "order": [
@@ -302,7 +342,11 @@
     "ReadoutDots.dc.html",
     "InspectorSurface.dc.html",
     "Fill.dc.html",
-    "Forms.dc.html"
+    "Forms.dc.html",
+    "Ring2.dc.html",
+    "Transitions.dc.html",
+    "Scatter.dc.html",
+    "Surface3D.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Nothing-style redesign"

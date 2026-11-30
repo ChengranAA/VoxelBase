@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Transitions and easing</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 1440px; height: 980px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 32px">
+
+  <section style="width: 380px; flex: none; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">TRANSITIONS · 过渡与速度曲线</span>
+    <span style="font-size: 20px; line-height: 1.45">三条曲线，时长都取自 96 BPM 的拍子。来的东西快到慢，走的东西慢到快，换位置的东西两头慢。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">点按相同的时间间隔取样：点越稀，那一刻越快。</span>
+    <sc-for list="{{curves}}" as="c" hint-placeholder-count="3">
+      <div style="display: flex; gap: 14px; padding: 12px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; background: #040404">
+        <div style="position: relative; width: 96px; height: 96px; flex: none; border-left: 1px solid rgba(255,255,255,0.12); border-bottom: 1px solid rgba(255,255,255,0.12)">
+          <sc-for list="{{c.dots}}" as="d" hint-placeholder-count="17">
+            <span style="position: absolute; left: {{d.x}}px; top: {{d.y}}px; width: 4px; height: 4px; border-radius: 50%; background: {{d.c}}"></span>
+          </sc-for>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 5px; min-width: 0">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em">{{c.name}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #9B9D9D">{{c.bez}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #9B9D9D">{{c.dur}}</span>
+          <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">{{c.use}}</span>
+        </div>
+      </div>
+    </sc-for>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D; margin-top: 6px">RULES · 规则</span>
+    <sc-for list="{{rules}}" as="r" hint-placeholder-count="4">
+      <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">· {{r}}</span>
+    </sc-for>
+  </section>
+
+  <section style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+      <sc-for list="{{buttons}}" as="b" hint-placeholder-count="3">
+        <button onClick="{{b.run}}" style="height: 34px; padding: 0 14px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.16); background: {{b.bg}}; color: {{b.fg}}; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">{{b.label}}</button>
+      </sc-for>
+      <span style="flex: 1"></span>
+      <button onClick="{{toggleSlow}}" style="height: 34px; padding: 0 14px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.16); background: {{slowBg}}; color: {{slowFg}}; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em">慢放 ×4</button>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #9B9D9D; width: 70px; text-align: right">{{clock}}</span>
+    </div>
+
+    <!-- The mini window -->
+    <div style="position: relative; width: 920px; height: 575px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.12); overflow: hidden; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 0.8px, transparent 1px); background-size: 16px 16px">
+
+      <!-- Workspace: images (never animated: on or off) -->
+      <sc-if value="{{showImages}}" hint-placeholder-val="{{ true }}">
+        <sc-for list="{{panes}}" as="p" hint-placeholder-count="4">
+          <div style="position: absolute; left: {{p.x}}px; top: {{p.y}}px; width: 308px; height: 242px; border-radius: 6px; overflow: hidden; background: #000; border: 1px solid rgba(255,255,255,0.08)">
+            <img src="{{p.img}}" alt="{{p.alt}}" style="width: 100%; height: 100%; object-fit: contain">
+          </div>
+        </sc-for>
+      </sc-if>
+
+      <!-- Workspace chrome -->
+      <div style="position: absolute; left: 0; top: 0; width: 920px; height: 34px; opacity: {{hdr.o}}; transform: translateY({{hdr.d}}px); display: flex; align-items: center; gap: 10px; padding: 0 12px 0 120px; box-sizing: border-box; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #B1B3B3">
+        <span>SYNTHETIC MP2RAGE PHANTOM</span><span style="color: #858787">0.80 MM · 96×96×80</span>
+        <span style="flex: 1"></span>
+        <span style="background: #FFC700; color: #040404; padding: 5px 8px; border-radius: 3px">SAVE</span>
+      </div>
+      <div style="position: absolute; left: 8px; top: 42px; width: 36px; height: 493px; border-radius: 6px; background: #111; border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box; opacity: {{rail.o}}; transform: translateX({{rail.d}}px); display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 10px">
+        <sc-for list="{{railDots}}" as="d" hint-placeholder-count="8">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: rgba(244,244,244,0.5)"></span>
+        </sc-for>
+      </div>
+      <sc-for list="{{cards}}" as="c" hint-placeholder-count="3">
+        <div style="position: absolute; left: 688px; top: {{c.y}}px; width: 224px; height: {{c.h}}px; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); box-sizing: border-box; opacity: {{c.o}}; transform: translateX({{c.d}}px); overflow: hidden">
+          <sc-if value="{{c.isTiles}}" hint-placeholder-val="{{ false }}">
+            <div style="position: absolute; left: {{pill.x}}px; top: 5px; width: 40px; height: 30px; border-radius: 4px; background: #F4F4F4"></div>
+            <div style="position: relative; display: flex; justify-content: space-around; padding-top: 10px; font-family: 'Geist Mono', monospace; font-size: 8px; letter-spacing: 0.08em">
+              <sc-for list="{{tiles}}" as="t" hint-placeholder-count="5">
+                <span style="width: 40px; text-align: center; color: {{t.c}}">{{t.n}}</span>
+              </sc-for>
+            </div>
+          </sc-if>
+          <sc-if value="{{c.isPage}}" hint-placeholder-val="{{ false }}">
+            <div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; opacity: {{page.o}}; transform: translateY({{page.d}}px)">
+              <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #9B9D9D">{{page.title}}</span>
+              <sc-for list="{{page.rows}}" as="r" hint-placeholder-count="3">
+                <div style="height: 22px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.10); width: {{r}}%"></div>
+              </sc-for>
+            </div>
+          </sc-if>
+          <sc-if value="{{c.isPen}}" hint-placeholder-val="{{ false }}">
+            <div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px">
+              <span style="font-size: 10px">灰质 GM</span>
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 26px; line-height: 1">1.5</span>
+            </div>
+          </sc-if>
+        </div>
+      </sc-for>
+
+      <!-- Start content -->
+      <div style="position: absolute; left: 44px; top: 112px; opacity: {{tag.o}}; transform: translateY({{tag.d}}px); font-size: 15px">高性能神经影像平台</div>
+      <sc-for list="{{startCards}}" as="s" hint-placeholder-count="3">
+        <div style="position: absolute; left: {{s.x}}px; top: {{s.y}}px; width: {{s.w}}px; height: 62px; border-radius: 6px; box-sizing: border-box; padding: 10px 12px; background: {{s.bg}}; color: {{s.fg}}; border: 1px solid rgba(255,255,255,0.14); opacity: {{s.o}}; transform: translateY({{s.d}}px); font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em">{{s.t}}</div>
+      </sc-for>
+      <div style="position: absolute; left: 560px; top: 16px; width: 344px; height: 516px; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); box-sizing: border-box; padding: 12px; opacity: {{recent.o}}; transform: translateX({{recent.d}}px); font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #9B9D9D">RECENT</div>
+
+      <!-- The wordmark glides between its two homes -->
+      <div style="position: absolute; left: {{mark.x}}px; top: {{mark.y}}px; font-family: 'Doto', monospace; font-weight: 700; font-size: {{mark.s}}px; line-height: 1; letter-spacing: 0.04em; white-space: nowrap">VOXELBASE</div>
+    </div>
+
+    <!-- Timeline of the running transition -->
+    <div style="position: relative; height: 92px; border-top: 1px solid rgba(255,255,255,0.08)">
+      <sc-for list="{{tracks}}" as="k" hint-placeholder-count="5">
+        <div style="position: absolute; left: 0; top: {{k.y}}px; width: 920px; height: 14px; display: flex; align-items: center; gap: 10px">
+          <span style="width: 120px; flex: none; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #9B9D9D">{{k.name}}</span>
+          <div style="position: relative; flex: 1; height: 6px">
+            <div style="position: absolute; left: {{k.x}}%; width: {{k.w}}%; top: 0; height: 6px; border-radius: 3px; background: {{k.c}}"></div>
+          </div>
+        </div>
+      </sc-for>
+      <div style="position: absolute; left: {{playhead}}px; top: 6px; width: 1px; height: 80px; background: #C8102E"></div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":980}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { scene: 'work', kind: null, t0: 0, now: 0, slow: false, tab: 0, from: 0 };
+    this.loop = this.loop.bind(this);
+  }
+  componentWillUnmount() { cancelAnimationFrame(this.raf); }
+  loop(now) {
+    const s = this.state;
+    if (!s.kind) return;
+    const t = (now - s.t0) / (s.slow ? 4 : 1);
+    if (t > this.total(s.kind) + 60) {
+      this.setState({ kind: null, now: 0 });
+      return;
+    }
+    this.setState({ now });
+    this.raf = requestAnimationFrame(this.loop);
+  }
+  total(kind) { return kind === 'tab' ? 390 : 560; }
+  run(kind) {
+    cancelAnimationFrame(this.raf);
+    const s = this.state;
+    const patch = { kind, t0: performance.now(), now: performance.now() };
+    if (kind === 'enter') patch.scene = 'work';
+    if (kind === 'leave') patch.scene = 'start';
+    if (kind === 'tab') { patch.from = s.tab; patch.tab = s.tab === 0 ? 2 : 0; patch.scene = 'work'; }
+    this.setState(patch);
+    this.raf = requestAnimationFrame(this.loop);
+  }
+  bezier(x1, y1, x2, y2) {
+    return (x) => {
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      let t = x;
+      for (let i = 0; i < 8; i++) {
+        const cx = 3 * x1 * t * (1 - t) * (1 - t) + 3 * x2 * t * t * (1 - t) + t * t * t - x;
+        const dx = 3 * x1 * (1 - t) * (1 - t) + 6 * (x2 - x1) * t * (1 - t) + 3 * (1 - x2) * t * t;
+        if (Math.abs(dx) < 1e-6) break;
+        t -= cx / dx;
+        t = Math.min(1, Math.max(0, t));
+      }
+      return 3 * y1 * t * (1 - t) * (1 - t) + 3 * y2 * t * t * (1 - t) + t * t * t;
+    };
+  }
+  renderVals() {
+    const s = this.state;
+    const SETTLE = this.bezier(0.16, 1, 0.3, 1), LEAVE = this.bezier(0.7, 0, 0.84, 0), GLIDE = this.bezier(0.65, 0, 0.35, 1);
+    const BEAT = 625;
+    const t = s.kind ? (s.now - s.t0) / (s.slow ? 4 : 1) : 1e9;
+    const p = (delay, dur, curve) => curve(Math.min(1, Math.max(0, (t - delay) / dur)));
+    // Arrive: 0 → 1; leave: 1 → 0.
+    const arrive = (delay, dist) => { const k = p(delay, BEAT / 2, SETTLE); return { o: k, d: (1 - k) * dist }; };
+    const depart = (delay, dist) => { const k = p(delay, BEAT / 4, LEAVE); return { o: 1 - k, d: k * dist }; };
+    const hidden = { o: 0, d: 0 }, shown = { o: 1, d: 0 };
+    const step = BEAT / 16; // 39 ms stagger
+    const work = s.scene === 'work';
+    let hdr, rail, cardA, cardB, cardC, tag, recent, sc = [], showImages, mark;
+    const markWork = { x: 14, y: 9, s: 16 }, markStart = { x: 44, y: 56, s: 44 };
+    const lerp = (a, b, k) => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, s: a.s + (b.s - a.s) * k });
+    if (s.kind === 'enter') {
+      const leaveEnd = BEAT / 4;
+      tag = depart(0, -8); recent = depart(0, 16);
+      sc = [0, 1, 2].map((i) => depart(i * step / 2, -8));
+      showImages = t >= leaveEnd;
+      hdr = arrive(leaveEnd, -10); rail = arrive(leaveEnd + step, -10);
+      cardA = arrive(leaveEnd + 2 * step, 14); cardB = arrive(leaveEnd + 3 * step, 14); cardC = arrive(leaveEnd + 4 * step, 14);
+      mark = lerp(markStart, markWork, p(0, BEAT * 5 / 8, GLIDE));
+    } else if (s.kind === 'leave') {
+      cardC = depart(0, 14); cardB = depart(step / 2, 14); cardA = depart(step, 14);
+      rail = depart(1.5 * step, -10); hdr = depart(2 * step, -10);
+      const leaveEnd = BEAT / 4 + 2 * step;
+      showImages = t < BEAT / 4;
+      tag = arrive(leaveEnd, 8); recent = arrive(leaveEnd + step, 16);
+      sc = [0, 1, 2].map((i) => arrive(leaveEnd + (i + 1) * step, 8));
+      mark = lerp(markWork, markStart, p(0, BEAT * 5 / 8, GLIDE));
+    } else {
+      const a = work ? shown : hidden, b = work ? hidden : shown;
+      hdr = a; rail = a; cardA = a; cardB = a; cardC = a; showImages = work;
+      tag = b; recent = b; sc = [b, b, b];
+      mark = work ? markWork : markStart;
+    }
+    // Tab switch: the pill glides, the old page leaves, the new one rises.
+    const tileX = (i) => 4 + i * 44;
+    let pill = { x: tileX(s.tab) }, page = { o: 1, d: 0, title: s.tab === 0 ? '02 / TOOL' : '05 / SURFACE QC' };
+    let pageH = s.tab === 0 ? 150 : 110;
+    if (s.kind === 'tab') {
+      const g = p(0, BEAT * 3 / 8, GLIDE);
+      pill = { x: tileX(s.from) + (tileX(s.tab) - tileX(s.from)) * g };
+      const out = p(0, 100, LEAVE);
+      if (t < 100) {
+        page = { o: 1 - out, d: 0, title: s.from === 0 ? '02 / TOOL' : '05 / SURFACE QC' };
+      } else {
+        const k = p(BEAT / 8, BEAT / 2, SETTLE);
+        page = { o: k, d: (1 - k) * 6, title: page.title };
+      }
+      const h0 = s.from === 0 ? 150 : 110;
+      pageH = h0 + (pageH - h0) * g;
+    }
+    page.rows = s.tab === 0 && !(s.kind === 'tab' && t < 100) || (s.kind === 'tab' && t < 100 && s.from === 0) ? [100, 70, 85] : [100, 60];
+    const T = '#F4F4F4';
+    const cards = [
+      { y: 42, h: 96, ...cardA, isPen: true, isTiles: false, isPage: false },
+      { y: 146, h: 40, ...cardB, isPen: false, isTiles: true, isPage: false },
+      { y: 194, h: pageH, ...cardC, isPen: false, isTiles: false, isPage: true },
+    ];
+    const tiles = ['02', '03', '05', '06', '04'].map((n, i) => ({ n, c: Math.abs(tileX(i) - pill.x) < 20 ? '#040404' : '#9B9D9D' }));
+    const startCards = [
+      { x: 44, y: 330, w: 236, t: 'OPEN FOLDER', bg: T, fg: '#040404' },
+      { x: 288, y: 330, w: 236, t: 'OPEN FILE', bg: 'transparent', fg: T },
+      { x: 44, y: 400, w: 480, t: 'TRY THE PHANTOM', bg: 'transparent', fg: T },
+    ].map((c, i) => ({ ...c, o: sc[i].o, d: sc[i].d }));
+    const curve = (f, c) => {
+      const out = [];
+      for (let k = 0; k <= 16; k++) { const x = k / 16; out.push({ x: x * 92, y: 92 - f(x) * 92, c }); }
+      return out;
+    };
+    // Timeline bars for the running transition (percent of its length).
+    const len = s.kind ? this.total(s.kind) : 560;
+    const bar = (name, from, dur, c) => ({ name, x: from / len * 100, w: dur / len * 100, c });
+    let tracks = [];
+    if (s.kind === 'tab' || (!s.kind && s.from !== s.tab && false)) {
+      tracks = [bar('PILL · GLIDE', 0, 234, '#9B9D9D'), bar('OLD PAGE · LEAVE', 0, 100, '#5A5C5C'), bar('NEW PAGE · SETTLE', 78, 312, '#F4F4F4'), bar('HEIGHT · GLIDE', 0, 234, '#9B9D9D')];
+    } else {
+      const enter = s.kind !== 'leave';
+      tracks = enter
+        ? [bar('START · LEAVE', 0, 176, '#5A5C5C'), bar('IMAGES · CUT', 156, 2, '#C8102E'), bar('CHROME · SETTLE', 156, 468, '#F4F4F4'), bar('WORDMARK · GLIDE', 0, 390, '#9B9D9D')]
+        : [bar('CHROME · LEAVE', 0, 234, '#5A5C5C'), bar('IMAGES · CUT', 156, 2, '#C8102E'), bar('START · SETTLE', 234, 430, '#F4F4F4'), bar('WORDMARK · GLIDE', 0, 390, '#9B9D9D')];
+    }
+    tracks = tracks.map((k, i) => ({ ...k, y: 10 + i * 20 }));
+    const tt = s.kind ? Math.min(t, len) : 0;
+    const btn = (label, kind, on) => ({ label, run: () => this.run(kind), bg: on ? T : 'transparent', fg: on ? '#040404' : T });
+    return {
+      curves: [
+        { name: 'SETTLE · 落定', bez: 'cubic-bezier(0.16, 1, 0.3, 1)', dur: '½ 拍 · 312 MS', use: '出现的东西：卡片、面板、新页内容。一开始就快，最后轻轻停住。', dots: curve(SETTLE, T) },
+        { name: 'LEAVE · 离场', bez: 'cubic-bezier(0.7, 0, 0.84, 0)', dur: '¼ 拍 · 156 MS', use: '离开的东西：慢慢起步、加速消失，比出现快一倍，不拖泥带水。', dots: curve(LEAVE, '#9B9D9D') },
+        { name: 'GLIDE · 滑移', bez: 'cubic-bezier(0.65, 0, 0.35, 1)', dur: '⅜ 拍 · 234 MS', use: '换位置的东西：页签的选中块、字标、卡片高度。两头慢中间快。', dots: curve(GLIDE, '#C8C8C8') },
+      ],
+      rules: [
+        '图像只有出现和消失，没有淡入、滑动或遮罩（主视图完全不打断）。',
+        '依次出现的元素间隔 1/16 拍（39 ms），从它停靠的那一边进来，位移不超过 14 px。',
+        '离场在 ¼ 拍内结束，新内容不等旧内容完全走完就开始。',
+        '"动效：关闭"时全部直接切换；"轻量"时只保留页签选中块的滑移。',
+      ],
+      buttons: [
+        btn('进入工作区', 'enter', s.kind === 'enter'),
+        btn('返回起始页', 'leave', s.kind === 'leave'),
+        btn('切换页签 02 ⇄ 05', 'tab', s.kind === 'tab'),
+      ],
+      toggleSlow: () => this.setState({ slow: !s.slow }),
+      slowBg: s.slow ? T : 'transparent', slowFg: s.slow ? '#040404' : T,
+      clock: s.kind ? Math.round(tt) + ' MS' : '',
+      playhead: 130 + (tt / len) * 790,
+      tracks,
+      showImages, hdr, rail, cards, tag, recent, startCards, mark, pill, page, tiles,
+      railDots: [0, 1, 2, 3, 4, 5, 6, 7],
+      panes: [
+        { x: 52, y: 42, img: '/_blob/76bd7fbb00655e2e97baa2db0303ee3f', alt: 'Axial' },
+        { x: 368, y: 42, img: '/_blob/3a0012740c2430541173a024d4d74656', alt: 'Coronal' },
+        { x: 52, y: 292, img: '/_blob/14808f73e10c0c86eb479f9748074251', alt: 'Sagittal' },
+        { x: 368, y: 292, img: '/_blob/d15faf59a070e605915a37565124e473', alt: '3D surface' },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

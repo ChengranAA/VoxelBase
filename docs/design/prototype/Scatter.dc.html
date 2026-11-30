@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Reserve dots with chance</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 760px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 28px">
+
+  <section style="width: 260px; flex: none; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">RESERVE · 预备区点阵</span>
+    <span style="font-size: 20px; line-height: 1.45">现在的点阵是一张完美的网格，看久了像壁纸。加一点"偶然"，但不能变成噪点。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">随机都来自固定种子：同一个窗口每次打开长得一样，不会闪。闪烁很慢（4–9 秒一次），同一时间最多两三颗。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">保留现有的：空闲时呼吸、鼠标经过时的轻微扰动、和地面网格对齐。</span>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D; margin-top: 8px">SUGGESTION · 建议</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">A 打底（每颗点有自己的大小和亮度），再加 C 的少量星点。B 的缺口会让人以为是没加载完。</span>
+  </section>
+
+  <sc-for list="{{opts}}" as="o" hint-placeholder-count="4">
+    <section style="display: flex; flex-direction: column; gap: 10px; width: 246px; flex: none">
+      <div style="display: flex; align-items: baseline; gap: 8px; height: 16px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em">{{o.name}}</span>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{o.tag}}</span>
+      </div>
+      <div style="position: relative; width: 246px; height: 480px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06); overflow: hidden; background: #040404">
+        <div style="position: absolute; left: 10px; top: 10px; width: 226px; height: 64px; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); box-sizing: border-box; padding: 12px; display: flex; gap: 12px; font-family: 'Geist Mono', monospace; font-size: 8px; letter-spacing: 0.08em; color: #9B9D9D">
+          <span>02 TOOL</span><span>03 LAYERS</span><span>05 QC</span>
+        </div>
+        <sc-for list="{{o.dots}}" as="d" hint-placeholder-count="200">
+          <span style="position: absolute; left: {{d.x}}px; top: {{d.y}}px; width: {{d.s}}px; height: {{d.s}}px; border-radius: 50%; background: {{d.c}}"></span>
+        </sc-for>
+      </div>
+      <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">{{o.text}}</span>
+    </section>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":760}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { t: 0 };
+    this.tick = this.tick.bind(this);
+    this.fields = this.build();
+  }
+  componentDidMount() { this.last = 0; this.raf = requestAnimationFrame(this.tick); }
+  componentWillUnmount() { cancelAnimationFrame(this.raf); }
+  tick(now) {
+    if (now - this.last > 50) { this.last = now; this.setState({ t: now / 1000 }); }
+    this.raf = requestAnimationFrame(this.tick);
+  }
+  rng(seed) {
+    let s = seed >>> 0;
+    return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  }
+  noise(x, y) {
+    // Smooth value noise from a hashed lattice (for B's clusters).
+    const h = (i, j) => { let n = (i * 374761393 + j * 668265263) >>> 0; n = ((n ^ (n >>> 13)) * 1274126177) >>> 0; return (n & 0xffff) / 65535; };
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), d = h(xi + 1, yi + 1);
+    return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+  }
+  build() {
+    const pitch = 12, x0 = 9, y0 = 96, cols = 20, rows = 32;
+    const grid = [];
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) grid.push({ i, j, x: x0 + i * pitch, y: y0 + j * pitch });
+    const r = this.rng(7);
+    const base = grid.map((g) => ({ ...g, s: 2, a: 0.14, ph: 0, per: 0 }));
+    const jitter = grid.map((g) => {
+      const u = r();
+      const s = u < 0.62 ? 1.6 : u < 0.92 ? 2.2 : 2.9;
+      return { ...g, x: g.x + (r() - 0.5) * 2.4, y: g.y + (r() - 0.5) * 2.4, s, a: 0.07 + r() * 0.16, ph: r() * 6.28, per: 4 + r() * 5 };
+    });
+    const drop = grid.filter((g) => this.noise(g.i / 4.2, g.j / 4.2) + g.j / rows * 0.25 > 0.42)
+      .map((g) => ({ ...g, s: 2, a: 0.14, ph: 0, per: 0 }));
+    const stars = [];
+    for (let k = 0; k < 26; k++) {
+      stars.push({ x: x0 + r() * (cols - 1) * pitch, y: y0 + r() * (rows - 1) * pitch, s: 2.6, a: 0.0, ph: r() * 6.28, per: 4 + r() * 5, star: true, red: k === 3 });
+    }
+    const starsField = base.map((d) => ({ ...d, a: 0.1 })).concat(stars);
+    return [base, jitter, drop, starsField];
+  }
+  renderVals() {
+    const t = this.state.t;
+    const paint = (list) => list.map((d) => {
+      let a = d.a;
+      if (d.per) {
+        const w = Math.sin(t * 6.283 / d.per + d.ph);
+        // Twinkle: brief, only near the top of the wave.
+        const tw = Math.max(0, (w - 0.93) / 0.07);
+        a = d.star ? 0.05 + tw * 0.6 : d.a * (0.85 + 0.15 * w) + tw * 0.35;
+      } else {
+        a = d.a * (0.9 + 0.1 * Math.sin(t * 1.2 + d.y * 0.02));
+      }
+      const c = d.red ? 'rgba(200,16,46,' + Math.max(0.25, a).toFixed(3) + ')' : 'rgba(244,244,244,' + a.toFixed(3) + ')';
+      return { x: d.x - d.s / 2, y: d.y - d.s / 2, s: d.s, c };
+    });
+    const [base, jitter, drop, stars] = this.fields;
+    return {
+      opts: [
+        { name: 'NOW · 现在', tag: 'REGULAR', text: '同样的大小、同样的亮度、同样的间距，只有整体在呼吸。', dots: paint(base) },
+        { name: 'A · JITTER 抖动', tag: 'RECOMMENDED BASE', text: '每颗点偏离格点不到 1.2 px，有三档大小、亮度各不相同，各自按自己的节奏呼吸，偶尔亮一下。远看还是网格，近看是手工的。', dots: paint(jitter) },
+        { name: 'B · EROSION 侵蚀', tag: 'NOT SUGGESTED', text: '按平滑噪声去掉一部分点，越靠近卡片越稀。最有"自然"感，但缺口像没画完。', dots: paint(drop) },
+        { name: 'C · STARS 星点', tag: 'ADD ON TOP OF A', text: '网格不动，另外撒 26 颗不在格点上的星点，偶尔一颗慢慢亮起再暗下去；其中一颗是红色。', dots: paint(stars) },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

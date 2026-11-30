@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>3D view controls</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer;padding:0}
+</style>
+</helmet>
+<div style="width: 1440px; height: 860px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 36px">
+
+  <section style="width: 360px; flex: none; display: flex; flex-direction: column; gap: 12px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">3D VIEW · 3D 视图</span>
+    <span style="font-size: 20px; line-height: 1.45">3D 视图的标题条换成和切片视图同一套控件：右边是缩放，左边是标签开关。</span>
+    <sc-for list="{{notes}}" as="n" hint-placeholder-count="4">
+      <div style="display: flex; gap: 12px; padding: 10px 12px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; background: #040404">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; line-height: 1.2">{{n.n}}</span>
+        <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{n.t}}</span>
+      </div>
+    </sc-for>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D; margin-top: 8px">ALREADY DONE · 已完成（不涉及外观）</span>
+    <sc-for list="{{done}}" as="d" hint-placeholder-count="4">
+      <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">· {{d}}</span>
+    </sc-for>
+  </section>
+
+  <section style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; gap: 8px">
+      <sc-for list="{{modes}}" as="m" hint-placeholder-count="2">
+        <button onClick="{{m.pick}}" style="height: 30px; padding: 0 12px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.16); background: {{m.bg}}; color: {{m.fg}}; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em">{{m.label}}</button>
+      </sc-for>
+    </div>
+
+    <!-- The pane -->
+    <div style="position: relative; width: 880px; height: 600px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); overflow: hidden; background: #020202">
+      <div style="position: absolute; left: 0; top: 0; right: 0; height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 12px; background: #0C0C0C; border-bottom: 1px solid rgba(255,255,255,0.06); font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D; z-index: 2">
+        <span style="width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.3)"></span>
+        <span style="color: #F4F4F4; font-family: 'Geist', sans-serif; font-size: 12px; letter-spacing: 0">3D</span>
+        <span>{{summary}}</span>
+        <sc-if value="{{chipsOn}}" hint-placeholder-val="{{ true }}">
+          <span style="width: 1px; height: 14px; background: rgba(255,255,255,0.12); margin: 0 2px"></span>
+          <sc-for list="{{chips}}" as="c" hint-placeholder-count="3">
+            <button aria-label="{{c.aria}}" onClick="{{c.toggle}}" style="height: 22px; padding: 0 8px; border-radius: 4px; border: 1px solid {{c.border}}; background: transparent; display: flex; align-items: center; gap: 6px; color: {{c.fg}}; font-family: 'Geist', sans-serif; font-size: 11px; letter-spacing: 0">
+              <span style="width: 7px; height: 7px; border-radius: 2px; box-sizing: border-box; background: {{c.fill}}; border: 1.5px solid {{c.col}}"></span>{{c.name}}
+            </button>
+          </sc-for>
+        </sc-if>
+        <span style="flex: 1"></span>
+        <button aria-label="Reset view" onClick="{{reset}}" style="height: 22px; padding: 0 8px; border: none; background: transparent; color: #9B9D9D; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">R · RESET</button>
+        <div style="display: flex; align-items: center; gap: 3px; width: 112px; justify-content: flex-end">
+          <button aria-label="Zoom out" onClick="{{zoomOut}}" style="width: 18px; height: 18px; border: none; border-radius: 3px; background: transparent; color: #B1B3B3; font-size: 13px">−</button>
+          <sc-for list="{{scale}}" as="d" hint-placeholder-count="6">
+            <span style="width: 3px; height: 3px; border-radius: 50%; background: {{d}}"></span>
+          </sc-for>
+          <button aria-label="Zoom in" onClick="{{zoomIn}}" style="width: 18px; height: 18px; border: none; border-radius: 3px; background: transparent; color: #B1B3B3; font-size: 13px">+</button>
+          <span style="width: 34px; text-align: right; color: #F4F4F4">{{zoomLabel}}</span>
+        </div>
+      </div>
+      <img src="/_blob/d15faf59a070e605915a37565124e473" alt="3D surface of the phantom" style="position: absolute; left: 0; top: 34px; width: 880px; height: 566px; object-fit: contain; transform: scale({{zoom}}); opacity: {{surfaceOpacity}}">
+      <div style="position: absolute; left: 12px; bottom: 10px; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">DRAG TURN · WHEEL ZOOM AT POINTER · CLICK CROSSHAIR · X ONE LABEL</div>
+    </div>
+    <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">{{modeText}}</span>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { mode: 'a', off: {}, z: 2 }; }
+  renderVals() {
+    const s = this.state;
+    const zooms = [0.5, 0.75, 1, 1.5, 2, 3];
+    const labels = [
+      { id: 1, name: 'CSF 边界', col: '#4D8DFF' },
+      { id: 2, name: 'WM 边界', col: '#FF6A4D' },
+      { id: 3, name: '灰质 GM', col: '#39C08A' },
+    ];
+    const hidden = labels.filter((l) => s.off[l.id]).length;
+    const chips = labels.map((l) => {
+      const off = !!s.off[l.id];
+      return {
+        ...l, aria: (off ? 'Show ' : 'Hide ') + l.name + ' in 3D',
+        fill: off ? 'transparent' : l.col,
+        fg: off ? '#858787' : '#F4F4F4',
+        border: off ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.18)',
+        toggle: () => this.setState({ off: { ...s.off, [l.id]: !off } }),
+      };
+    });
+    const a = s.mode === 'a';
+    return {
+      notes: [
+        { n: '01', t: '缩放：滚轮以指针为中心缩放（已实现），标题条右边加上和切片视图一样的 − 点阵 + 和倍数，位置固定不跳。' },
+        { n: '02', t: '标签：标题条里每个标签一个小开关，只影响 3D。想看灰质内面时把 CSF 关掉，切片里照样都在。' },
+        { n: '03', t: '复位：R 键或标题条的 RESET，回到默认角度和大小。' },
+        { n: '04', t: '去掉 "FULL"：分辨率只在降级时才显示（HALF），平时不占位置。' },
+      ],
+      done: [
+        '每帧 13 ms → 8 ms（1060×740，4 核）：只算最近的三角形、跳过背面',
+        '转动和缩放只重画 3D，不再连带重画三个切片',
+        '帧太慢时（> 14 ms）拖动中自动半分辨率，松手立刻清晰',
+        '标签表里眼睛关掉的标签，3D 里也去掉',
+      ],
+      modes: [
+        { label: 'A · 3D 单独开关（建议）', bg: a ? '#F4F4F4' : 'transparent', fg: a ? '#040404' : '#F4F4F4', pick: () => this.setState({ mode: 'a' }) },
+        { label: 'B · 只跟随眼睛开关（现状）', bg: !a ? '#F4F4F4' : 'transparent', fg: !a ? '#040404' : '#F4F4F4', pick: () => this.setState({ mode: 'b' }) },
+      ],
+      chipsOn: a,
+      chips,
+      summary: a ? (hidden ? (3 - hidden) + ' OF 3 LABELS · 41K TRI' : 'ALL LABELS · 61K TRI') : 'ALL LABELS · 1 HIDDEN · 41K TRI',
+      modeText: a
+        ? 'A：标题条里的开关只管 3D；标签表的眼睛仍然同时影响切片和 3D。点上面的标签试试。'
+        : 'B：没有新控件，3D 跟随标签表的眼睛开关（现在已经这样实现）。想只在 3D 里去掉一层，就做不到。',
+      surfaceOpacity: a && hidden === 3 ? 0.06 : 1,
+      zoom: zooms[s.z] / 1.5,
+      zoomLabel: zooms[s.z] + '×',
+      scale: zooms.map((_, i) => (i <= s.z ? 'rgba(244,244,244,0.8)' : 'rgba(255,255,255,0.18)')),
+      zoomIn: () => this.setState({ z: Math.min(zooms.length - 1, s.z + 1) }),
+      zoomOut: () => this.setState({ z: Math.max(0, s.z - 1) }),
+      reset: () => this.setState({ z: 2, off: {} }),
+    };
+  }
+}
+</script>
+</body>
+</html>

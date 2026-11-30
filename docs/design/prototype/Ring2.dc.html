@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Quick ring redesign</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer;padding:0}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: grid; grid-template-columns: 300px repeat(3, minmax(0, 1fr)); gap: 32px">
+
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">QUICK RING · 快捷环重设计</span>
+    <span style="font-size: 22px; line-height: 1.4">现在的快捷环像一块实心的转盘，和界面其他部分说的不是同一种语言。</span>
+    <sc-for list="{{issues}}" as="r" hint-placeholder-count="4">
+      <div style="display: flex; gap: 12px; padding: 10px 12px; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; background: #040404">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; line-height: 1.2">{{r.n}}</span>
+        <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span>
+      </div>
+    </sc-for>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D; margin-top: 8px">THREE DIRECTIONS · 三个方向</span>
+    <span style="font-size: 12px; line-height: 1.65; color: #B1B3B3">三个方案都去掉实心圆盘和投影，只用发丝线、点和纸白；红点只用来指示方向。每个方案都能点选格位试一下。格位里的字母就是快捷键，图标不再需要。</span>
+    <span style="font-size: 12px; line-height: 1.65; color: #9B9D9D">不变的：空格或中键按住打开，松开在格位上执行；拖动中心点阵改笔刷大小；格位内容仍可自定义。</span>
+  </section>
+
+  <sc-for list="{{opts}}" as="o" hint-placeholder-count="3">
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; gap: 10px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em">{{o.name}}</span>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{o.tag}}</span>
+      </div>
+      <div style="position: relative; width: 340px; height: 340px; border-radius: 8px; overflow: hidden; border: 1px solid rgba(255,255,255,0.08); background: #000">
+        <img src="/_blob/76bd7fbb00655e2e97baa2db0303ee3f" alt="Axial slice under the ring" style="position: absolute; left: -40px; top: -40px; width: 420px; height: 420px; object-fit: cover; opacity: 0.55">
+
+        <!-- A: orbit -->
+        <sc-if value="{{o.isA}}" hint-placeholder-val="{{ true }}">
+          <div style="position: absolute; left: 30px; top: 30px; width: 280px; height: 280px; border-radius: 50%; background: rgba(4,4,4,0.62); backdrop-filter: blur(10px)"></div>
+          <sc-for list="{{o.orbit}}" as="d" hint-placeholder-count="48">
+            <span style="position: absolute; left: {{d.x}}px; top: {{d.y}}px; width: {{d.s}}px; height: {{d.s}}px; border-radius: 50%; background: {{d.c}}"></span>
+          </sc-for>
+        </sc-if>
+
+        <!-- B: segments -->
+        <sc-if value="{{o.isB}}" hint-placeholder-val="{{ false }}">
+          <div style="position: absolute; left: 30px; top: 30px; width: 280px; height: 280px; border-radius: 50%; background: rgba(4,4,4,0.62); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.14); box-sizing: border-box"></div>
+          <div style="position: absolute; left: 30px; top: 30px; width: 280px; height: 280px; border-radius: 50%; background: {{o.arc}}; -webkit-mask: radial-gradient(circle, transparent 84px, #000 85px, #000 139px, transparent 140px); mask: radial-gradient(circle, transparent 84px, #000 85px, #000 139px, transparent 140px)"></div>
+          <div style="position: absolute; left: 85px; top: 85px; width: 170px; height: 170px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.10); box-sizing: border-box"></div>
+          <sc-for list="{{o.gaps}}" as="d" hint-placeholder-count="24">
+            <span style="position: absolute; left: {{d.x}}px; top: {{d.y}}px; width: 2px; height: 2px; border-radius: 50%; background: rgba(255,255,255,0.32)"></span>
+          </sc-for>
+        </sc-if>
+
+        <!-- C: tiles -->
+        <sc-if value="{{o.isC}}" hint-placeholder-val="{{ false }}">
+          <sc-for list="{{o.ray}}" as="d" hint-placeholder-count="8">
+            <span style="position: absolute; left: {{d.x}}px; top: {{d.y}}px; width: 3px; height: 3px; border-radius: 50%; background: {{d.c}}"></span>
+          </sc-for>
+        </sc-if>
+
+        <!-- Slots -->
+        <sc-for list="{{o.slots}}" as="s" hint-placeholder-count="8">
+          <button aria-label="{{s.aria}}" onClick="{{s.pick}}" style="position: absolute; left: {{s.x}}px; top: {{s.y}}px; width: {{s.w}}px; height: {{s.h}}px; border: {{s.border}}; box-sizing: border-box; border-radius: {{s.r}}; background: {{s.bg}}; color: {{s.fg}}; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px">
+            <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: {{s.kc}}">{{s.key}}</span>
+            <span style="font-size: 11px; line-height: 1">{{s.label}}</span>
+          </button>
+        </sc-for>
+
+        <!-- Centre readout -->
+        <div style="position: absolute; left: 110px; top: 128px; width: 120px; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 34px; line-height: 1">1.5</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.12em; color: #9B9D9D">MM</span>
+          <span style="display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11px"><span style="width: 7px; height: 7px; border-radius: 2px; background: #39C08A"></span>灰质 GM</span>
+        </div>
+        <sc-for list="{{o.dial}}" as="d" hint-placeholder-count="24">
+          <span style="position: absolute; left: {{d.x}}px; top: {{d.y}}px; width: 2.5px; height: 2.5px; border-radius: 50%; background: {{d.c}}"></span>
+        </sc-for>
+      </div>
+      <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">{{o.text}}</span>
+      <sc-for list="{{o.points}}" as="p" hint-placeholder-count="3">
+        <span style="font-size: 11px; line-height: 1.55; color: #9B9D9D">· {{p}}</span>
+      </sc-for>
+    </section>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { a: 1, b: 1, c: 1 }; }
+  renderVals() {
+    const P = '#F4F4F4', R = '#C8102E';
+    const cx = 170, cy = 170;
+    const slots = [
+      { key: 'V', label: '导航' }, { key: 'B', label: '画笔' }, { key: 'A', label: '自适应' },
+      { key: 'F', label: '填充' }, { key: 'D', label: '2D/3D' }, { key: '·', label: '设置' },
+      { key: 'E', label: '擦除' }, { key: '⌘Z', label: '撤销' },
+    ];
+    const ang = (i) => -Math.PI / 2 + i * Math.PI / 4;
+    const dial = (on) => {
+      const out = [];
+      for (let k = 0; k < 24; k++) {
+        const t = -Math.PI * 0.75 + (k / 23) * Math.PI * 1.5;
+        out.push({ x: cx + Math.cos(t) * 56 - 1.25, y: cy + Math.sin(t) * 56 - 1.25, c: k < 9 ? 'rgba(244,244,244,0.9)' : 'rgba(255,255,255,0.16)' });
+      }
+      return on ? out : [];
+    };
+    const mk = (id, sel) => {
+      const isA = id === 'a', isB = id === 'b', isC = id === 'c';
+      const rr = isA ? 122 : isB ? 112 : 128;
+      const sl = slots.map((s, i) => {
+        const on = i === sel;
+        const t = ang(i);
+        const w = isC ? 62 : 56, h = isC ? 46 : 40;
+        const x = cx + Math.cos(t) * rr - w / 2, y = cy + Math.sin(t) * rr - h / 2;
+        let bg = 'transparent', fg = '#B1B3B3', border = 'none', kc = '#858787', r = '6px';
+        if (isA) { bg = on ? P : 'rgba(4,4,4,0.0)'; fg = on ? '#040404' : '#B1B3B3'; kc = on ? 'rgba(4,4,4,0.6)' : '#858787'; r = '20px'; }
+        if (isB) { fg = on ? '#040404' : '#B1B3B3'; kc = on ? 'rgba(4,4,4,0.6)' : '#858787'; }
+        if (isC) { bg = on ? P : 'rgba(10,10,10,0.82)'; fg = on ? '#040404' : '#F4F4F4'; border = on ? 'none' : '1px solid rgba(255,255,255,0.14)'; kc = on ? 'rgba(4,4,4,0.6)' : '#858787'; }
+        return { ...s, x, y, w, h, bg, fg, border, kc, r, aria: s.label + ' ' + s.key,
+          pick: () => this.setState({ [id]: i }) };
+      });
+      const o = { id, isA, isB, isC, slots: sl, dial: dial(true), orbit: [], gaps: [], ray: [], arc: 'transparent' };
+      if (isA) {
+        // 48 orbit dots; the one at the selected slot's angle is the red pointer.
+        for (let k = 0; k < 64; k++) {
+          const t = -Math.PI / 2 + k * Math.PI * 2 / 64;
+          const near = Math.abs(((t - ang(sel)) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
+          const pointer = near < 0.02;
+          const s = pointer ? 7 : 2;
+          o.orbit.push({ x: cx + Math.cos(t) * 92 - s / 2, y: cy + Math.sin(t) * 92 - s / 2, s, c: pointer ? R : (near < 0.4 ? 'rgba(244,244,244,0.55)' : 'rgba(255,255,255,0.16)') });
+        }
+      }
+      if (isB) {
+        const a0 = (sel * 45 + 67.5) % 360;
+        o.arc = 'conic-gradient(from ' + a0 + 'deg, ' + P + ' 0deg 44deg, transparent 44deg 360deg)';
+        for (let i = 0; i < 8; i++) {
+          const t = ang(i) + Math.PI / 8;
+          for (let k = 0; k < 3; k++) {
+            const r = 96 + k * 18;
+            o.gaps.push({ x: cx + Math.cos(t) * r - 1, y: cy + Math.sin(t) * r - 1 });
+          }
+        }
+      }
+      if (isC) {
+        const t = ang(sel);
+        for (let k = 0; k < 7; k++) {
+          const r = 72 + k * 6;
+          o.ray.push({ x: cx + Math.cos(t) * r - 1.5, y: cy + Math.sin(t) * r - 1.5, c: k === 0 ? R : 'rgba(244,244,244,0.4)' });
+        }
+      }
+      return o;
+    };
+    const a = mk('a', this.state.a), b = mk('b', this.state.b), c = mk('c', this.state.c);
+    Object.assign(a, { name: 'A · ORBIT 点轨', tag: 'RECOMMENDED', text: '没有圆盘：一圈稀疏的点就是环。选中的格位变成纸白胶囊，轨道上一颗红点指向它，像检查器里的点阵刻度。',
+      points: ['最轻：底下的图像透得最多', '红点只有一颗，方向一眼可见', '和点阵读数、预备区是同一种笔触'] });
+    Object.assign(b, { name: 'B · SEGMENTS 分段', tag: 'CLOSEST TO TODAY', text: '保留环形，但只画发丝外框；格位之间用三颗点分隔，选中的格位填纸白。',
+      points: ['和现在的肌肉记忆最接近', '选中范围最大、最清楚', '环的面积仍然盖住较多图像'] });
+    Object.assign(c, { name: 'C · TILES 方块', tag: 'LIKE THE PAGE TILES', text: '八个小方块排成一圈，和检查器的页签同一种方块；从中心到选中方块是一串点。',
+      points: ['和检查器页签一致', '方块边框让格位最好点中', '最"硬"，安静程度不如 A'] });
+    return {
+      issues: [
+        { n: '01', t: '实心深灰圆盘加投影：拟物，界面其他地方都是发丝线和磨砂卡片。' },
+        { n: '02', t: '扇形楔块高亮：块面太重，盖住了下面的图像。' },
+        { n: '03', t: '图标、中文、刻度三种语言混在一起，字重不统一。' },
+        { n: '04', t: '中心的点阵刻度和外圈格位不像同一个物体。' },
+      ],
+      opts: [a, b, c],
+    };
+  }
+}
+</script>
+</body>
+</html>
