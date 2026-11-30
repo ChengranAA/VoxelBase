@@ -78,6 +78,8 @@ pub struct Surface {
     /// The last full-resolution frame was too slow for a smooth turn:
     /// render at half resolution while dragging (sharp again on release).
     slow: std::cell::Cell<bool>,
+    /// Labels hidden in the label table, left out of the surface.
+    hidden: Vec<u16>,
 }
 
 /// A full frame slower than this (ms) turns on half resolution while
@@ -119,6 +121,7 @@ impl Surface {
             topology: None,
             issue_focus: None,
             slow: std::cell::Cell::new(false),
+            hidden: Vec::new(),
         }
     }
 
@@ -167,17 +170,56 @@ impl Surface {
         &self.mesher.set
     }
 
-    /// All labels → each of `labels` alone → all labels.
+    /// Every label not hidden in the label table.
+    fn all_shown(&self) -> LabelSet {
+        if self.hidden.is_empty() {
+            LabelSet::NonZero
+        } else {
+            LabelSet::Except(self.hidden.clone())
+        }
+    }
+
+    /// All shown labels → each of `labels` alone (hidden ones skipped) →
+    /// all shown labels.
     pub fn cycle_labels(&mut self, labels: &[u16]) {
+        let shown: Vec<u16> = labels
+            .iter()
+            .copied()
+            .filter(|l| !self.hidden.contains(l))
+            .collect();
         let next = match &self.mesher.set {
-            LabelSet::NonZero => labels.first().map(|&l| LabelSet::Only(vec![l])),
+            LabelSet::NonZero | LabelSet::Except(_) => {
+                shown.first().map(|&l| LabelSet::Only(vec![l]))
+            }
             LabelSet::Only(v) => {
-                let i = labels.iter().position(|l| v.as_slice() == [*l]);
-                i.and_then(|i| labels.get(i + 1))
+                let i = shown.iter().position(|l| v.as_slice() == [*l]);
+                i.and_then(|i| shown.get(i + 1))
                     .map(|&l| LabelSet::Only(vec![l]))
             }
         };
-        self.set_labels(next.unwrap_or(LabelSet::NonZero));
+        let next = next.unwrap_or_else(|| self.all_shown());
+        self.set_labels(next);
+    }
+
+    /// Labels hidden in the label table (eye off) leave the surface too.
+    pub(crate) fn set_hidden(&mut self, mut hidden: Vec<u16>) {
+        hidden.sort_unstable();
+        if hidden == self.hidden {
+            return;
+        }
+        self.hidden = hidden;
+        let next = match &self.mesher.set {
+            LabelSet::NonZero | LabelSet::Except(_) => self.all_shown(),
+            // One label on its own: back to all when it is hidden.
+            LabelSet::Only(v) if v.iter().all(|l| self.hidden.contains(l)) => self.all_shown(),
+            LabelSet::Only(v) => LabelSet::Only(v.clone()),
+        };
+        self.set_labels(next);
+    }
+
+    /// Labels hidden in the label table.
+    pub fn hidden(&self) -> &[u16] {
+        &self.hidden
     }
 
     pub(crate) fn mark(&mut self, bricks: impl IntoIterator<Item = BrickCoord>) {
@@ -695,6 +737,34 @@ mod tests {
             ptr,
             "cached"
         );
+    }
+}
+
+#[cfg(test)]
+mod hidden {
+    use vb_mesh::LabelSet;
+
+    #[test]
+    fn labels_hidden_in_the_table_leave_the_surface() {
+        let mut v = crate::viewer::tests::viewer();
+        v.update_surface();
+        let all = v.surface.triangle_count();
+        v.edit_label(1, |i| i.visible = false);
+        assert_eq!(v.surface.label_set(), &LabelSet::Except(vec![1]));
+        v.update_surface();
+        let fewer = v.surface.triangle_count();
+        assert!(fewer < all, "{fewer} < {all}");
+        // Cycling skips the hidden label, and comes back to "all shown".
+        v.surface.cycle_labels(&[1, 2, 3]);
+        assert_eq!(v.surface.label_set(), &LabelSet::Only(vec![2]));
+        v.surface.cycle_labels(&[1, 2, 3]);
+        v.surface.cycle_labels(&[1, 2, 3]);
+        assert_eq!(v.surface.label_set(), &LabelSet::Except(vec![1]));
+        // Shown again: the whole surface is back.
+        v.edit_label(1, |i| i.visible = true);
+        assert_eq!(v.surface.label_set(), &LabelSet::NonZero);
+        v.update_surface();
+        assert_eq!(v.surface.triangle_count(), all);
     }
 }
 

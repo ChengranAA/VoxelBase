@@ -27,6 +27,8 @@ pub use topology::{Component, Issue, IssueKind, Topology};
 pub enum LabelSet {
     NonZero,
     Only(Vec<u16>),
+    /// Every label but these (hidden ones).
+    Except(Vec<u16>),
 }
 
 impl LabelSet {
@@ -34,6 +36,7 @@ impl LabelSet {
         match self {
             LabelSet::NonZero => l != 0,
             LabelSet::Only(v) => v.contains(&l),
+            LabelSet::Except(v) => l != 0 && !v.contains(&l),
         }
     }
 }

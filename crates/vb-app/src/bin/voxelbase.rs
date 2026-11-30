@@ -3789,6 +3789,7 @@ impl VoxelBase {
                     let t = self.viewer.surface.triangle_count();
                     let which = match self.viewer.surface.label_set() {
                         vb_app::LabelSet::NonZero => "all labels".to_string(),
+                        vb_app::LabelSet::Except(v) => format!("all labels · {} hidden", v.len()),
                         vb_app::LabelSet::Only(v) if v.len() == 1 => self.viewer.label_name(v[0]),
                         vb_app::LabelSet::Only(v) => format!("labels {v:?}"),
                     };

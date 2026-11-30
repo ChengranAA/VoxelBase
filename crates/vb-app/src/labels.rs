@@ -33,6 +33,14 @@ impl Viewer {
             self.palette = p;
             self.palette_generation += 1;
         }
+        let hidden = self
+            .seg
+            .table
+            .iter()
+            .filter(|(_, i)| !i.visible)
+            .map(|(id, _)| id)
+            .collect();
+        self.surface.set_hidden(hidden);
     }
 
     fn define(&mut self, id: u16, info: Option<LabelInfo>) {
