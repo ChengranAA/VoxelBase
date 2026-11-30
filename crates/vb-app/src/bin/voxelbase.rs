@@ -3363,7 +3363,7 @@ impl VoxelBase {
         ];
         if sample {
             pages.push((9, "course", false));
-            pages.push((10, "profile", false));
+            pages.push((10, "depth", false));
         }
         let open = self.open_section;
         let card: Option<AnyElement> = match open {
@@ -3403,7 +3403,9 @@ impl VoxelBase {
                 .w(px(tile_w))
                 .h(px(40.0))
                 .rounded(px(4.0))
-                .bg(c(TEXT))
+                .bg(c(SURFACE))
+                .border_1()
+                .border_color(line(0.16))
         });
         let pager = ui::glass(8.0)
             .relative()
@@ -3424,9 +3426,13 @@ impl VoxelBase {
                     .justify_center()
                     .rounded(px(4.0))
                     .cursor_pointer()
-                    .when(on, |d| d.bg(c(TEXT)))
-                    .when(!on, |d| d.hover(|s| s.bg(line(0.08))))
-                    .child(ui::mono(name, 8.0).text_color(ui::mix(TEXT_4, INK, 0.7 * k)))
+                    // On: a sunken tile and a bright name (board "Pager tiles", B).
+                    .when(on, |d| d.bg(c(SURFACE)).border_1().border_color(line(0.16)))
+                    .when(!on, |d| d.hover(|s| s.bg(line(0.05))))
+                    .child(
+                        ui::tracked(name.to_uppercase(), ui::MONO, 10.0, 0.04)
+                            .text_color(ui::mix(TEXT_4, TEXT, k)),
+                    )
                     .when(alert, |d| {
                         d.child(
                             div()
@@ -4169,7 +4175,11 @@ impl VoxelBase {
                 .filter(|p| self.viewer.is_oblique(*p))
                 .map(|p| format!("{:.0}°", self.viewer.tilt_degrees(p)));
             let fw = f.w as f32 / s;
-            let name_w = if plane.is_some() { 24.0 } else { 16.0 };
+            // The pane's name, 11 px sans: CJK a full em, Latin about 0.6.
+            let name_w: f32 = zh
+                .chars()
+                .map(|ch| if ch.is_ascii() { 6.6 } else { 11.0 })
+                .sum();
             let mut room = fw - 20.0 - 5.0 - 8.0 - name_w - 8.0;
             if let Some(t) = &tilt {
                 room -= 8.0 + 9.0 * t.chars().count() as f32;

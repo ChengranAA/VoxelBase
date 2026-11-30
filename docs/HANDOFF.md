@@ -649,6 +649,12 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 读取层在两个未合并分支：`codex/nifti-zstd-dicom`（比 main 落后 17 个提交，与 `README.md`、`bin/voxelbase.rs`、`bin/voxelbase/start.rs` 冲突）和 `codex/surface-formats`（可直接合并）。合并是工作包 F0，等用户同意。
 - 等用户确认：formats.md §7 的五个问题（方向；P3 要哪些格式；DICOM 病人信息不显示；DICOM 分割存哪；是否导出 NIfTI）。
 
+### 7.26 检查器页签（已实现，2026-11-30）
+
+画板 PagerTiles 选 B：外框和五格不变，名字从 8 px 放到 10 px（字距 0.04 em）；选中不再是实心白块，而是下沉的深色格子（SURFACE + 0.16 细边）配亮字，切页时它按 GLIDE 滑过去。为了让 10 px 名字两边各留 10 px，检查器从 280 加宽到 328（用户确认）。4D 采样的第七页名字 PROFILE 改为 DEPTH（放不下，且该页本来就是按深度采样）。画板 Pager（三个方向）是误解，未采用。
+
+已知遗留（改动前就失败）：`ui_lint` 的 `topology_statistics_stay_inside_the_qc_panel`（点"拓扑检查"后没有出现结果），以及 4D 1024×700 下记录页 `nf-open` 上下间距不足。
+
 ### 7.19 之后（路线图，未设计）
 
 - 协作 QC；
