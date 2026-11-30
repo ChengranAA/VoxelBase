@@ -24,12 +24,6 @@ use vb_app::ease::{GLIDE, LEAVE, SETTLE, STAGGER};
 pub(crate) enum Scene {
     Enter,
     Leave,
-    /// The window became too small: the workspace folds away, then the
-    /// compact screen takes over (it plays its own arrival).
-    ToCompact,
-    /// The window is big enough again: the compact screen's readouts leave,
-    /// the wordmark glides to the header, the workspace arrives.
-    FromCompact,
 }
 
 /// How far (px) and how visible a piece of the interface is right now.
@@ -100,18 +94,10 @@ pub(crate) fn glide_secs() -> f64 {
     vb_app::rhythm::TEMPO.beat() * 5.0 / 8.0
 }
 
-/// When the folded workspace hands over to the compact screen.
-pub(crate) fn compact_swap() -> f64 {
-    LEAVE.secs() + STAGGER
-}
-
 pub(crate) fn total(scene: Scene) -> f64 {
     match scene {
-        Scene::Enter | Scene::FromCompact => {
-            (enter_leave() + 3.0 * STAGGER + SETTLE.secs()).max(glide_secs())
-        }
+        Scene::Enter => (enter_leave() + 3.0 * STAGGER + SETTLE.secs()).max(glide_secs()),
         Scene::Leave => (leave_swap() + 2.0 * STAGGER + SETTLE.secs()).max(glide_secs()),
-        Scene::ToCompact => compact_swap(),
     }
 }
 
@@ -137,10 +123,9 @@ pub(crate) struct Stage {
     pub mark: f32,
     /// Show the compact screen (else the workspace or the start screen).
     pub compact: bool,
-    /// The compact screen's readouts, size meter and ground dots.
-    pub compact_reads: Look,
-    pub compact_meter: Look,
-    pub compact_ground: f32,
+    /// How far the workspace has folded into the compact screen (0: the
+    /// workspace, 1: the compact screen).
+    pub fold: f32,
 }
 
 impl Stage {
@@ -157,10 +142,35 @@ impl Stage {
         start_footer: Look::REST,
         mark: 1.0,
         compact: false,
-        compact_reads: Look::REST,
-        compact_meter: Look::REST,
-        compact_ground: 1.0,
+        fold: 0.0,
     };
+
+    /// The workspace folded `p` of the way into the compact screen. Every
+    /// piece is a function of `p` alone, so a fold reversed half-way runs
+    /// back through the same states without a jump.
+    pub fn folding(p: f32) -> Stage {
+        let gone = |start: f32| fold_window(p, start, 0.38);
+        let away = |start: f32, dx: f32, dy: f32| {
+            let k = gone(start);
+            Look {
+                o: 1.0 - k,
+                dx: k * dx,
+                dy: k * dy,
+            }
+        };
+        Stage {
+            images: p < IMAGES_CUT,
+            frames: away(0.0, 0.0, 0.0),
+            inspector: away(0.0, 14.0, 0.0),
+            rail: away(0.05, -10.0, 0.0),
+            header: away(0.1, 0.0, -10.0),
+            footer: away(0.1, 0.0, 6.0),
+            compact: p >= COMPACT_FROM,
+            fold: p,
+            mark: 1.0 - GLIDE.at(p as f64) as f32,
+            ..Stage::WORKSPACE
+        }
+    }
 
     pub fn at(scene: Scene, t: f64) -> Stage {
         let s = STAGGER;
@@ -175,39 +185,6 @@ impl Stage {
                         start_left: Look::depart(t, 0.0, 0.0, -8.0),
                         start_recent: Look::depart(t, s / 2.0, 16.0, 0.0),
                         start_footer: Look::depart(t, s / 2.0, 0.0, 6.0),
-                        mark: glide,
-                        ..Stage::WORKSPACE
-                    }
-                } else {
-                    Stage {
-                        header: Look::arrive(t, l, 0.0, -10.0),
-                        rail: Look::arrive(t, l + s, -10.0, 0.0),
-                        inspector: Look::arrive(t, l + 2.0 * s, 14.0, 0.0),
-                        footer: Look::arrive(t, l + 3.0 * s, 0.0, 6.0),
-                        mark: glide,
-                        ..Stage::WORKSPACE
-                    }
-                }
-            }
-            Scene::ToCompact => Stage {
-                images: t < LEAVE.secs(),
-                frames: Look::depart(t, 0.0, 0.0, 0.0),
-                inspector: Look::depart(t, 0.0, 14.0, 0.0),
-                rail: Look::depart(t, s / 2.0, -10.0, 0.0),
-                header: Look::depart(t, s, 0.0, -10.0),
-                footer: Look::depart(t, s, 0.0, 6.0),
-                compact: t >= compact_swap(),
-                ..Stage::WORKSPACE
-            },
-            Scene::FromCompact => {
-                let l = enter_leave();
-                if t < l {
-                    Stage {
-                        compact: true,
-                        images: false,
-                        compact_reads: Look::depart(t, 0.0, 0.0, -8.0),
-                        compact_meter: Look::depart(t, s / 2.0, 0.0, 6.0),
-                        compact_ground: 1.0 - LEAVE.at(t / l) as f32,
                         mark: glide,
                         ..Stage::WORKSPACE
                     }
@@ -260,6 +237,77 @@ pub(crate) fn frozen() -> Option<f64> {
             .ok()
             .and_then(|v| v.parse().ok())
     })
+}
+
+/// Below this fold the views' images are drawn (they are only ever on or
+/// off).
+pub(crate) const IMAGES_CUT: f32 = 0.35;
+/// From this fold on the compact screen is drawn instead of the workspace.
+pub(crate) const COMPACT_FROM: f32 = 0.5;
+/// Seconds for a whole fold (either way).
+pub(crate) const FOLD_SECS: f64 = 0.3;
+
+/// Progress (GLIDE) of a part that runs from fold `start` over `len`.
+pub(crate) fn fold_window(p: f32, start: f32, len: f32) -> f32 {
+    GLIDE.at(((p - start) / len).clamp(0.0, 1.0) as f64) as f32
+}
+
+/// The workspace ⇄ compact screen fold: a value that moves at a steady
+/// pace towards its target. Changing the target mid-way turns it round
+/// from where it is (the window crossed the limit back).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Fold {
+    value: f32,
+    target: f32,
+    at: Instant,
+    /// Aimed at least once (the window's first size is taken as it is).
+    primed: bool,
+}
+
+impl Default for Fold {
+    fn default() -> Self {
+        Fold {
+            value: 0.0,
+            target: 0.0,
+            at: Instant::now(),
+            primed: false,
+        }
+    }
+}
+
+impl Fold {
+    /// Head for `target` (animated), or jump there.
+    pub fn aim(&mut self, target: f32, animated: bool) {
+        self.advance();
+        self.target = target;
+        let first = !std::mem::replace(&mut self.primed, true);
+        if !animated || first {
+            self.value = target;
+        }
+    }
+
+    /// Move on by the time since the last call; the current value.
+    pub fn advance(&mut self) -> f32 {
+        let now = Instant::now();
+        let dt = now.duration_since(self.at).as_secs_f64();
+        self.at = now;
+        // Held for a screenshot: `t` seconds into a fold towards the target.
+        if let Some(t) = frozen().filter(|_| self.value != self.target) {
+            let k = (t / FOLD_SECS).clamp(0.0, 1.0) as f32;
+            return if self.target > 0.5 { k } else { 1.0 - k };
+        }
+        let step = (dt / FOLD_SECS) as f32;
+        self.value = if self.value < self.target {
+            (self.value + step).min(self.target)
+        } else {
+            (self.value - step).max(self.target)
+        };
+        self.value
+    }
+
+    pub fn moving(&self) -> bool {
+        self.value != self.target
+    }
 }
 
 /// A running scene change.
@@ -342,21 +390,36 @@ mod tests {
     }
 
     #[test]
-    fn folding_to_compact_and_back() {
-        let s = Stage::at(Scene::ToCompact, 0.0);
-        assert!(!s.compact && s.images && s.header == Look::REST);
-        let cut = Stage::at(Scene::ToCompact, LEAVE.secs() + 0.001);
-        assert!(!cut.images && !cut.compact && cut.inspector.o < 0.01);
-        assert!(Stage::at(Scene::ToCompact, compact_swap()).compact);
+    fn folding_runs_both_ways_through_the_same_states() {
+        assert_eq!(Stage::folding(0.0).header, Look::REST);
+        assert!(Stage::folding(0.0).images && !Stage::folding(0.0).compact);
+        let mid = Stage::folding(0.3);
+        assert!(mid.images && !mid.compact && mid.inspector.o < 1.0);
+        assert!(!Stage::folding(0.4).images, "images cut");
+        assert!(Stage::folding(0.5).compact);
+        assert!(Stage::folding(0.5).inspector.o < 0.01);
+        // Continuous: neighbouring folds look alike.
+        for k in 0..100 {
+            let (a, b) = (
+                Stage::folding(k as f32 / 100.0),
+                Stage::folding((k + 1) as f32 / 100.0),
+            );
+            assert!((a.header.o - b.header.o).abs() < 0.08);
+            assert!((a.mark - b.mark).abs() < 0.08);
+        }
+    }
 
-        let b = Stage::at(Scene::FromCompact, 0.0);
-        assert!(b.compact && b.compact_reads == Look::REST && b.mark == 0.0);
-        let half = Stage::at(Scene::FromCompact, enter_leave() * 0.9);
-        assert!(half.compact && half.compact_reads.o < 0.5 && half.compact_ground < 0.5);
-        let back = Stage::at(Scene::FromCompact, enter_leave() + 0.001);
-        assert!(!back.compact && back.images, "images at once");
-        let end = Stage::at(Scene::FromCompact, total(Scene::FromCompact));
-        assert_eq!(end, Stage::WORKSPACE);
+    #[test]
+    fn a_fold_turns_round_where_it_is() {
+        let mut f = Fold::default();
+        f.aim(0.0, true); // the window's first size
+        f.aim(1.0, true);
+        f.value = 0.4; // part way
+        f.aim(0.0, true);
+        assert!((f.value - 0.4).abs() < 0.05 && f.moving());
+        f.aim(1.0, false);
+        assert_eq!(f.value, 1.0);
+        assert!(!f.moving());
     }
 
     #[test]

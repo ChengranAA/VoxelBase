@@ -326,6 +326,27 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
             }
         }
     }
+    // Each view's image fills its frame (an image left over from another
+    // window size shows small, or in the wrong frame).
+    for im in d.of("Image") {
+        let (cx, cy) = im.b.centre();
+        let frame = d.probes.iter().find(|f| {
+            f.kind == "Panel"
+                && f.id.starts_with("frame-")
+                && cx > f.b.x
+                && cx < f.b.right()
+                && cy > f.b.y
+                && cy < f.b.bottom()
+        });
+        match frame {
+            None => out.push(format!("{ctx}: image {:?} is in no view frame", im.id)),
+            Some(f) if !f.b.contains(&im.b, 2.0) || im.b.w < f.b.w - 4.0 => out.push(format!(
+                "{ctx}: image {:?} {:?} does not fill its frame {:?}",
+                im.id, im.b, f.b
+            )),
+            Some(_) => {}
+        }
+    }
     for o in d.of("Overlay") {
         for im in d.of("Image") {
             if o.b.overlap(&im.b) > 0.0 {
@@ -880,6 +901,7 @@ fn phantom_lang(size: (u32, u32), test: &str, lang: &str) -> (App, PathBuf) {
 fn lint_rules_catch_what_they_should() {
     // Pure check of the rules on hand-written frames (no window needed).
     let frame = "window\t200\t100\n\
+        Panel\tframe-0\t39\t60\t52\t40\t0\t0\t200\t100\n\
         Text\tcut\t150\t10\t80\t12\t0\t0\t200\t100\n\
         Text\tok\t10\t10\t20\t12\t0\t0\t200\t100\n\
         Clip\tpath\t10\t40\t50\t12\t10\t40\t50\t12\n\
@@ -907,6 +929,24 @@ fn lint_rules_catch_what_they_should() {
         "cut at the side of a scroll area: {p:?}"
     );
     assert_eq!(p.len(), 4, "{p:?}");
+}
+
+#[test]
+fn images_fill_their_frames() {
+    // An image left over from a smaller window (it once showed after the
+    // compact screen) is caught.
+    let stale = "window\t400\t300\n\
+        Panel\tframe-0\t10\t10\t200\t150\t0\t0\t400\t300\n\
+        Image\timage-Axial\t11\t36\t90\t60\t0\t0\t400\t300\n";
+    let q = lint(&parse(stale), "t");
+    assert!(
+        q.iter().any(|x| x.contains("does not fill its frame")),
+        "{q:?}"
+    );
+    let fine = "window\t400\t300\n\
+        Panel\tframe-0\t10\t10\t200\t150\t0\t0\t400\t300\n\
+        Image\timage-Axial\t11\t36\t198\t123\t0\t0\t400\t300\n";
+    assert!(lint(&parse(fine), "t").is_empty());
 }
 
 #[test]
@@ -1104,6 +1144,41 @@ fn transitions_hold_their_shape() {
             a.rest();
         });
         problems.extend(lint(&d, &format!("leave at {t} s")));
+    }
+    report(problems);
+}
+
+#[test]
+fn a_fold_turns_round_cleanly() {
+    if !enabled() {
+        return;
+    }
+    // Motion on: shrink past the limit and straight back (the fold turns
+    // round half-way), then shrink and wait, then grow. Each time the
+    // screen ends whole: the right screen, images filling their frames.
+    let dir = scratch("fold");
+    let env = [("VOXELBASE_REDUCED_MOTION", "0")];
+    let app = App::launch_env((1200, 800), &["--phantom"], &dir, &env);
+    app.settle();
+    let mut problems = Vec::new();
+    let back = app.after(|a| {
+        a.resize(660, 560);
+        sleep(Duration::from_millis(90));
+        a.resize(1200, 800);
+    });
+    problems.extend(lint(&back, "turned round"));
+    if back.of("Region").any(|p| p.id == "compact-screen") || back.of("Image").count() != 4 {
+        problems.push("a fold turned round must end on the workspace".into());
+    }
+    let small = app.after(|a| a.resize(660, 560));
+    problems.extend(lint(&small, "folded"));
+    if !small.of("Region").any(|p| p.id == "compact-screen") {
+        problems.push("a small window must end on the compact screen".into());
+    }
+    let big = app.after(|a| a.resize(1200, 800));
+    problems.extend(lint(&big, "unfolded"));
+    if big.of("Image").count() != 4 {
+        problems.push("the workspace must come back with its four views".into());
     }
     report(problems);
 }
