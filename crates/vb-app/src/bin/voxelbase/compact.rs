@@ -16,6 +16,84 @@ pub(super) struct Compact {
     /// The size has been checked once (a window that opens small plays
     /// the wordmark's gathering; later the fold carries it in).
     decided: bool,
+    /// Waiting motion's strength (0–1) and when it was last updated.
+    wait: f32,
+    wait_at: Option<Instant>,
+    /// The window size last drawn, and when it last changed.
+    size: (u32, u32),
+    size_at: Option<Instant>,
+    wait_scheduled: bool,
+}
+
+/// Seconds without input or resizing before the waiting motion begins.
+const WAIT_AFTER: f64 = 1.2;
+/// Seconds for the waiting motion to fade in, and to give way.
+const WAIT_IN: f64 = 0.6;
+const WAIT_OUT: f64 = 0.15;
+
+impl Compact {
+    /// The waiting motion's strength now: rises after a pause in input and
+    /// resizing, gives way at once (in 0.15 s) when either resumes.
+    pub fn waiting(&mut self, size: (u32, u32), last_input: Instant, allowed: bool) -> f32 {
+        let now = Instant::now();
+        if size != self.size {
+            self.size = size;
+            self.size_at = Some(now);
+        }
+        let quiet = self
+            .size_at
+            .map_or(last_input, |t| t.max(last_input))
+            .elapsed()
+            .as_secs_f64();
+        let dt = self
+            .wait_at
+            .replace(now)
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f64());
+        let up = allowed && quiet >= WAIT_AFTER;
+        self.wait = if up {
+            (self.wait + (dt / WAIT_IN) as f32).min(1.0)
+        } else {
+            (self.wait - (dt / WAIT_OUT) as f32).max(0.0)
+        };
+        self.wait
+    }
+}
+
+/// Waiting motion on the meter: a soft light running along the dots still
+/// to go (the way the window has to grow), `t` seconds into waiting.
+fn meter_row(n: usize, lit: usize, t: f64, wait: f32) -> DotField {
+    let rest = n.saturating_sub(lit) as f64;
+    let period = TEMPO.beat() * 2.0;
+    let head = (t / period).fract() * (rest + 4.0) - 2.0;
+    DotField::row((0..n).map(|j| {
+        if j < lit {
+            return vb_app::dots::ON;
+        }
+        let d = (j - lit) as f64 - head;
+        let glow = (-(d / 1.4).powi(2)).exp() as f32 * wait;
+        Ink::Faint(0.16 + 0.42 * glow)
+    }))
+}
+
+/// Waiting motion on the wordmark: every four beats a soft light sweeps
+/// across it on a slant (dots bloom a little as it passes).
+fn mark_sweep(marks: DotField, pitch: f32, t: f64, wait: f32) -> DotField {
+    if wait <= 0.0 {
+        return marks;
+    }
+    let period = TEMPO.beat() * 4.0;
+    let span = wordmark::COLS as f64 + wordmark::ROWS as f64 * 0.6 + 16.0;
+    let at = (t / period).fract() * span - 8.0;
+    marks.shaped(|x, y, ink, mut form| {
+        if !ink.visible() {
+            return form;
+        }
+        let d = x as f64 + (wordmark::ROWS - 1 - y) as f64 * 0.6 - at;
+        let glow = (-(d / 2.4).powi(2)).exp() as f32 * wait;
+        form.spread += glow * pitch * 0.32;
+        form.size *= 1.0 + glow * 0.14;
+        form
+    })
 }
 
 /// Where the compact screen's pieces go in a window (logical px).
@@ -37,27 +115,34 @@ pub(super) struct Geometry {
 
 impl Geometry {
     /// Design board "Compact2", option A: the wordmark, the readouts under
-    /// it, the size meter, centred as one group (no empty band between
-    /// them). On short windows the meter keeps to the bottom and the
+    /// it, a hairline, the size meter: one column, everything on its left
+    /// edge, the column centred in the window and the group centred
+    /// vertically (no empty band between the parts). Spacing keeps to an
+    /// 8 px rhythm. On short windows the meter keeps to the bottom and the
     /// readouts give way row by row.
     pub fn new(width: f32, height: f32, reads: usize) -> Self {
+        let column = (width - 48.0).clamp(120.0, 440.0);
+        // The mark never wider than the column it heads.
         let pitch = (width * 0.48 / wordmark::COLS as f32)
             .min(height / 12.0)
+            .min(column * 0.72 / wordmark::COLS as f32)
             .clamp(0.01, 5.2);
         let (mark_w, mark_h) = (wordmark::COLS as f32 * pitch, wordmark::ROWS as f32 * pitch);
-        let column = (width - 48.0).clamp(120.0, 440.0);
         let per_row = if column >= 340.0 { 2 } else { 1 };
-        let row_h = 46.0f32;
-        let meter_h = 52.0f32;
+        let row_h = 48.0f32;
+        let meter_h = 56.0f32;
         let wanted = reads.div_ceil(per_row) as f32 * row_h;
-        let block = mark_h + 28.0 + wanted + 24.0 + meter_h;
-        let top = ((height - block) / 2.0).max(16.0);
-        let meter_top = (top + mark_h + 28.0 + wanted + 24.0).min(height - 16.0 - meter_h);
-        let reads_y = top + mark_h + 28.0;
+        let (after_mark, before_meter) = (32.0, 24.0);
+        let block = mark_h + after_mark + wanted + before_meter + meter_h;
+        let top = ((height - block) / 2.0).max(16.0).round();
+        let meter_top = (top + mark_h + after_mark + wanted + before_meter)
+            .min(height - 16.0 - meter_h)
+            .round();
+        let reads_y = (top + mark_h + after_mark).round();
         Geometry {
             pitch,
             diameter: pitch * 0.64,
-            mark_x: (width - mark_w) / 2.0,
+            mark_x: ((width - column) / 2.0).round(),
             top,
             mark_w,
             mark_h,
@@ -66,7 +151,7 @@ impl Geometry {
             row_h,
             reads_y,
             meter_top,
-            fit_rows: ((meter_top - 8.0 - reads_y) / row_h).floor().max(0.0) as usize,
+            fit_rows: ((meter_top - 16.0 - reads_y) / row_h).floor().max(0.0) as usize,
         }
     }
 }
@@ -260,6 +345,32 @@ impl VoxelBase {
         let folding = self.fold.moving();
         let p = if folding { st.fold } else { 1.0 };
         let gliding = folding;
+        // Waiting: after a pause the meter and the wordmark move a little;
+        // any input or resizing makes them give way at once.
+        let wait = self.compact.waiting(
+            (width.round() as u32, height.round() as u32),
+            self.motion.last_input,
+            self.motion.transitions() && !folding && arriving.is_none(),
+        );
+        if wait > 0.0 {
+            window.request_animation_frame();
+        } else if self.motion.transitions() && !folding && !self.compact.wait_scheduled {
+            // Wake up when the pause is long enough for the waiting motion.
+            self.compact.wait_scheduled = true;
+            cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_secs_f64(WAIT_AFTER + 0.05))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.compact.wait_scheduled = false;
+                    if this.compact.active {
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        let clock = ui::clock();
         let mark = if gliding {
             div().into_any_element()
         } else if let Some(time) = arriving {
@@ -288,7 +399,12 @@ impl VoxelBase {
             .h(px(height))
             .into_any_element()
         } else {
-            let marks = wordmark::styled(DotField::text("VOXELBASE"), 1.0, pitch);
+            let marks = mark_sweep(
+                wordmark::styled(DotField::text("VOXELBASE"), 1.0, pitch),
+                pitch,
+                clock,
+                wait,
+            );
             div()
                 .absolute()
                 .left(px(mark_x))
@@ -322,7 +438,7 @@ impl VoxelBase {
         let cell_w = (column - (per_row as f32 - 1.0) * 16.0) / per_row as f32;
         let grid_el = div()
             .absolute()
-            .left(px((width - column) / 2.0))
+            .left(px(mark_x))
             .top(px(reads_y))
             .w(px(column))
             .flex()
@@ -338,7 +454,7 @@ impl VoxelBase {
                     .child(ui::mono(key, 9.0).text_color(c(TEXT_4)))
                     .child(value))
             }));
-        let meter = self.size_meter(width, height, column);
+        let meter = self.size_meter(width, height, column, clock, wait);
         let meter_look = match arriving {
             Some(t) => transition::Look::arrive(t, ARRIVE_SECS * 0.7, 0.0, 6.0),
             None => {
@@ -381,10 +497,21 @@ impl VoxelBase {
             )
             .child(mark)
             .child(grid_el)
+            // A hairline between what is said and the meter.
             .child(
                 div()
                     .absolute()
-                    .left(px((width - column) / 2.0))
+                    .left(px(mark_x))
+                    .top(px(meter_top - 12.0))
+                    .w(px(column))
+                    .h(px(1.0))
+                    .bg(line(0.10))
+                    .opacity(transition::fold_window(p, 0.7, 0.3)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(mark_x))
                     .top(px(meter_top))
                     .w(px(column))
                     // (The look moves the content: the box stays placed.)
@@ -458,7 +585,7 @@ impl VoxelBase {
 
     /// How far the window is from fitting: a row of dots each for width
     /// and height, lit up to the current size.
-    fn size_meter(&self, width: f32, height: f32, column: f32) -> Div {
+    fn size_meter(&self, width: f32, height: f32, column: f32, clock: f64, wait: f32) -> Div {
         let landing = self.start && self.nav.ws.is_none();
         let (need_w, need_h) = needed(landing);
         let n = ((column - 110.0) / 7.0).clamp(8.0, 40.0) as usize;
@@ -469,11 +596,7 @@ impl VoxelBase {
                 .items_center()
                 .gap(px(10.0))
                 .child(ui::mono(key, 9.0).w(px(10.0)).text_color(c(TEXT_4)))
-                .child(
-                    ui::field(DotField::scale(n, lit, Ink::Faint(0.16)))
-                        .dot(4.0)
-                        .gap(3.0),
-                )
+                .child(ui::field(meter_row(n, lit, clock, wait)).dot(4.0).gap(3.0))
                 .child(ui::mono(format!("{:.0} / {need:.0}", have), 9.0).text_color(c(TEXT_3)))
         };
         let short_w = (need_w - width as f64).max(0.0);
@@ -526,6 +649,44 @@ impl VoxelBase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_motion_starts_after_a_pause_and_gives_way_at_once() {
+        use std::time::{Duration, Instant};
+        let mut c = Compact::default();
+        let long_ago = Instant::now() - Duration::from_secs(5);
+        // First sight of the size counts as a change: nothing yet.
+        assert_eq!(c.waiting((600, 500), long_ago, true), 0.0);
+        c.size_at = Some(long_ago);
+        std::thread::sleep(Duration::from_millis(120));
+        let rising = c.waiting((600, 500), long_ago, true);
+        assert!(rising > 0.1 && rising < 1.0, "{rising}");
+        c.wait = 1.0;
+        // Input: gone within 0.15 s.
+        c.waiting((600, 500), Instant::now(), true);
+        std::thread::sleep(Duration::from_millis(160));
+        assert_eq!(c.waiting((600, 500), Instant::now(), true), 0.0);
+        // Resizing interrupts too; motion off never starts it.
+        c.wait = 1.0;
+        c.waiting((640, 500), long_ago, true);
+        std::thread::sleep(Duration::from_millis(160));
+        assert_eq!(c.waiting((640, 500), long_ago, true), 0.0);
+        let mut off = Compact {
+            size_at: Some(long_ago),
+            ..Default::default()
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(off.waiting((0, 0), long_ago, false), 0.0);
+    }
+
+    #[test]
+    fn the_meter_light_runs_on_the_dots_still_to_go() {
+        let row = meter_row(20, 8, 0.3, 1.0);
+        assert!(row.ink[..8].iter().all(|&i| i == vb_app::dots::ON));
+        let still = meter_row(20, 8, 0.3, 0.0);
+        assert!(still.ink[8..].iter().all(|&i| i == Ink::Faint(0.16)));
+        assert_ne!(row.ink, still.ink);
+    }
 
     #[test]
     fn generated_wordmarks_are_seeded_and_finish_in_the_same_place() {
