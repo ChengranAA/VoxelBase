@@ -696,3 +696,23 @@ fn an_empty_surface_has_no_topology() {
         Topology::default()
     );
 }
+
+#[test]
+fn zoom_keeps_the_point_under_the_pointer() {
+    let mut c = Camera {
+        target: [10.0, -4.0, 3.0],
+        yaw: 0.7,
+        pitch: 0.3,
+        radius: 50.0,
+    };
+    let (w, h) = (400, 300);
+    let p = [22.0, 1.0, -6.0];
+    let (x, y, _) = c.project(p, w, h);
+    c.zoom_at(x, y, w, h, 0.5);
+    let (x2, y2, _) = c.project(p, w, h);
+    assert!(
+        (x - x2).abs() < 1e-9 && (y - y2).abs() < 1e-9,
+        "{x},{y} → {x2},{y2}"
+    );
+    assert_eq!(c.radius, 25.0);
+}

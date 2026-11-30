@@ -75,7 +75,14 @@ pub struct Surface {
     /// Last topology check and the mesh generation it saw.
     pub(crate) topology: Option<(u64, vb_mesh::Topology)>,
     pub(crate) issue_focus: Option<usize>,
+    /// The last full-resolution frame was too slow for a smooth turn:
+    /// render at half resolution while dragging (sharp again on release).
+    slow: std::cell::Cell<bool>,
 }
+
+/// A full frame slower than this (ms) turns on half resolution while
+/// dragging.
+const SMOOTH_MS: f64 = 14.0;
 
 impl Surface {
     pub(crate) fn new(dims: Dims, affine: vb_core::Affine, center: [f64; 3], extent: f64) -> Self {
@@ -111,6 +118,7 @@ impl Surface {
             colors: RefCell::new(None),
             topology: None,
             issue_focus: None,
+            slow: std::cell::Cell::new(false),
         }
     }
 
@@ -270,6 +278,17 @@ impl Viewer {
         if !s.shown || rect.w == 0 || rect.h == 0 {
             return None;
         }
+        let coarse = s.slow.get() && s.drag.is_some_and(|d| d.2);
+        let rect = if coarse {
+            Rect {
+                w: rect.w.div_ceil(2),
+                h: rect.h.div_ceil(2),
+                ..rect
+            }
+        } else {
+            rect
+        };
+        let started = std::time::Instant::now();
         let c = s.camera;
         let key = Key {
             generation: s.mesher.generation(),
@@ -314,6 +333,10 @@ impl Viewer {
                 |k: usize, _: &vb_mesh::Chunk, i: usize| cols[k][i],
             );
             *last = Some((key, frame));
+            if !coarse {
+                s.slow
+                    .set(started.elapsed().as_secs_f64() * 1000.0 > SMOOTH_MS);
+            }
         }
         let frame = &last.as_ref().unwrap().1;
         let mut img = Image {
@@ -374,8 +397,13 @@ impl Viewer {
             return Some(true);
         }
         let r = self.surface.drag_rect;
+        // The last frame may be a half-resolution one.
         let hit = self.surface.last.borrow().as_ref().and_then(|(_, f)| {
-            f.pick((start.0 - r.x as f64) as u32, (start.1 - r.y as f64) as u32)
+            let k = f.width as f64 / r.w.max(1) as f64;
+            f.pick(
+                ((start.0 - r.x as f64) * k) as u32,
+                ((start.1 - r.y as f64) * k) as u32,
+            )
         });
         Some(match hit {
             Some(p) => {
@@ -386,17 +414,31 @@ impl Viewer {
         })
     }
 
-    /// Wheel over the 3D pane zooms it. Returns false if not over it.
+    /// Wheel over the 3D pane zooms it about the pointer. Returns false if
+    /// not over it.
     pub(crate) fn surface_scroll(&mut self, layout: &Layout, x: f64, y: f64, steps: i32) -> bool {
         if !self.surface.shown || !layout.surface.contains(x, y) {
             return false;
         }
-        // Bounded: from a close-up of a few voxels to the whole volume small.
+        // About the pointer, as in the slice views. Bounded: from a
+        // close-up of a few voxels to the whole volume small.
         let home = self.surface.home.radius;
-        self.surface.camera.radius = (self.surface.camera.radius
-            * 0.9f64.powi(steps.clamp(-200, 200)))
-        .clamp(home * 0.06, home * 40.0);
+        let c = &mut self.surface.camera;
+        let r = (c.radius * 0.9f64.powi(steps.clamp(-200, 200))).clamp(home * 0.06, home * 40.0);
+        let rect = layout.surface;
+        c.zoom_at(
+            x - rect.x as f64,
+            y - rect.y as f64,
+            rect.w,
+            rect.h,
+            r / c.radius,
+        );
         true
+    }
+
+    /// The 3D view is being turned (a drag in its pane is under way).
+    pub fn surface_dragging(&self) -> bool {
+        self.surface.drag.is_some()
     }
 }
 
@@ -652,6 +694,75 @@ mod tests {
             v.surface.last.borrow().as_ref().unwrap().1.rgba.as_ptr(),
             ptr,
             "cached"
+        );
+    }
+}
+
+#[cfg(test)]
+mod smooth {
+    use crate::layout::Layout;
+
+    #[test]
+    fn a_slow_view_turns_at_half_resolution_and_settles_sharp() {
+        let mut v = crate::viewer::tests::viewer();
+        v.update_surface();
+        let l = Layout::new(1200, 900);
+        let r = l.surface;
+        let full = v.surface_image(r).unwrap();
+        assert_eq!((full.width, full.height), (r.w, r.h));
+        v.surface.slow.set(true);
+        let (x, y) = ((r.x + r.w / 2) as f64, (r.y + r.h / 2) as f64);
+        assert!(v.surface_down(&l, x, y));
+        v.surface_drag(x + 30.0, y);
+        let turning = v.surface_image(r).unwrap();
+        assert_eq!(
+            (turning.width, turning.height),
+            (r.w.div_ceil(2), r.h.div_ceil(2))
+        );
+        v.surface_up();
+        let settled = v.surface_image(r).unwrap();
+        assert_eq!((settled.width, settled.height), (r.w, r.h));
+    }
+
+    #[test]
+    fn wheel_zoom_keeps_the_crosshair_under_the_pointer() {
+        let mut v = crate::viewer::tests::viewer();
+        v.update_surface();
+        let l = Layout::new(1200, 900);
+        let r = l.surface;
+        let (px, py, _) = v.surface.camera.project(v.cursor, r.w, r.h);
+        let (x, y) = (r.x as f64 + px, r.y as f64 + py);
+        let radius = v.surface.camera.radius;
+        assert!(v.surface_scroll(&l, x, y, 3));
+        assert!(v.surface.camera.radius < radius);
+        let (qx, qy, _) = v.surface.camera.project(v.cursor, r.w, r.h);
+        assert!((qx - px).abs() < 1e-6 && (qy - py).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    #[test]
+    #[ignore]
+    fn surface_render_time() {
+        let mut v = crate::viewer::tests::viewer();
+        v.update_surface();
+        let r = crate::layout::Rect {
+            x: 0,
+            y: 0,
+            w: 1060,
+            h: 740,
+        };
+        let _ = v.surface_image(r);
+        let t = std::time::Instant::now();
+        for i in 0..30 {
+            v.surface.camera.yaw += 0.02 * i as f64;
+            let _ = v.surface_image(r);
+        }
+        eprintln!(
+            "tris {} · {:.1} ms per frame",
+            v.surface.triangle_count(),
+            t.elapsed().as_secs_f64() * 1000.0 / 30.0
         );
     }
 }

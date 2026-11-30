@@ -66,6 +66,19 @@ impl Camera {
         )
     }
 
+    /// Scale the view by `factor` (< 1 zooms in) keeping the point under
+    /// pixel (`x`, `y`) of a `w`×`h` frame where it is.
+    pub fn zoom_at(&mut self, x: f64, y: f64, w: u32, h: u32, factor: f64) {
+        let (r, u, _) = self.basis();
+        let s = self.scale(w, h);
+        let (dx, dy) = ((x - w as f64 / 2.0) / s, (h as f64 / 2.0 - y) / s);
+        let k = 1.0 - factor;
+        for i in 0..3 {
+            self.target[i] += (r[i] * dx + u[i] * dy) * k;
+        }
+        self.radius *= factor;
+    }
+
     /// Rotate by a pointer drag of (`dx`, `dy`) pixels.
     pub fn orbit(&mut self, dx: f64, dy: f64) {
         self.yaw -= dx * 0.01;
@@ -108,7 +121,8 @@ struct Projected {
     rgb: Vec<[f32; 3]>,
 }
 
-/// Render `chunks` with flat-ish Lambert shading (two-sided, headlight).
+/// Render `chunks` with flat-ish Lambert shading (headlight). Back faces
+/// are skipped (surfaces are closed).
 /// `color(k, chunk, i)` is the RGB of vertex `i` of `chunk`, the `k`-th of
 /// `chunks` (e.g. from its
 /// label, curvature or a thickness lookup); colours are interpolated
@@ -150,6 +164,31 @@ pub fn render<'a>(
     let mut rgba = vec![0u8; 4 * w * h];
     let mut depth = vec![f32::INFINITY; w * h];
     let mut world = vec![[0f32; 3]; w * h];
+    // Back faces: surfaces are closed with outward normals, so a triangle
+    // facing away is always hidden. Which screen winding means "facing us"
+    // depends on the image affine's handedness; a vote of clearly facing
+    // triangles (by their normals) settles it for this frame.
+    let fwd = forward.map(|v| v as f32);
+    let (mut agree, mut disagree) = (0usize, 0usize);
+    for (ch, pr) in chunks.iter().zip(&projected) {
+        for t in ch.indices.as_chunks::<3>().0.iter().step_by(7) {
+            let [a, b, c] = t.map(|i| i as usize);
+            let (pa, pb, pc) = (pr.xy[a], pr.xy[b], pr.xy[c]);
+            let area = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]);
+            let n = [0, 1, 2].map(|k| ch.normals[a][k] + ch.normals[b][k] + ch.normals[c][k]);
+            let toward = -(n[0] * fwd[0] + n[1] * fwd[1] + n[2] * fwd[2]);
+            if toward.abs() < 1.5 || area == 0.0 {
+                continue;
+            }
+            if (area > 0.0) == (toward > 0.0) {
+                agree += 1;
+            } else {
+                disagree += 1;
+            }
+        }
+    }
+    // Sign of the area of a triangle that faces the camera.
+    let front = if agree >= disagree { 1.0f32 } else { -1.0 };
     // Horizontal bands in parallel. Triangles are first binned to the bands
     // they overlap (off-screen ones dropped), so each is rasterised once.
     let band = h.div_ceil(rayon::current_num_threads().max(1) * 4).max(1);
@@ -176,6 +215,11 @@ pub fn render<'a>(
                 if ymax < 0.0 || xmax < 0.0 || ymin >= h as f32 || xmin >= w as f32 {
                     continue;
                 }
+                let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1])
+                    - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
+                if area * front <= 0.0 {
+                    continue;
+                }
                 let b0 = ymin.max(0.0) as usize / band;
                 let b1 = (ymax.min(h as f32 - 1.0) as usize / band).min(nbands - 1);
                 for b in &mut bins[b0..=b1] {
@@ -192,10 +236,13 @@ pub fn render<'a>(
         .for_each(|(bi, ((rgba, depth), world))| {
             let y0 = bi * band;
             let y1 = (y0 + band).min(h);
-            // Normal of the nearest surface, for shading after the depth pass.
-            let mut nrm = vec![[0f32; 3]; w * (y1 - y0)];
-            let mut col = vec![[0f32; 3]; w * (y1 - y0)];
-            for ((ch, pr), bins) in chunks.iter().zip(&projected).zip(&bins) {
+            // Depth pass: only the nearest triangle and where in it; its
+            // normal, colour and position are worked out once per pixel
+            // afterwards (hidden layers cost no shading).
+            let n = w * (y1 - y0);
+            let mut hit = vec![(u32::MAX, 0u32); n];
+            let mut bary = vec![[0f32; 2]; n];
+            for (k, ((ch, pr), bins)) in chunks.iter().zip(&projected).zip(&bins).enumerate() {
                 for &ti in &bins[bi] {
                     let t = &ch.indices[3 * ti as usize..3 * ti as usize + 3];
                     let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
@@ -215,47 +262,58 @@ pub fn render<'a>(
                     if area.abs() < 1e-12 {
                         continue;
                     }
+                    let inv = 1.0 / area;
+                    // Barycentrics are linear in x: step them along a row.
+                    let (dw0, dw1) = ((pb[1] - pc[1]) * inv, (pc[1] - pa[1]) * inv);
+                    let (za, zb, zc) = (pr.z[a], pr.z[b], pr.z[c]);
                     for y in ymin..=ymax {
                         let py = y as f32 + 0.5;
+                        let px = xmin as f32 + 0.5;
+                        let mut w0 =
+                            ((pb[0] - px) * (pc[1] - py) - (pb[1] - py) * (pc[0] - px)) * inv;
+                        let mut w1 =
+                            ((pc[0] - px) * (pa[1] - py) - (pc[1] - py) * (pa[0] - px)) * inv;
+                        let row = (y as usize - y0) * w;
                         for x in xmin..=xmax {
-                            let px = x as f32 + 0.5;
-                            let w0 =
-                                ((pb[0] - px) * (pc[1] - py) - (pb[1] - py) * (pc[0] - px)) / area;
-                            let w1 =
-                                ((pc[0] - px) * (pa[1] - py) - (pc[1] - py) * (pa[0] - px)) / area;
                             let w2 = 1.0 - w0 - w1;
-                            if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
-                                continue;
+                            if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                                let z = w0 * za + w1 * zb + w2 * zc;
+                                let i = row + x as usize;
+                                if z < depth[i] {
+                                    depth[i] = z;
+                                    hit[i] = (k as u32, ti);
+                                    bary[i] = [w0, w1];
+                                }
                             }
-                            let z = w0 * pr.z[a] + w1 * pr.z[b] + w2 * pr.z[c];
-                            let i = (y as usize - y0) * w + x as usize;
-                            if z >= depth[i] {
-                                continue;
-                            }
-                            depth[i] = z;
-                            let (na, nb, nc) = (ch.normals[a], ch.normals[b], ch.normals[c]);
-                            nrm[i] = [0, 1, 2].map(|k| w0 * na[k] + w1 * nb[k] + w2 * nc[k]);
-                            let (qa, qb, qc) = (ch.positions[a], ch.positions[b], ch.positions[c]);
-                            world[i] = [0, 1, 2].map(|k| w0 * qa[k] + w1 * qb[k] + w2 * qc[k]);
-                            let (ca, cb, cc) = (pr.rgb[a], pr.rgb[b], pr.rgb[c]);
-                            col[i] = [0, 1, 2].map(|k| w0 * ca[k] + w1 * cb[k] + w2 * cc[k]);
+                            w0 += dw0;
+                            w1 += dw1;
                         }
                     }
                 }
             }
-            for i in 0..w * (y1 - y0) {
+            for i in 0..n {
                 let px = &mut rgba[4 * i..4 * i + 4];
-                if !depth[i].is_finite() {
+                let (k, ti) = hit[i];
+                if k == u32::MAX {
                     px.copy_from_slice(&[background[0], background[1], background[2], 255]);
                     continue;
                 }
-                let n = nrm[i];
+                let (ch, pr) = (chunks[k as usize], &projected[k as usize]);
+                let t = &ch.indices[3 * ti as usize..3 * ti as usize + 3];
+                let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
+                let [w0, w1] = bary[i];
+                let w2 = 1.0 - w0 - w1;
+                let mix = |p: [f32; 3], q: [f32; 3], r: [f32; 3]| {
+                    [0, 1, 2].map(|j| w0 * p[j] + w1 * q[j] + w2 * r[j])
+                };
+                let n = mix(ch.normals[a], ch.normals[b], ch.normals[c]);
+                world[i] = mix(ch.positions[a], ch.positions[b], ch.positions[c]);
+                let col = mix(pr.rgb[a], pr.rgb[b], pr.rgb[c]);
                 let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
                 let lambert = ((n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / len).abs();
                 let shade = 0.22 + 0.78 * lambert;
-                let c = col[i];
-                for k in 0..3 {
-                    px[k] = (c[k] * shade).round().clamp(0.0, 255.0) as u8;
+                for j in 0..3 {
+                    px[j] = (col[j] * shade).round().clamp(0.0, 255.0) as u8;
                 }
                 px[3] = 255;
             }

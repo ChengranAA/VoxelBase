@@ -327,6 +327,8 @@ struct VoxelBase {
     frame_size: (u32, u32),
     scale: f64,
     dirty: bool,
+    /// Only the 3D view's camera moved: redraw it alone.
+    surface_dirty: bool,
     focus: FocusHandle,
     scroll_accum: f32,
     save_path: PathBuf,
@@ -451,6 +453,12 @@ impl VoxelBase {
             Some(_) => at(fourd::TIMELINE_FOLDED_H),
             None => at(0.0),
         }
+    }
+
+    /// Only the 3D camera moved (turn, zoom): the slices stay as they are.
+    fn surface_moved(&mut self, cx: &mut Context<Self>) {
+        self.surface_dirty = true;
+        cx.notify();
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -4293,9 +4301,23 @@ impl Render for VoxelBase {
                 (layout.surface, to_render_image(i))
             });
             self.dirty = false;
+            self.surface_dirty = false;
             if !self.panes.is_empty() {
                 self.motion.shown();
             }
+        } else if self.surface_dirty && !self.start {
+            // Turning or zooming the 3D view: the slices are unchanged.
+            self.surface_dirty = false;
+            let layout = self.layout();
+            if let Some((_, old)) = self.surface.take() {
+                self.stale.push((std::time::Instant::now(), old));
+            }
+            self.raw.retain(|(r, _)| *r != layout.surface);
+            self.surface = self.viewer.surface_image(layout.surface).map(|i| {
+                self.raw.push((layout.surface, i.clone()));
+                (layout.surface, to_render_image(i))
+            });
+            self.raw_serial += 1;
         }
         let layout = self.layout();
         self.update_ring_backdrop(&layout);
@@ -4507,7 +4529,11 @@ impl Render for VoxelBase {
                     return;
                 }
                 if this.viewer.pointer_move(&this.layout(), x, y, held) {
-                    this.changed(cx);
+                    if this.viewer.surface_dragging() {
+                        this.surface_moved(cx);
+                    } else {
+                        this.changed(cx);
+                    }
                 }
             }))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
@@ -4538,8 +4564,13 @@ impl Render for VoxelBase {
                     return;
                 }
                 let (x, y) = Self::device_pos(window, e.position);
-                if this.viewer.scroll(&this.layout(), x, y, steps) {
-                    this.changed(cx);
+                let layout = this.layout();
+                if this.viewer.scroll(&layout, x, y, steps) {
+                    if this.viewer.surface.shown && layout.surface.contains(x, y) {
+                        this.surface_moved(cx);
+                    } else {
+                        this.changed(cx);
+                    }
                 }
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _window, cx| {
@@ -5234,6 +5265,7 @@ fn main() -> ExitCode {
                             frame_size: (0, 0),
                             scale: 1.0,
                             dirty: true,
+                            surface_dirty: false,
                             focus,
                             scroll_accum: 0.0,
                             save_path: PathBuf::new(),
