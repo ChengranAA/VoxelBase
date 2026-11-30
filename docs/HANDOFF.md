@@ -190,6 +190,9 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | Layers · 图层与阈值 | 层卡、LAYERS / CLUSTER 页、阈值与色图 | 方向已认可；渲染层已实现 |
 | TimeDrawer · 时间序列浏览 | GRID / TRACE / CARPET 抽屉、InstaCorr | 方向已认可 |
 | Layouts · 布局与多影像 | 1–5 五种布局、邻层条 | 方向已认可 |
+| ChartGrammar · 图表语法 | 六种常用图（线、条、点阵直方图、散点、点阵矩阵、深度剖面）按我们的语言画，悬停读数 | 待确认 |
+| ChartMotion · 图表动效与交互 | ARRIVE 显影、MORPH 换形、LINK 与影像联动、UPDATE 滑动与等待 | 待确认 |
+| ChartSystem · 图表规范 | 经过校验的图表色板、图元、所在层级、数字格式、可读性 | 待确认 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -608,6 +611,14 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 1. ~~四张画板的方向~~（已认可整体方向，细节随实现逐项再看）。
 2. P1 的范围和先后。
 3. 统计图叠加需要的 vb-render 支持（多层合成、色图 LUT、阈值）先于界面实现。
+
+### 7.22 数据可视化（设计待确认）
+
+用户 2026-11-30 要求一套数据可视化的设计：各种图表怎样用我们的视觉语言、动效和交互来表达。画布第八行 "Charts — data in our own language"，三张画板 ChartGrammar、ChartMotion、ChartSystem；规则写进 `docs/design/language.md` §9，色板进 `tokens.json` 的 `color.chart`。
+
+- 图表色板是算出来的：三种标签色同色相、同彩度，亮度降到深色模式区间（L 0.66），用 dataviz 校验脚本在 #040404 上验证（五项全过；相邻两色红绿色盲 ΔE 8.5）。全部两两比较时紫与蓝太近（ΔE 3.0），所以散点只用前三色。
+- 与通用图表规范有意不同的地方：读数用 Doto（我们的数字字体）而不是正文字体；读数写在卡片标题行而不是浮动气泡；轴用刻度点而不是细线，并且不画网格线。
+- 未做：这些画板只在画布里按设计稿检查过，没有截图逐张核对排版。
 
 ### 7.19 之后（路线图，未设计）
 

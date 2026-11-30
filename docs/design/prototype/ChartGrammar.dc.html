@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Chart grammar</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;border:0}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1060px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 28px">
+
+  <section style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">CHART GRAMMAR · 图表语法</span>
+    <span style="font-size: 20px; line-height: 1.45">图表是影像旁边的仪表：单色、由点构成、只在被问到时说出数字。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">六种最常用的图，按同一套规则画。把鼠标放到每张图上：读数出现在卡片标题行，不浮在数据上。</span>
+    <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 4px">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="7">
+        <div style="display: flex; gap: 10px">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 15px; color: #858787; width: 16px; flex: none">{{r.n}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{r.t}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 16px">
+
+    <!-- A · LINE -->
+    <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404">
+      <div style="display: flex; align-items: baseline; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">A · LINE · 时间序列</span>
+        <span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">{{lineKey}}</span>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px">{{lineVal}}</span>
+      </div>
+      <svg role="img" aria-label="Time course of the motor ROI against two other regions" viewBox="0 0 300 200" onMouseMove="{{lineMove}}" onMouseLeave="{{lineLeave}}" style="width: 100%; flex: 1; min-height: 0; overflow: visible">
+        <sc-for list="{{lineCtx}}" as="c" hint-placeholder-count="2">
+          <polyline points="{{c}}" fill="none" stroke="rgba(244,244,244,0.26)" stroke-width="1.5" stroke-linejoin="round"></polyline>
+        </sc-for>
+        <polyline points="{{lineMain}}" fill="none" stroke="#F4F4F4" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
+        <sc-for list="{{lineTicks}}" as="t" hint-placeholder-count="7">
+          <circle cx="{{t.x}}" cy="188" r="1.2" fill="#858787"></circle>
+          <text x="{{t.x}}" y="200" text-anchor="middle" font-family="Geist Mono" font-size="8" fill="#858787">{{t.l}}</text>
+        </sc-for>
+        <circle cx="{{frameX}}" cy="188" r="3" fill="#C8102E"></circle>
+        <sc-if value="{{lineHover}}" hint-placeholder-val="{{ false }}">
+          <line x1="{{hx}}" x2="{{hx}}" y1="0" y2="180" stroke="rgba(244,244,244,0.4)" stroke-width="1"></line>
+          <circle cx="{{hx}}" cy="{{hy}}" r="4" fill="#F4F4F4" stroke="#040404" stroke-width="2"></circle>
+        </sc-if>
+      </svg>
+      <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">主线纸白 2 px，其他区域灰 1.5 px。没有网格，轴是一行刻度点；红点是当前帧。</span>
+    </div>
+
+    <!-- B · BAR -->
+    <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404">
+      <div style="display: flex; align-items: baseline; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">B · BAR · 聚类大小</span>
+        <span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">{{barKey}}</span>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px">{{barVal}}</span>
+      </div>
+      <div style="flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px">
+        <sc-for list="{{bars}}" as="b" hint-placeholder-count="6">
+          <button onMouseEnter="{{b.enter}}" onMouseLeave="{{b.leave}}" onFocus="{{b.enter}}" onBlur="{{b.leave}}" aria-label="{{b.aria}}" style="display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 10px; text-align: left; padding: 3px 0">
+            <span style="font-size: 11px; color: {{b.fg}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{b.name}}</span>
+            <span style="display: flex; align-items: center; gap: 8px">
+              <span style="height: 10px; width: {{b.w}}; border-radius: 0 4px 4px 0; background: {{b.c}}"></span>
+              <span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: {{b.fg}}">{{b.v}}</span>
+            </span>
+          </button>
+        </sc-for>
+      </div>
+      <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">一种数据一种颜色：全部纸白，不按大小上色。条 10 px，数据端 4 px 圆角，数值写在端点。</span>
+    </div>
+
+    <!-- C · DOT HISTOGRAM -->
+    <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404">
+      <div style="display: flex; align-items: baseline; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">C · DOT HISTOGRAM · 分布</span>
+        <span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">{{histKey}}</span>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px">{{histVal}}</span>
+      </div>
+      <div style="flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px">
+        <div style="display: flex; align-items: flex-end; justify-content: space-between; height: 168px">
+          <sc-for list="{{hist}}" as="h" hint-placeholder-count="30">
+            <button onClick="{{h.pick}}" onMouseEnter="{{h.enter}}" onMouseLeave="{{h.leave}}" aria-label="{{h.aria}}" style="height: 100%; width: 7px; display: flex; flex-direction: column-reverse; gap: 2px; align-items: center">
+              <sc-for list="{{h.dots}}" as="d" hint-placeholder-count="6">
+                <span style="width: 5px; height: 5px; border-radius: 50%; background: {{d}}"></span>
+              </sc-for>
+            </button>
+          </sc-for>
+        </div>
+        <div style="position: relative; height: 12px">
+          <span style="position: absolute; left: {{knob}}; top: 2px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: #C8102E"></span>
+        </div>
+      </div>
+      <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">直方图就是点阵 BAR：每个点是同样多的体素。点一列设阈值，阈上纸白、阈下变灰；红点是旋钮。</span>
+    </div>
+
+    <!-- D · SCATTER -->
+    <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404">
+      <div style="display: flex; align-items: baseline; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">D · SCATTER · 均值 × tSNR</span>
+        <span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">{{scKey}}</span>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px">{{scVal}}</span>
+      </div>
+      <div style="display: flex; gap: 14px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #B1B3B3">
+        <sc-for list="{{legend}}" as="l" hint-placeholder-count="3">
+          <span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 50%; background: {{l.c}}"></span>{{l.n}}</span>
+        </sc-for>
+      </div>
+      <svg role="img" aria-label="Voxel mean against tSNR for CSF, WM and GM" viewBox="0 0 300 180" onMouseMove="{{scMove}}" onMouseLeave="{{scLeave}}" style="width: 100%; flex: 1; min-height: 0; overflow: visible">
+        <sc-for list="{{pts}}" as="p" hint-placeholder-count="60">
+          <circle cx="{{p.x}}" cy="{{p.y}}" r="{{p.r}}" fill="{{p.c}}" stroke="#040404" stroke-width="2" opacity="{{p.o}}"></circle>
+        </sc-for>
+        <circle cx="4" cy="176" r="1.2" fill="#858787"></circle>
+        <circle cx="296" cy="176" r="1.2" fill="#858787"></circle>
+        <circle cx="4" cy="4" r="1.2" fill="#858787"></circle>
+      </svg>
+      <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">颜色跟着组织走（与标签同色系），最多三类。点 8 px，带 2 px 墨黑环；悬停找最近的点，其余变淡。</span>
+    </div>
+
+    <!-- E · DOT MATRIX -->
+    <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404">
+      <div style="display: flex; align-items: baseline; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">E · DOT MATRIX · 相关</span>
+        <span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">{{mxKey}}</span>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px">{{mxVal}}</span>
+      </div>
+      <div style="flex: 1; display: flex; gap: 10px; align-items: center">
+        <div style="display: grid; grid-template-columns: repeat(8, 22px); grid-auto-rows: 22px; gap: 2px">
+          <sc-for list="{{cells}}" as="c" hint-placeholder-count="64">
+            <button aria-label="{{c.aria}}" onMouseEnter="{{c.enter}}" onMouseLeave="{{c.leave}}" style="display: grid; place-items: center; border-radius: 4px; background: {{c.bg}}">
+              <span style="width: {{c.s}}; height: {{c.s}}; border-radius: 50%; background: {{c.c}}"></span>
+            </button>
+          </sc-for>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 5px; font-family: 'Geist Mono', monospace; font-size: 9px; color: #858787">
+          <sc-for list="{{mxScale}}" as="m" hint-placeholder-count="5">
+            <span style="display: flex; align-items: center; gap: 6px"><span style="width: {{m.s}}; height: {{m.s}}; border-radius: 50%; background: {{m.c}}"></span>{{m.l}}</span>
+          </sc-for>
+        </div>
+      </div>
+      <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">点的大小是 |r|，颜色是正负：珊瑚为正、蓝为负，零附近是灰。行列名在悬停读数里，不挤在格子边上。</span>
+    </div>
+
+    <!-- F · PROFILE -->
+    <div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404">
+      <div style="display: flex; align-items: baseline; gap: 8px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">F · PROFILE · 深度剖面</span>
+        <span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">{{pfKey}}</span>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px">{{pfVal}}</span>
+      </div>
+      <svg role="img" aria-label="Signal change against cortical depth from white matter to pial surface" viewBox="0 0 300 200" onMouseMove="{{pfMove}}" onMouseLeave="{{pfLeave}}" style="width: 100%; flex: 1; min-height: 0; overflow: visible">
+        <sc-for list="{{layerDots}}" as="d" hint-placeholder-count="60">
+          <circle cx="{{d.x}}" cy="{{d.y}}" r="0.9" fill="rgba(244,244,244,0.18)"></circle>
+        </sc-for>
+        <polygon points="{{band}}" fill="rgba(244,244,244,0.10)"></polygon>
+        <polyline points="{{pfLine}}" fill="none" stroke="#F4F4F4" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
+        <text x="0" y="198" font-family="Geist Mono" font-size="8" fill="#858787">WM</text>
+        <text x="300" y="198" text-anchor="end" font-family="Geist Mono" font-size="8" fill="#858787">PIAL</text>
+        <sc-if value="{{pfHover}}" hint-placeholder-val="{{ false }}">
+          <line x1="{{px}}" x2="{{px}}" y1="0" y2="180" stroke="rgba(244,244,244,0.4)" stroke-width="1"></line>
+          <circle cx="{{px}}" cy="{{py}}" r="4" fill="#F4F4F4" stroke="#040404" stroke-width="2"></circle>
+        </sc-if>
+      </svg>
+      <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">均值 2 px，离散程度是 10% 的纸白薄雾。分层边界是竖排的淡点，和点阵语言一致。</span>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1060}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { lh: -1, bh: -1, thr: 19, hh: -1, sh: -1, mh: -1, ph: -1 }; }
+  renderVals() {
+    const s = this.state, P = '#F4F4F4', G = 'rgba(244,244,244,0.28)';
+    const rnd = (i) => { const v = Math.sin(i * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+    const fmt = (n) => n.toLocaleString('en-US').replace(/,/g, ' ');
+
+    // A · line
+    const T = 150, task = (t) => (t >= 10 && Math.floor((t - 10) / 20) % 2 === 0 ? 1 : 0);
+    const smooth = (t) => { let a = 0; for (let k = 2; k < 7; k++) a += task(t - k); return a / 5; };
+    const series = (w, ph) => Array.from({ length: T }, (_, t) => 100 + w * 3 * smooth(t) + 0.8 * Math.sin(t / 19 + ph) + (rnd(t * 7 + ph * 13) - 0.5) * 1.4);
+    const main = series(1, 0), c1 = series(0.35, 2), c2 = series(0.1, 4);
+    const lo = 96, hi = 106, X = (t) => (t / (T - 1)) * 300, Y = (v) => 180 - ((v - lo) / (hi - lo)) * 176;
+    const pl = (arr) => arr.map((v, t) => X(t).toFixed(1) + ',' + Y(v).toFixed(1)).join(' ');
+    const lineMove = (e) => { const b = e.currentTarget.getBoundingClientRect(); this.setState({ lh: Math.max(0, Math.min(T - 1, Math.round((e.clientX - b.left) / b.width * (T - 1)))) }); };
+
+    // B · bars
+    const clusters = [['左侧中央前回', 1284], ['右侧中央前回', 1032], ['辅助运动区', 612], ['左侧壳核', 288], ['右侧小脑', 241], ['左侧丘脑', 96]];
+    const bars = clusters.map(([name, v], i) => {
+      const on = s.bh === i, dim = s.bh >= 0 && !on;
+      return { name, v: fmt(v), w: (v / 1284 * 100 * 0.78) + '%', c: dim ? 'rgba(244,244,244,0.35)' : P, fg: dim ? '#858787' : '#F4F4F4', aria: name + ' ' + v + ' voxels',
+        enter: () => this.setState({ bh: i }), leave: () => this.setState({ bh: -1 }) };
+    });
+
+    // C · dot histogram (30 bins of |z|, 0..7.5)
+    const counts = Array.from({ length: 30 }, (_, i) => { const z = i * 0.25; return Math.round(26 * Math.exp(-z * z / 2.2) + 3 * Math.exp(-((z - 5) ** 2) / 1.2) + (rnd(i) * 1.5)); });
+    const per = 40; // voxels per dot
+    const hist = counts.map((n, i) => {
+      const above = i >= s.thr, hot = s.hh === i;
+      const dots = Array.from({ length: Math.max(1, Math.min(22, n)) }, () => (hot ? P : above ? P : 'rgba(244,244,244,0.22)'));
+      return { dots, aria: '|z| ' + (i * 0.25).toFixed(2) + ', ' + n * per + ' voxels', pick: () => this.setState({ thr: i }), enter: () => this.setState({ hh: i }), leave: () => this.setState({ hh: -1 }) };
+    });
+    const supra = counts.slice(s.thr).reduce((a, b) => a + b, 0) * per;
+
+    // D · scatter (3 tissues, slots 1–3 of the chart palette)
+    const tissues = [['CSF', '#4492F6', 80, 18, 28], ['WM', '#EE5C3B', 150, 62, 34], ['GM', '#17AC77', 118, 44, 40]];
+    const raw = [];
+    tissues.forEach(([n, c, mx, ty, k], ti) => { for (let i = 0; i < 20; i++) { const a = rnd(ti * 100 + i), b = rnd(ti * 100 + i + 50); raw.push({ n, c, mean: mx + (a - 0.5) * k, tsnr: ty + (b - 0.5) * 24 + (a - 0.5) * 10 }); } });
+    const SX = (m) => 10 + (m - 50) / 140 * 280, SY = (v) => 172 - (v - 0) / 80 * 166;
+    const pts = raw.map((p, i) => ({ x: SX(p.mean).toFixed(1), y: SY(p.tsnr).toFixed(1), c: p.c, r: s.sh === i ? 5.5 : 4, o: s.sh >= 0 && s.sh !== i ? 0.35 : 1 }));
+    const scMove = (e) => {
+      const b = e.currentTarget.getBoundingClientRect(), mx = (e.clientX - b.left) / b.width * 300, my = (e.clientY - b.top) / b.height * 180;
+      let best = -1, bd = 24 * 24;
+      raw.forEach((p, i) => { const d = (SX(p.mean) - mx) ** 2 + (SY(p.tsnr) - my) ** 2; if (d < bd) { bd = d; best = i; } });
+      if (best !== s.sh) this.setState({ sh: best });
+    };
+    const sp = raw[s.sh];
+
+    // E · dot matrix (8 ROIs, diverging coral / grey / blue)
+    const rois = ['M1 L', 'M1 R', 'SMA', 'PUT L', 'CB R', 'THA L', 'V1', 'PCC'];
+    const r = (i, j) => { if (i === j) return 1; const a = Math.min(i, j), b = Math.max(i, j); const base = (a < 5 && b < 5) ? 0.55 : (b >= 6 && a >= 6) ? 0.4 : -0.3; return Math.max(-1, Math.min(1, base + (rnd(a * 9 + b) - 0.5) * 0.6)); };
+    const cells = [];
+    for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
+      const v = r(i, j), on = s.mh === i * 8 + j, a = Math.abs(v);
+      const c = i === j ? 'transparent' : a < 0.15 ? '#585A5A' : v > 0 ? '#EE5C3B' : '#4492F6';
+      cells.push({ s: (4 + a * 14).toFixed(1) + 'px', c, bg: on ? 'rgba(244,244,244,0.12)' : 'transparent', aria: rois[i] + ' with ' + rois[j] + ' r ' + v.toFixed(2),
+        enter: () => this.setState({ mh: i * 8 + j }), leave: () => this.setState({ mh: -1 }) });
+    }
+    const mi = Math.floor(s.mh / 8), mj = s.mh % 8;
+
+    // F · depth profile
+    const D = 40, prof = Array.from({ length: D }, (_, k) => { const d = k / (D - 1); return { m: 0.6 + 1.9 * d * d + 0.15 * Math.sin(d * 9), sd: 0.25 + 0.35 * d }; });
+    const PX = (k) => (k / (D - 1)) * 300, PY = (v) => 180 - (v + 0.2) / 3.4 * 176;
+    const layerDots = []; for (let l = 1; l < 6; l++) for (let y = 4; y < 180; y += 6) layerDots.push({ x: (l / 6 * 300).toFixed(1), y });
+    const band = prof.map((p, k) => PX(k).toFixed(1) + ',' + PY(p.m + p.sd).toFixed(1)).concat(prof.slice().reverse().map((p, k) => PX(D - 1 - k).toFixed(1) + ',' + PY(p.m - p.sd).toFixed(1))).join(' ');
+    const pfMove = (e) => { const b = e.currentTarget.getBoundingClientRect(); this.setState({ ph: Math.max(0, Math.min(D - 1, Math.round((e.clientX - b.left) / b.width * (D - 1)))) }); };
+
+    return {
+      rules: [
+        { n: '1', t: '一张图只说一件事。故事是一个数时，就用一个 Doto 数字，不画图。' },
+        { n: '2', t: '单色为主：主角纸白，背景信息灰。颜色只在要分辨身份时出现，最多四类，并且跟着实体走。' },
+        { n: '3', t: '不画网格线。轴是一行刻度点，具体数值靠悬停读出。' },
+        { n: '4', t: '数据本来就是计数时，用点来画：直方图、矩阵、时间轴。' },
+        { n: '5', t: '红点只表示“当前”：当前帧、阈值旋钮、选中的那一项。' },
+        { n: '6', t: '数字用 Doto，标签用 Geist Mono 大写，正文用 Geist；文字永不使用数据色。' },
+        { n: '7', t: '读数写在卡片标题行，不做浮在数据上的气泡，和“影像不被遮挡”同理。' },
+      ],
+      lineCtx: [pl(c1), pl(c2)], lineMain: pl(main),
+      lineTicks: [0, 25, 50, 75, 100, 125, 149].map((t) => ({ x: X(t).toFixed(1), l: String(t + 1) })),
+      frameX: X(86).toFixed(1),
+      lineHover: s.lh >= 0, hx: s.lh >= 0 ? X(s.lh).toFixed(1) : 0, hy: s.lh >= 0 ? Y(main[s.lh]).toFixed(1) : 0,
+      lineKey: s.lh >= 0 ? 'FRAME ' + String(s.lh + 1).padStart(3, '0') : 'M1 L · % SIGNAL', lineVal: s.lh >= 0 ? main[s.lh].toFixed(2) : '',
+      lineMove, lineLeave: () => this.setState({ lh: -1 }),
+      bars, barKey: s.bh >= 0 ? clusters[s.bh][0] : '6 CLUSTERS', barVal: s.bh >= 0 ? fmt(clusters[s.bh][1]) : '',
+      hist, knob: ((s.thr + 0.5) / 30 * 100) + '%',
+      histKey: s.hh >= 0 ? '|Z| ' + (s.hh * 0.25).toFixed(2) : '≥ ' + (s.thr * 0.25).toFixed(2), histVal: s.hh >= 0 ? fmt(counts[s.hh] * per) : fmt(supra),
+      legend: tissues.map(([n, c]) => ({ n, c })), pts, scMove, scLeave: () => this.setState({ sh: -1 }),
+      scKey: sp ? sp.n + ' · MEAN ' + sp.mean.toFixed(0) : '60 VOXELS', scVal: sp ? sp.tsnr.toFixed(1) : '',
+      cells, mxKey: s.mh >= 0 && mi !== mj ? rois[mi] + ' × ' + rois[mj] : '8 ROIS', mxVal: s.mh >= 0 && mi !== mj ? r(mi, mj).toFixed(2) : '',
+      mxScale: [[1, '#EE5C3B', '+1'], [0.5, '#EE5C3B', '+.5'], [0.05, '#585A5A', '0'], [0.5, '#4492F6', '−.5'], [1, '#4492F6', '−1']].map(([a, c, l]) => ({ s: (4 + a * 14).toFixed(1) + 'px', c, l })),
+      layerDots, band, pfLine: prof.map((p, k) => PX(k).toFixed(1) + ',' + PY(p.m).toFixed(1)).join(' '),
+      pfHover: s.ph >= 0, px: s.ph >= 0 ? PX(s.ph).toFixed(1) : 0, py: s.ph >= 0 ? PY(prof[s.ph].m).toFixed(1) : 0,
+      pfKey: s.ph >= 0 ? 'DEPTH ' + (s.ph / (D - 1)).toFixed(2) + ' · ±' + prof[s.ph].sd.toFixed(2) : 'β · 6 LAYERS', pfVal: s.ph >= 0 ? prof[s.ph].m.toFixed(2) : '',
+      pfMove, pfLeave: () => this.setState({ ph: -1 }),
+    };
+  }
+}
+</script>
+</body>
+</html>

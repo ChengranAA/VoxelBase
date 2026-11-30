@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Chart system</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1000px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 28px">
+
+  <section style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">CHART SYSTEM · 图表规范</span>
+    <span style="font-size: 20px; line-height: 1.45">颜色是算出来的，不是挑出来的；每张图都有地方住，也都有表格可读。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">图表色板从标签色推出：同色相、同彩度，亮度落进深色模式的 0.48–0.67 区间，再用色盲模拟检查相邻两色。数值都是跑校验脚本得到的，不是目测。</span>
+    <div style="margin-top: 6px; padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">VALIDATION · 墨黑底 #040404</span>
+      <sc-for list="{{checks}}" as="c" hint-placeholder-count="5">
+        <div style="display: flex; align-items: baseline; gap: 8px; font-size: 12px">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; flex: none; transform: translateY(-2px)"></span>
+          <span style="flex: 1; color: #D6D8D8">{{c.k}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #B1B3B3">{{c.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+    <span style="margin-top: auto; font-size: 12px; line-height: 1.6; color: #9B9D9D">散点、小多图这类任意两点都可能挨着的图，只用前三色；第四色（紫）只用于线和条。超过四类就“突出一个，其余变灰”，或者拆成小多图。</span>
+  </section>
+
+  <section style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+    <!-- Palettes -->
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px">
+      <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404; display: flex; flex-direction: column; gap: 10px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">CATEGORICAL · 身份</span>
+        <sc-for list="{{cat}}" as="c" hint-placeholder-count="4">
+          <div style="display: flex; align-items: center; gap: 10px">
+            <span style="width: 22px; height: 10px; border-radius: 0 4px 4px 0; background: {{c.hex}}"></span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #D6D8D8; width: 62px">{{c.hex}}</span>
+            <span style="font-size: 11px; color: #9B9D9D">{{c.use}}</span>
+          </div>
+        </sc-for>
+        <span style="font-size: 11px; line-height: 1.5; color: #858787">固定顺序、不循环；颜色跟着实体走，筛选后不重排。</span>
+      </div>
+      <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404; display: flex; flex-direction: column; gap: 10px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">SEQUENTIAL · 大小</span>
+        <div style="display: flex; gap: 5px">
+          <sc-for list="{{seq}}" as="c" hint-placeholder-count="7">
+            <span style="flex: 1; height: 22px; border-radius: 4px; background: {{c}}"></span>
+          </sc-for>
+        </div>
+        <div style="display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 9px; color: #858787"><span>LOW</span><span>HIGH</span></div>
+        <span style="font-size: 11px; line-height: 1.5; color: #858787">单色：墨黑上越亮越大，就是点阵的 OFF → DIM → ON。热图、carpet 都用它。</span>
+      </div>
+      <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404; display: flex; flex-direction: column; gap: 10px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">DIVERGING · 正负</span>
+        <div style="display: flex; gap: 5px">
+          <sc-for list="{{div}}" as="c" hint-placeholder-count="7">
+            <span style="flex: 1; height: 22px; border-radius: 4px; background: {{c}}"></span>
+          </sc-for>
+        </div>
+        <div style="display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 9px; color: #858787"><span>−1</span><span>0</span><span>+1</span></div>
+        <span style="font-size: 11px; line-height: 1.5; color: #858787">蓝为负、珊瑚为正，中点是中性灰，不放色相。相关矩阵、β 图。</span>
+      </div>
+      <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404; display: flex; flex-direction: column; gap: 10px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">ON THE IMAGE · 影像叠加</span>
+        <sc-for list="{{maps}}" as="m" hint-placeholder-count="4">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <span style="width: 64px; font-family: 'Geist Mono', monospace; font-size: 9px; color: #B1B3B3">{{m.n}}</span>
+            <span style="flex: 1; display: flex; gap: 2px">
+              <sc-for list="{{m.dots}}" as="d" hint-placeholder-count="12">
+                <span style="width: 6px; height: 6px; border-radius: 50%; background: {{d}}"></span>
+              </sc-for>
+            </span>
+          </div>
+        </sc-for>
+        <span style="font-size: 11px; line-height: 1.5; color: #858787">“语义热度”例外：只用于影像上的统计图，色条按点阵画，旁边总有刻度。</span>
+      </div>
+    </div>
+
+    <!-- Marks + placement + numbers -->
+    <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px">
+      <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404; display: flex; flex-direction: column; gap: 4px">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D; margin-bottom: 6px">MARKS · 图元</span>
+        <sc-for list="{{marks}}" as="m" hint-placeholder-count="9">
+          <div style="display: grid; grid-template-columns: 70px 120px minmax(0, 1fr); gap: 12px; align-items: center; padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.06)">
+            <span style="display: flex; align-items: center; height: 14px">
+              <sc-if value="{{m.line}}" hint-placeholder-val="{{ false }}"><span style="width: 48px; height: {{m.lw}}; border-radius: 1px; background: {{m.lc}}"></span></sc-if>
+              <sc-if value="{{m.dot}}" hint-placeholder-val="{{ false }}"><span style="width: {{m.ds}}; height: {{m.ds}}; border-radius: 50%; background: {{m.lc}}; box-shadow: 0 0 0 2px #040404, 0 0 0 3px {{m.ring}}"></span></sc-if>
+              <sc-if value="{{m.dotbar}}" hint-placeholder-val="{{ false }}"><span style="display: flex; flex-direction: column-reverse; gap: 2px"><span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 5px; height: 5px; border-radius: 50%; background: rgba(244,244,244,0.22)"></span></span></sc-if>
+              <sc-if value="{{m.bar}}" hint-placeholder-val="{{ false }}"><span style="width: 48px; height: 10px; border-radius: 0 4px 4px 0; background: #F4F4F4"></span></sc-if>
+              <sc-if value="{{m.band}}" hint-placeholder-val="{{ false }}"><span style="width: 48px; height: 12px; background: rgba(244,244,244,0.10); border-top: 2px solid #F4F4F4; box-sizing: border-box"></span></sc-if>
+              <sc-if value="{{m.axis}}" hint-placeholder-val="{{ false }}"><span style="display: flex; gap: 9px"><span style="width: 2.4px; height: 2.4px; border-radius: 50%; background: #858787"></span><span style="width: 2.4px; height: 2.4px; border-radius: 50%; background: #858787"></span><span style="width: 2.4px; height: 2.4px; border-radius: 50%; background: #858787"></span><span style="width: 2.4px; height: 2.4px; border-radius: 50%; background: #858787"></span></span></sc-if>
+              <sc-if value="{{m.num}}" hint-placeholder-val="{{ false }}"><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 15px">3.12</span></sc-if>
+            </span>
+            <span style="font-size: 12px">{{m.name}}</span>
+            <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">{{m.spec}}</span>
+          </div>
+        </sc-for>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 16px; min-height: 0">
+        <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404; display: flex; flex-direction: column; gap: 8px">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">WHERE CHARTS LIVE · 住在哪一层</span>
+          <sc-for list="{{tiers}}" as="t" hint-placeholder-count="4">
+            <div style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; font-size: 12px; line-height: 1.5">
+              <span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #F4F4F4; padding-top: 2px">{{t.t}}</span>
+              <span style="color: #D6D8D8">{{t.d}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404; display: flex; flex-direction: column; gap: 8px">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">NUMBERS · 数字</span>
+          <sc-for list="{{nums}}" as="n" hint-placeholder-count="5">
+            <div style="display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: 12px">
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 14px">{{n.v}}</span>
+              <span style="color: #B1B3B3">{{n.d}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #040404; display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">ACCESS · 可读性</span>
+          <sc-for list="{{access}}" as="a" hint-placeholder-count="5">
+            <span style="font-size: 12px; line-height: 1.5; color: #D6D8D8; display: flex; gap: 8px"><span style="flex: none; width: 4px; height: 4px; margin-top: 7px; border-radius: 50%; background: #B1B3B3"></span>{{a}}</span>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const lerp = (a, b, t) => { const A = hex(a), B = hex(b); return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+    const ramp = (st, t) => { const f = Math.min(0.999, t) * (st.length - 1), i = Math.floor(f); return lerp(st[i], st[i + 1], f - i); };
+    const OV = {
+      HOT: ['#0C2A6B', '#2F66D8', '#7FB2FF', '#E1EEFF', '#7A1A0C', '#E0521F', '#FFB347', '#FFF1C9'],
+      COOLWARM: ['#16306E', '#3B6BD0', '#8AAEEF', '#D6E2FA', '#6E1F14', '#C8553D', '#EE9A7A', '#F7D3C2'],
+      VIRIDIS: ['#440154', '#46327E', '#365C8D', '#277F8E', '#3B528B', '#21918C', '#5EC962', '#FDE725'],
+      MAGMA: ['#1A0A3A', '#2C115F', '#51127C', '#721F81', '#51127C', '#B73779', '#FC8961', '#FCFDBF'],
+    };
+    const maps = Object.entries(OV).map(([n, s]) => {
+      const neg = s.slice(0, 4), pos = s.slice(4);
+      const dots = [];
+      for (let i = 0; i < 6; i++) dots.push(ramp(neg, 1 - i / 5));
+      for (let i = 0; i < 6; i++) dots.push(ramp(pos, i / 5));
+      return { n, dots };
+    });
+    return {
+      checks: [
+        { k: '亮度区间 L 0.48–0.67', v: 'PASS' },
+        { k: '彩度 ≥ 0.10', v: 'PASS' },
+        { k: '相邻两色 · 红绿色盲', v: 'ΔE 8.5' },
+        { k: '相邻两色 · 正常视觉', v: 'ΔE 29.4' },
+        { k: '对比度 ≥ 3:1', v: 'PASS' },
+      ],
+      cat: [
+        { hex: '#4492F6', use: '1 · CSF / 第一组' },
+        { hex: '#EE5C3B', use: '2 · WM / 第二组' },
+        { hex: '#17AC77', use: '3 · GM / 第三组' },
+        { hex: '#B46AEA', use: '4 · 只用于线和条' },
+      ],
+      seq: ['#1E1F1F', '#3C3D3D', '#5E6060', '#858787', '#B1B3B3', '#D6D8D8', '#F4F4F4'],
+      div: ['#4492F6', '#3A6DB0', '#3C4F6E', '#585A5A', '#7A4A3E', '#B5533B', '#EE5C3B'],
+      maps,
+      marks: [
+        { name: '主线', spec: '纸白 2 px，圆角连接；一张图最多一条主线。', line: true, lw: '2px', lc: '#F4F4F4' },
+        { name: '背景线', spec: '纸白 26%，1.5 px；给主线做参照。', line: true, lw: '1.5px', lc: 'rgba(244,244,244,0.26)' },
+        { name: '点 / 端点', spec: '8 px，外加 2 px 墨黑环；命中区至少 24 px。', dot: true, ds: '8px', lc: '#F4F4F4', ring: 'transparent' },
+        { name: '当前', spec: '红点 #C8102E：当前帧、阈值旋钮、选中项。全图只有一个。', dot: true, ds: '8px', lc: '#C8102E', ring: 'transparent' },
+        { name: '点阵条', spec: '计数用点：5 px 点，2 px 间距，一个点代表固定数量；阈下 22% 灰。', dotbar: true },
+        { name: '条', spec: '10 px（上限 24），数据端 4 px 圆角，基线端方角；数值写在端点。', bar: true },
+        { name: '范围带', spec: '纸白 10% 薄雾，配一条 2 px 均值线。', band: true },
+        { name: '轴', spec: '不画网格线。轴是一行 2.4 px 刻度点；刻度字 Geist Mono 8–10 px，三级灰。', axis: true },
+        { name: '读数', spec: 'Doto 写在卡片标题行；轴和表格里的数字用 Geist Mono 等宽。', num: true },
+      ],
+      tiers: [
+        { t: 'T0', d: '读数卡里的一条迷你曲线（十字线处的时间序列，不带轴）；层卡里的点阵色条与直方图。' },
+        { t: 'T1', d: '悬停：十字线吸附最近的数据点，读数出现在标题行；其余线变淡。' },
+        { t: 'T2', d: '检查器的页（CLUSTER、PROFILE、QC）与时间抽屉（GRID / TRACE / CARPET）。' },
+        { t: 'T3', d: '⌘K：导出 PNG / SVG，以及同一份数据的 TSV 表格。' },
+      ],
+      nums: [
+        { v: '1 284', d: '千分位用细空格；不写 1,284' },
+        { v: '−3.10', d: '负号用 −，不用连字符' },
+        { v: '3.12', d: 'z、r、β 两位小数；百分比一位' },
+        { v: '0.70', d: '毫米两位小数，单位写在标签里（MM）' },
+        { v: '1.2E−5', d: '很小的 p 用科学计数，大写 E' },
+      ],
+      access: [
+        '两类以上必有图例；四类以内再加直接标注，身份不只靠颜色。',
+        '每张图都能切换成表格，或导出 TSV；悬停读数从不是唯一的入口。',
+        '键盘焦点与悬停显示同样的读数。',
+        '色盲或打印时，点的形状（圆、方、菱）作为第二通道，来自 Forms 画板。',
+        '减少动态效果时直接显示终点；读数照常。',
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>
