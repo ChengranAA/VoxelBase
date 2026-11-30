@@ -5700,6 +5700,11 @@ fn main() -> ExitCode {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    // Below this the compact screen itself no longer fits.
+                    window_min_size: Some(gpui::size(
+                        px(compact::MIN_WINDOW.0),
+                        px(compact::MIN_WINDOW.1),
+                    )),
                     titlebar: Some(TitlebarOptions {
                         title: Some("VoxelBase".into()),
                         // macOS: the window's ink shows through the title bar.

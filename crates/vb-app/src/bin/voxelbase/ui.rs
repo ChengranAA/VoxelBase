@@ -667,9 +667,60 @@ pub(super) fn paint_dot(
     form: vb_app::dots::Form,
     colour: Rgba,
 ) {
-    dot_samples(at, form.spread, colour.a, |at, a| {
-        paint_sharp_dot(window, origin, at, d, form, Rgba { a, ..colour });
-    });
+    let spread = form.spread.min(5.0);
+    if !spread.is_finite() || spread <= 0.05 {
+        paint_sharp_dot(window, origin, at, d, form, colour);
+        return;
+    }
+    // On screen a soft dot costs few quads (a big window holds thousands
+    // of dots: tens of copies each overflowed the GPU's instance buffer).
+    // A round one: a core and two fainter concentric halos. Other shapes:
+    // a 3×3 spread of copies. (`dot_samples` keeps the fine version for
+    // offline snapshots.)
+    if form.shape == vb_app::dots::Shape::Circle {
+        for (grow, share) in [(1.0f32, 0.22f32), (0.5, 0.33)] {
+            paint_sharp_dot(
+                window,
+                origin,
+                at,
+                d + 2.0 * spread * grow,
+                form,
+                Rgba {
+                    a: colour.a * share,
+                    ..colour
+                },
+            );
+        }
+        // The core thins as the dot softens, so the whole stays as bright.
+        let core = (1.0 - spread / 5.0 * 0.6).clamp(0.4, 1.0);
+        paint_sharp_dot(
+            window,
+            origin,
+            at,
+            d,
+            form,
+            Rgba {
+                a: colour.a * core,
+                ..colour
+            },
+        );
+        return;
+    }
+    let transmission = 1.0 - colour.a.min(0.98);
+    const TAPS: [(f32, f32); 3] = [(-0.7, 0.25), (0.0, 0.5), (0.7, 0.25)];
+    for &(x, wx) in &TAPS {
+        for &(y, wy) in &TAPS {
+            let a = 1.0 - transmission.powf(wx * wy);
+            paint_sharp_dot(
+                window,
+                origin,
+                (at.0 + spread * x, at.1 + spread * y),
+                d,
+                form,
+                Rgba { a, ..colour },
+            );
+        }
+    }
 }
 
 pub(super) fn dot_samples(

@@ -96,6 +96,10 @@ fn mark_sweep(marks: DotField, pitch: f32, t: f64, wait: f32) -> DotField {
     })
 }
 
+/// The smallest window (logical px): the compact screen still shows its
+/// wordmark, two rows of readouts and the size meter whole.
+pub(super) const MIN_WINDOW: (f32, f32) = (400.0, 420.0);
+
 /// Where the compact screen's pieces go in a window (logical px).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Geometry {
@@ -677,6 +681,17 @@ mod tests {
         };
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(off.waiting((0, 0), long_ago, false), 0.0);
+    }
+
+    #[test]
+    fn the_smallest_window_still_holds_the_compact_screen() {
+        let (w, h) = MIN_WINDOW;
+        let g = Geometry::new(w, h, 5);
+        assert!(g.mark_x >= 16.0 && g.mark_x + g.column <= w - 16.0);
+        assert!(g.mark_w <= g.column);
+        assert!(g.fit_rows >= 2, "two rows of readouts: {}", g.fit_rows);
+        assert!(g.top >= 16.0 && g.meter_top + 56.0 <= h - 16.0);
+        assert_eq!(g.per_row, 2);
     }
 
     #[test]
