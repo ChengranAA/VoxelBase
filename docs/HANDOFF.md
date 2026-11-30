@@ -194,6 +194,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | ChartGrammar · 图表语法 | 六种常用图（线、条、点阵直方图、散点、点阵矩阵、深度剖面）按我们的语言画，悬停读数 | 待确认 |
 | ChartMotion · 图表动效与交互 | ARRIVE 显影、MORPH 换形、LINK 与影像联动、UPDATE 滑动与等待 | 待确认 |
 | ChartSystem · 图表规范 | 经过校验的图表色板、图元、所在层级、数字格式、可读性 | 待确认 |
+| Formats · 文件格式 | DICOM / FreeSurfer / 混合文件夹三种工作区的导航器、08 FILE 页、+ LAYER 与 ALIGN TO、问题行、起始页种类（§7.25） | 待确认 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -638,6 +639,15 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 
 - [FolderMotion](design/prototype/FolderMotion.dc.html) 已确认并接入原生工作区。整个 FILES 面板从低 6 px 的位置淡入落定（SETTLE，312.5 ms），收起时回落淡出（LEAVE，156.25 ms）。文字和列表使用最终宽度排版，影像只在占位变化时重排。
 - 开合途中重复切换从当前透明度和位置反向。展开时分组状态点按目录种子提亮并回落；普通操作可结束过渡，关闭动效或系统减少动态效果时直接显示目标状态。
+
+### 7.25 文件格式（设计待确认）
+
+用户 2026-11-30：设计里要囊括不同的文件格式；远端分支已有读取实现，**先不合并，先设计**。
+
+- 规格与工作包在 [`design/formats.md`](design/formats.md)：现状、格式表（P0–P3）、六条规则、五处界面落点、结构约定、工作包 F0–F8（每包写明文件、依赖、做完标准）、待确认问题。接手先读它的 §0 和 §5。
+- 画板 [Formats](design/prototype/Formats.dc.html)（画布第九行 "Formats — one entry for every file"）：切换 DICOM / FREESURFER / FOLDER 三种工作区；行按发现顺序落位；08 FILE 页；表面和网格的 + LAYER 与 ALIGN TO；读不了的条目仍列出并说明原因。
+- 读取层在两个未合并分支：`codex/nifti-zstd-dicom`（比 main 落后 17 个提交，与 `README.md`、`bin/voxelbase.rs`、`bin/voxelbase/start.rs` 冲突）和 `codex/surface-formats`（可直接合并）。合并是工作包 F0，等用户同意。
+- 等用户确认：formats.md §7 的五个问题（方向；P3 要哪些格式；DICOM 病人信息不显示；DICOM 分割存哪；是否导出 NIfTI）。
 
 ### 7.19 之后（路线图，未设计）
 
