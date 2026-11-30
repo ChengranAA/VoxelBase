@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Inspector pager</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer;padding:0;border:none;background:transparent}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.glide{transition:left 234ms cubic-bezier(0.65,0,0.35,1),width 234ms cubic-bezier(0.65,0,0.35,1)}
+.tint{transition:color 156ms linear}
+</style>
+</helmet>
+<div style="width: 1440px; height: 680px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 32px">
+
+  <section style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 12px">
+    <span class="mono" style="font-size: 11px; color: #9B9D9D">INSPECTOR PAGER · 检查器页签</span>
+    <span style="font-size: 20px; line-height: 1.45">页签不再是一个单独的"按钮盒子"，而是检查器里本来就有的东西：刻度、卡片的边、或一排点。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">现在的问题：一整块磨砂面板里只放五个 8 px 小字，每格 40 px 高，大部分是空的；白色实心块又是整列最亮的东西，比正在看的内容还抢眼。它看起来像一排按钮，不像我们的读数和刻度。</span>
+    <sc-for list="{{opts}}" as="o" hint-placeholder-count="3">
+      <button onClick="{{o.pick}}" style="text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid {{o.border}}; background: {{o.bg}}">
+        <span class="mono" style="font-size: 11px; color: {{o.fg}}">{{o.name}}</span>
+        <span style="font-size: 12px; line-height: 1.5; color: {{o.sub}}">{{o.text}}</span>
+      </button>
+    </sc-for>
+    <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">三列都能点：点页签切页（高亮按 GLIDE 234 ms 滑过去），再点同一个收起。红点 = 该页有需要注意的事。</span>
+  </section>
+
+  <section style="flex: 1; min-width: 0; display: flex; gap: 28px">
+    <sc-for list="{{cols}}" as="col" hint-placeholder-count="3">
+      <div style="width: 320px; flex: none; display: flex; flex-direction: column; gap: 8px; opacity: {{col.opacity}}">
+        <span class="mono" style="font-size: 10px; color: {{col.titleC}}; height: 16px">{{col.title}}</span>
+
+        <!-- Readouts (same in every column) -->
+        <div style="border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+          <div class="mono" style="display: flex; font-size: 11px; color: #9B9D9D"><span>PEN</span><span style="flex: 1"></span><span style="color: #858787">B</span></div>
+          <div style="display: flex; align-items: center; gap: 10px">
+            <span style="width: 10px; height: 10px; border-radius: 2px; background: #39C08A"></span>
+            <span style="font-size: 13px">灰质 GM</span><span style="flex: 1"></span>
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px">04</span><span class="mono" style="font-size: 9px; color: #858787">PX</span>
+          </div>
+        </div>
+        <div style="border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); padding: 12px 14px; display: flex; gap: 14px; align-items: baseline">
+          <span class="mono" style="font-size: 11px; color: #9B9D9D">XYZ</span>
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px">128 · 096 · 141</span>
+        </div>
+
+        <!-- A · RULE -->
+        <sc-if value="{{col.isA}}" hint-placeholder-val="{{ true }}">
+          <div style="position: relative; height: 34px; margin: 4px 2px 0">
+            <div style="position: absolute; left: 0; right: 0; bottom: 6px; height: 1px; background: rgba(255,255,255,0.12)"></div>
+            <div class="glide" style="position: absolute; bottom: 5px; height: 3px; border-radius: 1px; left: {{col.barX}}px; width: {{col.barW}}px; background: {{col.barC}}"></div>
+            <div style="position: absolute; left: 0; right: 0; top: 0; height: 26px; display: flex">
+              <sc-for list="{{col.tabs}}" as="t" hint-placeholder-count="5">
+                <button aria-label="{{t.aria}}" onClick="{{t.pick}}" class="mono tint" style="flex: 1; position: relative; height: 26px; font-size: 10px; color: {{t.fg}}; display: flex; align-items: center; justify-content: center; gap: 5px">
+                  {{t.name}}<sc-if value="{{t.alert}}" hint-placeholder-val="{{ false }}"><span style="width: 4px; height: 4px; border-radius: 50%; background: #C8102E"></span></sc-if>
+                </button>
+              </sc-for>
+            </div>
+          </div>
+          <sc-if value="{{col.open}}" hint-placeholder-val="{{ true }}">
+            <div style="border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); padding: 0 14px 12px">
+              <div class="mono" style="height: 42px; display: flex; align-items: center; font-size: 11px; color: #9B9D9D"><span>{{col.head}}</span><span style="flex: 1"></span><span style="color: #858787">{{col.headRight}}</span></div>
+              <sc-for list="{{col.rows}}" as="r" hint-placeholder-count="4">
+                <div style="height: 28px; display: flex; align-items: center; gap: 10px; font-size: 12px; color: #B1B3B3"><span class="mono" style="font-size: 10px; color: #858787; width: 18px">{{r.id}}</span><span style="width: 8px; height: 8px; border-radius: 2px; background: {{r.col}}"></span>{{r.name}}</div>
+              </sc-for>
+            </div>
+          </sc-if>
+        </sc-if>
+
+        <!-- B · TAB EDGE -->
+        <sc-if value="{{col.isB}}" hint-placeholder-val="{{ false }}">
+          <div style="border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); overflow: hidden">
+            <div style="position: relative; height: 40px; display: flex; padding: 0 6px">
+              <sc-for list="{{col.tabs}}" as="t" hint-placeholder-count="5">
+                <button aria-label="{{t.aria}}" onClick="{{t.pick}}" class="mono tint" style="flex: 1; height: 40px; font-size: 10px; color: {{t.fg}}; display: flex; align-items: center; justify-content: center; gap: 5px">
+                  {{t.name}}<sc-if value="{{t.alert}}" hint-placeholder-val="{{ false }}"><span style="width: 4px; height: 4px; border-radius: 50%; background: #C8102E"></span></sc-if>
+                </button>
+              </sc-for>
+              <sc-if value="{{col.open}}" hint-placeholder-val="{{ true }}">
+                <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: rgba(255,255,255,0.08)"></div>
+                <div class="glide" style="position: absolute; bottom: 0; height: 1px; left: {{col.edgeX}}px; width: {{col.edgeW}}px; background: #F4F4F4"></div>
+              </sc-if>
+            </div>
+            <sc-if value="{{col.open}}" hint-placeholder-val="{{ true }}">
+              <div style="padding: 4px 14px 12px">
+                <div class="mono" style="height: 34px; display: flex; align-items: center; font-size: 10px; color: #858787"><span>{{col.headRight}}</span></div>
+                <sc-for list="{{col.rows}}" as="r" hint-placeholder-count="4">
+                  <div style="height: 28px; display: flex; align-items: center; gap: 10px; font-size: 12px; color: #B1B3B3"><span class="mono" style="font-size: 10px; color: #858787; width: 18px">{{r.id}}</span><span style="width: 8px; height: 8px; border-radius: 2px; background: {{r.col}}"></span>{{r.name}}</div>
+                </sc-for>
+              </div>
+            </sc-if>
+          </div>
+        </sc-if>
+
+        <!-- C · DOTS -->
+        <sc-if value="{{col.isC}}" hint-placeholder-val="{{ false }}">
+          <div style="height: 34px; margin: 4px 2px 0; display: flex; align-items: center; gap: 12px">
+            <div style="display: flex; align-items: center; gap: 2px">
+              <sc-for list="{{col.tabs}}" as="t" hint-placeholder-count="5">
+                <button aria-label="{{t.aria}}" title="{{t.name}}" onClick="{{t.pick}}" style="width: 18px; height: 26px; display: flex; align-items: center; justify-content: center; position: relative">
+                  <span style="width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; background: {{t.dotFill}}; border: 1.5px solid {{t.dotRing}}"></span>
+                  <sc-if value="{{t.alert}}" hint-placeholder-val="{{ false }}"><span style="position: absolute; top: 3px; right: 2px; width: 4px; height: 4px; border-radius: 50%; background: #C8102E"></span></sc-if>
+                </button>
+              </sc-for>
+            </div>
+            <span class="mono" style="font-size: 11px; color: #F4F4F4">{{col.cName}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 10px; color: #858787">{{col.cHint}}</span>
+          </div>
+          <sc-if value="{{col.open}}" hint-placeholder-val="{{ true }}">
+            <div style="border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); padding: 4px 14px 12px">
+              <div class="mono" style="height: 34px; display: flex; align-items: center; font-size: 10px; color: #858787"><span>{{col.headRight}}</span></div>
+              <sc-for list="{{col.rows}}" as="r" hint-placeholder-count="4">
+                <div style="height: 28px; display: flex; align-items: center; gap: 10px; font-size: 12px; color: #B1B3B3"><span class="mono" style="font-size: 10px; color: #858787; width: 18px">{{r.id}}</span><span style="width: 8px; height: 8px; border-radius: 2px; background: {{r.col}}"></span>{{r.name}}</div>
+              </sc-for>
+            </div>
+          </sc-if>
+        </sc-if>
+
+        <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D; margin-top: 6px">{{col.note}}</span>
+      </div>
+    </sc-for>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":680}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { opt: 'b', open: { a: 2, b: 2, c: 2 } }; }
+  renderVals() {
+    const s = this.state;
+    const pages = [
+      { name: 'TOOL', alert: false, head: 'TOOL', right: 'BRUSH · 4 PX' },
+      { name: 'LAYERS', alert: false, head: 'LAYERS', right: '12 LABELS' },
+      { name: 'QC', alert: true, head: 'SURFACE QC', right: '2 ISSUES' },
+      { name: 'NOTES', alert: false, head: 'NOTES', right: '3 OPEN' },
+      { name: 'COLLAB', alert: false, head: 'COLLAB', right: '02 ONLINE' },
+    ];
+    const rows = [
+      { id: '01', name: 'CSF 边界', col: '#4D8DFF' }, { id: '02', name: 'WM 边界', col: '#FF6A4D' },
+      { id: '03', name: '灰质 GM', col: '#39C08A' }, { id: '04', name: '海马', col: '#E5D33A' },
+    ];
+    // Column inner width 320 − margins; tabs share it equally.
+    const tabW = (316) / 5, edgeTabW = (318 - 12) / 5;
+    const col = (id, title, note) => {
+      const open = s.open[id];
+      const pick = (i) => () => this.setState({ open: { ...s.open, [id]: open === i ? -1 : i } });
+      const on = open >= 0;
+      const tabs = pages.map((p, i) => ({
+        name: p.name, alert: p.alert, aria: 'Page ' + p.name, pick: pick(i),
+        fg: i === open ? '#F4F4F4' : '#858787',
+        dotFill: i === open ? '#F4F4F4' : 'transparent',
+        dotRing: i === open ? '#F4F4F4' : 'rgba(255,255,255,0.35)',
+      }));
+      const cur = on ? pages[open] : null;
+      // A: the bar is as wide as the label, under it.
+      const labelW = cur ? cur.name.length * 7.4 + 8 : 0;
+      return {
+        title, note, isA: id === 'a', isB: id === 'b', isC: id === 'c',
+        opacity: s.opt === id ? 1 : 0.4,
+        titleC: s.opt === id ? '#F4F4F4' : '#858787',
+        tabs, open: on, rows,
+        head: cur ? cur.head : '', headRight: cur ? cur.right : '',
+        barX: on ? open * tabW + (tabW - labelW) / 2 : 0, barW: labelW, barC: on ? '#F4F4F4' : 'transparent',
+        edgeX: 6 + Math.max(open, 0) * edgeTabW + 10, edgeW: edgeTabW - 20,
+        cName: cur ? cur.name : 'PAGES', cHint: cur ? cur.right : 'CLICK A DOT',
+      };
+    };
+    const opt = (id, name, text) => {
+      const sel = s.opt === id;
+      return { name, text, pick: () => this.setState({ opt: id }), bg: sel ? '#F4F4F4' : 'transparent', fg: sel ? '#040404' : '#F4F4F4', sub: sel ? 'rgba(4,4,4,0.7)' : '#B1B3B3', border: sel ? '#F4F4F4' : 'rgba(255,255,255,0.12)' };
+    };
+    return {
+      opts: [
+        opt('a', 'A · RULE 刻度', '去掉盒子。五个名字直接站在点阵背景的一条细线上，当前页下面一小段粗线，像尺子上的刻度。最轻，但和卡片之间是"空"的。'),
+        opt('b', 'B · TAB EDGE 卡片的边（建议）', '页签就是打开那张卡片的标题行：同一块磨砂面板，上面一行名字，下面是内容；当前页只是字变亮、底边亮一小段。收起时只剩这一行。少一个盒子，没有实心白块。'),
+        opt('c', 'C · DOTS 点阵页码', '五个点，像手机桌面的页码；旁边只写当前页的名字和一句读数。最安静、最像点阵语言，但要悬停或记住顺序才知道每个点是什么。'),
+      ],
+      cols: [
+        col('a', 'A · RULE', '没有面板，名字和背景点阵在同一层。打开的页仍是自己的卡片，标题照旧。'),
+        col('b', 'B · TAB EDGE', '页签行 + 内容 = 一张卡片，原来卡片自己的标题（"05 / SURFACE QC"）不再需要，右上读数挪到内容第一行。'),
+        col('c', 'C · DOTS', '点和名字一行 34 px，比现在省 18 px。名字只出现一个，不会挤。'),
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>
