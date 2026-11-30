@@ -11,6 +11,7 @@ use vb_core::BrickSource;
 use vb_store::MemoryPyramid;
 
 use crate::Viewer;
+use crate::files::Entry;
 
 /// A loaded image with its viewer.
 pub struct Opened {
@@ -24,6 +25,76 @@ pub struct Opened {
     pub warnings: Vec<String>,
     /// A 4D series (BOLD): the viewer shows its mean.
     pub series: Option<Arc<crate::series::Series>>,
+}
+
+/// Open the selected workspace entry with an explicit or automatically matched
+/// segmentation. The same entry point serves the viewer and screenshot CLI.
+pub fn open_entry(
+    path: &Path,
+    entry: Option<&Entry>,
+    labels: Option<&Path>,
+    auto_labels: bool,
+    cache: Option<&Path>,
+    mut progress: impl FnMut(f64),
+) -> Result<Opened, String> {
+    if let Some(entry) = entry
+        && let Some(series) = &entry.dicom
+    {
+        let image = crate::dicom::read(series, |p| progress(0.9 * p))?;
+        let default = entry.default_segmentation().map(|s| s.path.as_path());
+        let labels = labels.or(default.filter(|_| auto_labels));
+        let mut warnings = Vec::new();
+        let mut used = None;
+        let segmentation = labels.and_then(|p| match vb_core::nifti::read_labels(p) {
+            Ok(label)
+                if label.dims == image.dims
+                    && label
+                        .affine
+                        .0
+                        .iter()
+                        .flatten()
+                        .zip(image.affine.0.iter().flatten())
+                        .all(|(a, b)| (a - b).abs() < 1e-3) =>
+            {
+                used = Some(p.to_path_buf());
+                Some(label)
+            }
+            Ok(_) => {
+                warnings.push(
+                    crate::i18n::tr(
+                        "分割在另一个网格上，已跳过。",
+                        "Segmentation skipped because it is on another grid.",
+                    )
+                    .to_owned(),
+                );
+                None
+            }
+            Err(e) => {
+                warnings.push(format!("{}: {e}", p.display()));
+                None
+            }
+        });
+        let window = crate::auto_window(&image);
+        let source = Arc::new(MemoryPyramid::from_volume(image));
+        let mut viewer = Viewer::with_source(source.clone(), window, segmentation);
+        load_label_table(&mut viewer, used.as_deref(), &mut warnings);
+        progress(1.0);
+        return Ok(Opened {
+            source,
+            viewer,
+            image: Some(entry.path.clone()),
+            labels: used,
+            warnings,
+            series: None,
+        });
+    }
+    let matched = entry
+        .filter(|_| labels.is_none() && auto_labels)
+        .and_then(|entry| {
+            let candidates: Vec<_> = entry.segmentations.iter().map(|s| s.path.clone()).collect();
+            first_fitting(path, &candidates)
+        });
+    open(Some(path), labels.or(matched.as_deref()), cache, progress)
 }
 
 /// Open `image` (None: the synthetic phantom) with `labels`, converting it
@@ -79,14 +150,7 @@ pub fn open(
     };
     let window = store.window();
     let mut viewer = Viewer::with_source(store.clone(), window, lab);
-    if let Some(p) = &used {
-        let table = crate::label_table_path(p);
-        if table.exists()
-            && let Err(e) = viewer.load_initial_label_table(&table)
-        {
-            warnings.push(e.to_string());
-        }
-    }
+    load_label_table(&mut viewer, used.as_deref(), &mut warnings);
     Ok(Opened {
         source: store,
         viewer,
@@ -95,6 +159,17 @@ pub fn open(
         warnings,
         series: None,
     })
+}
+
+fn load_label_table(viewer: &mut Viewer, used: Option<&Path>, warnings: &mut Vec<String>) {
+    if let Some(p) = used {
+        let table = crate::label_table_path(p);
+        if table.exists()
+            && let Err(e) = viewer.load_initial_label_table(&table)
+        {
+            warnings.push(e.to_string());
+        }
+    }
 }
 
 /// The first of `candidates` on `image`'s grid (headers only), so a

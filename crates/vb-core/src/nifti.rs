@@ -1,12 +1,12 @@
 //! NIfTI-1 / NIfTI-2 reading and NIfTI-1 writing.
 //!
 //! Reads are streaming: only the header and the requested frame are read,
-//! so the first frame of a large 4D `.nii.gz` does not require
+//! so the first frame of a large compressed 4D NIfTI does not require
 //! decompressing the whole file. Random access into large files is the job
 //! of the chunked cache (`vb-store`, planned).
 
 use std::fs::File;
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
 use flate2::Compression;
@@ -146,18 +146,32 @@ impl Buf<'_> {
     }
 }
 
+/// Strip one of the supported single-file NIfTI extensions.
+pub fn file_stem(name: &str) -> Option<&str> {
+    [".nii.gz", ".nii.zst", ".nii"]
+        .into_iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+}
+
 fn open(path: &Path) -> Result<Box<dyn Read>> {
     let mut f = BufReader::with_capacity(1 << 20, File::open(path)?);
-    let mut magic = [0u8; 2];
-    let n = f.read(&mut magic)?;
-    let head = io::Cursor::new(magic[..n].to_vec()).chain(f);
-    if n == 2 && magic == [0x1f, 0x8b] {
+    let magic = f.fill_buf()?;
+    if magic.starts_with(&[0x1f, 0x8b]) {
         Ok(Box::new(BufReader::with_capacity(
             1 << 20,
-            MultiGzDecoder::new(head),
+            MultiGzDecoder::new(f),
+        )))
+    } else if magic.starts_with(&[0x28, 0xb5, 0x2f, 0xfd])
+        || magic.get(..4).is_some_and(|bytes| {
+            (0x50..=0x5f).contains(&bytes[0]) && bytes[1..] == [0x2a, 0x4d, 0x18]
+        })
+    {
+        Ok(Box::new(BufReader::with_capacity(
+            1 << 20,
+            zstd::stream::read::Decoder::with_buffer(f)?,
         )))
     } else {
-        Ok(Box::new(head))
+        Ok(Box::new(f))
     }
 }
 
@@ -415,7 +429,7 @@ element!(i16, DataType::I16);
 element!(u16, DataType::U16);
 element!(f32, DataType::F32);
 
-/// Write a 3D volume as NIfTI-1 (`.nii`, or gzipped when the path ends in `.gz`).
+/// Write a 3D volume as NIfTI-1 with optional gzip or Zstandard compression.
 /// Both sform and qform-less: sform carries the affine.
 pub fn write_volume<T: NiftiElement>(path: impl AsRef<Path>, vol: &Volume<T>) -> Result<()> {
     write_frames(path, &[vol], 1.0)
@@ -507,6 +521,11 @@ fn write_frames<T: NiftiElement>(
         w.write_all(&h)?;
         w.write_all(&body)?;
         w.finish()?.flush()?;
+    } else if path.extension().is_some_and(|e| e == "zst") {
+        let mut w = zstd::stream::write::Encoder::new(file, 3)?;
+        w.write_all(&h)?;
+        w.write_all(&body)?;
+        w.finish()?.flush()?;
     } else {
         let mut w = file;
         w.write_all(&h)?;
@@ -535,9 +554,9 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_plain_and_gz() {
+    fn roundtrip_plain_gzip_and_zstd() {
         let v = sample();
-        for name in ["a.nii", "a.nii.gz"] {
+        for name in ["a.nii", "a.nii.gz", "a.nii.zst"] {
             let p = tmp(name);
             write_volume(&p, &v).unwrap();
             let h = read_header(&p).unwrap();
@@ -574,7 +593,7 @@ mod tests {
         let mut v = Volume::filled(Dims([3, 3, 3]), Affine::IDENTITY, 0u16);
         v.set([1, 2, 0], 2);
         v.set([2, 2, 2], 3);
-        let p = tmp("seg.nii.gz");
+        let p = tmp("seg.nii.zst");
         write_volume(&p, &v).unwrap();
         let r = read_labels(&p).unwrap();
         assert_eq!(r.data, v.data);

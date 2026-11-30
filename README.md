@@ -22,7 +22,7 @@ does not yet.
 
 | Crate | Status | Purpose |
 |---|---|---|
-| `vb-core` | ✅ | Volumes, affines, streaming NIfTI-1/2 IO (`.nii`, `.nii.gz`), 32³ brick grid |
+| `vb-core` | ✅ | Volumes, affines, streaming NIfTI-1/2 IO (`.nii`, `.nii.gz`, `.nii.zst`), 32³ brick grid |
 | `vb-seg`  | ✅ | Sparse bricked label volume, `StrokeOp` with last-writer-wins merge, conflict detection, per-user undo/redo; sphere, adaptive, geodesic brushes; boundary push/pull; flood fill |
 | `vb-render` | ✅ | Headless wgpu slice renderer streaming bricks into a GPU pool (page tables, multiresolution fallback, LRU), sparse label pool, statistical overlays (threshold, sign, fade, colour maps), CPU reference, visual regression |
 | `vb-app` | ✅ | UI-free `Viewer` (navigation, editing tools, strokes with live preview, undo/redo, save) + the `voxelbase` GPUI shell |
@@ -99,7 +99,63 @@ the header shows who is here, sync state and notes addressed to you.
 Behaviour lives in `vb_app::Viewer`; the look lives in
 `crates/vb-app/src/bin/voxelbase/ui.rs`.
 
-Opening an image converts it once into a brick cache (`--cache DIR`, default
+### Image formats
+
+- NIfTI opens from files and workspaces, including 4D `.nii.zst` and Zstandard-compressed label maps. Use `--save labels.nii.zst` to write compressed labels.
+- DICOM loads directly with [DICOM-rs](https://github.com/Enet4/dicom-rs), with OpenJPEG for JPEG 2000. Open a DICOM folder to browse series, or open any file from a series to select that series from its parent folder. The viewer assembles regular MONOCHROME2 3D grids from classic slice stacks and enhanced multiframe images. The viewer currently excludes Siemens mosaics, color, JPEG-LS, and series containing multiple overlapping volumes.
+- The DICOM volume is decoded in memory and original files are read-only. VoxelBase saves segmentations by series UID under `$VOXELBASE_CONFIG/dicom-labels` (default `~/.config/voxelbase/dicom-labels`). Provide `--save FILE` to choose another output.
+
+### Tests with real images
+
+The opt-in `real_formats` tests use [3D Slicer's de-identified head MRI](https://github.com/Slicer/Slicer/blob/main/Applications/SlicerApp/Testing/Python/DICOMReaders.py), an [enhanced CT fixture from pydicom](https://github.com/pydicom/pydicom-data/blob/abc42b90985fb6cf385aa4af766d2c9c94a257a4/data_store/data/eCT_Supplemental.dcm), and T1w/BOLD scans from [OpenNeuro ds001168](https://openneuro.org/datasets/ds001168). With the OpenNeuro dataset under `target/real-bids`, prepare the fixtures and run:
+
+```sh
+qa=target/format-qa
+mkdir -p "$qa/enhanced-ct"
+sha=899f3f8617ca53bad7dca0b2908478319e708b48ff41dfa64b6bac1d76529928
+curl -fL "https://github.com/Slicer/SlicerTestingData/releases/download/SHA256/$sha" -o "$qa/slicer-mr.zip"
+printf '%s  %s\n' "$sha" "$qa/slicer-mr.zip" | shasum -a 256 -c
+unzip -o "$qa/slicer-mr.zip" -d "$qa/slicer-mr"
+curl -fL "https://raw.githubusercontent.com/pydicom/pydicom-data/abc42b90985fb6cf385aa4af766d2c9c94a257a4/data_store/data/eCT_Supplemental.dcm" -o "$qa/enhanced-ct/scan.dcm"
+session=target/real-bids/sub-01/ses-1
+for file in "$session/anat/sub-01_ses-1_T1w.nii.gz" "$session/func/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz"; do
+    name=${file##*/}
+    gzip -dc "$file" | zstd -o "$qa/${name%.gz}.zst"
+done
+VOXELBASE_FORMAT_QA="$qa" VOXELBASE_FORMAT_BIDS=target/real-bids \
+    cargo test -p vb-app --test real_formats -- --ignored
+```
+
+#### Siemens mosaic library API
+
+`vb_app::dicom::mosaic::MosaicSeries::open(paths)` inspects one classic
+Siemens MR acquisition with CSA2 headers. It exposes grid dimensions, the RAS
+affine, frame count and nominal TR in seconds. `frame(index)` decodes one
+volume on demand and returns a `Volume<f32>`. The API accepts files in any
+order. It sorts by Temporal Position Identifier when present on every file
+and by Instance Number when absent. Supply one echo and one spatial grid per
+call. This API is currently available to library callers.
+
+Use two real Siemens Prisma EPI series from the pinned
+[dcm_qa_mosaic dataset](https://github.com/neurolabusc/dcm_qa_mosaic/tree/8d2dfb0efce9145e2912eed31838e0eb52c7b42a/In)
+to check both foot-to-head and head-to-foot slice numbering against NiBabel:
+
+```sh
+qa=target/format-qa/siemens-mosaic
+base=https://raw.githubusercontent.com/neurolabusc/dcm_qa_mosaic/8d2dfb0efce9145e2912eed31838e0eb52c7b42a/In
+for pair in ep2d_Asc_2:0001 ep2d_Int_HF_5:0004; do
+    series=${pair%:*}
+    prefix=${pair#*:}
+    mkdir -p "$qa/In/$series"
+    for index in 0001 0002 0003 0004 0005 0006; do
+        name="IM-$prefix-$index.dcm"
+        curl -fsSL "$base/$series/$name" -o "$qa/In/$series/$name" || exit 1
+    done
+done
+VOXELBASE_MOSAIC_QA="$qa/In" cargo test -p vb-app --test real_mosaic -- --ignored
+```
+
+Opening a 3D NIfTI image converts it once into a brick cache (`--cache DIR`, default
 `~/.cache/voxelbase`); later opens reuse it, and only the bricks on screen are
 read and sent to the GPU, so volumes larger than RAM or VRAM work. Launch
 without an image to open the start screen.

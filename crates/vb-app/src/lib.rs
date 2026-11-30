@@ -9,6 +9,7 @@
 pub mod backdrop;
 pub mod commands;
 mod conflicts;
+pub mod dicom;
 pub mod dots;
 pub mod dots3d;
 pub mod ease;

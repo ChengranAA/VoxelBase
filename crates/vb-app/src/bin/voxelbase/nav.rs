@@ -29,7 +29,12 @@ pub(crate) struct Opening {
     pub path: PathBuf,
     /// Conversion progress, ‰.
     pub progress: Arc<AtomicU32>,
-    rx: std::sync::mpsc::Receiver<Result<(Opened, Backend), String>>,
+    rx: std::sync::mpsc::Receiver<Result<OpenedWorkspace, String>>,
+}
+
+struct OpenedWorkspace {
+    document: Result<(Opened, Backend), String>,
+    workspace: Option<Workspace>,
 }
 
 #[derive(Default)]
@@ -270,39 +275,54 @@ impl VoxelBase {
     }
 
     fn start_open(&mut self, path: PathBuf, seg: SegChoice, cx: &mut Context<Self>) {
-        let labels = match seg {
-            SegChoice::File(p) => Some(p),
-            SegChoice::Empty => None,
-            // The best match that is on the image's grid (headers only).
-            SegChoice::Default => self.nav.ws.as_ref().and_then(|ws| {
-                let i = ws.find(&path)?;
-                let c: Vec<PathBuf> = ws.images[i]
-                    .segmentations
-                    .iter()
-                    .map(|s| s.path.clone())
-                    .collect();
-                vb_app::open::first_fitting(&path, &c)
-            }),
-        };
+        let entry = self
+            .nav
+            .ws
+            .as_ref()
+            .and_then(|ws| ws.find(&path).map(|i| ws.images[i].clone()));
         let progress = Arc::new(AtomicU32::new(0));
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, cache, prog) = (path.clone(), self.cache.clone(), progress.clone());
         let force_cpu = self.force_cpu;
         std::thread::spawn(move || {
-            let r = vb_app::open::open(Some(&p), labels.as_deref(), cache.as_deref(), |f| {
-                prog.store((f * 1000.0) as u32, Ordering::Relaxed)
-            })
-            .map(|opened| {
-                // GPU initialization can compile pipelines or allocate buffers.
-                // Do it on the same worker as file conversion.
-                let backend = Backend::new(
-                    opened.source.clone(),
-                    &opened.viewer,
-                    force_cpu || opened.series.is_some(),
-                );
-                (opened, backend)
-            });
-            let _ = tx.send(r);
+            let result = (|| {
+                let (workspace, target) = if let Some(e) = &entry {
+                    (None, e.path.clone())
+                } else {
+                    let (ws, target) = Workspace::for_input(&p)?;
+                    (Some(ws), target)
+                };
+                let selected = entry.as_ref().or_else(|| {
+                    let ws = workspace.as_ref()?;
+                    ws.find(&target).map(|i| &ws.images[i])
+                });
+                let document = vb_app::open::open_entry(
+                    &target,
+                    selected,
+                    match &seg {
+                        SegChoice::File(p) => Some(p.as_path()),
+                        _ => None,
+                    },
+                    seg == SegChoice::Default,
+                    cache.as_deref(),
+                    |f| prog.store((f * 1000.0) as u32, Ordering::Relaxed),
+                )
+                .map(|document| {
+                    // GPU initialization can compile pipelines or allocate buffers.
+                    // Do it on the same worker as the image read.
+                    let backend = Backend::new(
+                        document.source.clone(),
+                        &document.viewer,
+                        force_cpu || document.series.is_some(),
+                    );
+                    (document, backend)
+                });
+                Ok(OpenedWorkspace {
+                    document,
+                    workspace,
+                })
+            })();
+            let _ = tx.send(result);
         });
         self.nav.opening = Some(Opening { path, progress, rx });
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
@@ -326,15 +346,41 @@ impl VoxelBase {
             return false;
         };
         match o.rx.try_recv() {
-            Ok(Ok((opened, backend))) => {
+            Ok(result) => {
+                let requested = o.path.clone();
                 self.nav.opening = None;
-                self.install_document(opened, Some(backend), false, cx);
-                false
-            }
-            Ok(Err(e)) => {
-                self.nav.opening = None;
-                let failed = self.tr("打开失败：", "Could not open: ");
-                self.show_toast(format!("{failed}{e}"), false, cx);
+                let (document, workspace) = match result {
+                    Ok(opened) => (opened.document, opened.workspace),
+                    Err(error) => (Err(error), None),
+                };
+                let new_workspace = workspace.is_some();
+                if let Some(ws) = workspace
+                    && (document.is_ok() || self.start)
+                {
+                    if self
+                        .nav
+                        .ws
+                        .as_ref()
+                        .is_none_or(|current| current.root != ws.root || current.kind != ws.kind)
+                    {
+                        self.nav.query.clear();
+                        self.nav.filter = 0;
+                        self.nav.expanded.clear();
+                    }
+                    self.nav.ws = Some(ws);
+                }
+                match document {
+                    Ok((viewer, backend)) => {
+                        self.install_document(viewer, Some(backend), false, cx);
+                        if new_workspace && !requested.is_dir() {
+                            self.remember(&requested);
+                        }
+                    }
+                    Err(error) => {
+                        let failed = self.tr("打开失败：", "Could not open: ");
+                        self.show_toast(format!("{failed}{error}"), false, cx);
+                    }
+                }
                 false
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -413,7 +459,15 @@ impl VoxelBase {
             self.remember(&p)
         }
         let (title, geometry) = describe(&self.viewer, self.image_path.as_deref());
-        self.title = title;
+        self.title = self
+            .nav
+            .ws
+            .as_ref()
+            .and_then(|ws| {
+                self.current_entry()
+                    .and_then(|i| ws.images[i].dicom.as_ref())
+            })
+            .map_or(title, |s| s.title.clone());
         self.geometry = geometry;
         // GPU images of the old file are dropped at the next frame.
         let now = std::time::Instant::now(); // clock: real
@@ -468,8 +522,10 @@ impl VoxelBase {
         match (&self.labels_path, &self.image_path) {
             // Our own output (saved before): keep writing it.
             (Some(l), _)
-                if l.to_string_lossy().ends_with("_edited.nii.gz")
-                    || l.to_string_lossy().contains(vb_app::files::PIPELINE) =>
+                if l.file_name().is_some_and(|n| {
+                    vb_core::nifti::file_stem(&n.to_string_lossy())
+                        .is_some_and(|stem| stem.ends_with("_edited"))
+                }) || l.to_string_lossy().contains(vb_app::files::PIPELINE) =>
             {
                 l.clone()
             }
@@ -478,7 +534,7 @@ impl VoxelBase {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                let stem = name.trim_end_matches(".gz").trim_end_matches(".nii");
+                let stem = vb_core::nifti::file_stem(&name).unwrap_or(&name);
                 l.with_file_name(format!("{stem}_edited.nii.gz"))
             }
             (None, Some(img)) => {
@@ -486,7 +542,7 @@ impl VoxelBase {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                let stem = name.trim_end_matches(".gz").trim_end_matches(".nii");
+                let stem = vb_core::nifti::file_stem(&name).unwrap_or(&name);
                 img.with_file_name(format!("{stem}_{}_dseg.nii.gz", vb_app::files::PIPELINE))
             }
             (None, None) => PathBuf::from("labels_edited.nii.gz"),
@@ -496,7 +552,7 @@ impl VoxelBase {
     /// Re-read the workspace (after a save, or on request).
     pub(crate) fn rescan(&mut self) {
         if let Some(ws) = &self.nav.ws {
-            self.nav.ws = Some(Workspace::scan(&ws.root));
+            self.nav.ws = Some(ws.rescan());
         }
         self.save_path = self.compute_save_path();
     }
@@ -688,13 +744,20 @@ impl VoxelBase {
                             .rounded(px(3.0))
                             .bg(c(TEXT))
                             .text_color(c(INK)),
-                        Kind::Folder => ui::mono("folder", 9.0)
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(3.0))
-                            .border_1()
-                            .border_color(line(0.24))
-                            .text_color(c(TEXT)),
+                        Kind::Folder | Kind::Dicom => ui::mono(
+                            if ws.kind == Kind::Dicom {
+                                "dicom"
+                            } else {
+                                "folder"
+                            },
+                            9.0,
+                        )
+                        .px(px(6.0))
+                        .py(px(2.0))
+                        .rounded(px(3.0))
+                        .border_1()
+                        .border_color(line(0.24))
+                        .text_color(c(TEXT)),
                     }),
             )
             .child(

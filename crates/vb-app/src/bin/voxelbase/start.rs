@@ -25,7 +25,7 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
         |n| n.to_string_lossy().to_string(),
     );
     if r.path.is_dir() {
-        let ws = Workspace::scan(&r.path);
+        let ws = Workspace::scan_folder(&r.path);
         let st = |e: &vb_app::files::Entry| {
             if e.edited().is_some() {
                 2
@@ -45,7 +45,11 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
         };
         RecentInfo {
             path: r.path.clone(),
-            kind: if ws.is_bids() { "bids" } else { "folder" },
+            kind: match ws.kind {
+                vb_app::files::Kind::Bids { .. } => "bids",
+                vb_app::files::Kind::Dicom => "dicom",
+                vb_app::files::Kind::Folder => "folder",
+            },
             name: ws.title(),
             dots,
             when: r.when,
@@ -142,7 +146,7 @@ impl VoxelBase {
         let _ = vb_app::recent::touch(&vb_app::recent::default_path(), path, vb_app::now_secs());
     }
 
-    /// Open a folder (navigator + first image to do) or a NIfTI file.
+    /// Open a folder, NIfTI file, or DICOM series via one of its files.
     pub(crate) fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.open_path_with(path, None, cx)
     }
@@ -154,47 +158,10 @@ impl VoxelBase {
         seg: Option<SegChoice>,
         cx: &mut Context<Self>,
     ) {
-        let root = vb_app::files::workspace_root(path);
-        let ws = Workspace::scan(&root);
-        let target = if path.is_dir() {
-            ws.images
-                .iter()
-                .find(|e| e.edited().is_none())
-                .or(ws.images.first())
-                .map(|e| e.path.clone())
-        } else {
-            Some(path.to_path_buf())
-        };
-        // Calm by default: the navigator waits behind ` and the rail button.
         self.leave_file_filter();
-        if self
-            .nav
-            .ws
-            .as_ref()
-            .is_none_or(|current| current.root != root)
-        {
-            self.nav.query.clear();
-            self.nav.filter = 0;
-        }
         self.nav.open = false;
         self.nav.drawer_run = None;
-        self.nav.expanded.clear();
-        self.nav.ws = Some(ws);
-        self.remember(path);
-        self.dirty = true;
-        match target {
-            Some(t) => self.request_open(t, seg.unwrap_or(SegChoice::Default), cx),
-            None => self.show_toast(
-                self.tr(
-                    "这个文件夹里没有 NIfTI 图像",
-                    "This folder contains no NIfTI images.",
-                )
-                .into(),
-                false,
-                cx,
-            ),
-        }
-        cx.notify();
+        self.request_open(path.to_path_buf(), seg.unwrap_or(SegChoice::Default), cx);
     }
 
     pub(crate) fn open_file_prompt(&mut self, cx: &mut Context<Self>) {
@@ -217,15 +184,14 @@ impl VoxelBase {
 
     /// Files or folders dropped on the window.
     pub(crate) fn open_dropped(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        let Some(p) = paths.iter().find(|p| {
-            p.is_dir()
-                || vb_app::files::Name::parse(&p.file_name().unwrap_or_default().to_string_lossy())
-                    .is_some()
-        }) else {
+        let Some(p) = paths
+            .iter()
+            .find(|p| p.is_dir() || vb_app::files::is_image_file(p))
+        else {
             self.show_toast(
                 self.tr(
-                    "只能打开 NIfTI 文件或文件夹",
-                    "Choose a NIfTI file or a folder.",
+                    "请选择 NIfTI、DICOM 文件或文件夹",
+                    "Choose a NIfTI or DICOM file, or a folder.",
                 )
                 .into(),
                 false,
@@ -233,7 +199,7 @@ impl VoxelBase {
             );
             return;
         };
-        self.open_path(&p.clone(), cx);
+        self.open_path(p, cx);
     }
 
     /// The start screen (nothing open, no folder).
@@ -334,7 +300,10 @@ impl VoxelBase {
                     "st-folder",
                     "OPEN FOLDER",
                     "⌘⇧O",
-                    self.tr("BIDS 数据集或任意文件夹，逐个分割其中的图像。", "Open a BIDS dataset or any folder to segment its images."),
+                    self.tr(
+                        "BIDS 数据集或任意文件夹，逐个分割其中的图像。",
+                        "Open a BIDS dataset or any folder to segment its images.",
+                    ),
                     true,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_folder(cx))),
@@ -344,7 +313,10 @@ impl VoxelBase {
                     "st-file",
                     "OPEN FILE",
                     "⌘O",
-                    self.tr("单个 NIfTI；同名分割和我们的编辑会自动载入。", "Open one NIfTI. Matching segmentations and saved edits load automatically."),
+                    self.tr(
+                        "打开 NIfTI 或 DICOM 序列，自动载入已有分割。",
+                        "Open NIfTI or a DICOM series. Matching segmentations load automatically.",
+                    ),
                     false,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_file_prompt(cx))),

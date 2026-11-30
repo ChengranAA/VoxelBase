@@ -64,7 +64,7 @@ use vb_render::{
 };
 
 const USAGE: &str = "\
-usage: voxelbase [IMAGE.nii[.gz] | FOLDER] [options]
+usage: voxelbase [IMAGE.nii[.gz|.zst] | DICOM_FILE | FOLDER] [options]
 
 With no IMAGE the start screen is shown. A FOLDER (or a
 BIDS dataset) opens the file navigator on it (` toggles it, ctrl/cmd+up/down
@@ -649,7 +649,15 @@ impl VoxelBase {
                 self.saved_table = self.viewer.seg.table.clone();
                 // Statuses change, and the saved file is now the one loaded.
                 self.labels_path = Some(self.save_path.clone());
-                self.rescan();
+                let dicom = self.current_entry().is_some_and(|i| {
+                    self.nav
+                        .ws
+                        .as_mut()
+                        .is_some_and(|ws| ws.record_dicom_save(i, &self.save_path))
+                });
+                if !dicom {
+                    self.rescan();
+                }
                 let name = self
                     .save_path
                     .file_name()
@@ -4601,7 +4609,7 @@ impl Render for VoxelBase {
             }
         }
         let candidate = self.layout_at(w, h, scale);
-        let landing = self.start && self.nav.ws.is_none();
+        let landing = self.start && self.nav.ws.is_none() && self.nav.opening.is_none();
         // The window crossing the size limit folds the workspace into the
         // compact screen (or back) at once; a fold under way turns round
         // where it is when the window crosses back.
@@ -4760,7 +4768,7 @@ impl Render for VoxelBase {
         self.update_ring_backdrop(&layout);
         // DRIFT: a slow redraw while idle, and a wake-up when idleness
         // will begin (nothing else would redraw a still window).
-        let on_start = self.start && self.nav.ws.is_none();
+        let on_start = self.start && self.nav.ws.is_none() && self.nav.opening.is_none();
         // Start ⇄ workspace: the scene change (curves: vb_app::ease).
         if self.was_on_start && !on_start && self.motion.transitions() {
             self.scene = Some(transition::SceneRun {
@@ -5646,54 +5654,40 @@ fn main() -> ExitCode {
     };
     let start_capture = args.screenshot.is_some() && args.image.is_none() && !args.phantom;
     let start_screen = (args.screenshot.is_none() || start_capture) && !args.phantom;
-    // A folder (or a file inside a BIDS dataset / folder) gives a workspace
-    // for the navigator; a folder opens its first image still to do.
-    let workspace = args.image.as_ref().map(|p| {
-        let ws = vb_app::files::Workspace::scan(&vb_app::files::workspace_root(p));
-        eprintln!(
-            "workspace: {} ({}, {} images)",
-            ws.root.display(),
-            if ws.is_bids() { "BIDS" } else { "folder" },
-            ws.images.len()
-        );
-        ws
-    });
-    if args.image.as_ref().is_some_and(|p| p.is_dir()) {
-        let ws = workspace.as_ref().unwrap();
-        let first = ws
-            .images
-            .iter()
-            .find(|e| e.edited().is_none())
-            .or(ws.images.first());
-        args.image = first.map(|e| e.path.clone());
-        if args.labels.is_none() {
-            args.labels = first
-                .and_then(|e| e.default_segmentation())
-                .map(|s| s.path.clone());
-        }
-    } else if args.labels.is_none()
-        && let (Some(ws), Some(img)) = (&workspace, &args.image)
-        && let Some(i) = ws.find(img)
-    {
-        // The segmentation that belongs to the file (our edits first).
-        args.labels = ws.images[i].default_segmentation().map(|s| s.path.clone());
-    }
-    if let Some(l) = &args.labels {
-        eprintln!("labels: {}", l.display());
-    }
-    let mut last = -1i64;
-    let opened = vb_app::open::open(
-        args.image.as_deref(),
-        args.labels.as_deref(),
-        args.cache.as_deref(),
-        |f| {
-            let pct = (f * 100.0) as i64;
-            if pct != last && pct < 100 {
-                last = pct;
-                eprint!("\rconverting … {pct:3}%");
+    let (workspace, target) = match args.image.as_deref() {
+        Some(path) => match vb_app::files::Workspace::for_input(path) {
+            Ok((ws, target)) => (Some(ws), Some(target)),
+            Err(error) => {
+                eprintln!("error: {error}");
+                return ExitCode::FAILURE;
             }
         },
-    );
+        None => (None, None),
+    };
+    let mut last = -1i64;
+    let mut progress = |f: f64| {
+        let pct = (f * 100.0) as i64;
+        if pct != last && pct < 100 {
+            last = pct;
+            eprint!("\rloading … {pct:3}%");
+        }
+    };
+    let opened = match &target {
+        Some(target) => {
+            let entry = workspace
+                .as_ref()
+                .and_then(|ws| ws.find(target).map(|i| &ws.images[i]));
+            vb_app::open::open_entry(
+                target,
+                entry,
+                args.labels.as_deref(),
+                true,
+                args.cache.as_deref(),
+                &mut progress,
+            )
+        }
+        None => vb_app::open::open(None, None, args.cache.as_deref(), &mut progress),
+    };
     if last >= 0 {
         eprintln!();
     }

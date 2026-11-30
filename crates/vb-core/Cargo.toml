@@ -8,3 +8,4 @@ license.workspace = true
 [dependencies]
 flate2.workspace = true
 thiserror.workspace = true
+zstd = "0.14"
