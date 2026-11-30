@@ -239,6 +239,53 @@ pub(crate) fn fill_dot(
     (a.min(0.9), dx, dy)
 }
 
+/// 2D Perlin (gradient) noise, about −0.7..0.7, on a hashed lattice of
+/// unit gradients (fixed: the same window always wears the same way).
+fn perlin(x: f32, y: f32) -> f32 {
+    let grad = |i: i64, j: i64, dx: f32, dy: f32| {
+        let a = vb_app::dots::rand(i as u64 ^ 0x9E37_79B9, j as usize, 31) as f32
+            * std::f32::consts::TAU;
+        a.cos() * dx + a.sin() * dy
+    };
+    let (xi, yi) = (x.floor() as i64, y.floor() as i64);
+    let (fx, fy) = (x - xi as f32, y - yi as f32);
+    // Quintic fade: smooth to the second derivative.
+    let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (u, v) = (fade(fx), fade(fy));
+    let n00 = grad(xi, yi, fx, fy);
+    let n10 = grad(xi + 1, yi, fx - 1.0, fy);
+    let n01 = grad(xi, yi + 1, fx, fy - 1.0);
+    let n11 = grad(xi + 1, yi + 1, fx - 1.0, fy - 1.0);
+    let top = n00 + (n10 - n00) * u;
+    let bottom = n01 + (n11 - n01) * u;
+    top + (bottom - top) * v
+}
+
+/// Two octaves of Perlin noise mapped to about 0..1.
+fn wear_noise(x: f32, y: f32) -> f32 {
+    let n = perlin(x, y) + 0.5 * perlin(2.0 * x + 17.3, 2.0 * y - 5.1);
+    (0.5 + n * 0.75).clamp(0.0, 1.0)
+}
+
+/// Grid cells over which a worn edge fades out.
+const WEAR_BAND: f32 = 0.16;
+/// Widest spread (px) of a dot on the worn edge.
+const WEAR_SPREAD: f32 = 2.2;
+
+/// The reserve's grid, worn away (design board "Scatter", option B): Perlin
+/// noise decides where dots are missing, more of them towards the cards
+/// above. Along a worn edge the dots do not stop: they grow dimmer and
+/// softer (wider spread), so the edge is blunt. `(gx, gy)` is the dot's
+/// cell on the window's ground grid (so the pattern stays put when the
+/// area grows or shrinks), `up` is 0 at the area's bottom and 1 at its top.
+/// Returns (alpha factor, spread px).
+pub(crate) fn wear(gx: i64, gy: i64, up: f32) -> (f32, f32) {
+    let v = wear_noise(gx as f32 / 6.0, gy as f32 / 6.0) + (1.0 - up.clamp(0.0, 1.0)) * 0.25;
+    let m = ((v - 0.5 + WEAR_BAND) / (2.0 * WEAR_BAND)).clamp(0.0, 1.0);
+    let k = m * m * (3.0 - 2.0 * m);
+    (k, (1.0 - k) * WEAR_SPREAD)
+}
+
 /// CADENCE along a row of `n` dots, rippling from the right end.
 pub(crate) fn cadence_row(ph: Phrase, p: f64, n: usize) -> DotField {
     let base = DotField::new(n, 1);
@@ -317,6 +364,28 @@ mod tests {
             .collect();
         assert!(breathing.iter().any(|a| (a - still).abs() > 0.01));
         assert!(breathing.iter().all(|a| (a - still).abs() <= still * 0.41));
+    }
+
+    #[test]
+    fn the_reserve_wears_with_blunt_edges() {
+        let cells: Vec<(f32, f32)> = (0..40)
+            .flat_map(|x| (0..60).map(move |y| (x, y)))
+            .map(|(x, y)| wear(x, y, 0.5))
+            .collect();
+        let gone = cells.iter().filter(|c| c.0 == 0.0).count();
+        let whole = cells.iter().filter(|c| c.0 == 1.0).count();
+        let edge = cells.iter().filter(|c| c.0 > 0.0 && c.0 < 1.0).count();
+        assert!(gone > 100 && whole > 600, "{gone} gone, {whole} whole");
+        assert!(edge > 150, "a soft band between: {edge}");
+        // Dimmer goes with softer; whole dots are sharp.
+        for &(a, s) in &cells {
+            assert!((s - (1.0 - a) * WEAR_SPREAD).abs() < 1e-6);
+        }
+        // Fixed: the same cell always wears the same.
+        assert_eq!(wear(7, 11, 0.3), wear(7, 11, 0.3));
+        // Sparser towards the cards above.
+        let lit = |up: f32| (0..400).map(|i| wear(i % 20, i / 20, up).0).sum::<f32>();
+        assert!(lit(1.0) < lit(0.0));
     }
 
     #[test]

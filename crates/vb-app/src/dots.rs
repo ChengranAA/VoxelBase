@@ -348,7 +348,9 @@ impl DotField {
         let row = target / self.cols * self.cols;
         let first = target.saturating_sub(2).max(row);
         let end = (target + 3).min(row + self.cols).min(self.ink.len());
-        let forms = self.form.get_or_insert_with(|| vec![Form::default(); self.ink.len()]);
+        let forms = self
+            .form
+            .get_or_insert_with(|| vec![Form::default(); self.ink.len()]);
         for (i, form) in forms.iter_mut().enumerate().take(end).skip(first) {
             let gain = strength.clamp(0.0, 1.0) * [1.0, 0.4, 0.15][i.abs_diff(target)];
             let toward_white = |rgb: u32| {
@@ -510,8 +512,8 @@ mod tests {
 
     #[test]
     fn focus_stays_in_the_row_and_preserves_colour_and_padding() {
-        let mut field = DotField::cells([OFF, OFF, OFF, OFF, Ink::Live, OFF, ON], 4)
-            .with_ring(Some(2));
+        let mut field =
+            DotField::cells([OFF, OFF, OFF, OFF, Ink::Live, OFF, ON], 4).with_ring(Some(2));
         field.focus_row(4, 1.0, 1.5);
         assert_eq!(field.ring, Some(2));
         assert_eq!(field.ink[3], OFF);

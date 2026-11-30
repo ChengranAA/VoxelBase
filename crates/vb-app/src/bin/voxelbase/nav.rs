@@ -248,11 +248,14 @@ impl VoxelBase {
         std::thread::spawn(move || {
             let r = vb_app::open::open(Some(&p), labels.as_deref(), cache.as_deref(), |f| {
                 prog.store((f * 1000.0) as u32, Ordering::Relaxed)
-            }).map(|opened| {
+            })
+            .map(|opened| {
                 // GPU initialization can compile pipelines or allocate buffers.
                 // Do it on the same worker as file conversion.
                 let backend = Backend::new(
-                    opened.source.clone(), &opened.viewer, force_cpu || opened.series.is_some(),
+                    opened.source.clone(),
+                    &opened.viewer,
+                    force_cpu || opened.series.is_some(),
                 );
                 (opened, backend)
             });
@@ -303,7 +306,13 @@ impl VoxelBase {
     }
 
     /// Swap in a freshly opened image: new viewer, renderer and session.
-    fn install_document(&mut self, o: Opened, backend: Option<Backend>, start: bool, cx: &mut Context<Self>) {
+    fn install_document(
+        &mut self,
+        o: Opened,
+        backend: Option<Backend>,
+        start: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.warming_start_backend = false;
         self.warm_start_slices = None;
         let mut viewer = o.viewer;
@@ -327,7 +336,9 @@ impl VoxelBase {
         self.backend = backend.unwrap_or_else(|| {
             Backend::new(o.source, &viewer, self.force_cpu || o.series.is_some())
         });
-        if session.is_some() && let Backend::Gpu(_, generation, _) = &mut self.backend {
+        if session.is_some()
+            && let Backend::Gpu(_, generation, _) = &mut self.backend
+        {
             // Joining can apply pending journal edits before the first frame.
             *generation = u64::MAX;
         }

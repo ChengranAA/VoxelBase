@@ -276,12 +276,20 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
         };
         for id in buttons {
             if !d.button(id).is_some_and(|p| panel.b.contains(&p.b, TOL)) {
-                out.push(format!("{ctx}: timeline button {id:?} is missing or outside its panel"));
+                out.push(format!(
+                    "{ctx}: timeline button {id:?} is missing or outside its panel"
+                ));
             }
         }
-        for part in track.into_iter().chain(d.of("Region").filter(|p| p.id == "timeline-legend")) {
+        for part in track
+            .into_iter()
+            .chain(d.of("Region").filter(|p| p.id == "timeline-legend"))
+        {
             if !panel.b.contains(&part.b, TOL) {
-                out.push(format!("{ctx}: {:?} is outside the timeline panel", part.id));
+                out.push(format!(
+                    "{ctx}: {:?} is outside the timeline panel",
+                    part.id
+                ));
             }
         }
     }
@@ -695,7 +703,13 @@ impl App {
     }
 
     fn resize(&self, width: u32, height: u32) {
-        self.xdotool(&["windowsize", "--sync", &self.window, &width.to_string(), &height.to_string()]);
+        self.xdotool(&[
+            "windowsize",
+            "--sync",
+            &self.window,
+            &width.to_string(),
+            &height.to_string(),
+        ]);
     }
 
     /// The pointer where it reveals nothing (bottom of the inspector).
@@ -1351,17 +1365,24 @@ fn a_bids_folder_and_a_4d_run() {
             || compact.of("Panel").any(|p| p.id == "timeline")
             || compact.button("to-segment").is_some()
         {
-            problems.push(format!("{ctx}: small window must show only the compact screen"));
+            problems.push(format!(
+                "{ctx}: small window must show only the compact screen"
+            ));
         }
         let recovered = app.after(|a| a.resize(size.0, size.1));
         problems.extend(lint(&recovered, &format!("{ctx} · restored")));
         if recovered.of("Region").any(|p| p.id == "compact-screen")
             || recovered.of("Image").next().is_none()
             || recovered.button("to-segment").is_none()
-            || recovered.of("Panel").find(|p| p.id == "timeline").map(|p| p.b)
+            || recovered
+                .of("Panel")
+                .find(|p| p.id == "timeline")
+                .map(|p| p.b)
                 != before.of("Panel").find(|p| p.id == "timeline").map(|p| p.b)
         {
-            problems.push(format!("{ctx}: enlarging should restore the original workspace and timeline"));
+            problems.push(format!(
+                "{ctx}: enlarging should restore the original workspace and timeline"
+            ));
         }
     }
     report(problems);

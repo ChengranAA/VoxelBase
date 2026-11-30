@@ -293,9 +293,14 @@ impl Backend {
     }
 
     fn warm_slices(&mut self, views: &[View]) -> Option<Vec<Image>> {
-        let Self::Gpu(renderer, ..) = self else { return None };
+        let Self::Gpu(renderer, ..) = self else {
+            return None;
+        };
         let ready = renderer.prepare(views, Some(Duration::from_millis(250)));
-        let images = views.iter().map(|view| renderer.render(view).ok()).collect();
+        let images = views
+            .iter()
+            .map(|view| renderer.render(view).ok())
+            .collect();
         if ready.missing == 0 { images } else { None }
     }
 
@@ -481,12 +486,18 @@ impl VoxelBase {
         let mut backend = std::mem::replace(&mut self.backend, Backend::Cpu);
         self.warming_start_backend = true;
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
-            let (backend, cache) = cx.background_executor().spawn(async move {
-                let cache = backend.warm_slices(&views).map(|images| WarmSlices {
-                    views, images, display_generation, palette_generation,
-                });
-                (backend, cache)
-            }).await;
+            let (backend, cache) = cx
+                .background_executor()
+                .spawn(async move {
+                    let cache = backend.warm_slices(&views).map(|images| WarmSlices {
+                        views,
+                        images,
+                        display_generation,
+                        palette_generation,
+                    });
+                    (backend, cache)
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if !std::mem::take(&mut this.warming_start_backend) {
                     return;
@@ -502,7 +513,8 @@ impl VoxelBase {
                     this.retry_render(cx, transition::total(transition::Scene::Enter));
                 }
             });
-        }).detach();
+        })
+        .detach();
     }
 
     fn retry_render(&mut self, cx: &mut Context<Self>, seconds: f64) {
@@ -511,12 +523,15 @@ impl VoxelBase {
         }
         self.refresh_scheduled = true;
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
-            cx.background_executor().timer(Duration::from_secs_f64(seconds)).await;
+            cx.background_executor()
+                .timer(Duration::from_secs_f64(seconds))
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.refresh_scheduled = false;
                 this.changed(cx);
             });
-        }).detach();
+        })
+        .detach();
     }
 
     fn layout(&self) -> Layout {
@@ -3387,20 +3402,42 @@ impl VoxelBase {
                                 let (x, y) = (x0 + c as f32 * pitch, y0 + r as f32 * pitch);
                                 let (a, dx, dy) =
                                     motion::fill_dot(x, y, h, r * cols + c, drift, &local, clock);
+                                // Worn away in places, the edges blunt.
+                                let (gx, gy) = (
+                                    ((ox + x) / pitch).round() as i64,
+                                    ((oy + y) / pitch).round() as i64,
+                                );
+                                let (k, spread) =
+                                    motion::wear(gx, gy, (1.0 - y / h.max(1.0)).clamp(0.0, 1.0));
+                                let a = a * k;
                                 if a < 0.004 {
                                     continue;
                                 }
-                                let b = gpui::Bounds::new(
-                                    bounds.origin
-                                        + gpui::point(
-                                            px(x + dx - dot / 2.0),
-                                            px(y + dy - dot / 2.0),
-                                        ),
-                                    gpui::size(px(dot), px(dot)),
-                                );
-                                window.paint_quad(
-                                    gpui::fill(b, ca(TEXT, a)).corner_radii(px(dot / 2.0)),
-                                );
+                                if spread < 0.05 {
+                                    let b = gpui::Bounds::new(
+                                        bounds.origin
+                                            + gpui::point(
+                                                px(x + dx - dot / 2.0),
+                                                px(y + dy - dot / 2.0),
+                                            ),
+                                        gpui::size(px(dot), px(dot)),
+                                    );
+                                    window.paint_quad(
+                                        gpui::fill(b, ca(TEXT, a)).corner_radii(px(dot / 2.0)),
+                                    );
+                                } else {
+                                    ui::paint_dot(
+                                        window,
+                                        bounds.origin,
+                                        (x + dx, y + dy),
+                                        dot,
+                                        vb_app::dots::Form {
+                                            spread,
+                                            ..Default::default()
+                                        },
+                                        ca(TEXT, a),
+                                    );
+                                }
                             }
                         }
                         if moving {
@@ -4329,7 +4366,9 @@ impl Render for VoxelBase {
         let h = (f32::from(vp.height) as f64 * scale).round().max(1.0) as u32;
         let candidate = self.layout_at(w, h, scale);
         let landing = self.start && self.nav.ws.is_none();
-        let switched = self.compact.update(&candidate, landing, self.motion.transitions());
+        let switched = self
+            .compact
+            .update(&candidate, landing, self.motion.transitions());
         if self.compact.active {
             if switched {
                 self.motion.input();
@@ -4357,7 +4396,9 @@ impl Render for VoxelBase {
         self.fourd_update(cx);
         let entering_workspace = self.motion.transitions()
             && (self.was_on_start
-                || self.scene.is_some_and(|run| run.scene == transition::Scene::Enter));
+                || self
+                    .scene
+                    .is_some_and(|run| run.scene == transition::Scene::Enter));
         let entry_wait = transition::total(transition::Scene::Enter);
         if self.start {
             // The loading panel and status line lay out with the real
@@ -4475,7 +4516,9 @@ impl Render for VoxelBase {
         self.stage = self
             .scene
             .map_or(transition::Stage::WORKSPACE, |r| r.stage());
-        if self.scene.is_none() && !on_start && self.motion.transitions()
+        if self.scene.is_none()
+            && !on_start
+            && self.motion.transitions()
             && let Some(elapsed) = self.compact.elapsed()
             && elapsed < vb_app::ease::SETTLE.secs()
         {
