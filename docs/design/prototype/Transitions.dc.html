@@ -190,7 +190,7 @@ class Component extends DCLogic {
     if (s.kind === 'enter') {
       const leaveEnd = BEAT / 4;
       tag = depart(0, -8); recent = depart(0, 16);
-      sc = [0, 1].map((i) => depart(i * step / 2, -8));
+      sc = [0, 1].map(() => depart(0, -8)); // together: the swap would cut a late one
       showImages = t >= leaveEnd;
       hdr = arrive(leaveEnd, -10); rail = arrive(leaveEnd + step, -10);
       cardA = arrive(leaveEnd + 2 * step, 14); cardB = arrive(leaveEnd + 3 * step, 14); cardC = arrive(leaveEnd + 4 * step, 14);

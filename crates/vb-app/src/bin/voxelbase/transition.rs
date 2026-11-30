@@ -15,7 +15,7 @@
 //! Images are never animated. Motion "off" switches at once; "reduced"
 //! keeps only the tab highlight's glide.
 
-use std::time::Instant;
+use super::clock::Instant;
 
 use gpui::{Div, Styled, px};
 use vb_app::ease::{GLIDE, LEAVE, SETTLE, STAGGER};
@@ -91,7 +91,7 @@ pub(crate) fn leave_swap() -> f64 {
 
 /// How long the wordmark glides (it travels furthest: 5/8 beat).
 pub(crate) fn glide_secs() -> f64 {
-    vb_app::rhythm::TEMPO.beat() * 5.0 / 8.0
+    vb_app::motion::MARK_GLIDE.secs()
 }
 
 pub(crate) fn total(scene: Scene) -> f64 {
@@ -183,13 +183,19 @@ impl Stage {
                         start: true,
                         images: false,
                         start_left: Look::depart(t, 0.0, 0.0, -8.0),
-                        start_recent: Look::depart(t, s / 2.0, 16.0, 0.0),
-                        start_footer: Look::depart(t, s / 2.0, 0.0, 6.0),
+                        // All three leave together: the swap comes when
+                        // LEAVE ends, so a late starter would be cut
+                        // half-way (motion.md §5).
+                        start_recent: Look::depart(t, 0.0, 16.0, 0.0),
+                        start_footer: Look::depart(t, 0.0, 0.0, 6.0),
                         mark: glide,
                         ..Stage::WORKSPACE
                     }
                 } else {
                     Stage {
+                        // The views' frames fade in with the header, as
+                        // they fade out on LEAVE (the images cut in).
+                        frames: Look::arrive(t, l, 0.0, 0.0),
                         header: Look::arrive(t, l, 0.0, -10.0),
                         rail: Look::arrive(t, l + s, -10.0, 0.0),
                         inspector: Look::arrive(t, l + 2.0 * s, 14.0, 0.0),
@@ -245,7 +251,7 @@ pub(crate) const IMAGES_CUT: f32 = 0.35;
 /// From this fold on the compact screen is drawn instead of the workspace.
 pub(crate) const COMPACT_FROM: f32 = 0.5;
 /// Seconds for a whole fold (either way).
-pub(crate) const FOLD_SECS: f64 = 0.3;
+pub(crate) const FOLD_SECS: f64 = vb_app::motion::FOLD.beats * 0.625;
 
 /// Progress (GLIDE) of a part that runs from fold `start` over `len`.
 pub(crate) fn fold_window(p: f32, start: f32, len: f32) -> f32 {
@@ -343,7 +349,7 @@ pub(crate) struct TabRun {
 impl TabRun {
     /// 0 at the old tab, 1 at the new one.
     pub fn progress(&self) -> f32 {
-        GLIDE.at(self.secs() / GLIDE.secs()) as f32
+        GLIDE.at(self.secs() / vb_app::motion::TAB_GLIDE.secs()) as f32
     }
 
     fn secs(&self) -> f64 {
@@ -351,7 +357,7 @@ impl TabRun {
     }
 
     pub fn done(&self) -> bool {
-        frozen().is_none() && self.secs() >= GLIDE.secs()
+        frozen().is_none() && self.secs() >= vb_app::motion::TAB_GLIDE.secs()
     }
 }
 
@@ -420,6 +426,159 @@ mod tests {
         f.aim(1.0, false);
         assert_eq!(f.value, 1.0);
         assert!(!f.moving());
+    }
+
+    /// What the screen shows of a stage, as numbers: each piece's
+    /// opacity (zero while its screen is not the one shown) and its
+    /// offset weighted by that opacity (where an invisible piece sits does
+    /// not show), and the wordmark's way. Images and the screen swap are cuts by
+    /// design and are left out.
+    const CHANNELS: [&str; 25] = [
+        "frames.o",
+        "frames.dx",
+        "frames.dy",
+        "header.o",
+        "header.dx",
+        "header.dy",
+        "rail.o",
+        "rail.dx",
+        "rail.dy",
+        "inspector.o",
+        "inspector.dx",
+        "inspector.dy",
+        "footer.o",
+        "footer.dx",
+        "footer.dy",
+        "start_left.o",
+        "start_left.dx",
+        "start_left.dy",
+        "start_recent.o",
+        "start_recent.dx",
+        "start_recent.dy",
+        "start_footer.o",
+        "start_footer.dx",
+        "start_footer.dy",
+        "mark",
+    ];
+
+    fn visible(s: Stage) -> Vec<f32> {
+        let on = |l: Look, shown: bool| {
+            let o = if shown { l.o.clamp(0.0, 1.0) } else { 0.0 };
+            [o, o * l.dx, o * l.dy]
+        };
+        let work = !s.start && !s.compact;
+        let mut v = Vec::new();
+        for l in [s.frames, s.header, s.rail, s.inspector, s.footer] {
+            v.extend(on(l, work));
+        }
+        for l in [s.start_left, s.start_recent, s.start_footer] {
+            v.extend(on(l, s.start));
+        }
+        v.push(s.mark);
+        v
+    }
+
+    /// Jumps (rule M5) in a stage over time, by channel name.
+    fn jumps_in(f: impl Fn(f64) -> Stage, secs: f64) -> Vec<String> {
+        let mut seen = std::collections::BTreeSet::new();
+        for (t, ch) in vb_app::motion::jumps(|t| visible(f(t)), 0.0, secs + 0.05, 0.02) {
+            let _ = t;
+            seen.insert(ch);
+        }
+        // By piece: a cut shows in its opacity and its offset alike.
+        let mut pieces: Vec<String> = seen
+            .into_iter()
+            .map(|ch| CHANNELS[ch].split('.').next().unwrap().to_string())
+            .collect();
+        pieces.dedup();
+        pieces
+    }
+
+    /// Jumps the standard does not allow but that are still in the shell,
+    /// waiting for the user's decision (docs/design/motion.md §5). Fixing
+    /// one fails this test until it is taken off the list.
+    const KNOWN_JUMPS: [(&str, &str); 0] = [];
+
+    #[test]
+    fn nothing_is_left_at_the_enter_cut() {
+        let s = Stage::at(Scene::Enter, enter_leave() - 1e-9);
+        for l in [s.start_left, s.start_recent, s.start_footer] {
+            assert!(l.o < 1e-3, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn scenes_are_as_long_as_their_cards() {
+        use vb_app::motion::{FOLD, MARK_GLIDE, SCENE_ENTER, SCENE_LEAVE};
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(close(total(Scene::Enter), SCENE_ENTER.secs()));
+        assert!(close(total(Scene::Leave), SCENE_LEAVE.secs()));
+        assert!(close(glide_secs(), MARK_GLIDE.secs()));
+        assert!(close(FOLD_SECS, FOLD.secs()));
+        // Measured: the last change on screen (rule M2), within a frame.
+        for (scene, card) in [(Scene::Enter, SCENE_ENTER), (Scene::Leave, SCENE_LEAVE)] {
+            let end = vb_app::motion::last_change(|t| visible(Stage::at(scene, t)), 0.0, 2.0, 1e-6);
+            assert!(
+                (end - card.secs()).abs() <= 1.0 / 60.0,
+                "{}: {end} s",
+                card.id
+            );
+        }
+    }
+
+    #[test]
+    fn scenes_start_and_end_at_rest() {
+        let start = Stage::at(Scene::Enter, 0.0);
+        assert!(start.start);
+        assert_eq!(
+            (
+                start.start_left,
+                start.start_recent,
+                start.start_footer,
+                start.mark
+            ),
+            (Look::REST, Look::REST, Look::REST, 0.0)
+        );
+        assert_eq!(
+            Stage::at(Scene::Enter, total(Scene::Enter)),
+            Stage::WORKSPACE
+        );
+        assert_eq!(Stage::at(Scene::Leave, 0.0), Stage::WORKSPACE);
+        let end = Stage::at(Scene::Leave, total(Scene::Leave));
+        assert!(end.start && end.mark == 0.0);
+        assert_eq!(
+            (end.start_left, end.start_recent, end.start_footer),
+            (Look::REST, Look::REST, Look::REST)
+        );
+        assert_eq!(Stage::folding(0.0), Stage::WORKSPACE);
+        assert!(Stage::folding(1.0).compact && Stage::folding(1.0).mark == 0.0);
+    }
+
+    #[test]
+    fn scenes_move_without_jumps() {
+        let mut found = Vec::new();
+        for (id, scene) in [("scene.enter", Scene::Enter), ("scene.leave", Scene::Leave)] {
+            for ch in jumps_in(|t| Stage::at(scene, t), total(scene)) {
+                found.push((id, ch));
+            }
+        }
+        // A fold, either way, at its steady pace.
+        let out = |t: f64| Stage::folding((t / FOLD_SECS).clamp(0.0, 1.0) as f32);
+        let back = |t: f64| Stage::folding(1.0 - (t / FOLD_SECS).clamp(0.0, 1.0) as f32);
+        for ch in jumps_in(out, FOLD_SECS)
+            .into_iter()
+            .chain(jumps_in(back, FOLD_SECS))
+        {
+            found.push(("fold.compact", ch));
+        }
+        found.sort();
+        found.dedup();
+        let mut known: Vec<_> = KNOWN_JUMPS
+            .iter()
+            .map(|(a, b)| (*a, b.to_string()))
+            .collect();
+        known.sort();
+        assert_eq!(found, known, "jumps found vs. the known list");
     }
 
     #[test]

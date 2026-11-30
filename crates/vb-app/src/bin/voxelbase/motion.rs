@@ -17,7 +17,8 @@
 //! Any key or click jumps every phrase to its end; nothing waits for
 //! motion. `VOXELBASE_REDUCED_MOTION=1` turns phrases off entirely.
 
-use std::time::{Duration, Instant};
+use super::clock::Instant;
+use std::time::Duration;
 
 use vb_app::dots::{DotField, Ink};
 use vb_app::rhythm::{Motif, Phrase, TEMPO};
@@ -170,7 +171,7 @@ pub(crate) fn settle(ph: Phrase, p: f64, i: usize) -> f32 {
 
 /// How long the pointer's touch lingers in the reserve area: one beat.
 pub(crate) fn touch_life() -> f64 {
-    TEMPO.beat()
+    vb_app::motion::FILL_TOUCH.secs()
 }
 
 /// How far the pointer's touch reaches, logical px (gaussian radius).

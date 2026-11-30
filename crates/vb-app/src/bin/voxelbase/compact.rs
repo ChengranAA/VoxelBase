@@ -1,6 +1,6 @@
 //! A state screen for window sizes that leave no usable imaging workspace.
 
-use std::time::Instant;
+use super::clock::Instant;
 
 use super::*;
 use vb_app::dots::{DotField, Ink, rand};
@@ -199,7 +199,7 @@ fn fits(layout: &Layout, margin: f64) -> bool {
         })
 }
 
-const ARRIVE_SECS: f64 = 0.75;
+const ARRIVE_SECS: f64 = vb_app::motion::COMPACT_ARRIVE.beats * 0.625;
 
 fn projected_wordmark(
     seed: u64,
@@ -651,7 +651,8 @@ mod tests {
 
     #[test]
     fn waiting_motion_starts_after_a_pause_and_gives_way_at_once() {
-        use std::time::{Duration, Instant};
+        use super::super::clock::Instant;
+        use std::time::Duration;
         let mut c = Compact::default();
         let long_ago = Instant::now() - Duration::from_secs(5);
         // First sight of the size counts as a change: nothing yet.

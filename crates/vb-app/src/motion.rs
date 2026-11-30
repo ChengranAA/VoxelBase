@@ -1,0 +1,560 @@
+//! The motion catalog: one spec card for every animation in the interface
+//! (docs/design/motion.md §1), and the checks that hold animations to it.
+//!
+//! The shell takes its lengths and curves from these cards, so the table
+//! in motion.md (generated from [`CATALOG`] by `tests/motion_catalog.rs`)
+//! cannot drift from what runs. The checks ([`jumps`], [`last_change`])
+//! work on any function of time, so the same code tests a pure `look(t)`
+//! now and a recorded frame trace later.
+
+use crate::ease::{Curve, GLIDE, LEAVE, SETTLE, STAGGER};
+use crate::rhythm::{Motif, TEMPO};
+
+/// What an animation is for; decides which curve it may use (rule M3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Something appears: SETTLE.
+    Enter,
+    /// Something goes: LEAVE.
+    Exit,
+    /// Something changes place: GLIDE.
+    Move,
+    /// A whole screen changes: a sequence of the three curves, or a fold.
+    Scene,
+    /// Direct feedback to the pointer (hover, touch).
+    Respond,
+    /// A rhythm motif marking an event (ARRIVE, CADENCE, NOTICE, BREATH).
+    Phrase,
+    /// Runs on its own while nobody works; gives way to any input.
+    Ambient,
+}
+
+/// How progress runs over time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shape {
+    /// One of the three speed curves.
+    Curve(Curve),
+    /// Progress at a steady pace (reversible from anywhere), each piece
+    /// on its own window of it with this curve (the standard form of a
+    /// reversible animation; user 2026-11-30).
+    Fold(Curve),
+    /// Several pieces, each on a standard curve, staggered.
+    Sequence,
+    /// A rhythm motif (`vb_app::rhythm`).
+    Motif(Motif),
+    /// Its own function of time (named for the record).
+    Custom(&'static str),
+}
+
+/// What input does to it while it runs (rule M6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interrupt {
+    /// Jumps to its end state.
+    Finish,
+    /// Turns round from where it is, through the same states.
+    Reverse,
+    /// Starts over towards the new target (the visible state jumps).
+    Restart,
+    /// Plays on; input neither stops it nor waits for it.
+    Runs,
+    /// Input is ignored until (part of) it has played.
+    Blocks,
+    /// Ambient: fades away at once.
+    GiveWay,
+}
+
+/// What it does when motion is reduced or off (rule M11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reduced {
+    /// Shows the end state at once.
+    End,
+    /// Does not appear at all.
+    Off,
+}
+
+/// A spec card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spec {
+    pub id: &'static str,
+    pub role: Role,
+    pub shape: Shape,
+    /// Length in beats (for a loop: one cycle).
+    pub beats: f64,
+    pub looping: bool,
+    /// What moves, from what to what.
+    pub props: &'static str,
+    pub interrupt: Interrupt,
+    pub reduced: Reduced,
+    /// What starts it.
+    pub trigger: &'static str,
+}
+
+impl Spec {
+    /// Length in seconds.
+    pub fn secs(&self) -> f64 {
+        self.beats * TEMPO.beat()
+    }
+}
+
+/// Seconds as beats (for cards whose length was first set in seconds).
+const fn beats(secs: f64) -> f64 {
+    secs / 0.625
+}
+
+const S: f64 = 1.0 / 16.0; // STAGGER in beats
+
+pub const SCENE_ENTER: Spec = Spec {
+    id: "scene.enter",
+    role: Role::Scene,
+    shape: Shape::Sequence,
+    // Start content leaves (LEAVE), then four pieces arrive a stagger
+    // apart (SETTLE).
+    beats: LEAVE.beats + 3.0 * S + SETTLE.beats,
+    looping: false,
+    props: "start content o 1>0 + offset; chrome o 0>1 from its side; images cut in",
+    interrupt: Interrupt::Runs,
+    reduced: Reduced::End,
+    trigger: "open an image from the start screen",
+};
+
+pub const SCENE_LEAVE: Spec = Spec {
+    id: "scene.leave",
+    role: Role::Scene,
+    shape: Shape::Sequence,
+    beats: LEAVE.beats + 2.0 * S + 2.0 * S + SETTLE.beats,
+    looping: false,
+    props: "chrome o 1>0 to its side; images cut out; start content o 0>1",
+    interrupt: Interrupt::Blocks,
+    reduced: Reduced::End,
+    trigger: "workspace menu: back to start",
+};
+
+pub const MARK_GLIDE: Spec = Spec {
+    id: "mark.glide",
+    role: Role::Move,
+    shape: Shape::Curve(GLIDE),
+    beats: 5.0 / 8.0,
+    looping: false,
+    props: "wordmark place and size, start screen <> header",
+    interrupt: Interrupt::Runs,
+    reduced: Reduced::End,
+    trigger: "scene.enter / scene.leave",
+};
+
+pub const TAB_GLIDE: Spec = Spec {
+    id: "tab.glide",
+    role: Role::Move,
+    shape: Shape::Curve(GLIDE),
+    beats: GLIDE.beats,
+    looping: false,
+    props: "page tab highlight x, old tab > new tab; both labels' colour",
+    interrupt: Interrupt::Restart,
+    reduced: Reduced::End,
+    trigger: "open another inspector page",
+};
+
+pub const PAGE_RISE: Spec = Spec {
+    id: "page.rise",
+    role: Role::Enter,
+    shape: Shape::Curve(SETTLE),
+    beats: SETTLE.beats,
+    looping: false,
+    props: "page content o 0>1, dy 6>0 px",
+    interrupt: Interrupt::Runs,
+    reduced: Reduced::End,
+    trigger: "open an inspector page",
+};
+
+pub const FILES_OPEN: Spec = Spec {
+    id: "files.open",
+    role: Role::Enter,
+    shape: Shape::Curve(SETTLE),
+    // The panel settles in half a beat; the seeded status dots take the
+    // rest of the beat.
+    beats: 1.0,
+    looping: false,
+    props: "files panel o 0>1, dy 6>0 px; group dots brighten and fall back",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "toggle the files panel",
+};
+
+pub const FILES_CLOSE: Spec = Spec {
+    id: "files.close",
+    role: Role::Exit,
+    shape: Shape::Curve(LEAVE),
+    beats: LEAVE.beats,
+    looping: false,
+    props: "files panel o 1>0, dy 0>6 px",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "toggle the files panel",
+};
+
+pub const FOLD: Spec = Spec {
+    id: "fold.compact",
+    role: Role::Scene,
+    shape: Shape::Fold(GLIDE),
+    beats: beats(0.3),
+    looping: false,
+    props: "workspace chrome o 1>0 to its side; images cut at 0.35; compact screen from 0.5",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "window crosses the workspace's minimum size",
+};
+
+pub const COMPACT_ARRIVE: Spec = Spec {
+    id: "compact.arrive",
+    role: Role::Scene,
+    shape: Shape::Sequence,
+    beats: beats(0.75),
+    looping: false,
+    props: "wordmark dots gather along seeded 3D paths (GLIDE), then settle (SETTLE)",
+    interrupt: Interrupt::Runs,
+    reduced: Reduced::End,
+    trigger: "workspace opens already too small",
+};
+
+pub const COMPACT_WAIT: Spec = Spec {
+    id: "compact.wait",
+    role: Role::Ambient,
+    shape: Shape::Custom("linear fade in 0.6 s after 1.2 s quiet; out 0.15 s"),
+    beats: 2.0,
+    looping: true,
+    props: "light running along the missing scale dots; a sweep across the wordmark",
+    interrupt: Interrupt::GiveWay,
+    reduced: Reduced::Off,
+    trigger: "1.2 s without input on the compact screen",
+};
+
+pub const DOT_HOVER: Spec = Spec {
+    id: "dots.hover",
+    role: Role::Respond,
+    shape: Shape::Custom("cubic ease-out 1-(1-p)^3"),
+    beats: beats(0.12),
+    looping: false,
+    props: "hovered row of dots gain 0.45>1, spread",
+    interrupt: Interrupt::Restart,
+    reduced: Reduced::End,
+    trigger: "pointer over a row of dots",
+};
+
+pub const MENU_DOTS: Spec = Spec {
+    id: "menu.dots",
+    role: Role::Respond,
+    shape: Shape::Custom("linear per dot, 0.28 s each, 0.06 s apart"),
+    beats: beats(0.42),
+    looping: false,
+    props: "workspace menu item dots' form",
+    interrupt: Interrupt::Restart,
+    reduced: Reduced::Off,
+    trigger: "pointer over a workspace menu item",
+};
+
+pub const WORDMARK_HOVER: Spec = Spec {
+    id: "wordmark.hover",
+    role: Role::Respond,
+    shape: Shape::Custom("scramble, Life, resolve; letters back in 0.35 s"),
+    beats: beats(crate::wordmark::CYCLE),
+    looping: true,
+    props: "wordmark dots",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::Off,
+    trigger: "pointer over the wordmark",
+};
+
+pub const FILL_TOUCH: Spec = Spec {
+    id: "fill.touch",
+    role: Role::Respond,
+    shape: Shape::Custom("gaussian nudge decaying over its life"),
+    beats: 1.0,
+    looping: false,
+    props: "reserve-area dots nudged up to 2.4 px and brightened near the pointer",
+    interrupt: Interrupt::Runs,
+    reduced: Reduced::Off,
+    trigger: "pointer moves over the reserve area",
+};
+
+pub const START_WAVES: Spec = Spec {
+    id: "start.waves",
+    role: Role::Ambient,
+    shape: Shape::Custom("seeded ripples from the wordmark's last dots"),
+    beats: 4.0,
+    looping: true,
+    props: "start screen surface dots' brightness",
+    interrupt: Interrupt::Runs,
+    reduced: Reduced::Off,
+    trigger: "start screen shown",
+};
+
+pub const ARRIVE: Spec = Spec {
+    id: "motif.arrive",
+    role: Role::Phrase,
+    shape: Shape::Motif(Motif::Arrive),
+    beats: 2.0,
+    looping: false,
+    props: "dots light from the centre by seeded delays; title strip run",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a new image first on screen",
+};
+
+pub const CADENCE: Spec = Spec {
+    id: "motif.cadence",
+    role: Role::Phrase,
+    shape: Shape::Motif(Motif::Cadence),
+    beats: 3.0,
+    looping: false,
+    props: "one ripple outwards from the trigger, then quiet",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "save, commit, export",
+};
+
+pub const NOTICE: Spec = Spec {
+    id: "motif.notice",
+    role: Role::Phrase,
+    shape: Shape::Motif(Motif::Notice),
+    beats: 2.0,
+    looping: false,
+    props: "one red dot grows once and falls back",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "@mention, conflict, error",
+};
+
+pub const BREATH: Spec = Spec {
+    id: "motif.breath",
+    role: Role::Phrase,
+    shape: Shape::Motif(Motif::Breath),
+    // The shell's waiting wave passes once every two beats.
+    beats: 2.0,
+    looping: true,
+    props: "a slow wave along a strip; the front is the progress when known",
+    interrupt: Interrupt::Runs,
+    reduced: Reduced::End,
+    trigger: "waiting for a computation",
+};
+
+pub const DRIFT: Spec = Spec {
+    id: "motif.drift",
+    role: Role::Ambient,
+    shape: Shape::Motif(Motif::Drift),
+    beats: 8.0,
+    looping: true,
+    props: "background dots drift by 5-20 %",
+    interrupt: Interrupt::GiveWay,
+    reduced: Reduced::Off,
+    trigger: "30 s without input",
+};
+
+/// Every animation in the interface.
+pub const CATALOG: &[Spec] = &[
+    SCENE_ENTER,
+    SCENE_LEAVE,
+    MARK_GLIDE,
+    TAB_GLIDE,
+    PAGE_RISE,
+    FILES_OPEN,
+    FILES_CLOSE,
+    FOLD,
+    COMPACT_ARRIVE,
+    COMPACT_WAIT,
+    DOT_HOVER,
+    MENU_DOTS,
+    WORDMARK_HOVER,
+    FILL_TOUCH,
+    START_WAVES,
+    ARRIVE,
+    CADENCE,
+    NOTICE,
+    BREATH,
+    DRIFT,
+];
+
+/// The card with this id.
+pub fn spec(id: &str) -> Option<&'static Spec> {
+    CATALOG.iter().find(|s| s.id == id)
+}
+
+/// Where a card breaks a rule of the standard, as (rule, explanation).
+/// Rules checked from the card alone: M3 (curve fits the role), M6 (input
+/// finishes or reverses it; ambient motion gives way), and the advice that
+/// lengths be whole sixteenths of a beat.
+pub fn card_problems(s: &Spec) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    let want = match s.role {
+        Role::Enter => Some(SETTLE),
+        Role::Exit => Some(LEAVE),
+        Role::Move => Some(GLIDE),
+        _ => None,
+    };
+    if let Some(want) = want
+        && !matches!(s.shape, Shape::Curve(c) if c.x1 == want.x1 && c.y1 == want.y1 && c.x2 == want.x2 && c.y2 == want.y2)
+    {
+        out.push((
+            "M3",
+            format!("{:?} should use {}", s.role, curve_name(&want)),
+        ));
+    }
+    match (s.role, s.shape) {
+        (Role::Scene, Shape::Curve(_) | Shape::Fold(_) | Shape::Sequence) => {}
+        (Role::Scene, _) => {
+            out.push(("M3", "a scene change should be a sequence or a fold".into()))
+        }
+        (Role::Respond, Shape::Custom(how)) => {
+            out.push(("M3", format!("feedback runs on its own curve ({how})")))
+        }
+        _ => {}
+    }
+    let ok = match s.role {
+        Role::Ambient => s.interrupt == Interrupt::GiveWay || s.interrupt == Interrupt::Runs,
+        _ => {
+            matches!(s.interrupt, Interrupt::Finish | Interrupt::Reverse)
+            // A loop that shows work in progress plays on by design.
+            || (s.looping && s.interrupt == Interrupt::Runs)
+        }
+    };
+    if !ok {
+        out.push(("M6", format!("input: {:?}", s.interrupt)));
+    }
+    let sixteenths = s.beats / S;
+    if (sixteenths - sixteenths.round()).abs() > 1e-9 {
+        out.push((
+            "beat",
+            format!("{:.3} beats is not a whole number of sixteenths", s.beats),
+        ));
+    }
+    out
+}
+
+pub fn curve_name(c: &Curve) -> &'static str {
+    let same = |o: &Curve| c.x1 == o.x1 && c.y1 == o.y1 && c.x2 == o.x2 && c.y2 == o.y2;
+    if same(&SETTLE) {
+        "SETTLE"
+    } else if same(&LEAVE) {
+        "LEAVE"
+    } else if same(&GLIDE) {
+        "GLIDE"
+    } else {
+        "custom curve"
+    }
+}
+
+/// Step between samples when checking a function of time: a quarter of a
+/// 60 Hz frame.
+pub const SAMPLE: f64 = 1.0 / 240.0;
+
+/// Jumps (rule M5) in `f` over `from..=to`: (time, channel) where a
+/// channel changes by a step that does not shrink when the time step
+/// does. Smooth motion over a quarter frame changes about 8× less over
+/// an eighth of it; a jump changes the same. Changes under `eps` are
+/// ignored.
+pub fn jumps(f: impl Fn(f64) -> Vec<f32>, from: f64, to: f64, eps: f32) -> Vec<(f64, usize)> {
+    let mut out = Vec::new();
+    let n = ((to - from) / SAMPLE).ceil() as usize;
+    let mut a = f(from);
+    for i in 0..n {
+        let t = from + i as f64 * SAMPLE;
+        let b = f(t + SAMPLE);
+        for ch in 0..a.len() {
+            let big = (b[ch] - a[ch]).abs();
+            if big > eps && jumps_within(&f, t, SAMPLE, ch, (a[ch], b[ch]), 3) {
+                out.push((t, ch));
+            }
+        }
+        a = b;
+    }
+    out
+}
+
+/// Whether the change from `va` (at `t`) to `vb` (at `t + h`) stays as
+/// large over one of eight sub-steps, `depth` levels down. The ends are
+/// passed in, not re-evaluated, so a jump exactly on a sample boundary is
+/// not lost to rounding in `t + h`.
+fn jumps_within(
+    f: &impl Fn(f64) -> Vec<f32>,
+    t: f64,
+    h: f64,
+    ch: usize,
+    (va, vb): (f32, f32),
+    depth: u32,
+) -> bool {
+    if depth == 0 {
+        return true;
+    }
+    let big = (vb - va).abs();
+    let k = h / 8.0;
+    let v: Vec<f32> = (0..=8)
+        .map(|j| match j {
+            0 => va,
+            8 => vb,
+            _ => f(t + j as f64 * k)[ch],
+        })
+        .collect();
+    let (j, most) = (0..8)
+        .map(|j| (j, (v[j + 1] - v[j]).abs()))
+        .fold((0, 0.0f32), |a, b| if b.1 > a.1 { b } else { a });
+    most > 0.5 * big && jumps_within(f, t + j as f64 * k, k, ch, (v[j], v[j + 1]), depth - 1)
+}
+
+/// The last moment in `from..=to` at which `f` still changes (by more
+/// than `eps` over a sample step): the measured length (rule M2).
+pub fn last_change(f: impl Fn(f64) -> Vec<f32>, from: f64, to: f64, eps: f32) -> f64 {
+    let n = ((to - from) / SAMPLE).ceil() as usize;
+    let mut last = from;
+    let mut a = f(from);
+    for i in 0..n {
+        let t = from + (i + 1) as f64 * SAMPLE;
+        let b = f(t);
+        if a.iter().zip(&b).any(|(x, y)| (x - y).abs() > eps) {
+            last = t;
+        }
+        a = b;
+    }
+    last
+}
+
+/// A staggered piece's delay in seconds (`n` sixteenths of a beat).
+pub fn stagger(n: f64) -> f64 {
+    n * STAGGER
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique() {
+        for (i, a) in CATALOG.iter().enumerate() {
+            assert!(CATALOG[i + 1..].iter().all(|b| b.id != a.id), "{}", a.id);
+            assert_eq!(spec(a.id), Some(a));
+        }
+    }
+
+    #[test]
+    fn the_checks_tell_motion_from_jumps() {
+        let smooth = |t: f64| vec![SETTLE.at(t / SETTLE.secs()) as f32];
+        assert!(jumps(smooth, 0.0, 0.5, 0.001).is_empty());
+        let step = |t: f64| vec![if t < 0.2 { 0.3 } else { 0.0 }];
+        let j = jumps(step, 0.0, 0.5, 0.001);
+        assert_eq!(j.len(), 1);
+        assert!((j[0].0 - 0.2).abs() <= 1.5 * SAMPLE, "{j:?}");
+        let end = last_change(smooth, 0.0, 1.0, 1e-6);
+        assert!((end - SETTLE.secs()).abs() <= SAMPLE * 1.01, "{end}");
+    }
+
+    #[test]
+    fn motif_cards_match_the_rhythm() {
+        for s in CATALOG {
+            if let Shape::Motif(m) = s.shape {
+                assert_eq!(s.looping, m.looping(), "{}", s.id);
+                // Breath is drawn at half its motif length (one pass per
+                // two beats).
+                if m != Motif::Breath {
+                    assert_eq!(s.beats, m.beats(), "{}", s.id);
+                }
+            }
+        }
+    }
+}

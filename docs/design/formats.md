@@ -1,12 +1,12 @@
 # 文件格式：设计与工作包
 
-> 2026-11-30 起草，**设计待用户确认**。画板：[`prototype/Formats.dc.html`](prototype/Formats.dc.html)。
-> 设计语言总纲见 [`language.md`](language.md)；浏览平台计划见 [`../HANDOFF.md`](../HANDOFF.md) §7.21。
-> 给接手的 agent：先读 §0 和 §5，再挑一个 §6 的工作包。每个包写明了改哪些文件、依赖什么、怎样算做完。
+> 2026-11-30 第二版（按用户对第一版的回答修改），**画板细节待用户确认**。画板：[`prototype/Formats.dc.html`](prototype/Formats.dc.html)。
+> 设计语言总纲见 [`language.md`](language.md)；浏览平台计划见 [`../HANDOFF.md`](../HANDOFF.md) §7.21、§7.26。
+> 给接手的 agent：先读 §0、§3 和 §5，再挑一个 §6 的工作包。每个包写明了改哪些文件、依赖什么、怎样算做完。
 
 ## 0. 一句话
 
-**用户打开的是“影像、序列、受试者、表面”，不是“扩展名”。** 格式决定怎样读，不决定界面长什么样：所有格式都走同一个入口，进同一个导航器，变成同一种图层，在同一张 08 FILE 页上说明来历。
+**被试是主语。** 用户打开的是一个人的影像、序列、重建和表面，而不是一堆扩展名。同一个被试的 BIDS 原始数据、FreeSurfer 重建、fMRIPrep 结果、DICOM 和我们自己的分割，归在导航器的同一行下面。格式只决定怎样读：所有格式走同一个入口，进同一个导航器，变成同一种图层，在 08 FILE 页说明来历。
 
 ---
 
@@ -15,117 +15,172 @@
 | 来源 | 内容 | 位置 |
 |---|---|---|
 | main | NIfTI-1/2 读（`.nii` `.nii.gz`，流式，含 4D）、NIfTI-1 写；BIDS 与普通文件夹工作区 | `vb-core/src/nifti.rs`、`vb-app/src/files.rs` |
-| 分支 `codex/nifti-zstd-dicom`（未合并） | `.nii.zst` 读写；DICOM 普通切片堆叠与增强多帧读入为 3D 体积；导航器按序列列出 DICOM；分割存到配置目录 `dicom-labels`；Siemens mosaic 4D 的库接口（未接主程序） | `vb-core/src/nifti.rs`、`vb-app/src/dicom.rs`、`dicom/mosaic.rs`、`files.rs`（`Kind::Dicom`、`scan_dicom`、`for_input`）、`open.rs`（`open_entry`） |
+| 分支 `codex/nifti-zstd-dicom`（未合并） | `.nii.zst` 读写；DICOM 切片堆叠与增强多帧读成 3D 体积；导航器按序列列出 DICOM；分割存配置目录 `dicom-labels`（**要改成 DICOM 文件夹旁，见 §4F**）；Siemens mosaic 4D 的库接口（未接主程序） | `vb-core/src/nifti.rs`、`vb-app/src/dicom.rs`、`dicom/mosaic.rs`、`files.rs`（`Kind::Dicom`、`scan_dicom`、`for_input`）、`open.rs`（`open_entry`） |
 | 分支 `codex/surface-formats`（未合并） | FreeSurfer 二进制表面、MGH/MGZ、OBJ、STL 的库读取；`FreeSurferSubject::open` 发现受试者目录里的表面与体积。全部未接界面 | `vb-core/src/mgh.rs`、`vb-mesh/src/import.rs`、`vb-mesh/src/freesurfer.rs` |
-
-两个分支的读取层已经可用并有真实数据回归。缺的是**界面**：格式进来以后用户看到什么、怎样选、出错怎样说。这份文档补的就是这一层。
+| 参考：ffs_viewer | `fastfuncstuff/viewer/catalog.py`（只读文件头的目录、自然排序、拖入分拣、重扫）、`io/freesurfer.py`（被试目录识别、表面无扩展名时看魔数）、`ui/window.py`（多控制器、文件夹监视） | github.com/dowdlelt/fastfuncstuff |
 
 ---
 
 ## 2. 格式表
 
-“类”决定它在界面上变成什么。P0 = 合并分支即得；P1 = 本轮界面工作；P2 = 表面浏览需要；P3 = 借鉴别家工具时再做。
+用户 2026-11-30：**尽可能能读各种文件**。所以下表的“待做”都是计划内，不是可选。默认写出格式是 NIfTI。
+
+“类”决定它在界面上变成什么（§5 的 `Class`）。P0 = 合并分支即得；P1 = 本轮；P2 = 表面与统计浏览需要；P3 = 补全。
 
 | 格式 | 类 | 读 | 写 | 状态 | 优先级 |
 |---|---|---|---|---|---|
-| NIfTI-1/2 `.nii` `.nii.gz` | 体积 / 4D | ✓ | ✓（NIfTI-1） | main | — |
+| NIfTI-1/2 `.nii` `.nii.gz` | 体积 / 4D | ✓ | ✓（NIfTI-1，**默认**） | main | — |
 | NIfTI `.nii.zst` | 体积 / 4D | ✓ | ✓ | 分支 | P0 |
-| DICOM 切片堆叠、增强多帧 | 序列 → 体积 | ✓ | ✗（只读） | 分支 | P0 |
+| DICOM 切片堆叠、增强多帧 | 序列 → 体积 | ✓ | ✗ 只读，可导出为 NIfTI | 分支 | P0 |
 | DICOM Siemens mosaic | 序列 → 4D | 库 | ✗ | 分支 | P1 |
 | MGH / MGZ | 体积 / 标签 | 库 | — | 分支 | P1 |
 | FreeSurfer 表面 `lh.white` `lh.pial` … | 表面 | 库 | — | 分支 | P1 |
 | OBJ / STL | 网格 | 库 | — | 分支 | P1 |
-| FreeSurfer 逐顶点 `curv` `thickness` `sulc` | 表面图 | — | — | 待做 | P2 |
-| FreeSurfer `.annot`、`FreeSurferColorLUT.txt` | 表面标签 / 色表 | — | — | 待做 | P2 |
-| GIfTI `.surf.gii` `.func.gii` `.label.gii` | 表面 / 表面图 / 表面标签 | — | — | 待做 | P2 |
-| AFNI `+orig/+tlrc .HEAD/.BRIK(.gz)` | 体积 / 4D / 统计 | — | — | 待做 | P3 |
-| BrainVoyager `.vmr` `.vtc` `.vmp` `.srf` | 体积 / 4D / 统计 / 表面 | — | — | 待做 | P3 |
-| NRRD、Analyze `.hdr/.img`、MINC | 体积 | — | — | 待做 | P3 |
-| CIFTI `.dscalar.nii` `.dtseries.nii` | 灰坐标图 | — | — | 待做 | P3 |
-| BIDS `events.tsv`、`confounds.tsv` | 表格（时间抽屉） | — | — | 待做 | 随 TimeDrawer |
+| BIDS JSON 旁注 | 元数据（TR、相位编码…） | — | 导出时写 | 待做 | P1 |
+| BIDS `events.tsv`、fMRIPrep `confounds.tsv` | 表格（进时间抽屉） | — | — | 待做 | P1 |
+| FreeSurfer `curv` `thickness` `sulc`、`.annot`、`.label`、`FreeSurferColorLUT.txt` | 表面图 / 表面标签 / 色表 | — | — | 待做 | P2 |
+| GIfTI `.surf.gii` `.func.gii` `.shape.gii` `.label.gii` | 表面 / 表面图 / 表面标签 | — | — | 待做 | P2 |
+| AFNI `+orig/+tlrc .HEAD/.BRIK(.gz)` | 体积 / 4D / 统计（子块标签） | — | — | 待做 | P2 |
+| NRRD `.nrrd` `.nhdr`、Analyze / NIfTI 双文件 `.hdr/.img` | 体积 | — | — | 待做 | P2 |
+| BrainVoyager `.vmr` `.vtc` `.vmp` `.srf` `.smp` | 体积 / 4D / 统计 / 表面 / 表面图 | — | — | 待做 | P3 |
+| MINC `.mnc`、MRtrix `.mif`、MetaImage `.mha/.mhd`、Philips PAR/REC | 体积 / 4D | — | — | 待做 | P3 |
+| CIFTI `.dscalar.nii` `.dtseries.nii` `.dlabel.nii` | 灰坐标图 | — | — | 待做 | P3 |
 
-**写**：VoxelBase 只写自己的分割（NIfTI `.nii.gz`，或用户选择的 `.nii.zst`），不改写任何原始数据。DICOM、FreeSurfer 受试者目录、别家格式一律只读。
-
----
-
-## 3. 六条规则（格式怎样融进设计语言）
-
-1. **按“是什么”说，不按扩展名说。** T0 只出现内容名（`T1w`、`t1_mprage_sag`、`lh.pial`）。格式名（`NIFTI-1 · GZIP`、`DICOM · ENHANCED`）是 T1：悬停导航器行或打开 08 FILE 页才出现。
-2. **一个入口。** 拖放、打开对话框、命令行、最近打开都走 `Workspace::for_input` → `open_entry`。新格式只加读取器和一个 `Format` 分支，不加新的打开路径。
-3. **四种工作区，一个导航器。** `BIDS`、`FOLDER`、`DICOM`、`FREESURFER`（受试者目录）。导航器标题行的反色小标签写工作区种类，其余结构不变（Files 画板）。文件夹里混有多种格式时就是 `FOLDER`，每行按类分组。
-4. **加层，不替换。** 体积行“打开”（换底图）；表面、网格、表面图、标签行“加为图层”（进 01 LAYERS，种类 MESH / MAP / LABEL）。行尾的动作字随之是 `OPEN >` 或 `+ LAYER`。
-5. **原始数据只读，保存去哪一句话说清。** 只读来源在 08 FILE 页写 `SOURCE · READ-ONLY`；导航器底部的 `SAVES TO` 写真实位置（BIDS `derivatives/voxelbase/`，DICOM 配置目录 `dicom-labels/`，文件夹为同目录）。
-6. **空间只有一个。** 一切进 scanner RAS（毫米）。FreeSurfer 表面用内嵌几何从 tkReg 换到 scanner；没有几何的网格（OBJ / STL、缺几何的表面）加层时就地问一次 `ALIGN TO`：当前影像 / 文件坐标。不弹窗，问题写在 + LAYER 下面的一行里。
+**写**：VoxelBase 只写自己的分割（默认 `.nii.gz`）和用户主动导出的文件（§4E），从不改写原始数据。
 
 ---
 
-## 4. 界面落点（画板 Formats 的五块）
+## 3. 七条规则（格式怎样融进设计语言）
 
-### A. 导航器（T2）
+1. **被试是主语。** 同一个被试的所有来源归到导航器的一行下面（§4A）。没有被试结构的文件夹按目录分组。
+2. **按“是什么”说，不按扩展名说。** T0 只出现内容名（`T1w`、`t1_mprage_sag`、`lh.pial`）。格式名（`NIFTI-1 · GZIP`、`DICOM · 176 FILES`）是 T1：悬停或 08 FILE 页才出现。
+3. **一个入口。** 拖放、打开对话框、命令行、最近打开都走 `Workspace::for_input` → `open_entry`。新格式只加读取器和一个 `Format` 分支，不加新的打开路径。
+4. **加层，不替换。** 体积和 4D 行 `OPEN >`（换底图）；表面、网格、标签、统计、表面图行 `+ LAYER`；表格行 `TIME DRAWER >`。
+5. **能读的都读；默认写 NIfTI；原始数据只读。** 读不了的条目也列出，行尾一个词说原因（§4D）。
+6. **导出在次级菜单。** 不占常驻位置：行尾 `⋯`、右键、08 页 `⋯`、⌘K（§4E）。
+7. **空间只有 scanner RAS（毫米）。** FreeSurfer 表面用内嵌几何从 tkReg 换到 scanner；BrainVoyager 从它的系统坐标换过去。没有几何的网格加层时就地问一次 `ALIGN TO`：当前影像 / 文件坐标。不弹窗。
 
-- 标题行：`FILES` + 工作区种类反色标签（BIDS / FOLDER / DICOM / FS）。
-- DICOM：按检查（study）分组，组标题 `STUDY · 日期 · 描述`。行 = 序列：`序列号 描述`，右侧上下文灰写几何（`176 SL · 1.0 MM`，mosaic 写 `240 VOL · TR 2.0`），4D 行用 Files 里已有的帧点。多回波拆成多行（`ECHO 1`、`ECHO 2`）。
-- 读不了的序列**仍然列出**，行变成参考灰，行尾写原因一词（`MIXED PLANES`、`NO GEOMETRY`、`COMPRESSED · UNSUPPORTED`），悬停出完整的一句（FileStates 的“问题就地显示”）。非影像实例（报告、PhoenixZIP）不列，底部计数 `2 SKIPPED`。
-- FreeSurfer：分组 `MRI`、`SURF · LH`、`SURF · RH`、`MAPS`（P2）。行尾标类：`VOL` `LABEL` `MESH` `MAP`。
-- 混合文件夹：按目录分组（与现在一致），行尾标类。
+---
 
-### B. 打开与索引（律动）
+## 4. 界面落点（画板 Formats 的四个工作区与右栏）
 
-- 拖入或打开一个 DICOM 文件夹时，读头信息在后台进行，**行按发现顺序出现**（ARRIVE 从数据出发，见 language.md §9），标题行的 Doto 计数逐个增加；不出骨架屏、不出模态进度条。
-- 头信息读完前可以点已出现的行打开。
-- 读像素用现有的加载点阵；影像只在读完后整体出现（影像不动）。
+### A. 被试视图（新的默认，画板 SUBJECT）
+
+用户 2026-11-30：参考 ffs_viewer 用文件夹的方式；同一个被试可能同时有 FreeSurfer、NIfTI、BIDS。
+
+- **被试行**：`SUB-01 · 5 SOURCES`，行尾一排来源点（亮 = 有，暗 = 没有），顺序固定：RAW、FREESURFER、FMRIPREP（及其他流程，按名字）、DICOM、VOXELBASE。展开后每个来源一个小组标题，右侧上下文灰写它在哪（`BIDS`、`DERIVATIVES`、`SOURCEDATA`、`OURS`）。
+- **归属规则**（按顺序，第一个命中的算）：
+  1. 路径里有 BIDS 实体 `sub-XX`：原始数据、`derivatives/<流程>/sub-XX/`、`sourcedata/sub-XX/`。
+  2. FreeSurfer 被试目录：有 `surf/lh.white` 或 `surf/rh.white`（ffs 的 `is_subject_dir`），目录名等于 `sub-XX` 或 `XX`；位置可以在 `derivatives/freesurfer/` 或用户设置的 `SUBJECTS_DIR`。
+  3. 都不命中：进 `UNASSIGNED` 组。次级菜单里 `归到被试 ▸` 手动指定，记在 `derivatives/voxelbase/subjects.tsv`（BIDS）或配置目录（其他）。**不用 DICOM 里的病人信息来匹配**（§4C）。
+- **默认底图**：打开被试时，取 RAW 里分辨率最高的解剖像；没有时取 FreeSurfer `T1`（ffs `suggest_underlay` 的规则）。
+- **配方跟着被试走**：当前的图层组合（底图 + 各层）按“来源 + 去掉被试号的相对路径”记成配方。`⌥↑↓` 换被试时按配方在下一个被试里重建，十字线按毫米留在原处（AFNI A/B 控制器的思路）。下一个被试缺某一层时，这一层留在列表里写 `MISSING`、色条变暗，不报错、不弹窗；换回来时恢复。有未保存的编辑时先走现有的未保存确认（FileStates）。
+- 组内按名字的**自然顺序**（`run-2` 在 `run-10` 前），不按猜出来的种类打散。
+
+### B. 其他三种打开方式
+
+- **DICOM 文件夹**（画板 DICOM）：按检查分组，组标题 `STUDY · 日期 · 描述`；行 = 序列：`序列号 描述`，右侧写几何（`176 SL · 1.0`，mosaic 写 `240 VOL · TR 2.0`）。多回波拆成多行。非影像实例（报告、PhoenixZIP）不列，底部计数 `2 SKIPPED`。
+- **FreeSurfer 被试目录**（画板 FS）：分组 `MRI`、`SURF · LH`、`SURF · RH`、`MAPS`。`inflated`、`sphere` 不在影像空间，行尾写 `3D ONLY`。逐顶点文件要和 white 的顶点数一致才归到它下面（ffs `bundle_from_subject`）。
+- **普通文件夹**（画板 FOLDER）：按目录分组，自然顺序；每行尾标类。AFNI 的 `.BRIK` 归到它的 `.HEAD`，只列一次。
 
 ### C. 08 FILE 页（T2）
 
-固定字段，按顺序：`KIND`（体积 / 4D / 表面 / 网格 / 标签）、`FORMAT`（`NIFTI-1 · ZSTD`、`DICOM · 176 FILES`、`MGZ`、`FS SURFACE`）、`GRID`（尺寸与体素）、`SPACE`（`SCANNER RAS` 或 `TKR → SCANNER`）、`SOURCE`（路径；只读时加 `READ-ONLY`）、`SAVES TO`。DICOM 另有 `SERIES`（序列号 + 描述）与 `PATIENT`（**默认隐藏**，只显示 `ANONYMISED` 或 `HIDDEN`，见 §7 问题 3）。
+固定字段，按顺序：`KIND`、`FORMAT`、`GRID`、`SPACE`（`SCANNER RAS`、`TKR → SCANNER`、`MNI152NLin2009cAsym`…）、`SERIES`（DICOM）、`PATIENT`（DICOM，**永远显示 `HIDDEN`**，用户 2026-11-30 同意）、`FROM`（在被试里的相对位置）、`SOURCE`（`READ-ONLY` / `READ-WRITE`）。
 
-### D. 加为图层
+### D. 读不了、缺失、不重合
 
-- 表面行点 `+ LAYER`：进 01 LAYERS 成为 MESH 层（Layers 画板第 5 行）。white 实线、pial 点线，切片上画交线，3D 里同样可见。
-- 需要对齐时，按钮下方一行：`ALIGN TO  [CURRENT IMAGE]  [FILE COORDS]`。选过一次记住（按文件）。
-- 网格与当前底图的空间明显不重合时（包围盒完全不相交），行尾写 `OUTSIDE IMAGE`，不静默画到看不见的地方。
+- 读不了的条目仍然列出：行变参考灰，行尾一个词（`MIXED PLANES`、`NO GEOMETRY`、`UNSUPPORTED`），悬停或选中后 08 页出整句。红点只在 08 页的原因前面，导航器里不放红。
+- 句式：**是什么 · 为什么 · 怎么办**，例如“这个序列有三个方向的切片，不能拼成一个体积。请在扫描软件里分别导出每个方向，或打开其他序列。”
+- 配方里缺的层：`MISSING`（§4A）。
+- 网格和当前底图包围盒不相交：图层行写 `OUTSIDE IMAGE`。
 
-### E. 起始页“最近打开”
+### E. 次级菜单与导出
 
-每项左侧的种类小字由 `FOLDER / BIDS` 扩成 `BIDS / FOLDER / DICOM / FS / FILE`；进度点含义不变（已编辑、有标签、待做）。DICOM 与 FS 没有“待做”概念时只显示序列数或表面数。
+用户 2026-11-30：支持导出，放在次级菜单。
+
+- 菜单从行尾 `⋯`、右键、08 页的 `⋯` 打开，是磨砂浮层（language.md §3.3）。项目：`打开 / 加为图层`、`导出为 … ▸`、`在访达中显示`、`复制路径`，以及未归属条目的 `归到被试 ▸`。
+- `导出为 ▸` 的子菜单：`NIfTI`（`.nii.gz`，默认、高亮）、`NIfTI · Zstandard`（`.nii.zst`）、`NIfTI + JSON 旁注`（BIDS 风格的 `.json`：TR、回波时间、相位编码方向等，**不含任何病人信息**）。子菜单底部一行写会存到哪里。
+- 能导出的：所有读得进来的体积和 4D（DICOM、MGZ、AFNI、NRRD、BrainVoyager…）。表面、表面图、表格暂不导出（菜单项变暗）。
+- 存到哪：和分割一样（§4F）。文件名：DICOM 用 `序列号_描述.nii.gz`，其他用原文件名去掉扩展名。
+- ⌘K 里也有“导出为 NIfTI”。导出在后台进行，用现有的任务浮条显示进度，不改变当前打开的影像。
+
+### F. 保存位置（底部 `SAVES TO` 一句话说清）
+
+| 打开的是 | 分割与导出存到 |
+|---|---|
+| BIDS | `derivatives/voxelbase/sub-XX/…_desc-voxelbase_dseg.nii.gz` |
+| DICOM 文件夹 | **DICOM 文件夹旁**：`P0142/` → `P0142-voxelbase/`（用户 2026-11-30 决定） |
+| BIDS 里的 DICOM（`sourcedata/sub-XX/`） | `derivatives/voxelbase/sub-XX/`（被试优先） |
+| 普通文件夹 | 原文件旁 `*_desc-voxelbase_dseg.nii.gz` |
+| FreeSurfer 被试目录 | 不写入受试者目录；分割存 `derivatives/voxelbase/` 或被试目录旁 `<subject>-voxelbase/` |
+
+位置不可写时（只读卷、网络盘），退到配置目录，并在 `SAVES TO` 和第一次保存的提示里各说一次。
+
+### G. 打开、索引与重扫（律动）
+
+- 目录**只读文件头**建立（ffs 的做法：`.nii.gz` 读前几 KB，`.nii.zst` 读一帧，DICOM 读头不读像素），所以打开文件夹就全部列出。
+- 行**按发现顺序落位**：每 ¼ 拍一行，每行 SETTLE ½ 拍（ARRIVE 从数据出发，language.md §9）。标题行的 Doto 计数随之增加。不出骨架屏、不出模态进度条；已出现的行就能点开。
+- **拖入时先分拣**（ffs `sort_dropped`）：被试目录、普通文件夹、数据、网格（FreeSurfer 表面没有扩展名，看文件开头三个字节）、跳过的。一次拖入多样东西时，数据和网格加到当前被试，目录作为新的工作区。
+- **自动重扫**：监视当前工作区和已加载的文件；变化后**安静 2 拍（1.25 s）**再重扫（ffs 用 1.2 s），只重读大小或修改时间变了的文件头。新行照常落位，消失的行 LEAVE。
+- 读像素沿用现有加载点阵；影像只在读完后整体出现。
+
+### H. 起始页“最近打开”
+
+种类小字：`BIDS / DICOM / FS / FOLDER / FILE`。BIDS 与 FOLDER 保留进度点；DICOM 与 FS 没有“待做”，只写序列数或表面数。
 
 ### 文字
 
-所有新字符串 `tr(中文, English)`。错误句式：**是什么 · 为什么 · 怎么办**，例如“这个序列有三个方向的切片，不能拼成一个体积。请单独打开每个方向。”
+所有新字符串 `tr(中文, English)`。
 
 ---
 
 ## 5. 结构约定（给实现者）
 
-- `files::Kind` 增加 `Dicom`（分支已有）和 `FreeSurfer`；`files::Entry` 增加 `class: Class`（`Volume`、`Series4d`、`Surface`、`Mesh`、`SurfaceMap`、`Label`）和 `format: Format`（显示用，T1 / 08 FILE）。导航器只依赖 `Class` 决定 `OPEN >` / `+ LAYER`。
-- 读取器留在核心库（`vb-core`、`vb-mesh`、`vb-app::dicom`），不依赖 GPUI；每个读取器配一个 opt-in 真实数据测试（`#[ignore]` + 环境变量指向数据，复跑命令写进 README，模式照抄两个分支）。
-- 打开：`open::open_entry` 是唯一分发点；`Class::Volume`/`Series4d` 走现有 `Opened`；其余类返回一个图层（等 P1 第二段的 `Viewer` 图层列表）。
-- 不可读的条目也是 `Entry`，带 `issue: Option<Issue>`（短词 + 整句，双语）。
+- `files::Kind`：`Bids`、`Folder`、`Dicom`（分支已有）、`FreeSurfer`。
+- `files::Entry` 增加：
+  - `class: Class`（`Volume`、`Series4d`、`Surface`、`Mesh`、`SurfaceMap`、`Label`、`Table`）——导航器只看它决定 `OPEN >` / `+ LAYER` / `TIME DRAWER >`；
+  - `format: Format`（显示名，T1 与 08 页）；
+  - `source: Source`（`Raw`、`Pipeline(name)`、`Dicom`、`Ours`、`Loose`）与 `subject: Option<String>`——被试视图按它们分组；
+  - `issue: Option<Issue>`（短词 + 整句，双语）；
+  - `signature: (u64, i64)`（大小、修改时间），重扫时比较。
+- 读取器留在核心库（`vb-core`、`vb-mesh`、`vb-app::dicom`），不依赖 GPUI。每个读取器配一个 opt-in 真实数据测试（`#[ignore]` + 环境变量指向数据，复跑命令写进 README，照抄两个分支的模式），对照 NiBabel 或该格式的官方工具。
+- 打开：`open::open_entry` 是唯一分发点。`Volume` / `Series4d` 走现有 `Opened`；其余类返回一个图层（等 P1 第二段的 `Viewer` 图层列表）。
+- 配方：`Recipe { underlay: Key, layers: Vec<Key> }`，`Key = (Source, 去掉被试号的相对路径)`；按被试重建时找不到就是 `Missing`。
+- 导出：`vb_core::nifti::write_volume` / `write_frames` 已支持 `.nii.gz` 与 `.nii.zst`；JSON 旁注由读取器提供的元数据生成，白名单字段，不含病人信息。
 
 ---
 
 ## 6. 工作包
 
-按顺序做；同一行的 ∥ 可以并行。每个包完成后更新本文 §1、§2 的状态和 HANDOFF。
+按顺序做；“∥”表示可以并行。每个包完成后更新本文 §1、§2 的状态和 HANDOFF §7.26。
 
 | 包 | 内容 | 主要文件 | 依赖 | 做完的标准 |
 |---|---|---|---|---|
 | **F0** 合并读取层 | 合并 `codex/surface-formats`（无冲突）和 `codex/nifti-zstd-dicom`（冲突：`README.md`、`bin/voxelbase.rs`、`bin/voxelbase/start.rs`；以 main 的开始页与导航器为准，接入分支的 `for_input` / `open_entry`）。分支里只有英文的报错改成 `tr()` | 见 §1 | 用户同意合并 | `cargo test --workspace`、clippy、UI lint 中英文全过；能拖入 DICOM 文件夹打开 |
-| **F1** 导航器 · DICOM | §4A 的 DICOM 分组、几何上下文、问题行、`SKIPPED` 计数；§4B 按发现顺序出行 | `files.rs`、`bin/voxelbase/nav.rs` | F0 | UI lint 加 DICOM 工作区用例；问题行悬停有整句；真实数据测试列出的序列数与 dcm2niix 一致 |
-| **F2** 08 FILE 页 | §4C 字段；`Format` 显示名 | `files.rs`、检查器 08 页 | F0 | 每种已支持格式各一张截图用例；只读来源显示 `READ-ONLY` |
-| **F3** 起始页种类 | §4E | `bin/voxelbase/start.rs` | F0 ∥ F1 | 最近打开里 DICOM / FS 项种类正确 |
-| **F4** Mosaic 4D | 把 `MosaicSeries` 接到 `series::Series`，进现有 4D 时间轴 | `dicom/mosaic.rs`、`series.rs` | F0 | 真实 mosaic 打开后时间轴帧数、TR 与头信息一致 |
-| **F5** FreeSurfer 工作区 + MESH 层 | `Kind::FreeSurfer`；§4A 分组；§4D `+ LAYER` 与 `ALIGN TO`；切片交线与 3D | `files.rs`、`vb-mesh`、`vb-render`、`Viewer` | F0、P1 第二段（图层列表） | sample 受试者 white/pial 与 T1 在三视图对齐（误差 < 0.5 mm，对照 NiBabel） |
-| **F6** OBJ / STL 加层 | 同 F5 的 `+ LAYER`，默认问 `ALIGN TO` | 同上 | F5 | 不重合时显示 `OUTSIDE IMAGE` |
-| **F7** 表面图与标签 | `curv` `thickness` `sulc` `.annot`、GIfTI；作为 MESH 层的 MAP / LABEL 子层，用叠加色图 | `vb-mesh`、`vb-render` | F5 | 与 Freeview 截图对照 |
-| **F8** 别家体积格式 | AFNI BRIK/HEAD、BrainVoyager VMR/VTC/VMP、NRRD、Analyze | `vb-core` 新模块 | F0 | 每种一个真实数据回归 |
+| **F1** DICOM 导航与保存位置 | §4B 的 DICOM 分组、几何、问题行、`SKIPPED`；保存位置改成 DICOM 文件夹旁（§4F），不可写时退到配置目录 | `files.rs`、`dicom.rs`、`bin/voxelbase/nav.rs` | F0 | UI lint 加 DICOM 工作区用例；真实数据测试列出的序列数与 dcm2niix 一致；保存后 `P0142-voxelbase/` 里有分割 |
+| **F2** 08 FILE 页 | §4C 字段；`Format` 显示名；`PATIENT · HIDDEN` | `files.rs`、检查器 08 页 | F0 | 每种已支持格式一个截图用例；只读来源显示 `READ-ONLY`；测试断言界面字符串里没有病人姓名 |
+| **F3** 起始页种类 | §4H | `bin/voxelbase/start.rs` | F0 ∥ F1 | 最近打开里各种类正确 |
+| **F4** 次级菜单与导出 | §4E 菜单（行尾 `⋯`、右键、08 页）；导出 `.nii.gz` / `.nii.zst` / `+ JSON`；任务浮条进度 | `bin/voxelbase/nav.rs`、`files.rs`、新 `export.rs` | F0、F1 | DICOM 导出与 dcm2niix 结果体素一致、仿射误差 < 1e-3；JSON 只含白名单字段 |
+| **F5** 被试视图 | §4A：`Source` / `subject` 归属、来源点、`UNASSIGNED` 与手动归属、默认底图、自然排序 | `files.rs`、`bin/voxelbase/nav.rs` | F0 | ds001168 + 一个 FreeSurfer 被试 + 一个 DICOM 的合成 BIDS 目录：每个被试的来源点正确 |
+| **F6** 重扫与拖入分拣 | §4G：文件夹监视、安静 2 拍、只重读变化的头；拖入分拣 | `files.rs`、`bin/voxelbase.rs` | F0 ∥ F5 | 测试：写入一个新文件后 1.25 s 内出现一行，未变的文件头不重读 |
+| **F7** Mosaic 4D | 把 `MosaicSeries` 接到 `series::Series`，进现有时间轴 | `dicom/mosaic.rs`、`series.rs` | F0 | 真实 mosaic 的帧数、TR 与头信息一致 |
+| **F8** FreeSurfer 与 MESH 层 | `Kind::FreeSurfer`；§4B 分组；`+ LAYER`；切片交线与 3D；`3D ONLY` | `files.rs`、`vb-mesh`、`vb-render`、`Viewer` | F0、P1 第二段（图层列表） | sample 被试 white/pial 与 T1 在三视图对齐（误差 < 0.5 mm，对照 NiBabel） |
+| **F9** 配方换被试 | §4A 配方、`MISSING`、⌥↑↓ | `Viewer`、`files.rs` | F5、F8 | 两个被试来回切换，图层与十字线毫米位置不变；缺层显示 `MISSING` |
+| **F10** OBJ / STL 与 ALIGN TO | `+ LAYER` 时问 `ALIGN TO`；`OUTSIDE IMAGE` | 同 F8 | F8 | 不重合时显示 `OUTSIDE IMAGE` |
+| **F11** 表面图与 GIfTI | `curv` `thickness` `sulc` `.annot` `.label`、GIfTI，作为 MESH 层的 MAP / LABEL 子层 | `vb-mesh`、`vb-render` | F8 | 与 Freeview 截图对照 |
+| **F12** 表格 | `events.tsv`、`confounds.tsv` 进时间抽屉 | `series.rs`、TimeDrawer | TimeDrawer（P2） | FD 曲线与 fMRIPrep 报告一致 |
+| **F13** 更多体积格式 | 按 §2 的 P2 → P3 顺序：AFNI、NRRD、Analyze，再 BrainVoyager、MINC、MRtrix、MetaImage、PAR/REC、CIFTI | `vb-core` 新模块 | F0 | 每种一个真实数据回归，对照 NiBabel 或官方工具 |
 
 ---
 
-## 7. 待用户确认
+## 7. 决定与待确认
 
-1. 本文 §3 六条规则与画板 Formats 的方向。
-2. P3（F8）里哪些格式真正要用：AFNI、BrainVoyager、NRRD、Analyze、MINC、CIFTI。
-3. DICOM 的病人信息：建议界面上**从不显示**姓名、生日等，只显示序列描述与日期；08 FILE 写 `PATIENT · HIDDEN`。
-4. 从 DICOM 分割后保存：默认存配置目录（分支现状），还是在 DICOM 文件夹旁边建 `voxelbase/` 子目录。
-5. 是否提供“DICOM → NIfTI 导出”（T3 命令），还是只读不转。
+**已定（用户 2026-11-30）**
+- 参考 ffs_viewer 的文件夹用法；同一被试的 FreeSurfer、NIfTI、BIDS 要一起考虑 → §4A 被试视图。
+- 尽可能能读各种文件 → §2 全部计划内。
+- DICOM 病人信息在界面上永不显示。
+- 默认格式 NIfTI；DICOM 上的分割默认存在 DICOM 文件夹旁；支持导出，放在次级菜单。
+
+**待确认**
+1. 画板第二版的细节（被试视图、配方换被试、次级菜单的样子）。
+2. 换被试时配方是否默认自动套用（本稿：是；按住 ⇧ 换被试则只换底图）。

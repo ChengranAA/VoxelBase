@@ -159,7 +159,7 @@ VoxelBase 正在成为大而全的核磁浏览平台，从 AFNI、BrainVoyager�
 5. **影像不等界面。** 换层、换帧、拖阈值都在下一帧画完。
 6. **浏览与分割是两种姿态。** 没拿笔刷时检查器顶部是层卡，拿起笔刷才是笔卡。
 
-文件格式另有六条细则（按“是什么”说、一个入口、四种工作区、加层不替换、原始数据只读、空间只有 scanner RAS），见 [`formats.md`](formats.md) §3（设计待确认）。
+文件格式另有七条细则（被试是主语、按“是什么”说、一个入口、加层不替换、能读的都读而默认写 NIfTI、导出在次级菜单、空间只有 scanner RAS），见 [`formats.md`](formats.md) §3。
 
 ---
 
@@ -194,6 +194,7 @@ VoxelBase 正在成为大而全的核磁浏览平台，从 AFNI、BrainVoyager�
 - **界面 lint**（`crates/vb-app/tests/ui_lint.rs`，DESIGN §14.8）：截断、拥挤、跳动、遮挡、点不到、Esc 回不去、按钮留白；中英文各跑一遍。
 - **渲染可信**（`crates/vb-app/tests/pixels.rs`，DESIGN §14.9）：1 / 1.5 / 2 倍屏下屏幕逐像素等于渲染。
 - **双语检查**（`crates/vb-app/tests/i18n.rs`）：中文字符串没有英文对应就失败。
+- **动画**（`docs/design/motion.md`）：规则 M1–M12；已上线 M1 一个时钟（`tests/motion_clock.rs`）、动画目录与卡片规则（`tests/motion_catalog.rs`）、过渡的端点 / 时长 / 跳变检查。
 - **视觉回归**（`crates/vb-render/tests/visual.rs`）：GPU 与 CPU 参考逐像素一致，并与 golden 比较。
 
 ---

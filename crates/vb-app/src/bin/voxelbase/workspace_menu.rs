@@ -98,7 +98,8 @@ impl VoxelBase {
     fn menu_dots(&self, id: &'static str, count: usize, selected: bool) -> impl IntoElement {
         let hovered = self.workspace_menu_hover.filter(|(key, _)| *key == id);
         let age = hovered.map(|(_, since)| since.elapsed().as_secs_f32());
-        let animated = !self.motion.reduced && age.is_some_and(|t| t < 0.42);
+        let animated = !self.motion.reduced
+            && age.is_some_and(|t| f64::from(t) < vb_app::motion::MENU_DOTS.secs());
         let mut field = DotField::row(std::iter::repeat_n(
             Ink::Paper(if hovered.is_some() || selected {
                 1.0
@@ -130,7 +131,7 @@ impl VoxelBase {
             .cursor_pointer()
             .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
                 if *inside {
-                    this.workspace_menu_hover = Some((id, std::time::Instant::now()));
+                    this.workspace_menu_hover = Some((id, super::clock::Instant::now()));
                 } else if this
                     .workspace_menu_hover
                     .is_some_and(|(current, _)| current == id)
