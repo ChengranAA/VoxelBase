@@ -8,8 +8,10 @@ use vb_core::{BrickSource, nifti, synthetic::mp2rage_phantom};
 use vb_render::{GpuContext, Image, Plane, SliceRenderer, View, render_cpu_level};
 use vb_store::MemoryPyramid;
 
-const TOL: u8 = 2;
-const MAX_BAD: f64 = 0.002;
+/// Every pixel must come from the same voxel; its grey may differ by one
+/// level (GPU and CPU round the window mapping differently).
+const TOL: u8 = 1;
+const MAX_BAD: f64 = 0.0;
 const WAIT: Option<Duration> = Some(Duration::from_secs(20));
 
 fn gpu() -> Option<GpuContext> {
@@ -41,8 +43,34 @@ fn source() -> Arc<dyn BrickSource> {
     Arc::new(MemoryPyramid::from_volume(mp2rage_phantom().0))
 }
 
+/// A view of `plane` cut along the phantom's (rotated) voxel grid, as the
+/// app shows it: the screen axes are the voxel axes closest to the world
+/// ones. Then every pixel's sample is well inside one voxel and the GPU and
+/// the CPU must agree exactly. (Cuts across the grid are compared in the
+/// app's GUI tests, where boundary pixels are allowed to round either way.)
 fn view(plane: Plane, center: [f64; 3], mm: f64, w: u32, h: u32) -> View {
-    let mut v = View::orthogonal(plane, center, mm, w, h);
+    let a = mp2rage_phantom().0.affine;
+    let axis = |i: usize| {
+        let c = [a.0[0][i], a.0[1][i], a.0[2][i]];
+        let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
+        c.map(|x| x / l)
+    };
+    let closest = |w: [f64; 3]| {
+        let (i, d) = (0..3)
+            .map(|i| {
+                let c = axis(i);
+                (i, c[0] * w[0] + c[1] * w[1] + c[2] * w[2])
+            })
+            .max_by(|x, y| x.1.abs().total_cmp(&y.1.abs()))
+            .unwrap();
+        axis(i).map(|x| x * d.signum())
+    };
+    let (u, v) = match plane {
+        Plane::Axial => ([1.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+        Plane::Coronal => ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+        Plane::Sagittal => ([0.0, -1.0, 0.0], [0.0, 0.0, -1.0]),
+    };
+    let mut v = View::oblique(center, closest(u), closest(v), mm, w, h);
     v.window = (0.0, 3500.0);
     v
 }

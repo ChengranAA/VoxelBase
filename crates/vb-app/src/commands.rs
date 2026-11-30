@@ -31,6 +31,8 @@ pub enum ShellCmd {
     About,
     /// Mouse gestures (the status bar's hints).
     Gestures,
+    /// Lines between voxels when zoomed far in.
+    ToggleVoxelGrid,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,6 +242,13 @@ pub fn all() -> Vec<Command> {
         ),
         c(s(S::ZoomIn), "VIEW", "放大", "zoom in", "+"),
         c(s(S::ZoomOut), "VIEW", "缩小", "zoom out", "−"),
+        c(
+            s(S::ToggleVoxelGrid),
+            "VIEW",
+            "体素网格线",
+            "voxel grid lines edges",
+            "",
+        ),
         c(q(Q::ResetView), "VIEW", "复位视图", "reset view fit", "0"),
         c(
             q(Q::ResetTilt),

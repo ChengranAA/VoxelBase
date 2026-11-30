@@ -7,6 +7,13 @@ pub const MAX_LEVELS: usize = 12;
 use crate::view::View;
 use vb_core::Affine;
 
+/// Nearest-voxel rounding: `floor(x + ROUND)`. Just over one half, so a
+/// pixel centre that lands exactly on a voxel boundary (common at whole
+/// pixels per voxel) always goes to the same side, on the CPU and the GPU
+/// alike, despite rounding error in the coordinates (well under 1/4096 of
+/// a voxel for any volume). Must match `ROUND` in slice.wgsl.
+pub(crate) const ROUND: f32 = 0.5 + 1.0 / 4096.0;
+
 /// Crosshair: signal red #C8102E (live marker; colour is otherwise data).
 pub(crate) const CROSSHAIR: [f32; 3] = [0.784, 0.063, 0.180];
 pub(crate) const CROSSHAIR_ALPHA: f32 = 0.85;
@@ -99,7 +106,7 @@ impl Params {
     /// Whether the nearest level-0 voxel to `c` is inside the volume.
     #[inline]
     pub fn inside(&self, c: [f32; 3]) -> Option<[u32; 3]> {
-        let v = c.map(|x| (x + 0.5).floor());
+        let v = c.map(|x| (x + ROUND).floor());
         (0..3)
             .all(|a| v[a] >= 0.0 && v[a] < self.dims[a] as f32)
             .then(|| v.map(|x| x as u32))
@@ -114,7 +121,11 @@ impl Params {
         let s = (1u32 << l) as f32;
         let t = (s - 1.0) / 2.0;
         let d = self.ldims[l as usize];
-        [0, 1, 2].map(|a| ((c[a] - t) / s + 0.5).floor().clamp(0.0, (d[a] - 1) as f32) as u32)
+        [0, 1, 2].map(|a| {
+            ((c[a] - t) / s + ROUND)
+                .floor()
+                .clamp(0.0, (d[a] - 1) as f32) as u32
+        })
     }
 }
 
@@ -210,7 +221,7 @@ pub(crate) fn shade(
         // voxel (exact for oblique planes too).
         if p.cross[2] > 0 {
             let other =
-                |d: usize| (0..3).any(|a| ((cont[a] + p.m[d][a]) + 0.5).floor() != vox[a] as f32);
+                |d: usize| (0..3).any(|a| ((cont[a] + p.m[d][a]) + ROUND).floor() != vox[a] as f32);
             if other(0) || other(1) {
                 c = mix(c, [0.0; 3], p.cross[2] as f32 / 1000.0);
             }

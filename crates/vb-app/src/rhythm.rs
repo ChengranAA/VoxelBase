@@ -44,7 +44,11 @@ impl Conductor {
     /// (clamped; looping motifs wrap instead).
     pub fn phase(&self, secs: f64, len: f64, looping: bool) -> f64 {
         let p = self.beats(secs.max(0.0)) / len.max(1e-9);
-        if looping { p.rem_euclid(1.0) } else { p.min(1.0) }
+        if looping {
+            p.rem_euclid(1.0)
+        } else {
+            p.min(1.0)
+        }
     }
 
     /// Seconds from `secs` to the next beat (0 on a beat): transitions that
@@ -187,7 +191,11 @@ impl Phrase {
                     let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() / rmax;
                     let at = (d * 0.6 + rand(s, k, 11) * 0.2).min(1.0 - FADE);
                     let a = ramp(p, at);
-                    if a <= 0.0 { pick(k, from) } else { pick(k, to).scaled(a) }
+                    if a <= 0.0 {
+                        pick(k, from)
+                    } else {
+                        pick(k, to).scaled(a)
+                    }
                 }
                 Motif::Leave => {
                     let at = rand(s, k, 12) * (1.0 - FADE);
@@ -238,7 +246,11 @@ impl Phrase {
         if self.motif != Motif::Notice || !(0.0..1.0).contains(&p) {
             return 1.0;
         }
-        let w = if p < 0.3 { p / 0.3 } else { 1.0 - (p - 0.3) / 0.7 };
+        let w = if p < 0.3 {
+            p / 0.3
+        } else {
+            1.0 - (p - 0.3) / 0.7
+        };
         1.0 + 0.9 * w as f32
     }
 }
@@ -246,7 +258,7 @@ impl Phrase {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dots::{ON, OFF};
+    use crate::dots::{OFF, ON};
 
     fn text() -> DotField {
         DotField::text("VOX")
@@ -294,7 +306,10 @@ mod tests {
         let to = DotField::filled(21, 7, ON);
         let f = Motif::Arrive.seeded(9).at(&from, &to, 0.3, false);
         let centre = (8..13).filter(|&c| f.get(c, 3).visible()).count();
-        let edge = [0, 1, 19, 20].iter().filter(|&&c| f.get(c, 0).visible()).count();
+        let edge = [0, 1, 19, 20]
+            .iter()
+            .filter(|&&c| f.get(c, 0).visible())
+            .count();
         assert!(centre >= 3, "centre {centre}");
         assert_eq!(edge, 0);
     }
@@ -321,8 +336,14 @@ mod tests {
         // Drift over an empty field never rises above 20 %.
         let empty = DotField::new(8, 8);
         for k in 0..20 {
-            let f = Motif::Drift.seeded(1).at(&empty, &empty, k as f64 / 20.0, false);
-            assert!(f.ink.iter().all(|i| matches!(i, Ink::Paper(a) if *a <= 0.2 + 1e-6)));
+            let f = Motif::Drift
+                .seeded(1)
+                .at(&empty, &empty, k as f64 / 20.0, false);
+            assert!(
+                f.ink
+                    .iter()
+                    .all(|i| matches!(i, Ink::Paper(a) if *a <= 0.2 + 1e-6))
+            );
         }
     }
 

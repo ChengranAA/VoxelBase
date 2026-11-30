@@ -206,7 +206,10 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
             ));
         }
         if !win.contains(&t.b, TOL) {
-            out.push(format!("{ctx}: text {:?} outside the window at {:?}", t.id, t.b));
+            out.push(format!(
+                "{ctx}: text {:?} outside the window at {:?}",
+                t.id, t.b
+            ));
         } else if !t.m.contains(&t.b, TOL) {
             out.push(format!(
                 "{ctx}: text {:?} cut off: drawn {:?}, visible {:?}",
@@ -391,7 +394,15 @@ impl App {
                 .expect("voxelbase"),
         );
         let window = run(Command::new("timeout")
-            .args(["30", "xdotool", "search", "--sync", "--onlyvisible", "--name", "^VoxelBase"])
+            .args([
+                "30",
+                "xdotool",
+                "search",
+                "--sync",
+                "--onlyvisible",
+                "--name",
+                "^VoxelBase",
+            ])
             .env("DISPLAY", &display));
         let window = window.lines().next().unwrap().to_string();
         let a = App {
@@ -410,7 +421,9 @@ impl App {
     }
 
     fn xdotool(&self, args: &[&str]) {
-        run(Command::new("xdotool").args(args).env("DISPLAY", &self.display));
+        run(Command::new("xdotool")
+            .args(args)
+            .env("DISPLAY", &self.display));
     }
 
     fn move_to(&self, x: f32, y: f32) {
@@ -459,7 +472,11 @@ impl App {
     /// The window's pixels now.
     fn capture(&self) -> vb_render::Image {
         run(Command::new("import")
-            .args(["-window", &self.window, &format!("PNG32:{}", self.shot.display())])
+            .args([
+                "-window",
+                &self.window,
+                &format!("PNG32:{}", self.shot.display()),
+            ])
             .env("DISPLAY", &self.display));
         vb_render::Image::load_png(&self.shot).expect("capture")
     }
@@ -572,7 +589,10 @@ fn lint_rules_catch_what_they_should() {
     assert!(has("too tight around \"SAVE\""), "{p:?}");
     assert!(has("\"toast\" covers \"image-axial\""), "{p:?}");
     assert!(!has("\"below\""), "scrolled out of view is fine: {p:?}");
-    assert!(has("\"wide\" cut off"), "cut at the side of a scroll area: {p:?}");
+    assert!(
+        has("\"wide\" cut off"),
+        "cut at the side of a scroll area: {p:?}"
+    );
     assert_eq!(p.len(), 4, "{p:?}");
 }
 
@@ -582,9 +602,19 @@ fn every_state_at_every_size() {
         return;
     }
     let mut problems = Vec::new();
-    for size in [(1440, 900), (1200, 820), (1024, 700), (880, 620), (1920, 1080)] {
+    for size in [
+        (1440, 900),
+        (1200, 820),
+        (1024, 700),
+        (880, 620),
+        (1920, 1080),
+    ] {
         let (app, _dir) = phantom(size, "states");
-        sweep(&app, &format!("phantom {}x{}", size.0, size.1), &mut problems);
+        sweep(
+            &app,
+            &format!("phantom {}x{}", size.0, size.1),
+            &mut problems,
+        );
     }
     report(problems);
 }
@@ -644,9 +674,7 @@ fn zoom_controls_stay_put() {
             if let (Some(a), Some(b)) = (base[k], now)
                 && ((a.0 - b.0).abs() > 0.5 || (a.1 - b.1).abs() > 0.5)
             {
-                problems.push(format!(
-                    "zoom step {step}: {id} moved from {a:?} to {b:?}"
-                ));
+                problems.push(format!("zoom step {step}: {id} moved from {a:?} to {b:?}"));
             }
         }
     }
@@ -676,7 +704,10 @@ fn buttons_answer_and_toggles_come_back() {
         .filter(|p| safe(&p.id))
         .map(|p| p.id.clone())
         .collect();
-    assert!(ids.len() >= 15, "expected the rail, pages and zoom buttons: {ids:?}");
+    assert!(
+        ids.len() >= 15,
+        "expected the rail, pages and zoom buttons: {ids:?}"
+    );
     for id in &ids {
         let before = app.settle();
         let Some(b) = before.button(id) else { continue };
@@ -700,7 +731,9 @@ fn buttons_answer_and_toggles_come_back() {
             sleep(Duration::from_millis(300));
         }
         if n1 <= n0 {
-            problems.push(format!("button {id:?} at ({x:.0}, {y:.0}) did not get the click"));
+            problems.push(format!(
+                "button {id:?} at ({x:.0}, {y:.0}) did not get the click"
+            ));
         }
         app.after(|a| {
             a.key("Escape");
@@ -753,7 +786,9 @@ fn buttons_answer_and_toggles_come_back() {
         .collect();
     for id in toggles {
         let before = app.settle();
-        let Some(b) = before.button(&id) else { continue };
+        let Some(b) = before.button(&id) else {
+            continue;
+        };
         let (x, y) = b.b.centre();
         app.after(|a| {
             a.click(x, y);

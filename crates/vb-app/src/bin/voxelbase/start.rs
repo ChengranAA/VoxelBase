@@ -299,8 +299,7 @@ impl VoxelBase {
                         )
                     }),
             )
-            .child(actions)
-;
+            .child(actions);
         let now = vb_app::now_secs();
         let mut recent = ui::glass(8.0)
             .w(px(460.0))
@@ -490,7 +489,11 @@ impl VoxelBase {
             )
             .child(div().text_size(px(16.0)).child(name))
             .when(self.nav.opening.is_some(), |d| {
-                d.child(ui::field(vb_app::dots::DotField::bar(n, p)).dot(6.0).gap(4.0))
+                d.child(
+                    ui::field(vb_app::dots::DotField::bar(n, p))
+                        .dot(6.0)
+                        .gap(4.0),
+                )
                 .child(ui::dots(format!("{:.0}%", p * 100.0), 18.0).text_color(c(TEXT)))
                 .child(
                     ui::mono(

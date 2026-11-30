@@ -227,13 +227,23 @@ impl DotField {
     pub fn levels(cols: usize, rows: usize, v: &[f32]) -> Self {
         Self::from_fn(cols, rows, |c, r| {
             let x = v.get(r * cols + c).copied().unwrap_or(0.0);
-            if x > 0.0 { Ink::Paper(x.min(1.0)) } else { Ink::Clear }
+            if x > 0.0 {
+                Ink::Paper(x.min(1.0))
+            } else {
+                Ink::Clear
+            }
         })
     }
 
     /// Determinate progress: `n` dots, lit while `(k + ½) / n ≤ frac`.
     pub fn bar(n: usize, frac: f32) -> Self {
-        Self::row((0..n).map(|k| if (k as f32 + 0.5) / n as f32 <= frac { ON } else { OFF }))
+        Self::row((0..n).map(|k| {
+            if (k as f32 + 0.5) / n as f32 <= frac {
+                ON
+            } else {
+                OFF
+            }
+        }))
     }
 
     /// A scale: the first `lit` of `n` dots on, the rest `off`.
@@ -267,7 +277,9 @@ impl DotField {
         }
         let (lo, hi) = values
             .iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| {
+                (a.min(v), b.max(v))
+            });
         let span = (hi - lo).max(1e-6);
         for c in 0..cols {
             let t = (c * values.len() / cols).min(values.len() - 1);
@@ -353,7 +365,11 @@ impl DotField {
     /// Dissolve from `self` to `to` (same size): every dot switches after
     /// its own seeded delay, `t` in 0..1.
     pub fn morph(&self, to: &DotField, seed: u64, t: f64) -> DotField {
-        assert_eq!((self.cols, self.rows), (to.cols, to.rows), "morph needs equal sizes");
+        assert_eq!(
+            (self.cols, self.rows),
+            (to.cols, to.rows),
+            "morph needs equal sizes"
+        );
         let mut out = to.clone();
         let mut forms = Vec::with_capacity(out.ink.len());
         for (k, ink) in out.ink.iter_mut().enumerate() {
@@ -451,7 +467,10 @@ mod tests {
     #[test]
     fn text_matches_the_wordmark() {
         let f = DotField::text("VOXELBASE");
-        assert_eq!((f.cols, f.rows), (crate::wordmark::COLS, crate::wordmark::ROWS));
+        assert_eq!(
+            (f.cols, f.rows),
+            (crate::wordmark::COLS, crate::wordmark::ROWS)
+        );
         let letters = crate::wordmark::letters();
         for (k, &on) in letters.iter().enumerate() {
             assert_eq!(f.ink[k].lit(), on, "dot {k}");

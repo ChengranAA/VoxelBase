@@ -500,10 +500,8 @@ impl VoxelBase {
                     .save_path
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().to_string());
-                self.motion.play(
-                    vb_app::rhythm::Motif::Cadence,
-                    vb_app::dots::seed_of(&name),
-                );
+                self.motion
+                    .play(vb_app::rhythm::Motif::Cadence, vb_app::dots::seed_of(&name));
                 (format!("已保存 · {name} + 标签表"), true)
             }
             Err(e) => (format!("保存失败：{e}"), false),
@@ -670,8 +668,8 @@ impl VoxelBase {
                 if v.cancel_stroke() {
                     return true;
                 }
-                let folded = self.open_section != 0
-                    || self.fourd.as_ref().is_some_and(|f| f.show_menu);
+                let folded =
+                    self.open_section != 0 || self.fourd.as_ref().is_some_and(|f| f.show_menu);
                 self.open_section = 0;
                 if let Some(f) = &mut self.fourd {
                     f.show_menu = false;
@@ -2296,23 +2294,19 @@ impl VoxelBase {
         } else {
             0
         };
-        let swell = motion::Motion::playing(&self.motion.notice)
-            .map_or(1.0, |(ph, p)| ph.live_scale(p));
+        let swell =
+            motion::Motion::playing(&self.motion.notice).map_or(1.0, |(ph, p)| ph.live_scale(p));
         let arrive = motion::Motion::playing(&self.motion.arrive);
         // After a save: one ripple along the header's lower edge, from Save.
         let cadence = motion::Motion::playing(&self.motion.cadence).map(|(ph, p)| {
             let w = self.layout().header.w as f32 / self.scale as f32 - 28.0;
             let n = (w / 8.0).max(1.0) as usize;
-            div()
-                .absolute()
-                .left(px(14.0))
-                .bottom(px(3.0))
-                .child(
-                    ui::field(motion::cadence_row(ph, p, n))
-                        .dot(2.0)
-                        .gap(6.0)
-                        .animate(),
-                )
+            div().absolute().left(px(14.0)).bottom(px(3.0)).child(
+                ui::field(motion::cadence_row(ph, p, n))
+                    .dot(2.0)
+                    .gap(6.0)
+                    .animate(),
+            )
         });
         // The path, the image's name settling in when it has just arrived.
         let mut crumbs = ui::probe(div(), ui::Probe::Clip, "crumbs")
@@ -2369,14 +2363,18 @@ impl VoxelBase {
                     .rounded(px(4.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(line(0.06)))
-                    .child(ui::mono(sentence, 10.0).text_color(c(TEXT_3)).whitespace_nowrap())
-                    .child(ui::glyph(&rows, swell).opacity(
-                        if self.session.is_some() && !live {
+                    .child(
+                        ui::mono(sentence, 10.0)
+                            .text_color(c(TEXT_3))
+                            .whitespace_nowrap(),
+                    )
+                    .child(
+                        ui::glyph(&rows, swell).opacity(if self.session.is_some() && !live {
                             0.4
                         } else {
                             1.0
-                        },
-                    ))
+                        }),
+                    )
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.open_section = if this.open_section == 4 { 0 } else { 4 };
                         cx.notify();
@@ -2401,7 +2399,9 @@ impl VoxelBase {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(ui::dots(unsaved.to_string(), 10.0).text_color(c(ui::SIGNAL))),
+                                .child(
+                                    ui::dots(unsaved.to_string(), 10.0).text_color(c(ui::SIGNAL)),
+                                ),
                         )
                     })
                     .tooltip(|_, cx| cx.new(|_| ui::Tip("save".into(), "⌘S".into())).into())
@@ -2467,12 +2467,14 @@ impl VoxelBase {
         let erasing = e.erase && matches!(e.tool, Tool::Paint(_));
         let ring_open = self.menu.is_some();
         rail.child(
-            ui::tool("t-erase", "erase", erasing).tooltip(tip("擦除", "E")).on_click(Self::act(cx, |v| {
-                v.edit.erase = !v.edit.erase;
-                if !matches!(v.edit.tool, Tool::Paint(_)) {
-                    v.edit.tool = Tool::Paint(BrushKind::Sphere);
-                }
-            })),
+            ui::tool("t-erase", "erase", erasing)
+                .tooltip(tip("擦除", "E"))
+                .on_click(Self::act(cx, |v| {
+                    v.edit.erase = !v.edit.erase;
+                    if !matches!(v.edit.tool, Tool::Paint(_)) {
+                        v.edit.tool = Tool::Paint(BrushKind::Sphere);
+                    }
+                })),
         )
         .child(div().flex_1())
         .child(
@@ -2948,9 +2950,7 @@ impl VoxelBase {
             .as_ref()
             .map_or(0, |_| self.viewer.peers.len() + 1);
         // Red dots on the page buttons: what needs a look.
-        let qc_alert = v
-            .topology()
-            .is_some_and(|(t, _)| !t.issues.is_empty());
+        let qc_alert = v.topology().is_some_and(|(t, _)| !t.issues.is_empty());
         let notes_alert = v.notes_for_me() > 0;
         let collab_alert = !v.conflict_groups().is_empty();
         let collab = ui::card()
@@ -2989,12 +2989,8 @@ impl VoxelBase {
             5 => Some(self.page(5, self.qc_card(cx), cx)),
             6 => Some(self.page(6, self.notes_card(cx), cx)),
             4 => Some(self.page(4, collab, cx)),
-            9 if sample => self
-                .course_card()
-                .map(|c| self.page(9, c, cx)),
-            10 if sample => self
-                .profile_card(cx)
-                .map(|c| self.page(10, c, cx)),
+            9 if sample => self.course_card().map(|c| self.page(9, c, cx)),
+            10 if sample => self.profile_card(cx).map(|c| self.page(10, c, cx)),
             _ => None,
         };
         let pager = ui::glass(8.0)
@@ -3100,8 +3096,10 @@ impl VoxelBase {
                             return;
                         }
                         let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-                        let local: Vec<(f32, f32, f64)> =
-                            touches.iter().map(|(x, y, a)| (x - ox, y - oy, *a)).collect();
+                        let local: Vec<(f32, f32, f64)> = touches
+                            .iter()
+                            .map(|(x, y, a)| (x - ox, y - oy, *a))
+                            .collect();
                         // On the ground grid's lattice (24 px, offset 12): every
                         // ground dot coincides with a field dot.
                         let snap = |o: f32| {
@@ -3121,7 +3119,10 @@ impl VoxelBase {
                                 }
                                 let b = gpui::Bounds::new(
                                     bounds.origin
-                                        + gpui::point(px(x + dx - dot / 2.0), px(y + dy - dot / 2.0)),
+                                        + gpui::point(
+                                            px(x + dx - dot / 2.0),
+                                            px(y + dy - dot / 2.0),
+                                        ),
                                     gpui::size(px(dot), px(dot)),
                                 );
                                 window.paint_quad(
@@ -3153,7 +3154,8 @@ impl VoxelBase {
                     if this.fill_touches.len() >= 12 {
                         this.fill_touches.remove(0);
                     }
-                    this.fill_touches.push((p.0, p.1, std::time::Instant::now()));
+                    this.fill_touches
+                        .push((p.0, p.1, std::time::Instant::now()));
                     cx.notify();
                 }
             }))
@@ -3178,7 +3180,12 @@ impl VoxelBase {
                 .items_center()
                 .gap(px(8.0))
                 .text_size(px(12.0))
-                .child(div().w(px(44.0)).flex_none().child(ui::mono(k, 9.0).text_color(c(TEXT_4))))
+                .child(
+                    div()
+                        .w(px(44.0))
+                        .flex_none()
+                        .child(ui::mono(k, 9.0).text_color(c(TEXT_4))),
+                )
                 .child(body)
         };
         let mut card = ui::glass(8.0)
@@ -3227,20 +3234,20 @@ impl VoxelBase {
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .child(
-                                div()
-                                    .size(px(8.0))
-                                    .flex_none()
-                                    .rounded(px(2.0))
-                                    .bg(c(((r as u32) << 16) | ((g as u32) << 8) | b as u32)),
-                            )
+                            .child(div().size(px(8.0)).flex_none().rounded(px(2.0)).bg(c(((r
+                                as u32)
+                                << 16)
+                                | ((g as u32) << 8)
+                                | b as u32)))
                             .child(format!("{label} · {}", v.label_name(label)))
                             .into_any_element()
                     },
                 ));
                 let depth = match v.layer_field() {
                     Some(f) => match f.depth(p) {
-                        Some(d) => format!("第 {} / {} 层 · {:.2}", f.layer(p), f.params().layers, d),
+                        Some(d) => {
+                            format!("第 {} / {} 层 · {:.2}", f.layer(p), f.params().layers, d)
+                        }
                         None => "不在皮层内".into(),
                     },
                     None => "分层未开启 · Y".into(),
@@ -3331,13 +3338,21 @@ impl VoxelBase {
                     .child(ui::mono("mm", 10.0).pb(px(5.0)).text_color(c(TEXT_4)))
                     .child(div().flex_1())
                     .when(!e.overwrite, |d| {
-                        d.child(ui::mono("keep others", 10.0).pb(px(5.0)).text_color(c(TEXT_4)))
+                        d.child(
+                            ui::mono("keep others", 10.0)
+                                .pb(px(5.0))
+                                .text_color(c(TEXT_4)),
+                        )
                     }),
             )
             .child(
-                ui::field(vb_app::dots::DotField::scale(20, lit, vb_app::dots::Ink::Faint(0.14)))
-                    .dot(4.0)
-                    .gap(4.0),
+                ui::field(vb_app::dots::DotField::scale(
+                    20,
+                    lit,
+                    vb_app::dots::Ink::Faint(0.14),
+                ))
+                .dot(4.0)
+                .gap(4.0),
             )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.open_section = if this.open_section == 2 { 0 } else { 2 };
@@ -3407,7 +3422,12 @@ impl VoxelBase {
         let jobs: Vec<Div> = jobs_named.iter().map(|(n, p)| job(n, *p)).collect();
         let jobs_w: f32 = jobs_named
             .iter()
-            .map(|(name, p)| 16.0 + name.chars().count() as f32 * 6.8 + 8.0 + 69.0 + if p.is_some() { 35.0 } else { 0.0 })
+            .map(|(name, p)| {
+                16.0 + name.chars().count() as f32 * 6.8
+                    + 8.0
+                    + 69.0
+                    + if p.is_some() { 35.0 } else { 0.0 }
+            })
             .sum();
         let e = &v.edit;
         let hints: &[(&str, &str)] = match e.tool {
@@ -3423,13 +3443,15 @@ impl VoxelBase {
                 ("e", "erase"),
                 ("space", "ring"),
             ],
-            Tool::Grow | Tool::Shrink => &[
-                ("left", "push border"),
-                ("[ ]", "size"),
+            Tool::Grow | Tool::Shrink => {
+                &[("left", "push border"), ("[ ]", "size"), ("space", "ring")]
+            }
+            Tool::Fill => &[("left", "fill"), ("d", "2d / 3d"), ("space", "ring")],
+            Tool::Lasso => &[
+                ("left drag", "lasso"),
+                ("z", "interpolate"),
                 ("space", "ring"),
             ],
-            Tool::Fill => &[("left", "fill"), ("d", "2d / 3d"), ("space", "ring")],
-            Tool::Lasso => &[("left drag", "lasso"), ("z", "interpolate"), ("space", "ring")],
         };
         // Never wider than the window: background work first, then the
         // version, then as many gestures as fit (from the first).
@@ -3623,14 +3645,19 @@ impl VoxelBase {
                 })
                 .child(div().flex_1())
                 .when(show_scale, |d| d.child(on_hover(self.zoom_scale(i, cx))))
-                .when(show_fit, |d| d.child(on_hover(div().child(self.zoom_fit(i, cx)))))
+                .when(show_fit, |d| {
+                    d.child(on_hover(div().child(self.zoom_fit(i, cx))))
+                })
                 .children(tilt.map(|t| ui::dots(t, 12.0).text_color(c(TEXT)).flex_none()))
                 .children(label.map(|l| {
                     // A fixed slot, right-aligned: "1×" and "16×" take the
                     // same room, so the controls to its left never move.
-                    div().w(px(ZOOM_SLOT)).flex_none().flex().justify_end().child(
-                        ui::dots(l, 12.0).text_color(c(if zoomed { TEXT } else { TEXT_4 })),
-                    )
+                    div()
+                        .w(px(ZOOM_SLOT))
+                        .flex_none()
+                        .flex()
+                        .justify_end()
+                        .child(ui::dots(l, 12.0).text_color(c(if zoomed { TEXT } else { TEXT_4 })))
                 }))
                 .children(run)
                 .when(busy, |d| {
@@ -3638,16 +3665,15 @@ impl VoxelBase {
                     // strip's bottom edge, no words.
                     let n = ((fw - 20.0) / 5.0).max(1.0) as usize;
                     d.child(
-                        div()
-                            .absolute()
-                            .left(px(10.0))
-                            .bottom(px(1.0))
-                            .child(
-                                ui::field(vb_app::dots::DotField::wave(n, motion::breath_phase(ui::clock())))
-                                    .dot(2.0)
-                                    .gap(3.0)
-                                    .animate(),
-                            ),
+                        div().absolute().left(px(10.0)).bottom(px(1.0)).child(
+                            ui::field(vb_app::dots::DotField::wave(
+                                n,
+                                motion::breath_phase(ui::clock()),
+                            ))
+                            .dot(2.0)
+                            .gap(3.0)
+                            .animate(),
+                        ),
                     )
                 });
             let mut frame = ui::probe(div(), ui::Probe::Panel, format!("frame-{i}"))
@@ -3724,11 +3750,20 @@ impl VoxelBase {
                 .panes
                 .iter()
                 .map(|(p, r, _)| (format!("image-{p:?}"), *r))
-                .chain(self.surface.as_ref().map(|(r, _)| ("image-3d".to_string(), *r)));
+                .chain(
+                    self.surface
+                        .as_ref()
+                        .map(|(r, _)| ("image-3d".to_string(), *r)),
+                );
             for (id, r) in rects {
                 out.push(
                     ui::probe(
-                        div().absolute().left(lp(r.x)).top(lp(r.y)).w(lp(r.w)).h(lp(r.h)),
+                        div()
+                            .absolute()
+                            .left(lp(r.x))
+                            .top(lp(r.y))
+                            .w(lp(r.w))
+                            .h(lp(r.h)),
                         ui::Probe::Image,
                         id,
                     )
@@ -3802,7 +3837,9 @@ impl VoxelBase {
             .rounded(px(3.0))
             .cursor_pointer()
             .when(fit, |d| d.bg(c(TEXT)).text_color(c(INK)))
-            .when(!fit, |d| d.text_color(c(TEXT_2)).hover(|s| s.bg(line(0.08))))
+            .when(!fit, |d| {
+                d.text_color(c(TEXT_2)).hover(|s| s.bg(line(0.08)))
+            })
             .child(ui::mono("fit", 9.0))
             .on_click(Self::act(cx, |v| v.reset_view()))
     }
@@ -4061,9 +4098,8 @@ impl Render for VoxelBase {
         let toast = self.toast.as_ref().map(|(text, ok, serial)| {
             // Over the inspector column, never over the images.
             let right = vb_app::chrome::MARGIN as f32;
-            let bottom = (vb_app::chrome::MARGIN
-                + vb_app::chrome::FOOTER_H
-                + vb_app::chrome::GAP) as f32;
+            let bottom =
+                (vb_app::chrome::MARGIN + vb_app::chrome::FOOTER_H + vb_app::chrome::GAP) as f32;
             div()
                 .absolute()
                 .right(px(right))
@@ -4371,8 +4407,7 @@ impl VoxelBase {
         let (id, who, text, serial) = self.ask.clone()?;
         // Over the inspector column, never over the images.
         let right = vb_app::chrome::MARGIN as f32;
-        let top =
-            (vb_app::chrome::MARGIN + vb_app::chrome::HEADER_H + vb_app::chrome::GAP) as f32;
+        let top = (vb_app::chrome::MARGIN + vb_app::chrome::HEADER_H + vb_app::chrome::GAP) as f32;
         Some(
             div()
                 .absolute()
@@ -4457,10 +4492,7 @@ impl VoxelBase {
             h: (2.0 * r).round() as u32,
         };
         let frosted = |r: Rect| (r, ui::rgb8(ui::FROSTED));
-        let mut rects = vec![
-            frosted(layout.header),
-            frosted(layout.rail),
-        ];
+        let mut rects = vec![frosted(layout.header), frosted(layout.rail)];
         rects.extend(layout.frames.iter().map(|f| (*f, ui::rgb8(SURFACE))));
         rects.push((layout.surface, [2, 2, 2]));
         let scene = vb_app::backdrop::Scene {

@@ -19,9 +19,9 @@ use gpui::prelude::FluentBuilder;
 use vb_app::dots::{DotField, Ink};
 
 use gpui::{
-    AnyElement, AssetSource, Div, ElementId, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Svg, canvas, div, point, px, rgba, size, svg,
+    AnyElement, AssetSource, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled, Svg, canvas,
+    div, point, px, rgba, size, svg,
 };
 
 // --- Probes (UI lint) -------------------------------------------------------
@@ -148,15 +148,12 @@ pub fn text_probe(label: String, gap: f32) -> Option<(AnyElement, AnyElement)> {
     }
     let cell = std::rc::Rc::new(std::cell::Cell::new(None::<gpui::Bounds<gpui::Pixels>>));
     let c2 = cell.clone();
-    let start = canvas(
-        |_, _, _| (),
-        move |bounds, _, _, _| cell.set(Some(bounds)),
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-    .into_any_element();
+    let start = canvas(|_, _, _| (), move |bounds, _, _, _| cell.set(Some(bounds)))
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element();
     let end = canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -310,7 +307,11 @@ pub fn mono(text: impl Into<SharedString>, size_px: f32) -> Div {
 
 /// [`mono`] with each character at its own opacity (`alpha(index)`): a
 /// label settling letter by letter.
-pub fn mono_settling(text: impl Into<SharedString>, size_px: f32, alpha: impl Fn(usize) -> f32) -> Div {
+pub fn mono_settling(
+    text: impl Into<SharedString>,
+    size_px: f32,
+    alpha: impl Fn(usize) -> f32,
+) -> Div {
     let text = text.into().to_uppercase();
     let gap = size_px * 0.08;
     let (start, end) = text_probe(text.clone(), gap).unzip();
@@ -584,7 +585,13 @@ pub fn dot_bar(frac: f32, n: usize, d: f32) -> Dots {
 /// Indeterminate activity: five dots pulsing in a wave (on the shared
 /// clock, so every busy indicator moves together).
 pub fn march() -> Dots {
-    field(DotField::wave(5, vb_app::rhythm::TEMPO.beats(clock()) / 2.0)).dot(4.0).gap(3.0).animate()
+    field(DotField::wave(
+        5,
+        vb_app::rhythm::TEMPO.beats(clock()) / 2.0,
+    ))
+    .dot(4.0)
+    .gap(3.0)
+    .animate()
 }
 
 // --- Dot fields -------------------------------------------------------------
@@ -595,7 +602,9 @@ pub fn march() -> Dots {
 /// Seconds since the shell started: the one clock all dot motion runs on.
 pub fn clock() -> f64 {
     static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+    T0.get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
 }
 
 /// The colour of a dot.
@@ -660,7 +669,10 @@ fn paint_dot(
         Shape::Square if form.angle.abs() < 1e-3 => {
             window.paint_quad(gpui::fill(b, colour).corner_radii(px(d * 0.12)))
         }
-        Shape::Square => polygon(window, &[(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]),
+        Shape::Square => polygon(
+            window,
+            &[(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)],
+        ),
         Shape::Diamond => polygon(window, &[(0.0, -0.6), (0.6, 0.0), (0.0, 0.6), (-0.6, 0.0)]),
         Shape::Ring => window.paint_quad(gpui::quad(
             b,
@@ -670,10 +682,19 @@ fn paint_dot(
             colour,
             gpui::BorderStyle::Solid,
         )),
-        Shape::Dash => polygon(window, &[(-0.8, -0.18), (0.8, -0.18), (0.8, 0.18), (-0.8, 0.18)]),
+        Shape::Dash => polygon(
+            window,
+            &[(-0.8, -0.18), (0.8, -0.18), (0.8, 0.18), (-0.8, 0.18)],
+        ),
         Shape::Cross => {
-            polygon(window, &[(-0.6, -0.14), (0.6, -0.14), (0.6, 0.14), (-0.6, 0.14)]);
-            polygon(window, &[(-0.14, -0.6), (0.14, -0.6), (0.14, 0.6), (-0.14, 0.6)]);
+            polygon(
+                window,
+                &[(-0.6, -0.14), (0.6, -0.14), (0.6, 0.14), (-0.6, 0.14)],
+            );
+            polygon(
+                window,
+                &[(-0.14, -0.6), (0.14, -0.6), (0.14, 0.6), (-0.14, 0.6)],
+            );
         }
     }
 }
@@ -759,7 +780,11 @@ impl Dots {
     pub fn extent(&self) -> (f32, f32) {
         let f = &self.field;
         let span = |n: usize, g: f32| {
-            if n == 0 { 0.0 } else { n as f32 * self.dot + (n - 1) as f32 * g }
+            if n == 0 {
+                0.0
+            } else {
+                n as f32 * self.dot + (n - 1) as f32 * g
+            }
         };
         (span(f.cols, self.gap.0), span(f.rows, self.gap.1))
     }
@@ -790,7 +815,11 @@ impl gpui::RenderOnce for Dots {
                     // Centre of the dot, relative to the element.
                     let (x, y) = match arc {
                         Some(a) => {
-                            let t = if n > 1 { k as f32 / (n - 1) as f32 } else { 0.0 };
+                            let t = if n > 1 {
+                                k as f32 / (n - 1) as f32
+                            } else {
+                                0.0
+                            };
                             let ang = (a.start_deg + a.sweep_deg * t).to_radians();
                             (a.cx + a.r * ang.cos(), a.cy + a.r * ang.sin())
                         }
@@ -906,7 +935,10 @@ pub fn dot_grid(drift: Option<f64>) -> impl IntoElement {
 /// Nothing's Glyph as ambient status: rows of dots in a hairline box.
 /// `swell` > 1 grows the red dots (NOTICE) and keeps redrawing.
 pub fn glyph(rows: &[Vec<Ink>], swell: f32) -> Div {
-    let dots = field(DotField::rows(rows)).dot(4.0).gap(2.0).live_scale(swell);
+    let dots = field(DotField::rows(rows))
+        .dot(4.0)
+        .gap(2.0)
+        .live_scale(swell);
     div()
         .px(px(6.0))
         .py(px(4.0))

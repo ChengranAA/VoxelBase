@@ -117,19 +117,32 @@ impl Layout {
     ) -> Self {
         use chrome::*;
         let s = scale;
+        // Every edge on a whole logical pixel that is also a whole device
+        // pixel: the toolkit rounds layout to logical pixels, and an image
+        // moved or stretched by a fraction of a pixel is resampled (half
+        // pixels, smeared voxel edges). At scale 1.5 that is every 2
+        // logical px, at 1.25 every 4.
+        let unit = (1..=8)
+            .map(|n| n as f64)
+            .find(|n| ((n * s) - (n * s).round()).abs() < 1e-6)
+            .unwrap_or(1.0);
+        let snap = |d: f64| ((d / s / unit).round() * unit * s).round();
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            Rect::from_f(snap(x0), snap(y0), snap(x1), snap(y1))
+        };
         let (w, h) = (width as f64, height as f64);
         let m = MARGIN * s;
         let g = GAP * s;
         let t = top_inset * s;
-        let header = Rect::from_f(m, t + m, w - m, t + m + HEADER_H * s);
+        let header = rect(m, t + m, w - m, t + m + HEADER_H * s);
         let top = t + m + HEADER_H * s + g;
-        let footer = Rect::from_f(m, h - m - FOOTER_H * s, w - m, h - m);
+        let footer = rect(m, h - m - FOOTER_H * s, w - m, h - m);
         let bottom = h - m - FOOTER_H * s - g;
-        let rail = Rect::from_f(m, top, m + RAIL_W * s, bottom);
-        let inspector = Rect::from_f(w - m - INSPECTOR_W * s, top, w - m, bottom);
+        let rail = rect(m, top, m + RAIL_W * s, bottom);
+        let inspector = rect(w - m - INSPECTOR_W * s, top, w - m, bottom);
         let dx0 = m + RAIL_W * s + g;
         let drawer_w = if drawer { DRAWER_W * s } else { 0.0 };
-        let drawer = Rect::from_f(dx0, top, dx0 + drawer_w, if drawer { bottom } else { top });
+        let drawer = rect(dx0, top, dx0 + drawer_w, if drawer { bottom } else { top });
         let vx0 = if drawer_w > 0.0 {
             dx0 + drawer_w + g
         } else {
@@ -138,9 +151,9 @@ impl Layout {
         let vx1 = w - m - INSPECTOR_W * s - g;
         let tl = timeline * s;
         let timeline = if tl > 0.0 {
-            Rect::from_f(vx0, bottom - tl, vx1, bottom)
+            rect(vx0, bottom - tl, vx1, bottom)
         } else {
-            Rect::from_f(vx0, bottom, vx1, bottom)
+            rect(vx0, bottom, vx1, bottom)
         };
         let (vy0, vy1) = (top, if tl > 0.0 { bottom - tl - g } else { bottom });
         let cw = ((vx1 - vx0 - g) / 2.0).max(0.0);
@@ -148,7 +161,7 @@ impl Layout {
         let cell = |col: f64, row: f64| {
             let x0 = vx0 + col * (cw + g);
             let y0 = vy0 + row * (chh + g);
-            Rect::from_f(x0, y0, x0 + cw, y0 + chh)
+            rect(x0, y0, x0 + cw, y0 + chh)
         };
         let frames = [
             cell(0.0, 0.0),
@@ -158,7 +171,7 @@ impl Layout {
         ];
         let image = |f: Rect| {
             let b = PANE_BORDER * s;
-            Rect::from_f(
+            rect(
                 f.x as f64 + b,
                 f.y as f64 + PANE_HEAD * s,
                 (f.x + f.w) as f64 - b,
@@ -214,10 +227,7 @@ mod tests {
         assert_eq!(l.drawer.w, 0);
         // With the navigator open the views start after it.
         let d = Layout::with_drawer(1440, 900, 1.0, true);
-        assert_eq!(
-            d.drawer,
-            r(64, 60, 300, 800)
-        );
+        assert_eq!(d.drawer, r(64, 60, 300, 800));
         assert_eq!(d.frames[0].x, 372);
         assert_eq!(d.frames[1].x + d.frames[1].w, 1144);
         assert_eq!(ax.w, l.frames[0].w - 2);

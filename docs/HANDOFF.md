@@ -296,6 +296,7 @@ cargo test --workspace                          # 全部测试
 cargo test -p vb-app --test headless            # 无界面行为测试；VB_SCENARIOS=400 跑更多种子
 VB_GUI_TEST=1 cargo test -p vb-app --test gui     # GUI 端到端（需要 Xvfb、xdotool、ImageMagick）
 VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint # 界面 lint：截断、拥挤、跳动、遮挡、点不到、Esc 回不去（DESIGN §14.8）
+VB_GUI_TEST=1 cargo test -p vb-app --test pixels  # 渲染可信：1/1.5/2 倍屏下屏幕逐像素等于渲染（DESIGN §14.9）
 cargo clippy --workspace --all-targets
 cargo run --release -p vb-app -- <image|folder> [--labels rim.nii.gz]
 cargo run --release -p vb-app -- --phantom      # 体模
@@ -444,7 +445,11 @@ cargo run --release -p vb-app -- --screenshot out.png --size 1440x900
   - 推荐：预备区的"铁屑"扰动；所有等待波改成大小起伏。
   - 可选：字标变形、换文件的短划跑动、@我 的红环、保存的环形涟漪。
 
-### 7.8 之后（路线图，未设计）
+### 7.8 渲染可信 —— **已完成**
+
+见 DESIGN §14.9。原则：视图里显示的像素必须逐个等于渲染结果。以后凡是改渲染、布局或视图几何，都要跑 `VB_GUI_TEST=1 cargo test -p vb-app --test pixels`。
+
+### 7.9 之后（路线图，未设计）
 
 - 协作 QC；
 - instacorr；

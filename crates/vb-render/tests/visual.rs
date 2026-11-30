@@ -21,11 +21,11 @@ use vb_render::{
 use vb_seg::{LabelVolume, Replica, brush};
 use vb_store::MemoryPyramid;
 
-/// Allowed per-channel difference and fraction of pixels allowed to exceed it.
-/// Nearest-neighbour lookups can flip at exact voxel boundaries when a GPU
-/// fuses multiply-adds, so a tiny fraction of pixels may differ.
-const TOL: u8 = 2;
-const MAX_BAD_FRACTION: f64 = 0.002;
+/// Allowed per-channel difference and fraction of pixels allowed to exceed
+/// it: none. Voxel lookups break ties the same way on the GPU and the CPU
+/// (`ROUND` in shade.rs and slice.wgsl), so the two must agree exactly.
+const TOL: u8 = 1;
+const MAX_BAD_FRACTION: f64 = 0.0;
 
 fn phantom() -> (Volume<f32>, Volume<u16>) {
     vb_core::synthetic::mp2rage_phantom()

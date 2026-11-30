@@ -1,5 +1,12 @@
 //! Oblique slices: each pane's plane can be tilted around the crosshair.
 //!
+//! Untilted, a pane cuts along the voxel grid, not the world axes: each
+//! world axis of the pane's standard orientation is replaced by the voxel
+//! axis closest to it. Scanner volumes are usually a little rotated; cut
+//! along world axes, a slice would run across voxel layers and show
+//! staircase edges and half pixels. Along the grid every voxel shows as a
+//! clean square. (Without rotation the two are the same.)
+//!
 //! A pane keeps a rotation applied to its standard orientation (axial,
 //! coronal, sagittal). Tilting rotates about the pane's own screen axes, so
 //! dragging right turns the plane like a page around its vertical line.
@@ -44,6 +51,39 @@ pub(crate) fn base_frame(plane: Plane) -> ([f64; 3], [f64; 3], [f64; 3]) {
     }
 }
 
+/// The voxel axes of `a`: world direction (unit) and length (mm) of each.
+pub(crate) fn voxel_axes(a: &vb_core::Affine) -> [([f64; 3], f64); 3] {
+    std::array::from_fn(|i| {
+        let c = [a.0[0][i], a.0[1][i], a.0[2][i]];
+        let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt().max(1e-12);
+        (c.map(|x| x / l), l)
+    })
+}
+
+/// A pane's standard frame on the voxel grid: right, down and normal, each
+/// the voxel axis closest to the world axis it replaces (pointing the same
+/// way), and which voxel axis each one is.
+pub(crate) fn aligned_frame(a: &vb_core::Affine, plane: Plane) -> ([[f64; 3]; 3], [usize; 3]) {
+    let (u0, v0, n0) = base_frame(plane);
+    let axes = voxel_axes(a);
+    let mut used = [false; 3];
+    let mut pick = |w: [f64; 3]| {
+        let (i, d) = (0..3)
+            .filter(|&i| !used[i])
+            .map(|i| (i, dot(axes[i].0, w)))
+            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+            .expect("three axes");
+        used[i] = true;
+        let s = if d < 0.0 { -1.0 } else { 1.0 };
+        (axes[i].0.map(|x| x * s), i)
+    };
+    // The normal first: the slice direction matters most.
+    let (n, kn) = pick(n0);
+    let (u, ku) = pick(u0);
+    let (v, kv) = pick(v0);
+    ([u, v, n], [ku, kv, kn])
+}
+
 fn index(plane: Plane) -> usize {
     match plane {
         Plane::Axial => 0,
@@ -58,7 +98,7 @@ const DRAG_RATE: f64 = 0.005;
 impl Viewer {
     /// The pane's current screen axes (right, down) and normal, world.
     pub fn pane_frame(&self, plane: Plane) -> ([f64; 3], [f64; 3], [f64; 3]) {
-        let (u, v, n) = base_frame(plane);
+        let ([u, v, n], _) = aligned_frame(&self.image.affine(), plane);
         let r = &self.tilt[index(plane)];
         (apply(r, u), apply(r, v), apply(r, n))
     }
@@ -70,7 +110,7 @@ impl Viewer {
 
     /// Angle between the pane's plane and its standard orientation, degrees.
     pub fn tilt_degrees(&self, plane: Plane) -> f64 {
-        let n0 = base_frame(plane).2;
+        let n0 = aligned_frame(&self.image.affine(), plane).0[2];
         dot(n0, self.plane_normal(plane))
             .clamp(-1.0, 1.0)
             .acos()

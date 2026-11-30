@@ -155,6 +155,7 @@ impl VoxelBase {
                     };
                     v.set_layer_params(p);
                 }
+                ShellCmd::ToggleVoxelGrid => v.voxel_grid = !v.voxel_grid,
                 ShellCmd::ZoomIn => v.zoom_by(1.25),
                 ShellCmd::ZoomOut => v.zoom_by(0.8),
                 ShellCmd::About => {

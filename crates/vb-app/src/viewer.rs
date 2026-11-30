@@ -72,6 +72,9 @@ pub struct Viewer {
     pub colormap: Colormap,
     pub label_opacity: f32,
     pub show_labels: bool,
+    /// Dark lines between voxels when zoomed far in. Off by default: they
+    /// change the pixels of the image.
+    pub voxel_grid: bool,
     pub edit: EditSettings,
     /// Last pointer position over a pane (device px), for the brush outline.
     pub hover: Option<(f64, f64)>,
@@ -208,6 +211,7 @@ impl Viewer {
             colormap: Colormap::Gray,
             label_opacity: 0.45,
             show_labels: true,
+            voxel_grid: false,
             edit: EditSettings::default(),
             hover: None,
             peers: BTreeMap::new(),
@@ -250,7 +254,9 @@ impl Viewer {
             n,
             dot([0, 1, 2].map(|a| self.cursor[a] - self.pan[a]), n),
         );
-        let mm = self.extent / (rect.w.min(rect.h).max(1) as f64) / self.zoom;
+        let mut mm = self.extent / (rect.w.min(rect.h).max(1) as f64) / self.zoom;
+        let mut center = center;
+        self.snap_to_pixels(plane, rect, &mut mm, &mut center);
         let mut v = View::oblique(center, u, vv, mm, rect.w.max(1), rect.h.max(1));
         v.window = self.window;
         v.colormap = self.colormap;
@@ -268,9 +274,55 @@ impl Viewer {
             .cloned()
             .fold(f64::INFINITY, f64::min)
             / mm;
-        v.voxel_grid = (((px_per_voxel - 8.0) / 4.0).clamp(0.0, 1.0) * 0.35) as f32;
+        v.voxel_grid = if self.voxel_grid {
+            (((px_per_voxel - 8.0) / 4.0).clamp(0.0, 1.0) * 0.35) as f32
+        } else {
+            0.0
+        };
         v.crosshair = Some(self.cursor);
         v
+    }
+
+    /// Zoomed in on an untilted pane with square in-plane voxels: make
+    /// every voxel a whole number of pixels across and put voxel
+    /// boundaries on pixel edges, so each voxel is the same clean square
+    /// (no voxels a pixel wider than their neighbours, no pixel split
+    /// between two voxels). Changes the zoom by under half a pixel per
+    /// voxel and moves the view by under half a pixel. At the fitted view
+    /// (zoom 1) the whole slice must fit, so it is left as is.
+    fn snap_to_pixels(&self, plane: Plane, rect: crate::Rect, mm: &mut f64, center: &mut [f64; 3]) {
+        if self.zoom <= 1.0 + 1e-9 || self.is_oblique(plane) {
+            return;
+        }
+        let a = self.image.affine();
+        let Some(inv) = a.inverse() else { return };
+        let (_, [ku, kv, _]) = crate::oblique::aligned_frame(&a, plane);
+        let axes = crate::oblique::voxel_axes(&a);
+        let (su, sv) = (axes[ku].1, axes[kv].1);
+        if (su - sv).abs() > 0.01 * su.max(sv) {
+            return;
+        }
+        let ppv = su / *mm;
+        if ppv < 1.5 {
+            return;
+        }
+        let k = ppv.round();
+        *mm = su / k;
+        let (u, v, _) = self.pane_frame(plane);
+        let mut c = inv.apply(*center);
+        for (ax, dir, px) in [(ku, u, rect.w), (kv, v, rect.h)] {
+            // Voxel coordinate along `ax` at the view's first pixel edge;
+            // boundaries (j − ½) must land on whole pixels from there.
+            let sign = if dot(dir, axes[ax].0) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            let e0 = c[ax] - sign * (px as f64 / 2.0) / k;
+            let snapped = ((e0 + 0.5) * k).round() / k - 0.5;
+            c[ax] += snapped - e0;
+        }
+        *center = a.apply(c);
     }
 
     /// World point under device pixel `(x, y)`, with the pane it is in.
@@ -386,9 +438,20 @@ impl Viewer {
         self.cursor = self.clamp_to_volume(add(
             self.cursor,
             self.plane_normal(plane),
-            slices as f64 * self.step,
+            slices as f64 * self.slice_step(plane),
         ));
         true
+    }
+
+    /// One slice of `plane`: the voxel size along its normal when it cuts
+    /// along the grid, else the smallest voxel size.
+    pub fn slice_step(&self, plane: Plane) -> f64 {
+        if self.is_oblique(plane) {
+            return self.step;
+        }
+        let a = self.image.affine();
+        let (_, [_, _, kn]) = crate::oblique::aligned_frame(&a, plane);
+        crate::oblique::voxel_axes(&a)[kn].1
     }
 
     /// Largest world extent of the volume (plus 5 %), mm.
@@ -489,6 +552,20 @@ impl Viewer {
         let d = [0, 1, 2].map(|a| self.pan[a] - w[a]);
         let (du, dv) = (dot(d, u), dot(d, v));
         self.pan = [0, 1, 2].map(|a| self.pan[a] + k * (du * u[a] + dv * v[a]));
+        // Whole pixels per voxel (snap_to_pixels) makes the real zoom a
+        // little off the asked one: correct the pan with the view as it is
+        // drawn, so the point under the pointer stays put.
+        for _ in 0..3 {
+            let Some((_, now)) = self.world_at(layout, x, y) else {
+                break;
+            };
+            let e = [0, 1, 2].map(|a| w[a] - now[a]);
+            let (eu, ev) = (dot(e, u), dot(e, v));
+            if eu.abs() + ev.abs() < 1e-9 {
+                break;
+            }
+            self.pan = [0, 1, 2].map(|a| self.pan[a] + eu * u[a] + ev * v[a]);
+        }
     }
 
     /// Centre the panes (in `plane`) on world point `w`, keeping the zoom.
@@ -997,18 +1074,158 @@ pub(crate) mod tests {
     fn clicking_moves_crosshair_within_the_plane() {
         let mut v = viewer();
         let l = Layout::new(1200, 900);
-        let z0 = v.cursor[2];
         let (_, r) = l.panes[0]; // axial
+        // The axial pane cuts along the (rotated) voxel grid: a click stays
+        // on the same voxel layer, i.e. at the same distance along the
+        // pane's normal.
+        let (u, vv, n) = v.pane_frame(Plane::Axial);
+        let before = v.cursor;
+        let k0 = v.cursor_voxel().unwrap()[2];
         assert!(v.point(&l, (r.x + r.w / 2 + 40) as f64, (r.y + r.h / 2 - 20) as f64));
-        assert_eq!(v.cursor[2], z0, "axial click keeps z");
+        let d = [0, 1, 2].map(|a| v.cursor[a] - before[a]);
+        assert!(dot(d, n).abs() < 1e-9, "axial click stays in the plane");
+        assert_eq!(v.cursor_voxel().unwrap()[2], k0, "and on the voxel layer");
         let mm = v.view(Plane::Axial, r).mm_per_pixel;
-        assert!((v.cursor[0] - (v.pan[0] + 40.5 * mm)).abs() < mm);
-        assert!(v.cursor[1] > v.pan[1], "up on screen is anterior");
+        let p = [0, 1, 2].map(|a| v.cursor[a] - v.pan[a]);
+        assert!((dot(p, u) - 40.5 * mm).abs() < mm, "right on screen is +u");
+        assert!(dot(p, vv) < 0.0, "up on screen is anterior");
         let view = v.view(Plane::Axial, r);
         assert_eq!(
             view.world_to_pixel(v.cursor),
             ((r.w / 2 + 40) as i64, (r.h / 2 - 20) as i64)
         );
+    }
+
+    /// A checkerboard volume, rotated 12° about z (like a tilted scan),
+    /// with 0.8 mm voxels.
+    fn tilted_checkerboard() -> Viewer {
+        use vb_core::{Affine, Dims, Volume};
+        let dims = Dims([40, 36, 30]);
+        let (sn, cs) = (12f64.to_radians().sin(), 12f64.to_radians().cos());
+        let sp = 0.8;
+        let affine = Affine([
+            [cs * sp, -sn * sp, 0.0, -10.0],
+            [sn * sp, cs * sp, 0.0, 5.0],
+            [0.0, 0.0, sp, 3.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        let mut data = vec![0.0f32; dims.len()];
+        for k in 0..30 {
+            for j in 0..36 {
+                for i in 0..40 {
+                    data[i + 40 * (j + 36 * k)] = 300.0 + ((i + j + k) % 2) as f32 * 700.0;
+                }
+            }
+        }
+        let mut v = Viewer::new(Volume { dims, affine, data }, None);
+        v.window = (0.0, 1000.0);
+        v
+    }
+
+    /// Lengths of runs of equal pixels along a line, inside the volume
+    /// (black is outside), without the runs cut by the volume's or the
+    /// view's edge.
+    fn runs(px: impl Iterator<Item = [u8; 4]>) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut seg: Vec<usize> = Vec::new();
+        let mut last: Option<[u8; 4]> = None;
+        let mut flush = |seg: &mut Vec<usize>| {
+            if seg.len() > 2 {
+                out.extend_from_slice(&seg[1..seg.len() - 1]);
+            }
+            seg.clear();
+        };
+        for p in px {
+            if p[..3] == [0, 0, 0] {
+                flush(&mut seg);
+                last = None;
+                continue;
+            }
+            if Some(p) == last {
+                *seg.last_mut().unwrap() += 1;
+            } else {
+                seg.push(1);
+                last = Some(p);
+            }
+        }
+        flush(&mut seg);
+        out
+    }
+
+    #[test]
+    fn every_voxel_is_the_same_clean_square() {
+        // Zoomed in, every voxel must cover exactly k × k pixels, its edges
+        // straight (the pane cuts along the voxel grid, not across it) and
+        // on pixel boundaries, in every pane, at many zooms.
+        let mut v = tilted_checkerboard();
+        let l = Layout::new(1000, 800);
+        for zoom in [1.6, 2.0, 2.7, 3.3, 4.0, 6.5, 9.0, 13.0] {
+            v.zoom = zoom;
+            for (plane, r) in l.panes {
+                let mut view = v.view(plane, r);
+                view.crosshair = None;
+                let img = vb_render::render_cpu(&*v.image, None, &view);
+                let k = (0.8 / view.mm_per_pixel).round() as usize;
+                assert!(
+                    (0.8 / view.mm_per_pixel - k as f64).abs() < 1e-9,
+                    "{plane:?} at {zoom}×: {} px per voxel",
+                    0.8 / view.mm_per_pixel
+                );
+                let at = |x: u32, y: u32| {
+                    let i = (4 * (y * img.width + x)) as usize;
+                    [
+                        img.rgba[i],
+                        img.rgba[i + 1],
+                        img.rgba[i + 2],
+                        img.rgba[i + 3],
+                    ]
+                };
+                let mut edges: Option<Vec<usize>> = None;
+                for y in (0..img.height).step_by(7) {
+                    let row = runs((0..img.width).map(|x| at(x, y)));
+                    assert!(
+                        row.iter().all(|&n| n == k),
+                        "{plane:?} at {zoom}× row {y}: runs {row:?}, want {k}"
+                    );
+                    // Straight edges: every row changes colour at the same x.
+                    let e: Vec<usize> = (1..img.width)
+                        .filter(|&x| at(x, y) != at(x - 1, y))
+                        .map(|x| x as usize)
+                        .collect();
+                    if let Some(prev) = &edges {
+                        assert_eq!(&e, prev, "{plane:?} at {zoom}×: edges move between rows");
+                    }
+                    edges = Some(e);
+                }
+                for x in (0..img.width).step_by(7) {
+                    let col = runs((0..img.height).map(|y| at(x, y)));
+                    assert!(
+                        col.iter().all(|&n| n == k),
+                        "{plane:?} at {zoom}× column {x}: runs {col:?}, want {k}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn panes_cut_along_the_voxel_grid() {
+        let v = tilted_checkerboard();
+        let a = v.image.affine();
+        let axes = crate::oblique::voxel_axes(&a);
+        for (plane, want) in [
+            (Plane::Axial, [0, 1, 2]),
+            (Plane::Coronal, [0, 2, 1]),
+            (Plane::Sagittal, [1, 2, 0]),
+        ] {
+            let (frame, idx) = crate::oblique::aligned_frame(&a, plane);
+            assert_eq!(idx, want, "{plane:?}");
+            for (k, f) in frame.iter().enumerate() {
+                assert!((dot(*f, axes[idx[k]].0).abs() - 1.0).abs() < 1e-12);
+            }
+            // One scroll step is one voxel along the normal.
+            assert!((v.slice_step(plane) - 0.8).abs() < 1e-12);
+        }
     }
 
     #[test]

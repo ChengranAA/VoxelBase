@@ -56,7 +56,9 @@ const ROW_GAP: f32 = 10.0;
 /// Height of the sample-mode timeline `width` logical px wide: padding,
 /// the first row, and as many rows of dots as `frames` need.
 pub(crate) fn timeline_height(width: f64, frames: usize) -> f64 {
-    let per_row = ((width - 2.0 * PAD_X as f64) / PITCH as f64).floor().max(1.0) as usize;
+    let per_row = ((width - 2.0 * PAD_X as f64) / PITCH as f64)
+        .floor()
+        .max(1.0) as usize;
     let rows = frames.div_ceil(per_row).max(1);
     (2.0 * PAD_Y + ROW_H + ROW_GAP) as f64 + rows as f64 * PITCH as f64
 }

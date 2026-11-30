@@ -589,7 +589,9 @@ impl VoxelBase {
                     .child(div().flex_1())
                     .child(
                         ui::field(vb_app::dots::DotField::row(
-                            idx.iter().take(8).map(|&i| status_ink(status(&ws.images[i]))),
+                            idx.iter()
+                                .take(8)
+                                .map(|&i| status_ink(status(&ws.images[i]))),
                         ))
                         .gap(3.0),
                     )
@@ -769,9 +771,7 @@ impl VoxelBase {
         if let Some(p) = opening {
             // Dot progress bar while converting into the brick cache.
             let n = 24;
-            row = row
-                .pb(px(6.0))
-                .child(ui::dot_bar(p, n, 5.0).gap(3.0));
+            row = row.pb(px(6.0)).child(ui::dot_bar(p, n, 5.0).gap(3.0));
         }
         if current {
             row = row.bg(c(TEXT)).text_color(c(INK));

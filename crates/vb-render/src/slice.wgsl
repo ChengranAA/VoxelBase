@@ -36,6 +36,9 @@ struct Params {
 const CROSSHAIR = vec3<f32>(0.784, 0.063, 0.180);
 const CROSSHAIR_ALPHA = 0.85;
 
+// Nearest-voxel rounding, just over a half: see ROUND in shade.rs.
+const ROUND: f32 = 0.500244140625;
+
 fn colormap(code: u32, t: f32) -> vec3<f32> {
     if code == 1u {
         return clamp(vec3<f32>(3.0 * t, 3.0 * t - 1.0, 3.0 * t - 2.0), vec3(0.0), vec3(1.0));
@@ -77,7 +80,7 @@ fn sample(c: vec3<f32>, vox0: vec3<u32>) -> f32 {
             let s = f32(1u << l);
             let t = (s - 1.0) / 2.0;
             let d = vec3<f32>(p.ldims[l].xyz);
-            q = vec3<u32>(clamp(floor((c - t) / s + 0.5), vec3(0.0), d - 1.0));
+            q = vec3<u32>(clamp(floor((c - t) / s + ROUND), vec3(0.0), d - 1.0));
         }
         let b = q / BRICK;
         let g = p.lgrid[l];
@@ -101,7 +104,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let fy = f32(y) + 0.5;
     var c = vec3<f32>(0.0);
     let cont = p.m0.xyz * fx + p.m1.xyz * fy + p.m2.xyz;
-    let vox = floor(cont + 0.5);
+    let vox = floor(cont + ROUND);
     let n = vec3<f32>(p.dims.xyz);
     if all(vox >= vec3(0.0)) && all(vox < n) {
         let v = vec3<u32>(vox);
@@ -120,8 +123,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         // Voxel grid: a line where the next pixel right or down is another voxel.
         if p.cross.z > 0 {
-            let r = floor((cont + p.m0.xyz) + 0.5);
-            let d = floor((cont + p.m1.xyz) + 0.5);
+            let r = floor((cont + p.m0.xyz) + ROUND);
+            let d = floor((cont + p.m1.xyz) + ROUND);
             if any(r != vox) || any(d != vox) {
                 c = mix(c, vec3<f32>(0.0), f32(p.cross.z) / 1000.0);
             }

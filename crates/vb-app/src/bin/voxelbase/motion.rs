@@ -260,7 +260,8 @@ mod tests {
     #[test]
     fn the_fill_fades_up_trembles_and_breathes() {
         let h = 400.0;
-        let at = |x, y, k, drift, touches: &[(f32, f32, f64)]| fill_dot(x, y, h, k, drift, touches, 1.0);
+        let at =
+            |x, y, k, drift, touches: &[(f32, f32, f64)]| fill_dot(x, y, h, k, drift, touches, 1.0);
         let bottom = at(50.0, 398.0, 0, None, &[]).0;
         let middle = at(50.0, 200.0, 0, None, &[]).0;
         let top = at(50.0, 2.0, 0, None, &[]).0;
@@ -278,7 +279,10 @@ mod tests {
         // Far away, or a beat later: untouched.
         assert_eq!(at(260.0, 300.0, 1, None, &touch).1, 0.0);
         let old = [(40.0, 300.0, touch_life() * 1.01)];
-        assert_eq!(at(60.0, 300.0, 1, None, &old), at(60.0, 300.0, 1, None, &[]));
+        assert_eq!(
+            at(60.0, 300.0, 1, None, &old),
+            at(60.0, 300.0, 1, None, &[])
+        );
         // Idle: dots differ from their still brightness, by at most 40 %.
         let still = at(50.0, 380.0, 7, None, &[]).0;
         let breathing: Vec<f32> = (0..20)

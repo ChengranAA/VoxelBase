@@ -22,8 +22,8 @@ use vb_render::Image;
 
 const W: u32 = 1200;
 const H: u32 = 820;
-const TOL: u8 = 2;
-const MAX_BAD_FRACTION: f64 = 0.002;
+const TOL: u8 = 0;
+const MAX_BAD_FRACTION: f64 = 0.0;
 
 struct Kill(Child);
 impl Drop for Kill {
@@ -206,6 +206,18 @@ impl Session {
     /// Capture the window, retrying until it equals `expected` or time runs out
     /// (the app needs a moment to process input and present).
     fn capture_matching(&self, name: &str, expected: &Image) {
+        self.capture_matching_with(name, expected, None)
+    }
+
+    /// For tilted panes: as [`capture_matching`], except that a pixel may
+    /// differ when its sample lies within 1/1000 voxel of a voxel boundary
+    /// (GPU and CPU round such points either way; both are the nearest
+    /// voxel to within float precision). Untilted panes stay exact.
+    fn capture_matching_tilted(&self, name: &str, model: &Viewer) {
+        self.capture_matching_with(name, &model.compose_cpu(W, H), Some(model))
+    }
+
+    fn capture_matching_with(&self, name: &str, expected: &Image, model: Option<&Viewer>) {
         let path = self.scratch.join(format!("{name}.png"));
         let t = Instant::now();
         loop {
@@ -218,7 +230,7 @@ impl Session {
                 ])
                 .env("DISPLAY", &self.display));
             let shot = Image::load_png(&path).expect("capture");
-            let result = compare_panes(&shot, expected);
+            let result = compare_panes(&shot, expected, model);
             if result.is_ok() {
                 return;
             }
@@ -243,7 +255,23 @@ fn crop(img: &Image, x: u32, y: u32, w: u32, h: u32) -> Image {
     }
 }
 
-fn compare_panes(shot: &Image, expected: &Image) -> Result<(), String> {
+/// Whether the sample of pane pixel (`x`, `y`) lies within 1/1000 voxel of
+/// a voxel boundary (on any axis) in a tilted pane of `model`.
+fn on_a_boundary(model: &Viewer, plane: vb_render::Plane, r: vb_app::Rect, x: u32, y: u32) -> bool {
+    if !model.is_oblique(plane) {
+        return false;
+    }
+    let view = model.view(plane, r);
+    let w = view.pixel_to_world(x as f64, y as f64);
+    let Some(inv) = model.image.affine().inverse() else {
+        return false;
+    };
+    inv.apply(w)
+        .iter()
+        .any(|c| ((c - c.floor()) - 0.5).abs() < 1e-3)
+}
+
+fn compare_panes(shot: &Image, expected: &Image, model: Option<&Viewer>) -> Result<(), String> {
     if (shot.width, shot.height) != (expected.width, expected.height) {
         return Err(format!(
             "window is {}x{}, expected {}x{}",
@@ -261,6 +289,26 @@ fn compare_panes(shot: &Image, expected: &Image) -> Result<(), String> {
             for x in r.w.saturating_sub(m)..r.w {
                 let i = (4 * (y * r.w + x)) as usize;
                 got.rgba[i..i + 4].copy_from_slice(&want.rgba[i..i + 4]);
+            }
+        }
+        // The view's rounded bottom corners mask a few pixels: styling,
+        // not the slice. Everything else must match exactly.
+        let c = 6;
+        for y in r.h.saturating_sub(c)..r.h {
+            for x in (0..c).chain(r.w.saturating_sub(c)..r.w) {
+                let i = (4 * (y * r.w + x)) as usize;
+                got.rgba[i..i + 4].copy_from_slice(&want.rgba[i..i + 4]);
+            }
+        }
+        if let Some(m) = model {
+            for y in 0..r.h {
+                for x in 0..r.w {
+                    let i = (4 * (y * r.w + x)) as usize;
+                    if got.rgba[i..i + 4] != want.rgba[i..i + 4] && on_a_boundary(m, plane, r, x, y)
+                    {
+                        got.rgba[i..i + 4].copy_from_slice(&want.rgba[i..i + 4]);
+                    }
+                }
             }
         }
         let d = got.diff(&want, TOL);
@@ -570,6 +618,9 @@ fn conflict_review() {
         ma.conflict_count(),
         op_a.writes.len().min(op_b.writes.len())
     );
+    // The model painted through pointer events; the window's pointer is
+    // elsewhere, so no brush outline.
+    ma.hover = None;
     a.capture_matching("conflict_flagged", &ma.compose_cpu(W, H));
 
     a.key("n");
@@ -853,7 +904,7 @@ fn oblique_slices() {
     let layout = Layout::new(W, H);
     let (_, ax) = layout.panes[0];
     let s = Session::start();
-    s.capture_matching("oblique_start", &model.compose_cpu(W, H));
+    s.capture_matching_tilted("oblique_start", &model);
 
     // Horizontal drag only: rotations about one axis add up, so the number
     // of motion events X delivers does not matter.
@@ -887,15 +938,15 @@ fn oblique_slices() {
     model.pointer_move(&layout, (x + 90) as f64, y as f64, Some(Button::Secondary));
     model.end_tilt();
     assert!(model.is_oblique(vb_render::Plane::Axial));
-    s.capture_matching("oblique_tilted", &model.compose_cpu(W, H));
+    s.capture_matching_tilted("oblique_tilted", &model);
 
     s.key("alt+Down");
     model.tilt_pane(vb_render::Plane::Axial, 0.0, 5f64.to_radians());
-    s.capture_matching("oblique_pitched", &model.compose_cpu(W, H));
+    s.capture_matching_tilted("oblique_pitched", &model);
 
     s.key("backslash");
     model.reset_tilt(vb_render::Plane::Axial);
-    s.capture_matching("oblique_reset", &model.compose_cpu(W, H));
+    s.capture_matching_tilted("oblique_reset", &model);
 }
 
 /// The quick ring: space opens it at the pointer, the dial sets the brush
@@ -922,11 +973,16 @@ fn quick_menu() {
         &cy.to_string(),
     ]);
     s.key("space");
+    // Let the ring appear before clicking on it (busy apps under parallel
+    // tests may take a frame or two).
+    sleep(Duration::from_millis(400));
     // Dial straight above the centre = half way = sqrt(min·max) mm.
     let dial_y = cy - ((quick::DIAL_R0 + quick::DIAL_R1) / 2.0) as u32;
     s.click(cx, dial_y);
+    sleep(Duration::from_millis(200));
     // Top slot: the brush (default menu).
     s.click(cx, cy - quick::SLOT_R as u32);
+    sleep(Duration::from_millis(200));
     model.edit.tool = Tool::Paint(BrushKind::Sphere);
     model.edit.radius_mm = quick::dial_radius(0.5);
     // Paint a dab where the ring was.
