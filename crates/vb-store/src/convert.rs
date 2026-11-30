@@ -323,7 +323,7 @@ pub fn open_or_convert(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let stem = name.trim_end_matches(".gz").trim_end_matches(".nii");
+    let stem = vb_core::nifti::file_stem(&name).unwrap_or(&name);
     let root = cache_root
         .map(Path::to_path_buf)
         .unwrap_or_else(default_cache_dir);

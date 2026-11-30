@@ -7,6 +7,8 @@
 
 ## 0. 接手清单
 
+2026-11-30 · `codex/nifti-zstd-dicom` 增加 `.nii.zst` 读写和 DICOM 直接读取。DICOM-rs 解码后在内存组装规则 3D 体积，文件导航器按序列列出。原始影像只读，分割默认存入配置目录的 `dicom-labels`。真实数据测试的复跑命令与格式边界见 [README](../README.md#tests-with-real-images)。
+
 1. 读完本文件的 §1（工作方式）和 §2（设计原则）。这两节比代码重要：所有界面决定都由它们来判断。
 2. 当前要做的事在 §7。§7.1 是已经确定的下一步，可以直接开始。
 3. 设计画布：https://claude.ai/artifact/4AE1LK3kkk8nqAsf5p2Qz1 （VoxelBase · Nothing-style redesign）。

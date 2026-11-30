@@ -14,7 +14,7 @@ pub fn label_table_path(labels: &Path) -> PathBuf {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let stem = name.trim_end_matches(".gz").trim_end_matches(".nii");
+    let stem = vb_core::nifti::file_stem(&name).unwrap_or(&name);
     labels.with_file_name(format!("{stem}.labels.txt"))
 }
 

@@ -891,9 +891,9 @@ impl VoxelBase {
             .save_path
             .file_name()
             .map(|n| {
-                n.to_string_lossy()
-                    .replace("_dseg.nii.gz", "")
-                    .replace(".nii.gz", "")
+                let name = n.to_string_lossy();
+                let stem = vb_core::nifti::file_stem(&name).unwrap_or(&name);
+                stem.strip_suffix("_dseg").unwrap_or(stem).to_string()
             })
             .unwrap_or_else(|| "series".into());
         let out = self

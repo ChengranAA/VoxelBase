@@ -20,6 +20,16 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::dicom;
+use vb_core::nifti::file_stem;
+
+/// Supported image file for drop routing.
+pub fn is_image_file(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| file_stem(&name.to_string_lossy()).is_some())
+        || dicom::looks_like_dicom(path)
+}
+
 /// Name of our BIDS derivative pipeline and of the `desc-` of saved edits.
 pub const PIPELINE: &str = "voxelbase";
 
@@ -31,6 +41,7 @@ pub enum Kind {
         name: String,
     },
     Folder,
+    Dicom,
 }
 
 /// A NIfTI file name split into BIDS entities and suffix.
@@ -41,15 +52,13 @@ pub struct Name {
     /// The last `_`-separated part (`T1w`, `MP2RAGE`, `dseg`), if it has no
     /// `-`.
     pub suffix: Option<String>,
-    /// File name without `.nii` / `.nii.gz`.
+    /// File name without its NIfTI extension.
     pub stem: String,
 }
 
 impl Name {
     pub fn parse(file_name: &str) -> Option<Name> {
-        let stem = file_name
-            .strip_suffix(".nii.gz")
-            .or_else(|| file_name.strip_suffix(".nii"))?;
+        let stem = file_stem(file_name)?;
         let mut name = Name {
             stem: stem.to_string(),
             ..Default::default()
@@ -130,6 +139,7 @@ pub struct Entry {
     /// relative directory.
     pub group: String,
     pub bytes: u64,
+    pub dicom: Option<dicom::Series>,
     /// Candidate segmentations, ours first.
     pub segmentations: Vec<Segmentation>,
 }
@@ -181,7 +191,13 @@ fn skip_dir(name: &str) -> bool {
 /// folder such as a home directory must not stall).
 const MAX_ENTRIES: usize = 50_000;
 
-fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>, budget: &mut usize) {
+fn walk(
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<(PathBuf, u64)>,
+    budget: &mut usize,
+    accepts: impl Fn(&Path) -> bool + Copy,
+) {
     if depth > 8 || *budget == 0 {
         return;
     }
@@ -210,9 +226,9 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<(PathBuf, u64)>, budget: &mut us
         };
         if is_dir {
             if !skip_dir(&name) {
-                walk(&path, depth + 1, out, budget);
+                walk(&path, depth + 1, out, budget, accepts);
             }
-        } else if is_file && (name.ends_with(".nii") || name.ends_with(".nii.gz")) {
+        } else if is_file && accepts(&path) {
             let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
             out.push((path, bytes));
         }
@@ -280,7 +296,10 @@ impl Workspace {
             Kind::Folder
         };
         let mut files = Vec::new();
-        walk(&root, 0, &mut files, &mut MAX_ENTRIES.clone());
+        walk(&root, 0, &mut files, &mut MAX_ENTRIES.clone(), |path| {
+            path.file_name()
+                .is_some_and(|name| file_stem(&name.to_string_lossy()).is_some())
+        });
         let mut images = Vec::new();
         let mut segs: Vec<(PathBuf, Name, String, bool)> = Vec::new();
         for (path, bytes) in files {
@@ -342,6 +361,7 @@ impl Workspace {
                 session,
                 group,
                 bytes,
+                dicom: None,
                 segmentations: Vec::new(),
             });
         }
@@ -402,6 +422,147 @@ impl Workspace {
         Workspace { root, kind, images }
     }
 
+    pub fn scan_dicom(root: &Path) -> Self {
+        let mut files = Vec::new();
+        walk(
+            root,
+            0,
+            &mut files,
+            &mut MAX_ENTRIES.clone(),
+            dicom::looks_like_dicom,
+        );
+        let mut images: Vec<_> = dicom::group_files(files)
+            .into_iter()
+            .map(|series| {
+                let path = series.files[0].clone();
+                let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+                let group = rel
+                    .parent()
+                    .map_or_else(String::new, |p| p.display().to_string());
+                let saved = series.save_path();
+                let segmentations = saved
+                    .is_file()
+                    .then(|| Segmentation {
+                        path: saved,
+                        label: "voxelbase".into(),
+                        ours: true,
+                        score: 0,
+                    })
+                    .into_iter()
+                    .collect();
+                Entry {
+                    path,
+                    rel,
+                    name: Name {
+                        stem: series.title.clone(),
+                        ..Name::default()
+                    },
+                    subject: String::new(),
+                    session: String::new(),
+                    group,
+                    bytes: series.bytes,
+                    dicom: Some(series),
+                    segmentations,
+                }
+            })
+            .collect();
+        images.sort_by(|a, b| {
+            (&a.group, &a.name.stem, &a.rel).cmp(&(&b.group, &b.name.stem, &b.rel))
+        });
+        Self {
+            root: root.to_path_buf(),
+            kind: Kind::Dicom,
+            images,
+        }
+    }
+
+    pub fn scan_folder(root: &Path) -> Self {
+        let mut workspace = Self::scan(root);
+        if workspace.is_bids() && !workspace.images.is_empty() {
+            return workspace;
+        }
+        let dicom = Self::scan_dicom(root);
+        if dicom.images.is_empty() {
+            return workspace;
+        }
+        if workspace.images.is_empty() {
+            return dicom;
+        }
+        workspace.images.extend(dicom.images);
+        workspace.images.sort_by(|a, b| {
+            (&a.group, &a.name.stem, &a.rel).cmp(&(&b.group, &b.name.stem, &b.rel))
+        });
+        workspace
+    }
+
+    /// Resolve an input opened from outside the file navigator.
+    pub fn for_input(path: &Path) -> Result<(Self, PathBuf), String> {
+        if !path.exists() {
+            return Err(format!("{}: file or folder does not exist", path.display()));
+        }
+        let directory = path.is_dir();
+        let dicom = !directory
+            && path
+                .file_name()
+                .is_none_or(|name| file_stem(&name.to_string_lossy()).is_none())
+            && dicom::looks_like_dicom(path);
+        let ws = if dicom {
+            Self::scan_dicom(
+                path.parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new(".")),
+            )
+        } else if directory {
+            Self::scan_folder(&workspace_root(path))
+        } else {
+            Self::scan(&workspace_root(path))
+        };
+        let entry = if directory {
+            ws.images
+                .iter()
+                .find(|e| e.edited().is_none())
+                .or(ws.images.first())
+        } else {
+            ws.find(path).map(|index| &ws.images[index])
+        };
+        let target = match entry {
+            Some(entry) => entry.path.clone(),
+            None if directory => {
+                return Err("This folder contains no NIfTI images or DICOM series.".into());
+            }
+            None if dicom => return Err("This file could not be read as a DICOM image.".into()),
+            None => path.to_path_buf(),
+        };
+        Ok((ws, target))
+    }
+
+    pub fn rescan(&self) -> Self {
+        match self.kind {
+            Kind::Dicom => Self::scan_dicom(&self.root),
+            Kind::Folder if self.images.iter().any(|entry| entry.dicom.is_some()) => {
+                Self::scan_folder(&self.root)
+            }
+            _ => Self::scan(&self.root),
+        }
+    }
+
+    /// Refresh the saved label entry without rereading the DICOM headers.
+    pub fn record_dicom_save(&mut self, i: usize, path: &Path) -> bool {
+        let entry = &mut self.images[i];
+        let Some(series) = &entry.dicom else {
+            return false;
+        };
+        if series.save_path() == path {
+            entry.segmentations = vec![Segmentation {
+                path: path.to_path_buf(),
+                label: "voxelbase".into(),
+                ours: true,
+                score: 0,
+            }];
+        }
+        true
+    }
+
     pub fn is_bids(&self) -> bool {
         matches!(self.kind, Kind::Bids { .. })
     }
@@ -409,7 +570,7 @@ impl Workspace {
     pub fn title(&self) -> String {
         match &self.kind {
             Kind::Bids { name } => name.clone(),
-            Kind::Folder => self.root.file_name().map_or_else(
+            Kind::Folder | Kind::Dicom => self.root.file_name().map_or_else(
                 || self.root.display().to_string(),
                 |n| n.to_string_lossy().to_string(),
             ),
@@ -418,8 +579,15 @@ impl Workspace {
 
     pub fn find(&self, path: &Path) -> Option<usize> {
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        let want = canon(path);
-        self.images.iter().position(|e| canon(&e.path) == want)
+        self.images.iter().position(|e| e.path == path).or_else(|| {
+            let want = canon(path);
+            self.images.iter().position(|e| {
+                canon(&e.path) == want
+                    || e.dicom
+                        .as_ref()
+                        .is_some_and(|s| s.files.iter().any(|p| p == path || canon(p) == want))
+            })
+        })
     }
 
     /// Subjects in order, with their image indices (BIDS), or one group
@@ -454,6 +622,9 @@ impl Workspace {
     /// Where edits of image `i` are saved.
     pub fn save_target(&self, i: usize) -> PathBuf {
         let e = &self.images[i];
+        if let Some(series) = &e.dicom {
+            return series.save_path();
+        }
         if let Some(s) = e.edited() {
             return s.path.clone();
         }

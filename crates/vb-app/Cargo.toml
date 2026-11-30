@@ -15,6 +15,10 @@ vb-core.workspace = true
 vb-render = { path = "../vb-render" }
 vb-mesh = { path = "../vb-mesh" }
 rayon.workspace = true
+dicom-object = "0.10"
+dicom-dictionary-std = "0.10"
+dicom-pixeldata = { version = "0.10", features = ["openjpeg-sys"] }
+sha2 = "0.10"
 vb-seg = { path = "../vb-seg" }
 vb-store = { path = "../vb-store" }
 vb-sync = { path = "../vb-sync" }

@@ -9,7 +9,7 @@
 //! source fingerprint), so the cache is also readable from Python
 //! (`zarr.open_group(path)`).
 //!
-//! * [`convert_nifti`]: stream a NIfTI (`.nii` / `.nii.gz`) into a store,
+//! * [`convert_nifti`]: stream a NIfTI (`.nii`, `.nii.gz`, or `.nii.zst`) into a store,
 //!   a slab of 32 slices at a time, without loading the whole volume
 //! * [`open_or_convert`]: reuse a cached conversion keyed by the source file
 //! * [`BrickStore`]: read bricks (LRU-cached) and single voxels
