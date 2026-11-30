@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxelBase · Start Motion</title>
+<style>
+:root{color-scheme:dark;font-family:Geist,system-ui,sans-serif;background:#040404;color:#f4f4f4}
+*{box-sizing:border-box}body{margin:0}
+main{position:relative;isolation:isolate;height:100dvh;min-height:540px;display:grid;grid-template-columns:minmax(0,1fr) minmax(270px,32%);grid-template-rows:minmax(0,1fr) 30px;gap:8px;padding:36px 8px 8px}
+.hero{min-width:0;display:flex;flex-direction:column;justify-content:space-between;gap:32px;padding:clamp(18px,3vw,48px)}
+.brand{display:grid;gap:22px}#mark{width:min(100%,476px);aspect-ratio:53/7;outline-offset:6px}h1{margin:0;font-weight:500;font-size:22px}
+#field{position:absolute;inset:0;z-index:-1;width:100%;height:100%;display:block;pointer-events:none}
+.actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-width:620px}
+button{background:transparent;color:inherit;text-align:left;border:1px solid #303030;border-radius:6px;padding:16px;min-height:80px}.primary{background:#f4f4f4;color:#040404}.wide{grid-column:1/-1}
+.mono,strong,footer{font:11px ui-monospace,monospace;letter-spacing:.08em}small{display:block;margin-top:8px;line-height:1.55;opacity:.76}
+aside{background:#131313;border-radius:8px;padding:15px}
+@supports (backdrop-filter:blur(1px)){aside{background:rgba(24,24,24,.62);backdrop-filter:blur(16px)}}
+aside header,footer{display:flex;justify-content:space-between;gap:12px;color:#9b9d9d}aside button{margin-top:12px;width:100%;background:rgba(4,4,4,.17)}aside .path{color:#858787}
+footer{grid-column:1/-1;align-items:center;padding:0 14px}
+@media(max-width:1000px){.actions{grid-template-columns:1fr}.hero{padding:24px}.brand{gap:16px}button{min-height:70px;padding:12px}}
+@media(max-width:640px){main{grid-template-columns:1fr;grid-template-rows:auto auto 30px;height:auto;min-height:100dvh}.hero{padding:18px}footer{font-size:9px}}
+</style>
+<main>
+  <canvas id="field" aria-hidden="true"></canvas>
+  <section class="hero">
+    <div class="brand">
+      <canvas id="mark" tabindex="0" role="img" aria-label="VoxelBase"></canvas>
+      <h1 data-en="High-performance neuroimaging platform">高性能神经影像平台</h1>
+      <p class="mono" style="margin:0;color:#858787;font-size:10px">VIEW / DRAW / COLLABORATE</p>
+    </div>
+    <div class="actions">
+      <button class="primary"><strong>OPEN FOLDER</strong><small data-en="Open a BIDS dataset or any folder to segment its images.">BIDS 数据集或任意文件夹，逐个分割其中的图像。</small></button>
+      <button><strong>OPEN FILE</strong><small data-en="Open one NIfTI. Matching segmentations and saved edits load automatically.">单个 NIfTI；同名分割和我们的编辑会自动载入。</small></button>
+      <button class="wide"><strong>TRY THE PHANTOM</strong><small data-en="Explore the tools with a synthetic MP2RAGE phantom.">合成 MP2RAGE 体模，熟悉工具不需要数据。</small></button>
+    </div>
+  </section>
+  <aside><header class="mono"><span>RECENT</span><span>⌘1–9</span></header>
+    <button>A high resolution 7-Tesla resting-state fMRI test-retest dataset with cognitive and physiological measures
+      <small class="path mono">~/VoxelBase/target/real-bids</small>
+    </button>
+  </aside>
+  <footer><span>VOXELBASE 0.1.0</span><span>DROP A FILE OR FOLDER　 ⌘O OPEN　 ⌘⇧O FOLDER</span></footer>
+</main>
+<script>
+const mark = document.querySelector('#mark'), field = document.querySelector('#field');
+const params = new URLSearchParams(location.search);
+if(params.get('lang')==='en'){
+  document.documentElement.lang='en';
+  for(const label of document.querySelectorAll('[data-en]'))label.textContent=label.dataset.en;
+}
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const motionLevel = params.get('motion') ?? 'full';
+const motionAllowed = () => !reduced.matches && motionLevel!=='off';
+const feedbackSpeed = motionLevel==='reduced' ? 2.5 : 1;
+const seed = params.has('seed') ? Number(params.get('seed')) >>> 0 : crypto.getRandomValues(new Uint32Array(1))[0];
+function random(n) {
+  let x = Math.imul((n + seed) ^ 0x9e3779b9, 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+const letters = {
+ V:['10001','10001','10001','10001','10001','01010','00100'],
+ O:['01110','10001','10001','10001','10001','10001','01110'],
+ X:['10001','10001','01010','00100','01010','10001','10001'],
+ E:['11111','10000','10000','11110','10000','10000','11111'],
+ L:['10000','10000','10000','10000','10000','10000','11111'],
+ B:['11110','10001','10001','11110','10001','10001','11110'],
+ A:['01110','10001','10001','11111','10001','10001','10001'],
+ S:['01111','10000','10000','01110','00001','00001','11110']
+};
+const raster = 'VOXELBASE'.split('').flatMap((letter, i) =>
+  letters[letter].flatMap((row, y) => row.split('').map((on,x) => ({x:x+i*6,y,on:on==='1'}))));
+// These three dots are part of the letterforms and fixed across sessions.
+const accents = new Set(['2:6','24:6','52:0']);
+const styledMark = params.get('mark') !== 'plain';
+const columns = 49, rows = 37;
+const points = Array.from({length:columns*rows}, (_,i) => ({
+  x:(i%columns-24)/15, y:(Math.floor(i/columns)-18)/16,
+  grain:.80+random(i+9000)*.20, i
+}));
+const fixed = params.has('phase') ? Number(params.get('phase')) : null;
+let start = -Infinity, round = 0, anchor = .5, raf = 0, drops = [];
+const beat = 625; // Shared VoxelBase tempo, 96 BPM.
+const waveRate = .58;
+const clamp = (v,l=0,h=1) => Math.max(l, Math.min(h,v));
+function chooseDrops(){
+  return [-.23,0,.23].map((offset,j)=>{
+    const col = clamp(anchor+offset,.08,.92)*52;
+    const candidates = raster.filter(p=>p.on && Math.abs(p.x-col)<3);
+    const hit = candidates[Math.floor(random(7000+round*97+j)*candidates.length)];
+    return {hit, y:-.59+hit.y*.055,
+      delay:j*.30, strength:.20+random(7100+round*97+j)*.11};
+  });
+}
+drops = chooseDrops();
+function ripple(point, source, age){
+  if(age<0 || age>3.1)return 0;
+  const d=Math.hypot(point.x-source.x,point.y-source.y);
+  const front=d-age*1.04;
+  const packet=Math.exp(-(((front+.09)/.40)**2));
+  const envelope=Math.min(1,age*5)*Math.max(0,1-age/3.1)**1.4;
+  return source.strength*packet*envelope*Math.cos(front*11);
+}
+function surface(canvas){
+  const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio;
+  if(canvas.width!==Math.round(w*d)||canvas.height!==Math.round(h*d)){
+    canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
+  }
+  const ctx=canvas.getContext('2d');ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h);
+  return {w,h,ctx};
+}
+function dot(ctx,x,y,r,a,rgb='244,244,244'){
+  ctx.fillStyle='rgba('+rgb+','+a+')';ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+}
+function softEdge(ctx,x,y,r,a,rgb){
+  const wash=ctx.createRadialGradient(x,y,r*.32,x,y,r);
+  wash.addColorStop(0,'rgba('+rgb+','+a+')');
+  wash.addColorStop(1,'rgba('+rgb+',0)');
+  ctx.fillStyle=wash;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+}
+function drawMark(ctx,w,elapsed){
+  const s=w/53;
+  const style=styledMark ? (
+    elapsed>=0 && elapsed<3 ? clamp((elapsed-2.15)/.85) : 1
+  ) : 0;
+  for(const [i,p] of raster.entries()){
+    const change=elapsed>=0 && elapsed<2.15 &&
+      random(i+round*541+600)<Math.sin(Math.PI*elapsed/2.15)*.53;
+    const drop=drops.find(source=>source.hit===p);
+    const returnAt=drop ? 2.58+drop.delay*.58 : 2.15;
+    const held=drop && elapsed>=2.15 && elapsed<returnAt;
+    const on=!held && (change ? random(i+Math.floor(elapsed*5)*491+round*131+940)>.57 : p.on);
+    if(!on)continue;
+    const x=(p.x+.5)*s, y=(p.y+.5)*s;
+    const red=style>0 && accents.has(p.x+':'+p.y);
+    // A narrow diagonal focus falloff crosses the word, leaving a crisp core.
+    const focus=red ? 0 : style*Math.max(0,1-Math.abs(p.x-(35-p.y*2.4))/4.8);
+    if(focus>0)softEdge(ctx,x,y,s*(.39+focus*.19),.58*focus,'244,244,244');
+    const channel=target=>Math.round(244+(target-244)*style);
+    const rgb=red ? [200,16,46].map(channel).join(',') : '244,244,244';
+    dot(ctx,x,y,s*(.37-focus*.075),change?.66:1-focus*.33,rgb);
+  }
+}
+function render(t){
+  raf=0;
+  const motion=motionAllowed();
+  const elapsed=motion?(fixed ?? (t-start)/beat*feedbackSpeed):Infinity;
+  const logo=elapsed>=0 && elapsed<3;
+  const waveAge=(elapsed-3)*waveRate;
+  const reply=waveAge>=0 && waveAge<3.7;
+  const m=surface(mark);
+  drawMark(m.ctx,m.w,elapsed);
+
+  const f=surface(field);
+  const time=motion?(fixed===null?t/beat:fixed+1):0;
+  // Start a new ripple before the previous one dissipates. Ambient and
+  // wordmark waves add together, so the background never jumps between modes.
+  const interval=2.25, quietTime=time*waveRate+random(8100)*interval;
+  const cycle=Math.floor(quietTime/interval), quietAge=quietTime%interval;
+  const ambient=motion && motionLevel!=='reduced' ? [0,1].map(offset=>{
+    const i=8200+(cycle-offset)*13;
+    return {x:(random(i)-.5)*2.45,y:(random(i+1)-.5)*1.55,
+      strength:.092+random(i+2)*.043,age:quietAge+offset*interval};
+  }) : [];
+  // The same fixed camera now covers the page instead of a slot inside it.
+  const sx=f.w*.40, sy=f.h*1.08, cx=f.w*.5, cy=f.h*.50;
+  const backdrop=field.getBoundingClientRect();
+  const markBounds=mark.getBoundingClientRect();
+  const perspective=y=>3.5/(3.5+y*.55);
+  const sources=reply && sx>0 ? drops.map(source=>{
+    const pixel=markBounds.left-backdrop.left+(source.hit.x+.5)*m.w/53;
+    return {...source,x:(pixel-cx)/(sx*perspective(source.y))-source.y*.21};
+  }) : [];
+  const foreground=[document.querySelector('.brand'), document.querySelector('.actions'), document.querySelector('footer')]
+    .map(el=>el.getBoundingClientRect());
+  function legibility(x,y){
+    const px=x+backdrop.left,py=y+backdrop.top;
+    let gain=1;
+    for(const r of foreground){
+      const dx=Math.max(r.left-px,px-r.right,0);
+      const dy=Math.max(r.top-py,py-r.bottom,0);
+      gain=Math.min(gain,.25+.75*clamp(Math.hypot(dx,dy)/64));
+    }
+    return gain;
+  }
+  for(let i=points.length-1;i>=0;i--){
+    const p=points[i];
+    if(f.w<640 && p.i%columns%2)continue;
+    const h=ambient.reduce((sum,source)=>sum+ripple(p,source,source.age),0)
+      + sources.reduce((sum,source)=>sum+ripple(p,source,waveAge-source.delay),0);
+    const k=perspective(p.y);
+    const x=cx+(p.x+p.y*.21)*sx*k, y=cy+(p.y*.51-h*.61)*sy*k;
+    if(x<0 || x>f.w || y<0 || y>f.h)continue;
+    const crest=Math.max(0,h), trough=Math.max(0,-h);
+    const ink=clamp(.105+crest*3.0+trough*.75,0,.72);
+    const a=ink*(logo?.26:1)*legibility(x,y)*p.grain;
+    dot(f.ctx,x,y,(1.05+crest*3.2+trough*.8)*k,a);
+  }
+  if(motion && (motionLevel!=='reduced'||elapsed<3+3.7/waveRate) && fixed===null && !document.hidden) raf=requestAnimationFrame(render);
+}
+function schedule(){if(!raf)raf=requestAnimationFrame(render)}
+function begin(e){
+  if(!motionAllowed()||fixed!==null)return;
+  round++;start=performance.now();
+  anchor=e.offsetX===undefined?.5:clamp(e.offsetX/mark.clientWidth);
+  drops=chooseDrops();
+  schedule();
+}
+function end(){
+  const elapsed=(performance.now()-start)/beat*feedbackSpeed;
+  if(elapsed>=0 && elapsed<2.15)start=performance.now()-2.15*beat/feedbackSpeed;
+}
+mark.addEventListener('pointerenter',begin);
+mark.addEventListener('pointerleave',end);
+mark.addEventListener('focus',begin);
+mark.addEventListener('blur',end);
+document.addEventListener('visibilitychange',schedule);
+reduced.addEventListener('change',schedule);
+new ResizeObserver(schedule).observe(field);
+schedule();
+</script>
+</html>

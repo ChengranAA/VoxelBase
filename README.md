@@ -23,8 +23,13 @@ viewer is kept in [`legacy/`](legacy/) as a porting reference.
 
 ```sh
 cargo run --release -p vb-app -- [image.nii.gz] [--labels rim.nii.gz]
-cargo run --release -p vb-app -- --screenshot out.png --size 1200x900   # no window
+cargo run --release -p vb-app -- --screen-shot start.png --size 1200x900  # capture the start window
+cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1200x900  # offscreen slices
 ```
+
+Start-window screenshots open the normal GPUI window and exit after capture
+(macOS or X11 with ImageMagick `import`). An image path or `--phantom` selects
+the existing offscreen slice render.
 
 The shell follows Nothing's design language (see
 `docs/design/nothing-study.md`): an ink ground with a faint dot grid, frosted

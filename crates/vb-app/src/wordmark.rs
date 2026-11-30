@@ -21,7 +21,8 @@ pub const ROWS: usize = 7;
 
 const SCRAMBLE_END: f64 = 0.7;
 const LIFE_END: f64 = 1.3;
-const RESOLVE_END: f64 = 2.0;
+/// When a hover cycle first settles into the letters.
+pub const RESOLVE_END: f64 = 2.0;
 /// Hover cycle length including the pause showing the letters.
 pub const CYCLE: f64 = 2.8;
 /// How long the letters take to come back after the pointer leaves.
@@ -46,7 +47,7 @@ pub fn letters() -> Vec<bool> {
     m
 }
 
-use crate::dots::rand;
+use crate::dots::{DotField, Ink, rand};
 
 /// Brightness of noise dot `i` at flicker frame `k` (0 = off).
 fn noise(seed: u64, i: usize, k: u64) -> f32 {
@@ -153,6 +154,40 @@ pub fn leave_frame(seed: u64, t_hover: f64, t_left: f64) -> Vec<f32> {
 /// Whether frames still change (so the shell keeps redrawing).
 pub fn animating(t_left: Option<f64>) -> bool {
     t_left.is_none_or(|t| t < LEAVE)
+}
+
+/// Fixed signal-red nodes and a soft diagonal band, scaled to the dot pitch.
+pub fn styled(field: DotField, strength: f32, pitch: f32) -> DotField {
+    if strength <= 0.0 {
+        return field;
+    }
+    let accent = |x, y| matches!((x, y), (2, 6) | (24, 6) | (52, 0));
+    let focus = |x: usize, y: usize| {
+        if accent(x, y) {
+            0.0
+        } else {
+            strength * (1.0 - (x as f32 - (35.0 - y as f32 * 2.4)).abs() / 4.8).max(0.0)
+        }
+    };
+    let mut field = field.shaped(|x, y, _, mut form| {
+        let focus = focus(x, y);
+        form.spread = focus * pitch * 0.15;
+        form.size *= 1.0 - focus * 0.18;
+        form
+    });
+    for (i, ink) in field.ink.iter_mut().enumerate() {
+        if !ink.visible() {
+            continue;
+        }
+        let (x, y) = (i % COLS, i / COLS);
+        if accent(x, y) {
+            let mix = |t: f32| (244.0 + (t - 244.0) * strength).round() as u32;
+            *ink = Ink::Data((mix(200.) << 16) | (mix(16.) << 8) | mix(46.));
+        } else {
+            *ink = ink.scaled(1.0 - 0.29 * focus(x, y));
+        }
+    }
+    field
 }
 
 #[cfg(test)]

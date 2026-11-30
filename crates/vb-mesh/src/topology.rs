@@ -96,7 +96,7 @@ pub fn analyze(m: &Chunk) -> Topology {
     edges.par_sort_unstable();
 
     let mut dsu = Dsu((0..nv as u32).collect());
-    for t in m.indices.chunks_exact(3) {
+    for t in m.indices.as_chunks::<3>().0 {
         dsu.union(t[0], t[1]);
         dsu.union(t[1], t[2]);
     }
@@ -139,7 +139,7 @@ pub fn analyze(m: &Chunk) -> Topology {
         }
     }
     let pos = |i: u32| m.positions[i as usize].map(f64::from);
-    for t in m.indices.chunks_exact(3) {
+    for t in m.indices.as_chunks::<3>().0 {
         let a = &mut acc[id[t[0] as usize] as usize];
         a.f += 1;
         let (p, q, r) = (pos(t[0]), pos(t[1]), pos(t[2]));

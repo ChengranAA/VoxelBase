@@ -22,8 +22,10 @@ button{font:inherit;color:inherit;cursor:pointer}
 <div style="min-height: 900px; box-sizing: border-box; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 8px; padding: 8px">
 
   <!-- Header: where am I (full crumb, dim), grid, people, save with count. -->
-  <header style="display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 8px 0 14px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
-    <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px; letter-spacing: 0.04em">VOXELBASE</span>
+  <header style="display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 8px 0 15px">
+    <span role="img" aria-label="VoxelBase" style="flex: none; position: relative; width: 145.75px; height: 19.25px">
+      <sc-for list="{{mark}}" as="d"><span style="position: absolute; top: {{d.y}}px; left: {{d.x}}px; width: {{d.size}}px; height: {{d.size}}px; border-radius: 50%; background: {{d.color}}; opacity: {{d.alpha}}; filter: blur({{d.blur}}px)"></span></sc-for>
+    </span>
     <span style="width: 1px; height: 16px; background: rgba(255,255,255,0.16)"></span>
     <span style="display: flex; gap: 8px; align-items: center; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; white-space: nowrap">
       <span style="color: #858787">DS001168</span><span style="color: #585A5A">/</span><span style="color: #858787">SUB-01</span><span style="color: #585A5A">/</span><span style="color: #858787">SES-1</span><span style="color: #585A5A">/</span><span>T1MAP</span>
@@ -70,40 +72,48 @@ button{font:inherit;color:inherit;cursor:pointer}
 
     <!-- Inspector: pen + cursor always; pages with short words. -->
     <aside style="flex: 0 0 280px; display: flex; flex-direction: column; gap: 8px">
-      <section style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
-        <div style="display: flex; align-items: center; gap: 10px">
-          <span style="width: 14px; height: 14px; border-radius: 3px; background: #39C08A"></span>
-          <span style="font-size: 15px">灰质 GM</span>
-          <span style="flex: 1 1 auto"></span>
-          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">BRUSH · 2D</span>
-        </div>
-        <div style="display: flex; align-items: flex-end; gap: 6px">
-          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 40px; line-height: 0.9">1.5</span>
-          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; padding-bottom: 3px">MM</span>
-          <span style="flex: 1 1 auto"></span>
-          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787; padding-bottom: 3px">KEEP OTHERS</span>
-        </div>
-        <span role="img" aria-label="Brush size on a log scale" style="display: flex; gap: 4px"><sc-for list="{{size}}" as="d" hint-placeholder-count="20"><span style="width: 4px; height: 4px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
-      </section>
+      <div style="position: relative; display: flex; flex-direction: column; gap: 8px">
+        <span aria-hidden="true" style="position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-top: 1px solid #525252; border-left: 1px solid #525252"></span>
+        <span aria-hidden="true" style="position: absolute; top: 3px; right: 3px; width: 12px; height: 12px; border-top: 1px solid #525252; border-right: 1px solid #525252"></span>
+        <span aria-hidden="true" style="position: absolute; bottom: 3px; left: 3px; width: 12px; height: 12px; border-bottom: 1px solid #525252; border-left: 1px solid #525252"></span>
+        <span aria-hidden="true" style="position: absolute; bottom: 3px; right: 3px; width: 12px; height: 12px; border-bottom: 1px solid #525252; border-right: 1px solid #525252"></span>
+        <section style="position: relative; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; align-items: center; gap: 10px">
+            <span style="width: 14px; height: 14px; border-radius: 3px; background: #39C08A"></span>
+            <span style="font-size: 15px">灰质 GM</span>
+            <span style="flex: 1 1 auto"></span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">BRUSH · 2D</span>
+          </div>
+          <div style="display: flex; align-items: flex-end; gap: 6px">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 40px; line-height: 0.9">1.5</span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; padding-bottom: 3px">MM</span>
+            <span style="flex: 1 1 auto"></span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787; padding-bottom: 3px">KEEP OTHERS</span>
+          </div>
+          <span role="img" aria-label="Brush size on a log scale" style="display: flex; gap: 4px"><sc-for list="{{size}}" as="d" hint-placeholder-count="20"><span style="width: 4px; height: 4px; border-radius: 50%; background: {{d}}"></span></sc-for></span>
+        </section>
 
-      <section style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
-        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px">
-          <sc-for list="{{xyz}}" as="a" hint-placeholder-count="3">
-            <div style="display: flex; flex-direction: column; gap: 2px">
-              <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{a.k}}</span>
-              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px">{{a.v}}</span>
+        <section style="position: relative; padding: 20px 16px 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="position: absolute; top: 0; left: 16px; right: 16px; height: 1px; background: rgba(255,255,255,0.15)"></div>
+          <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px">
+            <sc-for list="{{xyz}}" as="a" hint-placeholder-count="3">
+              <div style="display: flex; flex-direction: column; gap: 2px">
+                <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{a.k}}</span>
+                <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px">{{a.v}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <div style="height: 1px; background: rgba(255,255,255,0.08)"></div>
+          <sc-for list="{{readout}}" as="r" hint-placeholder-count="3">
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 12px">
+              <span style="width: 44px; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{r.k}}</span>
+              <span style="width: 8px; height: 8px; border-radius: 2px; background: {{r.sw}}; display: {{r.swShow}}"></span>
+              <span style="color: {{r.fg}}">{{r.v}}</span>
             </div>
           </sc-for>
-        </div>
-        <div style="height: 1px; background: rgba(255,255,255,0.08)"></div>
-        <sc-for list="{{readout}}" as="r" hint-placeholder-count="3">
-          <div style="display: flex; align-items: center; gap: 8px; font-size: 12px">
-            <span style="width: 44px; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{r.k}}</span>
-            <span style="width: 8px; height: 8px; border-radius: 2px; background: {{r.sw}}; display: {{r.swShow}}"></span>
-            <span style="color: {{r.fg}}">{{r.v}}</span>
-          </div>
-        </sc-for>
-      </section>
+        </section>
+
+      </div>
 
       <nav aria-label="Sections" style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 6px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
         <sc-for list="{{pages}}" as="g" hint-placeholder-count="5">
@@ -132,7 +142,17 @@ class Component extends DCLogic {
   renderVals() {
     const P = '#F4F4F4', F = 'rgba(255,255,255,0.14)', R = '#C8102E';
     const tool = (name, key, d, on, sep) => ({ name, key, d, sep: sep ? 'block' : 'none', bg: on ? P : 'transparent', fg: on ? '#040404' : P });
+    const letters = {V:[0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04], O:[0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E], X:[0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11], E:[0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F], L:[0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F], B:[0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E], A:[0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11], S:[0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E]};
+    const mark = Array.from('VOXELBASE', (ch, i) => letters[ch].flatMap((bits, y) =>
+      Array.from({length:5}, (_, c) => {
+        if (!(bits & (1 << (4-c)))) return null;
+        const x = i*6+c;
+        const red = (x===2 && y===6) || (x===24 && y===6) || (x===52 && y===0);
+        const focus = red ? 0 : Math.max(0, 1-Math.abs(x-(35-y*2.4))/4.8);
+        return {x:x*2.75,y:y*2.75,size:2*(1-.18*focus),color:red?R:P,alpha:1-.29*focus,blur:focus*.41};
+      }).filter(Boolean))).flat();
     return {
+      mark,
       glyph: [P, P, F, F, F, F, F, F, P, P, P, P, F, F, F, F, F, F, F, F, F, F, F, F],
       tools: [
         tool('FILES', '`', 'M2 4.5h4l1.5 1.5H14v6.5H2z', false),

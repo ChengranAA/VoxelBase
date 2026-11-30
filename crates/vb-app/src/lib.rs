@@ -10,6 +10,7 @@ pub mod backdrop;
 pub mod commands;
 mod conflicts;
 pub mod dots;
+pub mod dots3d;
 mod edit;
 pub mod files;
 mod labels;

@@ -17,23 +17,19 @@ button{font:inherit;color:inherit;cursor:pointer}
 </helmet>
 <div style="min-height: 900px; box-sizing: border-box; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; padding: 8px; gap: 8px">
 
-  <!-- Minimal header: no file yet -->
-  <header style="display: flex; align-items: center; gap: 16px; height: 52px; padding: 0 12px 0 16px; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px">
-    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">NO FILE OPEN</span>
-    <span style="flex: 1 1 auto"></span>
-    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; color: #9B9D9D">GPU · LLVMPIPE · CACHE 1.2 GB</span>
-  </header>
+  <!-- Clear space for native window controls. -->
+  <div aria-hidden="true" style="flex: 0 0 28px"></div>
 
   <main style="flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 8px; min-height: 760px">
     <!-- Left: big wordmark + actions + drop zone -->
-    <section style="display: flex; flex-direction: column; justify-content: space-between; padding: 56px 56px 40px; border: 1px dashed rgba(255,255,255,0.16); border-radius: 8px">
+    <section style="display: flex; flex-direction: column; justify-content: space-between; padding: 56px 56px 40px">
       <div style="display: flex; flex-direction: column; gap: 24px">
         <!-- Generated wordmark, 5x7 dots, 4x size -->
         <div role="img" aria-label="VoxelBase" style="display: grid; grid-template-columns: repeat(53, 9px); grid-auto-rows: 9px; gap: 2px">
           <sc-for list="{{mark}}" as="d" hint-placeholder-count="371"><span style="width: 7px; height: 7px; border-radius: 50%; background: {{d}}"></span></sc-for>
         </div>
-        <div style="font-size: 22px; line-height: 1.4; max-width: 560px">7T 皮层分层分割，一起做。</div>
-        <div style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #858787">HOVER THE MARK · IT REARRANGES ITSELF</div>
+        <div style="font-size: 22px; line-height: 1.4; max-width: 560px">高性能神经影像平台</div>
+        <div style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">VIEW / DRAW / COLLABORATE</div>
       </div>
 
       <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-width: 620px">
@@ -72,7 +68,7 @@ button{font:inherit;color:inherit;cursor:pointer}
           </button>
         </sc-for>
       </div>
-      <div style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+      <div style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
         <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">ROOMS ON YOUR SERVER</span>
         <sc-for list="{{rooms}}" as="r" hint-placeholder-count="2">
           <div style="display: flex; align-items: center; gap: 10px; height: 36px">
@@ -87,7 +83,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     </section>
   </main>
 
-  <footer style="height: 30px; display: flex; align-items: center; gap: 18px; padding: 0 14px; border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; color: #9B9D9D">
+  <footer style="height: 30px; display: flex; align-items: center; gap: 18px; padding: 0 14px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; color: #9B9D9D">
     <span>VOXELBASE 0.1</span><span style="flex: 1 1 auto"></span>
     <span><span style="color: #F4F4F4">⌘O</span> OPEN</span><span><span style="color: #F4F4F4">⌘⇧O</span> FOLDER</span><span><span style="color: #F4F4F4">⌘K</span> COMMANDS</span>
   </footer>

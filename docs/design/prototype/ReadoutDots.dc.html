@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxelBase · Readout Dots</title>
+<style>
+@font-face{font-family:Geist;src:url(../../../crates/vb-app/assets/fonts/Geist-Regular.ttf)}
+@font-face{font-family:Mono;src:url(../../../crates/vb-app/assets/fonts/GeistMono-Regular.ttf)}
+@font-face{font-family:Doto;src:url(../../../crates/vb-app/assets/fonts/Doto-Bold.ttf)}
+*{box-sizing:border-box}
+:root{background:#040404;color:#f4f4f4;color-scheme:dark;font-family:Geist,system-ui,sans-serif}
+body{margin:0;padding:32px}
+h1{font-size:24px;font-weight:500;margin:0}.intro{color:#9b9d9d;margin:10px 0 26px;font-size:13px}
+.compare{display:grid;grid-template-columns:repeat(2,minmax(310px,1fr));gap:24px;max-width:820px}
+.sample{min-width:0}.caption{margin:0 0 6px;font-size:15px;font-weight:500}.note{margin:0 0 16px;color:#9b9d9d;font-size:12px}
+.viewport{display:grid;grid-template-columns:42px minmax(0,280px);justify-content:center;gap:8px;min-height:395px;background:radial-gradient(circle,#171717 1px,transparent 1.1px) 4px 4px/24px 24px}
+.instrument{width:min(280px,100%);position:relative;align-self:flex-start}
+.pen,.readout{display:flex;flex-direction:column;gap:12px;width:100%;padding:16px;position:relative}
+.pen{appearance:none;border:0;color:inherit;text-align:left;background:transparent;cursor:pointer;font-family:inherit}
+.pen:focus-visible{outline:1px solid #858787;outline-offset:-1px}
+.pen:hover{background:#0a0a0a}
+.pen:hover .mode,.pen:focus-visible .mode{color:#f4f4f4}
+.heading,.radius,.scale,.values div{display:flex;align-items:center}
+.heading{gap:10px;font-size:15px}.chroma{width:14px;height:14px;border-radius:3px;background:#39c08a}.mode{margin-left:auto}
+.mono{font:10px Mono,monospace;letter-spacing:.08em;color:#858787}
+.radius{align-items:baseline;gap:8px}.numeric{font-family:Doto,monospace}
+.radius .numeric{font-size:40px;line-height:1}.decimal{font-family:Geist,sans-serif}
+.scale{gap:4px}.scale i{width:4px;height:4px;border-radius:50%;background:#363636}.scale i:nth-child(-n+8){background:#f4f4f4}
+.xyz{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.xyz div{display:grid;gap:3px}.xyz .numeric{font-size:18px}
+.values{display:grid;gap:12px;padding-top:10px;border-top:1px solid #1b1b1b;font-size:12px}
+.values .mono{width:52px}.muted{color:#b1b3b3}
+.pen-instrument{display:grid;gap:13px}
+.instrument{width:100%;position:relative;align-self:stretch}
+.readout{padding-top:20px;margin-top:7px}
+.readout::before{content:"";position:absolute;top:0;left:16px;right:16px;height:1px;background:radial-gradient(circle at 2px 2px,var(--separator) 1px,transparent 1.2px) left center/8px 4px repeat-x;height:4px;transform:translateY(-1px)}
+.pager{display:grid;grid-template-columns:repeat(5,1fr);gap:2px;margin-top:8px;padding:8px 4px;background:#131313;border:1px solid #292929;border-radius:8px;text-align:center}
+.pager span{font:8px Mono,monospace;color:#858787}.pager b{display:block;font:11px Doto,monospace;margin-bottom:3px}
+.pane{height:205px;border:1px solid #272727;border-left:0;border-radius:0 6px 6px 0;background:#020202;overflow:hidden;position:relative}
+.pane::before{content:"";display:block;height:24px;background:#0a0a0a}
+.pane::after{content:"";position:absolute;inset:55% 0 auto;height:1px;background:#391018}
+.pane+.pane{margin-top:8px;height:174px}.pane+.pane::after{display:none}
+
+
+.corner{position:absolute;width:12px;height:12px;pointer-events:none;--step:5px}
+.tl,.tr{top:3px}.bl,.br{bottom:3px}.tl,.bl{left:3px}.tr,.br{right:3px}
+.tr{transform:scaleX(-1)}.bl{transform:scaleY(-1)}.br{transform:scale(-1)}
+.corner i{position:absolute;left:var(--x);top:var(--y);width:var(--dot);height:var(--dot);border-radius:50%;background:#f4f4f4;opacity:calc(var(--ink)*var(--corner-gain,1))}
+.short{--dot:1.8px;--step:5px;--separator:#464646}
+.short .bl,.short .br{--corner-gain:.58}
+.short .readout::before{right:auto;width:122px;mask-image:linear-gradient(90deg,#000 22%,transparent 100%)}
+.long{--dot:2px;--step:5px;--separator:#535353}
+.long .bl,.long .br{--corner-gain:.7}
+.long .readout::before{mask-image:linear-gradient(90deg,transparent,#000 11%,#000 89%,transparent)}
+@media(max-width:650px){.compare{grid-template-columns:1fr}}
+</style>
+<main>
+  <h1>点阵分隔</h1>
+  <p class="intro">角标和横线都由圆点组成，点径小于半径刻度上的数据点。</p>
+  <div class="compare">
+    <section class="sample short"><h2 class="caption">I · 短点列</h2><p class="note">角上的点向末端渐暗。段间的点列从左侧读数起线，走到一半淡出。</p><div class="viewport"></div></section>
+    <section class="sample long"><h2 class="caption">J · 通栏点列</h2><p class="note">角标更清楚，段间点列横贯读数区，两端稍暗。</p><div class="viewport"></div></section>
+  </div>
+</main>
+<template id="workspace">
+  <div aria-hidden="true"><div class="pane"></div><div class="pane"></div></div>
+  <div class="instrument">
+    <div class="readout-group" style="position:relative">
+      <i class="corner tl" aria-hidden="true"></i><i class="corner tr" aria-hidden="true"></i>
+      <i class="corner bl" aria-hidden="true"></i><i class="corner br" aria-hidden="true"></i>
+    </div>
+    <nav class="pager" aria-label="检查器页签">
+      <span><b>02</b>TOOL</span><span><b>03</b>LAYERS</span><span><b>05</b>QC</span><span><b>06</b>NOTES</span><span><b>04</b>COLLAB</span>
+    </nav>
+  </div>
+</template>
+<template id="readouts">
+  <button type="button" class="pen" aria-label="工具设置">
+    <span class="heading"><span class="chroma"></span>灰质 GM <span class="mono mode">NAVIGATE · 2D</span></span>
+    <span class="pen-instrument">
+      <span class="radius"><span class="numeric">1<span class="decimal">.</span>5</span><span class="mono">MM</span></span>
+      <span class="scale" aria-label="笔刷半径刻度"></span>
+    </span>
+  </button>
+  <section class="readout" aria-label="十字线读数">
+    <div class="xyz">
+      <div><span class="mono">X</span><span class="numeric">3<span class="decimal">.</span>56</span></div>
+      <div><span class="mono">Y</span><span class="numeric">36<span class="decimal">.</span>62</span></div>
+      <div><span class="mono">Z</span><span class="numeric">2<span class="decimal">.</span>04</span></div>
+    </div>
+    <div class="values">
+      <div><span class="mono">VALUE</span><span>3999</span></div>
+      <div><span class="mono">LABEL</span><span class="muted">—</span></div>
+      <div><span class="mono">DEPTH</span><span class="muted">分层未开启 · Y</span></div>
+    </div>
+  </section>
+</template>
+<script>
+const workspace=document.querySelector('#workspace');
+const readouts=document.querySelector('#readouts');
+for(const viewport of document.querySelectorAll('.viewport')){
+  viewport.append(workspace.content.cloneNode(true));
+  const instrument=viewport.querySelector('.instrument');
+  instrument.querySelector('.readout-group').append(readouts.content.cloneNode(true));
+  for(const corner of instrument.querySelectorAll('.corner')){
+    for(const [x,y,ink] of [[0,0,.38],[1,0,.24],[2,0,.12],[0,1,.24],[0,2,.12]]){
+      const dot=document.createElement('i');
+      dot.style.setProperty('--x',x*5+'px');
+      dot.style.setProperty('--y',y*5+'px');
+      dot.style.setProperty('--ink',ink);
+      corner.append(dot);
+    }
+  }
+  const scale=instrument.querySelector('.scale');
+  for(let i=0;i<20;i++)scale.append(document.createElement('i'));
+}
+</script>
+</html>

@@ -285,7 +285,7 @@ impl VoxelBase {
                     .when(!sel, |d| d.hover(|s| s.bg(line(0.06))))
                     .text_color(fg)
                     .child(ui::mono(cm.group, 9.0).w(px(56.0)).text_color(sub))
-                    .child(div().text_size(px(13.0)).child(cm.name))
+                    .child(div().text_size(px(13.0)).child(self.tr(cm.name, cm.english)))
                     .child(div().flex_1())
                     .when(pinned, |d| d.child(ui::mono("pinned", 9.0).text_color(sub)))
                     .when(on, |d| {
@@ -319,7 +319,7 @@ impl VoxelBase {
                     .p(px(10.0))
                     .text_size(px(12.0))
                     .text_color(c(TEXT_3))
-                    .child("没有匹配的操作"),
+                    .child(self.tr("没有匹配的操作", "No matching commands.")),
             );
         }
         let hint = |k: &'static str, what: &'static str| {
@@ -375,7 +375,7 @@ impl VoxelBase {
                                     if p.query.is_empty() && self.preedit.is_empty() {
                                         div()
                                             .text_color(c(TEXT_4))
-                                            .child("▏搜索操作…  inten · 厚度 · next image")
+                                            .child(self.tr("▏搜索操作…  inten · 厚度 · next image", "▏Search commands…  intensity · thickness · next image"))
                                     } else {
                                         div()
                                             .text_color(c(TEXT))

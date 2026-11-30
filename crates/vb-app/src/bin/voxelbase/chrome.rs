@@ -11,7 +11,9 @@
 
 use gpui::Window;
 #[cfg(not(target_os = "linux"))]
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use raw_window_handle::HasWindowHandle;
+#[cfg(windows)]
+use raw_window_handle::RawWindowHandle;
 
 /// Apply the colours to `window`'s native frame (best effort).
 pub(crate) fn apply(window: &Window) {
@@ -20,7 +22,7 @@ pub(crate) fn apply(window: &Window) {
     #[cfg(target_os = "linux")]
     {
         let _ = window;
-        if let Some(w) = x11_find_ours()
+        if let Some(w) = x11_find_ours(true)
             && let Err(e) = x11_dark(w)
         {
             log::warn!("window colours: {e}");
@@ -43,7 +45,7 @@ pub(crate) fn apply(window: &Window) {
 
 /// Our top-level X11 windows: by `_NET_WM_PID`, else by title.
 #[cfg(target_os = "linux")]
-fn x11_find_ours() -> Option<u32> {
+pub(super) fn x11_find_ours(allow_title_fallback: bool) -> Option<u32> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
     let (conn, screen) = x11rb::connect(None).ok()?;
@@ -66,7 +68,7 @@ fn x11_find_ours() -> Option<u32> {
         {
             return Some(w);
         }
-        if by_title.is_none()
+        if allow_title_fallback && by_title.is_none()
             && let Ok(r) = conn
                 .get_property(false, w, AtomEnum::WM_NAME, AtomEnum::STRING, 0, 64)
                 .ok()?

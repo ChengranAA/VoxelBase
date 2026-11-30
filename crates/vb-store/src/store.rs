@@ -67,8 +67,11 @@ pub(crate) fn decode_chunk(bytes: &[u8]) -> std::io::Result<Vec<f32>> {
         ));
     }
     Ok(raw
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(f32::from_le_bytes)
         .collect())
 }
 

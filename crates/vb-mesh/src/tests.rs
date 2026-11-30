@@ -44,7 +44,7 @@ fn mesher(l: &LabelVolume, set: LabelSet) -> SurfaceMesher {
 /// (V, E, F, every edge used by exactly two triangles in opposite directions).
 fn topology(m: &Chunk) -> (i64, i64, i64, bool) {
     let mut directed: HashMap<(u32, u32), u32> = HashMap::new();
-    for t in m.indices.chunks_exact(3) {
+    for t in m.indices.as_chunks::<3>().0 {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             *directed.entry((a, b)).or_default() += 1;
         }
@@ -70,7 +70,9 @@ fn euler(m: &Chunk) -> i64 {
 fn canonical(m: &Chunk) -> Vec<[[i32; 3]; 3]> {
     let mut out: Vec<[[i32; 3]; 3]> = m
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|t| {
             let c = [
                 m.cells[t[0] as usize],
@@ -104,7 +106,7 @@ fn a_ball_gives_a_closed_oriented_sphere() {
         assert!((len - 1.0).abs() < 1e-4);
     }
     // Faces wind counter-clockwise seen from outside.
-    for t in m.indices.chunks_exact(3) {
+    for t in m.indices.as_chunks::<3>().0 {
         let [a, b, cc] = [0, 1, 2].map(|i| m.positions[t[i] as usize].map(|v| v as f64));
         let n = render_cross(sub3(b, a), sub3(cc, a));
         let mid = [0, 1, 2].map(|k| (a[k] + b[k] + cc[k]) / 3.0 - c[k]);

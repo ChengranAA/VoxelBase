@@ -35,6 +35,7 @@ pub(crate) struct Motion {
     pub notice: Option<(Instant, Phrase)>,
     pub last_input: Instant,
     pub reduced: bool,
+    pub ambient: bool,
     /// A drift redraw is already scheduled.
     pub drift_scheduled: bool,
 }
@@ -48,8 +49,18 @@ impl Motion {
             notice: None,
             last_input: Instant::now(),
             reduced: std::env::var("VOXELBASE_REDUCED_MOTION").is_ok_and(|v| v != "0"),
+            ambient: true,
             drift_scheduled: false,
         }
+    }
+
+    pub fn set_level(&mut self, level: super::workspace_menu::MotionLevel) {
+        use super::workspace_menu::MotionLevel;
+        let constrained = std::env::var("VOXELBASE_REDUCED_MOTION").is_ok_and(|v| v != "0")
+            || system_reduced();
+        self.reduced = constrained || level == MotionLevel::Off;
+        self.ambient = !constrained && level == MotionLevel::Full;
+        self.input();
     }
 
     /// Start `motif` (seeded) now, unless motion is reduced.
@@ -105,12 +116,23 @@ impl Motion {
 
     /// Seconds of drift so far (None while someone is working).
     pub fn drifting(&self) -> Option<f64> {
-        if self.reduced {
+        if self.reduced || !self.ambient {
             return None;
         }
         let idle = self.last_input.elapsed().as_secs_f64();
         (idle >= IDLE_DRIFT).then_some(idle - IDLE_DRIFT)
     }
+}
+
+fn system_reduced() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        let workspace: &AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        msg_send![workspace, accessibilityDisplayShouldReduceMotion]
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// Phase of the waiting wave (pane strips, job chip, busy marks): one
@@ -260,7 +282,8 @@ mod tests {
     #[test]
     fn the_fill_fades_up_trembles_and_breathes() {
         let h = 400.0;
-        let at = |x, y, k, drift, touches: &[(f32, f32, f64)]| fill_dot(x, y, h, k, drift, touches, 1.0);
+        let at =
+            |x, y, k, drift, touches: &[(f32, f32, f64)]| fill_dot(x, y, h, k, drift, touches, 1.0);
         let bottom = at(50.0, 398.0, 0, None, &[]).0;
         let middle = at(50.0, 200.0, 0, None, &[]).0;
         let top = at(50.0, 2.0, 0, None, &[]).0;
@@ -278,7 +301,10 @@ mod tests {
         // Far away, or a beat later: untouched.
         assert_eq!(at(260.0, 300.0, 1, None, &touch).1, 0.0);
         let old = [(40.0, 300.0, touch_life() * 1.01)];
-        assert_eq!(at(60.0, 300.0, 1, None, &old), at(60.0, 300.0, 1, None, &[]));
+        assert_eq!(
+            at(60.0, 300.0, 1, None, &old),
+            at(60.0, 300.0, 1, None, &[])
+        );
         // Idle: dots differ from their still brightness, by at most 40 %.
         let still = at(50.0, 380.0, 7, None, &[]).0;
         let breathing: Vec<f32> = (0..20)

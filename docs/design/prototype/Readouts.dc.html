@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxelBase · Fixed Readouts</title>
+<style>
+@font-face{font-family:Geist;src:url(../../../crates/vb-app/assets/fonts/Geist-Regular.ttf)}
+@font-face{font-family:Mono;src:url(../../../crates/vb-app/assets/fonts/GeistMono-Regular.ttf)}
+@font-face{font-family:Doto;src:url(../../../crates/vb-app/assets/fonts/Doto-Bold.ttf)}
+*{box-sizing:border-box}
+:root{background:#040404;color:#f4f4f4;color-scheme:dark;font-family:Geist,system-ui,sans-serif}
+body{margin:0;padding:32px}
+h1{font-size:24px;font-weight:500;margin:0}.intro{color:#9b9d9d;margin:10px 0 26px;font-size:13px}
+.compare{display:grid;grid-template-columns:repeat(2,minmax(280px,1fr));gap:24px;max-width:760px}
+.sample{min-width:0}.caption{margin:0 0 6px;font-size:15px;font-weight:500}.note{margin:0 0 16px;color:#9b9d9d;font-size:12px}
+.viewport{display:flex;justify-content:center;min-height:344px;background:radial-gradient(circle,#171717 1px,transparent 1.1px) 4px 4px/24px 24px}
+.instrument{width:min(280px,100%);position:relative;align-self:flex-start}
+.pen,.readout{display:flex;flex-direction:column;gap:12px;width:100%;padding:16px;position:relative}
+.pen{appearance:none;border:0;color:inherit;text-align:left;background:transparent;cursor:pointer;font-family:inherit}
+.pen:focus-visible{outline:1px solid #858787;outline-offset:-1px}
+.pen:hover{background:#0a0a0a}
+.pen:hover .mode,.pen:focus-visible .mode{color:#f4f4f4}
+.heading,.radius,.scale,.values div{display:flex;align-items:center}
+.heading{gap:10px;font-size:15px}.chroma{width:14px;height:14px;border-radius:3px;background:#39c08a}.mode{margin-left:auto}
+.mono{font:10px Mono,monospace;letter-spacing:.08em;color:#858787}
+.radius{align-items:baseline;gap:8px}.numeric{font-family:Doto,monospace}
+.radius .numeric{font-size:40px;line-height:1}.decimal{font-family:Geist,sans-serif}
+.scale{gap:4px}.scale i{width:4px;height:4px;border-radius:50%;background:#363636}.scale i:nth-child(-n+8){background:#f4f4f4}
+.xyz{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.xyz div{display:grid;gap:3px}.xyz .numeric{font-size:18px}
+.values{display:grid;gap:12px;padding-top:10px;border-top:1px solid #222;font-size:12px}
+.values .mono{width:52px}.muted{color:#b1b3b3}
+.pen-instrument{display:flex;align-items:center}
+.values{border:0;padding-top:0}
+.d .pen-instrument{justify-content:space-between;gap:10px}
+.d .scale{gap:3px}
+.d .readout{padding-top:22px}
+.d .xyz .numeric{font-size:23px;color:#f4f4f4}
+.d .values{gap:8px}
+.e .pen-instrument{height:76px;position:relative;justify-content:center}
+.e .radius{padding-top:22px}.e .radius .numeric{font-size:34px}
+.e .scale{position:absolute;width:134px;height:76px;left:calc(50% - 67px);top:0}
+.e .scale i{position:absolute;translate:-50% -50%;width:3px;height:3px}
+.e .scale i:nth-child(8){width:5px;height:5px}
+.e .xyz{grid-template-columns:1fr;gap:8px;max-width:150px}
+.e .xyz div{grid-template-columns:18px 1fr;align-items:baseline}
+.e .xyz .numeric{font-size:22px;text-align:right}
+.e .readout{gap:18px;padding-top:10px}
+.e .values{gap:8px}
+@media(max-width:650px){.compare{grid-template-columns:1fr}}
+</style>
+<main>
+  <h1>固定读数</h1>
+  <p class="intro">让读数自己的形态区分笔刷和十字线。</p>
+  <div class="compare">
+    <section class="sample d">
+      <h2 class="caption">D · 并排读数</h2>
+      <p class="note">半径和刻度并排，下面放大 XYZ，像一组独立的读数。</p>
+      <div class="viewport"><div class="instrument"></div></div>
+    </section>
+    <section class="sample e">
+      <h2 class="caption">E · 半圆刻度</h2>
+      <p class="note">半径放进点阵弧，坐标分三行右对齐。</p>
+      <div class="viewport"><div class="instrument"></div></div>
+    </section>
+  </div>
+</main>
+<template id="readouts">
+  <button type="button" class="pen" aria-label="工具设置">
+    <span class="heading"><span class="chroma"></span>灰质 GM <span class="mono mode">NAVIGATE · 2D</span></span>
+    <span class="pen-instrument">
+      <span class="radius"><span class="numeric">1<span class="decimal">.</span>5</span><span class="mono">MM</span></span>
+      <span class="scale" aria-label="笔刷半径刻度"></span>
+    </span>
+  </button>
+  <section class="readout" aria-label="十字线读数">
+    <div class="xyz">
+      <div><span class="mono">X</span><span class="numeric">3<span class="decimal">.</span>56</span></div>
+      <div><span class="mono">Y</span><span class="numeric">36<span class="decimal">.</span>62</span></div>
+      <div><span class="mono">Z</span><span class="numeric">2<span class="decimal">.</span>04</span></div>
+    </div>
+    <div class="values">
+      <div><span class="mono">VALUE</span><span>3999</span></div>
+      <div><span class="mono">LABEL</span><span class="muted">—</span></div>
+      <div><span class="mono">DEPTH</span><span class="muted">分层未开启 · Y</span></div>
+    </div>
+  </section>
+</template>
+<script>
+const template=document.querySelector('#readouts');
+for(const instrument of document.querySelectorAll('.instrument')){
+  instrument.append(template.content.cloneNode(true));
+  const scale=instrument.querySelector('.scale');
+  const arc=instrument.closest('.e');
+  for(let i=0;i<20;i++){
+    const dot=document.createElement('i');
+    if(arc){
+      const angle=(195+i*150/19)*Math.PI/180;
+      dot.style.left=(67+56*Math.cos(angle))+'px';
+      dot.style.top=(68+56*Math.sin(angle))+'px';
+    }
+    scale.append(dot);
+  }
+}
+</script>
+</html>

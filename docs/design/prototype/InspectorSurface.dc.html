@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxelBase · Continuous Inspector</title>
+<style>
+@font-face{font-family:Geist;src:url(../../../crates/vb-app/assets/fonts/Geist-Regular.ttf)}
+@font-face{font-family:Mono;src:url(../../../crates/vb-app/assets/fonts/GeistMono-Regular.ttf)}
+@font-face{font-family:Doto;src:url(../../../crates/vb-app/assets/fonts/Doto-Bold.ttf)}
+*{box-sizing:border-box}
+:root{background:#040404;color:#f4f4f4;color-scheme:dark;font-family:Geist,system-ui,sans-serif}
+
+body{margin:0}
+.workspace{height:100dvh;min-height:570px;display:grid;grid-template-columns:minmax(0,1fr) 280px;grid-template-rows:46px minmax(0,1fr);gap:8px;padding:34px 8px 8px;background:radial-gradient(circle,#141414 1px,transparent 1.2px) 4px 4px/24px 24px}
+.topbar{grid-column:1/-1;display:flex;gap:16px;align-items:center;padding:0 12px}
+.mark{font:700 18px Doto,monospace;color:#f4f4f4}.save{margin-left:auto;background:#ffc700;color:#040404;border:0;border-radius:4px;padding:8px 12px;font:12px Geist,sans-serif}
+.views{min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:8px}
+.pane{background:#020202;border:1px solid #262626;border-radius:7px;position:relative;overflow:hidden}
+.pane-header{height:25px;background:#0a0a0a;padding:6px 10px;color:#9b9d9d}
+.slice{width:min(48%,160px);aspect-ratio:1;position:absolute;left:50%;top:56%;translate:-50% -50%;border-radius:50%;background:radial-gradient(ellipse at center,#c2bcae 0 35%,#a48268 36% 42%,#4b806e 43% 64%,#4b667a 65% 71%,#363636 72% 83%,transparent 84%);opacity:.8}
+.pane:nth-child(1) .slice{rotate:-12deg;border-radius:39% 50% 44% 42%}
+.pane:nth-child(3) .slice{scale:1 .85}
+.pane:nth-child(4) .slice{background:radial-gradient(circle at 40% 31%,#538bce,#23578f 57%,#172e4d 77%,transparent 83%)}
+.pane:not(:last-child)::after{content:"";position:absolute;height:1px;inset:56% 0 auto;background:#631525;opacity:.75}
+.pane:not(:last-child)::before{content:"";position:absolute;width:1px;inset:25px auto 0 50%;background:#631525;z-index:1;opacity:.75}
+.instrument{min-width:0;position:relative;background:#0f0f0f;display:flex;flex-direction:column;overflow:hidden}
+.instrument::after{content:"";position:absolute;inset:auto 0 0;height:24%;background:radial-gradient(circle,#242424 1px,transparent 1.2px) 4px 4px/8px 8px;mask-image:linear-gradient(transparent,#000);pointer-events:none}
+.pager{margin:6px 16px 0;padding:8px 0}
+@media(max-width:670px){.workspace{grid-template-columns:minmax(100px,1fr) 250px}.topbar .mono{display:none}}
+.pen,.readout{display:flex;flex-direction:column;gap:12px;width:100%;padding:16px;position:relative}
+.pen{appearance:none;border:0;color:inherit;text-align:left;background:transparent;cursor:pointer;font-family:inherit}
+.pen:focus-visible{outline:1px solid #858787;outline-offset:-1px}
+.pen:hover{background:#151515}
+.pen:hover .mode,.pen:focus-visible .mode{color:#f4f4f4}
+.heading,.radius,.scale,.values div{display:flex;align-items:center}
+.heading{gap:10px;font-size:15px}.chroma{width:14px;height:14px;border-radius:3px;background:#39c08a}.mode{margin-left:auto}
+.mono{font:10px Mono,monospace;letter-spacing:.08em;color:#858787}
+.radius{align-items:baseline;gap:8px}.numeric{font-family:Doto,monospace}
+.radius .numeric{font-size:40px;line-height:1}.decimal{font-family:Geist,sans-serif}
+.scale{gap:4px}.scale i{width:4px;height:4px;border-radius:50%;background:#363636}.scale i:nth-child(-n+8){background:#f4f4f4}
+.xyz{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.xyz div{display:grid;gap:3px}.xyz .numeric{font-size:18px}
+.values{display:grid;gap:12px;padding-top:10px;border-top:1px solid #222;font-size:12px}
+.values .mono{width:52px}.muted{color:#b1b3b3}
+.pen-instrument{display:grid;gap:13px}
+
+.readout{padding-top:18px;margin-top:6px}
+.readout::before{content:"";position:absolute;top:0;left:16px;right:16px;height:1px;background:#292929}
+.pager{display:grid;grid-template-columns:repeat(5,1fr);gap:2px;margin-top:8px;padding:8px 4px;background:transparent;border:0;text-align:center}
+.pager span{font:8px Mono,monospace;color:#858787}.pager b{display:block;font:11px Doto,monospace;margin-bottom:3px}
+</style>
+<main class="workspace">
+  <header class="topbar"><span class="mark">VOXELBASE</span><span class="mono">合成 MP2RAGE 体模 · 0.80 MM</span><button class="save">SAVE</button></header>
+  <div class="views" aria-label="示意影像视图">
+    <section class="pane"><div class="pane-header mono">轴位</div><span class="slice"></span></section>
+    <section class="pane"><div class="pane-header mono">冠状</div><span class="slice"></span></section>
+    <section class="pane"><div class="pane-header mono">矢状</div><span class="slice"></span></section>
+    <section class="pane"><div class="pane-header mono">3D</div><span class="slice"></span></section>
+  </div>
+  <aside class="instrument" aria-label="检查器"></aside>
+</main>
+<template id="readouts">
+  <button type="button" class="pen" aria-label="工具设置">
+    <span class="heading"><span class="chroma"></span>灰质 GM <span class="mono mode">NAVIGATE · 2D</span></span>
+    <span class="pen-instrument">
+      <span class="radius"><span class="numeric">1<span class="decimal">.</span>5</span><span class="mono">MM</span></span>
+      <span class="scale" aria-label="笔刷半径刻度"></span>
+    </span>
+  </button>
+  <section class="readout" aria-label="十字线读数">
+    <div class="xyz">
+      <div><span class="mono">X</span><span class="numeric">3<span class="decimal">.</span>56</span></div>
+      <div><span class="mono">Y</span><span class="numeric">36<span class="decimal">.</span>62</span></div>
+      <div><span class="mono">Z</span><span class="numeric">2<span class="decimal">.</span>04</span></div>
+    </div>
+    <div class="values">
+      <div><span class="mono">VALUE</span><span>3999</span></div>
+      <div><span class="mono">LABEL</span><span class="muted">—</span></div>
+      <div><span class="mono">DEPTH</span><span class="muted">分层未开启 · Y</span></div>
+    </div>
+  </section>
+  <nav class="pager" aria-label="检查器页签">
+    <span><b>02</b>TOOL</span><span><b>03</b>LAYERS</span><span><b>05</b>QC</span><span><b>06</b>NOTES</span><span><b>04</b>COLLAB</span>
+  </nav>
+</template>
+<script>
+const instrument=document.querySelector('.instrument');
+instrument.append(document.querySelector('#readouts').content.cloneNode(true));
+const scale=instrument.querySelector('.scale');
+for(let i=0;i<20;i++)scale.append(document.createElement('i'));
+</script>
+</html>

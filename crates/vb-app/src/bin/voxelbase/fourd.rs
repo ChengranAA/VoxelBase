@@ -654,7 +654,7 @@ impl VoxelBase {
                 .text_color(c(TEXT_2))
                 .child(t.to_string())
         };
-        body = body.child(note("在当前分割的分层上按深度采样：区域 = 十字线附近的灰质，对比 = 采样帧 vs 其余帧（去掉 DVARS 尖峰）。"));
+        body = body.child(note(self.tr("在当前分割的分层上按深度采样：区域 = 十字线附近的灰质，对比 = 采样帧 vs 其余帧（去掉 DVARS 尖峰）。", "Sample cortical depth in gray matter near the crosshair. Compare selected frames with the rest, excluding DVARS spikes.")));
         let mut profile = None;
         match (field, means) {
             (None, _) if self.layers_progress().is_some() => {
@@ -663,7 +663,7 @@ impl VoxelBase {
             (None, _) => {
                 body = body
                     .child(note(
-                        "需要皮层分层：在均值图上画好 CSF/WM 边界与灰质后打开分层（Y）。",
+                        self.tr("需要皮层分层：在均值图上画好 CSF/WM 边界与灰质后打开分层（Y）。", "Draw CSF/WM boundaries and gray matter on the mean image, then enable layers (Y)."),
                     ))
                     .child(
                         ui::raised("profile-layers", 4.0)
@@ -676,7 +676,7 @@ impl VoxelBase {
                     );
             }
             (Some(_), None) if n_sample == 0 => {
-                body = body.child(note("在时间轴上 ⇧ 点击或拖动选择要采样的帧。"))
+                body = body.child(note(self.tr("在时间轴上 ⇧ 点击或拖动选择要采样的帧。", "Shift-click or drag on the timeline to select sample frames.")))
             }
             (Some(_), None) => {
                 body = body.child(
@@ -684,7 +684,7 @@ impl VoxelBase {
                         .flex()
                         .gap(px(8.0))
                         .items_center()
-                        .child(ui::march())
+                        .child(ui::waiting_dots(5, 4.0, 3.0, self.motion.ambient))
                         .child(ui::mono("averaging frames", 10.0)),
                 )
             }
@@ -699,7 +699,7 @@ impl VoxelBase {
                 .all(Vec::is_empty) =>
             {
                 body = body.child(note(
-                    "十字线附近没有灰质分层：把十字线移到皮层上，或加大区域。",
+                    self.tr("十字线附近没有灰质分层：把十字线移到皮层上，或加大区域。", "No layered gray matter near the crosshair. Move it onto the cortex or enlarge the region."),
                 ));
             }
             (Some(field), Some((_, s, b))) => {
@@ -810,7 +810,7 @@ impl VoxelBase {
     pub(crate) fn fourd_export(&mut self, cx: &mut Context<Self>) {
         let Some(f) = &self.fourd else { return };
         let Some(field) = self.viewer.layer_field() else {
-            self.show_toast("先打开皮层分层（Y）".into(), false, cx);
+            self.show_toast(self.tr("先打开皮层分层（Y）", "Enable cortical layers first (Y).").into(), false, cx);
             return;
         };
         let region =
@@ -856,6 +856,6 @@ impl VoxelBase {
             }
         })
         .detach();
-        self.show_toast("正在导出层时间序列…".into(), true, cx);
+        self.show_toast(self.tr("正在导出层时间序列…", "Exporting layer time series…").into(), true, cx);
     }
 }

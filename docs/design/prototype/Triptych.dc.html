@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxelBase · 中央共享画布</title>
+<style>
+@font-face{font-family:Geist;src:url(../../../crates/vb-app/assets/fonts/Geist-Regular.ttf)}
+@font-face{font-family:Mono;src:url(../../../crates/vb-app/assets/fonts/GeistMono-Regular.ttf)}
+@font-face{font-family:Doto;src:url(../../../crates/vb-app/assets/fonts/Doto-Bold.ttf)}
+:root{background:#040404;color:#f4f4f4;font-family:Geist,system-ui,sans-serif;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0}.preview-bar{height:52px;display:flex;align-items:center;gap:12px;padding:0 18px;border-bottom:1px solid #222}
+.preview-bar strong{font-weight:500;font-size:13px;margin-right:auto}
+.preview-bar button{border:1px solid #303030;background:#080808;color:#b1b3b3;font:11px Mono,monospace;padding:6px 10px;border-radius:4px;cursor:pointer}
+.preview-bar button[aria-pressed=true]{color:#040404;background:#f4f4f4;border-color:#f4f4f4}
+.workspace{padding:8px;min-height:590px;height:calc(100dvh - 52px);display:grid;grid-template-columns:44px minmax(0,1fr) 260px;grid-template-rows:44px minmax(0,1fr) 24px;gap:8px;background:radial-gradient(circle,#151515 1px,transparent 1.15px) 4px 4px/24px 24px}
+.heading{grid-column:1/-1;display:flex;align-items:center;gap:14px;padding:0 8px 0 14px}
+.logo,.number{font-family:Doto,monospace}.logo{font-size:19px}
+.mono{font:10px Mono,monospace;letter-spacing:.06em;color:#858787}
+.heading .save{margin-left:auto;background:#ffc700;color:#040404;border:0;border-radius:4px;padding:7px 12px;font:11px Mono,monospace}
+.menu-demo .preview-bar{display:none}.menu-demo .workspace{height:100dvh}
+.workspace-menu{position:relative;z-index:2;color:#b1b3b3}
+.workspace-menu summary{display:flex;align-items:center;justify-content:center;gap:3px;width:32px;height:30px;cursor:pointer;list-style:none}
+.workspace-menu summary::-webkit-details-marker{display:none}
+.workspace-menu summary i,.return-start i,.preferences label span::before{display:block;width:3px;height:3px;border-radius:50%;background:#858787}
+.workspace-menu summary:hover i,.workspace-menu[open] summary i,.return-start:hover i,.preferences label:hover span::before,.preferences input:checked+span::before{background:#f4f4f4}
+.workspace-menu summary:hover i,.return-start:hover i,.preferences label:hover span::before{animation:dot-hop .32s ease-in-out both}
+.workspace-menu summary:hover i:nth-child(2){animation-delay:.06s}
+.workspace-menu summary:hover i:nth-child(3){animation-delay:.12s}
+@keyframes dot-hop{50%{transform:translateY(-4px)}}
+@media(prefers-reduced-motion:reduce){.workspace-menu i,.workspace-menu span::before{animation:none!important}}
+[data-motion="off"] .workspace-menu i,[data-motion="off"] .workspace-menu span::before{animation:none!important}
+.menu-panel{position:absolute;bottom:0;left:calc(100% + 14px);width:260px;padding:12px;background:#131313;border:1px solid #292929;border-radius:8px;box-shadow:0 12px 32px #0008;color:#f4f4f4;display:grid;gap:12px}
+.menu-panel fieldset{margin:0;padding:0;border:0;min-width:0}
+.menu-panel legend{padding:0;margin-bottom:6px;color:#a2a4a4;font-size:11px}
+.preferences{display:flex;gap:3px;padding:3px}
+.preferences label{position:relative;flex:1;cursor:pointer;min-width:0}
+.preferences input{position:absolute;opacity:0}
+.preferences span{display:flex;align-items:center;justify-content:center;gap:5px;padding:6px 3px;white-space:nowrap;font-size:11px;color:#a2a4a4}.preferences span::before{content:""}
+.preferences input:checked+span{color:#f4f4f4}
+.preferences input:focus-visible+span{outline:1px solid #858787;outline-offset:1px}
+.motion-caption{min-height:2.8em;margin:6px 0 0;color:#969898;font-size:11px;line-height:1.4}
+.menu-navigation{border-top:1px solid #2a2a2a;padding-top:8px}
+.return-start{display:flex;align-items:center;gap:8px;width:100%;padding:7px 6px;border:0;border-radius:4px;background:transparent;color:#f4f4f4;font:inherit;font-size:12px;cursor:pointer;text-align:left}
+.return-start:focus-visible,.workspace-menu summary:focus-visible{outline:1px solid #858787}
+#leave-workspace{position:fixed;inset:auto auto 40px 64px;margin:0;width:min(300px,calc(100% - 32px));padding:14px;border:0;border-radius:8px;background:#f4f4f4;color:#040404;box-shadow:0 12px 36px #0008}
+#leave-workspace::backdrop{background:#0004}
+#leave-workspace h2{margin:0;font:11px Mono,monospace}
+#leave-workspace p{font-size:13px;line-height:1.5}
+.leave-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.leave-actions button{color:inherit;background:transparent;border:1px solid #b1b3b3;border-radius:4px;min-height:32px;font:10px Mono,monospace;cursor:pointer}
+.leave-actions button:hover{background:#0001}
+.leave-actions .save-return{grid-column:1/-1;background:#ffc700;border-color:#ffc700}
+.leave-actions .save-return:hover{background:#ffd233}
+.rail{display:flex;flex-direction:column;gap:10px;padding:8px 4px;background:#131313;border:1px solid #262626;border-radius:7px;text-align:center;color:#b1b3b3}
+.rail>span{height:34px;display:grid;place-items:center}.rail>.selected{background:#f4f4f4;color:#040404;border-radius:4px}
+.rail-bottom{margin-top:auto;display:grid;justify-items:center;gap:4px}.quick-ring{width:28px;height:28px;border:1px solid #393939;border-radius:50%;display:grid;place-items:center}.quick-ring::before{content:"";width:4px;height:4px;border-radius:50%;background:#f4f4f4}
+.stage{position:relative;min-width:0;min-height:0;display:grid;grid-template:repeat(2,minmax(0,1fr))/repeat(2,minmax(0,1fr));gap:14px 16px;background:#000}
+.stage::before,.stage::after{position:absolute;content:"";pointer-events:none}
+.space .stage::before{top:50%;left:50%;width:3px;height:3px;transform:translate(-50%,-50%);border-radius:50%;background:#555}
+.dots .stage::before{left:0;right:0;top:50%;height:4px;transform:translateY(-50%);background:radial-gradient(circle,#555 1px,transparent 1.6px) center/10px 4px repeat-x;mask-image:linear-gradient(90deg,transparent,#000 16%,#000 84%,transparent)}
+.dots .stage::after{top:0;bottom:0;left:50%;width:4px;transform:translateX(-50%);background:radial-gradient(circle,#555 1px,transparent 1.6px) center/4px 10px repeat-y;mask-image:linear-gradient(transparent,#000 16%,#000 84%,transparent)}
+.plane{display:grid;grid-template-rows:25px minmax(0,1fr);margin:0;min-width:0;min-height:0;background:#000}
+.plane figcaption{display:flex;gap:8px;align-items:center;padding:0 10px;color:#b1b3b3;white-space:nowrap;font-size:11px}
+.plane .current{color:#f4f4f4}.plane .current:before{content:"";width:4px;height:4px;background:#c8102e;border-radius:50%}
+.plane .slice{min-width:0;min-height:0;display:grid;place-items:center;overflow:hidden}
+.slice img{width:91%;height:93%;object-fit:contain;min-width:0;min-height:0}
+.stage .slice img{object-position:center}
+.inspector{min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:14px;padding:6px 12px 10px}
+.readout-group{position:relative;display:grid;gap:14px}
+.readout-group::after{content:"";position:absolute;inset:-4px -5px;border:1px solid rgba(255,255,255,.16);border-radius:8px;pointer-events:none}
+.pen,.readout{position:relative;display:grid;gap:12px}.pen-head{display:flex;align-items:center;gap:8px;font-size:14px}
+.pen-head .swatch{width:13px;height:13px;border-radius:3px;background:#39c08a}.pen-head .mono{margin-left:auto}
+.pen .number{font-size:37px}.scale{display:flex;width:160px;max-width:100%;height:20px;touch-action:none}
+.scale i{display:grid;flex:1;place-items:center;position:relative}
+.scale i::before{content:"";width:4px;height:4px;border-radius:50%;background:rgb(255 255 255 / var(--ink));filter:blur(calc(var(--spread) * .35px))}
+.readout{padding-top:12px;border-top:1px solid #262626}.xyz,.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.xyz .number{font-size:18px}.xyz span{display:block;margin-bottom:3px}
+.values{display:grid;gap:5px;font-size:12px;color:#b1b3b3}.values div{display:flex;gap:8px}.values span:first-child{width:47px}
+.tabs{grid-template-columns:repeat(5,1fr);font-size:8px;text-align:center;padding-top:6px}.tabs span{font:8px Mono,monospace;color:#858787}
+.footer{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;padding:0 10px}
+@media(max-width:980px){.workspace{grid-template-columns:40px minmax(0,1fr) 220px}}
+@media(max-width:690px){.workspace{grid-template-columns:32px minmax(180px,1fr) 152px}.inspector{padding:8px 6px;gap:10px}.pen-head .mono,.values{display:none}.plane figcaption{padding:0 4px;gap:4px}.plane figcaption .mono{font-size:8px}}
+</style>
+<div class="preview-bar" aria-label="设计方案切换">
+  <strong>中央共享画布</strong>
+  <button type="button" data-layout="space" aria-pressed="true">A · 留白</button>
+  <button type="button" data-layout="dots" aria-pressed="false">B · 点阵接缝</button>
+</div>
+<main class="workspace space">
+  <header class="heading">
+    <span class="logo">VOXELBASE</span>
+    <span class="mono" data-en="Synthetic MP2RAGE phantom · 0.80 MM">合成 MP2RAGE 体模 · 0.80 MM</span>
+    <button class="save">SAVE</button>
+
+  </header>
+  <div class="rail" aria-label="工具示意">
+    <span>▱</span><span class="selected">➤</span><span>⊙</span><span>◌</span><span>↦</span>
+    <div class="rail-bottom">
+      <div class="quick-ring" aria-hidden="true"></div>
+    <details class="workspace-menu" hidden>
+      <summary aria-label="工作区菜单"><i></i><i></i><i></i></summary>
+      <div class="menu-panel">
+        <fieldset>
+          <legend data-en="Interface language">界面语言</legend>
+          <div class="preferences">
+            <label><input type="radio" name="language" value="zh-CN" checked><span>简体中文</span></label>
+            <label><input type="radio" name="language" value="en"><span>English</span></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend data-en="Motion">动效</legend>
+          <div class="preferences">
+            <label><input type="radio" name="motion" value="off"><span data-en="Off">关闭</span></label>
+            <label><input type="radio" name="motion" value="reduced"><span data-en="Reduced">轻量</span></label>
+            <label><input type="radio" name="motion" value="full" checked><span data-en="Full">完整</span></label>
+          </div>
+          <p class="motion-caption" aria-live="polite"></p>
+        </fieldset>
+        <div class="menu-navigation">
+          <button class="return-start" type="button"><i aria-hidden="true"></i><span data-en="Return to Start">返回起始页</span></button>
+        </div>
+      </div>
+    </details>
+    </div>
+  </div>
+  <section class="stage" aria-label="共享切片与 3D 画布">
+    <figure class="plane axial"><figcaption class="current"><span data-en="Axial">轴位</span> <span class="mono">Z 2.00 MM</span></figcaption><div class="slice"><img src="assets/phantom-axial.png" alt="体模的轴位切片"></div></figure>
+    <figure class="plane coronal"><figcaption><span data-en="Coronal">冠状</span> <span class="mono">Y 0.54 MM</span></figcaption><div class="slice"><img src="assets/phantom-coronal.png" alt="体模的冠状切片"></div></figure>
+    <figure class="plane sagittal"><figcaption><span data-en="Sagittal">矢状</span> <span class="mono">X −8.42 MM</span></figcaption><div class="slice"><img src="assets/phantom-sagittal.png" alt="体模的矢状切片"></div></figure>
+    <figure class="plane"><figcaption>3D <span class="mono">ALL LABELS · 61K TRI</span></figcaption><div class="slice"><img src="assets/phantom-surface.png" alt="体模分割的 3D 表面"></div></figure>
+  </section>
+  <aside class="inspector">
+    <div class="readout-group">
+    <div class="pen"><div class="pen-head"><span class="swatch"></span><span data-en="Gray matter GM">灰质 GM</span> <span class="mono">NAVIGATE · 2D</span></div><div><span class="number" id="brush-radius">1.5</span> <span class="mono">MM</span></div><div class="scale" aria-label="笔刷半径刻度"></div></div>
+    <div class="readout"><div class="xyz"><div><span class="mono">X</span><span class="number">−8.42</span></div><div><span class="mono">Y</span><span class="number">0.54</span></div><div><span class="mono">Z</span><span class="number">2.00</span></div></div><div class="values"><div><span class="mono">VALUE</span>2976</div><div><span class="mono">LABEL</span>—</div><div><span class="mono">DEPTH</span><span data-en="Layers off · Y">分层未开启 · Y</span></div></div></div>
+    </div>
+    <div class="tabs"><span>TOOL</span><span>LAYERS</span><span>QC</span><span>NOTES</span><span>COLLAB</span></div>
+  </aside>
+  <footer class="footer mono"><span>● READY · GPU</span><span>LEFT CROSSHAIR　·　WHEEL SLICE　·　⌘ WHEEL ZOOM</span></footer>
+</main>
+<dialog id="leave-workspace" aria-labelledby="leave-title">
+  <h2 id="leave-title">● UNSAVED EDITS</h2>
+  <p data-en="This image has unsaved edits. Save before returning to Start?">当前影像还有未保存的修改。返回起始页前要保存吗？</p>
+  <form method="dialog" class="leave-actions">
+    <button class="save-return" value="save">SAVE &amp; RETURN</button>
+    <button value="cancel" autofocus>CANCEL</button>
+    <button value="discard">DISCARD &amp; RETURN</button>
+  </form>
+</dialog>
+<script>
+const workspace=document.querySelector('.workspace');
+const buttons=[...document.querySelectorAll('[data-layout]')];
+function select(layout){
+  workspace.classList.toggle('space',layout==='space');
+  workspace.classList.toggle('dots',layout==='dots');
+  for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.layout===layout));
+}
+for(const button of buttons)button.addEventListener('click',()=>select(button.dataset.layout));
+const view=new URLSearchParams(location.search);
+select(view.get('layout')==='dots'?'dots':'space');
+if(view.has('return')){
+  document.body.classList.add('menu-demo');
+  const menu=document.querySelector('.workspace-menu');
+  const trigger=menu.querySelector('summary');
+  const start=document.querySelector('.return-start');
+  const guard=document.querySelector('#leave-workspace');
+  const caption=menu.querySelector('.motion-caption');
+  const localized=Array.from(document.querySelectorAll('[data-en]'),el=>[el,el.textContent]);
+  const motionCopy={
+    off:['装饰动画静止，进度和状态照常更新。','Decorative motion stops. Progress and status still update.'],
+    reduced:['只保留操作时的短反馈，暂停背景律动。','Brief feedback on interaction, with no ambient motion.'],
+    full:['保留背景律动、字标动效与操作反馈。','Ambient motion, wordmark animation and interaction feedback.']
+  };
+  const preference=name=>menu.querySelector('input[name="'+name+'"]:checked').value;
+  function updatePreferences(){
+    const lang=preference('language');
+    document.documentElement.lang=lang;
+    for(const [el,zh] of localized)el.textContent=lang==='en' ? el.dataset.en : zh;
+    trigger.setAttribute('aria-label',lang==='en' ? 'Workspace menu' : '工作区菜单');
+    menu.closest('.workspace').dataset.motion=preference('motion');
+    caption.textContent=motionCopy[preference('motion')][lang==='en' ? 1 : 0];
+  }
+  const goToStart=()=>location.assign('StartMotion.dc.html?'+new URLSearchParams({
+    lang:preference('language'),motion:preference('motion')
+  }));
+  menu.hidden=false;
+  menu.open=view.get('show')==='menu';
+  menu.addEventListener('change',updatePreferences);
+  document.addEventListener('pointerdown',event=>{
+    if(menu.open&&!menu.contains(event.target))menu.open=false;
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&menu.open){
+      menu.open=false;
+      trigger.focus();
+    }
+  });
+  start.addEventListener('click',()=>{
+    menu.open=false;
+    if(view.get('return')==='unsaved'){
+      guard.returnValue='';
+      guard.showModal();
+    }else goToStart();
+  });
+  guard.addEventListener('close',()=>{
+    if(guard.returnValue==='save'||guard.returnValue==='discard')goToStart();
+    else trigger.focus();
+  });
+  updatePreferences();
+  if(view.get('show')==='confirm'&&view.get('return')==='unsaved')start.click();
+}
+const scale=document.querySelector('.scale');
+const radius=document.querySelector('#brush-radius');
+const dots=Array.from({length:20},()=>scale.appendChild(document.createElement('i')));
+let selected=8;
+function drawScale(target=-1){
+  dots.forEach((dot,index)=>{
+    const preview=target>=0 && index>Math.min(target,selected) && index<=Math.max(target,selected);
+    const base=preview ? .45 : index<=selected ? .96 : .14;
+    const focus=target>=0 ? ([1,.4,.15][Math.abs(index-target)] ?? 0) : 0;
+    dot.style.setProperty('--ink',base+(1-base)*focus);
+    dot.style.setProperty('--spread',2.25*focus);
+  });
+}
+function pointAt(event){
+  const bounds=scale.getBoundingClientRect();
+  return Math.max(0,Math.min(19,Math.floor((event.clientX-bounds.left)/bounds.width*20)));
+}
+function setRadius(index){
+  selected=index;
+  radius.textContent=(.2*150**(selected/19)).toFixed(1);
+}
+scale.addEventListener('pointerdown',event=>{
+  if(event.button!==0)return;
+  scale.setPointerCapture(event.pointerId);
+  setRadius(pointAt(event));
+  drawScale(selected);
+});
+scale.addEventListener('pointermove',event=>{
+  const index=pointAt(event);
+  if(scale.hasPointerCapture(event.pointerId))setRadius(index);
+  drawScale(index);
+});
+scale.addEventListener('pointerleave',()=>drawScale());
+scale.addEventListener('pointercancel',()=>drawScale());
+scale.addEventListener('lostpointercapture',event=>{
+  const bounds=scale.getBoundingClientRect();
+  drawScale(event.clientX>=bounds.left && event.clientX<bounds.right && event.clientY>=bounds.top && event.clientY<bounds.bottom ? pointAt(event) : -1);
+});
+drawScale();
+</script>
+</html>
