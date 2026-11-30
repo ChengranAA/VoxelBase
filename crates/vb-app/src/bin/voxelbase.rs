@@ -22,6 +22,8 @@ mod screenshot;
 mod start;
 #[path = "voxelbase/start_motion.rs"]
 mod start_motion;
+#[path = "voxelbase/transition.rs"]
+mod transition;
 #[path = "voxelbase/ui.rs"]
 mod ui;
 #[path = "voxelbase/workspace_menu.rs"]
@@ -384,6 +386,18 @@ struct VoxelBase {
     /// Nothing opened yet: the start screen (or, with a folder, the
     /// loading panel) instead of the views.
     start: bool,
+    /// Start screen ⇄ workspace change under way.
+    scene: Option<transition::SceneRun>,
+    /// What the screen shows during it (at rest: the workspace as is).
+    stage: transition::Stage,
+    /// The start screen was showing at the last frame.
+    was_on_start: bool,
+    /// Returning to the start screen: the workspace's chrome is leaving.
+    leaving: bool,
+    /// The page tab's highlight on its way to a new tab.
+    tab_run: Option<transition::TabRun>,
+    /// The inspector page shown at the last frame.
+    shown_section: u8,
     recents: Vec<start::RecentInfo>,
     /// `--save`, for the first file opened.
     initial_save: Option<PathBuf>,
@@ -3127,14 +3141,46 @@ impl VoxelBase {
             10 if sample => self.profile_card(cx).map(|c| self.page(10, c, cx)),
             _ => None,
         };
+        // The tab highlight: on its tile, or gliding between two tiles
+        // (tiles are (W − borders − padding − gaps) / 5 wide, 40 high).
+        let inspector_w = self.layout().inspector.w as f32 / self.scale as f32;
+        let tile_w = (inspector_w - 2.0 - 12.0 - 8.0) / 5.0;
+        let tile_at = |i: usize| {
+            (
+                6.0 + (i % 5) as f32 * (tile_w + 2.0),
+                6.0 + (i / 5) as f32 * 42.0,
+            )
+        };
+        let glide = self.tab_run.map(|r| (r.from, r.to, r.progress()));
+        // How much tile i is "on" (for its text colour).
+        let lit = |i: usize, n: u8| match glide {
+            Some((_, to, k)) if i == to => k,
+            Some((from, _, k)) if i == from => 1.0 - k,
+            Some(_) => 0.0,
+            None => (open == n) as u8 as f32,
+        };
+        let pill = glide.map(|(from, to, k)| {
+            let (a, b) = (tile_at(from), tile_at(to));
+            div()
+                .absolute()
+                .left(px((a.0 + (b.0 - a.0) * k).round()))
+                .top(px((a.1 + (b.1 - a.1) * k).round()))
+                .w(px(tile_w))
+                .h(px(40.0))
+                .rounded(px(4.0))
+                .bg(c(TEXT))
+        });
         let pager = ui::glass(8.0)
+            .relative()
             .flex_none()
             .p(px(6.0))
             .grid()
             .grid_cols(5)
             .gap(px(2.0))
-            .children(pages.into_iter().map(|(n, name, alert)| {
-                let on = open == n;
+            .children(pill)
+            .children(pages.into_iter().enumerate().map(|(i, (n, name, alert))| {
+                let on = open == n && glide.is_none();
+                let k = lit(i, n);
                 ui::hit(SharedId(format!("page-{n}")))
                     .relative()
                     .h(px(40.0))
@@ -3147,16 +3193,8 @@ impl VoxelBase {
                     .cursor_pointer()
                     .when(on, |d| d.bg(c(TEXT)))
                     .when(!on, |d| d.hover(|s| s.bg(line(0.08))))
-                    .child(ui::dots(format!("{n:02}"), 11.0).text_color(if on {
-                        c(INK)
-                    } else {
-                        c(TEXT_3)
-                    }))
-                    .child(ui::mono(name, 8.0).text_color(if on {
-                        ca(INK, 0.7)
-                    } else {
-                        c(TEXT_4)
-                    }))
+                    .child(ui::dots(format!("{n:02}"), 11.0).text_color(ui::mix(TEXT_3, INK, k)))
+                    .child(ui::mono(name, 8.0).text_color(ui::mix(TEXT_4, INK, 0.7 * k)))
                     .when(alert, |d| {
                         d.child(
                             div()
@@ -3182,14 +3220,22 @@ impl VoxelBase {
                 .child(self.inspector_readouts(cx))
                 .child(pager)
                 // A page arrives within one beat (ARRIVE, short form).
+                // A new page's content rises into place (SETTLE).
                 .children(card.map(|card| {
-                    let beat = vb_app::rhythm::TEMPO.beat();
-                    div().child(card).with_animation(
-                        gpui::ElementId::NamedInteger("page".into(), open as u64),
-                        Animation::new(Duration::from_secs_f64(beat * 0.5))
-                            .with_easing(gpui::ease_out_quint()),
-                        |el, t| el.opacity(t).mt(px(-6.0 * (1.0 - t))),
-                    )
+                    let settle = vb_app::ease::SETTLE;
+                    if !self.motion.transitions() {
+                        return div().child(card).into_any_element();
+                    }
+                    div()
+                        .relative()
+                        .child(card)
+                        .with_animation(
+                            gpui::ElementId::NamedInteger("page".into(), open as u64),
+                            Animation::new(Duration::from_secs_f64(settle.secs()))
+                                .with_easing(move |t| settle.at(t as f64) as f32),
+                            |el, t| el.opacity(t).top(px(6.0 * (1.0 - t))),
+                        )
+                        .into_any_element()
                 }))
                 // Whatever room is left: the reserve area, never a hole.
                 .child(self.reserve(cx)),
@@ -3765,6 +3811,29 @@ impl VoxelBase {
 
     /// The four viewport frames: title strip + image (the 4th is the
     /// reserved 3D cell).
+    /// The views' images. They are never animated: shown, or (during a
+    /// scene change) painted invisibly so they stay alive in the atlas.
+    fn images(&self, visible: bool) -> Vec<AnyElement> {
+        let s = self.scale as f32;
+        let lp = |v: u32| px(v as f32 / s);
+        let one = |r: &Rect, image: &Arc<RenderImage>| {
+            img(image.clone())
+                .absolute()
+                .left(lp(r.x))
+                .top(lp(r.y))
+                .w(lp(r.w))
+                .h(lp(r.h))
+                .rounded_b(px(5.0))
+                .when(!visible, |i| i.opacity(0.0))
+                .into_any_element()
+        };
+        self.surface
+            .iter()
+            .map(|(r, i)| one(r, i))
+            .chain(self.panes.iter().map(|(_, r, i)| one(r, i)))
+            .collect()
+    }
+
     fn frames(&self, layout: &Layout, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let s = self.scale as f32;
         let lp = |v: u32| px(v as f32 / s);
@@ -3963,32 +4032,9 @@ impl VoxelBase {
                         ),
                 );
             }
-            out.push(frame.into_any_element());
+            out.push(self.stage.frames.on(frame).into_any_element());
         }
-        if let Some((r, image)) = &self.surface {
-            out.push(
-                img(image.clone())
-                    .absolute()
-                    .left(lp(r.x))
-                    .top(lp(r.y))
-                    .w(lp(r.w))
-                    .h(lp(r.h))
-                    .rounded_b(px(5.0))
-                    .into_any_element(),
-            );
-        }
-        for (_, r, image) in &self.panes {
-            out.push(
-                img(image.clone())
-                    .absolute()
-                    .left(lp(r.x))
-                    .top(lp(r.y))
-                    .w(lp(r.w))
-                    .h(lp(r.h))
-                    .rounded_b(px(5.0))
-                    .into_any_element(),
-            );
-        }
+        out.extend(self.images(self.stage.images));
         if ui::probing() {
             let rects = self
                 .panes
@@ -4325,6 +4371,47 @@ impl Render for VoxelBase {
         // DRIFT: a slow redraw while idle, and a wake-up when idleness
         // will begin (nothing else would redraw a still window).
         let on_start = self.start && self.nav.ws.is_none();
+        // Start ⇄ workspace: the scene change (curves: vb_app::ease).
+        if self.was_on_start && !on_start && self.motion.transitions() {
+            self.scene = Some(transition::SceneRun {
+                scene: transition::Scene::Enter,
+                since: std::time::Instant::now(),
+            });
+        }
+        self.was_on_start = on_start;
+        if self.scene.is_some_and(|r| r.done()) {
+            self.scene = None;
+        }
+        self.stage = self
+            .scene
+            .map_or(transition::Stage::WORKSPACE, |r| r.stage());
+        let show_start = match self.scene {
+            Some(_) => self.stage.start,
+            None => on_start,
+        };
+        let entering = self
+            .scene
+            .is_some_and(|r| r.scene == transition::Scene::Enter && show_start);
+        // The page tab: its highlight glides to the new page.
+        if self.open_section != self.shown_section {
+            let order = self.page_order();
+            let at = |n: u8| order.iter().position(|&p| p == n);
+            self.tab_run = match (at(self.shown_section), at(self.open_section)) {
+                (Some(from), Some(to)) if !self.motion.reduced => Some(transition::TabRun {
+                    from,
+                    to,
+                    since: std::time::Instant::now(),
+                }),
+                _ => None,
+            };
+            self.shown_section = self.open_section;
+        }
+        if self.tab_run.is_some_and(|r| r.done()) {
+            self.tab_run = None;
+        }
+        if self.scene.is_some() || self.tab_run.is_some() {
+            window.request_animation_frame();
+        }
         if !on_start && !self.motion.drift_scheduled && self.motion.ambient {
             let idle = self.motion.last_input.elapsed().as_secs_f64();
             let wait = if idle >= motion::IDLE_DRIFT {
@@ -4342,7 +4429,7 @@ impl Render for VoxelBase {
             })
             .detach();
         }
-        let start_background = if on_start {
+        let start_background = if show_start {
             Some(self.start_background(cx))
         } else {
             self.clear_start_glass();
@@ -4585,20 +4672,24 @@ impl Render for VoxelBase {
             }))
             .map(|root| {
                 if let Some(background) = start_background {
-                    return root.child(self.start_screen(background, cx));
+                    // Entering: the new images are already painted (unseen).
+                    return root
+                        .child(self.start_screen(background, cx))
+                        .children(entering.then(|| self.images(false)).into_iter().flatten());
                 }
                 // Panels first: their drop shadows must never fall on images.
+                let st = self.stage;
                 let root = root
-                    .child(place(layout.header).child(self.header(cx)))
-                    .child(place(layout.rail).child(self.rail(cx)))
+                    .child(place(layout.header).child(st.header.on(self.header(cx))))
+                    .child(place(layout.rail).child(st.rail.on(self.rail(cx))))
                     .when(self.nav.open, |d| {
                         d.child(place(layout.drawer).child(self.navigator(cx)))
                     })
-                    .child(place(layout.footer).child(self.status_line()));
+                    .child(place(layout.footer).child(st.footer.on(self.status_line())));
                 if self.start {
                     root.child(self.loading_panel(&layout))
                 } else {
-                    root.child(place(layout.inspector).child(self.inspector(cx)))
+                    root.child(place(layout.inspector).child(st.inspector.on(self.inspector(cx))))
                         .children(self.frames(&layout, cx))
                 }
             })
@@ -4615,6 +4706,7 @@ impl Render for VoxelBase {
             .children(self.quick_overlay(window, cx))
             .children(self.palette_overlay(&layout, cx))
             .children(self.text_input(cx))
+            .children(self.wordmark_glide(&layout))
             .when(ui::probing(), |d| d.child(ui::probe_flush()))
     }
 }
@@ -4655,6 +4747,61 @@ impl VoxelBase {
 
     /// VOXELBASE as a dot matrix; hovering plays a generated animation
     /// (`vb_app::wordmark`): scramble, a few Game of Life steps, resolve.
+    /// The inspector's pages in the order of their tabs.
+    fn page_order(&self) -> Vec<u8> {
+        let mut order = vec![2, 3, 5, 6, 4];
+        if self.fourd.as_ref().is_some_and(|f| f.sample_mode) {
+            order.extend([9, 10]);
+        }
+        order
+    }
+
+    /// During a scene change the wordmark glides between its place on the
+    /// start screen and the header (both real ones are hidden meanwhile).
+    fn wordmark_glide(&self, layout: &Layout) -> Option<Div> {
+        use vb_app::wordmark as wm;
+        self.scene?;
+        let k = self.stage.mark;
+        let s = self.scale as f32;
+        // The start screen's mark (see `start_screen`): window padding, the
+        // left column's padding, the mark's own 6 px.
+        let compact = (self.frame_size.1 as f64 / self.scale.max(0.1)) < 760.0;
+        let (sp, sd, pad) = if compact {
+            (6.0, 4.5, 28.0)
+        } else {
+            (9.0, 7.0, 48.0)
+        };
+        let from = (8.0 + pad, 8.0 + self.top_inset as f32 + pad + 6.0);
+        // The header's (see `header`): 15 px in, centred.
+        let (hp, hd) = (2.75, 2.0);
+        let h = layout.header;
+        let mark_h = wm::ROWS as f32 * hp + 12.0;
+        let to = (
+            h.x as f32 / s + 15.0,
+            h.y as f32 / s + (h.h as f32 / s - mark_h) / 2.0 + 6.0,
+        );
+        let lerp = |a: f32, b: f32| a + (b - a) * k;
+        let pitch = lerp(sp, hp);
+        let levels: Vec<f32> = wm::letters().into_iter().map(|a| a as u8 as f32).collect();
+        let field = wm::styled(
+            vb_app::dots::DotField::levels(wm::COLS, wm::ROWS, &levels),
+            1.0,
+            pitch,
+        );
+        Some(
+            div()
+                .absolute()
+                .left(px(lerp(from.0, to.0)))
+                .top(px(lerp(from.1, to.1)))
+                .child(
+                    ui::field(field)
+                        .dot(lerp(sd, hd))
+                        .pitch(pitch)
+                        .size(wm::COLS as f32 * pitch, wm::ROWS as f32 * pitch),
+                ),
+        )
+    }
+
     fn wordmark(&self, cx: &mut Context<Self>) -> impl IntoElement {
         self.wordmark_sized("wordmark", 2.75, 2.0, cx)
     }
@@ -4724,8 +4871,13 @@ impl VoxelBase {
             .pitch(pitch)
             .size(wm::COLS as f32 * pitch, wm::ROWS as f32 * pitch);
         let dots = if moving { dots.animate() } else { dots };
-        div().id(id).py(px(6.0)).child(dots).on_hover(cx.listener(
-            move |this, hovered: &bool, window, cx| {
+        div()
+            .id(id)
+            .py(px(6.0))
+            // Gliding between its two places: drawn by `wordmark_glide`.
+            .when(self.scene.is_some(), |d| d.opacity(0.0))
+            .child(dots)
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 if this.motion.reduced || (large && this.start_motion.debug_frame().is_some()) {
                     return;
                 }
@@ -4745,8 +4897,7 @@ impl VoxelBase {
                     *left = Some(now);
                 }
                 cx.notify();
-            },
-        ))
+            }))
     }
 
     /// The design's paper card for a note addressed to me: red dot,
@@ -5303,6 +5454,12 @@ fn main() -> ExitCode {
                             force_cpu,
                             stale: Vec::new(),
                             start: start_screen,
+                            scene: None,
+                            stage: transition::Stage::WORKSPACE,
+                            was_on_start: false,
+                            leaving: false,
+                            tab_run: None,
+                            shown_section: 0,
                             recents: Vec::new(),
                             initial_save,
                             palette: None,

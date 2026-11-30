@@ -11,6 +11,7 @@ pub mod commands;
 mod conflicts;
 pub mod dots;
 pub mod dots3d;
+pub mod ease;
 mod edit;
 pub mod files;
 pub mod i18n;

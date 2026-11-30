@@ -480,10 +480,10 @@ impl VoxelBase {
                     .min_h_0()
                     .flex()
                     .gap(px(8.0))
-                    .child(left)
-                    .child(recent),
+                    .child(self.stage.start_left.on(left))
+                    .child(self.stage.start_recent.on(recent)),
             )
-            .child(footer)
+            .child(self.stage.start_footer.on(footer))
     }
 
     /// Where the views go, while the first image of a folder opens.

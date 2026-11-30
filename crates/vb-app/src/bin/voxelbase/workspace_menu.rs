@@ -65,7 +65,9 @@ impl Preferences {
 
 impl VoxelBase {
     pub(super) fn workspace_modal(&self) -> bool {
-        self.workspace_menu_open || matches!(self.nav.guard, Some(nav::Guard::Start))
+        self.workspace_menu_open
+            || self.leaving
+            || matches!(self.nav.guard, Some(nav::Guard::Start))
     }
 
     pub(super) fn tr(&self, zh: &'static str, en: &'static str) -> &'static str {

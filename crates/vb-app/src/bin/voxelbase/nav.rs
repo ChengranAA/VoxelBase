@@ -147,8 +147,45 @@ impl VoxelBase {
             self.nav.guard = Some(Guard::Start);
             cx.notify();
         } else {
-            self.return_to_start(cx);
+            self.leave_to_start(cx);
         }
+    }
+
+    /// Back to the start screen: the workspace's chrome leaves first
+    /// (design board "Transitions"), then the start screen arrives.
+    fn leave_to_start(&mut self, cx: &mut Context<Self>) {
+        if self.start || !self.motion.transitions() {
+            self.return_to_start(cx);
+            return;
+        }
+        if self.leaving {
+            return;
+        }
+        self.leaving = true;
+        self.scene = Some(super::transition::SceneRun {
+            scene: super::transition::Scene::Leave,
+            since: std::time::Instant::now(),
+        });
+        let wait = std::time::Duration::from_secs_f64(super::transition::leave_swap());
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                // (Held before the hand-over for a screenshot: stay.)
+                let held = super::transition::frozen()
+                    .is_some_and(|t| t < super::transition::leave_swap());
+                if this.leaving && !held {
+                    this.leaving = false;
+                    this.return_to_start(cx);
+                    // Could not open the start document: no start screen to
+                    // arrive at.
+                    if !this.start {
+                        this.scene = None;
+                    }
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn return_to_start(&mut self, cx: &mut Context<Self>) {
@@ -184,7 +221,7 @@ impl VoxelBase {
         }
         match self.nav.guard.take() {
             Some(Guard::Open(path, seg)) => self.start_open(path, seg, cx),
-            Some(Guard::Start) => self.return_to_start(cx),
+            Some(Guard::Start) => self.leave_to_start(cx),
             None => {}
         }
     }

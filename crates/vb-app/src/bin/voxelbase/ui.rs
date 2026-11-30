@@ -344,6 +344,14 @@ pub fn mono_settling(
         .children(end)
 }
 
+/// Colour `a` turned `t` of the way to `b` (0 → `a`, 1 → `b`).
+pub fn mix(a: u32, b: u32, t: f32) -> gpui::Rgba {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |v: u32, s: u32| ((v >> s) & 0xFF) as f32;
+    let m = |s: u32| (ch(a, s) + (ch(b, s) - ch(a, s)) * t).round() as u32;
+    c((m(16) << 16) | (m(8) << 8) | m(0))
+}
+
 /// A paragraph that wraps like set type in both languages: Chinese
 /// punctuation never starts a line, an opening bracket never ends one,
 /// and non-breaking spaces hold a group together (`vb_app::i18n::chunks`).

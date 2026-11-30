@@ -63,6 +63,11 @@ impl Motion {
         self.input();
     }
 
+    /// Scene changes and page arrivals play (motion "full" only).
+    pub fn transitions(&self) -> bool {
+        !self.reduced && self.ambient
+    }
+
     /// Start `motif` (seeded) now, unless motion is reduced.
     pub fn play(&mut self, motif: Motif, seed: u64) {
         if self.reduced {

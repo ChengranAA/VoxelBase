@@ -1001,6 +1001,60 @@ fn the_start_screen() {
 }
 
 #[test]
+fn transitions_hold_their_shape() {
+    if !enabled() {
+        return;
+    }
+    // Scene changes held at a few moments (VOXELBASE_FREEZE_TRANSITION):
+    // whatever is half-way in or out still obeys the rules.
+    let mut problems = Vec::new();
+    for t in ["0.1", "0.2", "0.3", "0.45"] {
+        let dir = scratch(&format!("enter-{t}"));
+        let env = [
+            ("VOXELBASE_REDUCED_MOTION", "0"),
+            ("VOXELBASE_FREEZE_TRANSITION", t),
+        ];
+        let app = App::launch_env((1440, 900), &[], &dir, &env);
+        let d = app.settle();
+        let Some(b) = d.button("st-phantom").map(|p| p.b) else {
+            problems.push("no phantom card on the start screen".into());
+            continue;
+        };
+        let (x, y) = b.centre();
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        problems.extend(lint(&d, &format!("enter at {t} s")));
+        drop(app);
+
+        let dir = scratch(&format!("leave-{t}"));
+        let app = App::launch_env((1440, 900), &["--phantom"], &dir, &env);
+        let d = app.settle();
+        let Some(m) = d.button("workspace-menu").map(|p| p.b) else {
+            problems.push("no workspace menu".into());
+            continue;
+        };
+        let (x, y) = m.centre();
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        let Some(r) = d.button("wm-start").map(|p| p.b) else {
+            problems.push("no return-to-start item".into());
+            continue;
+        };
+        let (x, y) = r.centre();
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        problems.extend(lint(&d, &format!("leave at {t} s")));
+    }
+    report(problems);
+}
+
+#[test]
 fn zoom_controls_stay_put() {
     if !enabled() {
         return;
