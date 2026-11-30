@@ -7,51 +7,75 @@ use vb_app::dots::{DotField, Ink, rand};
 use vb_app::dots3d::{Dot, DotCamera, DotField3d, ProjectedDot};
 use vb_app::{ease, rhythm::TEMPO, wordmark};
 
-/// How long the window size must stay put before the screens switch
-/// (dragging a window edge does not flip back and forth).
-pub(super) const SETTLE_RESIZE: Duration = Duration::from_millis(300);
-
 #[derive(Default)]
 pub(super) struct Compact {
     pub active: bool,
     since: Option<Instant>,
     seed: u64,
     tick_scheduled: bool,
-    /// The window size last seen and since when.
-    size: (u32, u32),
-    size_since: Option<Instant>,
-    pub settle_scheduled: bool,
-    /// Where the compact screen's wordmark is (logical x, y, pitch, dot),
-    /// for the glide to the header.
-    pub mark: Option<(f32, f32, f32, f32)>,
+    /// The size has been checked once (a window that opens small plays
+    /// the wordmark's gathering; later the fold carries it in).
+    decided: bool,
+}
+
+/// Where the compact screen's pieces go in a window (logical px).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Geometry {
+    pub pitch: f32,
+    pub diameter: f32,
+    pub mark_x: f32,
+    pub top: f32,
+    pub mark_w: f32,
+    pub mark_h: f32,
+    pub column: f32,
+    pub per_row: usize,
+    pub row_h: f32,
+    pub reads_y: f32,
+    pub meter_top: f32,
+    pub fit_rows: usize,
+}
+
+impl Geometry {
+    /// Design board "Compact2", option A: the wordmark, the readouts under
+    /// it, the size meter, centred as one group (no empty band between
+    /// them). On short windows the meter keeps to the bottom and the
+    /// readouts give way row by row.
+    pub fn new(width: f32, height: f32, reads: usize) -> Self {
+        let pitch = (width * 0.48 / wordmark::COLS as f32)
+            .min(height / 12.0)
+            .clamp(0.01, 5.2);
+        let (mark_w, mark_h) = (wordmark::COLS as f32 * pitch, wordmark::ROWS as f32 * pitch);
+        let column = (width - 48.0).clamp(120.0, 440.0);
+        let per_row = if column >= 340.0 { 2 } else { 1 };
+        let row_h = 46.0f32;
+        let meter_h = 52.0f32;
+        let wanted = reads.div_ceil(per_row) as f32 * row_h;
+        let block = mark_h + 28.0 + wanted + 24.0 + meter_h;
+        let top = ((height - block) / 2.0).max(16.0);
+        let meter_top = (top + mark_h + 28.0 + wanted + 24.0).min(height - 16.0 - meter_h);
+        let reads_y = top + mark_h + 28.0;
+        Geometry {
+            pitch,
+            diameter: pitch * 0.64,
+            mark_x: (width - mark_w) / 2.0,
+            top,
+            mark_w,
+            mark_h,
+            column,
+            per_row,
+            row_h,
+            reads_y,
+            meter_top,
+            fit_rows: ((meter_top - 8.0 - reads_y) / row_h).floor().max(0.0) as usize,
+        }
+    }
 }
 
 impl Compact {
-    /// Note the window size; true once it has stayed the same for
-    /// [`SETTLE_RESIZE`].
-    pub fn resized(&mut self, size: (u32, u32)) -> bool {
-        if size != self.size {
-            // The first size is settled at once (nothing to wait for).
-            let first = self.size == (0, 0);
-            self.size = size;
-            self.size_since = (!first).then(Instant::now);
-        }
-        self.size_since.is_none_or(|t| t.elapsed() >= SETTLE_RESIZE)
-    }
-
-    /// `delay`: seconds before the compact screen's own arrival begins
-    /// (the workspace folds away first).
-    pub fn update(
-        &mut self,
-        layout: &Layout,
-        start: bool,
-        animated: bool,
-        settled: bool,
-        delay: f64,
-    ) -> bool {
-        if !settled {
-            return false;
-        }
+    /// Whether the window (just) became too small for the workspace, or
+    /// big enough again; switches at the limit itself.
+    pub fn update(&mut self, layout: &Layout, start: bool, animated: bool) -> bool {
+        let first = !std::mem::replace(&mut self.decided, true);
         // A little extra space on recovery keeps live resizing from toggling
         // the two screens repeatedly at the same pixel.
         let active = !fits(layout, start, if self.active { 8.0 } else { 0.0 });
@@ -59,7 +83,7 @@ impl Compact {
             return false;
         }
         self.active = active;
-        self.since = animated.then(|| Instant::now() + Duration::from_secs_f64(delay));
+        self.since = (first && animated).then(Instant::now);
         if active {
             self.seed = ui::clock().to_bits();
         }
@@ -90,7 +114,7 @@ fn fits(layout: &Layout, start: bool, margin: f64) -> bool {
         })
 }
 
-const ARRIVE_SECS: f64 = 1.25;
+const ARRIVE_SECS: f64 = 0.75;
 
 fn projected_wordmark(
     seed: u64,
@@ -223,35 +247,19 @@ impl VoxelBase {
         let grid_pitch = 7.0f32.max((width * height / 3_400.0).sqrt());
         let cols = (width / grid_pitch).floor().max(1.0) as usize;
         let rows = (height / grid_pitch).floor().max(1.0) as usize;
-        let pitch = (width * 0.48 / wordmark::COLS as f32)
-            .min(height / 12.0)
-            .clamp(0.01, 5.2);
-        let diameter = pitch * 0.64;
-        // Layout (design board "Compact2", option A): the wordmark, the
-        // readouts under it, the size meter along the bottom.
         let st = self.stage;
-        let (mark_w, mark_h) = (wordmark::COLS as f32 * pitch, wordmark::ROWS as f32 * pitch);
-        let column = (width - 48.0).clamp(120.0, 440.0);
         let reads = self.compact_readouts();
-        let per_row = if column >= 340.0 { 2 } else { 1 };
-        let row_h = 46.0f32;
-        let meter_h = 52.0f32;
-        let wanted = reads.len().div_ceil(per_row) as f32 * row_h;
-        // One group, centred: wordmark, readouts, meter (no empty band
-        // between them). On short windows the meter keeps to the bottom and
-        // the readouts give way row by row.
-        let block = mark_h + 28.0 + wanted + 24.0 + meter_h;
-        let top = ((height - block) / 2.0).max(16.0);
-        let meter_top = (top + mark_h + 28.0 + wanted + 24.0).min(height - 16.0 - meter_h);
-        let mark_x = (width - mark_w) / 2.0;
-        let reads_y = top + mark_h + 28.0;
-        let fit_rows = ((meter_top - 8.0 - reads_y) / row_h).floor().max(0.0) as usize;
-        let reads: Vec<_> = reads.into_iter().take(fit_rows * per_row).collect();
-        self.compact.mark = Some((mark_x, top, pitch, diameter));
-        // Gliding to the header: the overlay draws the mark instead.
-        let gliding = self
-            .scene
-            .is_some_and(|r| r.scene == transition::Scene::FromCompact);
+        let g = Geometry::new(width, height, reads.len());
+        let (pitch, diameter) = (g.pitch, g.diameter);
+        let (mark_x, top, mark_w, mark_h) = (g.mark_x, g.top, g.mark_w, g.mark_h);
+        let (column, per_row, row_h, reads_y, meter_top) =
+            (g.column, g.per_row, g.row_h, g.reads_y, g.meter_top);
+        let reads: Vec<_> = reads.into_iter().take(g.fit_rows * per_row).collect();
+        // Folding: 1 at rest. While the fold runs, the overlay draws the
+        // wordmark on its way between here and the header.
+        let folding = self.fold.moving();
+        let p = if folding { st.fold } else { 1.0 };
+        let gliding = folding;
         let mark = if gliding {
             div().into_any_element()
         } else if let Some(time) = arriving {
@@ -293,7 +301,8 @@ impl VoxelBase {
                 )
                 .into_any_element()
         };
-        // Readouts rise in after the wordmark has gathered.
+        // Readouts rise in after the wordmark (fold, or the gathering when
+        // the window opened small).
         let rise = |k: usize| match arriving {
             Some(t) => transition::Look::arrive(
                 t,
@@ -301,7 +310,14 @@ impl VoxelBase {
                 0.0,
                 8.0,
             ),
-            None => st.compact_reads,
+            None => {
+                let a = transition::fold_window(p, 0.6 + 0.04 * k as f32, 0.3);
+                transition::Look {
+                    o: a,
+                    dx: 0.0,
+                    dy: (1.0 - a) * 8.0,
+                }
+            }
         };
         let cell_w = (column - (per_row as f32 - 1.0) * 16.0) / per_row as f32;
         let grid_el = div()
@@ -325,7 +341,14 @@ impl VoxelBase {
         let meter = self.size_meter(width, height, column);
         let meter_look = match arriving {
             Some(t) => transition::Look::arrive(t, ARRIVE_SECS * 0.7, 0.0, 6.0),
-            None => st.compact_meter,
+            None => {
+                let a = transition::fold_window(p, 0.72, 0.28);
+                transition::Look {
+                    o: a,
+                    dx: 0.0,
+                    dy: (1.0 - a) * 6.0,
+                }
+            }
         };
         let layout = self.layout();
         ui::probe(div(), ui::Probe::Region, "compact-screen")
@@ -349,7 +372,7 @@ impl VoxelBase {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .opacity(st.compact_ground)
+                    .opacity(transition::fold_window(p, 0.5, 0.3))
                     .child(
                         ui::field(grid(cols, rows, grid_seed, burst))
                             .dot(1.45)
@@ -373,7 +396,7 @@ impl VoxelBase {
     }
 
     /// What the compact screen says (keys in the interface's mono caps).
-    fn compact_readouts(&self) -> Vec<(&'static str, AnyElement)> {
+    pub(super) fn compact_readouts(&self) -> Vec<(&'static str, AnyElement)> {
         let v = &self.viewer;
         let name = |t: String| {
             div()
@@ -528,10 +551,10 @@ mod tests {
         assert!(fits(&layout(1024, 700, true, 110.0), false, 0.0));
         assert!(!fits(&layout(1000, 510, false, 0.0), false, 0.0));
         let mut compact = Compact::default();
-        assert!(compact.update(&layout(750, 600, false, 0.0), false, false, true, 0.0));
-        assert!(!compact.update(&layout(763, 600, false, 0.0), false, false, true, 0.0));
+        assert!(compact.update(&layout(750, 600, false, 0.0), false, false));
+        assert!(!compact.update(&layout(763, 600, false, 0.0), false, false));
         assert!(compact.active);
-        assert!(compact.update(&layout(780, 600, false, 0.0), false, false, true, 0.0));
+        assert!(compact.update(&layout(780, 600, false, 0.0), false, false));
         assert!(!compact.active);
     }
 }
