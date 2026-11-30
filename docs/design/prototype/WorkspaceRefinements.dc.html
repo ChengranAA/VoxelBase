@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxelBase · 工作区细节</title>
+<style>
+:root{color-scheme:dark;font:14px system-ui,sans-serif;background:#040404;color:#f4f4f4}
+*{box-sizing:border-box}
+body{margin:0;padding:40px}
+main{max-width:1072px;margin:0 auto}
+h1{font-size:23px;font-weight:500;margin:0 0 28px}
+section>h2{font-size:14px;font-weight:500;margin:0 0 14px}
+.examples{display:grid;grid-template-columns:280px 280px minmax(264px,1fr);gap:24px;align-items:start}
+.panel,.inspector,.slice{background:#131313;border:1px solid #2d2d2d;border-radius:8px}
+.panel{padding:14px;min-height:218px}
+.mono,button,.numbers{font:11px ui-monospace,monospace;letter-spacing:.07em}
+.mono,.numbers{color:#9b9d9d}
+.row,.numbers{display:flex;flex-wrap:wrap;gap:8px}
+.row{margin:16px 0 12px}
+button{color:#f4f4f4;background:transparent;border:1px solid #383838;border-radius:5px;padding:8px;cursor:pointer}
+button:hover{background:#222}
+button[hidden],[hidden]{display:none}
+.item{border-radius:5px;background:#272727;padding:8px;margin-top:12px}
+.signal{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:8px;background:#c8102e}
+.inspector{height:218px;position:relative;overflow:hidden}
+.inspector-scroll{height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;padding:14px 14px 20px}
+.inspector .item{margin-top:5px;font-size:12px;background:transparent}
+.inspector .item:first-of-type{background:#272727}
+.coords{float:right;color:#9b9d9d}
+.fade{position:absolute;left:1px;right:1px;bottom:1px;height:20px;background:linear-gradient(transparent,#131313);pointer-events:none}
+.slice{height:218px;position:relative;overflow:hidden;background:#080808}
+.slice .mono{position:absolute;top:10px;left:10px;z-index:1}
+.slice img{width:100%;height:100%;object-fit:contain;opacity:.82}
+.cross{position:absolute;inset:0}
+.cross::before,.cross::after{content:"";position:absolute;background:repeating-linear-gradient(var(--direction),#c8102e 0 4px,transparent 4px 7px)}
+.cross::before{--direction:90deg;top:50%;left:0;right:0;height:1px;background-position:50% 0}
+.cross::after{--direction:0deg;left:50%;top:0;bottom:0;width:1px;background-position:0 50%}
+.caption{color:#b1b3b3;line-height:1.55;margin:12px 0}
+@media(max-width:850px){.examples{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}}
+</style>
+<main>
+<h1>工作区细节</h1>
+<div class="examples">
+  <section>
+    <h2>拓扑检查</h2>
+    <div class="panel">
+      <div class="mono">SURFACE QC</div>
+      <div class="row"><button id="run">NEXT ISSUE · Q</button><button id="clear">CLEAR CHECK</button></div>
+      <div class="numbers" id="results"><span>COMPONENTS 917</span><span>GENUS 0</span><span>BAD EDGES 33</span></div>
+      <div class="item" id="issue"><i class="signal"></i>Island 255.4 mm²</div>
+      <p class="mono" id="unchecked" hidden>UNCHECKED</p>
+    </div>
+    <p class="caption">清除结果、QC 提示红点和 3D 标记，十字线停在当前位置。Q 仍可重新检查。</p>
+  </section>
+  <section>
+    <h2>检查器列表溢出</h2>
+    <div class="inspector">
+      <div class="inspector-scroll" id="inspector-scroll" tabindex="0" aria-label="QC 问题列表">
+        <div class="mono">SURFACE QC</div>
+        <div class="row"><button>NEXT ISSUE · Q</button></div>
+        <div class="item"><i class="signal"></i>Island 255.4 mm² <span class="coords">79 30 23</span></div>
+        <div class="item"><i class="signal"></i>Island 114.8 mm² <span class="coords">46 105 17</span></div>
+        <div class="item"><i class="signal"></i>Island 91.3 mm² <span class="coords">52 13 32</span></div>
+        <div class="item"><i class="signal"></i>Island 80.5 mm² <span class="coords">-22 47 -36</span></div>
+        <div class="item"><i class="signal"></i>Island 65.2 mm² <span class="coords">31 50 -11</span></div>
+      </div>
+      <div class="fade" id="fade"></div>
+    </div>
+    <p class="caption">右侧检查器底部还有内容时，用 20 px 的渐隐提示可以继续往下滚动。滚到底后渐隐消失。</p>
+  </section>
+  <section>
+    <h2>虚线十字线</h2>
+    <!-- OpenNeuro ds001168 v1.0.1 (CC0), sub-01 ses-1 T1map, axial index 160. https://doi.org/10.1038/sdata.2014.54 -->
+    <div class="slice"><span class="mono">AXIAL</span><img src="assets/workspace-crosshair-axial.png" alt="sub-01 ses-1 T1map 轴位切片"><div class="cross"></div></div>
+    <p class="caption">沿用现有红色和线宽，使用 4 px 线段和 3 px 间隙。三视图使用同一节距，交点保持可读。</p>
+  </section>
+</div>
+</main>
+<script>
+const run = document.querySelector('#run'), clear = document.querySelector('#clear');
+const results = document.querySelector('#results'), issue = document.querySelector('#issue');
+const unchecked = document.querySelector('#unchecked');
+function showCheck(checked) {
+  clear.hidden = results.hidden = issue.hidden = !checked;
+  unchecked.hidden = checked;
+  run.textContent = checked ? 'NEXT ISSUE · Q' : 'TOPOLOGY · Q';
+}
+clear.onclick = () => showCheck(false);
+run.onclick = () => showCheck(true);
+const inspector = document.querySelector('#inspector-scroll'), fade = document.querySelector('#fade');
+function updateFade() {
+  fade.hidden = inspector.scrollTop + inspector.clientHeight >= inspector.scrollHeight - 1;
+}
+inspector.addEventListener('scroll', updateFade, {passive:true});
+new ResizeObserver(updateFade).observe(inspector);
+</script>
+</html>

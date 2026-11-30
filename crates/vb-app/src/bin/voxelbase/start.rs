@@ -177,6 +177,7 @@ impl VoxelBase {
             self.nav.filter = 0;
         }
         self.nav.open = false;
+        self.nav.drawer_run = None;
         self.nav.expanded.clear();
         self.nav.ws = Some(ws);
         self.remember(path);

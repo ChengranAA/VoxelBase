@@ -117,7 +117,7 @@ impl VoxelBase {
                 ShellCmd::PrevImage => return self.step_image(-1, cx),
                 ShellCmd::NextImage => return self.step_image(1, cx),
                 ShellCmd::ToggleFiles => {
-                    self.nav.open = !self.nav.open;
+                    self.toggle_navigator();
                 }
                 ShellCmd::ToggleIntensity => toggle_intensity(v),
                 ShellCmd::CycleColoring => {

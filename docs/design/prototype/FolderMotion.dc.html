@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxelBase · 文件侧栏开合</title>
+<style>
+@font-face{font-family:Geist;src:url(../../../crates/vb-app/assets/fonts/Geist-Regular.ttf)}
+@font-face{font-family:GeistMono;src:url(../../../crates/vb-app/assets/fonts/GeistMono-Regular.ttf)}
+@font-face{font-family:Doto;src:url(../../../crates/vb-app/assets/fonts/Doto-Bold.ttf);font-weight:700}
+:root{color-scheme:dark;font:14px Geist,system-ui,sans-serif;background:#040404;color:#f4f4f4}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;padding:32px}
+main{max-width:1056px;margin:auto}
+h1{font-size:23px;font-weight:500;margin:0}
+header,.controls,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.controls{margin-top:16px;justify-content:flex-start}
+.mono,button,.controls label{font:11px GeistMono,monospace;letter-spacing:.07em}
+.mono{color:#9b9d9d}
+button{color:#f4f4f4;background:none;border:1px solid #393939;border-radius:4px;padding:8px 11px;cursor:pointer}
+button:hover{background:#242424}
+button:focus-visible,input:focus-visible{outline:2px solid #f4f4f4;outline-offset:3px}
+.controls label{display:flex;align-items:center;gap:5px;margin-left:auto;color:#b1b3b3}
+.stage{margin-top:16px;background:radial-gradient(circle,#ffffff14 1px,transparent 1.2px) 0 0/24px 24px,#040404;border:1px solid #242424;border-radius:10px;padding:14px;min-height:374px;display:grid;grid-template-rows:24px 1fr;gap:12px}
+.bar{display:flex;align-items:center;gap:12px}
+.mark,.count{font:700 19px Doto,monospace;color:#f4f4f4}
+.workspace{display:grid;grid-template-columns:40px minmax(0,1fr);gap:8px;min-width:0}
+.rail,.drawer{border:1px solid #2d2d2d;border-radius:8px}
+.rail{padding:5px;background:#131313;display:flex;flex-direction:column;align-items:center;gap:12px;color:#b1b3b3}
+.rail button{padding:5px}
+.rail button[aria-expanded=true]{background:#f4f4f4;color:#040404}
+svg{display:block}
+.content{display:flex;gap:8px;min-width:0}
+.drawer{width:242px;flex:none;background:#131313;display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.drawer[hidden]{display:none}
+.drawer header{padding:12px 12px 10px;justify-content:flex-start;align-items:flex-start;flex-direction:column;gap:6px;border-bottom:1px solid #292929}
+.drawer header>div:first-child{width:100%;display:flex;justify-content:space-between}
+.badge{background:#f4f4f4;color:#040404;border-radius:3px;padding:1px 5px}
+.path,.section{color:#858787}
+.drawer .search{margin-top:3px;background:#0a0a0a;border:1px solid #343434;border-radius:4px;padding:6px 8px;width:100%;color:#858787}
+.tree{padding:7px;overflow:auto;max-height:234px}
+.group{background:transparent;border:0;width:100%;display:flex;align-items:center;color:#f4f4f4;gap:8px;text-align:left;padding:7px 5px}
+.group[aria-expanded=true] .chevron{transform:rotate(90deg)}
+.tail{margin-left:auto;display:flex;align-items:center;gap:5px;padding:2px 0}
+.tail i,.row i{width:5px;height:5px;border-radius:50%;background:#666;display:block}
+.tail i{position:relative}
+.tail i::after{content:"";position:absolute;inset:-1px;border-radius:50%;background:#f4f4f4;opacity:var(--ink,0);box-shadow:0 0 var(--spread,0px) #f4f4f4}
+.row{display:flex;align-items:center;gap:8px;margin:2px 0 2px 10px;padding:4px 8px;font-size:12px;border-radius:4px}
+.row.current{background:#f4f4f4;color:#040404}
+.row.current i{background:#c8102e}
+.section{margin:3px 0 3px 17px;font-size:9px}
+.segmentation{margin:5px 0 7px 10px;padding:8px;border:1px solid #2d2d2d;border-radius:4px;color:#b1b3b3;font-size:12px}
+.segmentation p{margin:5px 0 0;padding:5px;background:#232323;border-radius:3px;overflow-wrap:anywhere}
+.images{min-width:0;flex:1}
+.images{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+figure{margin:0;min-width:0;display:grid;grid-template-rows:24px minmax(0,1fr);border:1px solid #272727;border-radius:6px;background:#000;overflow:hidden}
+figcaption{background:#0b0b0b;padding:5px 8px}
+figure img{width:100%;height:100%;max-height:274px;object-fit:contain}
+footer{margin-top:14px;align-items:flex-start;color:#b1b3b3;font-size:12px;line-height:1.55}
+footer p{max-width:480px;margin:0}
+@media(max-width:670px){body{padding:14px}.controls label{margin-left:0}.workspace{grid-template-columns:32px minmax(0,1fr)}.stage{padding:8px;min-height:350px}.drawer{width:min(190px,65%)}.images{grid-template-columns:minmax(0,1fr)}figure+figure{display:none}}
+</style>
+<main>
+<header><h1>文件侧栏开合</h1><span class="mono">ARRIVE / LEAVE · 96 BPM</span></header>
+<div class="controls">
+  <button id="navigate" type="button" aria-controls="drawer" aria-expanded="false">展开文件导航</button>
+  <label><input id="reduce" type="checkbox">减少动态效果</label>
+</div>
+<div class="stage">
+  <div class="bar"><span class="mark">VOXELBASE</span><span class="mono" id="breadcrumb"> · sub-01_ses-1_T1map.nii.gz</span></div>
+  <div class="workspace">
+    <div class="rail">
+      <button id="rail" type="button" aria-controls="drawer" aria-expanded="false" aria-label="文件导航"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4l2 2h6v6H2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></button>
+    </div>
+    <div class="content">
+      <section id="drawer" class="drawer" aria-label="文件导航" hidden>
+        <header>
+          <div class="mono">FILES <span class="badge">BIDS</span></div>
+          <div>7T resting-state fMRI</div>
+          <div class="path mono">~/data/ds001168</div>
+          <div><span class="count">03</span> <span class="mono">SUBJ</span> &nbsp; <span class="count">07</span> <span class="mono">IMAGES</span></div>
+          <div class="search mono">FILTER</div>
+        </header>
+        <div class="tree">
+          <button type="button" class="group" aria-expanded="true" aria-controls="sub01"><span class="chevron">›</span> SUB-01 <span class="tail" aria-hidden="true"></span></button>
+          <div id="sub01"><div class="section mono">SES-1 · ANAT</div><div class="row current"><i></i>T1map</div><div class="segmentation"><div class="mono">SEGMENTATION</div><p>autorim / sub-01_ses-1_desc-rim_dseg</p></div><div class="row"><i></i>T1w</div><div class="section mono">SES-1 · FUNC</div><div class="row"><i></i>rest · BOLD</div></div>
+          <button type="button" class="group" aria-expanded="false" aria-controls="sub02"><span class="chevron">›</span> SUB-02 <span class="tail" aria-hidden="true"></span></button>
+          <div id="sub02" hidden><div class="section mono">SES-1 · ANAT</div><div class="row"><i></i>T1map</div></div>
+          <button type="button" class="group" aria-expanded="false" aria-controls="sub03"><span class="chevron">›</span> SUB-03 <span class="tail" aria-hidden="true"></span></button>
+          <div id="sub03" hidden><div class="section mono">SES-1 · ANAT</div><div class="row"><i></i>T1w</div></div>
+        </div>
+      </section>
+      <div class="images" id="images">
+        <figure><figcaption class="mono">AXIAL</figcaption><img src="assets/real-axial.png" alt="轴位影像"></figure>
+        <figure><figcaption class="mono">CORONAL</figcaption><img src="assets/real-coronal.png" alt="冠状位影像"></figure>
+      </div>
+    </div>
+  </div>
+</div>
+<footer>
+  <p>打开时，整个 FILES 面板轻抬 6 px 并淡入，约 310 ms 落定。收起时，面板略微回落并淡出，约 160 ms。</p>
+  <p>开合可以连续反向，文字和列表始终用完整宽度排版。可勾选减少动态效果作对照。</p>
+</footer>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const { matches: systemReduced } = matchMedia('(prefers-reduced-motion: reduce)');
+const reduce = byId('reduce');
+reduce.checked = systemReduced;
+const drawer = byId('drawer');
+const rows = [...document.querySelectorAll('.group')];
+const tails = rows.map((row, i) => Array.from({length: [4, 2, 1][i]}, () => row.querySelector('.tail').appendChild(document.createElement('i'))));
+const setInk = (dot, ink, spread) => {
+  dot.style.setProperty('--ink', ink.toFixed(3));
+  dot.style.setProperty('--spread', spread.toFixed(2) + 'px');
+};
+const clearArrival = () => tails.flat().forEach(dot => setInk(dot, 0, 0));
+const dataset = 'ds001168';
+const seed = [...dataset].reduce((hash, c) => (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0, 0);
+let open = false;
+let panelRun = null;
+let arrivalStart = null;
+let frame = null;
+function tick(now) {
+  frame = null;
+  if (arrivalStart !== null) {
+    const elapsed = now - arrivalStart;
+    tails.forEach((row, y) => row.forEach((dot, x) => {
+      const delay = 72 * y + 34 * x + ((seed >>> (x + 3 * y)) % 24);
+      const t = (elapsed - delay) / 312.5;
+      const envelope = t > 0 && t < 1 ? Math.min(t * 7, 1) * (1 - t) ** 2 : 0;
+      setInk(dot, .62 * envelope, 3 * envelope);
+    }));
+    if (elapsed >= 625) stopDots();
+  }
+  if (arrivalStart !== null) schedule();
+}
+function schedule() {
+  if (frame === null) frame = requestAnimationFrame(tick);
+}
+function stopDots() {
+  if (frame !== null) cancelAnimationFrame(frame);
+  frame = null;
+  arrivalStart = null;
+  clearArrival();
+}
+function finishMotion() {
+  panelRun?.cancel();
+  panelRun = null;
+  drawer.hidden = !open;
+  stopDots();
+}
+function setDrawer(next) {
+  const hidden = {opacity: 0, transform: 'translateY(6px)'};
+  const shown = {opacity: 1, transform: 'translateY(0)'};
+  const from = panelRun
+    ? {opacity: getComputedStyle(drawer).opacity, transform: getComputedStyle(drawer).transform}
+    : open ? shown : hidden;
+  panelRun?.cancel();
+  stopDots();
+  open = next;
+  drawer.inert = !open;
+  byId('rail').setAttribute('aria-expanded', open);
+  byId('navigate').setAttribute('aria-expanded', open);
+  byId('navigate').textContent = open ? '收起文件导航' : '展开文件导航';
+  if (reduce.checked) {
+    finishMotion();
+    return;
+  }
+  drawer.hidden = false;
+  const run = drawer.animate([from, open ? shown : hidden], {
+    duration: open ? 312.5 : 156.25,
+    easing: open ? 'cubic-bezier(.16, 1, .3, 1)' : 'cubic-bezier(.7, 0, .84, 0)',
+    fill: 'both',
+  });
+  panelRun = run;
+  run.onfinish = () => {
+    if (panelRun !== run) return;
+    drawer.hidden = !open;
+    panelRun = null;
+    run.cancel();
+  };
+  if (open) {
+    arrivalStart = performance.now();
+    schedule();
+  }
+}
+const toggles = [byId('navigate'), byId('rail')];
+for (const button of toggles) button.onclick = () => setDrawer(!open);
+for (const row of rows) row.onclick = () => {
+  const open = row.getAttribute('aria-expanded') === 'false';
+  row.setAttribute('aria-expanded', open);
+  byId(row.getAttribute('aria-controls')).hidden = !open;
+};
+for (const type of ['pointerdown', 'keydown', 'wheel']) {
+  document.addEventListener(type, event => {
+    if (toggles.some(button => button.contains(event.target)) || reduce.contains(event.target)) return;
+    finishMotion();
+  }, {capture:true, passive:true});
+}
+reduce.onchange = finishMotion;
+</script>
+</html>

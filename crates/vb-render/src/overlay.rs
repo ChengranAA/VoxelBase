@@ -313,11 +313,8 @@ pub fn composite(img: &mut Image, view: &View, layers: &[Overlay]) {
         };
         let (px, _) = img.rgba.as_chunks_mut::<4>();
         px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-            if y as i32 == cross[1] {
-                return;
-            }
             for (x, p) in row.iter_mut().enumerate() {
-                if x as i32 == cross[0] {
+                if crate::shade::crosshair_at(cross, x as i32, y as i32) {
                     continue;
                 }
                 let Some(hp) = hits[y * w + x] else { continue };
@@ -450,10 +447,21 @@ mod tests {
         let base = render_cpu(&u, None, &v);
         let img = draw(&u, &o, &v, style(Edge::Hard));
         let [cx, cy] = v.crosshair_pixel();
-        for i in 0..8 {
-            assert_eq!(img.pixel(cx as u32, i), base.pixel(cx as u32, i));
-            assert_eq!(img.pixel(i, cy as u32), base.pixel(i, cy as u32));
-        }
+        let base_without_crosshair = {
+            let mut view = v;
+            view.crosshair = None;
+            draw(&u, &o, &view, style(Edge::Hard))
+        };
+        assert_eq!(
+            img.pixel(cx as u32, cy as u32),
+            base.pixel(cx as u32, cy as u32)
+        );
+        let gap = (cx + 3) as u32;
+        assert_eq!(
+            img.pixel(gap, cy as u32),
+            base_without_crosshair.pixel(gap, cy as u32)
+        );
+        assert_ne!(img.pixel(gap, cy as u32), base.pixel(gap, cy as u32));
     }
 
     #[test]

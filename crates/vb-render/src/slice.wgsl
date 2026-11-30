@@ -130,7 +130,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
-    if i32(x) == p.cross.x || i32(y) == p.cross.y {
+    // Keep in sync with shade::crosshair_at.
+    if (i32(x) == p.cross.x && (abs(i32(y) - p.cross.y) + 1) % 7 < 4)
+        || (i32(y) == p.cross.y && (abs(i32(x) - p.cross.x) + 1) % 7 < 4) {
         c = mix(c, CROSSHAIR, CROSSHAIR_ALPHA);
     }
     out_px[x + y * p.size.x] = pack4x8unorm(vec4<f32>(c, 1.0));

@@ -661,7 +661,6 @@ impl VoxelBase {
         Some(
             ui::card()
                 .child(ui::section_head(
-                    "09",
                     "time course",
                     Some(
                         ui::mono(format!("voxel {} {} {}", v[0], v[1], v[2]), 10.0)
@@ -860,7 +859,6 @@ impl VoxelBase {
         Some(
             ui::card()
                 .child(ui::section_head(
-                    "10",
                     "laminar profile",
                     Some(
                         ui::mono(format!("{n_sample} frames"), 10.0)

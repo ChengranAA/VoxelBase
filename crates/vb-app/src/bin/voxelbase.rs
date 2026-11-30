@@ -427,6 +427,7 @@ struct VoxelBase {
     pins: Vec<vb_app::commands::Cmd>,
     /// The inspector section that is open (0 = none).
     open_section: u8,
+    inspector_scroll: gpui::ScrollHandle,
     /// The tool card shows its "more options".
     tool_more: bool,
     preferences: workspace_menu::Preferences,
@@ -545,7 +546,7 @@ impl VoxelBase {
                 width,
                 height,
                 scale,
-                self.nav.open,
+                self.navigator_reserved(),
                 self.top_inset,
                 timeline,
             )
@@ -1198,7 +1199,6 @@ impl VoxelBase {
         }
         ui::card()
             .child(ui::section_head(
-                "06",
                 "notes",
                 Some(
                     div()
@@ -2126,10 +2126,34 @@ impl VoxelBase {
         }
     }
 
+    fn navigator_reserved(&self) -> bool {
+        self.nav.open || self.nav.drawer_run.is_some()
+    }
+
     fn toggle_navigator(&mut self) {
+        let reserved = self.navigator_reserved();
         self.leave_file_filter();
+        let from = self.nav.drawer_run.as_ref().map_or_else(
+            || if self.nav.open { 1.0 } else { 0.0 },
+            |run| run.opacity_at(run.elapsed()),
+        );
         self.nav.open = !self.nav.open;
-        self.dirty = true;
+        self.nav.drawer_run = (!self.motion.reduced).then_some(nav::DrawerRun {
+            from,
+            opening: self.nav.open,
+            since: None,
+            finish: false,
+        });
+        self.dirty |= reserved != self.navigator_reserved();
+    }
+
+    fn finish_navigator_motion(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = &mut self.nav.drawer_run {
+            // Keep the frame geometry valid for this input event.
+            // Release the drawer's space before the next layout.
+            run.finish = true;
+            cx.notify();
+        }
     }
 
     /// Keys while the navigator's filter has the keyboard.
@@ -2256,72 +2280,87 @@ impl VoxelBase {
             );
         }
         // Topology.
-        let (summary, issues, stale) = match v.topology() {
-            None => (
-                self.tr("尚未检查", "Unchecked").to_string(),
-                Vec::new(),
-                false,
-            ),
-            Some((t, stale)) => {
+        let result = v.topology();
+        let stale = result.is_some_and(|(_, stale)| stale);
+        let issues = result.map_or(&[][..], |(t, _)| t.issues.as_slice());
+        let stats = result.map_or_else(
+            || vec![self.tr("尚未检查", "Unchecked").to_string()],
+            |(t, _)| {
                 let genus: u32 = t.components.iter().filter_map(|c| c.genus).sum();
-                (
-                    if vb_app::i18n::english() {
-                        format!(
-                            "{} components · genus {genus} · {} bad edges",
-                            t.components.len(),
-                            t.bad_edges
-                        )
-                    } else {
-                        format!(
-                            "{} 个组件 · 亏格 {genus} · 坏边 {}",
-                            t.components.len(),
-                            t.bad_edges
-                        )
-                    },
-                    t.issues.clone(),
-                    stale,
-                )
-            }
-        };
+                let labels = [
+                    self.tr("组件", "components"),
+                    self.tr("亏格", "genus"),
+                    self.tr("坏边", "bad edges"),
+                ];
+                let counts = [t.components.len(), genus as usize, t.bad_edges];
+                let mut stats: Vec<_> = counts
+                    .into_iter()
+                    .zip(labels)
+                    .map(|(count, label)| format!("{label} {count}"))
+                    .collect();
+                if stale {
+                    stats.push(self.tr("已过期", "out of date").to_string());
+                }
+                stats
+            },
+        );
         body = body.child(
-            div()
+            ui::probe(div(), ui::Probe::Region, "qc-topology")
                 .flex()
-                .items_center()
-                .gap(px(10.0))
+                .flex_col()
+                .gap(px(8.0))
                 .child(
-                    ui::raised("topo-run", 8.0)
-                        .h(px(30.0))
-                        .px(px(12.0))
+                    div()
                         .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .text_size(px(12.0))
-                        .text_color(c(TEXT))
-                        .child(if issues.is_empty() || stale {
-                            "TOPOLOGY"
-                        } else {
-                            "NEXT ISSUE"
-                        })
-                        .child(div().text_size(px(10.0)).text_color(c(TEXT_3)).child("Q"))
-                        .on_click(Self::act(cx, |v| {
-                            v.next_topology_issue();
-                        })),
+                        .gap(px(8.0))
+                        .child(
+                            ui::raised("topo-run", 8.0)
+                                .h(px(30.0))
+                                .px(px(12.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .text_size(px(12.0))
+                                .text_color(c(TEXT))
+                                .child(if issues.is_empty() || stale {
+                                    "TOPOLOGY"
+                                } else {
+                                    "NEXT ISSUE"
+                                })
+                                .child(div().text_size(px(10.0)).text_color(c(TEXT_3)).child("Q"))
+                                .on_click(Self::act(cx, |v| {
+                                    v.next_topology_issue();
+                                })),
+                        )
+                        .when(result.is_some(), |d| {
+                            d.child(
+                                ui::raised("topo-clear", 8.0)
+                                    .h(px(30.0))
+                                    .px(px(10.0))
+                                    .flex()
+                                    .items_center()
+                                    .child(ui::mono("CLEAR CHECK", 10.0))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.viewer.clear_topology();
+                                        this.surface_moved(cx);
+                                    })),
+                            )
+                        }),
                 )
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(12.0))
+                        .gap_y(px(4.0))
                         .text_color(c(if stale { TEXT } else { TEXT_2 }))
-                        .child(if stale {
-                            format!("{summary} · {}", self.tr("已过期", "out of date"))
-                        } else {
-                            summary
-                        }),
+                        .children(stats.into_iter().map(|stat| ui::mono(stat, 10.0))),
                 ),
         );
         let focus = v.focused_issue();
         let n = issues.len();
         let mut list = div().flex().flex_col().gap(px(2.0));
-        for (k, issue) in issues.into_iter().enumerate().take(6) {
+        for (k, issue) in issues.iter().enumerate().take(6) {
             let on = focus == Some(k);
             list = list.child(
                 ui::hit(SharedId(format!("issue-{k}")))
@@ -2367,7 +2406,7 @@ impl VoxelBase {
         }
         let shown = self.surface_labels(cx);
         ui::card()
-            .child(ui::section_head("05", "surface qc", None))
+            .child(ui::section_head("surface qc", None))
             .child(body.child(list).child(shown))
     }
 
@@ -2619,7 +2658,11 @@ impl VoxelBase {
     /// paper); the grid in reference grey; who is here in a few words and
     /// the Glyph; Save with the number of unsaved edits.
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        let parts = self.breadcrumb_parts();
+        let narrow = f64::from(self.layout().header.w) / self.scale < 804.0;
+        let mut parts = self.breadcrumb_parts();
+        if narrow && let Some(file) = parts.pop() {
+            parts = vec![file];
+        }
         let n = parts.len();
         let mut grid = self.geometry.clone();
         if let Some(f) = &self.fourd {
@@ -2686,11 +2729,13 @@ impl VoxelBase {
             .child(self.wordmark(cx))
             .child(div().w(px(1.0)).h(px(16.0)).bg(line(0.16)).flex_none())
             .child(crumbs)
-            .child(
-                ui::mono(grid, 10.0)
-                    .text_color(c(TEXT_4))
-                    .whitespace_nowrap(),
-            )
+            .when(!narrow, |d| {
+                d.child(
+                    ui::mono(grid, 10.0)
+                        .text_color(c(TEXT_4))
+                        .whitespace_nowrap(),
+                )
+            })
             .child(div().flex_1())
             .child(
                 ui::hit("glyph")
@@ -3050,7 +3095,6 @@ impl VoxelBase {
             });
         let tool = ui::card()
             .child(ui::section_head(
-                "02",
                 "tool",
                 Some(
                     div()
@@ -3184,7 +3228,7 @@ impl VoxelBase {
                     ),
             );
         let layers = ui::card()
-            .child(ui::section_head("03", "layers", live))
+            .child(ui::section_head("layers", live))
             .child(layers_body);
 
         // 04 Collaboration
@@ -3295,7 +3339,6 @@ impl VoxelBase {
         let collab_alert = !v.conflict_groups().is_empty();
         let collab = ui::card()
             .child(ui::section_head(
-                "04",
                 "collab",
                 Some(
                     div()
@@ -3309,7 +3352,7 @@ impl VoxelBase {
             ))
             .child(collab_body);
 
-        // The pen (always), the page dots, then at most one open page.
+        // The pen (always), the tabs, then at most one open page.
         let sample = self.fourd.as_ref().is_some_and(|f| f.sample_mode);
         let mut pages: Vec<(u8, &'static str, bool)> = vec![
             (2, "tool", false),
@@ -3377,15 +3420,12 @@ impl VoxelBase {
                     .relative()
                     .h(px(40.0))
                     .flex()
-                    .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(3.0))
                     .rounded(px(4.0))
                     .cursor_pointer()
                     .when(on, |d| d.bg(c(TEXT)))
                     .when(!on, |d| d.hover(|s| s.bg(line(0.08))))
-                    .child(ui::dots(format!("{n:02}"), 11.0).text_color(ui::mix(TEXT_3, INK, k)))
                     .child(ui::mono(name, 8.0).text_color(ui::mix(TEXT_4, INK, 0.7 * k)))
                     .when(alert, |d| {
                         d.child(
@@ -3401,37 +3441,66 @@ impl VoxelBase {
                         cx.notify();
                     }))
             }));
-        div().size_full().child(
-            ui::probe(div(), ui::Probe::Scroll, "inspector-scroll")
-                .id("inspector-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(self.inspector_readouts(cx))
-                .child(pager)
-                // A page arrives within one beat (ARRIVE, short form).
-                // A new page's content rises into place (SETTLE).
-                .children(card.map(|card| {
-                    let settle = vb_app::ease::SETTLE;
-                    if !self.motion.transitions() {
-                        return div().child(card).into_any_element();
-                    }
-                    div()
-                        .relative()
-                        .child(card)
-                        .with_animation(
-                            gpui::ElementId::NamedInteger("page".into(), open as u64),
-                            Animation::new(Duration::from_secs_f64(settle.secs()))
-                                .with_easing(move |t| settle.at(t as f64) as f32),
-                            |el, t| el.opacity(t).top(px(6.0 * (1.0 - t))),
-                        )
-                        .into_any_element()
-                }))
-                // Whatever room is left: the reserve area, never a hole.
-                .child(self.reserve(cx)),
-        )
+        let scroll = self.inspector_scroll.clone();
+        div()
+            .size_full()
+            .relative()
+            .child(
+                ui::probe(div(), ui::Probe::Scroll, "inspector-scroll")
+                    .id("inspector-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.inspector_scroll)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(self.inspector_readouts(cx))
+                    .child(pager)
+                    // A page arrives within one beat (ARRIVE, short form).
+                    // A new page's content rises into place (SETTLE).
+                    .children(card.map(|card| {
+                        let settle = vb_app::ease::SETTLE;
+                        if !self.motion.transitions() {
+                            return div().child(card).into_any_element();
+                        }
+                        div()
+                            .relative()
+                            .child(card)
+                            .with_animation(
+                                gpui::ElementId::NamedInteger("page".into(), open as u64),
+                                Animation::new(Duration::from_secs_f64(settle.secs()))
+                                    .with_easing(move |t| settle.at(t as f64) as f32),
+                                |el, t| el.opacity(t).top(px(6.0 * (1.0 - t))),
+                            )
+                            .into_any_element()
+                    }))
+                    // Whatever room is left: the reserve area, never a hole.
+                    .child(self.reserve(cx)),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        // The scroll element has already laid out its contents
+                        // this frame, including after a resize or page change.
+                        let remaining = f32::from(scroll.max_offset().height + scroll.offset().y);
+                        let strength = (remaining / 20.0).clamp(0.0, 1.0);
+                        if strength > 0.0 {
+                            let gradient = gpui::linear_gradient(
+                                180.0,
+                                gpui::linear_color_stop(ca(INK, 0.0), 0.0),
+                                gpui::linear_color_stop(ca(INK, strength), 1.0),
+                            );
+                            window.paint_quad(gpui::fill(bounds, gradient));
+                        }
+                    },
+                )
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(px(20.0)),
+            )
     }
 
     fn inspector_readouts(&self, cx: &mut Context<Self>) -> Div {
@@ -4519,6 +4588,14 @@ impl Render for VoxelBase {
         let vp = window.viewport_size();
         let w = (f32::from(vp.width) as f64 * scale).round().max(1.0) as u32;
         let h = (f32::from(vp.height) as f64 * scale).round().max(1.0) as u32;
+        if let Some(run) = &self.nav.drawer_run {
+            if self.motion.reduced || run.done(run.elapsed()) {
+                self.nav.drawer_run = None;
+                self.dirty |= !self.nav.open;
+            } else {
+                window.request_animation_frame();
+            }
+        }
         let candidate = self.layout_at(w, h, scale);
         let landing = self.start && self.nav.ws.is_none();
         // The window crossing the size limit folds the workspace into the
@@ -4747,6 +4824,10 @@ impl Render for VoxelBase {
             self.clear_start_glass();
             None
         };
+        if let Some(run) = &mut self.nav.drawer_run {
+            // Budget the full animation after the drawer's layout is ready.
+            run.since.get_or_insert_with(std::time::Instant::now);
+        }
         let s = scale as f32;
         let place = |r: Rect| {
             div()
@@ -4809,6 +4890,21 @@ impl Render for VoxelBase {
             .text_color(c(TEXT))
             .when(!on_start, |d| d.child(ui::dot_grid(self.motion.drifting())))
             .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                if this.nav.drawer_run.is_none() {
+                    return;
+                }
+                let rail = this.layout().rail;
+                let scale = this.scale as f32;
+                let button_center = (rail.x as f32 + rail.w as f32 / 2.0) / scale;
+                let button_top = rail.y as f32 / scale + 7.0;
+                let is_toggle = e.button == MouseButton::Left
+                    && (f32::from(e.position.x) - button_center).abs() <= 18.0
+                    && (button_top..button_top + 36.0).contains(&f32::from(e.position.y));
+                if !is_toggle && this.palette.is_none() {
+                    this.finish_navigator_motion(cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
@@ -4937,6 +5033,7 @@ impl Render for VoxelBase {
                 }
             }))
             .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
+                this.finish_navigator_motion(cx);
                 if this.workspace_modal() {
                     return;
                 }
@@ -4975,6 +5072,10 @@ impl Render for VoxelBase {
             }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _window, cx| {
                 this.motion.input();
+                let key = e.keystroke.key.as_str();
+                if key != "`" && !(key == "enter" && this.palette.is_some()) {
+                    this.finish_navigator_motion(cx);
+                }
                 if this.key(e, cx) {
                     this.changed(cx);
                 }
@@ -4994,8 +5095,21 @@ impl Render for VoxelBase {
                 let root = root
                     .child(place(layout.header).child(st.header.on(self.header(cx))))
                     .child(place(layout.rail).child(st.rail.on(self.rail(cx))))
-                    .when(self.nav.open, |d| {
-                        d.child(place(layout.drawer).child(self.navigator(cx)))
+                    .when(self.navigator_reserved(), |d| {
+                        let (opacity, elapsed) =
+                            self.nav.drawer_run.as_ref().map_or((1.0, None), |run| {
+                                let t = run.elapsed();
+                                (run.opacity_at(t), run.opening.then_some(t))
+                            });
+                        d.child(
+                            place(layout.drawer)
+                                .opacity(opacity)
+                                .top(px(layout.drawer.y as f32 / s + 6.0 * (1.0 - opacity)))
+                                .child(self.navigator(elapsed, cx))
+                                .when(!self.nav.open, |panel| {
+                                    panel.child(div().absolute().inset_0().occlude())
+                                }),
+                        )
                     })
                     .child(place(layout.footer).child(st.footer.on(self.status_line())));
                 if self.start {
@@ -5807,6 +5921,7 @@ fn main() -> ExitCode {
                             commands: vb_app::commands::all(),
                             pins: palette::load_pins(),
                             open_section: 0,
+                            inspector_scroll: gpui::ScrollHandle::new(),
                             tool_more: false,
                             preferences: workspace_menu::Preferences::load(),
                             workspace_menu_open: false,

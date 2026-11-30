@@ -564,12 +564,8 @@ pub fn tool(id: impl Into<ElementId>, icon_name: &'static str, on: bool) -> Stat
     }
 }
 
-/// Section header: "01 / TITLE" in mono, optional right-hand element.
-pub fn section_head(
-    number: &str,
-    title: impl Into<SharedString>,
-    right: Option<AnyElement>,
-) -> Div {
+/// Section title in mono, with optional right-hand content.
+pub fn section_head(title: impl Into<SharedString>, right: Option<AnyElement>) -> Div {
     div()
         .h(px(42.0))
         .px(px(14.0))
@@ -577,7 +573,6 @@ pub fn section_head(
         .items_center()
         .gap(px(8.0))
         .text_color(c(TEXT_3))
-        .child(mono(format!("{number} /"), 11.0))
         .child(mono(title.into(), 11.0))
         .child(div().flex_1())
         .children(right)

@@ -18,6 +18,12 @@ pub(crate) const ROUND: f32 = 0.5 + 1.0 / 4096.0;
 pub(crate) const CROSSHAIR: [f32; 3] = [0.784, 0.063, 0.180];
 pub(crate) const CROSSHAIR_ALPHA: f32 = 0.85;
 
+/// Four pixels on, three off, mirrored from a lit intersection.
+pub(crate) fn crosshair_at([cx, cy]: [i32; 2], x: i32, y: i32) -> bool {
+    let dash = |at: i32, origin: i32| (at.abs_diff(origin) + 1) % 7 < 4;
+    (x == cx && dash(y, cy)) || (y == cy && dash(x, cx))
+}
+
 /// Uniform block, laid out exactly like `Params` in the shader.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -227,7 +233,7 @@ pub(crate) fn shade(
             }
         }
     }
-    if x as i32 == p.cross[0] || y as i32 == p.cross[1] {
+    if crosshair_at([p.cross[0], p.cross[1]], x as i32, y as i32) {
         c = mix(c, CROSSHAIR, CROSSHAIR_ALPHA);
     }
     let q = |v: f32| (clamp01(v) * 255.0 + 0.5).floor() as u32;

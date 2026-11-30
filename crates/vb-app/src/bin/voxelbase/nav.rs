@@ -36,6 +36,7 @@ pub(crate) struct Opening {
 pub(crate) struct Nav {
     pub ws: Option<Workspace>,
     pub open: bool,
+    pub drawer_run: Option<DrawerRun>,
     /// Expanded groups (subjects / folders).
     pub expanded: BTreeSet<String>,
     /// 0 all, 1 to do (no edits), 2 edited.
@@ -46,6 +47,48 @@ pub(crate) struct Nav {
     pub opening: Option<Opening>,
     /// Open waiting for a decision about unsaved edits.
     pub(super) guard: Option<Guard>,
+}
+
+/// The drawer keeps its final width throughout a run. Reversing starts
+/// from its current opacity, which also determines its vertical offset.
+pub(crate) struct DrawerRun {
+    pub from: f32,
+    pub opening: bool,
+    pub since: Option<std::time::Instant>,
+    pub finish: bool,
+}
+
+impl DrawerRun {
+    fn curve(&self) -> vb_app::ease::Curve {
+        if self.opening {
+            vb_app::ease::SETTLE
+        } else {
+            vb_app::ease::LEAVE
+        }
+    }
+
+    pub fn elapsed(&self) -> f64 {
+        transition::frozen().unwrap_or_else(|| {
+            self.since
+                .map_or(0.0, |since| since.elapsed().as_secs_f64())
+        })
+    }
+
+    pub fn opacity_at(&self, secs: f64) -> f32 {
+        let target = if self.opening { 1.0 } else { 0.0 };
+        self.from + (target - self.from) * self.curve().after(secs, 0.0) as f32
+    }
+
+    pub fn done(&self, secs: f64) -> bool {
+        self.finish
+            || secs
+                >= if self.opening {
+                    // Leave time for the seeded status dots after the panel settles.
+                    vb_app::rhythm::TEMPO.beat()
+                } else {
+                    self.curve().secs()
+                }
+    }
 }
 
 fn mb(bytes: u64) -> String {
@@ -500,7 +543,7 @@ impl VoxelBase {
 
     // --- Drawing --------------------------------------------------------------
 
-    pub(crate) fn navigator(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn navigator(&self, elapsed: Option<f64>, cx: &mut Context<Self>) -> Div {
         let panel = ui::glass(8.0)
             .size_full()
             .flex()
@@ -636,7 +679,7 @@ impl VoxelBase {
                     .flex()
                     .items_center()
                     .text_color(c(TEXT_3))
-                    .child(ui::mono("07 / files", 11.0))
+                    .child(ui::mono("files", 11.0))
                     .child(div().flex_1())
                     .child(match &ws.kind {
                         Kind::Bids { .. } => ui::mono("bids", 9.0)
@@ -718,6 +761,17 @@ impl VoxelBase {
             .flex()
             .flex_col()
             .gap(px(2.0));
+        let animation = elapsed.map(|t| {
+            let fade = vb_app::ease::LEAVE;
+            let beat = vb_app::rhythm::TEMPO.beat();
+            let strength = 1.0 - fade.after(t, beat - fade.secs()) as f32;
+            (
+                t,
+                vb_app::dots::seed_of(&ws.root.to_string_lossy()),
+                strength,
+            )
+        });
+        let mut group_row = 0;
         for (key, idx) in &groups {
             let shown: Vec<usize> = idx
                 .iter()
@@ -738,6 +792,30 @@ impl VoxelBase {
             };
             let sessions: BTreeSet<&str> =
                 idx.iter().map(|&i| ws.images[i].session.as_str()).collect();
+            let mut marks = vb_app::dots::DotField::row(
+                idx.iter()
+                    .take(8)
+                    .map(|&i| status_ink(status(&ws.images[i]))),
+            );
+            if let Some((t, seed, strength)) = animation {
+                let mut forms = vec![vb_app::dots::Form::default(); marks.ink.len()];
+                for (i, (ink, form)) in marks.ink.iter_mut().zip(&mut forms).enumerate() {
+                    let delay = 0.072 * group_row as f64
+                        + 0.034 * i as f64
+                        + 0.024 * vb_app::dots::rand(seed, group_row * 8 + i, 0);
+                    let p = ((t - delay) / vb_app::ease::SETTLE.secs()).clamp(0.0, 1.0) as f32;
+                    let pulse = (7.0 * p).min(1.0) * (1.0 - p).powi(2) * strength;
+                    let brighten = |a| a + (1.0 - a) * 0.62 * pulse;
+                    *ink = match *ink {
+                        vb_app::dots::Ink::Faint(a) => vb_app::dots::Ink::Faint(brighten(a)),
+                        vb_app::dots::Ink::Paper(a) => vb_app::dots::Ink::Paper(brighten(a)),
+                        ink => ink,
+                    };
+                    form.spread = 3.0 * pulse;
+                }
+                marks.form = Some(forms);
+            }
+            group_row += 1;
             tree = tree.child(
                 ui::hit(SharedId(format!("grp-{key}")))
                     .h(px(30.0))
@@ -766,14 +844,7 @@ impl VoxelBase {
                         )
                     })
                     .child(div().flex_1())
-                    .child(
-                        ui::field(vb_app::dots::DotField::row(
-                            idx.iter()
-                                .take(8)
-                                .map(|&i| status_ink(status(&ws.images[i]))),
-                        ))
-                        .gap(3.0),
-                    )
+                    .child(ui::field(marks).gap(3.0))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if !this.nav.expanded.remove(&k2) {
                             this.nav.expanded.insert(k2.clone());
@@ -1070,7 +1141,7 @@ impl VoxelBase {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(ui::mono("07 / files", 11.0).text_color(c(TEXT_3)))
+            .child(ui::mono("files", 11.0).text_color(c(TEXT_3)))
             .child(div().text_size(px(15.0)).line_height(px(21.0)).child(ui::prose(self.tr("打开一个文件夹，逐个分割其中的图像。", "Open a folder to segment its images."))))
             .child(
                 div()
@@ -1277,4 +1348,54 @@ pub(crate) fn describe(viewer: &Viewer, image: Option<&Path>) -> (String, String
         d[2]
     );
     (title, geometry)
+}
+
+#[cfg(test)]
+mod drawer_tests {
+    use super::DrawerRun;
+    use vb_app::ease::{LEAVE, SETTLE};
+    use vb_app::rhythm::TEMPO;
+
+    #[test]
+    fn drawer_opens_fast_and_closes_slow_then_accelerates() {
+        let open = DrawerRun {
+            from: 0.0,
+            opening: true,
+            since: None,
+            finish: false,
+        };
+        let close = DrawerRun {
+            from: 1.0,
+            opening: false,
+            ..open
+        };
+        assert_eq!(open.opacity_at(0.0), 0.0);
+        assert!(open.opacity_at(SETTLE.secs() / 4.0) > 0.75);
+        assert_eq!(open.opacity_at(SETTLE.secs()), 1.0);
+        assert!(!open.done(SETTLE.secs())); // The status dots are still settling.
+        assert!(open.done(TEMPO.beat()));
+        assert!(close.opacity_at(LEAVE.secs() / 2.0) > 0.8);
+        assert_eq!(close.opacity_at(LEAVE.secs()), 0.0);
+        assert!(close.done(LEAVE.secs()));
+    }
+
+    #[test]
+    fn drawer_reverses_from_current_opacity_and_can_be_settled_by_input() {
+        let open = DrawerRun {
+            from: 0.0,
+            opening: true,
+            since: None,
+            finish: false,
+        };
+        let partway = open.opacity_at(0.05);
+        let mut close = DrawerRun {
+            from: partway,
+            opening: false,
+            ..open
+        };
+        assert_eq!(close.opacity_at(0.0), partway);
+        assert!(!close.done(0.0));
+        close.finish = true;
+        assert!(close.done(0.0));
+    }
 }

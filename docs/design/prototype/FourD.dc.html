@@ -85,7 +85,7 @@ button{cursor:pointer}
     <!-- Inspector in sample mode -->
     <aside style="flex: 0 0 340px; display: flex; flex-direction: column; gap: 8px">
       <section style="background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
-        <div style="display: flex; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D"><span>09 / TIME COURSE</span><span style="flex: 1 1 auto"></span><span>VOXEL 52 64 18</span></div>
+        <div style="display: flex; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D"><span>TIME COURSE</span><span style="flex: 1 1 auto"></span><span>VOXEL 52 64 18</span></div>
         <!-- Dot plot of the voxel time course -->
         <div role="img" aria-label="Voxel time course over 300 volumes" style="position: relative; height: 96px; border-bottom: 1px solid rgba(255,255,255,0.10)">
           <sc-for list="{{course}}" as="c" hint-placeholder-count="100"><span style="position: absolute; left: {{c.x}}%; bottom: {{c.y}}%; width: 3px; height: 3px; border-radius: 50%; background: {{c.col}}"></span></sc-for>
@@ -95,7 +95,7 @@ button{cursor:pointer}
       </section>
 
       <section style="flex: 1 1 auto; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
-        <div style="display: flex; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D"><span>10 / LAMINAR PROFILE</span><span style="flex: 1 1 auto"></span><span style="color: #F4F4F4">6 LAYERS</span></div>
+        <div style="display: flex; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D"><span>LAMINAR PROFILE</span><span style="flex: 1 1 auto"></span><span style="color: #F4F4F4">6 LAYERS</span></div>
         <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">在当前分割的分层上按深度采样：区域 = 十字线 6 mm 内的灰质，帧 = 采样集。</span>
         <!-- Depth profile: rows WM→CSF, bar of dots -->
         <div role="img" aria-label="Signal by cortical depth, rising toward the pial surface" style="display: flex; flex-direction: column; gap: 6px">

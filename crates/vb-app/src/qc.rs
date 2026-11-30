@@ -198,6 +198,12 @@ impl Viewer {
         Some((t, *g != self.surface.generation()))
     }
 
+    /// Dismiss the current report and its markers without moving the crosshair.
+    pub fn clear_topology(&mut self) {
+        self.surface.topology = None;
+        self.surface.issue_focus = None;
+    }
+
     pub fn focused_issue(&self) -> Option<usize> {
         self.surface.issue_focus
     }
@@ -553,5 +559,13 @@ mod tests {
         }
         assert_eq!(v.focused_issue(), Some(k));
         assert!(!v.go_to_issue(t.issues.len()));
+        let cursor = v.cursor;
+        v.clear_topology();
+        assert!(v.topology().is_none());
+        assert_eq!(v.focused_issue(), None);
+        assert_eq!(v.cursor, cursor);
+        assert!(!image(&v, &l).chunks(4).any(|p| p[..3] == ISSUE));
+        assert!(v.next_topology_issue());
+        assert!(v.topology().is_some());
     }
 }

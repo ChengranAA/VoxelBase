@@ -185,7 +185,7 @@ impl Compact {
 }
 
 /// The minimum size of the full workspace, in logical pixels.
-const WORKSPACE_MIN: (f64, f64) = (760.0, 540.0);
+const WORKSPACE_MIN: (f64, f64) = (720.0, 540.0);
 
 fn fits(layout: &Layout, margin: f64) -> bool {
     let scale = layout.scale;
@@ -717,15 +717,18 @@ mod tests {
         let layout =
             |w, h, drawer, timeline| Layout::with_options(w, h, 1.0, drawer, 28.0, timeline);
         assert!(fits(&layout(880, 620, false, 0.0), 0.0));
+        // A 756×882 logical-pixel macOS half tile at Retina scale.
+        let tiled = Layout::with_options(1512, 1764, 2.0, false, 28.0, 100.0);
+        assert!(fits(&tiled, 8.0));
         assert!(!fits(&layout(660, 660, true, 1100.0), 0.0));
         assert!(!fits(&layout(880, 620, true, 370.0), 0.0));
         assert!(fits(&layout(1024, 700, true, 110.0), 0.0));
         assert!(!fits(&layout(1000, 510, false, 0.0), 0.0));
         let mut compact = Compact::default();
-        assert!(compact.update(&layout(750, 600, false, 0.0), false));
-        assert!(!compact.update(&layout(763, 600, false, 0.0), false));
+        assert!(compact.update(&layout(710, 600, false, 0.0), false));
+        assert!(!compact.update(&layout(723, 600, false, 0.0), false));
         assert!(compact.active);
-        assert!(compact.update(&layout(780, 600, false, 0.0), false));
+        assert!(compact.update(&layout(756, 882, false, 0.0), false));
         assert!(!compact.active);
     }
 }

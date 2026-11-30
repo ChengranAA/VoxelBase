@@ -329,6 +329,22 @@
       "w": 1440,
       "h": 1000,
       "title": "Chart system · 图表规范"
+    },
+    "FolderMotion.dc.html": {
+      "x": 5760,
+      "y": 15600,
+      "w": 1120,
+      "h": 640,
+      "title": "Folder motion · 文件侧栏开合",
+      "is_interactive": true
+    },
+    "WorkspaceRefinements.dc.html": {
+      "x": 4560,
+      "y": 15600,
+      "w": 1152,
+      "h": 460,
+      "title": "Workspace refinements · 工作区细节",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -449,7 +465,9 @@
     "Layouts.dc.html",
     "ChartGrammar.dc.html",
     "ChartMotion.dc.html",
-    "ChartSystem.dc.html"
+    "ChartSystem.dc.html",
+    "WorkspaceRefinements.dc.html",
+    "FolderMotion.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

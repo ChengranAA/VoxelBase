@@ -211,14 +211,14 @@ class Component extends DCLogic {
     }
     // Tab switch: the pill glides, the old page leaves, the new one rises.
     const tileX = (i) => 4 + i * 44;
-    let pill = { x: tileX(s.tab) }, page = { o: 1, d: 0, title: s.tab === 0 ? '02 / TOOL' : '05 / SURFACE QC' };
+    let pill = { x: tileX(s.tab) }, page = { o: 1, d: 0, title: s.tab === 0 ? 'TOOL' : 'SURFACE QC' };
     let pageH = s.tab === 0 ? 150 : 110;
     if (s.kind === 'tab') {
       const g = p(0, BEAT * 3 / 8, GLIDE);
       pill = { x: tileX(s.from) + (tileX(s.tab) - tileX(s.from)) * g };
       const out = p(0, 100, LEAVE);
       if (t < 100) {
-        page = { o: 1 - out, d: 0, title: s.from === 0 ? '02 / TOOL' : '05 / SURFACE QC' };
+        page = { o: 1 - out, d: 0, title: s.from === 0 ? 'TOOL' : 'SURFACE QC' };
       } else {
         const k = p(BEAT / 8, BEAT / 2, SETTLE);
         page = { o: k, d: (1 - k) * 6, title: page.title };
@@ -233,7 +233,7 @@ class Component extends DCLogic {
       { y: 146, h: 40, ...cardB, isPen: false, isTiles: true, isPage: false },
       { y: 194, h: pageH, ...cardC, isPen: false, isTiles: false, isPage: true },
     ];
-    const tiles = ['02', '03', '05', '06', '04'].map((n, i) => ({ n, c: Math.abs(tileX(i) - pill.x) < 20 ? '#040404' : '#9B9D9D' }));
+    const tiles = ['TOOL', 'LAYERS', 'QC', 'NOTES', 'COLLAB'].map((n, i) => ({ n, c: Math.abs(tileX(i) - pill.x) < 20 ? '#040404' : '#9B9D9D' }));
     const startCards = [
       { x: 44, y: 400, w: 236, t: 'OPEN FOLDER', bg: T, fg: '#040404' },
       { x: 288, y: 400, w: 236, t: 'OPEN FILE', bg: 'transparent', fg: T },
@@ -273,7 +273,7 @@ class Component extends DCLogic {
       buttons: [
         btn('进入工作区', 'enter', s.kind === 'enter'),
         btn('返回起始页', 'leave', s.kind === 'leave'),
-        btn('切换页签 02 ⇄ 05', 'tab', s.kind === 'tab'),
+        btn('切换页签 TOOL ⇄ QC', 'tab', s.kind === 'tab'),
       ],
       toggleSlow: () => this.setState({ slow: !s.slow }),
       slowBg: s.slow ? T : 'transparent', slowFg: s.slow ? '#040404' : T,

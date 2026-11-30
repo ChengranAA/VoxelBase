@@ -1206,6 +1206,98 @@ fn transitions_hold_their_shape() {
 }
 
 #[test]
+fn topology_statistics_stay_inside_the_qc_panel() {
+    let (volume, mut mask) = vb_core::synthetic::mp2rage_phantom();
+    mask.data.fill(0);
+    for z in (4..70).step_by(6) {
+        for y in (4..70).step_by(6) {
+            for x in (4..70).step_by(6) {
+                mask.set([x, y, z], 1);
+            }
+        }
+    }
+    if !enabled() {
+        let mut viewer = vb_app::Viewer::new(volume, Some(mask));
+        let topology = viewer.check_topology();
+        assert_eq!(topology.components.len(), 1331);
+        assert_eq!(topology.bad_edges, 0);
+        assert_eq!(
+            topology
+                .components
+                .iter()
+                .filter_map(|c| c.genus)
+                .sum::<u32>(),
+            0
+        );
+        return;
+    }
+    let fixture = scratch("topology-fixture");
+    let image = fixture.join("image.nii.gz");
+    let labels = fixture.join("labels.nii.gz");
+    vb_core::nifti::write_volume(&image, &volume).unwrap();
+    vb_core::nifti::write_volume(&labels, &mask).unwrap();
+    for lang in LANGS {
+        let dir = scratch_lang("topology", lang);
+        let app = App::launch(
+            (880, 882),
+            &[
+                image.to_str().unwrap(),
+                "--labels",
+                labels.to_str().unwrap(),
+            ],
+            &dir,
+        );
+        let (x, y) = app.settle().button("page-5").expect("QC tab").b.centre();
+        let d = app.after(|a| a.click(x, y));
+        let (x, y) = d.button("topo-run").expect("topology check").b.centre();
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        assert!(
+            d.button("issue-0").is_some(),
+            "expected a populated QC result"
+        );
+        let stats = if lang == "en" {
+            ["COMPONENTS 1331", "GENUS 0", "BAD EDGES 0"]
+        } else {
+            ["组件 1331", "亏格 0", "坏边 0"]
+        };
+        let region = d.of("Region").find(|p| p.id == "qc-topology").unwrap();
+        for id in stats {
+            let p = d.of("Text").find(|p| p.id == id).expect(id);
+            assert!(
+                region.b.contains(&p.b, TOL) && p.m.contains(&p.b, TOL),
+                "{lang}: {id} exceeds the QC section"
+            );
+        }
+        report(lint(&d, &format!("populated QC {lang}")));
+        let (x, y) = d.button("topo-clear").expect("clear check").b.centre();
+        let cleared = app.after(|a| a.click(x, y));
+        assert!(cleared.button("topo-clear").is_none());
+        assert!(cleared.button("issue-0").is_none());
+        let checked_again = app.after(|a| a.key("q"));
+        assert!(checked_again.button("topo-clear").is_some());
+        assert!(checked_again.button("issue-0").is_some());
+    }
+}
+
+#[test]
+fn macos_half_tile_size_keeps_the_workspace() {
+    if !enabled() {
+        return;
+    }
+    let (app, _dir) = phantom((1200, 882), "half-tile");
+    app.settle();
+    let narrow = app.after(|a| a.resize(660, 882));
+    assert!(narrow.of("Region").any(|p| p.id == "compact-screen"));
+    let tiled = app.after(|a| a.resize(756, 882));
+    assert!(!tiled.of("Region").any(|p| p.id == "compact-screen"));
+    assert_eq!(tiled.of("Image").count(), 4);
+    report(lint(&tiled, "macOS half-tile dimensions"));
+}
+
+#[test]
 fn a_fold_turns_round_cleanly() {
     if !enabled() {
         return;
