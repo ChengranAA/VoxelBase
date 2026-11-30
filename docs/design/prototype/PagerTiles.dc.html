@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Pager tiles</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer;padding:0;border:none;background:transparent}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.glide{transition:left 234ms cubic-bezier(0.65,0,0.35,1)}
+.tint{transition:color 156ms linear}
+.tile:hover{background:rgba(255,255,255,0.05)}
+</style>
+</helmet>
+<div style="width: 1440px; height: 560px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 32px">
+
+  <section style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 12px">
+    <span class="mono" style="font-size: 11px; color: #9B9D9D">PAGER TILES · 页签格子的内部</span>
+    <span style="font-size: 20px; line-height: 1.45">外框和五格不动，只改格子里面：字、选中态、悬停。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">现在格子里只有一个 8 px 小字，40 px 高的格子显得空；选中是一整块实心白，是整列最亮的东西。</span>
+    <sc-for list="{{opts}}" as="o" hint-placeholder-count="3">
+      <button onClick="{{o.pick}}" style="text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid {{o.border}}; background: {{o.bg}}">
+        <span class="mono" style="font-size: 11px; color: {{o.fg}}">{{o.name}}</span>
+        <span style="font-size: 12px; line-height: 1.5; color: {{o.sub}}">{{o.text}}</span>
+      </button>
+    </sc-for>
+  </section>
+
+  <section style="flex: 1; min-width: 0; display: flex; gap: 28px">
+    <sc-for list="{{cols}}" as="col" hint-placeholder-count="3">
+      <div style="width: 320px; flex: none; display: flex; flex-direction: column; gap: 12px; opacity: {{col.opacity}}">
+        <span class="mono" style="font-size: 10px; color: {{col.titleC}}; height: 16px">{{col.title}}</span>
+        <span class="mono" style="font-size: 9px; color: #858787">NOW · 现在</span>
+        <!-- current, for reference -->
+        <div style="position: relative; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); padding: 6px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px">
+          <sc-for list="{{col.now}}" as="t" hint-placeholder-count="5">
+            <div class="mono" style="height: 40px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 8px; background: {{t.bg}}; color: {{t.fg}}">{{t.name}}</div>
+          </sc-for>
+        </div>
+        <span class="mono" style="font-size: 9px; color: #858787; margin-top: 8px">NEW · 改后（可点）</span>
+        <div style="position: relative; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); padding: 6px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px">
+          <!-- the moving "on" mark -->
+          <sc-if value="{{col.wellOn}}" hint-placeholder-val="{{ false }}">
+            <div class="glide" style="position: absolute; top: 6px; height: 40px; width: {{col.tileW}}px; left: {{col.markX}}px; border-radius: 4px; box-sizing: border-box; background: #0A0A0A; border: 1px solid rgba(255,255,255,0.16)"></div>
+          </sc-if>
+          <sc-if value="{{col.pillOn}}" hint-placeholder-val="{{ false }}">
+            <div class="glide" style="position: absolute; top: 15px; height: 22px; width: {{col.pillW}}px; left: {{col.pillX}}px; border-radius: 11px; background: #F4F4F4"></div>
+          </sc-if>
+          <sc-for list="{{col.tabs}}" as="t" hint-placeholder-count="5">
+            <button aria-label="{{t.aria}}" onClick="{{t.pick}}" class="tile" style="position: relative; height: 40px; border-radius: 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px">
+              <sc-if value="{{col.isA}}" hint-placeholder-val="{{ true }}">
+                <span class="doto tint" style="font-size: 13px; line-height: 13px; color: {{t.numC}}">{{t.read}}</span>
+                <span class="mono tint" style="font-size: 8px; color: {{t.fg}}">{{t.name}}</span>
+              </sc-if>
+              <sc-if value="{{col.isB}}" hint-placeholder-val="{{ false }}">
+                <span class="mono tint" style="font-size: 10px; color: {{t.fg}}">{{t.name}}</span>
+              </sc-if>
+              <sc-if value="{{col.isC}}" hint-placeholder-val="{{ false }}">
+                <span class="mono tint" style="font-size: 9px; color: {{t.fgC}}">{{t.name}}</span>
+              </sc-if>
+              <sc-if value="{{t.alert}}" hint-placeholder-val="{{ false }}">
+                <span style="position: absolute; top: 5px; right: 6px; width: 4px; height: 4px; border-radius: 50%; background: #C8102E"></span>
+              </sc-if>
+            </button>
+          </sc-for>
+        </div>
+        <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D; margin-top: 6px">{{col.note}}</span>
+      </div>
+    </sc-for>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":560}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { opt: 'a', open: { a: 2, b: 2, c: 2 } }; }
+  renderVals() {
+    const s = this.state;
+    const pages = [
+      { name: 'TOOL', read: '4PX', alert: false },
+      { name: 'LAYERS', read: '12', alert: false },
+      { name: 'QC', read: '2', alert: true },
+      { name: 'NOTES', read: '3', alert: false },
+      { name: 'COLLAB', read: '02', alert: false },
+    ];
+    const tileW = (320 - 2 - 12 - 8) / 5;
+    const col = (id, title, note) => {
+      const open = s.open[id];
+      const on = open >= 0;
+      const pick = (i) => () => this.setState({ open: { ...s.open, [id]: open === i ? -1 : i } });
+      const tabs = pages.map((p, i) => ({
+        ...p, aria: 'Page ' + p.name, pick: pick(i),
+        fg: i === open ? '#F4F4F4' : '#858787',
+        numC: i === open ? '#F4F4F4' : '#9B9D9D',
+        fgC: i === open ? '#040404' : '#9B9D9D',
+      }));
+      const pillW = on ? pages[open].name.length * 7 + 20 : 0;
+      return {
+        title, note, isA: id === 'a', isB: id === 'b', isC: id === 'c',
+        opacity: s.opt === id ? 1 : 0.4, titleC: s.opt === id ? '#F4F4F4' : '#858787',
+        now: pages.map((p, i) => ({ name: p.name, bg: i === 2 ? '#F4F4F4' : 'transparent', fg: i === 2 ? 'rgba(4,4,4,0.75)' : '#858787' })),
+        tabs, tileW,
+        markX: 6 + Math.max(open, 0) * (tileW + 2),
+        wellOn: on && id !== 'c',
+        pillOn: on && id === 'c',
+        pillW, pillX: 6 + Math.max(open, 0) * (tileW + 2) + (tileW - pillW) / 2,
+      };
+    };
+    const opt = (id, name, text) => {
+      const sel = s.opt === id;
+      return { name, text, pick: () => this.setState({ opt: id }), bg: sel ? '#F4F4F4' : 'transparent', fg: sel ? '#040404' : '#F4F4F4', sub: sel ? 'rgba(4,4,4,0.7)' : '#B1B3B3', border: sel ? '#F4F4F4' : 'rgba(255,255,255,0.12)' };
+    };
+    return {
+      opts: [
+        opt('a', 'A · 读数 + 名字（建议）', '每格上面一个点阵读数（笔刷 4PX、12 个标签、2 个问题、3 条记录、02 人在线），下面是名字。选中不再是实心白，而是一个下沉的深色格子 + 亮字。格子满了，但不吵。'),
+        opt('b', 'B · 只放大名字', '名字从 8 px 放到 10 px，居中；选中同 A 的下沉格子。最简单，格子仍偏空。'),
+        opt('c', 'C · 白色胶囊', '名字 9 px；选中只在名字周围出现一个小白胶囊，而不是整格变白。保留"白 = 选中"，但面积小很多。'),
+      ],
+      cols: [
+        col('a', 'A · READOUT', '读数和原来的数字位置一样，但现在有意义。悬停只轻轻提亮背景。'),
+        col('b', 'B · LARGER LABEL', '选中的下沉格子按 GLIDE 滑到新页。'),
+        col('c', 'C · PILL', '胶囊按 GLIDE 滑动，宽度跟着名字变。'),
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>
