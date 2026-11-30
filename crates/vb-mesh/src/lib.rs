@@ -15,6 +15,7 @@ pub mod render;
 pub mod topology;
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rayon::prelude::*;
 use vb_core::{Affine, BRICK_SIZE, BrickCoord, BrickGrid, Dims, LabelSource};
@@ -607,6 +608,17 @@ pub struct SurfaceMesher {
     pooled: Option<LabelSnapshot>,
 }
 
+/// Source of mesh generations, shared by every mesher in the process, so
+/// two meshes never carry the same generation. A background rebuild starts
+/// from a fresh mesher (`empty_like`): with a per-mesher counter it could
+/// come back with the very generation the old mesh had, and caches keyed by
+/// it (vertex colours, topology) would be taken for the new mesh.
+static GENERATIONS: AtomicU64 = AtomicU64::new(1);
+
+fn next_generation() -> u64 {
+    GENERATIONS.fetch_add(1, Ordering::Relaxed)
+}
+
 impl SurfaceMesher {
     pub fn new(dims: Dims, affine: Affine, set: LabelSet) -> Self {
         Self {
@@ -618,7 +630,7 @@ impl SurfaceMesher {
             affine,
             grid: BrickGrid::new(dims),
             chunks: HashMap::new(),
-            generation: 0,
+            generation: next_generation(),
             pooled: None,
         }
     }
@@ -639,14 +651,14 @@ impl SurfaceMesher {
         self.grid = BrickGrid::new(vb_core::level_dims(self.base_dims, self.level));
         self.chunks.clear();
         self.pooled = None;
-        self.generation += 1;
+        self.generation = next_generation();
     }
 
     pub fn level(&self) -> u32 {
         self.level
     }
 
-    /// Bumped whenever the surface changes.
+    /// Changes whenever the surface does; unique across all meshers.
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -688,7 +700,7 @@ impl SurfaceMesher {
                 self.chunks.insert(c, chunk);
             }
         }
-        self.generation += 1;
+        self.generation = next_generation();
         n
     }
 

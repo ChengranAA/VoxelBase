@@ -886,6 +886,34 @@ mod peel {
         assert_eq!(v.surface.label_set(), &LabelSet::Except(vec![2]));
     }
 
+    /// Hiding a label rebuilds the surface. On large volumes the rebuild
+    /// runs in the background on a fresh mesher; it must not come back
+    /// with the generation the 3D view cached its colours under, or the
+    /// stale colours index past the new mesh and the app panics.
+    #[test]
+    fn hiding_a_label_with_a_background_build_renders_the_new_mesh() {
+        let mut v = crate::viewer::tests::viewer();
+        // The large-volume path: half resolution, built on a worker.
+        v.surface.set_background(true);
+        v.surface.set_full_detail(false);
+        v.wait_surface();
+        let r = Layout::new(1200, 900).surface;
+        v.surface_image(r).unwrap();
+        let before = v.surface.generation();
+        v.surface.toggle_3d(1);
+        v.update_surface();
+        v.wait_surface();
+        assert_ne!(v.surface.generation(), before);
+        v.surface.camera.orbit(40.0, 10.0);
+        v.surface_image(r).unwrap();
+        // Back again, the same way.
+        v.surface.show_all_3d();
+        v.update_surface();
+        v.wait_surface();
+        v.surface.camera.orbit(-40.0, -10.0);
+        v.surface_image(r).unwrap();
+    }
+
     #[test]
     fn alt_click_peels_the_surface_under_the_pointer() {
         let mut v = crate::viewer::tests::viewer();
