@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-11-30，分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-11-30（浏览平台、设计语言），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -586,7 +586,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
   - 窗口一打开就很小时，字标仍用原来的 3D 聚拢动画（缩短到 0.75 s）。起始页仍然直接切换。
   - 修复：点阵屏期间记录了窗口尺寸，放大后视图没有重画，显示小窗口时的旧图像。UI lint 新规则"图像必须铺满视图框"，新测试 `a_fold_turns_round_cleanly`（缩小后立刻放大、缩小、放大）。
 
-### 7.21 浏览平台（设计待确认，尚未改代码）
+### 7.21 浏览平台（方向已认可；P1 进行中）
 
 用户 2026-11-30 提出新目标：做大而全的核磁浏览平台（以后可加分析工具），现在先完善浏览。画布新增第七行 "Browse — a complete MRI viewer, in our own language"，四张画板：
 
