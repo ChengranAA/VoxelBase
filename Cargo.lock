@@ -6613,6 +6613,7 @@ dependencies = [
  "bytemuck",
  "png 0.18.1",
  "pollster 1.0.3",
+ "rayon",
  "thiserror 2.0.21",
  "vb-core",
  "vb-seg",

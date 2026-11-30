@@ -1,0 +1,37 @@
+# 设计稿（以仓库为准）
+
+这个文件夹是 VoxelBase 全部界面设计的**唯一来源**。各个 agent（Claude、Codex……）之间交换设计，都通过这里，不通过聊天记录或外部链接。
+
+设计画布 https://claude.ai/artifact/4AE1LK3kkk8nqAsf5p2Qz1 是**给用户看、给用户评论的展示副本**，可能落后于这里。两者不同时，以仓库为准。
+
+## 文件
+
+| 文件 | 内容 |
+|---|---|
+| `<Board>.dc.html` | 一张画板的完整源码（Design Component 格式：HTML + `{{…}}` 模板 + 末尾的 `class Component` 逻辑）。文字、数值、交互都在里面，直接读源码就能知道设计是什么。 |
+| `canvas.json` | 画板在画布上的位置、标题、顺序，以及每一行的标题（`notes`）。 |
+| `assets/` | 画板引用的图片，用相对路径 `assets/xxx.png`。 |
+| `assets/canvas-blobs.json` | 每张本地图片在画布上的地址（`/_blob/<id>`），发布到画布时用来换回去。 |
+
+画板的状态（已实现、待确认、被否决）记在 `docs/HANDOFF.md` §3 和 §7，不记在这里。
+
+## 规则
+
+1. **先改这里，再发布。** 新设计或修改先写进这个文件夹并提交，然后（如果用户要看）再发布到画布。
+2. **画布上的改动要带回来。** 用户在画布上直接改了画板，下一个 agent 先把画布上的版本读下来、和这里比较，再把用户的改动合进这里。不要用画布整个覆盖这里：这里可能有画布上没有的新画板或更新的版本。
+3. **图片放进 `assets/`。** 不要在画板里写 `/_blob/...`。新图片上传到画布后，把对应关系加进 `canvas-blobs.json`。
+4. **一张画板一个文件。** 新画板同时加进 `canvas.json` 的 `boards` 和 `order`；位置不要压住别的画板。
+
+## 发布到画布
+
+1. 用 Artifact 工具 `list`（`scope: "files"`）看画布上现有的文件。
+2. 把要发布的画板复制到一个临时文件夹的 `project/` 下，按 `canvas-blobs.json` 把 `assets/xxx.png` 换成 `/_blob/<id>`。没有对应 id 的图片，先用 `asset: true` 上传，再把新 id 记进 `canvas-blobs.json`。
+3. 读画布上最新的 `project/canvas.json`，只加或改这次发布的画板条目，其余保持原样。
+4. `publish`：`url` 为画布地址，`root` 为临时文件夹，`files` 列出改过的 `project/<Board>.dc.html`（和 `project/canvas.json`，如果布局变了）。
+
+## 2026-11-30 的同步状态
+
+- 画布上有、这里也有：全部画板。
+- 只在这里、尚未发布到画布：Compact、InspectorSurface、Readouts、ReadoutEdges、ReadoutCorners、ReadoutDots、ReturnStart、StartMotion、Triptych。
+- 这里比画布新：Balanced、Fill、FourD、Start。
+- 2026-11-30 新增并已发布：Browse、Layers、TimeDrawer、Layouts、ChartGrammar、ChartMotion、ChartSystem（ChartMotion 的影像在画布上换成了画布地址）。

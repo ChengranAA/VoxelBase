@@ -1,5 +1,12 @@
 # Studying Nothing's design language for VoxelBase
 
+> **Historical reference.** This study was VoxelBase's starting point. The
+> interface has since grown its own language — image first, tiers and
+> density, dot fields with rhythm, our own motion — documented in
+> [`language.md`](language.md), which supersedes this file wherever they
+> differ (for example, panels now prefer outlines on the dot ground over
+> frosted plates). Kept for the sources and the reasoning.
+
 What we took from Nothing (the Phone / Nothing OS company) and how it maps
 onto a 7T laminar segmentation tool. Design canvas: the "VoxelBase ·
 Nothing-style redesign" artifact; tokens: [`tokens.json`](tokens.json)

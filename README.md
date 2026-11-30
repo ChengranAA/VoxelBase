@@ -1,9 +1,20 @@
-# VoxelBase (Rust rewrite)
+# VoxelBase
 
-Collaborative, high-resolution segmentation and viewing for 7T laminar MRI.
+A high-performance MRI viewer, built to be complete and to be beautiful.
+It started as a collaborative segmentation tool for 7T laminar MRI, which it
+still is; the current goal is a full browsing platform (layered overlays and
+thresholds, time series, layouts, surfaces) drawing on AFNI, BrainVoyager,
+FreeSurfer/Freeview and ffs_viewer, with analysis tools to follow.
 Work in progress, not clinically validated.
 
-The design lives in [`docs/DESIGN.md`](docs/DESIGN.md); current status, design principles and next steps are in [`docs/HANDOFF.md`](docs/HANDOFF.md). The original C99 + raylib viewer lives on the
+| Document | What it holds |
+|---|---|
+| [`docs/design/language.md`](docs/design/language.md) | The design language: principles, colour, type, dots, rhythm, tiers |
+| [`docs/design/prototype/`](docs/design/prototype/) | Every design board (the source of truth agents share) |
+| [`docs/HANDOFF.md`](docs/HANDOFF.md) | How we work, current progress, agreed next steps |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | Architecture and implementation details |
+
+The original C99 + raylib viewer lives on the
 [`legacy`](../../tree/legacy) branch; `docs/HANDOFF.md` lists what it has that this one
 does not yet.
 
@@ -13,8 +24,8 @@ does not yet.
 |---|---|---|
 | `vb-core` | ✅ | Volumes, affines, streaming NIfTI-1/2 IO (`.nii`, `.nii.gz`), 32³ brick grid |
 | `vb-seg`  | ✅ | Sparse bricked label volume, `StrokeOp` with last-writer-wins merge, conflict detection, per-user undo/redo; sphere, adaptive, geodesic brushes; boundary push/pull; flood fill |
-| `vb-render` | ✅ | Headless wgpu slice renderer streaming bricks into a GPU pool (page tables, multiresolution fallback, LRU), sparse label pool, CPU reference, visual regression |
-| `vb-app` | ✅ | UI-free `Viewer` (navigation, editing tools, strokes with live preview, undo/redo, save) + prototype `voxelbase` GPUI shell |
+| `vb-render` | ✅ | Headless wgpu slice renderer streaming bricks into a GPU pool (page tables, multiresolution fallback, LRU), sparse label pool, statistical overlays (threshold, sign, fade, colour maps), CPU reference, visual regression |
+| `vb-app` | ✅ | UI-free `Viewer` (navigation, editing tools, strokes with live preview, undo/redo, save) + the `voxelbase` GPUI shell |
 | `vb-store` | ✅ | Zarr v3 multiscale brick cache: streaming NIfTI conversion, LRU reader, in-memory pyramid |
 | `vb-sync` | ✅ | Offline-first collaboration: run-length wire protocol, WebSocket server (`voxelbase-server`) numbering ops (authoritative version) with content-keyed rooms and persistent op logs, reconnecting client, local journal |
 | `vb-layers` | ✅ | Cortical depth from a rim: equidistant + equivolume (Waehnert) layers, incremental recompute identical to a full one |
@@ -32,20 +43,21 @@ Start-window screenshots open the normal GPUI window and exit after capture
 (macOS or X11 with ImageMagick `import`). An image path or `--phantom` selects
 the existing offscreen slice render.
 
-The shell follows Nothing's design language (see
-`docs/design/nothing-study.md`): an ink ground with a faint dot grid, frosted
-monochrome panels, Geist / Geist Mono / Doto (dot-matrix numbers) embedded in
-the binary, colour reserved for data, yellow only for Save and red only as
-status dots. A 3×8 dot "glyph" in the header shows who is here, sync state and
-notes addressed to you. Images are never overlaid. Behaviour
-lives in `vb_app::Viewer`; the look lives in `src/bin/voxelbase/ui.rs`.
+The interface has its own design language
+([`docs/design/language.md`](docs/design/language.md)), which grew out of a
+study of Nothing's: the image comes first and is never covered or animated;
+the chrome is monochrome on an ink ground, with colour reserved for data,
+yellow only for Save and red only as dots; Geist, Geist Mono labels and Doto
+dot-matrix numbers; dot fields that carry information and, at 96 BPM, the
+rhythm of the work; calm by default, details on demand. A 3×8 dot "glyph" in
+the header shows who is here, sync state and notes addressed to you.
+Behaviour lives in `vb_app::Viewer`; the look lives in
+`crates/vb-app/src/bin/voxelbase/ui.rs`.
 
 Opening an image converts it once into a brick cache (`--cache DIR`, default
 `~/.cache/voxelbase`); later opens reuse it, and only the bricks on screen are
 read and sent to the GPU, so volumes larger than RAM or VRAM work. Without an
-image a synthetic MP2RAGE-like phantom is shown. The GPUI shell is
-a prototype; its layout and styling will be replaced, the behaviour lives in
-`vb_app::Viewer`.
+image a synthetic MP2RAGE-like phantom is shown.
 
 | | |
 |---|---|

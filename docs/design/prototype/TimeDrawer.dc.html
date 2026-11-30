@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Time drawer</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;border:0}
+</style>
+</helmet>
+<div style="width: 1440px; height: 960px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 28px">
+
+  <section style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">TIME DRAWER · 时间序列浏览 · P2</span>
+    <span style="font-size: 20px; line-height: 1.45">现在的 4D 时间轴长成一个抽屉：收起时仍是一行，展开时有三页，看的永远是十字线那里。</span>
+    <sc-for list="{{pages}}" as="p" hint-placeholder-count="3">
+      <button onClick="{{p.pick}}" style="text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid {{p.border}}; background: {{p.bg}}">
+        <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: {{p.fg}}">{{p.name}}</span>
+        <span style="font-size: 12px; line-height: 1.5; color: {{p.sub}}">{{p.text}}</span>
+      </button>
+    </sc-for>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">INSTACORR 打开后，点影像就是放种子（正式版是 ⌃点击），叠加层马上重算；它在图层表里是一层，模式写 INSTA。</span>
+    <span style="margin-top: auto; font-size: 12px; line-height: 1.6; color: #9B9D9D">AFNI 与 ffs 用独立窗口画这些图；这里只有一个窗口，抽屉从视图区底部升起，影像让出高度但不被遮住。, . 换帧，V 播放，⇧C 直接开 CARPET。</span>
+  </section>
+
+  <section style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+    <!-- Views -->
+    <div style="flex: 1; min-height: 0; display: flex; gap: 12px">
+      <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+        <div style="height: 22px; display: flex; align-items: center; gap: 10px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: #C8102E"></span><span style="color: #F4F4F4">AXIAL</span><span>{{voxText}}</span>
+          <span style="margin-left: auto">{{seedText}}</span>
+        </div>
+        <button aria-label="Move the crosshair or seed" onClick="{{moveCross}}" style="position: relative; flex: 1; border-radius: 8px; overflow: hidden; background: #000; cursor: crosshair">
+          <img src="assets/phantom-axial.png" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; filter: brightness({{bright}})">
+          <sc-for list="{{corr}}" as="b" hint-placeholder-count="6">
+            <span style="position: absolute; left: {{b.left}}; top: {{b.top}}; width: {{b.size}}; height: {{b.size}}; transform: translate(-50%, -50%); border-radius: 50%; background: {{b.bg}}; mix-blend-mode: screen; pointer-events: none"></span>
+          </sc-for>
+          <span style="position: absolute; left: {{crossX}}; top: {{crossY}}; width: {{boxW}}; height: {{boxW}}; transform: translate(-50%, -50%); border: 1px solid rgba(255,255,255,0.7); pointer-events: none"></span>
+          <span style="position: absolute; left: {{crossX}}; top: 0; bottom: 0; width: 1px; background: rgba(200,16,46,0.5); pointer-events: none"></span>
+          <span style="position: absolute; top: {{crossY}}; left: 0; right: 0; height: 1px; background: rgba(200,16,46,0.5); pointer-events: none"></span>
+          <sc-if value="{{instaOn}}" hint-placeholder-val="{{ false }}">
+            <span style="position: absolute; left: {{crossX}}; top: {{crossY}}; width: 9px; height: 9px; transform: translate(-50%, -50%); border-radius: 50%; background: #C8102E; box-shadow: 0 0 0 3px rgba(200,16,46,0.25); pointer-events: none"></span>
+          </sc-if>
+        </button>
+      </div>
+      <div style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 6px">
+        <div style="height: 22px; display: flex; align-items: center; gap: 10px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.3)"></span><span style="color: #F4F4F4">CORONAL</span>
+        </div>
+        <div style="position: relative; flex: 1; border-radius: 8px; overflow: hidden; background: #000">
+          <img src="assets/phantom-coronal.png" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; filter: brightness({{bright}})">
+          <span style="position: absolute; left: {{crossX}}; top: 0; bottom: 0; width: 1px; background: rgba(200,16,46,0.5)"></span>
+          <span style="position: absolute; top: 46%; left: 0; right: 0; height: 1px; background: rgba(200,16,46,0.5)"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Drawer -->
+    <div style="flex: none; height: {{drawerH}}; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #0A0A0A; display: flex; flex-direction: column; overflow: hidden">
+      <div style="height: 40px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 10px 0 8px; border-bottom: 1px solid {{headLine}}">
+        <button aria-label="{{playLabel}}" onClick="{{togglePlay}}" style="width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2); display: grid; place-items: center; font-size: 9px">{{playGlyph}}</button>
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 17px">{{frameText}}</span>
+        <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">/ 150 · TR 2.0 S · {{timeText}}</span>
+        <sc-if value="{{open}}" hint-placeholder-val="{{ true }}">
+          <div style="display: flex; gap: 3px; padding: 3px; border-radius: 6px; background: #131313; margin-left: 8px">
+            <sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
+              <button onClick="{{t.pick}}" style="height: 22px; padding: 0 10px; border-radius: 4px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; background: {{t.bg}}; color: {{t.fg}}">{{t.name}}</button>
+            </sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{showN}}" hint-placeholder-val="{{ true }}">
+          <div style="display: flex; gap: 3px">
+            <sc-for list="{{ns}}" as="n" hint-placeholder-count="3">
+              <button onClick="{{n.pick}}" style="height: 22px; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.12); font-family: 'Geist Mono', monospace; font-size: 10px; background: {{n.bg}}; color: {{n.fg}}">{{n.name}}</button>
+            </sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{closedTrack}}" hint-placeholder-val="{{ false }}">
+          <div style="flex: 1; display: flex; justify-content: space-between; align-items: center; padding: 0 8px">
+            <sc-for list="{{track}}" as="d" hint-placeholder-count="50">
+              <span style="width: {{d.s}}; height: {{d.s}}; border-radius: 50%; background: {{d.c}}; box-sizing: border-box; border: {{d.ring}}"></span>
+            </sc-for>
+          </div>
+        </sc-if>
+        <button onClick="{{toggleInsta}}" style="margin-left: auto; height: 24px; padding: 0 10px; border-radius: 4px; display: flex; align-items: center; gap: 6px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; background: {{instaBg}}; color: {{instaFg}}"><span style="width: 5px; height: 5px; border-radius: 50%; background: {{instaDot}}"></span>INSTACORR</button>
+        <button aria-label="{{openLabel}}" onClick="{{toggleOpen}}" style="height: 24px; padding: 0 8px; font-family: 'Geist Mono', monospace; font-size: 11px; color: #B1B3B3">{{openGlyph}}</button>
+      </div>
+
+      <!-- GRID -->
+      <sc-if value="{{isGrid}}" hint-placeholder-val="{{ true }}">
+        <div style="flex: 1; min-height: 0; padding: 10px; display: grid; grid-template-columns: {{gridCols}}; gap: 4px">
+          <sc-for list="{{cells}}" as="c" hint-placeholder-count="9">
+            <button aria-label="{{c.label}}" onClick="{{c.go}}" style="position: relative; min-height: 0; border-radius: 4px; border: 1px solid {{c.border}}; background: {{c.bg}}; overflow: hidden">
+              <svg aria-hidden="true" viewBox="0 0 100 40" preserveAspectRatio="none" style="position: absolute; inset: 4px 4px 14px; width: calc(100% - 8px); height: calc(100% - 18px)">
+                <polyline points="{{c.pts}}" fill="none" stroke="{{c.stroke}}" stroke-width="1" vector-effect="non-scaling-stroke"></polyline>
+                <line x1="{{fx}}" x2="{{fx}}" y1="0" y2="40" stroke="rgba(255,255,255,0.35)" stroke-width="1" vector-effect="non-scaling-stroke"></line>
+              </svg>
+              <span style="position: absolute; left: 5px; bottom: 2px; font-family: 'Geist Mono', monospace; font-size: 9px; color: #858787">{{c.off}}</span>
+            </button>
+          </sc-for>
+        </div>
+      </sc-if>
+
+      <!-- TRACE -->
+      <sc-if value="{{isTrace}}" hint-placeholder-val="{{ false }}">
+        <div style="flex: 1; min-height: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; gap: 16px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787">
+            <span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 1.5px; background: #F4F4F4"></span>VOXEL</span>
+            <span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 0; border-top: 1.5px dashed #B1B3B3"></span>FIT</span>
+            <span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 8px; background: rgba(255,255,255,0.08)"></span>TAPPING</span>
+            <span style="margin-left: auto; color: #B1B3B3">β {{beta}} · R² {{r2}}</span>
+          </div>
+          <button aria-label="Pick a frame" onClick="{{pickFrame}}" style="position: relative; flex: 1; min-height: 0">
+            <svg aria-hidden="true" viewBox="0 0 150 40" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%">
+              <sc-for list="{{blocks}}" as="b" hint-placeholder-count="7">
+                <rect x="{{b.x}}" y="0" width="20" height="40" fill="rgba(255,255,255,0.06)"></rect>
+              </sc-for>
+              <polyline points="{{fitPts}}" fill="none" stroke="#B1B3B3" stroke-dasharray="3 3" stroke-width="1" vector-effect="non-scaling-stroke"></polyline>
+              <polyline points="{{tracePts}}" fill="none" stroke="#F4F4F4" stroke-width="1.2" vector-effect="non-scaling-stroke"></polyline>
+              <line x1="{{fT}}" x2="{{fT}}" y1="0" y2="40" stroke="rgba(255,255,255,0.45)" stroke-width="1" vector-effect="non-scaling-stroke"></line>
+            </svg>
+          </button>
+          <div style="display: flex; justify-content: space-between; align-items: center; height: 10px">
+            <sc-for list="{{fd}}" as="d" hint-placeholder-count="75">
+              <span style="width: {{d.s}}; height: {{d.s}}; border-radius: 50%; background: {{d.c}}"></span>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- CARPET -->
+      <sc-if value="{{isCarpet}}" hint-placeholder-val="{{ false }}">
+        <div style="flex: 1; min-height: 0; padding: 10px 14px; display: flex; gap: 10px">
+          <div style="width: 58px; flex: none; display: flex; flex-direction: column; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #858787; padding-bottom: 30px">
+            <span>CORTEX</span><span>DEEP GM</span><span>WM</span><span>CSF</span>
+          </div>
+          <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+            <button aria-label="Pick a frame" onClick="{{pickFrame}}" style="position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 3px; overflow: hidden">
+              <sc-for list="{{carpet}}" as="r" hint-placeholder-count="36">
+                <span style="flex: 1; background: {{r.bg}}"></span>
+              </sc-for>
+              <span style="position: absolute; top: 0; bottom: 0; left: {{fPct}}; width: 1px; background: rgba(200,16,46,0.8)"></span>
+            </button>
+            <div style="display: flex; align-items: center; gap: 8px">
+              <span style="width: 40px; font-family: 'Geist Mono', monospace; font-size: 9px; color: #858787">FD</span>
+              <div style="flex: 1; display: flex; justify-content: space-between; align-items: center; height: 10px">
+                <sc-for list="{{fd}}" as="d" hint-placeholder-count="75">
+                  <span style="width: {{d.s}}; height: {{d.s}}; border-radius: 50%; background: {{d.c}}"></span>
+                </sc-for>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px">
+              <span style="width: 40px; font-family: 'Geist Mono', monospace; font-size: 9px; color: #858787">DVARS</span>
+              <svg aria-hidden="true" viewBox="0 0 150 10" preserveAspectRatio="none" style="flex: 1; height: 14px">
+                <polyline points="{{dvarsPts}}" fill="none" stroke="#B1B3B3" stroke-width="1" vector-effect="non-scaling-stroke"></polyline>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { page: 'grid', n: 3, f: 86, cx: 0.34, cy: 0.31, open: true, insta: false, playing: false };
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const s = this.state, T = 150;
+    const noise = (a, b, t) => { const v = Math.sin(a * 127.1 + b * 311.7 + t * 74.7) * 43758.5453; return (v - Math.floor(v)) - 0.5; };
+    const task = [];
+    for (let t = 0; t < T; t++) { let acc = 0; for (let k = 2; k < 7; k++) { const u = t - k; acc += u >= 10 && Math.floor((u - 10) / 20) % 2 === 0 ? 1 : 0; } task.push(acc / 5); }
+    const spikes = { 63: 2.6, 64: 1.4, 118: 3.2 };
+    const centers = [[0.34, 0.30, 1], [0.66, 0.31, 0.85], [0.52, 0.58, 0.5]];
+    const weightAt = (x, y) => centers.reduce((a, [cx, cy, w]) => a + w * Math.exp(-(((x - cx) ** 2 + (y - cy) ** 2) / (2 * 0.05 ** 2))), 0);
+    const series = (x, y) => { const w = weightAt(x, y), a = Math.round(x * 96), b = Math.round(y * 96); return task.map((k, t) => 100 + 3.2 * w * k + 0.7 * Math.sin(t / 23 + a * 0.1) + 0.9 * noise(a, b, t) + (spikes[t] || 0) * 0.8); };
+    const pts = (v, h, w) => { const lo = Math.min(...v), hi = Math.max(...v); return v.map((y, t) => (t / (T - 1) * w).toFixed(1) + ',' + (h - 2 - (y - lo) / (hi - lo || 1) * (h - 4)).toFixed(2)).join(' '); };
+    const vox = 1 / 96;
+
+    // GRID
+    const half = (s.n - 1) / 2, cells = [];
+    for (let j = -half; j <= half; j++) for (let i = -half; i <= half; i++) {
+      const x = s.cx + i * vox * 2, y = s.cy + j * vox * 2, c = i === 0 && j === 0;
+      cells.push({
+        pts: pts(series(x, y), 40, 100), stroke: c ? '#F4F4F4' : '#B1B3B3',
+        border: c ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.08)', bg: c ? '#131313' : 'transparent',
+        off: c ? 'CENTER' : (i >= 0 ? '+' : '') + i + ' ' + (j >= 0 ? '+' : '') + j,
+        label: 'Voxel ' + i + ' ' + j, go: () => this.setState({ cx: x, cy: y }),
+      });
+    }
+
+    // TRACE
+    const v = series(s.cx, s.cy), mean = v.reduce((a, b) => a + b, 0) / T;
+    const tm = task.reduce((a, b) => a + b, 0) / T;
+    let num = 0, den = 0; task.forEach((k, t) => { num += (k - tm) * (v[t] - mean); den += (k - tm) ** 2; });
+    const beta = num / den, fit = task.map((k) => mean + beta * (k - tm));
+    const ssr = v.reduce((a, y, t) => a + (y - fit[t]) ** 2, 0), sst = v.reduce((a, y) => a + (y - mean) ** 2, 0);
+    const lo = Math.min(...v, ...fit), hi = Math.max(...v, ...fit);
+    const P = (arr) => arr.map((y, t) => t + ',' + (38 - (y - lo) / (hi - lo) * 36).toFixed(2)).join(' ');
+    const blocks = []; for (let b = 10; b < T; b += 40) blocks.push({ x: b + 4 });
+
+    // FD / DVARS / CARPET
+    const fd = [];
+    for (let b = 0; b < 75; b++) {
+      const t = b * 2, sp = Math.max(spikes[t] || 0, spikes[t + 1] || 0), val = 0.12 + 0.08 * Math.abs(noise(3, 7, t)) * 4 + sp * 0.4;
+      const bad = val > 0.5, cur = Math.floor(s.f / 2) === b;
+      fd.push({ s: bad ? '6px' : Math.max(2, Math.min(5, val * 10)) + 'px', c: bad ? '#C8102E' : cur ? '#F4F4F4' : 'rgba(255,255,255,0.35)' });
+    }
+    const dv = []; for (let t = 0; t < T; t++) dv.push(1 + Math.abs(noise(9, 2, t)) + (spikes[t] || 0));
+    const dvLo = Math.min(...dv), dvHi = Math.max(...dv);
+    const carpet = [];
+    for (let r = 0; r < 36; r++) {
+      const tissue = r < 16 ? 1 : r < 24 ? 0.6 : r < 31 ? 0.25 : 0.4;
+      const stops = [];
+      for (let b = 0; b < 75; b++) {
+        const t = b * 2;
+        const z = tissue * 1.2 * (task[t] - 0.5) * (r < 16 ? (r % 3 === 0 ? 1 : 0.3) : 0.1) + 0.9 * noise(r, 5, t) + ((spikes[t] || spikes[t + 1]) ? (r % 2 ? 1.4 : -1.1) : 0) + (r >= 31 ? 0.5 * Math.sin(t / 6 + r) : 0);
+        const l = Math.round(Math.max(8, Math.min(92, 46 + z * 22)));
+        const c = 'hsl(0 0% ' + l + '%)';
+        stops.push(c + ' ' + (b / 75 * 100).toFixed(2) + '%', c + ' ' + ((b + 1) / 75 * 100).toFixed(2) + '%');
+      }
+      carpet.push({ bg: 'linear-gradient(90deg,' + stops.join(',') + ')' });
+    }
+
+    // InstaCorr overlay: correlation of every activation centre with the seed.
+    const corr = [];
+    if (s.insta) {
+      const seed = series(s.cx, s.cy), sm = seed.reduce((a, b) => a + b, 0) / T;
+      const r = (o) => { const om = o.reduce((a, b) => a + b, 0) / T; let n = 0, a = 0, b = 0; o.forEach((y, t) => { n += (y - om) * (seed[t] - sm); a += (y - om) ** 2; b += (seed[t] - sm) ** 2; }); return n / Math.sqrt(a * b); };
+      [...centers, [0.30, 0.66, 0], [0.72, 0.70, 0], [0.46, 0.22, 0]].forEach(([x, y]) => {
+        const rv = r(series(x, y)); if (Math.abs(rv) < 0.25) return;
+        const pos = rv > 0, a = Math.min(1, Math.abs(rv));
+        const c1 = pos ? 'rgba(238,154,122,' : 'rgba(138,174,239,', c2 = pos ? 'rgba(200,85,61,' : 'rgba(59,107,208,';
+        corr.push({ left: x * 100 + '%', top: y * 100 + '%', size: (8 + a * 12) + '%', bg: 'radial-gradient(circle,' + c1 + a + ') 0%,' + c2 + (a * 0.7) + ') 40%,transparent 70%)' });
+      });
+    }
+
+    const track = [];
+    for (let b = 0; b < 50; b++) { const t = b * 3, cur = Math.floor(s.f / 3) === b, sp = spikes[t] || spikes[t + 1] || spikes[t + 2]; track.push({ s: cur ? '9px' : '5px', c: sp ? '#C8102E' : cur ? 'transparent' : 'rgba(255,255,255,0.35)', ring: cur ? '1.5px solid #F4F4F4' : '0' }); }
+
+    const page = (id, name, text) => { const on = s.page === id; return { name, text, pick: () => this.setState({ page: id, open: true }), bg: on ? '#F4F4F4' : 'transparent', fg: on ? '#040404' : '#F4F4F4', sub: on ? 'rgba(4,4,4,0.7)' : '#B1B3B3', border: on ? '#F4F4F4' : 'rgba(255,255,255,0.12)' }; };
+    const pickFrame = (e) => { const b = e.currentTarget.getBoundingClientRect(); this.setState({ f: Math.max(0, Math.min(T - 1, Math.round((e.clientX - b.left) / b.width * (T - 1)))) }); };
+    return {
+      pages: [
+        page('grid', 'GRID · 体素网格（AFNI）', '十字线周围 1 / 3 / 5 见方的体素，各画一条时间序列；点一格把十字线移过去。'),
+        page('trace', 'TRACE · 单体素与模型（BrainVoyager）', '当前体素、拟合曲线、条件色带，β 与 R² 常驻；下一行是逐帧 FD，红点是超阈帧。'),
+        page('carpet', 'CARPET · 全脑灰度图（Power / ffs）', '每行一个体素，按组织排序；尖峰、漂移、呼吸一眼可见。点一列就跳到那一帧。'),
+      ],
+      voxText: Math.round(s.cx * 96) + ' ' + Math.round(s.cy * 96) + ' 22',
+      seedText: s.insta ? 'SEED ' + Math.round(s.cx * 96) + ' ' + Math.round(s.cy * 96) + ' 22' : '',
+      bright: s.insta ? 0.6 : 0.85, corr, instaOn: s.insta,
+      crossX: s.cx * 100 + '%', crossY: s.cy * 100 + '%',
+      boxW: s.open && s.page === 'grid' ? (s.n * 2 * vox * 100) + '%' : '0px',
+      moveCross: (e) => { const b = e.currentTarget.getBoundingClientRect(); this.setState({ cx: (e.clientX - b.left) / b.width, cy: (e.clientY - b.top) / b.height }); },
+      drawerH: s.open ? '360px' : '42px', headLine: s.open ? 'rgba(255,255,255,0.08)' : 'transparent',
+      open: s.open, closedTrack: !s.open,
+      playLabel: s.playing ? 'Pause' : 'Play', playGlyph: s.playing ? '❚❚' : '▶',
+      togglePlay: () => {
+        if (s.playing) { clearInterval(this.timer); this.setState({ playing: false }); return; }
+        this.timer = setInterval(() => this.setState((p) => ({ f: (p.f + 1) % T })), 160);
+        this.setState({ playing: true });
+      },
+      frameText: String(s.f + 1).padStart(3, '0'), timeText: (s.f * 2).toFixed(0) + ' S',
+      tabs: [['grid', 'GRID'], ['trace', 'TRACE'], ['carpet', 'CARPET']].map(([id, name]) => ({ name, bg: s.page === id ? '#F4F4F4' : 'transparent', fg: s.page === id ? '#040404' : '#B1B3B3', pick: () => this.setState({ page: id }) })),
+      showN: s.open && s.page === 'grid',
+      ns: [1, 3, 5].map((k) => ({ name: k + '×' + k, bg: s.n === k ? '#F4F4F4' : 'transparent', fg: s.n === k ? '#040404' : '#B1B3B3', pick: () => this.setState({ n: k }) })),
+      track,
+      toggleInsta: () => this.setState({ insta: !s.insta }),
+      instaBg: s.insta ? '#F4F4F4' : 'transparent', instaFg: s.insta ? '#040404' : '#B1B3B3', instaDot: s.insta ? '#C8102E' : 'rgba(255,255,255,0.35)',
+      openLabel: s.open ? 'Collapse drawer' : 'Expand drawer', openGlyph: s.open ? '⌄' : '⌃',
+      toggleOpen: () => this.setState({ open: !s.open }),
+      isGrid: s.open && s.page === 'grid', isTrace: s.open && s.page === 'trace', isCarpet: s.open && s.page === 'carpet',
+      gridCols: 'repeat(' + s.n + ', minmax(0, 1fr))', cells, fx: (s.f / (T - 1) * 100).toFixed(1),
+      beta: beta.toFixed(2), r2: (1 - ssr / sst).toFixed(2),
+      blocks, fitPts: P(fit), tracePts: P(v), fT: s.f, pickFrame,
+      fd, carpet, fPct: (s.f / (T - 1) * 100) + '%',
+      dvarsPts: dv.map((y, t) => t + ',' + (9 - (y - dvLo) / (dvHi - dvLo) * 8).toFixed(2)).join(' '),
+    };
+  }
+}
+</script>
+</body>
+</html>

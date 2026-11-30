@@ -1,16 +1,17 @@
 # VoxelBase（Rust 版）设计文档
 
-> 状态：草案 v0.1 · 分支 `main`
+> 状态：v0.2 · 分支 `main` · 2026-11-30 定位改为浏览平台
 > C 版实现在 `legacy` 分支（不再放在主分支的 `legacy/` 目录）；尚未移植的功能见 `docs/HANDOFF.md` §7.15。
 
 ## 1. 定位
 
-**一个面向 7T laminar 研究的高分辨率解剖分割协作平台。**
+**一个大而全、高性能的核磁浏览平台，以后再加分析工具。**（2026-11-30 起；最初定位是 7T laminar 分割协作平台，这部分能力全部保留。）
 
-- 主要数据：MP2RAGE（UNI / INV2），0.8mm 及更高分辨率（上采样、离体），单个 3D 体积可达数 GB
-- 核心任务：GM/WM 边界的精细分割（LAYNII rim），多人分区协作修正
-- 3D 用于 QC，不追求电影级渲染
-- 平台：macOS、Linux
+- **浏览**（当前重点，HANDOFF §7.21）：底图 + 多个叠加层（阈值、正负号、色图）、十字线读数与跳转、多种布局与多影像同步、时间序列（GRID / TRACE / CARPET、InstaCorr）、表面与分层。功能借鉴 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer，界面按我们自己的设计语言重做（`docs/design/language.md`）。
+- **分割**：GM/WM 边界的精细分割（LAYNII rim），多人分区协作修正；3D 用于 QC，不追求电影级渲染。
+- **分析**（以后）：instacorr、GLM、成分浏览、深度剖面等，作为图层的来源接入。
+- 数据：解剖像（MP2RAGE UNI / INV2，0.8 mm 及更高分辨率，单个体积可达数 GB）、功能像与统计图（4D、不同网格）、FreeSurfer 表面与分区。
+- 平台：macOS、Linux。
 
 ### 非目标（明确删掉的）
 
@@ -590,9 +591,20 @@ StrokeOp {
 - 注意：`Look::on` 带位移时把元素设成相对定位，只能用在流式元素上；绝对定位的盒子要把 Look 套在它的内容上。
 - `VOXELBASE_FREEZE_TRANSITION=<秒>` 把所有过渡定格在某一时刻，用于截图和 `ui_lint` 的 `transitions_hold_their_shape`（进入、返回各在 0.1 / 0.2 / 0.3 / 0.45 s 检查）。
 
+## 14.11 统计图叠加（2026-11-30，`vb_render::overlay`）
+
+浏览平台 P1 的第一段（HANDOFF §7.21，画板 Layers）。只做渲染，界面还没接。
+
+- **位置**：切片照常渲染（底图、标签、十字线）后，`composite(img, view, layers)` 把每个叠加层从它自己的网格重采样到切片像素上，自下而上混合。叠加层不进 GPU brick 池：功能像通常比解剖像粗，每像素每层只采一次，开销小；输出就是屏幕显示的像素，§14.9 的"渲染可信"不受影响。接入点是 `Viewer::compose_panes` 里 `render(&view)` 之后。
+- **阈值**（学 AFNI）：`Sign` 选正、负或两尾；`|v| ≥ threshold` 全显示，颜色按 `|v|` 在 threshold..max 之间的位置取；阈下 `Edge::Hard` 隐藏，`Edge::Fade` 以 `0.6 × (|v|/threshold)²` 的不透明度淡显，并在阈上区域的边界画一像素向纸白混合 55% 的细线。
+- **色图** `OverlayMap`：HOT、COOLWARM、VIRIDIS、MAGMA，各有正负两条由暗到亮的色阶（与画板一致）；阈值处从色阶 30% 起，避免边缘发脏。测试保证亮度随 |v| 单调上升。
+- **采样** `Sampling`：默认三线性（粗网格的阈值边界平滑），可选最近邻。体外（超出半个体素）不画。
+- **十字线**像素永不被覆盖。
+- **预览**：`cargo run -p vb-render --example overlay_preview -- out.png`，体模上 6 个面板（HOT FADE / HARD / 仅正 / COOLWARM / VIRIDIS / MAGMA 高阈值），叠加层在 2.4 mm 网格上。
+
 ## 15. 界面（已落地 GPUI）
 
-- 设计稿：v2 按 Nothing 的设计语言重做（研究见 `docs/design/nothing-study.md`，变量见 `docs/design/tokens.json`）
+- 设计语言：`docs/design/language.md`（总纲；起点是对 Nothing 的研究 `docs/design/nothing-study.md`），变量见 `docs/design/tokens.json`，画板见 `docs/design/prototype/`
 - 网格（适中密度版，2026-11-29）：边距 8，顶栏 44，工具栏 48，检查器 280，底部 24px 无底板状态线，块间距 8；视图为"标题条 26 + 影像"，`vb_app::Layout` 按显示缩放计算。信息分级、点阵与律动的原则见 `docs/HANDOFF.md` §2
 - 底色与材质（`src/bin/voxelbase/ui.rs`）：墨黑底 #040404 + 24px 淡点阵网格；磨砂面板 = rgba(28,28,28,0.62) 叠在 24px 模糊的背景上，1px 细线边框，无高光与重投影；输入框与读数用 #0A0A0A
 - 磨砂的实现：GPUI 没有自定义 shader / 背景滤镜，渲染图元固定且为 crate 私有。所以背景模糊由我们自己做（`vb_app::backdrop`）：
@@ -620,3 +632,4 @@ StrokeOp {
 | 3 | 3D QC：增量 Surface Nets、2D/3D 联动（**已完成**）；厚度/曲率着色、拓扑检查 | 部分完成 |
 | 4 | 协作：同步服务器、多人光标、离线优先 + 权威版本、冲突检测与解决（**已完成**）；协作 QC | 进行中 |
 | 5 | 实时分层预览（**已完成**）；4D/instacorr、WASM 插件、AI 笔刷 | 部分完成 |
+| 6 | 浏览平台（HANDOFF §7.21）：P1 浏览核心（图层、阈值、色图、读数、跳转、布局）；P2 时间与统计（时间抽屉、InstaCorr、聚类、多影像同步）；P3 表面与分层 | 进行中：叠加渲染已完成（§14.11） |
