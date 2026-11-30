@@ -358,8 +358,8 @@
       "x": 0,
       "y": 17160,
       "w": 1440,
-      "h": 960,
-      "title": "Formats · 文件格式",
+      "h": 1000,
+      "title": "Formats · 文件格式与被试",
       "is_interactive": true
     },
     "PagerTiles.dc.html": {
@@ -446,8 +446,8 @@
     },
     "t9": {
       "kind": "title1",
-      "maxW": 2960,
-      "text": "Formats — one entry for every file",
+      "maxW": 4480,
+      "text": "Formats & subjects — one entry for every file",
       "w": 240,
       "x": 0,
       "y": 16900

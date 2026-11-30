@@ -194,7 +194,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | ChartGrammar · 图表语法 | 六种常用图（线、条、点阵直方图、散点、点阵矩阵、深度剖面）按我们的语言画，悬停读数 | 待确认 |
 | ChartMotion · 图表动效与交互 | ARRIVE 显影、MORPH 换形、LINK 与影像联动、UPDATE 滑动与等待 | 待确认 |
 | ChartSystem · 图表规范 | 经过校验的图表色板、图元、所在层级、数字格式、可读性 | 待确认 |
-| Formats · 文件格式 | DICOM / FreeSurfer / 混合文件夹三种工作区的导航器、08 FILE 页、+ LAYER 与 ALIGN TO、问题行、起始页种类（§7.25） | 待确认 |
+| Formats · 文件格式与被试 | 第二版：被试视图（同一被试的 BIDS / FreeSurfer / fMRIPrep / DICOM / 我们的分割归在一起）、配方换被试、DICOM / FS / 文件夹三种打开方式、08 FILE 页、次级菜单与导出、保存位置（§7.26） | 方向已定，细节待确认 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -640,15 +640,6 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - [FolderMotion](design/prototype/FolderMotion.dc.html) 已确认并接入原生工作区。整个 FILES 面板从低 6 px 的位置淡入落定（SETTLE，312.5 ms），收起时回落淡出（LEAVE，156.25 ms）。文字和列表使用最终宽度排版，影像只在占位变化时重排。
 - 开合途中重复切换从当前透明度和位置反向。展开时分组状态点按目录种子提亮并回落；普通操作可结束过渡，关闭动效或系统减少动态效果时直接显示目标状态。
 
-### 7.25 文件格式（设计待确认）
-
-用户 2026-11-30：设计里要囊括不同的文件格式；远端分支已有读取实现，**先不合并，先设计**。
-
-- 规格与工作包在 [`design/formats.md`](design/formats.md)：现状、格式表（P0–P3）、六条规则、五处界面落点、结构约定、工作包 F0–F8（每包写明文件、依赖、做完标准）、待确认问题。接手先读它的 §0 和 §5。
-- 画板 [Formats](design/prototype/Formats.dc.html)（画布第九行 "Formats — one entry for every file"）：切换 DICOM / FREESURFER / FOLDER 三种工作区；行按发现顺序落位；08 FILE 页；表面和网格的 + LAYER 与 ALIGN TO；读不了的条目仍列出并说明原因。
-- 读取层在两个未合并分支：`codex/nifti-zstd-dicom`（比 main 落后 17 个提交，与 `README.md`、`bin/voxelbase.rs`、`bin/voxelbase/start.rs` 冲突）和 `codex/surface-formats`（可直接合并）。合并是工作包 F0，等用户同意。
-- 等用户确认：formats.md §7 的五个问题（方向；P3 要哪些格式；DICOM 病人信息不显示；DICOM 分割存哪；是否导出 NIfTI）。
-
 ### 7.25 动画标准与自动测试（方案已确认；第 1 步已完成）
 
 用户 2026-11-30：现在靠 LLM 快速截图检查动画，不可靠，要一套动画标准和自动测试框架。方案在 [`docs/design/motion.md`](design/motion.md)：每个动画一张规格卡（`CATALOG`），十二条可断言的规则 M1–M12，四层测试（可控时钟 → 纯函数 → 手动时钟下的数值轨迹 → 给人看的胶片，截图只用来解释失败）。
@@ -659,6 +650,16 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 第 2 步 · 目录与纯函数测试 —— 待做。会列出现有动画中不合规的地方给用户决定。
 - 第 3 步 · 手动时钟的驱动管道（测试发 `step`、等外壳回报帧完成）、探针记录动画属性、轨迹快照与十个场景 —— 待做；`VOXELBASE_FREEZE_TRANSITION` 届时并入时钟。
 - 第 4 步 · 胶片工具与文档 —— 待做。
+
+### 7.26 文件格式（方向已定，画板细节待确认）
+
+用户 2026-11-30：设计里要囊括不同的文件格式；远端分支已有读取实现，**先不合并，先设计**。看过第一版后回答：参考 ffs_viewer 怎样用文件夹，同一被试可能同时有 FreeSurfer、NIfTI、BIDS；尽可能能读各种文件；DICOM 病人信息不显示（同意）；默认格式 NIfTI，DICOM 上的分割默认存在 DICOM 文件夹旁；支持导出，放在次级菜单。
+
+- 规格与工作包在 [`design/formats.md`](design/formats.md)（第二版）：现状、格式表（全部计划内，P0–P3）、七条规则、界面落点（被试视图、三种打开方式、08 FILE、问题行、次级菜单与导出、保存位置、索引与重扫、起始页）、结构约定、工作包 F0–F13、决定与待确认。接手先读它的 §0、§3、§5。
+- 从 ffs_viewer 借来五件事：只读文件头建目录；按名字的自然顺序；拖入时先分拣（FreeSurfer 表面看魔数）；安静 2 拍后重扫，只重读变化的文件头；换被试带着图层配方（AFNI A/B 控制器的思路）。
+- 画板 [Formats](design/prototype/Formats.dc.html)（画布第九行）：SUBJECT / DICOM / FS / FOLDER 四种打开方式；⌥↓ 换被试看配方与 `MISSING`；行尾 `⋯` 与 08 页 `⋯` 打开次级菜单，`导出为 ▸` 子菜单。
+- 读取层在两个未合并分支：`codex/nifti-zstd-dicom`（比 main 落后，与 `README.md`、`bin/voxelbase.rs`、`bin/voxelbase/start.rs` 冲突；保存位置要从配置目录改为 DICOM 文件夹旁）和 `codex/surface-formats`（可直接合并）。合并是工作包 F0，等用户同意。
+- 等用户确认：画板第二版的细节；换被试时配方是否默认自动套用。
 
 ### 7.19 之后（路线图，未设计）
 

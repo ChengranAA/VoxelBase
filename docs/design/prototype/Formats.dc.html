@@ -14,32 +14,32 @@ body{margin:0;background:#040404}
 button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;border:0}
 </style>
 </helmet>
-<div style="width: 1440px; height: 960px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 26px">
+<div style="width: 1440px; height: 1000px; box-sizing: border-box; padding: 36px 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; gap: 24px">
 
   <!-- Rationale -->
-  <section style="width: 270px; flex: none; display: flex; flex-direction: column; gap: 14px">
-    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">FORMATS · 文件格式 · 待确认</span>
-    <span style="font-size: 20px; line-height: 1.45">用户打开的是影像、序列、受试者、表面，不是扩展名。</span>
-    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">格式决定怎样读，不决定界面长什么样。所有格式走同一个入口、进同一个导航器、变成同一种图层，在 08 FILE 页说明来历。规格与工作包见 docs/design/formats.md。</span>
-    <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 2px">
-      <sc-for list="{{rules}}" as="r" hint-placeholder-count="6">
-        <div style="display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 6px; font-size: 12px; line-height: 1.5; color: #B1B3B3">
+  <section style="width: 262px; flex: none; display: flex; flex-direction: column; gap: 13px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">FORMATS · 文件格式 · 第二版</span>
+    <span style="font-size: 20px; line-height: 1.45">被试是主语。同一个人的 BIDS、FreeSurfer、DICOM、NIfTI 放在一起。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">格式只决定怎样读。所有格式走同一个入口、进同一个导航器、变成同一种图层。规格与工作包见 docs/design/formats.md。</span>
+    <div style="display: flex; flex-direction: column; gap: 7px; margin-top: 2px">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="7">
+        <div style="display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; font-size: 12px; line-height: 1.5; color: #B1B3B3">
           <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 12px; color: #F4F4F4">{{r.n}}</span><span>{{r.t}}</span>
         </div>
       </sc-for>
     </div>
-    <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; margin-top: 6px">试试 · 换一个工作区</span>
-    <div role="group" aria-label="Workspace" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 3px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px">
-      <sc-for list="{{kinds}}" as="k" hint-placeholder-count="3">
-        <button onClick="{{k.pick}}" style="height: 26px; border-radius: 4px; background: {{k.bg}}; color: {{k.fg}}; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em">{{k.name}}</button>
+    <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; margin-top: 4px">试试 · 换一个打开方式</span>
+    <div role="group" aria-label="Workspace" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; padding: 3px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px">
+      <sc-for list="{{kinds}}" as="k" hint-placeholder-count="4">
+        <button onClick="{{k.pick}}" style="height: 26px; border-radius: 4px; background: {{k.bg}}; color: {{k.fg}}; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em">{{k.name}}</button>
       </sc-for>
     </div>
-    <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">点导航器里的行看 08 FILE 页；点 REINDEX 看行按发现顺序出现；网格行试试 ALIGN TO。</span>
+    <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">点行看 08 FILE；点 ⋯ 看次级菜单与导出；SUBJECT 里点 ⌥↓ 换被试，图层配方跟着走；REINDEX 看行按发现顺序落位。</span>
   </section>
 
   <!-- Navigator -->
-  <aside aria-label="File navigator" style="width: 316px; flex: none; display: flex; flex-direction: column; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; overflow: hidden">
-    <div style="padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+  <aside aria-label="File navigator" style="width: 320px; flex: none; display: flex; flex-direction: column; background: #131313; border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; overflow: hidden">
+    <div style="padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 9px; border-bottom: 1px solid rgba(255,255,255,0.08)">
       <div style="display: flex; align-items: center; gap: 8px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">
         <span>FILES</span>
         <span style="flex: 1 1 auto"></span>
@@ -50,23 +50,37 @@ button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;borde
       <div style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; color: #858787">{{ws.path}}</div>
       <div style="display: flex; align-items: flex-end; gap: 14px; margin-top: 2px">
         <sc-for list="{{stats}}" as="t" hint-placeholder-count="3">
-          <div style="display: flex; align-items: baseline; gap: 6px"><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 26px; line-height: 1">{{t.v}}</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">{{t.k}}</span></div>
+          <div style="display: flex; align-items: baseline; gap: 6px"><span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 24px; line-height: 1">{{t.v}}</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D">{{t.k}}</span></div>
         </sc-for>
       </div>
     </div>
 
-    <div style="flex: 1 1 auto; overflow: hidden; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px">
-      <sc-for list="{{items}}" as="it" hint-placeholder-count="10">
+    <div style="flex: 1 1 auto; overflow: hidden; padding: 6px 8px; display: flex; flex-direction: column; gap: 1px">
+      <sc-for list="{{items}}" as="it" hint-placeholder-count="12">
         <div style="opacity: {{it.op}}; transform: translateY({{it.dy}}px)">
+          <sc-if value="{{it.isSubject}}" hint-placeholder-val="{{ false }}">
+            <button onClick="{{it.pick}}" style="width: 100%; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px; border-radius: 4px; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-align: left">
+              <span style="width: 10px; color: {{it.chevC}}; font-size: 9px">{{it.chev}}</span>
+              <span style="color: #F4F4F4">{{it.label}}</span>
+              <span style="color: #858787">{{it.meta}}</span>
+              <span style="flex: 1 1 auto"></span>
+              <span style="display: flex; gap: 3px">
+                <sc-for list="{{it.dots}}" as="d" hint-placeholder-count="5"><span style="width: 5px; height: 5px; border-radius: 50%; background: {{d}}"></span></sc-for>
+              </span>
+            </button>
+          </sc-if>
           <sc-if value="{{it.isGroup}}" hint-placeholder-val="{{ false }}">
-            <div style="padding: 8px 6px 3px 8px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">{{it.label}}</div>
+            <div style="display: flex; gap: 8px; padding: 7px 6px 2px 24px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787"><span style="color: #B1B3B3">{{it.label}}</span><span style="flex: 1"></span><span>{{it.meta}}</span></div>
           </sc-if>
           <sc-if value="{{it.isRow}}" hint-placeholder-val="{{ true }}">
-            <button title="{{it.tip}}" onClick="{{it.pick}}" style="width: 100%; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 4px; background: {{it.bg}}; color: {{it.fg}}; text-align: left">
-              <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.04em; color: {{it.noC}}; width: 22px; flex: none">{{it.no}}</span>
-              <span style="flex: 1 1 auto; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{it.name}}</span>
-              <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: {{it.tagC}}; flex: none">{{it.tag}}</span>
-            </button>
+            <div style="margin-left: 16px; display: flex; align-items: center; border-radius: 4px; background: {{it.bg}}; color: {{it.fg}}">
+              <button title="{{it.tip}}" onClick="{{it.pick}}" style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 29px; padding: 0 4px 0 8px; text-align: left">
+                <span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: {{it.noC}}; width: {{it.noW}}; flex: none">{{it.no}}</span>
+                <span style="flex: 1 1 auto; min-width: 0; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{it.name}}</span>
+                <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: {{it.tagC}}; flex: none">{{it.tag}}</span>
+              </button>
+              <button aria-label="More" onClick="{{it.more}}" style="width: 24px; height: 29px; font-family: 'Geist Mono', monospace; font-size: 12px; color: {{it.moreC}}">⋯</button>
+            </div>
           </sc-if>
         </div>
       </sc-for>
@@ -74,25 +88,24 @@ button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;borde
 
     <div style="padding: 10px 14px 12px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 6px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; color: #858787">
       <div>SAVES TO <span style="color: #B1B3B3">{{ws.saves}}</span></div>
-      <div style="display: flex; gap: 12px"><span>{{ws.skipped}}</span><span style="flex: 1"></span><span><span style="color: #F4F4F4">⌥↑↓</span> PREV/NEXT</span></div>
+      <div style="display: flex; gap: 12px"><span>{{ws.skipped}}</span><span style="flex: 1"></span><span><span style="color: #F4F4F4">⌥↑↓</span> SUBJECT</span></div>
     </div>
   </aside>
 
-  <!-- 08 FILE page -->
+  <!-- 08 FILE page + action + layers -->
   <section style="width: 330px; flex: none; display: flex; flex-direction: column; gap: 10px">
-    <div style="padding: 14px; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); display: flex; flex-direction: column; gap: 12px">
+    <div style="padding: 14px; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.10); display: flex; flex-direction: column; gap: 11px">
       <div style="display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D"><span>08 / FILE</span><span style="color: #F4F4F4">{{cur.cls}}</span></div>
       <span style="font-size: 15px; line-height: 1.35; overflow-wrap: anywhere">{{cur.name}}</span>
-      <dl style="margin: 0; display: grid; grid-template-columns: 78px minmax(0, 1fr); row-gap: 9px; column-gap: 8px">
-        <sc-for list="{{fields}}" as="f" hint-placeholder-count="6">
+      <dl style="margin: 0; display: grid; grid-template-columns: 74px minmax(0, 1fr); row-gap: 8px; column-gap: 8px">
+        <sc-for list="{{fields}}" as="f" hint-placeholder-count="7">
           <dt style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">{{f.k}}</dt>
           <dd style="margin: 0; font-family: 'Geist Mono', monospace; font-size: 11px; line-height: 1.4; color: {{f.c}}; overflow-wrap: anywhere">{{f.v}}</dd>
         </sc-for>
       </dl>
     </div>
 
-    <!-- Action: open, add as layer, or the issue sentence -->
-    <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 10px">
+    <div style="position: relative; padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 10px">
       <sc-if value="{{cur.isIssue}}" hint-placeholder-val="{{ false }}">
         <div style="display: flex; flex-direction: column; gap: 8px">
           <div style="display: flex; align-items: center; gap: 8px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #9B9D9D"><span style="width: 6px; height: 6px; border-radius: 50%; background: #C8102E"></span>{{cur.issue}}</div>
@@ -102,8 +115,9 @@ button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;borde
       <sc-if value="{{cur.canAct}}" hint-placeholder-val="{{ true }}">
         <div style="display: flex; flex-direction: column; gap: 10px">
           <div style="display: flex; align-items: center; gap: 10px">
-            <button onClick="{{act}}" style="height: 34px; padding: 0 14px; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em">{{cur.action}}</button>
-            <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{cur.actionNote}}</span>
+            <button onClick="{{act}}" style="height: 34px; padding: 0 14px; border-radius: 4px; background: #F4F4F4; color: #040404; font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; flex: none">{{cur.action}}</button>
+            <span style="flex: 1; font-size: 12px; line-height: 1.5; color: #9B9D9D">{{cur.actionNote}}</span>
+            <button aria-label="More actions" onClick="{{toggleMenu}}" style="width: 30px; height: 30px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.16); font-family: 'Geist Mono', monospace; background: {{menuBtnBg}}; color: {{menuBtnFg}}; flex: none">⋯</button>
           </div>
           <sc-if value="{{cur.needsAlign}}" hint-placeholder-val="{{ false }}">
             <div style="display: flex; align-items: center; gap: 8px">
@@ -120,67 +134,94 @@ button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;borde
       <sc-if value="{{done}}" hint-placeholder-val="{{ false }}">
         <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">{{doneText}}</span>
       </sc-if>
+
+      <!-- Secondary menu (frosted float, T2) -->
+      <sc-if value="{{menuOpen}}" hint-placeholder-val="{{ false }}">
+        <div role="menu" style="position: absolute; right: 12px; top: 56px; z-index: 5; display: flex; gap: 4px; align-items: flex-start">
+          <sc-if value="{{subOpen}}" hint-placeholder-val="{{ false }}">
+            <div style="width: 200px; padding: 6px; border-radius: 8px; background: rgba(24,24,24,0.82); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 1px">
+              <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787; padding: 4px 8px 6px">EXPORT AS</span>
+              <sc-for list="{{exportItems}}" as="e" hint-placeholder-count="3">
+                <button onClick="{{e.pick}}" style="display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 4px; text-align: left; font-size: 12px; background: {{e.bg}}">
+                  <span style="flex: 1">{{e.name}}</span><span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #858787">{{e.meta}}</span>
+                </button>
+              </sc-for>
+              <span style="font-size: 11px; line-height: 1.45; color: #858787; padding: 6px 8px 4px">存到 {{exportDir}}</span>
+            </div>
+          </sc-if>
+          <div style="width: 176px; padding: 6px; border-radius: 8px; background: rgba(24,24,24,0.82); backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 1px">
+            <sc-for list="{{menuItems}}" as="m" hint-placeholder-count="5">
+              <button onClick="{{m.pick}}" style="display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 4px; text-align: left; font-size: 12px; background: {{m.bg}}; color: {{m.fg}}">
+                <span style="flex: 1">{{m.name}}</span><span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">{{m.key}}</span>
+              </button>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
     </div>
 
-    <!-- Layer list preview (01 LAYERS), only for layer classes -->
     <div style="padding: 12px; border-radius: 8px; background: #131313; border: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; gap: 2px">
-      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; padding: 0 4px 6px">01 / LAYERS</span>
-      <sc-for list="{{layers}}" as="l" hint-placeholder-count="3">
-        <div style="display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px; border-radius: 5px; background: {{l.bg}}; color: {{l.fg}}; opacity: {{l.op}}">
-          <span style="width: 22px; height: 6px; border-radius: 3px; background: {{l.ramp}}; flex: none"></span>
+      <div style="display: flex; align-items: center; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; padding: 0 4px 6px">
+        <span>01 / LAYERS · {{subjName}}</span><span style="flex: 1"></span>
+        <sc-if value="{{isSubject}}" hint-placeholder-val="{{ true }}"><button onClick="{{nextSubject}}" style="color: #F4F4F4; letter-spacing: 0.08em">⌥↓ {{otherSubj}}</button></sc-if>
+      </div>
+      <sc-for list="{{layers}}" as="l" hint-placeholder-count="4">
+        <div style="display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px; border-radius: 5px; background: {{l.bg}}; color: {{l.fg}}">
+          <span style="width: 22px; height: 6px; border-radius: 3px; background: {{l.ramp}}; flex: none; opacity: {{l.rampOp}}"></span>
           <span style="flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{l.name}}</span>
-          <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; opacity: 0.7">{{l.kind}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; opacity: 0.75">{{l.kind}}</span>
         </div>
       </sc-for>
+      <span style="font-size: 11px; line-height: 1.5; color: #858787; padding: 6px 4px 0">{{recipeNote}}</span>
     </div>
   </section>
 
-  <!-- Start recent + saves + issue grammar -->
-  <section style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px">
-    <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 4px">
-      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; padding-bottom: 6px">START · RECENT</span>
-      <sc-for list="{{recent}}" as="r" hint-placeholder-count="5">
-        <div style="display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 10px; height: 30px">
-          <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #9B9D9D">{{r.kind}}</span>
-          <span style="font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.name}}</span>
-          <span style="display: flex; align-items: center; gap: 3px; font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">
-            <sc-for list="{{r.dots}}" as="d" hint-placeholder-count="6"><span style="width: 5px; height: 5px; border-radius: 50%; background: {{d}}"></span></sc-for>
-            <span style="margin-left: 4px">{{r.count}}</span>
-          </span>
+  <!-- What we borrow from ffs_viewer, start recent, saves -->
+  <section style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+    <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; padding-bottom: 2px">FROM FFS_VIEWER · 借来的五件事</span>
+      <sc-for list="{{borrow}}" as="b" hint-placeholder-count="5">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #F4F4F4">{{b.k}}</span>
+          <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">{{b.v}}</span>
         </div>
       </sc-for>
-      <span style="font-size: 11px; line-height: 1.5; color: #858787; padding-top: 6px">种类小字从 FOLDER / BIDS 扩成五种。DICOM 与 FS 没有“待做”，只写序列数或表面数。</span>
+    </div>
+
+    <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 3px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; padding-bottom: 5px">START · RECENT</span>
+      <sc-for list="{{recent}}" as="r" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 50px minmax(0, 1fr) auto; align-items: center; gap: 10px; height: 27px">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #9B9D9D">{{r.kind}}</span>
+          <span style="font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.name}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; color: #858787">{{r.count}}</span>
+        </div>
+      </sc-for>
     </div>
 
     <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 7px">
-      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; padding-bottom: 4px">SAVES TO · 原始数据只读</span>
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; padding-bottom: 3px">SAVES TO · 默认 NIFTI · 原始数据只读</span>
       <sc-for list="{{saves}}" as="v" hint-placeholder-count="4">
-        <div style="display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; font-size: 12px; line-height: 1.45">
+        <div style="display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 10px; font-size: 12px; line-height: 1.45">
           <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #9B9D9D; padding-top: 2px">{{v.k}}</span>
-          <span style="color: {{v.c}}">{{v.v}}</span>
+          <span style="color: #F4F4F4; overflow-wrap: anywhere">{{v.v}}</span>
         </div>
       </sc-for>
-    </div>
-
-    <div style="padding: 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); display: flex; flex-direction: column; gap: 10px">
-      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">ISSUE · 是什么 · 为什么 · 怎么办</span>
-      <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">读不了的条目仍然列出，行变参考灰，行尾一个词说原因；悬停或选中出整句。红点只出现在 08 页的原因前面，导航器里不放红。</span>
-      <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">索引在后台进行，行按发现顺序落位（SETTLE ½ 拍），计数逐个加一；不出骨架屏，已出现的行就能点开。影像只在读完后整体出现。</span>
     </div>
   </section>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
 class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.state = { kind: 'dicom', sel: 0, now: 0, scanAt: -1e9, align: {}, added: {} };
+    this.state = { kind: 'subject', subj: '01', sel: 0, now: 0, scanAt: -1e9, align: {}, added: {}, menu: false, sub: false, exported: {} };
     this.tick = this.tick.bind(this);
   }
   componentDidMount() { this.raf = requestAnimationFrame(this.tick); }
   componentWillUnmount() { cancelAnimationFrame(this.raf); }
   tick(now) {
-    // Only redraw while rows are still arriving.
+    // Redraw only while rows are still arriving.
     if (now - this.state.scanAt < 4000 || this.state.now === 0) this.setState({ now });
     this.raf = requestAnimationFrame(this.tick);
   }
@@ -189,67 +230,100 @@ class Component extends DCLogic {
     const settle = (x) => { // cubic-bezier(0.16, 1, 0.3, 1)
       if (x <= 0) return 0; if (x >= 1) return 1;
       let t = x; for (let i = 0; i < 8; i++) { const cx = 3 * 0.16 * t * (1 - t) ** 2 + 3 * 0.3 * t * t * (1 - t) + t ** 3 - x; const d = 3 * 0.16 * (1 - t) ** 2 + 6 * (0.3 - 0.16) * t * (1 - t) + 3 * (1 - 0.3) * t * t; if (Math.abs(d) < 1e-6) break; t -= cx / d; t = Math.min(1, Math.max(0, t)); }
-      return 3 * t * (1 - t) ** 2 + 3 * 1 * t * t * (1 - t) + t ** 3;
+      return 3 * t * (1 - t) ** 2 + 3 * t * t * (1 - t) + t ** 3;
     };
+    const P = '#F4F4F4', F = 'rgba(255,255,255,0.16)';
+    const V = 'VOL', D4 = '4D', M = 'MESH', MAP = 'MAP', LAB = 'LABEL', TAB = 'TABLE';
+    const G = (label, meta) => ({ group: true, label, meta: meta || '' });
+    const S = (label, meta, dots, open) => ({ subject: true, label, meta, dots, open });
 
-    const G = (label) => ({ group: true, label });
-    const V = 'VOL', D4 = '4D', M = 'MESH', MAP = 'MAP', LAB = 'LABEL';
+    // One subject, five sources. Sub-02 has no FreeSurfer thickness and no DICOM.
+    const su = s.subj, other = su === '01' ? '02' : '01';
+    const subjectItems = [
+      S('SUB-' + su, '5 SOURCES', [P, P, P, su === '01' ? P : F, P], true),
+      G('RAW · SES-1', 'BIDS'),
+      { name: 'T1w', cls: V, tag: 'ANAT', fmt: 'NIFTI-1 · GZIP', grid: '240×320×320 · 0.70 MM', space: 'SCANNER RAS', src: 'sub-' + su + '/ses-1/anat/' },
+      { name: 'task-rest_bold', cls: D4, tag: '4D · 300', fmt: 'NIFTI-1 · ZSTD', grid: '160×160×64 · 1.10 MM · 300 VOL · TR 3.0', space: 'SCANNER RAS', src: 'sub-' + su + '/ses-1/func/' },
+      G('FREESURFER', 'DERIVATIVES'),
+      { name: 'aparc+aseg', cls: LAB, tag: 'LABEL', fmt: 'MGZ · FreeSurferColorLUT', grid: '256×256×256 · 1.00 MM', space: 'SCANNER RAS', src: 'derivatives/freesurfer/sub-' + su + '/mri/', layer: true },
+      { name: 'lh.pial', cls: M, tag: 'MESH', fmt: 'FS SURFACE · 131 072 V', grid: '262 140 FACES', space: 'TKR → SCANNER', src: 'derivatives/freesurfer/sub-' + su + '/surf/', layer: true },
+      { name: 'lh.white', cls: M, tag: 'MESH', fmt: 'FS SURFACE · 131 072 V', grid: '262 140 FACES', space: 'TKR → SCANNER', src: 'derivatives/freesurfer/sub-' + su + '/surf/', layer: true },
+      su === '01'
+        ? { name: 'lh.thickness', cls: MAP, tag: 'MAP', fmt: 'FS CURV · 131 072 V', grid: '0.0 – 5.0 MM', space: '随 lh.white', src: 'derivatives/freesurfer/sub-01/surf/', layer: true }
+        : { name: 'lh.thickness', cls: MAP, issue: 'MISSING', fmt: '—', grid: '—', space: '—', src: 'derivatives/freesurfer/sub-02/surf/', sentence: 'sub-02 没有 lh.thickness，FreeSurfer 可能没跑完。配方里这一层在 sub-02 上留空，换回 sub-01 时恢复。' },
+      G('FMRIPREP', 'DERIVATIVES'),
+      { name: 'desc-preproc_bold', cls: D4, tag: '4D · 300', fmt: 'NIFTI-1 · GZIP', grid: '97×115×97 · 2.00 MM · 300 VOL', space: 'MNI152NLin2009cAsym', src: 'derivatives/fmriprep/sub-' + su + '/func/' },
+      { name: 'desc-confounds_timeseries', cls: TAB, tag: 'TABLE', fmt: 'TSV · 300 ROWS · 412 COLS', grid: '—', space: '—', src: 'derivatives/fmriprep/sub-' + su + '/func/', table: true },
+      G('DICOM', 'SOURCEDATA'),
+      ...(su === '01'
+        ? [{ no: '002', name: 't1_mprage_sag_p2_iso', cls: V, tag: 'SERIES', fmt: 'DICOM · 176 FILES', grid: '176×256×256 · 1.00 MM', space: 'SCANNER RAS', series: '2 · t1_mprage_sag_p2_iso', src: 'sourcedata/sub-01/', dicom: true }]
+        : [{ name: '没有原始 DICOM', cls: V, issue: 'NONE', fmt: '—', grid: '—', space: '—', src: 'sourcedata/sub-02/', sentence: 'sub-02 的 sourcedata 里没有 DICOM。这一组只在找到时出现；这里留一行，是为了说明配方怎样对待缺失。' }]),
+      G('VOXELBASE', 'OURS'),
+      { name: 'desc-voxelbase_dseg', cls: LAB, tag: 'EDITED', fmt: 'NIFTI-1 · GZIP', grid: '240×320×320 · 0.70 MM', space: 'SCANNER RAS', src: 'derivatives/voxelbase/sub-' + su + '/', layer: true, rw: true },
+      S('SUB-' + other, '5 SOURCES', [P, P, P, other === '01' ? P : F, P], false),
+      S('SUB-03', '3 SOURCES', [P, F, P, F, F], false),
+      S('SUB-04', '4 SOURCES', [P, P, P, F, F], false),
+    ];
+
     const WS = {
+      subject: {
+        chip: 'BIDS', title: 'ds001168 · 7T test-retest', path: '~/DATA/DS001168',
+        saves: 'DERIVATIVES/VOXELBASE/', skipped: '同一被试的来源归到一起',
+        stats: () => [{ v: '22', k: 'SUBJ' }, { v: '05', k: 'SOURCES' }, { v: '03', k: 'EDITED' }],
+        items: subjectItems,
+      },
       dicom: {
         chip: 'DICOM', title: 'Prisma · 2026-11-12', path: '~/DATA/DICOM/P0142',
-        saves: 'CONFIG/DICOM-LABELS/', skipped: '2 SKIPPED · REPORTS',
-        stats: (n) => [{ v: String(n.rows).padStart(2, '0'), k: 'SERIES' }, { v: '01', k: '4D' }, { v: '01', k: 'ISSUE' }],
+        saves: '../P0142-VOXELBASE/', skipped: '2 SKIPPED · REPORTS',
+        stats: () => [{ v: '06', k: 'SERIES' }, { v: '01', k: '4D' }, { v: '01', k: 'ISSUE' }],
         items: [
           G('STUDY · 2026-11-12 · HEAD'),
-          { no: '002', name: 't1_mprage_sag_p2_iso', cls: V, tag: '176 SL · 1.0', fmt: 'DICOM · 176 FILES', grid: '176×256×256 · 1.00 MM', space: 'SCANNER RAS', series: '2 · t1_mprage_sag_p2_iso' },
-          { no: '003', name: 't2_spc_sag_p2_iso', cls: V, tag: '176 SL · 1.0', fmt: 'DICOM · 176 FILES', grid: '176×256×256 · 1.00 MM', space: 'SCANNER RAS', series: '3 · t2_spc_sag_p2_iso' },
-          { no: '005', name: 'ep2d_bold_rest', cls: D4, tag: '240 VOL · TR 2.0', fmt: 'DICOM · MOSAIC · 240 FILES', grid: '104×104×72 · 2.00 MM · 240 VOL', space: 'SCANNER RAS', series: '5 · ep2d_bold_rest' },
-          { no: '006', name: 'ep2d_bold_rest_SBRef', cls: V, tag: 'MOSAIC · 1 VOL', fmt: 'DICOM · MOSAIC · 1 FILE', grid: '104×104×72 · 2.00 MM', space: 'SCANNER RAS', series: '6 · ep2d_bold_rest_SBRef' },
-          { no: '008', name: 'gre_field_mapping', cls: V, tag: 'ECHO 1 · 40 SL', fmt: 'DICOM · 40 FILES', grid: '64×64×40 · 3.00 MM', space: 'SCANNER RAS', series: '8 · gre_field_mapping · TE 4.92' },
-          { no: '008', name: 'gre_field_mapping', cls: V, tag: 'ECHO 2 · 40 SL', fmt: 'DICOM · 40 FILES', grid: '64×64×40 · 3.00 MM', space: 'SCANNER RAS', series: '8 · gre_field_mapping · TE 7.38' },
-          { no: '001', name: 'localizer', cls: V, issue: 'MIXED PLANES', fmt: 'DICOM · 9 FILES', grid: '— · 3 ORIENTATIONS', space: '—', series: '1 · localizer',
-            sentence: '这个序列有三个方向的切片，不能拼成一个体积。请在扫描软件里分别导出每个方向，或直接打开其他序列。' },
+          { no: '001', name: 'localizer', cls: V, issue: 'MIXED PLANES', fmt: 'DICOM · 9 FILES', grid: '— · 3 ORIENTATIONS', space: '—', series: '1 · localizer', dicom: true,
+            sentence: '这个序列有三个方向的切片，不能拼成一个体积。请在扫描软件里分别导出每个方向，或打开其他序列。' },
+          { no: '002', name: 't1_mprage_sag_p2_iso', cls: V, tag: '176 SL · 1.0', fmt: 'DICOM · 176 FILES', grid: '176×256×256 · 1.00 MM', space: 'SCANNER RAS', series: '2 · t1_mprage_sag_p2_iso', dicom: true },
+          { no: '003', name: 't2_spc_sag_p2_iso', cls: V, tag: '176 SL · 1.0', fmt: 'DICOM · 176 FILES', grid: '176×256×256 · 1.00 MM', space: 'SCANNER RAS', series: '3 · t2_spc_sag_p2_iso', dicom: true },
+          { no: '005', name: 'ep2d_bold_rest', cls: D4, tag: '240 VOL · TR 2.0', fmt: 'DICOM · MOSAIC · 240 FILES', grid: '104×104×72 · 2.00 MM · 240 VOL', space: 'SCANNER RAS', series: '5 · ep2d_bold_rest', dicom: true },
+          { no: '006', name: 'ep2d_bold_rest_SBRef', cls: V, tag: 'MOSAIC · 1 VOL', fmt: 'DICOM · MOSAIC · 1 FILE', grid: '104×104×72 · 2.00 MM', space: 'SCANNER RAS', series: '6 · ep2d_bold_rest_SBRef', dicom: true },
+          { no: '008', name: 'gre_field_mapping', cls: V, tag: 'ECHO 1 · 40 SL', fmt: 'DICOM · 40 FILES', grid: '64×64×40 · 3.00 MM', space: 'SCANNER RAS', series: '8 · gre_field_mapping · TE 4.92', dicom: true },
+          { no: '008', name: 'gre_field_mapping', cls: V, tag: 'ECHO 2 · 40 SL', fmt: 'DICOM · 40 FILES', grid: '64×64×40 · 3.00 MM', space: 'SCANNER RAS', series: '8 · gre_field_mapping · TE 7.38', dicom: true },
         ],
       },
       fs: {
         chip: 'FS', title: 'sub-01 · FreeSurfer 7.4', path: '$SUBJECTS_DIR/sub-01',
         saves: '只加图层，不写入受试者目录', skipped: 'scripts/ stats/ 不列出',
-        stats: () => [{ v: '04', k: 'VOL' }, { v: '05', k: 'SURF' }, { v: '02', k: 'MAPS' }],
+        stats: () => [{ v: '04', k: 'VOL' }, { v: '05', k: 'SURF' }, { v: '04', k: 'MAPS' }],
         items: [
           G('MRI'),
-          { no: '', name: 'T1', cls: V, tag: 'VOL', fmt: 'MGZ', grid: '256×256×256 · 1.00 MM', space: 'SCANNER RAS' },
-          { no: '', name: 'brain', cls: V, tag: 'VOL', fmt: 'MGZ', grid: '256×256×256 · 1.00 MM', space: 'SCANNER RAS' },
-          { no: '', name: 'brainmask', cls: V, tag: 'VOL', fmt: 'MGZ', grid: '256×256×256 · 1.00 MM', space: 'SCANNER RAS' },
-          { no: '', name: 'aparc+aseg', cls: LAB, tag: 'LABEL', fmt: 'MGZ · FreeSurferColorLUT', grid: '256×256×256 · 1.00 MM', space: 'SCANNER RAS', layer: true },
+          { name: 'T1', cls: V, tag: 'VOL', fmt: 'MGZ', grid: '256×256×256 · 1.00 MM', space: 'SCANNER RAS' },
+          { name: 'brainmask', cls: V, tag: 'VOL', fmt: 'MGZ', grid: '256×256×256 · 1.00 MM', space: 'SCANNER RAS' },
+          { name: 'aparc+aseg', cls: LAB, tag: 'LABEL', fmt: 'MGZ · FreeSurferColorLUT', grid: '256×256×256 · 1.00 MM', space: 'SCANNER RAS', layer: true },
           G('SURF · LH'),
-          { no: '', name: 'lh.white', cls: M, tag: 'MESH', fmt: 'FS SURFACE · 131 072 V', grid: '262 140 FACES', space: 'TKR → SCANNER', layer: true },
-          { no: '', name: 'lh.pial', cls: M, tag: 'MESH', fmt: 'FS SURFACE · 131 072 V', grid: '262 140 FACES', space: 'TKR → SCANNER', layer: true },
-          { no: '', name: 'lh.inflated', cls: M, tag: '3D ONLY', fmt: 'FS SURFACE · 131 072 V', grid: '262 140 FACES', space: '不在影像空间 · 只在 3D 显示', layer: true },
+          { name: 'lh.white', cls: M, tag: 'MESH', fmt: 'FS SURFACE · 131 072 V', grid: '262 140 FACES', space: 'TKR → SCANNER', layer: true },
+          { name: 'lh.pial', cls: M, tag: 'MESH', fmt: 'FS SURFACE · 131 072 V', grid: '262 140 FACES', space: 'TKR → SCANNER', layer: true },
+          { name: 'lh.inflated', cls: M, tag: '3D ONLY', fmt: 'FS SURFACE · 131 072 V', grid: '262 140 FACES', space: '不在影像空间 · 只在 3D 显示', layer: true },
           G('SURF · RH'),
-          { no: '', name: 'rh.white', cls: M, tag: 'MESH', fmt: 'FS SURFACE · 129 876 V', grid: '259 748 FACES', space: 'TKR → SCANNER', layer: true },
-          { no: '', name: 'rh.pial', cls: M, tag: 'MESH', fmt: 'FS SURFACE · 129 876 V', grid: '259 748 FACES', space: 'TKR → SCANNER', layer: true },
-          G('MAPS · P2'),
-          { no: '', name: 'lh.thickness', cls: MAP, tag: 'MAP', fmt: 'FS CURV · 131 072 V', grid: '0.0 – 5.0 MM', space: '随 lh.white', layer: true },
-          { no: '', name: 'lh.aparc.annot', cls: LAB, tag: 'LABEL', fmt: 'FS ANNOT · 35 REGIONS', grid: '131 072 V', space: '随 lh.white', layer: true },
+          { name: 'rh.pial', cls: M, tag: 'MESH', fmt: 'FS SURFACE · 129 876 V', grid: '259 748 FACES', space: 'TKR → SCANNER', layer: true },
+          G('MAPS · 随 WHITE 的顶点'),
+          { name: 'lh.thickness', cls: MAP, tag: 'MAP', fmt: 'FS CURV · 131 072 V', grid: '0.0 – 5.0 MM', space: '随 lh.white', layer: true },
+          { name: 'lh.aparc.annot', cls: LAB, tag: 'LABEL', fmt: 'FS ANNOT · 35 REGIONS', grid: '131 072 V', space: '随 lh.white', layer: true },
         ],
       },
       folder: {
         chip: 'FOLDER', title: 'pilot-2026', path: '~/DATA/PILOT-2026',
-        saves: '同目录 *_desc-voxelbase_dseg.nii.gz', skipped: '1 NOT YET · P3',
-        stats: () => [{ v: '06', k: 'ITEMS' }, { v: '03', k: 'FORMATS' }, { v: '01', k: 'LATER' }],
+        saves: '原文件旁 *_DESC-VOXELBASE_DSEG.NII.GZ', skipped: '1 SKIPPED · NOTES.DOCX',
+        stats: () => [{ v: '07', k: 'ITEMS' }, { v: '05', k: 'FORMATS' }, { v: '00', k: 'ISSUE' }],
         items: [
+          G('STAGE01.MOCO'),
+          { name: 'run-2_bold', cls: D4, tag: '4D · 200', fmt: 'NIFTI-1 · ZSTD', grid: '96×96×60 · 2.00 MM · 200 VOL', space: 'SCANNER RAS' },
+          { name: 'run-10_bold', cls: D4, tag: '4D · 200', fmt: 'NIFTI-1 · ZSTD', grid: '96×96×60 · 2.00 MM · 200 VOL', space: 'SCANNER RAS' },
+          G('STAGE12.STATS'),
+          { name: 'stats.sub01+orig', cls: V, tag: 'STATS · 12', fmt: 'AFNI HEAD/BRIK · 12 SUB-BRICKS', grid: '96×96×60 · 2.00 MM', space: 'SCANNER RAS', layer: true, ro: true },
+          { name: 'sub01.vmp', cls: V, tag: 'STATS · 3', fmt: 'BRAINVOYAGER VMP · 3 MAPS', grid: '128×128×128 · 1.00 MM', space: 'BV SYSTEM → SCANNER', layer: true, ro: true },
           G('ANAT'),
-          { no: '', name: 'sub-01_T1w', cls: V, tag: 'VOL', fmt: 'NIFTI-1 · ZSTD', grid: '240×320×320 · 0.70 MM', space: 'SCANNER RAS' },
-          { no: '', name: 'sub-01_UNI', cls: V, tag: 'VOL', fmt: 'NIFTI-2 · GZIP', grid: '240×320×320 · 0.70 MM', space: 'SCANNER RAS' },
-          G('DICOM/P0142'),
-          { no: '002', name: 't1_mprage_sag_p2_iso', cls: V, tag: 'VOL', fmt: 'DICOM · 176 FILES', grid: '176×256×256 · 1.00 MM', space: 'SCANNER RAS', series: '2 · t1_mprage_sag_p2_iso' },
-          { no: '005', name: 'ep2d_bold_rest', cls: D4, tag: '4D', fmt: 'DICOM · MOSAIC · 240 FILES', grid: '104×104×72 · 2.00 MM · 240 VOL', space: 'SCANNER RAS', series: '5 · ep2d_bold_rest' },
+          { name: 'T1w_brain.nrrd', cls: V, tag: 'ANAT', fmt: 'NRRD · GZIP', grid: '176×256×256 · 1.00 MM', space: 'SCANNER RAS', ro: true },
           G('MESHES'),
-          { no: '', name: 'brainstem.stl', cls: M, tag: 'MESH', fmt: 'STL · BINARY · 18 204 TRI', grid: '包围盒 38×52×61 MM', space: '文件坐标 · 需对齐', layer: true, align: true },
-          { no: '', name: 'skull.obj', cls: M, tag: 'OUTSIDE', fmt: 'OBJ · 96 410 TRI', grid: '包围盒 182×221×196 MM', space: '文件坐标 · 与影像不重合', layer: true, align: true, outside: true },
-          G('AFNI'),
-          { no: '', name: 'stats.sub01+tlrc', cls: V, issue: 'NOT YET', fmt: 'AFNI HEAD/BRIK', grid: '—', space: '—',
-            sentence: 'AFNI 格式还不能读（计划 P3）。可以先用 3dAFNItoNIFTI 转成 NIfTI 再打开。' },
+          { name: 'brainstem.stl', cls: M, tag: 'MESH', fmt: 'STL · BINARY · 18 204 TRI', grid: '包围盒 38×52×61 MM', space: '文件坐标 · 需对齐', layer: true, align: true },
+          { name: 'skull.obj', cls: M, tag: 'MESH', fmt: 'OBJ · 96 410 TRI', grid: '包围盒 182×221×196 MM', space: '文件坐标 · 与影像不重合', layer: true, align: true, outside: true },
         ],
       },
     };
@@ -257,32 +331,32 @@ class Component extends DCLogic {
 
     // Rows arrive in discovery order: one every ¼ beat, each settling over ½ beat.
     const since = s.now - s.scanAt;
-    let rowIndex = 0, shown = 0;
-    const rows = ws.items.filter((x) => !x.group);
-    const items = ws.items.map((x, i) => {
-      const order = x.group ? rowIndex : rowIndex++;
-      const p = settle((since - order * STEP) / SETTLE);
-      if (!x.group && p > 0) shown++;
-      if (x.group) return { isGroup: true, isRow: false, label: x.label, op: p > 0 ? 1 : 0, dy: 0 };
+    let order = 0;
+    const rows = ws.items.filter((x) => !x.group && !x.subject);
+    const items = ws.items.map((x) => {
+      const p = settle((since - order++ * STEP) / SETTLE);
+      const base = { isSubject: false, isGroup: false, isRow: false, op: p, dy: (1 - p) * 6 };
+      if (x.subject) return { ...base, isSubject: true, label: x.label, meta: x.meta, dots: x.dots, chev: x.open ? '▾' : '▸', chevC: x.open ? '#9B9D9D' : '#585A5A', pick: () => !x.open && this.setState({ subj: x.label.slice(4) === '01' ? '01' : '02', sel: 0, menu: false }) };
+      if (x.group) return { ...base, isGroup: true, label: x.label, meta: x.meta };
       const ri = rows.indexOf(x), on = s.sel === ri, bad = !!x.issue;
-      const fg = on ? '#040404' : bad ? '#858787' : '#F4F4F4';
       return {
-        isGroup: false, isRow: true, op: p, dy: (1 - p) * 6,
-        no: x.no, name: x.name, tag: x.issue || x.tag,
+        ...base, isRow: true,
+        no: x.no || '', noW: x.no ? '22px' : '0px', name: x.name, tag: x.issue || x.tag,
         tip: x.issue ? x.sentence : x.fmt,
-        bg: on ? '#F4F4F4' : 'transparent', fg,
-        noC: on ? 'rgba(4,4,4,0.55)' : '#858787',
-        tagC: on ? 'rgba(4,4,4,0.6)' : '#858787',
-        pick: () => this.setState({ sel: ri }),
+        bg: on ? '#F4F4F4' : 'transparent', fg: on ? '#040404' : bad ? '#858787' : '#F4F4F4',
+        noC: on ? 'rgba(4,4,4,0.55)' : '#858787', tagC: on ? 'rgba(4,4,4,0.6)' : '#858787',
+        moreC: on ? '#040404' : 'transparent',
+        pick: () => this.setState({ sel: ri, menu: false, sub: false }),
+        more: () => this.setState({ sel: ri, menu: true, sub: false }),
       };
     });
 
     const x = rows[Math.min(s.sel, rows.length - 1)];
-    const key = s.kind + ':' + s.sel;
+    const key = s.kind + ':' + (s.kind === 'subject' ? s.subj + ':' : '') + s.sel;
     const isLayer = !!x.layer;
     const alignPick = s.align[key];
     const added = s.added[key];
-    const clsName = { VOL: '体积 VOLUME', '4D': '4D 序列', MESH: '表面 MESH', MAP: '表面图 MAP', LABEL: '标签 LABEL' }[x.cls];
+    const clsName = { VOL: '体积 VOLUME', '4D': '4D 序列', MESH: '表面 MESH', MAP: '表面图 MAP', LABEL: '标签 LABEL', TABLE: '表格 TABLE' }[x.cls];
     const fields = [
       { k: 'KIND', v: clsName },
       { k: 'FORMAT', v: x.fmt },
@@ -290,16 +364,20 @@ class Component extends DCLogic {
       { k: 'SPACE', v: alignPick === 'image' ? '已对齐到当前影像' : x.space },
     ];
     if (x.series) fields.push({ k: 'SERIES', v: x.series }, { k: 'PATIENT', v: 'HIDDEN' });
-    fields.push({ k: 'SOURCE', v: s.kind === 'folder' && !x.series ? 'READ-WRITE' : 'READ-ONLY' });
+    if (x.src) fields.push({ k: 'FROM', v: x.src });
+    const readOnly = !(x.rw || (s.kind === 'folder' && !x.ro && !x.layer));
+    fields.push({ k: 'SOURCE', v: readOnly ? 'READ-ONLY' : 'READ-WRITE' });
     fields.forEach((f) => { f.c = f.k === 'PATIENT' || f.v === '—' ? '#858787' : '#F4F4F4'; });
 
+    const exported = s.exported[key];
+    const exportDir = s.kind === 'dicom' || x.dicom ? (s.kind === 'dicom' ? '../P0142-voxelbase/' : 'sourcedata/sub-01-voxelbase/') : '原文件旁边';
     const cur = {
       name: x.name, cls: x.issue ? x.issue : x.tag === '3D ONLY' ? 'MESH · 3D' : x.cls,
       isIssue: !!x.issue, issue: x.issue, sentence: x.sentence,
       canAct: !x.issue && !added,
-      action: isLayer ? '+ LAYER' : 'OPEN >',
-      actionNote: isLayer
-        ? (x.align && !alignPick ? '先选对齐方式，再加为图层。' : '加到当前底图上，进 01 LAYERS。')
+      action: x.table ? 'TIME DRAWER >' : isLayer ? '+ LAYER' : 'OPEN >',
+      actionNote: x.table ? '进时间抽屉，作为 FD / 回归量曲线。'
+        : isLayer ? (x.align && !alignPick ? '先选对齐方式，再加为图层。' : '加到当前底图上。')
         : (x.cls === '4D' ? '换成这个底图，时间轴出现。' : '换成这个底图。'),
       needsAlign: !!x.align,
     };
@@ -307,52 +385,97 @@ class Component extends DCLogic {
       name, bg: alignPick === id ? '#F4F4F4' : 'transparent', fg: alignPick === id ? '#040404' : '#B1B3B3',
       pick: () => this.setState({ align: { ...s.align, [key]: id } }),
     }));
-    const doneText = added
-      ? (x.outside && alignPick !== 'image' ? '已加为图层。它和当前影像不重合：01 LAYERS 里这一行写 OUTSIDE IMAGE，不会静默画到看不见的地方。' : '已加为图层。切片上画交线，3D 里同样可见。')
-      : '';
+    let doneText = '';
+    if (added) doneText = x.outside && alignPick !== 'image' ? '已加为图层。它和当前影像不重合：01 LAYERS 里写 OUTSIDE IMAGE，不会静默画到看不见的地方。' : '已加为图层。切片上画交线，3D 里同样可见。';
+    if (exported) doneText = '已导出 ' + exported + '，存在 ' + exportDir + '。导出不改变当前打开的影像。';
 
-    const base = s.kind === 'fs' ? 'T1 · MGZ' : s.kind === 'dicom' ? 't1_mprage_sag_p2_iso' : 'sub-01_T1w';
-    const layers = [{ name: base, kind: 'UNDER', ramp: 'linear-gradient(90deg,#111,#eee)' }];
-    Object.keys(s.added).filter((k) => k.startsWith(s.kind + ':')).forEach((k) => {
-      const r = rows[+k.split(':')[1]];
-      layers.push({ name: r.name, kind: r.outside && s.align[k] !== 'image' ? 'OUTSIDE IMAGE' : r.cls, ramp: r.cls === 'LABEL' ? 'linear-gradient(90deg,#4D8DFF,#39C08A,#E5D33A,#C77DFF)' : r.cls === 'MAP' ? 'linear-gradient(90deg,#7A1A0C,#FFB347)' : 'linear-gradient(90deg,rgba(255,255,255,0.6),rgba(255,255,255,0.25))' });
-    });
-    if (layers.length === 1) layers.push({ name: '表面、网格、标签行点 + LAYER 加到这里', kind: '', ramp: 'transparent', ghost: true });
-    layers.forEach((l, i) => { l.bg = i === layers.length - 1 && !l.ghost && i > 0 ? '#F4F4F4' : 'transparent'; l.fg = l.bg === '#F4F4F4' ? '#040404' : l.ghost ? '#858787' : '#F4F4F4'; l.op = 1; });
+    const menuItems = [
+      { name: x.table ? '进时间抽屉' : isLayer ? '加为图层' : '打开', key: '↵' },
+      { name: '导出为 …', key: '▸', sub: true, off: x.cls === M || x.cls === MAP || x.cls === TAB || !!x.issue },
+      { name: '在访达中显示', key: '⌥R' },
+      { name: '复制路径', key: '⌘C' },
+    ].map((m) => ({
+      name: m.name, key: m.key, fg: m.off ? '#585A5A' : '#F4F4F4',
+      bg: m.sub && s.sub ? 'rgba(255,255,255,0.10)' : 'transparent',
+      pick: () => { if (m.off) return; if (m.sub) this.setState({ sub: !s.sub }); else this.setState({ menu: false, sub: false }); },
+    }));
+    const stem = x.name.replace(/\.(nrrd|vmp)$/, '').replace(/\+orig$/, '');
+    const exportItems = [
+      ['NIfTI', '.NII.GZ', stem + '.nii.gz'],
+      ['NIfTI · Zstandard', '.NII.ZST', stem + '.nii.zst'],
+      ['NIfTI + JSON 旁注', 'BIDS', stem + '.nii.gz + .json'],
+    ].map(([name, meta, file], i) => ({
+      name, meta, bg: i === 0 ? 'rgba(255,255,255,0.06)' : 'transparent',
+      pick: () => this.setState({ menu: false, sub: false, exported: { ...s.exported, [key]: file } }),
+    }));
 
-    const P = '#F4F4F4', H = 'rgba(244,244,244,0.45)', F = 'rgba(255,255,255,0.16)';
-    const kinds = [['dicom', 'DICOM'], ['fs', 'FREESURFER'], ['folder', 'FOLDER']].map(([id, name]) => ({
+    // 01 LAYERS: the recipe follows the subject.
+    let layers, recipeNote = '';
+    if (s.kind === 'subject') {
+      const rec = [
+        { name: 'T1w', kind: 'UNDER', ramp: 'linear-gradient(90deg,#111,#eee)' },
+        { name: 'aparc+aseg', kind: 'LABEL', ramp: 'linear-gradient(90deg,#4D8DFF,#39C08A,#E5D33A,#C77DFF)' },
+        { name: 'lh.pial', kind: 'MESH', ramp: 'linear-gradient(90deg,rgba(255,255,255,0.6),rgba(255,255,255,0.25))' },
+        { name: 'lh.thickness', kind: su === '01' ? 'MAP' : 'MISSING', ramp: 'linear-gradient(90deg,#7A1A0C,#FFB347)', missing: su !== '01' },
+      ];
+      layers = rec.map((l, i) => ({ name: 'sub-' + su + ' · ' + l.name, kind: l.kind, ramp: l.ramp, rampOp: l.missing ? 0.25 : 1, bg: i === 0 ? 'transparent' : 'transparent', fg: l.missing ? '#858787' : '#F4F4F4' }));
+      recipeNote = su === '01' ? '配方：底图 + 三层。⌥↓ 换被试时按同样的名字在下一个被试里找，十字线按毫米留在原处。' : 'sub-02 没有 lh.thickness：这一层留空写 MISSING，不报错、不弹窗；换回来时恢复。';
+    } else {
+      const base = s.kind === 'fs' ? 'T1 · MGZ' : s.kind === 'dicom' ? 't1_mprage_sag_p2_iso' : 'run-2_bold';
+      layers = [{ name: base, kind: 'UNDER', ramp: 'linear-gradient(90deg,#111,#eee)', rampOp: 1, bg: 'transparent', fg: '#F4F4F4' }];
+      Object.keys(s.added).filter((k) => k.startsWith(s.kind + ':')).forEach((k) => {
+        const r = rows[+k.split(':').pop()];
+        layers.push({ name: r.name, kind: r.outside && s.align[k] !== 'image' ? 'OUTSIDE IMAGE' : r.cls, ramp: r.cls === 'LABEL' ? 'linear-gradient(90deg,#4D8DFF,#39C08A,#E5D33A,#C77DFF)' : r.cls === 'MAP' ? 'linear-gradient(90deg,#7A1A0C,#FFB347)' : r.cls === 'MESH' ? 'linear-gradient(90deg,rgba(255,255,255,0.6),rgba(255,255,255,0.25))' : 'linear-gradient(90deg,#2F66D8,#444,#E0521F)', rampOp: 1, bg: 'transparent', fg: '#F4F4F4' });
+      });
+      recipeNote = layers.length === 1 ? '表面、网格、标签、统计行点 + LAYER 加到这里。' : '';
+    }
+
+    const kinds = [['subject', 'SUBJECT'], ['dicom', 'DICOM'], ['fs', 'FS'], ['folder', 'FOLDER']].map(([id, name]) => ({
       name, bg: s.kind === id ? '#F4F4F4' : 'transparent', fg: s.kind === id ? '#040404' : '#9B9D9D',
-      pick: () => this.setState({ kind: id, sel: 0, scanAt: performance.now() }),
+      pick: () => this.setState({ kind: id, sel: 0, menu: false, sub: false, scanAt: performance.now() }),
     }));
 
     return {
       rules: [
-        { n: '1', t: '按“是什么”说。格式名是 T1：悬停或 08 页才出现。' },
-        { n: '2', t: '一个入口：拖放、打开、命令行、最近打开都走同一条路。' },
-        { n: '3', t: '四种工作区，一个导航器：BIDS、FOLDER、DICOM、FS。' },
-        { n: '4', t: '体积 OPEN > 换底图；表面、网格、标签 + LAYER 加层。' },
-        { n: '5', t: '原始数据只读；保存去哪，底部一句话说清。' },
-        { n: '6', t: '空间只有 scanner RAS。没有几何就就地问一次 ALIGN TO。' },
+        { n: '1', t: '被试是主语：同一个人的各种来源归到一行下面。' },
+        { n: '2', t: '按“是什么”说；格式名在悬停或 08 页。' },
+        { n: '3', t: '一个入口：拖放、打开、命令行、最近打开。' },
+        { n: '4', t: '体积 OPEN > 换底图；表面、标签、统计 + LAYER。' },
+        { n: '5', t: '能读的都读；默认写 NIfTI；原始数据只读。' },
+        { n: '6', t: '导出在次级菜单，不占常驻位置。' },
+        { n: '7', t: '空间只有 scanner RAS；没有几何就问一次 ALIGN TO。' },
       ],
       kinds, ws, items,
-      stats: ws.stats({ rows: Math.min(shown, rows.filter((r) => !r.issue).length + 0) }),
-      reindex: () => this.setState({ scanAt: performance.now() }),
+      stats: ws.stats(),
+      reindex: () => this.setState({ scanAt: performance.now(), menu: false }),
       cur, fields, align,
-      act: () => { if (x.align && !alignPick) return; this.setState({ added: { ...s.added, [key]: true } }); },
-      done: !!added, doneText, layers,
+      act: () => { if (x.align && !alignPick) return; this.setState({ added: { ...s.added, [key]: true }, menu: false }); },
+      toggleMenu: () => this.setState({ menu: !s.menu, sub: false }),
+      menuBtnBg: s.menu ? '#F4F4F4' : 'transparent', menuBtnFg: s.menu ? '#040404' : '#F4F4F4',
+      menuOpen: s.menu, subOpen: s.sub, menuItems, exportItems, exportDir,
+      done: !!(added || exported), doneText, layers, recipeNote,
+      isSubject: s.kind === 'subject', subjName: s.kind === 'subject' ? 'SUB-' + su : 'CURRENT',
+      otherSubj: 'SUB-' + other,
+      nextSubject: () => this.setState({ subj: other, sel: 0, menu: false }),
+      borrow: [
+        { k: '只读文件头', v: '目录只靠文件头建立：.nii.gz 读前几 KB，.nii.zst 读一帧。几百个文件也是毫秒级，所以打开文件夹就全部列出。' },
+        { k: '按名字的自然顺序', v: 'run-2 在 run-10 前面；流程的 stage01、stage12 按编号排，不按猜出来的种类打散。' },
+        { k: '拖入时先分拣', v: '被试目录、普通文件夹、数据、网格（FreeSurfer 表面没有扩展名，看文件开头三个字节）、跳过的，各走各的路。' },
+        { k: '安静两拍后重扫', v: '文件夹变了等 2 拍（1.25 s）没有新写入再重扫，只重读大小或修改时间变了的文件头。新行照常落位。' },
+        { k: '换被试带着配方', v: '像 AFNI 的 A/B 控制器：同一组图层换到下一个被试，十字线按毫米对齐。缺的层留空，不报错。' },
+      ],
       recent: [
-        { kind: 'BIDS', name: 'ds001168 · 7T resting state', dots: [P, P, H, H, F, F], count: '22 SUBJ' },
-        { kind: 'DICOM', name: 'Prisma · 2026-11-12', dots: [], count: '6 SERIES' },
-        { kind: 'FS', name: 'sub-01 · FreeSurfer 7.4', dots: [], count: '5 SURF' },
-        { kind: 'FOLDER', name: 'pilot-2026', dots: [P, H, F], count: '6 ITEMS' },
-        { kind: 'FILE', name: 'sub-02_T1w.nii.zst', dots: [H], count: '' },
+        { kind: 'BIDS', name: 'ds001168 · 7T test-retest', count: '22 SUBJ' },
+        { kind: 'DICOM', name: 'Prisma · 2026-11-12', count: '6 SERIES' },
+        { kind: 'FS', name: 'sub-01 · FreeSurfer 7.4', count: '5 SURF' },
+        { kind: 'FOLDER', name: 'pilot-2026', count: '7 ITEMS' },
+        { kind: 'FILE', name: 'sub-02_T1w.nii.zst', count: '' },
       ],
       saves: [
-        { k: 'BIDS', v: 'derivatives/voxelbase/', c: '#F4F4F4' },
-        { k: 'FOLDER', v: '原文件旁边，*_desc-voxelbase_dseg', c: '#F4F4F4' },
-        { k: 'DICOM', v: '配置目录 dicom-labels/（分支现状；也可放在 DICOM 文件夹旁，待确认）', c: '#B1B3B3' },
-        { k: 'FS', v: '只加图层，不写入受试者目录', c: '#B1B3B3' },
+        { k: 'BIDS', v: 'derivatives/voxelbase/' },
+        { k: 'DICOM', v: 'DICOM 文件夹旁：P0142/ → P0142-voxelbase/' },
+        { k: 'FOLDER', v: '原文件旁：*_desc-voxelbase_dseg.nii.gz' },
+        { k: 'FS', v: '只加图层，不写入受试者目录' },
       ],
     };
   }

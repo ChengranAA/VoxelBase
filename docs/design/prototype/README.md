@@ -34,5 +34,5 @@
 - 画布上有、这里也有：全部画板。
 - 只在这里、尚未发布到画布：Compact、InspectorSurface、Readouts、ReadoutEdges、ReadoutCorners、ReadoutDots、ReturnStart、StartMotion、Triptych。
 - 这里比画布新：Balanced、Fill、FourD、Start。
-- 2026-11-30 新增并已发布：Formats（文件格式，规格见 `../formats.md`）。
+- 2026-11-30 新增并已发布：Formats（文件格式与被试，第二版；规格见 `../formats.md`）。
 - 2026-11-30 新增并已发布：Browse、Layers、TimeDrawer、Layouts、ChartGrammar、ChartMotion、ChartSystem（ChartMotion 的影像在画布上换成了画布地址）。
