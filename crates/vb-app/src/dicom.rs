@@ -1,6 +1,8 @@
 //! Read scalar DICOM series with DICOM-rs. The viewer consumes the decoded
 //! pixels and their RAS voxel geometry directly, just like other brick sources.
 
+pub mod mosaic;
+
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

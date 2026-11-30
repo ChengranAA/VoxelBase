@@ -35,7 +35,7 @@ the existing offscreen slice render.
 ### Image formats
 
 - NIfTI opens from files and workspaces, including 4D `.nii.zst` and Zstandard-compressed label maps. Use `--save labels.nii.zst` to write compressed labels.
-- DICOM loads directly with [DICOM-rs](https://github.com/Enet4/dicom-rs), with OpenJPEG for JPEG 2000. Open a DICOM folder to browse series, or open any file from a series to select that series from its parent folder. The viewer assembles regular MONOCHROME2 3D grids from classic slice stacks and enhanced multiframe images. This reader currently excludes Siemens mosaics, color, JPEG-LS, and series containing multiple overlapping volumes.
+- DICOM loads directly with [DICOM-rs](https://github.com/Enet4/dicom-rs), with OpenJPEG for JPEG 2000. Open a DICOM folder to browse series, or open any file from a series to select that series from its parent folder. The viewer assembles regular MONOCHROME2 3D grids from classic slice stacks and enhanced multiframe images. The viewer currently excludes Siemens mosaics, color, JPEG-LS, and series containing multiple overlapping volumes.
 - The DICOM volume is decoded in memory and original files are read-only. VoxelBase saves segmentations by series UID under `$VOXELBASE_CONFIG/dicom-labels` (default `~/.config/voxelbase/dicom-labels`). Provide `--save FILE` to choose another output.
 
 ### Tests with real images
@@ -57,6 +57,35 @@ for file in "$session/anat/sub-01_ses-1_T1w.nii.gz" "$session/func/sub-01_ses-1_
 done
 VOXELBASE_FORMAT_QA="$qa" VOXELBASE_FORMAT_BIDS=target/real-bids \
     cargo test -p vb-app --test real_formats -- --ignored
+```
+
+#### Siemens mosaic library API
+
+`vb_app::dicom::mosaic::MosaicSeries::open(paths)` inspects one classic
+Siemens MR acquisition with CSA2 headers. It exposes grid dimensions, the RAS
+affine, frame count and nominal TR in seconds. `frame(index)` decodes one
+volume on demand and returns a `Volume<f32>`. The API accepts files in any
+order. It sorts by Temporal Position Identifier when present on every file
+and by Instance Number when absent. Supply one echo and one spatial grid per
+call. This API is currently available to library callers.
+
+Use two real Siemens Prisma EPI series from the pinned
+[dcm_qa_mosaic dataset](https://github.com/neurolabusc/dcm_qa_mosaic/tree/8d2dfb0efce9145e2912eed31838e0eb52c7b42a/In)
+to check both foot-to-head and head-to-foot slice numbering against NiBabel:
+
+```sh
+qa=target/format-qa/siemens-mosaic
+base=https://raw.githubusercontent.com/neurolabusc/dcm_qa_mosaic/8d2dfb0efce9145e2912eed31838e0eb52c7b42a/In
+for pair in ep2d_Asc_2:0001 ep2d_Int_HF_5:0004; do
+    series=${pair%:*}
+    prefix=${pair#*:}
+    mkdir -p "$qa/In/$series"
+    for index in 0001 0002 0003 0004 0005 0006; do
+        name="IM-$prefix-$index.dcm"
+        curl -fsSL "$base/$series/$name" -o "$qa/In/$series/$name" || exit 1
+    done
+done
+VOXELBASE_MOSAIC_QA="$qa/In" cargo test -p vb-app --test real_mosaic -- --ignored
 ```
 
 The shell follows Nothing's design language (see
