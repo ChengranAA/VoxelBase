@@ -95,6 +95,8 @@ pub struct Frame {
     pub depth: Vec<f32>,
     /// World position of the surface under each pixel.
     pub world: Vec<[f32; 3]>,
+    /// Label of the surface under each pixel (0 where nothing is drawn).
+    pub label: Vec<u16>,
 }
 
 impl Frame {
@@ -107,6 +109,15 @@ impl Frame {
         self.depth[i]
             .is_finite()
             .then(|| self.world[i].map(|v| v as f64))
+    }
+
+    /// Label of the surface at pixel (`x`, `y`), if any.
+    pub fn label_at(&self, x: u32, y: u32) -> Option<u16> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let i = (y * self.width + x) as usize;
+        self.depth[i].is_finite().then(|| self.label[i])
     }
 
     /// Number of pixels showing the surface.
@@ -164,6 +175,7 @@ pub fn render<'a>(
     let mut rgba = vec![0u8; 4 * w * h];
     let mut depth = vec![f32::INFINITY; w * h];
     let mut world = vec![[0f32; 3]; w * h];
+    let mut label = vec![0u16; w * h];
     // Back faces: surfaces are closed with outward normals, so a triangle
     // facing away is always hidden. Which screen winding means "facing us"
     // depends on the image affine's handedness; a vote of clearly facing
@@ -232,8 +244,9 @@ pub fn render<'a>(
     rgba.par_chunks_mut(4 * w * band)
         .zip(depth.par_chunks_mut(w * band))
         .zip(world.par_chunks_mut(w * band))
+        .zip(label.par_chunks_mut(w * band))
         .enumerate()
-        .for_each(|(bi, ((rgba, depth), world))| {
+        .for_each(|(bi, (((rgba, depth), world), label))| {
             let y0 = bi * band;
             let y1 = (y0 + band).min(h);
             // Depth pass: only the nearest triangle and where in it; its
@@ -308,6 +321,15 @@ pub fn render<'a>(
                 };
                 let n = mix(ch.normals[a], ch.normals[b], ch.normals[c]);
                 world[i] = mix(ch.positions[a], ch.positions[b], ch.positions[c]);
+                // The label of the nearest corner.
+                let near = if w0 >= w1 && w0 >= w2 {
+                    a
+                } else if w1 >= w2 {
+                    b
+                } else {
+                    c
+                };
+                label[i] = ch.labels.get(near).copied().unwrap_or(0);
                 let col = mix(pr.rgb[a], pr.rgb[b], pr.rgb[c]);
                 let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
                 let lambert = ((n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / len).abs();
@@ -324,5 +346,6 @@ pub fn render<'a>(
         rgba,
         depth,
         world,
+        label,
     }
 }

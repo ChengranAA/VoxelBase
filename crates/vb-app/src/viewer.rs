@@ -361,7 +361,7 @@ impl Viewer {
         button: Button,
         mods: crate::Mods,
     ) -> bool {
-        if self.surface_down(layout, x, y) {
+        if self.surface_down(layout, x, y, mods.alt) {
             return false;
         }
         if button == Button::Primary && mods.alt {

@@ -2364,9 +2364,109 @@ impl VoxelBase {
                     }),
             );
         }
+        let shown = self.surface_labels(cx);
         ui::card()
             .child(ui::section_head("05", "surface qc", None))
-            .child(body.child(list))
+            .child(body.child(list).child(shown))
+    }
+
+    /// IN 3D: which labels the 3D view shows (Surface3D2 board, option B).
+    /// Affects the 3D view only; the slices follow the label table's eye.
+    fn surface_labels(&self, cx: &mut Context<Self>) -> Div {
+        let v = &self.viewer;
+        let rgb = |c: [u8; 3]| ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | c[2] as u32;
+        let entries: Vec<(u16, vb_app::LabelInfo)> = v
+            .label_table()
+            .iter()
+            .map(|(id, i)| (id, i.clone()))
+            .collect();
+        let shown = entries
+            .iter()
+            .filter(|(id, i)| i.visible && !v.surface.hidden_in_3d(*id))
+            .count();
+        let mut rows = div().flex().flex_col().gap(px(1.0));
+        for (id, info) in &entries {
+            let id = *id;
+            let in_3d = !v.surface.hidden_in_3d(id);
+            // Hidden by the eye: shown dim, not a 3D choice.
+            let eye_off = !info.visible;
+            let on = in_3d && !eye_off;
+            let colour = rgb(info.color);
+            rows = rows.child(
+                ui::hit(SharedId(format!("in3d-{id}")))
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(line(0.06)))
+                    .text_size(px(12.0))
+                    .text_color(c(if on { TEXT } else { TEXT_4 }))
+                    .child(
+                        div()
+                            .w(px(18.0))
+                            .flex_none()
+                            .font_family(ui::MONO)
+                            .text_size(px(10.0))
+                            .text_color(c(TEXT_4))
+                            .child(format!("{id:02}")),
+                    )
+                    .child(
+                        div()
+                            .size(px(8.0))
+                            .flex_none()
+                            .rounded(px(2.0))
+                            .border_1()
+                            .border_color(c(colour))
+                            .when(on, |d| d.bg(c(colour))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(vb_app::i18n::clip(
+                                &vb_app::i18n::label_name(&info.name),
+                                22,
+                            )),
+                    )
+                    .when(!on, |d| {
+                        d.child(
+                            ui::mono(if eye_off { "eye off" } else { "hidden" }, 9.0)
+                                .flex_none()
+                                .text_color(c(TEXT_4)),
+                        )
+                    })
+                    .on_click(Self::act(cx, move |v| v.surface.toggle_3d(id))),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(ui::caption("in 3d"))
+                    .child(div().flex_1())
+                    .child(
+                        ui::mono(format!("{shown} / {}", entries.len()), 10.0)
+                            .text_color(c(TEXT_4)),
+                    ),
+            )
+            .child(rows)
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_4))
+                    .child(ui::prose(self.tr(
+                        "只影响 3D 视图；在 3D 里按住 ⌥ 点击表面也能隐藏。",
+                        "3D view only. ⌥-click a surface in 3D to hide it too.",
+                    ))),
+            )
     }
 
     /// Concurrent overwrites: count, jump, keep mine / accept theirs.
@@ -3960,7 +4060,7 @@ impl VoxelBase {
                     let t = self.viewer.surface.triangle_count();
                     let which = match self.viewer.surface.label_set() {
                         vb_app::LabelSet::NonZero => "all labels".to_string(),
-                        vb_app::LabelSet::Except(v) => format!("all labels · {} hidden", v.len()),
+                        vb_app::LabelSet::Except(v) => format!("{} hidden", v.len()),
                         vb_app::LabelSet::Only(v) if v.len() == 1 => self.viewer.label_name(v[0]),
                         vb_app::LabelSet::Only(v) => format!("labels {v:?}"),
                     };
@@ -3971,12 +4071,12 @@ impl VoxelBase {
                     } else {
                         t.to_string()
                     };
-                    let detail = if self.viewer.surface.full_detail() {
-                        "full"
+                    // Resolution only when it is reduced.
+                    if self.viewer.surface.full_detail() {
+                        format!("{which} · {t} tri")
                     } else {
-                        "half"
-                    };
-                    format!("{which} · {t} tri · {detail}")
+                        format!("{which} · {t} tri · half")
+                    }
                 }
                 None => String::new(),
             };
@@ -3987,7 +4087,14 @@ impl VoxelBase {
             // At rest: the name, plus a number only when the view is not
             // at its default (zoomed in, tilted). On hover: position,
             // zoom scale and FIT, dropped in that order when narrow.
-            let zoomed = plane.is_some() && (self.viewer.zoom - 1.0).abs() > 1e-6;
+            let three_d = plane.is_none() && self.viewer.surface.shown;
+            let zoomed = if three_d {
+                (self.viewer.surface.zoom() - 1.0).abs() > 1e-6
+            } else {
+                plane.is_some() && (self.viewer.zoom - 1.0).abs() > 1e-6
+            };
+            // Labels hidden in 3D only: one word brings them back.
+            let show_all = three_d && !self.viewer.surface.hidden_3d().is_empty();
             let tilt = plane
                 .filter(|p| self.viewer.is_oblique(*p))
                 .map(|p| format!("{:.0}°", self.viewer.tilt_degrees(p)));
@@ -3997,7 +4104,10 @@ impl VoxelBase {
             if let Some(t) = &tilt {
                 room -= 8.0 + 9.0 * t.chars().count() as f32;
             }
-            let label = plane.map(|_| self.zoom_label());
+            let label = (plane.is_some() || three_d).then(|| self.zoom_label(three_d));
+            if show_all {
+                room -= 8.0 + 58.0;
+            }
             if label.is_some() {
                 room -= 8.0 + ZOOM_SLOT;
             }
@@ -4011,8 +4121,8 @@ impl VoxelBase {
             // Position stays (it changes as you work); the zoom controls
             // are on hover and go first when the strip is narrow.
             let show_pos = !pos.is_empty() && fits(7.0 * pos.chars().count() as f32);
-            let show_scale = plane.is_some() && fits(64.0);
-            let show_fit = plane.is_some() && fits(28.0);
+            let show_scale = (plane.is_some() || three_d) && fits(64.0);
+            let show_fit = (plane.is_some() || three_d) && fits(28.0);
             let group = SharedString::from(format!("pane-{i}"));
             let on_hover = |d: Div| {
                 let g = group.clone();
@@ -4062,10 +4172,28 @@ impl VoxelBase {
                             .child(pos.to_uppercase()),
                     )
                 })
+                .when(show_all, |d| {
+                    d.child(
+                        ui::hit("show-all-3d")
+                            .flex_none()
+                            .h(px(16.0))
+                            .px(px(5.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(3.0))
+                            .cursor_pointer()
+                            .text_color(c(TEXT))
+                            .hover(|s| s.bg(line(0.08)))
+                            .child(ui::mono("show all", 9.0))
+                            .on_click(Self::act(cx, |v| v.surface.show_all_3d())),
+                    )
+                })
                 .child(div().flex_1())
-                .when(show_scale, |d| d.child(on_hover(self.zoom_scale(i, cx))))
+                .when(show_scale, |d| {
+                    d.child(on_hover(self.zoom_scale(i, three_d, cx)))
+                })
                 .when(show_fit, |d| {
-                    d.child(on_hover(div().child(self.zoom_fit(i, cx))))
+                    d.child(on_hover(div().child(self.zoom_fit(i, three_d, cx))))
                 })
                 .children(tilt.map(|t| ui::dots(t, 12.0).text_color(c(TEXT)).flex_none()))
                 .children(label.map(|l| {
@@ -4168,8 +4296,12 @@ impl VoxelBase {
     }
 
     /// The zoom as a dot-matrix number: 1×, 1.5×, 4×, 16×.
-    fn zoom_label(&self) -> String {
-        let z = self.viewer.zoom;
+    fn zoom_label(&self, three_d: bool) -> String {
+        let z = if three_d {
+            self.viewer.surface.zoom()
+        } else {
+            self.viewer.zoom
+        };
         if z >= 10.0 || (z - z.round()).abs() < 1e-6 {
             format!("{z:.0}×")
         } else {
@@ -4178,11 +4310,23 @@ impl VoxelBase {
     }
 
     /// − ●●●○○○ + in a pane's title strip (on hover).
-    fn zoom_scale(&self, i: usize, cx: &mut Context<Self>) -> Div {
-        let z = self.viewer.zoom;
-        let steps = Viewer::ZOOM_STEPS;
+    fn zoom_scale(&self, i: usize, three_d: bool, cx: &mut Context<Self>) -> Div {
+        let (z, steps): (f64, &[f64]) = if three_d {
+            (self.viewer.surface.zoom(), &vb_app::SURFACE_ZOOM_STEPS)
+        } else {
+            (self.viewer.zoom, &Viewer::ZOOM_STEPS)
+        };
         let idx = steps.iter().filter(|&&s| s <= z * 1.001).count();
         let lit = (idx * 6).div_ceil(steps.len());
+        let step = move |dir: i32| {
+            move |v: &mut Viewer| {
+                if three_d {
+                    v.surface.zoom_step(dir)
+                } else {
+                    v.zoom_step(dir)
+                }
+            }
+        };
         let btn = |id: String, t: &'static str| {
             ui::probe_button(div(), id.clone())
                 .id(SharedId(id))
@@ -4202,7 +4346,7 @@ impl VoxelBase {
             .flex()
             .items_center()
             .gap(px(3.0))
-            .child(btn(format!("zo-{i}"), "−").on_click(Self::act(cx, |v| v.zoom_step(-1))))
+            .child(btn(format!("zo-{i}"), "−").on_click(Self::act(cx, step(-1))))
             .child(
                 ui::field(vb_app::dots::DotField::scale(
                     6,
@@ -4212,12 +4356,16 @@ impl VoxelBase {
                 .dot(3.0)
                 .gap(2.0),
             )
-            .child(btn(format!("zi-{i}"), "+").on_click(Self::act(cx, |v| v.zoom_step(1))))
+            .child(btn(format!("zi-{i}"), "+").on_click(Self::act(cx, step(1))))
     }
 
     /// FIT: back to the whole slice (paper while already there).
-    fn zoom_fit(&self, i: usize, cx: &mut Context<Self>) -> Stateful<Div> {
-        let fit = (self.viewer.zoom - 1.0).abs() < 1e-6;
+    fn zoom_fit(&self, i: usize, three_d: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let fit = if three_d {
+            self.viewer.surface.camera == self.viewer.surface.home()
+        } else {
+            (self.viewer.zoom - 1.0).abs() < 1e-6
+        };
         ui::hit(SharedId(format!("zf-{i}")))
             .flex_none()
             .h(px(16.0))
@@ -4231,7 +4379,13 @@ impl VoxelBase {
                 d.text_color(c(TEXT_2)).hover(|s| s.bg(line(0.08)))
             })
             .child(ui::mono("fit", 9.0))
-            .on_click(Self::act(cx, |v| v.reset_view()))
+            .on_click(Self::act(cx, move |v| {
+                if three_d {
+                    v.surface.reset_camera()
+                } else {
+                    v.reset_view()
+                }
+            }))
     }
 
     /// Mini maps while zoomed in: the whole slice, the visible part

@@ -80,7 +80,15 @@ pub struct Surface {
     slow: std::cell::Cell<bool>,
     /// Labels hidden in the label table, left out of the surface.
     hidden: Vec<u16>,
+    /// Labels hidden in the 3D view only (this window's own choice; not
+    /// shared, the slices still show them).
+    hidden_3d: Vec<u16>,
+    /// The press in the pane held ⌥: a click peels the surface under it.
+    drag_alt: bool,
 }
+
+/// Zoom steps of the 3D view (× its home size).
+pub const SURFACE_ZOOM_STEPS: [f64; 9] = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
 
 /// A full frame slower than this (ms) turns on half resolution while
 /// dragging.
@@ -122,6 +130,8 @@ impl Surface {
             issue_focus: None,
             slow: std::cell::Cell::new(false),
             hidden: Vec::new(),
+            hidden_3d: Vec::new(),
+            drag_alt: false,
         }
     }
 
@@ -170,12 +180,86 @@ impl Surface {
         &self.mesher.set
     }
 
-    /// Every label not hidden in the label table.
+    /// Every label not hidden (in the label table or in 3D).
     fn all_shown(&self) -> LabelSet {
-        if self.hidden.is_empty() {
+        let mut out: Vec<u16> = self.hidden.iter().chain(&self.hidden_3d).copied().collect();
+        out.sort_unstable();
+        out.dedup();
+        if out.is_empty() {
             LabelSet::NonZero
         } else {
-            LabelSet::Except(self.hidden.clone())
+            LabelSet::Except(out)
+        }
+    }
+
+    fn is_hidden(&self, l: u16) -> bool {
+        self.hidden.contains(&l) || self.hidden_3d.contains(&l)
+    }
+
+    /// Show or hide label `l` in the 3D view only.
+    pub fn toggle_3d(&mut self, l: u16) {
+        match self.hidden_3d.iter().position(|&h| h == l) {
+            Some(i) => {
+                self.hidden_3d.remove(i);
+            }
+            None => self.hidden_3d.push(l),
+        }
+        self.hidden_3d.sort_unstable();
+        self.refresh_set();
+    }
+
+    /// Whether label `l` is hidden in the 3D view only.
+    pub fn hidden_in_3d(&self, l: u16) -> bool {
+        self.hidden_3d.contains(&l)
+    }
+
+    /// Labels hidden in the 3D view only.
+    pub fn hidden_3d(&self) -> &[u16] {
+        &self.hidden_3d
+    }
+
+    /// Bring back every label hidden in the 3D view only.
+    pub fn show_all_3d(&mut self) {
+        if !self.hidden_3d.is_empty() {
+            self.hidden_3d.clear();
+            self.refresh_set();
+        }
+    }
+
+    /// The set after a change of what is hidden: all shown labels, or the
+    /// one label being looked at alone (back to all when it is hidden).
+    fn refresh_set(&mut self) {
+        let next = match &self.mesher.set {
+            LabelSet::Only(v) if !v.iter().all(|&l| self.is_hidden(l)) => LabelSet::Only(v.clone()),
+            _ => self.all_shown(),
+        };
+        self.set_labels(next);
+    }
+
+    /// The view's starting camera (FIT returns to it).
+    pub fn home(&self) -> Camera {
+        self.home
+    }
+
+    /// Zoom of the view relative to its home size.
+    pub fn zoom(&self) -> f64 {
+        self.home.radius / self.camera.radius.max(1e-9)
+    }
+
+    /// Next zoom step in (`dir` > 0) or out, about the view's centre.
+    pub fn zoom_step(&mut self, dir: i32) {
+        let z = self.zoom();
+        let next = if dir > 0 {
+            SURFACE_ZOOM_STEPS.iter().copied().find(|&s| s > z * 1.001)
+        } else {
+            SURFACE_ZOOM_STEPS
+                .iter()
+                .rev()
+                .copied()
+                .find(|&s| s < z / 1.001)
+        };
+        if let Some(n) = next {
+            self.camera.radius = self.home.radius / n;
         }
     }
 
@@ -185,7 +269,7 @@ impl Surface {
         let shown: Vec<u16> = labels
             .iter()
             .copied()
-            .filter(|l| !self.hidden.contains(l))
+            .filter(|&l| !self.is_hidden(l))
             .collect();
         let next = match &self.mesher.set {
             LabelSet::NonZero | LabelSet::Except(_) => {
@@ -208,13 +292,7 @@ impl Surface {
             return;
         }
         self.hidden = hidden;
-        let next = match &self.mesher.set {
-            LabelSet::NonZero | LabelSet::Except(_) => self.all_shown(),
-            // One label on its own: back to all when it is hidden.
-            LabelSet::Only(v) if v.iter().all(|l| self.hidden.contains(l)) => self.all_shown(),
-            LabelSet::Only(v) => LabelSet::Only(v.clone()),
-        };
-        self.set_labels(next);
+        self.refresh_set();
     }
 
     /// Labels hidden in the label table.
@@ -410,11 +488,12 @@ impl Viewer {
     }
 
     /// Pointer pressed over the 3D pane. Returns false if not over it.
-    pub(crate) fn surface_down(&mut self, layout: &Layout, x: f64, y: f64) -> bool {
+    pub(crate) fn surface_down(&mut self, layout: &Layout, x: f64, y: f64, alt: bool) -> bool {
         if !self.surface.shown || !layout.surface.contains(x, y) {
             return false;
         }
         self.surface.drag = Some(((x, y), (x, y), false));
+        self.surface.drag_alt = alt;
         self.surface.drag_rect = layout.surface;
         true
     }
@@ -440,12 +519,30 @@ impl Viewer {
         }
         let r = self.surface.drag_rect;
         // The last frame may be a half-resolution one.
-        let hit = self.surface.last.borrow().as_ref().and_then(|(_, f)| {
+        let at = |f: &vb_mesh::Frame| {
             let k = f.width as f64 / r.w.max(1) as f64;
-            f.pick(
+            (
                 ((start.0 - r.x as f64) * k) as u32,
                 ((start.1 - r.y as f64) * k) as u32,
             )
+        };
+        if std::mem::take(&mut self.surface.drag_alt) {
+            // ⌥ click: peel the surface under the pointer off the 3D view.
+            let label = self.surface.last.borrow().as_ref().and_then(|(_, f)| {
+                let (x, y) = at(f);
+                f.label_at(x, y)
+            });
+            return Some(match label {
+                Some(l) if l != 0 => {
+                    self.surface.toggle_3d(l);
+                    true
+                }
+                _ => false,
+            });
+        }
+        let hit = self.surface.last.borrow().as_ref().and_then(|(_, f)| {
+            let (x, y) = at(f);
+            f.pick(x, y)
         });
         Some(match hit {
             Some(p) => {
@@ -626,7 +723,7 @@ mod tests {
         assert_eq!(v.update_surface(), 0);
         // The pane is inert while hidden.
         let (x, y) = centre(l.surface);
-        assert!(!v.surface_down(&l, x, y));
+        assert!(!v.surface_down(&l, x, y, false));
     }
 
     #[test]
@@ -769,6 +866,65 @@ mod hidden {
 }
 
 #[cfg(test)]
+mod peel {
+    use crate::layout::Layout;
+    use vb_mesh::LabelSet;
+
+    #[test]
+    fn labels_hide_in_3d_only_and_come_back() {
+        let mut v = crate::viewer::tests::viewer();
+        v.update_surface();
+        let palette = v.palette.clone();
+        v.surface.toggle_3d(1);
+        assert!(v.surface.hidden_in_3d(1));
+        assert_eq!(v.surface.label_set(), &LabelSet::Except(vec![1]));
+        // The slices are untouched.
+        assert_eq!(v.palette, palette);
+        v.edit_label(2, |i| i.visible = false);
+        assert_eq!(v.surface.label_set(), &LabelSet::Except(vec![1, 2]));
+        v.surface.show_all_3d();
+        assert_eq!(v.surface.label_set(), &LabelSet::Except(vec![2]));
+    }
+
+    #[test]
+    fn alt_click_peels_the_surface_under_the_pointer() {
+        let mut v = crate::viewer::tests::viewer();
+        v.update_surface();
+        let l = Layout::new(1200, 900);
+        let r = l.surface;
+        let frame = v.surface_image(r).unwrap();
+        assert!(frame.width > 0);
+        // A pixel showing the surface, and its label.
+        let (x, y, label) = {
+            let last = v.surface.last.borrow();
+            let f = &last.as_ref().unwrap().1;
+            let (cx, cy) = (r.w / 2, r.h / 2);
+            (cx, cy, f.label_at(cx, cy).unwrap())
+        };
+        assert_ne!(label, 0);
+        let (px, py) = ((r.x + x) as f64, (r.y + y) as f64);
+        let cursor = v.cursor;
+        assert!(v.surface_down(&l, px, py, true));
+        assert_eq!(v.surface_up(), Some(true));
+        assert!(v.surface.hidden_in_3d(label));
+        assert_eq!(v.cursor, cursor, "a peel does not move the crosshair");
+    }
+
+    #[test]
+    fn zoom_steps_through_fixed_sizes() {
+        let mut v = crate::viewer::tests::viewer();
+        assert!((v.surface.zoom() - 1.0).abs() < 1e-9);
+        v.surface.zoom_step(1);
+        assert!((v.surface.zoom() - 1.5).abs() < 1e-9);
+        v.surface.zoom_step(-1);
+        v.surface.zoom_step(-1);
+        assert!((v.surface.zoom() - 0.75).abs() < 1e-9);
+        v.surface.reset_camera();
+        assert!((v.surface.zoom() - 1.0).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
 mod smooth {
     use crate::layout::Layout;
 
@@ -782,7 +938,7 @@ mod smooth {
         assert_eq!((full.width, full.height), (r.w, r.h));
         v.surface.slow.set(true);
         let (x, y) = ((r.x + r.w / 2) as f64, (r.y + r.h / 2) as f64);
-        assert!(v.surface_down(&l, x, y));
+        assert!(v.surface_down(&l, x, y, false));
         v.surface_drag(x + 30.0, y);
         let turning = v.surface_image(r).unwrap();
         assert_eq!(
