@@ -183,13 +183,19 @@ impl Stage {
                         start: true,
                         images: false,
                         start_left: Look::depart(t, 0.0, 0.0, -8.0),
-                        start_recent: Look::depart(t, s / 2.0, 16.0, 0.0),
-                        start_footer: Look::depart(t, s / 2.0, 0.0, 6.0),
+                        // All three leave together: the swap comes when
+                        // LEAVE ends, so a late starter would be cut
+                        // half-way (motion.md §5).
+                        start_recent: Look::depart(t, 0.0, 16.0, 0.0),
+                        start_footer: Look::depart(t, 0.0, 0.0, 6.0),
                         mark: glide,
                         ..Stage::WORKSPACE
                     }
                 } else {
                     Stage {
+                        // The views' frames fade in with the header, as
+                        // they fade out on LEAVE (the images cut in).
+                        frames: Look::arrive(t, l, 0.0, 0.0),
                         header: Look::arrive(t, l, 0.0, -10.0),
                         rail: Look::arrive(t, l + s, -10.0, 0.0),
                         inspector: Look::arrive(t, l + 2.0 * s, 14.0, 0.0),
@@ -491,23 +497,14 @@ mod tests {
     /// Jumps the standard does not allow but that are still in the shell,
     /// waiting for the user's decision (docs/design/motion.md §5). Fixing
     /// one fails this test until it is taken off the list.
-    const KNOWN_JUMPS: [(&str, &str); 3] = [
-        // The recent list and the start footer start leaving half a
-        // stagger late and are cut at the swap while still about half
-        // visible.
-        ("scene.enter", "start_recent"),
-        ("scene.enter", "start_footer"),
-        // The views' frames appear at once on entering but fade out on
-        // leaving.
-        ("scene.enter", "frames"),
-    ];
+    const KNOWN_JUMPS: [(&str, &str); 0] = [];
 
     #[test]
-    fn what_is_left_at_the_enter_cut() {
-        // For the record (motion.md §5): opacity of the late leavers at
-        // the moment the start screen is swapped out.
+    fn nothing_is_left_at_the_enter_cut() {
         let s = Stage::at(Scene::Enter, enter_leave() - 1e-9);
-        assert!(s.start_recent.o > 0.3 && s.start_footer.o > 0.3, "{s:?}");
+        for l in [s.start_left, s.start_recent, s.start_footer] {
+            assert!(l.o < 1e-3, "{s:?}");
+        }
     }
 
     #[test]

@@ -648,7 +648,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 
 - 第 1 步 · 一个时钟 —— **已完成**：外壳 `clock.rs`（`clock::Instant` 代替 `std::time::Instant`，`clock::seed()` 代替用系统时间做种子）；`VOXELBASE_CLOCK=manual` 时时钟从 0 开始、只由 `clock::advance` 推进，种子固定。GPU 图像延迟释放仍用真实时间（标 `// clock: real`）。静态检查 `tests/motion_clock.rs`（M1）。行为不变：启动页截图在真实 / 手动时钟下逐像素相同。
 - 第 2 步 · 目录与纯函数测试 —— **已完成**：`vb_app::motion` 二十张规格卡（`CATALOG`），外壳的时长从卡片取；通用检查 `motion::jumps`（时间步缩小 8 倍、变化不跟着缩小就是跳变）和 `motion::last_change`（实测时长）。测试：`tests/motion_catalog.rs`（卡片规则 M3 / M6 / 拍长，motion.md §6 的表由它生成，`UPDATE_GOLDEN=1` 重写）、`transition.rs`（场景与折叠的端点、实测时长、跳变）、`nav.rs`（文件侧栏中途反向）。
-  - 查出的不合规列在 motion.md §5，登记在测试的已知清单里，**等用户逐条决定**改动画还是改规则。最明显的两条：进入工作区时 Recent 和底栏在约 58% 不透明度时被剪掉；视图边框进来是直接出现、离开却是淡出。
+  - 查出的不合规列在 motion.md §5，登记在测试的已知清单里，**等用户逐条决定**改动画还是改规则。两条画面跳变已修（用户 2026-11-30 同意）：进入工作区时起始页三块同时离场（原来 Recent 和底栏晚半个 1/16 拍，在约 58% 不透明度时被剪掉，Transitions 画板同步改）；视图边框进来时和标题栏一起淡入。M3 / M6 / 拍长几条仍待用户决定。
 - 第 3 步 · 手动时钟的驱动管道（测试发 `step`、等外壳回报帧完成）、探针记录动画属性、轨迹快照与十个场景 —— 待做；`VOXELBASE_FREEZE_TRANSITION` 届时并入时钟。
 - 第 4 步 · 胶片工具与文档 —— 待做。
 
