@@ -786,6 +786,39 @@ fn paint_sharp_dot(
     }
 }
 
+/// Pointer focus for a row or a wrapped group of dots.
+#[derive(Default)]
+pub(super) struct DotHover(Option<(usize, std::time::Instant)>);
+
+impl DotHover {
+    pub(super) fn target(&self) -> Option<usize> {
+        self.0.map(|(index, _)| index)
+    }
+
+    pub(super) fn set(&mut self, target: Option<usize>) -> bool {
+        if self.target() == target {
+            return false;
+        }
+        self.0 = target.map(|index| (index, std::time::Instant::now()));
+        true
+    }
+
+    pub(super) fn draw(&self, mut marks: DotField, spread: f32, reduced: bool) -> Dots {
+        let Some((index, since)) = self.0 else {
+            return field(marks);
+        };
+        let phase = (since.elapsed().as_secs_f32() / 0.12).min(1.0);
+        if reduced {
+            marks.focus_row(index, 0.55, 0.0);
+            return field(marks);
+        }
+        let gain = 1.0 - 0.55 * (1.0 - phase).powi(3);
+        marks.focus_row(index, gain, spread);
+        let dots = field(marks);
+        if phase < 1.0 { dots.animate() } else { dots }
+    }
+}
+
 /// The painter: a [`DotField`] drawn as dots of any shape.
 #[derive(IntoElement)]
 pub struct Dots {

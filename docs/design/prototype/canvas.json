@@ -2,6 +2,10 @@
   "v": 3,
   "attachments": {},
   "boards": {
+    "Compact.dc.html": {
+      "x": 6080, "y": 12050, "w": 1130, "h": 650,
+      "title": "Compact · 小窗口点阵屏"
+    },
     "Audit.dc.html": {
       "h": 1060,
       "title": "Audit · 现状审视",
@@ -335,6 +339,7 @@
     "Density.dc.html",
     "Balanced.dc.html",
     "Triptych.dc.html",
+    "Compact.dc.html",
     "ReturnStart.dc.html",
     "Readouts.dc.html",
     "ReadoutEdges.dc.html",

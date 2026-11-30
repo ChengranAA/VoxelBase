@@ -29,7 +29,7 @@ pub(crate) struct Opening {
     pub path: PathBuf,
     /// Conversion progress, ‰.
     pub progress: Arc<AtomicU32>,
-    pub rx: std::sync::mpsc::Receiver<Result<Opened, String>>,
+    rx: std::sync::mpsc::Receiver<Result<(Opened, Backend), String>>,
 }
 
 #[derive(Default)]
@@ -197,7 +197,7 @@ impl VoxelBase {
             }
         };
         self.nav = Nav::default();
-        self.install_document(opened, true, cx);
+        self.install_document(opened, None, true, cx);
         self.toast = None;
         self.open_section = 0;
         self.tool_more = false;
@@ -206,7 +206,7 @@ impl VoxelBase {
         self.motion.input();
         self.fill_touches.clear();
         self.note_return = None;
-        self.brush_scale_hover = None;
+        self.brush_scale_hover.set(None);
         self.brush_scale_drag = None;
         self.minimap_drag = false;
         self.load_recents(cx);
@@ -244,9 +244,17 @@ impl VoxelBase {
         let progress = Arc::new(AtomicU32::new(0));
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, cache, prog) = (path.clone(), self.cache.clone(), progress.clone());
+        let force_cpu = self.force_cpu;
         std::thread::spawn(move || {
             let r = vb_app::open::open(Some(&p), labels.as_deref(), cache.as_deref(), |f| {
                 prog.store((f * 1000.0) as u32, Ordering::Relaxed)
+            }).map(|opened| {
+                // GPU initialization can compile pipelines or allocate buffers.
+                // Do it on the same worker as file conversion.
+                let backend = Backend::new(
+                    opened.source.clone(), &opened.viewer, force_cpu || opened.series.is_some(),
+                );
+                (opened, backend)
             });
             let _ = tx.send(r);
         });
@@ -272,9 +280,9 @@ impl VoxelBase {
             return false;
         };
         match o.rx.try_recv() {
-            Ok(Ok(opened)) => {
+            Ok(Ok((opened, backend))) => {
                 self.nav.opening = None;
-                self.install(opened, cx);
+                self.install_document(opened, Some(backend), false, cx);
                 false
             }
             Ok(Err(e)) => {
@@ -295,11 +303,9 @@ impl VoxelBase {
     }
 
     /// Swap in a freshly opened image: new viewer, renderer and session.
-    pub(crate) fn install(&mut self, o: Opened, cx: &mut Context<Self>) {
-        self.install_document(o, false, cx);
-    }
-
-    fn install_document(&mut self, o: Opened, start: bool, cx: &mut Context<Self>) {
+    fn install_document(&mut self, o: Opened, backend: Option<Backend>, start: bool, cx: &mut Context<Self>) {
+        self.warming_start_backend = false;
+        self.warm_start_slices = None;
         let mut viewer = o.viewer;
         viewer.compute_in_background = true;
         let mut warnings = o.warnings;
@@ -318,7 +324,13 @@ impl VoxelBase {
                 }
             });
         // Series swap frames constantly: the CPU renderer takes any image.
-        self.backend = Backend::new(o.source, &viewer, self.force_cpu || o.series.is_some());
+        self.backend = backend.unwrap_or_else(|| {
+            Backend::new(o.source, &viewer, self.force_cpu || o.series.is_some())
+        });
+        if session.is_some() && let Backend::Gpu(_, generation, _) = &mut self.backend {
+            // Joining can apply pending journal edits before the first frame.
+            *generation = u64::MAX;
+        }
         self.fourd = o.series.map(fourd::FourD::new);
         self.saved_at = (viewer.seg.undo_depth(), viewer.seg.redo_depth());
         self.saved_tip = viewer.seg.undo_tip();

@@ -454,7 +454,7 @@ impl VoxelBase {
                     |_, _, _| (),
                     move |bounds, _, window, _| {
                         use vb_app::dots::Form;
-                        for p in background.dots {
+                        for p in background.dots.iter() {
                             ui::paint_dot(
                                 window,
                                 bounds.origin,

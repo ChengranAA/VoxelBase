@@ -21,7 +21,7 @@ pub(super) struct StartMotion {
     fixed_phase: Option<f64>,
     pub(super) anchor: f32,
     scheduled: bool,
-    glass: Option<(GlassKey, Arc<RenderImage>)>,
+    background: Option<(GlassKey, Background)>,
 }
 
 impl StartMotion {
@@ -46,7 +46,7 @@ impl StartMotion {
                 .filter(|v| v.is_finite() && *v >= 0.0),
             anchor: 0.5,
             scheduled: false,
-            glass: None,
+            background: None,
         }
     }
 }
@@ -124,8 +124,9 @@ struct GlassKey {
     ambient: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Background {
-    pub(super) dots: Vec<Dot>,
+    pub(super) dots: Arc<[Dot]>,
     pub(super) glass: Arc<RenderImage>,
 }
 
@@ -134,7 +135,11 @@ pub(super) fn recent_width(width: f32) -> f32 {
 }
 
 impl VoxelBase {
-    pub(super) fn start_background(&mut self, cx: &mut gpui::Context<Self>) -> Background {
+    pub(super) fn start_background(
+        &mut self,
+        leaving: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> Background {
         let reduced = self.motion.reduced;
         let ambient = self.motion.ambient;
         let s = self.scale.max(0.1);
@@ -143,15 +148,38 @@ impl VoxelBase {
             (f64::from(self.frame_size.1) / s) as f32,
         );
         let state = &mut self.start_motion;
+        if leaving
+            && let Some((key, background)) = &state.background
+            && key.w == w as u32
+            && key.h == h as u32
+            && key.top == self.top_inset as u32
+        {
+            return background.clone();
+        }
         let responding = self
             .logo
             .is_some_and(|(since, _, _)| since.elapsed().as_secs_f64() < 5.5);
-        let live = !reduced && (ambient || responding) && state.fixed_phase.is_none();
+        let live = !leaving && !reduced && (ambient || responding) && state.fixed_phase.is_none();
         let frame = if live {
             (state.epoch.elapsed().as_millis() / FRAME.as_millis()) as u64
         } else {
             0
         };
+        let key = GlassKey {
+            w: w as u32,
+            h: h as u32,
+            top: self.top_inset as u32,
+            frame,
+            logo: self.logo,
+            reduced,
+            ambient,
+        };
+        if let Some((old, background)) = &state.background
+            && *old == key
+            && (!live || state.scheduled)
+        {
+            return background.clone();
+        }
         let seconds = frame as f64 * FRAME.as_secs_f64();
         let beats = vb_app::rhythm::TEMPO.beats(seconds);
         let clock = state.fixed_phase.map_or(beats, |phase| phase + 1.0);
@@ -214,19 +242,13 @@ impl VoxelBase {
             }
         }
         let dots = surface(w, h, state.seed, duck, &sources);
-        let key = GlassKey {
-            w: w as u32,
-            h: h as u32,
-            top: self.top_inset as u32,
-            frame,
-            logo: self.logo,
-            reduced,
-            ambient,
-        };
-        if state.glass.as_ref().is_none_or(|(k, _)| *k != key) {
-            let next = to_render_image(glass(&dots, key));
-            if let Some((_, old)) = state.glass.replace((key, next)) {
-                self.stale.push((Instant::now(), old));
+        if state.background.as_ref().is_none_or(|(k, _)| *k != key) {
+            let next = Background {
+                glass: to_render_image(glass(&dots, key)),
+                dots: dots.into(),
+            };
+            if let Some((_, old)) = state.background.replace((key, next)) {
+                self.stale.push((Instant::now(), old.glass));
             }
         }
         if live && !state.scheduled {
@@ -242,15 +264,12 @@ impl VoxelBase {
             })
             .detach();
         }
-        Background {
-            dots,
-            glass: state.glass.as_ref().unwrap().1.clone(),
-        }
+        state.background.as_ref().unwrap().1.clone()
     }
 
     pub(super) fn clear_start_glass(&mut self) {
-        if let Some((_, old)) = self.start_motion.glass.take() {
-            self.stale.push((Instant::now(), old));
+        if let Some((_, old)) = self.start_motion.background.take() {
+            self.stale.push((Instant::now(), old.glass));
         }
     }
 }

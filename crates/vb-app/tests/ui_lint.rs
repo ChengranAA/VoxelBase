@@ -265,6 +265,26 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
             }
         }
     }
+    // Timeline controls have a known owner, even when they have escaped it
+    // entirely. The generic text check cannot infer their owner in that case.
+    if let Some(panel) = d.of("Panel").find(|p| p.id == "timeline") {
+        let track = d.of("Region").find(|p| p.id == "timeline-dots");
+        let buttons: &[&str] = if track.is_some() {
+            &["play", "show-menu", "to-segment"]
+        } else {
+            &["to-sample"]
+        };
+        for id in buttons {
+            if !d.button(id).is_some_and(|p| panel.b.contains(&p.b, TOL)) {
+                out.push(format!("{ctx}: timeline button {id:?} is missing or outside its panel"));
+            }
+        }
+        for part in track.into_iter().chain(d.of("Region").filter(|p| p.id == "timeline-legend")) {
+            if !panel.b.contains(&part.b, TOL) {
+                out.push(format!("{ctx}: {:?} is outside the timeline panel", part.id));
+            }
+        }
+    }
     // Overlap of what is actually visible of each label.
     for (i, a) in texts.iter().enumerate() {
         for b in &texts[i + 1..] {
@@ -674,6 +694,10 @@ impl App {
         self.xdotool(&["mousemove", "--window", &self.window, &x, &y]);
     }
 
+    fn resize(&self, width: u32, height: u32) {
+        self.xdotool(&["windowsize", "--sync", &self.window, &width.to_string(), &height.to_string()]);
+    }
+
     /// The pointer where it reveals nothing (bottom of the inspector).
     fn rest(&self) {
         self.move_to(self.size.0 as f32 - 140.0, self.size.1 as f32 - 60.0);
@@ -924,6 +948,22 @@ fn room_and_floats_are_read_right() {
         "{p:?}"
     );
     assert!(!p.iter().any(|x| x.contains("\"Return\" painted")), "{p:?}");
+}
+
+#[test]
+fn timeline_controls_cannot_escape_their_panel() {
+    let frame = "window\t700\t100\n\
+        Panel\ttimeline\t0\t0\t500\t80\t0\t0\t700\t100\n\
+        Region\ttimeline-dots\t14\t48\t470\t24\t0\t0\t700\t100\n\
+        Button\tplay\t14\t12\t24\t24\t0\t0\t700\t100\n\
+        Button\tshow-menu\t282\t12\t70\t24\t0\t0\t700\t100\n\
+        Region\ttimeline-legend\t370\t12\t160\t24\t0\t0\t700\t100\n\
+        Button\tto-segment\t615\t12\t70\t24\t0\t0\t700\t100\n\
+        Text\tSEGMENT\t625\t18\t50\t12\t0\t0\t700\t100\n";
+    let problems = lint(&parse(frame), "4d");
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems.iter().any(|p| p.contains("to-segment")));
+    assert!(problems.iter().any(|p| p.contains("timeline-legend")));
 }
 
 #[test]
@@ -1229,7 +1269,7 @@ fn a_bids_folder_and_a_4d_run() {
     let (img, _) = vb_core::synthetic::mp2rage_phantom();
     vb_core::nifti::write_volume(anat.join("sub-01_ses-1_T1w.nii.gz"), &img).unwrap();
     let dims = Dims([40, 30, 20]);
-    let frames: Vec<Volume<f32>> = (0..24)
+    let frames: Vec<Volume<f32>> = (0..150)
         .map(|t| {
             let data = (0..dims.len())
                 .map(|i| 1000.0 + ((i * 7 + t * 13) % 50) as f32)
@@ -1264,7 +1304,15 @@ fn a_bids_folder_and_a_4d_run() {
         let app = App::launch(size, &[bold.to_str().unwrap()], &run);
         let ctx = format!("4d {}x{} {lang}", size.0, size.1);
         sweep(&app, &ctx, &mut problems);
+        app.after(|a| a.key("grave"));
         let d = app.settle();
+        problems.extend(lint(&d, &format!("{ctx} · timeline with file drawer")));
+        if let Some(track) = d.of("Region").find(|p| p.id == "timeline-dots") {
+            let hover = app.after(|a| a.move_to(track.b.x + 4.0, track.b.y + 4.0));
+            problems.extend(lint(&hover, &format!("{ctx} · timeline hover")));
+        } else {
+            problems.push(format!("{ctx}: timeline track missing"));
+        }
         if let Some(b) = d.button("show-menu").map(|p| p.b) {
             let (x, y) = b.centre();
             let m = app.after(|a| {
@@ -1272,7 +1320,14 @@ fn a_bids_folder_and_a_4d_run() {
                 a.rest();
             });
             problems.extend(lint(&m, &format!("{ctx} · display menu")));
-            app.after(|a| a.key("Escape"));
+            if let Some(choice) = m.button("show-frame") {
+                let (x, y) = choice.b.centre();
+                let frame = app.after(|a| a.click(x, y));
+                problems.extend(lint(&frame, &format!("{ctx} · frame display")));
+            } else {
+                problems.push(format!("{ctx}: no FRAME choice in the display menu"));
+                app.after(|a| a.key("Escape"));
+            }
         } else {
             problems.push(format!("{ctx}: no display menu button on the timeline"));
         }
@@ -1283,6 +1338,30 @@ fn a_bids_folder_and_a_4d_run() {
                 a.rest();
             });
             problems.extend(lint(&folded, &format!("{ctx} · timeline folded")));
+            if let Some(sample) = folded.button("to-sample") {
+                let (x, y) = sample.b.centre();
+                app.after(|a| a.click(x, y));
+            }
+        }
+        let before = app.settle();
+        let compact = app.after(|a| a.resize(660, 660));
+        problems.extend(lint(&compact, &format!("{ctx} · compact")));
+        if !compact.of("Region").any(|p| p.id == "compact-screen")
+            || compact.of("Image").next().is_some()
+            || compact.of("Panel").any(|p| p.id == "timeline")
+            || compact.button("to-segment").is_some()
+        {
+            problems.push(format!("{ctx}: small window must show only the compact screen"));
+        }
+        let recovered = app.after(|a| a.resize(size.0, size.1));
+        problems.extend(lint(&recovered, &format!("{ctx} · restored")));
+        if recovered.of("Region").any(|p| p.id == "compact-screen")
+            || recovered.of("Image").next().is_none()
+            || recovered.button("to-segment").is_none()
+            || recovered.of("Panel").find(|p| p.id == "timeline").map(|p| p.b)
+                != before.of("Panel").find(|p| p.id == "timeline").map(|p| p.b)
+        {
+            problems.push(format!("{ctx}: enlarging should restore the original workspace and timeline"));
         }
     }
     report(problems);

@@ -41,6 +41,7 @@ pub(crate) struct FourD {
     pub means_job: Option<(u64, Receiver<MeanPair>)>,
     /// Timeline drag: first frame and whether it adds or removes.
     pub drag: Option<(usize, bool)>,
+    hover: ui::DotHover,
     /// The FRAME / MEAN / TSNR / SAMPLE MEAN menu is open.
     pub show_menu: bool,
 }
@@ -52,6 +53,16 @@ const PAD_X: f32 = 14.0;
 const PAD_Y: f32 = 12.0;
 const ROW_H: f32 = 24.0;
 const ROW_GAP: f32 = 10.0;
+const CONTROLS_GAP: f32 = 6.0;
+const STACK_CONTROLS_BELOW: f32 = 400.0;
+
+fn controls_height(width: f32) -> f32 {
+    if width < STACK_CONTROLS_BELOW {
+        2.0 * ROW_H + CONTROLS_GAP
+    } else {
+        ROW_H
+    }
+}
 
 /// Height of the sample-mode timeline `width` logical px wide: padding,
 /// the first row, and as many rows of dots as `frames` need.
@@ -60,7 +71,7 @@ pub(crate) fn timeline_height(width: f64, frames: usize) -> f64 {
         .floor()
         .max(1.0) as usize;
     let rows = frames.div_ceil(per_row).max(1);
-    (2.0 * PAD_Y + ROW_H + ROW_GAP) as f64 + rows as f64 * PITCH as f64
+    (2.0 * PAD_Y + controls_height(width as f32) + ROW_GAP) as f64 + rows as f64 * PITCH as f64
 }
 const DOT: f32 = 5.0;
 const PITCH: f32 = 7.0;
@@ -82,12 +93,20 @@ impl FourD {
             means: None,
             means_job: None,
             drag: None,
+            hover: ui::DotHover::default(),
             show_menu: false,
         }
     }
 
     fn sampled(&self) -> Vec<usize> {
         (0..self.sample.len()).filter(|&t| self.sample[t]).collect()
+    }
+
+    pub(super) fn suspend_input(&mut self) {
+        self.playing = false;
+        self.drag = None;
+        self.hover.set(None);
+        self.show_menu = false;
     }
 }
 
@@ -251,7 +270,7 @@ impl VoxelBase {
         let s = self.scale as f32;
         let r = layout.timeline;
         let x0 = r.x as f32 / s + PAD_X;
-        let y0 = r.y as f32 / s + PAD_Y + ROW_H + ROW_GAP;
+        let y0 = r.y as f32 / s + PAD_Y + controls_height(r.w as f32 / s) + ROW_GAP;
         let per_row = (((r.w as f32 / s) - 2.0 * PAD_X) / PITCH).floor().max(1.0) as usize;
         let cx = ((f32::from(pos.x) - x0) / PITCH).floor();
         let cy = ((f32::from(pos.y) - y0) / PITCH).floor();
@@ -271,12 +290,14 @@ impl VoxelBase {
         let s = self.scale as f32;
         let r = layout.timeline;
         let n = f.series.frames;
+        let width = r.w as f32 / s;
         let place = |d: Stateful<Div>| {
             d.absolute()
                 .left(px(r.x as f32 / s))
                 .top(px(r.y as f32 / s))
                 .w(px(r.w as f32 / s))
                 .h(px(r.h as f32 / s))
+                .map(|timeline| ui::probe(timeline, ui::Probe::Panel, "timeline"))
         };
         let chip = |id: &'static str, t: &'static str| {
             ui::probe_button(div(), id)
@@ -336,7 +357,9 @@ impl VoxelBase {
             per_row,
         )
         .with_ring(Some(frame));
-        let dots = ui::field(track)
+        let dots = f
+            .hover
+            .draw(track, 1.55, self.motion.reduced)
             .dot(DOT)
             .pitch(PITCH)
             .size(per_row as f32 * PITCH, n.div_ceil(per_row) as f32 * PITCH);
@@ -353,7 +376,11 @@ impl VoxelBase {
             ui::probe(div(), ui::Probe::Panel, "display-menu")
                 .absolute()
                 .bottom(px(r.h as f32 / s - PAD_Y + 4.0))
-                .left(px(PAD_X + 120.0))
+                .left(px(if width < STACK_CONTROLS_BELOW {
+                    PAD_X
+                } else {
+                    PAD_X + 120.0
+                }))
                 .p(px(4.0))
                 .flex()
                 .flex_col()
@@ -387,6 +414,113 @@ impl VoxelBase {
                         }),
                 )
         });
+        let row = || {
+            div()
+                .h(px(ROW_H))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+        };
+        let playback = row()
+            .child(
+                ui::hit("play")
+                    .flex_none()
+                    .size(px(24.0))
+                    .rounded(px(12.0))
+                    .bg(c(TEXT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_color(c(INK))
+                    .child(
+                        div()
+                            .text_size(px(9.0))
+                            .child(if f.playing { "❚❚" } else { "▶" }),
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fourd_play(cx))),
+            )
+            .child(ui::dots(format!("{}", f.frame + 1), 18.0).text_color(c(TEXT)))
+            .child(ui::mono(format!("/ {n}"), 10.0).text_color(c(TEXT_4)))
+            .when(width >= 765.0, |row| {
+                row.child(hover(
+                    ui::mono(
+                        format!(
+                            "{}:{:02} · tr {:.1} s · {:.0} fps",
+                            (secs / 60.0) as u32,
+                            secs as u32 % 60,
+                            f.series.tr,
+                            f.fps
+                        ),
+                        10.0,
+                    )
+                    .text_color(c(TEXT_4)),
+                ))
+            });
+        let controls = |row: Div| {
+            row.child(
+                chip("show-menu", show_name(f.show))
+                    .child(div().text_size(px(8.0)).child("▾"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        if let Some(f) = &mut this.fourd {
+                            f.show_menu = !f.show_menu;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1())
+            .when(width >= 545.0, |row| {
+                row.child(
+                    ui::probe(div(), ui::Probe::Region, "timeline-legend")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(14.0))
+                        .text_color(c(TEXT_3))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(ui::dot(c(TEXT), 5.0))
+                                .child(ui::mono(format!("in sample {n_sample}"), 10.0)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(ui::dot(c(LIVE), 5.0))
+                                .child(ui::mono(format!("spike {}", f.series.spikes.len()), 10.0)),
+                        )
+                        .when(width >= 870.0, |legend| {
+                            legend.child(hover(ui::mono("⇧drag add", 10.0)))
+                        }),
+                )
+            })
+            .child(chip("to-segment", "segment").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    if let Some(f) = &mut this.fourd {
+                        f.sample_mode = false;
+                        f.show_menu = false;
+                        f.hover.set(None);
+                    }
+                    this.dirty = true;
+                    cx.notify();
+                },
+            )))
+        };
+        let header = if width < STACK_CONTROLS_BELOW {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(CONTROLS_GAP))
+                .child(playback)
+                .child(controls(row()))
+        } else {
+            controls(playback)
+        };
         Some(
             place(ui::glass(8.0).id("timeline"))
                 .group("timeline")
@@ -396,100 +530,20 @@ impl VoxelBase {
                 .flex_col()
                 .gap(px(ROW_GAP))
                 .occlude()
+                .child(header.flex_none())
                 .child(
                     div()
-                        .h(px(ROW_H))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(
-                            ui::hit("play")
-                                .flex_none()
-                                .size(px(24.0))
-                                .rounded(px(12.0))
-                                .bg(c(TEXT))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .text_color(c(INK))
-                                .child(div().text_size(px(9.0)).child(if f.playing {
-                                    "❚❚"
-                                } else {
-                                    "▶"
-                                }))
-                                .on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| this.fourd_play(cx)),
-                                ),
-                        )
-                        .child(ui::dots(format!("{}", f.frame + 1), 18.0).text_color(c(TEXT)))
-                        .child(ui::mono(format!("/ {n}"), 10.0).text_color(c(TEXT_4)))
-                        .child(hover(
-                            ui::mono(
-                                format!(
-                                    "{}:{:02} · tr {:.1} s · {:.0} fps",
-                                    (secs / 60.0) as u32,
-                                    secs as u32 % 60,
-                                    f.series.tr,
-                                    f.fps
-                                ),
-                                10.0,
-                            )
-                            .text_color(c(TEXT_4)),
-                        ))
-                        .child(
-                            chip("show-menu", show_name(f.show))
-                                .child(div().text_size(px(8.0)).child("▾"))
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    if let Some(f) = &mut this.fourd {
-                                        f.show_menu = !f.show_menu;
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(14.0))
-                                .text_color(c(TEXT_3))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .child(ui::dot(c(TEXT), 5.0))
-                                        .child(ui::mono(format!("in sample {n_sample}"), 10.0)),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .child(ui::dot(c(LIVE), 5.0))
-                                        .child(ui::mono(
-                                            format!("spike {}", f.series.spikes.len()),
-                                            10.0,
-                                        )),
-                                )
-                                .child(hover(ui::mono("⇧drag add", 10.0))),
-                        )
-                        .child(chip("to-segment", "segment").on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                if let Some(f) = &mut this.fourd {
-                                    f.sample_mode = false;
-                                    f.show_menu = false;
-                                }
-                                this.dirty = true;
-                                cx.notify();
-                            },
-                        ))),
-                )
-                .child(
-                    div()
+                        .map(|d| ui::probe(d, ui::Probe::Region, "timeline-dots"))
                         .id("timeline-dots")
                         .child(dots)
+                        .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                            if !inside
+                                && let Some(f) = &mut this.fourd
+                                && f.hover.set(None)
+                            {
+                                cx.notify();
+                            }
+                        }))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -510,6 +564,12 @@ impl VoxelBase {
                             }),
                         )
                         .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                            let target = this.timeline_index(&lay, e.position);
+                            if let Some(f) = &mut this.fourd
+                                && f.hover.set(target)
+                            {
+                                cx.notify();
+                            }
                             let Some((_, on)) = this.fourd.as_ref().and_then(|f| f.drag) else {
                                 return;
                             };
@@ -519,7 +579,7 @@ impl VoxelBase {
                                 }
                                 return;
                             }
-                            if let Some(t) = this.timeline_index(&lay, e.position) {
+                            if let Some(t) = target {
                                 let (a, b) = {
                                     let from = this.fourd.as_ref().unwrap().drag.unwrap().0;
                                     (from.min(t), from.max(t))

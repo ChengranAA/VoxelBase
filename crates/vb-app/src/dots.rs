@@ -339,6 +339,38 @@ impl DotField {
             .unwrap_or_default()
     }
 
+    /// Brighten and soften a dot and its nearest neighbours in the same row.
+    /// Empty grid cells remain clear, including padding after the last dot.
+    pub fn focus_row(&mut self, target: usize, strength: f32, spread: f32) {
+        if self.cols == 0 || target >= self.ink.len() || !self.ink[target].visible() {
+            return;
+        }
+        let row = target / self.cols * self.cols;
+        let first = target.saturating_sub(2).max(row);
+        let end = (target + 3).min(row + self.cols).min(self.ink.len());
+        let forms = self.form.get_or_insert_with(|| vec![Form::default(); self.ink.len()]);
+        for (i, form) in forms.iter_mut().enumerate().take(end).skip(first) {
+            let gain = strength.clamp(0.0, 1.0) * [1.0, 0.4, 0.15][i.abs_diff(target)];
+            let toward_white = |rgb: u32| {
+                let channel = |shift: u32| {
+                    let base = ((rgb >> shift) & 255) as f32;
+                    (base + (255.0 - base) * 0.18 * gain).round() as u32
+                };
+                (channel(16) << 16) | (channel(8) << 8) | channel(0)
+            };
+            let brighten = |a: f32| a + (1.0 - a) * gain;
+            self.ink[i] = match self.ink[i] {
+                Ink::Clear => continue,
+                Ink::Paper(a) => Ink::Faint(brighten(a * (244.0 / 255.0))),
+                Ink::Faint(a) => Ink::Faint(brighten(a)),
+                Ink::Live => Ink::Data(toward_white(LIVE_RGB)),
+                Ink::Data(rgb) => Ink::Data(toward_white(rgb)),
+                Ink::Tint(rgb, a) => Ink::Tint(toward_white(rgb), brighten(a)),
+            };
+            form.spread = form.spread.max(spread * gain);
+        }
+    }
+
     pub fn with_knob(mut self, i: Option<usize>) -> Self {
         self.knob = i.filter(|&i| i < self.ink.len());
         self
@@ -475,6 +507,21 @@ pub fn seed_of(s: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_stays_in_the_row_and_preserves_colour_and_padding() {
+        let mut field = DotField::cells([OFF, OFF, OFF, OFF, Ink::Live, OFF, ON], 4)
+            .with_ring(Some(2));
+        field.focus_row(4, 1.0, 1.5);
+        assert_eq!(field.ring, Some(2));
+        assert_eq!(field.ink[3], OFF);
+        assert_eq!(field.form_at(3).spread, 0.0);
+        assert!(matches!(field.ink[4], Ink::Data(rgb) if rgb & 0xff0000 > LIVE_RGB & 0xff0000));
+        assert_eq!(field.form_at(4).spread, 1.5);
+        assert!(field.form_at(5).spread > field.form_at(6).spread);
+        assert_eq!(field.ink[7], Ink::Clear);
+        assert_eq!(field.form_at(7).spread, 0.0);
+    }
 
     #[test]
     fn text_matches_the_wordmark() {

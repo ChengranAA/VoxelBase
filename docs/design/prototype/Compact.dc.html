@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoxelBase · 小窗口点阵</title>
+<style>
+:root{color-scheme:dark;background:#0a0a0a;color:#f4f4f4;font:13px system-ui,sans-serif}
+body{margin:0;padding:16px}
+.controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px}
+button{color:inherit;background:#131313;border:1px solid #292929;border-radius:4px;padding:5px 8px;cursor:pointer}
+output{color:#9b9d9d;font:11px monospace}
+.preview{width:min(var(--width),100%);aspect-ratio:660/560;position:relative;background:#040404;border:1px solid #222;overflow:hidden}
+canvas,iframe{display:block;width:100%;height:100%;border:0}
+[hidden]{display:none}
+</style>
+<div class="controls">
+  <label>宽度 <input id="width" type="range" min="360" max="1024" value="660"></label><output></output>
+  <button id="replay" type="button">重新生成</button>
+  <button id="idle" type="button">预览空闲律动</button>
+</div>
+<div class="preview">
+  <canvas id="matrix" role="img" aria-label="VoxelBase"></canvas>
+  <iframe src="Triptych.dc.html" title="工作区示意" hidden></iframe>
+</div>
+<script>
+const width=document.querySelector('#width'), output=document.querySelector('output');
+const preview=document.querySelector('.preview'), workspace=document.querySelector('iframe');
+const canvas=document.querySelector('#matrix'), ctx=canvas.getContext('2d');
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const letters={V:[17,17,17,17,17,10,4],O:[14,17,17,17,17,17,14],X:[17,17,10,4,10,17,17],
+ E:[31,16,16,30,16,16,31],L:[16,16,16,16,16,16,31],B:[30,17,17,30,17,17,30],
+ A:[14,17,17,31,17,17,17],S:[15,16,16,14,1,1,30]};
+const cells=Array.from({length:371},(_,i)=>{
+  const x=i%53,y=Math.floor(i/53),bits=letters['VOXELBASE'[Math.floor(x/6)]][y];
+  return {i,x,y,home:(bits & 1<<(4-x%6))!==0};
+});
+let seed=1,start=-Infinity,lastInput=performance.now(),timer,compact;
+function rand(i,salt){
+  const v=Math.sin((i+salt*104729+seed*.785)*12.9898)*43758.5453;
+  return v-Math.floor(v);
+}
+const clamp=t=>Math.min(1,Math.max(0,t));
+function paint(){
+  clearTimeout(timer);
+  if(!compact)return;
+  const w=preview.clientWidth,h=preview.clientHeight,dpr=devicePixelRatio||1;
+  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){
+    canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
+  }
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+  const t=(performance.now()-start)/1000,idle=(performance.now()-lastInput)/1000-30;
+  const arrive=!reduced.matches&&t<1.25,drift=!reduced.matches&&idle>=0;
+  const burst=drift?idle%5:arrive?t-.3125:-1;
+  const sourceX=.32+.36*rand(Math.floor(Math.max(0,idle/5)),201);
+  const sourceY=.35+.30*rand(Math.floor(Math.max(0,idle/5)),202);
+  const step=Math.max(7,Math.sqrt(w*h/3400)),cols=Math.floor(w/step),rows=Math.floor(h/step);
+  const ox=(w-(cols-1)*step)/2,oy=(h-(rows-1)*step)/2;
+  const dot=(x,y,r,a,rgb='244,244,244',ring=false)=>{
+    ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);
+    const ink=`rgba(${rgb},${a})`;
+    if(ring){ctx.strokeStyle=ink;ctx.lineWidth=.6;ctx.stroke();}
+    else {ctx.fillStyle=ink;ctx.fill();}
+  };
+  for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+    const distance=Math.hypot(x/cols-sourceX,y/rows-sourceY);
+    const phase=burst/.625-distance*2.3;
+    const crest=clamp(1-Math.abs(phase-.28)/.28);
+    const gain=arrive?clamp((1.25-t)/.15625):1;
+    const glow=.095*crest*crest*(.35+.65*rand(y*cols+x,204))*gain;
+    dot(ox+x*step,oy+y*step,.725,.074+glow);
+  }
+  const pitch=Math.min(w*.48/53,h/12,5.2);
+  const raw=arrive?clamp(t/.9375):1;
+  const gather=raw*raw*(3-2*raw);
+  const finish=arrive?1-(1-clamp((t-.9375)/.3125))**3:1;
+  for(const {i,x,y,home} of cells){
+    if(!home)continue;
+    const delay=rand(i,8)*.14;
+    const progress=arrive?clamp((t-delay)/(.9375-delay)):1;
+    const wave=1-progress*progress*(3-2*progress);
+    const z=(rand(i,31)*2-1)*wave*6;
+    const scale=1/(1-z*pitch/Math.max(1,w));
+    const a=(x-26+(rand(i,32)*2-1)*wave*6)*pitch;
+    const b=(y-3+(rand(i,33)*2-1)*wave*7)*pitch;
+    const tilt=(rand(0,72)-.5)*.65*(1-gather);
+    const fx=w/2+(a*Math.cos(tilt)-b*Math.sin(tilt))*scale;
+    const fy=h/2+(a*Math.sin(tilt)+b*Math.cos(tilt))*scale;
+    const accent=[[2,6],[24,6],[52,0]].some(([col,row])=>x===col&&y===row);
+    const rgb=accent&&finish>.75?'200,16,46':'244,244,244';
+    const fadePhase=arrive?clamp((t-delay)/.72):1;
+    const fade=.4+.6*fadePhase*fadePhase*(3-2*fadePhase);
+    const r=pitch*.32*scale*(1-wave*.32);
+    if(wave>.2)dot(fx,fy,r+wave*.7,fade*.14,rgb);
+    dot(fx,fy,r,fade,rgb);
+  }
+  if(arrive)timer=setTimeout(paint,16);
+  else if(drift)timer=setTimeout(paint,95);
+  else if(!reduced.matches)timer=setTimeout(paint,Math.max(85,-idle*1000));
+}
+function replay(){
+  seed=(seed*1664525+1013904223)>>>0;
+  start=lastInput=performance.now();paint();
+}
+function layout(){
+  preview.style.setProperty('--width',width.value+'px');
+  const actual=preview.clientWidth;
+  output.value=actual+' px';
+  const next=actual<760;
+  canvas.hidden=!next;workspace.hidden=next;
+  const changed=next!==compact;compact=next;
+  if(next&&changed)replay();
+  else paint();
+}
+width.oninput=layout;
+document.querySelector('#replay').onclick=()=>{if(compact)replay();};
+document.querySelector('#idle').onclick=()=>{if(compact){lastInput=performance.now()-31_000;paint();}};
+canvas.addEventListener('pointermove',()=>{lastInput=performance.now();paint();});
+reduced.addEventListener('change',paint);
+new ResizeObserver(layout).observe(preview);
+layout();
+</script>
+</html>

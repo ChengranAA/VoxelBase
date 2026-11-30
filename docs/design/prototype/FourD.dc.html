@@ -11,6 +11,19 @@
 <link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500;600&amp;display=swap" rel="stylesheet">
 <style>
 body{margin:0;background:#040404}
+.volume-dots span:hover{
+  filter:brightness(1.35);
+  background:color-mix(in srgb, var(--frame-ink) 82%, #fff);
+  box-shadow:0 0 2px color-mix(in srgb, var(--frame-ink) 50%, #fff);
+  transition:background 120ms ease-out,box-shadow 120ms ease-out;
+}
+.volume-dots span:not(:nth-child(100n)):has(+span:hover),
+.volume-dots span:hover:not(:nth-child(100n))+span{
+  background:color-mix(in srgb, var(--frame-ink) 88%, #fff);
+}
+@media(prefers-reduced-motion:reduce){
+  .volume-dots span:hover{transition:none;box-shadow:none}
+}
 button,input{font:inherit;color:inherit}
 button{cursor:pointer}
 </style>
@@ -55,8 +68,8 @@ button{cursor:pointer}
           <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">8 FPS</span>
         </div>
         <div style="position: relative">
-          <div role="img" aria-label="300 volumes; 4 motion outliers; 40 volumes in the sample" style="display: grid; grid-template-columns: repeat(100, minmax(0, 1fr)); gap: 3px 2px">
-            <sc-for list="{{vols}}" as="v" hint-placeholder-count="300"><span style="width: 5px; height: 5px; border-radius: 50%; background: {{v}}"></span></sc-for>
+          <div class="volume-dots" role="img" aria-label="300 volumes; 4 motion outliers; 40 volumes in the sample" style="display: grid; grid-template-columns: repeat(100, minmax(0, 1fr)); gap: 3px 2px">
+            <sc-for list="{{vols}}" as="v" hint-placeholder-count="300"><span style="width: 5px; height: 5px; border-radius: 50%; --frame-ink: {{v}}; background: var(--frame-ink)"></span></sc-for>
           </div>
         </div>
         <div style="display: flex; gap: 18px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #9B9D9D">

@@ -6,6 +6,8 @@
 
 #[path = "voxelbase/chrome.rs"]
 mod chrome;
+#[path = "voxelbase/compact.rs"]
+mod compact;
 #[path = "voxelbase/dot_preview.rs"]
 mod dot_preview;
 #[path = "voxelbase/fourd.rs"]
@@ -211,6 +213,13 @@ enum Backend {
 
 type Panes = Vec<(Plane, Rect, Image)>;
 
+struct WarmSlices {
+    views: Vec<View>,
+    images: Vec<Image>,
+    display_generation: u64,
+    palette_generation: u64,
+}
+
 impl Backend {
     fn new(source: Arc<dyn BrickSource>, viewer: &Viewer, force_cpu: bool) -> Self {
         if force_cpu {
@@ -281,6 +290,13 @@ impl Backend {
             Backend::Gpu(r, ..) => Some(r.pool_slots()),
             Backend::Cpu => None,
         }
+    }
+
+    fn warm_slices(&mut self, views: &[View]) -> Option<Vec<Image>> {
+        let Self::Gpu(renderer, ..) = self else { return None };
+        let ready = renderer.prepare(views, Some(Duration::from_millis(250)));
+        let images = views.iter().map(|view| renderer.render(view).ok()).collect();
+        if ready.missing == 0 { images } else { None }
     }
 
     /// Push overlay changes (edits, previews, undo, layers) to the GPU.
@@ -412,8 +428,11 @@ struct VoxelBase {
     preferences: workspace_menu::Preferences,
     workspace_menu_open: bool,
     workspace_menu_hover: Option<(&'static str, std::time::Instant)>,
-    brush_scale_hover: Option<usize>,
+    brush_scale_hover: ui::DotHover,
     brush_scale_drag: Option<gpui::Pixels>,
+    compact: compact::Compact,
+    warming_start_backend: bool,
+    warm_start_slices: Option<WarmSlices>,
     /// Mini-map images per pane (while zoomed in), and a drag on one.
     minimaps: Vec<(Plane, Arc<RenderImage>)>,
     minimap_drag: bool,
@@ -447,12 +466,69 @@ impl Focusable for VoxelBase {
 type Listener<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
 
 impl VoxelBase {
+    fn warm_start_backend(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.start || self.nav.ws.is_some() || !matches!(self.backend, Backend::Gpu(..)) {
+            return;
+        }
+        let scale = f64::from(window.scale_factor());
+        let viewport = window.viewport_size();
+        let w = (f64::from(f32::from(viewport.width)) * scale).round() as u32;
+        let h = (f64::from(f32::from(viewport.height)) * scale).round() as u32;
+        let views = self.viewer.views_in(&self.layout_at(w, h, scale));
+        let display_generation = self.viewer.display_generation;
+        let palette_generation = self.viewer.palette_generation;
+        self.backend.sync_labels(&mut self.viewer);
+        let mut backend = std::mem::replace(&mut self.backend, Backend::Cpu);
+        self.warming_start_backend = true;
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            let (backend, cache) = cx.background_executor().spawn(async move {
+                let cache = backend.warm_slices(&views).map(|images| WarmSlices {
+                    views, images, display_generation, palette_generation,
+                });
+                (backend, cache)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                if !std::mem::take(&mut this.warming_start_backend) {
+                    return;
+                }
+                this.backend = backend;
+                if this.start {
+                    this.warm_start_slices = cache;
+                } else {
+                    if let Backend::Gpu(_, generation, _) = &mut this.backend {
+                        // CPU fallback may have consumed incremental edits.
+                        *generation = u64::MAX;
+                    }
+                    this.retry_render(cx, transition::total(transition::Scene::Enter));
+                }
+            });
+        }).detach();
+    }
+
+    fn retry_render(&mut self, cx: &mut Context<Self>, seconds: f64) {
+        if self.refresh_scheduled {
+            return;
+        }
+        self.refresh_scheduled = true;
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            cx.background_executor().timer(Duration::from_secs_f64(seconds)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.refresh_scheduled = false;
+                this.changed(cx);
+            });
+        }).detach();
+    }
+
     fn layout(&self) -> Layout {
+        self.layout_at(self.frame_size.0, self.frame_size.1, self.scale)
+    }
+
+    fn layout_at(&self, width: u32, height: u32, scale: f64) -> Layout {
         let at = |timeline: f64| {
             Layout::with_options(
-                self.frame_size.0,
-                self.frame_size.1,
-                self.scale,
+                width,
+                height,
+                scale,
                 self.nav.open,
                 self.top_inset,
                 timeline,
@@ -461,7 +537,7 @@ impl VoxelBase {
         match &self.fourd {
             // The timeline is as tall as its rows of dots need.
             Some(f) if f.sample_mode => {
-                let w = at(fourd::TIMELINE_FOLDED_H).timeline.w as f64 / self.scale;
+                let w = at(fourd::TIMELINE_FOLDED_H).timeline.w as f64 / scale;
                 at(fourd::timeline_height(w, f.series.frames))
             }
             Some(_) => at(fourd::TIMELINE_FOLDED_H),
@@ -3581,13 +3657,13 @@ impl VoxelBase {
     }
 
     fn brush_scale(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        use vb_app::dots::{DotField, Form, Ink};
+        use vb_app::dots::{DotField, Ink};
 
         let t = (self.viewer.edit.radius_mm / BRUSH_RADIUS_MIN).ln()
             / (BRUSH_RADIUS_MAX / BRUSH_RADIUS_MIN).ln();
         let selected = (t.clamp(0.0, 1.0) * (BRUSH_SCALE_POINTS - 1) as f64).round() as usize;
-        let hover = self.brush_scale_hover;
-        let mut marks = DotField::row((0..BRUSH_SCALE_POINTS).map(|i| {
+        let hover = self.brush_scale_hover.target();
+        let marks = DotField::row((0..BRUSH_SCALE_POINTS).map(|i| {
             if hover.is_some_and(|target| i > selected.min(target) && i <= selected.max(target)) {
                 Ink::Faint(0.45)
             } else if i <= selected {
@@ -3596,21 +3672,6 @@ impl VoxelBase {
                 Ink::Faint(0.14)
             }
         }));
-        if let Some(target) = hover {
-            let mut forms = vec![Form::default(); BRUSH_SCALE_POINTS];
-            for (i, (ink, form)) in marks.ink.iter_mut().zip(&mut forms).enumerate() {
-                let Some(&focus) = [1.0, 0.4, 0.15].get(i.abs_diff(target)) else {
-                    continue;
-                };
-                let alpha = match *ink {
-                    Ink::Faint(alpha) => alpha,
-                    _ => 0.96,
-                };
-                *ink = Ink::Faint(alpha + (1.0 - alpha) * focus);
-                form.spread = 2.25 * focus;
-            }
-            marks.form = Some(forms);
-        }
         let left = std::rc::Rc::new(std::cell::Cell::new(px(0.0)));
         let measure = left.clone();
         let hover_left = left.clone();
@@ -3631,16 +3692,20 @@ impl VoxelBase {
                 .absolute()
                 .inset_0(),
             )
-            .child(ui::field(marks).dot(4.0).pitch(BRUSH_SCALE_PITCH))
+            .child(
+                self.brush_scale_hover
+                    .draw(marks, 2.25, self.motion.reduced)
+                    .dot(4.0)
+                    .pitch(BRUSH_SCALE_PITCH),
+            )
             .on_hover(cx.listener(|this, inside: &bool, _, cx| {
-                if !inside && this.brush_scale_hover.take().is_some() {
+                if !inside && this.brush_scale_hover.set(None) {
                     cx.notify();
                 }
             }))
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
                 let index = Self::brush_scale_index(e.position.x, hover_left.get());
-                if this.brush_scale_hover != Some(index) {
-                    this.brush_scale_hover = Some(index);
+                if this.brush_scale_hover.set(Some(index)) {
                     cx.notify();
                 }
             }))
@@ -3651,7 +3716,7 @@ impl VoxelBase {
                     this.motion.input();
                     this.brush_scale_drag = Some(left.get());
                     let index = Self::brush_scale_index(e.position.x, left.get());
-                    this.brush_scale_hover = Some(index);
+                    this.brush_scale_hover.set(Some(index));
                     this.set_brush_scale(index, cx);
                     cx.notify();
                 }),
@@ -4248,7 +4313,6 @@ impl Render for VoxelBase {
             self.chrome_applied = true;
             chrome::apply(window);
         }
-        self.fourd_update(cx);
         // Full screen has no title bar: give its strip back to the layout.
         let inset = if window.is_fullscreen() {
             0.0
@@ -4263,6 +4327,38 @@ impl Render for VoxelBase {
         let vp = window.viewport_size();
         let w = (f32::from(vp.width) as f64 * scale).round().max(1.0) as u32;
         let h = (f32::from(vp.height) as f64 * scale).round().max(1.0) as u32;
+        let candidate = self.layout_at(w, h, scale);
+        let landing = self.start && self.nav.ws.is_none();
+        let switched = self.compact.update(&candidate, landing, self.motion.transitions());
+        if self.compact.active {
+            if switched {
+                self.motion.input();
+                self.viewer.end_tilt();
+                if self.viewer.pointer_up().is_some() {
+                    self.changed(cx);
+                }
+                if let Some(f) = &mut self.fourd {
+                    f.suspend_input();
+                }
+                self.brush_scale_hover.set(None);
+                self.brush_scale_drag = None;
+                self.minimap_drag = false;
+                self.menu = None;
+                self.workspace_menu_open = false;
+                self.workspace_menu_hover = None;
+                self.leave_file_filter();
+                self.clear_start_glass();
+                self.dirty = true;
+            }
+            self.frame_size = (w, h);
+            self.scale = scale;
+            return self.compact_screen(window, cx);
+        }
+        self.fourd_update(cx);
+        let entering_workspace = self.motion.transitions()
+            && (self.was_on_start
+                || self.scene.is_some_and(|run| run.scene == transition::Scene::Enter));
+        let entry_wait = transition::total(transition::Scene::Enter);
         if self.start {
             // The loading panel and status line lay out with the real
             // window size too, before any image is drawn.
@@ -4281,21 +4377,26 @@ impl Render for VoxelBase {
             self.viewer.poll_layers();
             self.backend.sync_labels(&mut self.viewer);
             let layout = self.layout();
-            let (panes, missing) = self.backend.panes(&self.viewer, &layout, None);
+            let warm = self.warm_start_slices.take().filter(|cache| {
+                cache.display_generation == self.viewer.display_generation
+                    && cache.palette_generation == self.viewer.palette_generation
+                    && cache.views == self.viewer.views_in(&layout)
+            });
+            let (panes, missing) = if let Some(cache) = warm {
+                let mut images = cache.images.into_iter();
+                (
+                    self.viewer.compose_panes(&layout, |_| {
+                        images.next().expect("one cached image per matched view")
+                    }),
+                    0,
+                )
+            } else {
+                self.backend.panes(&self.viewer, &layout, None)
+            };
             self.streaming = missing;
-            if missing > 0 && !self.refresh_scheduled {
+            if missing > 0 {
                 // Bricks are still streaming in: redraw shortly.
-                self.refresh_scheduled = true;
-                cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(30))
-                        .await;
-                    let _ = this.update(cx, |this: &mut VoxelBase, cx| {
-                        this.refresh_scheduled = false;
-                        this.changed(cx);
-                    });
-                })
-                .detach();
+                self.retry_render(cx, if entering_workspace { entry_wait } else { 0.03 });
             }
             let now = std::time::Instant::now();
             self.stale
@@ -4322,23 +4423,12 @@ impl Render for VoxelBase {
                 .collect();
             // 3D surface: re-mesh what was edited, render (cached when unchanged).
             self.viewer.update_surface();
-            if (self.viewer.surface.building()
+            if self.viewer.surface.building()
                 || self.viewer.thickness_building()
-                || self.viewer.layers_progress().is_some())
-                && !self.refresh_scheduled
+                || self.viewer.layers_progress().is_some()
             {
                 // Poll the background mesh build.
-                self.refresh_scheduled = true;
-                cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(100))
-                        .await;
-                    let _ = this.update(cx, |this: &mut VoxelBase, cx| {
-                        this.refresh_scheduled = false;
-                        this.changed(cx);
-                    });
-                })
-                .detach();
+                self.retry_render(cx, if entering_workspace { entry_wait } else { 0.1 });
             }
             if let Some((_, old)) = self.surface.take() {
                 self.stale.push((now, old));
@@ -4385,6 +4475,17 @@ impl Render for VoxelBase {
         self.stage = self
             .scene
             .map_or(transition::Stage::WORKSPACE, |r| r.stage());
+        if self.scene.is_none() && !on_start && self.motion.transitions()
+            && let Some(elapsed) = self.compact.elapsed()
+            && elapsed < vb_app::ease::SETTLE.secs()
+        {
+            let look = transition::Look::arrive(elapsed, 0.0, 0.0, 0.0);
+            self.stage.header = look;
+            self.stage.rail = look;
+            self.stage.inspector = look;
+            self.stage.footer = look;
+            window.request_animation_frame();
+        }
         let show_start = match self.scene {
             Some(_) => self.stage.start,
             None => on_start,
@@ -4430,7 +4531,7 @@ impl Render for VoxelBase {
             .detach();
         }
         let start_background = if show_start {
-            Some(self.start_background(cx))
+            Some(self.start_background(entering, cx))
         } else {
             self.clear_start_glass();
             None
@@ -4708,6 +4809,7 @@ impl Render for VoxelBase {
             .children(self.text_input(cx))
             .children(self.wordmark_glide(&layout))
             .when(ui::probing(), |d| d.child(ui::probe_flush()))
+            .into_any_element()
     }
 }
 
@@ -5470,8 +5572,11 @@ fn main() -> ExitCode {
                             preferences: workspace_menu::Preferences::load(),
                             workspace_menu_open: false,
                             workspace_menu_hover: None,
-                            brush_scale_hover: None,
+                            brush_scale_hover: ui::DotHover::default(),
                             brush_scale_drag: None,
+                            compact: compact::Compact::default(),
+                            warming_start_backend: false,
+                            warm_start_slices: None,
                             minimaps: Vec::new(),
                             minimap_drag: false,
                             window_title: "VoxelBase".into(),
@@ -5483,6 +5588,7 @@ fn main() -> ExitCode {
                             fill_touches: Vec::new(),
                         };
                         app.motion.set_level(app.preferences.motion);
+                        app.warm_start_backend(window, cx);
                         if initial.is_none() {
                             // The phantom: --save applies to it.
                             app.save_override = app.initial_save.take();
