@@ -509,7 +509,23 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 
 见 DESIGN §14.9。原则：视图里显示的像素必须逐个等于渲染结果。以后凡是改渲染、布局或视图几何，都要跑 `VB_GUI_TEST=1 cargo test -p vb-app --test pixels`。
 
-### 7.15 之后（路线图，未设计）
+### 7.15 旧版（C）代码移出主分支
+
+2026-11-30 起，主分支不再保留 `legacy/` 目录。完整的 C99 + raylib 版本在 `legacy` 分支的根目录，也保留在 git 历史里。
+
+旧版有、Rust 版还没有的功能，需要时到 `legacy` 分支参考（路径相对该分支根目录）：
+
+| 功能 | 旧版位置 | 说明 |
+|---|---|---|
+| VBL 脚本语言与 REPL | `src/plugins/vbl/`（解释器在 `worker/`），用法见 `README.md` | 类型化 S 表达式：平滑、统计、相关、带通、阈值、掩膜、仿射、绘图 |
+| instacorr（种子相关） | `src/plugins/instacorr/` | DESIGN 路线图第 5 阶段列着 |
+| AI 代理控制查看器（MCP） | `mcp/server.py`、`src/plugins/mcp/` | 让 Claude 等代理驱动查看器 |
+| 统计图叠加（带阈值、透明度） | `src/render/render.c`、`src/ui/panel.c` 的 Layers 页 | Rust 版目前只有分割叠加 |
+| 更多色图 | `src/render/render.c` | Jet、Bone、Coolwarm（Rust 版有 Gray、Hot） |
+| 多影像槽位与同步 | `src/ui/sidebar.c`、`src/input/hotkeys.c` | 最多 10 个槽位，十字线与缩放同步（X / Z） |
+| 方向键移动十字线 | `src/input/hotkeys.c` | Shift 为 5 倍步长 |
+
+### 7.16 之后（路线图，未设计）
 
 - 协作 QC；
 - instacorr；
