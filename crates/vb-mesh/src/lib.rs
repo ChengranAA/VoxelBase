@@ -11,6 +11,8 @@
 //! every voxel face where the mask changes. Vertices are keyed by cell, so
 //! the meshes of neighbouring bricks agree exactly on shared vertices.
 
+pub mod freesurfer;
+pub mod import;
 pub mod render;
 pub mod topology;
 

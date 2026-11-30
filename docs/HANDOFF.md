@@ -617,6 +617,10 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 第二段 · 层卡与 01 LAYERS 页、02 CLUSTER 页 —— 待做。需要：`Viewer` 持有叠加层列表并在 `compose_panes` 里调用 `composite`；命令行 `--overlay FILE`；键位 `[ ] { } U O T ⇧T S A C`。
 - 第三段 · 布局数字键 1–5、方向键走十字线 —— 待做。
 
+**表面格式接口（`codex/surface-formats`）**：先提供 FreeSurfer 二进制三角表面、MGH/MGZ 参考几何，以及 OBJ、ASCII 与二进制 STL 的库读取接口。FreeSurfer 保留顶点编号与有效的内嵌重建几何。普通网格保留文件坐标，由上层显式指定和影像的空间关系。MESH 图层接线留待后续，测试复跑见 [README](../README.md#surface-and-mesh-readers)。
+
+`FreeSurferSubject::open` 可发现单个受试者目录中的左右半球 `white` / `pial` 和常用 MRI 体积，支持按需读取及不完整目录。表面参考几何仍由内嵌信息或调用方指定。
+
 等用户确认的事：
 1. ~~四张画板的方向~~（已认可整体方向，细节随实现逐项再看）。
 2. P1 的范围和先后。
