@@ -340,6 +340,9 @@ const SERIES_SUFFIXES: [&str; 6] = ["bold", "cbv", "dwi", "asl", "timeseries", "
 /// The class of a NIfTI file: 4D from its BIDS suffix or, outside BIDS,
 /// from its header (a few bytes).
 fn nifti_class(path: &Path, name: &Name, bids: bool) -> Class {
+    if let Some(c) = crate::cifti::kind(path) {
+        return c;
+    }
     let suffix = name.suffix.as_deref().unwrap_or("").to_ascii_lowercase();
     if SERIES_SUFFIXES.contains(&suffix.as_str()) {
         return Class::Series4d;
@@ -2066,30 +2069,37 @@ mod tests {
         let mut brik = ramp.clone();
         brik.extend(ramp.iter().map(|b| b.wrapping_mul(2)));
         std::fs::write(root.join("stats+orig.BRIK"), brik).unwrap();
-        touch(&root.join("anat.vmr"));
-        touch(&root.join("sub.dscalar.nii"));
+        let mut vmr = Vec::new();
+        for d in [3u16, 2, 2] {
+            vmr.extend(d.to_le_bytes());
+        }
+        vmr.extend(0u8..12);
+        std::fs::write(root.join("anat.vmr"), vmr).unwrap();
+        touch(&root.join("func.vtc"));
+        crate::cifti::write_test(&root.join("sub.dscalar.nii"), [1.0, 2.0, 3.0]);
         let ws = Workspace::scan(&root);
         let find = |stem: &str| ws.images.iter().find(|e| e.name.stem == stem).unwrap();
         assert_eq!(
             ws.images.len(),
-            4,
+            5,
             "{:?}",
             ws.images.iter().map(|e| &e.name.stem).collect::<Vec<_>>()
         );
         assert_eq!(find("T1").class, Class::Volume);
         assert!(find("T1").issue().is_none());
         assert_eq!(find("stats+orig").class, Class::Series4d);
-        assert_eq!(find("anat").issue().map(|i| i.word), Some("UNSUPPORTED"));
-        assert_eq!(
-            find("sub.dscalar").issue().map(|i| i.word),
-            Some("UNSUPPORTED")
-        );
+        assert!(find("anat").issue().is_none());
+        assert_eq!(find("func").issue().map(|i| i.word), Some("UNSUPPORTED"));
+        assert_eq!(find("sub.dscalar").class, Class::SurfaceMap);
         // Opening: NRRD as a volume; the unsupported file says why.
         let t1 = find("T1");
         let doc = crate::open::open_entry(&t1.path, Some(t1), None, false, None, |_| {}).unwrap();
         assert_eq!(doc.viewer.image.dims(), vb_core::Dims([3, 2, 2]));
         let vmr = find("anat");
-        assert!(crate::open::open_entry(&vmr.path, Some(vmr), None, false, None, |_| {}).is_err());
+        let doc = crate::open::open_entry(&vmr.path, Some(vmr), None, false, None, |_| {}).unwrap();
+        assert_eq!(doc.viewer.image.dims(), vb_core::Dims([3, 2, 2]));
+        let vtc = find("func");
+        assert!(crate::open::open_entry(&vtc.path, Some(vtc), None, false, None, |_| {}).is_err());
         // The AFNI statistic sub-brick becomes the layer.
         let layer = crate::overlays::Layer::open(&root.join("stats+orig.HEAD")).unwrap();
         assert_eq!(layer.volume.data[1], 2.0);

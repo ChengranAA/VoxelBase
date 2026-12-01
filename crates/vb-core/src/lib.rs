@@ -5,8 +5,11 @@
 
 pub mod affine;
 pub mod brick;
+pub mod bv;
 pub mod mgh;
+pub mod minc;
 pub mod nifti;
+pub mod parrec;
 pub mod synthetic;
 pub mod volfmt;
 pub mod volume;

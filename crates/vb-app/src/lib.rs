@@ -7,6 +7,7 @@
 //! replaced without touching behaviour.
 
 pub mod backdrop;
+pub mod cifti;
 pub mod commands;
 mod conflicts;
 pub mod dicom;

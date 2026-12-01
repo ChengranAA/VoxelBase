@@ -9,15 +9,45 @@ use vb_core::Volume;
 
 use crate::files::Issue;
 
-/// Read through `vb_core::volfmt` or MGH (not NIfTI: that has its own
-/// streaming path).
+/// Read here rather than streamed: MGH, `vb_core::volfmt`, MINC 1,
+/// PAR/REC, BrainVoyager VMR.
 pub fn is_other_volume(path: &Path) -> bool {
-    mgh(path) || vb_core::volfmt::detect(path).is_some()
+    mgh(path) || vb_core::volfmt::detect(path).is_some() || own(path).is_some()
 }
 
 fn mgh(path: &Path) -> bool {
     let n = path.to_string_lossy().to_ascii_lowercase();
     n.ends_with(".mgz") || n.ends_with(".mgh")
+}
+
+/// Formats with a reader module of their own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Own {
+    Minc,
+    ParRec,
+    Vmr,
+}
+
+fn own(path: &Path) -> Option<Own> {
+    let n = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if (n.ends_with(".mnc") || n.ends_with(".mnc.gz")) && !hdf5(path) {
+        Some(Own::Minc)
+    } else if n.ends_with(".par") {
+        Some(Own::ParRec)
+    } else if n.ends_with(".vmr") {
+        Some(Own::Vmr)
+    } else {
+        None
+    }
+}
+
+/// MINC 2 files are HDF5 (they start with `\x89HDF`), not read.
+fn hdf5(path: &Path) -> bool {
+    let mut b = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b))
+        .is_ok()
+        && b == *b"\x89HDF"
 }
 
 /// Number of frames (volumes) in a file of any supported format.
@@ -26,6 +56,12 @@ pub fn frames(path: &Path) -> Option<usize> {
         return vb_core::mgh::read_header(path)
             .ok()
             .map(|h| h.frames as usize);
+    }
+    match own(path) {
+        Some(Own::Minc) => return vb_core::minc::read(path, 0).ok().map(|(n, _)| n),
+        Some(Own::ParRec) => return vb_core::parrec::read_header(path).ok().map(|h| h.frames),
+        Some(Own::Vmr) => return Some(1),
+        None => {}
     }
     if vb_core::volfmt::detect(path).is_some() {
         return vb_core::volfmt::read_header(path).ok().map(|h| h.frames);
@@ -40,6 +76,16 @@ pub fn read_frame(path: &Path, k: usize) -> Result<Volume<f32>, String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     if mgh(path) {
         return vb_core::mgh::read_frame(path, k as u32).map_err(|e| err(&e));
+    }
+    match own(path) {
+        Some(Own::Minc) => {
+            return vb_core::minc::read(path, k)
+                .map(|(_, v)| v)
+                .map_err(|e| err(&e));
+        }
+        Some(Own::ParRec) => return vb_core::parrec::read_frame(path, k).map_err(|e| err(&e)),
+        Some(Own::Vmr) => return vb_core::bv::read_vmr(path).map_err(|e| err(&e)),
+        None => {}
     }
     if vb_core::volfmt::detect(path).is_some() {
         return vb_core::volfmt::read_frame(path, k).map_err(|e| err(&e));
@@ -57,6 +103,20 @@ pub fn format_name(path: &Path) -> Option<String> {
             .to_ascii_lowercase()
             .ends_with(".mgz");
         return Some(if z { "MGH · GZIP" } else { "MGH" }.into());
+    }
+    match own(path) {
+        Some(Own::Minc) => return Some("MINC 1".into()),
+        Some(Own::ParRec) => {
+            let w = vb_core::parrec::read_header(path)
+                .ok()
+                .and_then(|h| h.warning);
+            return Some(match w {
+                Some(w) => format!("PAR/REC · {w}"),
+                None => "PAR/REC".into(),
+            });
+        }
+        Some(Own::Vmr) => return Some("BRAINVOYAGER VMR".into()),
+        None => {}
     }
     let f = vb_core::volfmt::detect(path)?;
     let gz = path.to_string_lossy().to_ascii_lowercase().ends_with(".gz");
@@ -81,33 +141,26 @@ pub fn stat_frame(path: &Path) -> usize {
         .unwrap_or(0)
 }
 
+/// The space a format's grid is in, when it is not scanner RAS.
+pub fn space_name(path: &Path) -> Option<&'static str> {
+    (own(path) == Some(Own::Vmr)).then_some("BV SYSTEM")
+}
+
 /// Formats recognised by name but not read yet: listed, never opened.
 pub fn unsupported(path: &Path) -> Option<Issue> {
     let n = path.file_name()?.to_string_lossy().to_ascii_lowercase();
-    const CIFTI: [&str; 6] = [
-        ".dscalar.nii",
-        ".dtseries.nii",
-        ".dlabel.nii",
-        ".pscalar.nii",
-        ".ptseries.nii",
-        ".dconn.nii",
-    ];
+    // Parcellated and connectivity CIFTI (dense ones are surface maps).
+    const CIFTI: [&str; 3] = [".pscalar.nii", ".ptseries.nii", ".dconn.nii"];
     if CIFTI.iter().any(|e| n.ends_with(e)) {
         return Some(Issue::not_yet("CIFTI"));
     }
-    for (ext, name) in [
-        (".vmr", "BRAINVOYAGER"),
-        (".vtc", "BRAINVOYAGER"),
-        (".vmp", "BRAINVOYAGER"),
-        (".srf", "BRAINVOYAGER"),
-        (".smp", "BRAINVOYAGER"),
-        (".mnc", "MINC"),
-        (".mnc.gz", "MINC"),
-        (".par", "PAR/REC"),
-    ] {
+    for ext in [".vtc", ".vmp", ".srf", ".smp"] {
         if n.ends_with(ext) {
-            return Some(Issue::not_yet(name));
+            return Some(Issue::not_yet("BRAINVOYAGER"));
         }
+    }
+    if (n.ends_with(".mnc") || n.ends_with(".mnc.gz")) && hdf5(path) {
+        return Some(Issue::not_yet("MINC 2"));
     }
     None
 }

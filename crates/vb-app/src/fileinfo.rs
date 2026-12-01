@@ -176,6 +176,8 @@ pub fn describe(
                 "SPACE",
                 if issue.is_some() {
                     "—".into()
+                } else if let Some(space) = crate::volumes::space_name(path) {
+                    space.into()
                 } else if crate::volumes::is_other_volume(path) {
                     "SCANNER RAS".into()
                 } else {

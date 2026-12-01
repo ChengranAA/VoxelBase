@@ -331,7 +331,16 @@ impl MeshLayer {
 
     /// Attach a per-vertex map (`lh.thickness`…) read from `path`.
     pub fn load_map(&mut self, path: &Path) -> Result<(), String> {
-        let values = if path
+        let n = self.chunk.positions.len();
+        let values = if crate::cifti::kind(path).is_some() {
+            // The CIFTI surface structure with as many vertices as this.
+            crate::cifti::read(path)?
+                .surfaces
+                .into_iter()
+                .find(|s| s.values.len() == n)
+                .map(|s| s.values)
+                .unwrap_or_default()
+        } else if path
             .to_string_lossy()
             .to_ascii_lowercase()
             .ends_with(".gii")
@@ -374,7 +383,30 @@ impl MeshLayer {
     /// Attach a FreeSurfer annotation (`lh.aparc.annot`).
     pub fn load_annotation(&mut self, path: &Path) -> Result<(), String> {
         let n = self.chunk.positions.len();
-        let colors = if path
+        let colors = if crate::cifti::kind(path).is_some() {
+            let c = crate::cifti::read(path)?;
+            let keys = c
+                .surfaces
+                .into_iter()
+                .find(|s| s.values.len() == n)
+                .map(|s| s.values)
+                .unwrap_or_default();
+            if keys.len() != n {
+                return Err(crate::i18n::tr(
+                    "这个标注的顶点数和表面不一致。",
+                    "This annotation's vertex count does not match the surface.",
+                )
+                .to_owned());
+            }
+            keys.iter()
+                .map(|&k| {
+                    c.labels
+                        .iter()
+                        .find(|(key, _)| k.is_finite() && k != 0.0 && *key == k as i32)
+                        .map_or([0x80, 0x80, 0x80], |(_, rgb)| *rgb)
+                })
+                .collect()
+        } else if path
             .to_string_lossy()
             .to_ascii_lowercase()
             .ends_with(".gii")
@@ -413,6 +445,10 @@ impl MeshLayer {
             return a.colors[i];
         }
         if let Some(m) = &self.map {
+            // No value (a CIFTI's medial wall): the plain surface.
+            if !m.values[i].is_finite() {
+                return [0xC8, 0xC8, 0xC8];
+            }
             let (lo, hi) = m.range;
             let t = ((m.values[i] - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0);
             return vb_render::OverlayMap::Viridis.color(true, t);
@@ -584,6 +620,34 @@ mod tests {
             [[0xFF, 0, 0], [0, 0xFF, 0], [0x80, 0x80, 0x80]]
         );
         assert!(read_annot(&annot, 4).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_dense_cifti_colours_its_hemisphere() {
+        let dir = std::env::temp_dir().join(format!("vb-mesh-cifti-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A tetrahedron: 4 vertices, like the test CIFTI's left cortex.
+        let obj = dir.join("lh.obj");
+        std::fs::write(
+            &obj,
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 2 3\nf 1 2 4\nf 1 3 4\nf 2 3 4\n",
+        )
+        .unwrap();
+        let mut m = MeshLayer::open(&obj).unwrap();
+        m.set_align(Align::File, &Affine::IDENTITY);
+        let ds = dir.join("a.dscalar.nii");
+        crate::cifti::write_test(&ds, [1.0, 2.0, 3.0]);
+        m.load_map(&ds).unwrap();
+        let map = m.map.as_ref().unwrap();
+        assert_eq!(map.values[2], 2.0);
+        assert!(map.values[1].is_nan());
+        let dl = dir.join("a.dlabel.nii");
+        crate::cifti::write_test(&dl, [0.0, 2.0, 0.0]);
+        m.load_annotation(&dl).unwrap();
+        assert_eq!(m.vertex_color(2), [255, 0, 0]);
+        assert_eq!(m.vertex_color(0), [0x80, 0x80, 0x80]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

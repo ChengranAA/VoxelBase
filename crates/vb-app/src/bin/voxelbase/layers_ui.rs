@@ -170,7 +170,9 @@ impl VoxelBase {
     ) -> bool {
         use vb_app::files::Class;
         let lower = path.to_string_lossy().to_ascii_lowercase();
-        let annot = lower.ends_with(".annot") || lower.ends_with(".label.gii");
+        let annot = lower.ends_with(".annot")
+            || lower.ends_with(".label.gii")
+            || lower.ends_with(".dlabel.nii");
         let result: Result<String, String> = match class {
             Class::Surface | Class::Mesh => self.add_mesh(path),
             Class::SurfaceMap => self.attach_to_surface(path, false),
@@ -247,7 +249,14 @@ impl VoxelBase {
         let hemi = if right { "rh." } else { "lh." };
         // The loaded surface with as many vertices as the map has values,
         // else one of the same hemisphere.
-        let count = if gifti {
+        // CIFTI: any of its surface structures' vertex counts.
+        let cifti_counts: Vec<usize> = vb_app::cifti::kind(path)
+            .and_then(|_| vb_app::cifti::read(path).ok())
+            .map(|c| c.surfaces.iter().map(|s| s.values.len()).collect())
+            .unwrap_or_default();
+        let count = if !cifti_counts.is_empty() {
+            None
+        } else if gifti {
             vb_mesh::gifti::read_gifti(path)
                 .ok()
                 .and_then(|g| g.arrays.first().map(Vec::len))
@@ -259,6 +268,11 @@ impl VoxelBase {
         let find = |v: &Viewer| {
             count
                 .and_then(|n| v.meshes.iter().position(|m| m.vertices() == n))
+                .or_else(|| {
+                    v.meshes
+                        .iter()
+                        .position(|m| cifti_counts.contains(&m.vertices()))
+                })
                 .or_else(|| {
                     v.meshes.iter().position(|m| {
                         m.name.starts_with(hemi)
