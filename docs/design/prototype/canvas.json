@@ -369,6 +369,13 @@
       "h": 560,
       "title": "Pager tiles · 页签格子的内部",
       "is_interactive": true
+    },
+    "Flows.dc.html": {
+      "x": 0,
+      "y": 18560,
+      "w": 1440,
+      "h": 1360,
+      "title": "Flows · 动线与看法"
     }
   },
   "createdOnFiles": {
@@ -451,6 +458,14 @@
       "w": 240,
       "x": 0,
       "y": 16900
+    },
+    "t10": {
+      "kind": "title1",
+      "maxW": 4480,
+      "text": "Flows — open for a purpose, not for a file",
+      "w": 240,
+      "x": 0,
+      "y": 18300
     }
   },
   "order": [
@@ -502,7 +517,8 @@
     "FolderMotion.dc.html",
     "Pager.dc.html",
     "Formats.dc.html",
-    "PagerTiles.dc.html"
+    "PagerTiles.dc.html",
+    "Flows.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

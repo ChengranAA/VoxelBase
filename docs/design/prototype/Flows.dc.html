@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Flows</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1360px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 30px">
+
+  <!-- Statement -->
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">FLOWS · 动线：人打开它，是为了做一件事</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 860px">打开时只有影像。分割、统计图、功能像都在旁边等着，你要才进来；要做哪件事，就换一种“看法”。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">NOW · 现在的问题</span>
+      <span>打开影像会按特异度自动叠上一个分割（7T 分割平台时代的默认）。只想看图、看覆盖、看统计的人，一进来就被一层颜色挡住。</span>
+    </div>
+  </header>
+
+  <!-- Look first, add later -->
+  <section style="display: flex; gap: 28px">
+    <div style="width: 300px; flex: none; display: flex; flex-direction: column; gap: 10px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">01 · LOOK FIRST · 先看后加</span>
+      <span style="font-size: 14px; line-height: 1.6; color: #D6D8D8">打开只带影像。找到的配套文件在层卡最下面排成一行“在旁边”，不加载、不着色。点一下或按 L 才叠上来。</span>
+      <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">拿起笔刷时，没有分割就载入“在旁边”里最匹配的一个（没有就新建），编辑不多一步。</span>
+      <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">同一个文件夹记住上次的看法：昨天在 EDIT，今天打开仍在 EDIT，分割也跟着回来。</span>
+    </div>
+    <div style="flex: 1; display: flex; gap: 16px; min-width: 0">
+      <sc-for list="{{states}}" as="s" hint-placeholder-count="2">
+        <div style="flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: {{s.tc}}">{{s.tag}}</span>
+          <div style="display: flex; gap: 10px; padding: 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: #0A0A0A">
+            <div style="position: relative; width: 250px; height: 250px; flex: none; border-radius: 4px; overflow: hidden; background: #000">
+              <img src="assets/real-axial.png" style="width: 100%; height: 100%; object-fit: cover; display: block; filter: grayscale(1) contrast(1.1)">
+              <div style="position: absolute; inset: 0; background: {{s.ov}}; mix-blend-mode: screen"></div>
+            </div>
+            <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em">
+              <span style="color: #858787; letter-spacing: 0.1em">LAYERS</span>
+              <sc-for list="{{s.on}}" as="r" hint-placeholder-count="2">
+                <span style="display: flex; gap: 6px; align-items: center; color: #F4F4F4"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{r.c}}"></span>{{r.t}}</span>
+              </sc-for>
+              <span style="flex: 1"></span>
+              <span style="color: #858787; letter-spacing: 0.1em; border-top: 1px dashed rgba(255,255,255,0.14); padding-top: 6px">{{s.asideTitle}}</span>
+              <sc-for list="{{s.aside}}" as="r" hint-placeholder-count="3">
+                <span style="display: flex; gap: 6px; align-items: center; color: #9B9D9D"><span style="width: 6px; height: 6px; border-radius: 50%; border: 1px solid #858787; box-sizing: border-box"></span>{{r}}</span>
+              </sc-for>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{s.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- Lenses -->
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: baseline; gap: 16px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">02 · LENSES · 看法</span>
+      <span style="font-size: 13px; color: #B1B3B3">一种看法 = 叠什么 + 怎么画 + 用哪种布局 + 检查器开哪页。它是一套预设，不是模式：进来后照常手动增减，随时回到 LOOK。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px">
+      <sc-for list="{{lenses}}" as="l" hint-placeholder-count="6">
+        <div style="display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px; border: 1px solid {{l.bd}}; background: #0A0A0A">
+          <div style="display: flex; align-items: baseline; justify-content: space-between">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px; letter-spacing: 0.04em">{{l.name}}</span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{l.state}}</span>
+          </div>
+          <div style="position: relative; height: 150px; border-radius: 4px; overflow: hidden; background: #000">
+            <img src="assets/real-axial.png" style="width: 100%; height: 100%; object-fit: cover; display: block; filter: grayscale(1) contrast(1.1); opacity: {{l.dim}}">
+            <div style="position: absolute; inset: 0; background: {{l.ov}}; mix-blend-mode: screen"></div>
+          </div>
+          <span style="font-size: 13px; line-height: 1.45">{{l.goal}}</span>
+          <sc-for list="{{l.rows}}" as="r" hint-placeholder-count="4">
+            <div style="display: flex; flex-direction: column; gap: 2px">
+              <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{r.k}}</span>
+              <span style="font-size: 11.5px; line-height: 1.45; color: #B1B3B3">{{r.v}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- Entry + open questions -->
+  <section style="display: flex; gap: 28px">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 10px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">03 · WHERE · 在哪里换看法</span>
+      <sc-for list="{{entries}}" as="e" hint-placeholder-count="3">
+        <div style="display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,0.06)">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.06em">{{e.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{e.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="width: 560px; flex: none; display: flex; flex-direction: column; gap: 10px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">04 · TO DECIDE · 待你决定</span>
+      <sc-for list="{{questions}}" as="q" hint-placeholder-count="2">
+        <div style="display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 8px; border: 1px dashed rgba(255,255,255,0.18)">
+          <span style="font-size: 13px">{{q.q}}</span>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="2">
+            <span style="font-size: 12px; line-height: 1.5; color: {{o.c}}; display: flex; gap: 8px"><span style="font-family: 'Geist Mono', monospace; flex: none">{{o.m}}</span>{{o.t}}</span>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- Rules -->
+  <section style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: auto">
+    <sc-for list="{{rules}}" as="r" hint-placeholder-count="4">
+      <div style="display: flex; gap: 12px; align-items: baseline">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px; color: #858787">{{r.n}}</span>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span style="font-size: 13px">{{r.title}}</span>
+          <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{r.text}}</span>
+        </div>
+      </div>
+    </sc-for>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1360}}'>
+class Component extends DCLogic {
+  data() {
+    const none = 'transparent';
+    const fill = 'radial-gradient(ellipse 30% 22% at 46% 52%, rgba(255,92,92,0.55) 0 98%, transparent 100%), radial-gradient(ellipse 12% 16% at 64% 40%, rgba(92,160,255,0.5) 0 98%, transparent 100%)';
+    const ring = 'radial-gradient(ellipse 30% 22% at 46% 52%, transparent 0 93%, rgba(255,110,110,0.95) 94% 99%, transparent 100%), radial-gradient(ellipse 12% 16% at 64% 40%, transparent 0 86%, rgba(110,170,255,0.95) 88% 98%, transparent 100%)';
+    const slab = 'linear-gradient(180deg, transparent 0 22%, rgba(255,255,255,0.10) 22% 30%, rgba(255,255,255,0.22) 30% 58%, rgba(255,255,255,0.10) 58% 66%, transparent 66%), linear-gradient(180deg, transparent 0 21.6%, rgba(255,255,255,0.8) 21.6% 22.2%, transparent 22.2% 65.8%, rgba(255,255,255,0.8) 65.8% 66.4%, transparent 66.4%)';
+    const blobs = 'radial-gradient(circle at 34% 38%, rgba(255,170,60,0.85) 0 4%, rgba(255,80,40,0.45) 6%, transparent 10%), radial-gradient(circle at 66% 60%, rgba(255,170,60,0.75) 0 3%, rgba(255,80,40,0.4) 5%, transparent 8%), radial-gradient(circle at 52% 72%, rgba(80,150,255,0.6) 0 3%, transparent 6%)';
+    const cross = 'linear-gradient(90deg, transparent 0 49.7%, rgba(255,255,255,0.5) 49.7% 50.3%, transparent 50.3%), linear-gradient(180deg, transparent 0 49.7%, rgba(255,255,255,0.5) 49.7% 50.3%, transparent 50.3%)';
+    const states = [
+      { tag: 'NOW · 现在：打开即叠分割', tc: '#9B9D9D', ov: fill,
+        on: [{ t: 'T1w', c: '#F4F4F4' }, { t: 'SEG · desc-rim', c: '#FF5C5C' }],
+        asideTitle: 'ASIDE · 在旁边', aside: ['—'],
+        note: '想看覆盖、看统计的人得先找到眼睛把它关掉。' },
+      { tag: 'PROPOSED · 建议：只有影像，其余在旁边', tc: '#F4F4F4', ov: none,
+        on: [{ t: 'T1w', c: '#F4F4F4' }],
+        asideTitle: 'ASIDE · 在旁边 · L', aside: ['SEG · desc-rim · desc-aseg', 'STAT · zstat1', 'FUNC · 3 RUNS'],
+        note: '“在旁边”只是名字，不读数据，所以不拖慢打开。' },
+    ];
+    const lenses = [
+      { name: 'LOOK', state: 'DEFAULT', bd: 'rgba(255,255,255,0.35)', dim: 1, ov: none, goal: '只看影像：质量、伪影、方向。',
+        rows: [{ k: 'LAYERS', v: '只有影像' }, { k: 'LAYOUT', v: '上次的布局' }, { k: 'OFFERED', v: '永远' }] },
+      { name: 'ALIGN', state: 'NEW', bd: 'rgba(255,255,255,0.10)', dim: 1, ov: ring, goal: '检查分割和解剖对不对得上。',
+        rows: [{ k: 'LAYERS', v: '分割画成 1px 轮廓，不填色' }, { k: 'LAYOUT', v: '2×2；PAIR 可比两版分割' }, { k: 'KEYS', v: '按住一个键闪回原图（键位待定，空格已是快捷环）；K 看邻层' }, { k: 'OFFERED', v: '有分割时' }] },
+      { name: 'COVERAGE', state: 'NEW', bd: 'rgba(255,255,255,0.10)', dim: 0.8, ov: slab, goal: '功能像覆盖了哪里、漏了哪里。',
+        rows: [{ k: 'LAYERS', v: '每个 run 的视野换到解剖空间画成框；叠出覆盖次数（灰阶）' }, { k: 'LAYOUT', v: '1+3，大图是 3D，看 slab 的位置' }, { k: 'PAGE', v: 'FILE：各 run 的视野与漏掉的区域' }, { k: 'OFFERED', v: '有 4D / 功能像时' }] },
+      { name: 'STATS', state: 'P1', bd: 'rgba(255,255,255,0.10)', dim: 0.85, ov: blobs, goal: '看统计图：阈值、聚类、峰值。',
+        rows: [{ k: 'LAYERS', v: '统计图作图层，阈值按上次' }, { k: 'PAGE', v: 'LAYERS · CLUSTER' }, { k: 'OFFERED', v: '有统计图时' }] },
+      { name: 'TIME', state: 'P2', bd: 'rgba(255,255,255,0.10)', dim: 1, ov: cross, goal: '看时间序列与数据质量。',
+        rows: [{ k: 'LAYERS', v: '平均像作底图' }, { k: 'DRAWER', v: '时间抽屉开在 TRACE / CARPET' }, { k: 'OFFERED', v: '打开的是 4D 时' }] },
+      { name: 'EDIT', state: 'NOW', bd: 'rgba(255,255,255,0.10)', dim: 1, ov: fill, goal: '修改分割。',
+        rows: [{ k: 'LAYERS', v: '分割填色；拿起笔刷就进来' }, { k: 'PAGE', v: '笔卡 · 标签表' }, { k: 'OFFERED', v: '永远（没有就新建）' }] },
+    ];
+    const entries = [
+      { k: 'START · 被试卡', v: '被试卡下面一行点阵小字列出这个被试做得到的看法（LOOK · ALIGN · COVERAGE …），点哪个就带着它打开；直接点文件 = LOOK。' },
+      { k: 'LAYER CARD · 层卡', v: '“在旁边”一行的末尾给出可用的看法；只有一种可用时不出现。' },
+      { k: '⌘K · 看法 ›', v: '列出全部看法；不可用的写明缺什么（“需要功能像”）。' },
+      { k: 'TITLE · 标题', v: '当前看法写在窗口标题条的文件名后面，LOOK 时不写。' },
+    ];
+    const questions = [
+      { q: '看法从哪里来？', opts: [
+        { m: 'A', t: '打开时一律 LOOK，界面按文件给出可用的看法，你点了才换（我推荐：不打扰，也不用先回答问题）', c: '#F4F4F4' },
+        { m: 'B', t: '开始页先选“这次要做什么”，再打开', c: '#9B9D9D' },
+      ] },
+      { q: '自动载入分割怎么处理？', opts: [
+        { m: 'A', t: '去掉；记住文件夹上次的看法来代替（我推荐）', c: '#F4F4F4' },
+        { m: 'B', t: '留作 ⌘K 里的开关，默认关', c: '#9B9D9D' },
+      ] },
+    ];
+    const rules = [
+      { n: '1', title: '打开只带影像', text: '别的文件只报名字，不读、不着色。' },
+      { n: '2', title: '看法是预设，不是模式', text: '进来后什么都能手动改；离开看法不丢东西。' },
+      { n: '3', title: '只给做得到的', text: '没有功能像就不出现 COVERAGE；不出现灰掉的按钮。' },
+      { n: '4', title: '记住上次', text: '每个文件夹记住看法、阈值、布局，第二次打开直接接着做。' },
+    ];
+    return { states, lenses, entries, questions, rules };
+  }
+}
+</script>
+</body>
+</html>

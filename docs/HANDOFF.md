@@ -197,6 +197,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | ChartMotion · 图表动效与交互 | ARRIVE 显影、MORPH 换形、LINK 与影像联动、UPDATE 滑动与等待 | 待确认 |
 | ChartSystem · 图表规范 | 经过校验的图表色板、图元、所在层级、数字格式、可读性 | 待确认 |
 | Formats · 文件格式与被试 | 第二版：被试视图（同一被试的 BIDS / FreeSurfer / fMRIPrep / DICOM / 我们的分割归在一起）、配方换被试、DICOM / FS / 文件夹三种打开方式、08 FILE 页、次级菜单与导出、保存位置（§7.26） | 方向已定，细节待确认 |
+| Flows · 动线与看法 | 打开只带影像，其余“在旁边”；六种看法 LOOK / ALIGN / COVERAGE / STATS / TIME / EDIT；在哪里换看法；两个待决问题（§7.27） | 待用户确认 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -675,6 +676,16 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
   - 真实数据验证（2026-12-01，没有下载任何东西）：本机已有 NiBabel 测试数据（presurfer 工具环境里）、AFNI 模板、BrainVoyager 自带模板与示例被试，以及 ANTs / MRtrix / FreeSurfer / AFNI 转换工具。`tests/real_readers.rs` 五个可选测试全过，修了五个真实错误（formats.md §8 F13 一行列出）。其中 **BrainVoyager 左右反了**：以前打开的 VMR / VTC / VMP / SRF 都是镜像的。BrainVoyager 三种体积格式另与本机的 bvbabel 逐值对照（VTC 由 bvbabel 用真实 BOLD 写出）。CIFTI 另用 Connectome Workbench 的真实文件对照（用户同意下载 nitest-cifti2，约 4 MB），修了 dlabel 多张标签表被合并的问题。
   - 已修：`vb-sync` 的 `edits_made_offline_reach_everyone_after_reconnect` 偶发失败。原因是客户端先改确认序号、后发事件，测试在两者之间读到不一致的状态；现在两者在同一把锁里一起改（并发 120 次全过，修前 30 次失败 15 次）。
 - 新动画卡 `row.arrive`（重扫发现的新行每 ¼ 拍落位，输入即结束）。
+
+### 7.27 动线与看法（设计待确认，2026-12-01）
+
+用户 2026-12-01：要想动线。浏览时可能不需要显示分割，保存的分割不需要自动载入；人们打开软件有不同用法（查看分割对齐、查看功能覆盖……），目的是用更好的交互给人一个漂亮好用的工具。
+
+画板 `Flows`（已发布到画布）：
+- 先看后加：打开只带影像；配套文件（分割、统计图、功能 run）在层卡底部“在旁边”只列名字，点一下或按 L 才叠上。拿起笔刷时自动载入最匹配的分割（没有就新建）。
+- 看法（LENS）是预设不是模式：LOOK（默认）、ALIGN（分割画成轮廓，闪回原图，PAIR 比两版）、COVERAGE（功能 run 视野换到解剖空间画框，叠出覆盖次数，3D 看 slab）、STATS、TIME、EDIT。只提供当前被试做得到的。
+- 入口：开始页被试卡、层卡“在旁边”行末、⌘K“看法 ›”；当前看法写在标题条。每个文件夹记住上次的看法。
+- 待用户决定：① 看法一律打开后再换（推荐）还是开始页先选；② 自动载入分割去掉、靠“记住上次”代替（推荐），还是留作 ⌘K 开关默认关。ALIGN 的闪回键待定（空格已是快捷环）。
 
 ### 7.26 检查器页签（已实现，2026-11-30）
 
