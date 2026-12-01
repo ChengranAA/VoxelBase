@@ -448,6 +448,13 @@
       "w": 1440,
       "h": 1820,
       "title": "Volume3D · 没有分割的 3D、切开、多被试对比"
+    },
+    "InstaCorr.dc.html": {
+      "x": 16720,
+      "y": 18560,
+      "w": 1440,
+      "h": 1900,
+      "title": "InstaCorr · 两种情形、入口、种子与设置"
     }
   },
   "createdOnFiles": {
@@ -600,7 +607,8 @@
     "LayoutBar.dc.html",
     "LayoutGlyphs.dc.html",
     "MainView.dc.html",
-    "Volume3D.dc.html"
+    "Volume3D.dc.html",
+    "InstaCorr.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"
