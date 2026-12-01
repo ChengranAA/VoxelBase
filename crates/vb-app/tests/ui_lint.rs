@@ -1602,6 +1602,9 @@ fn layers_and_clusters() {
                 a.rest();
             });
             problems.extend(lint(&d, &format!("{ctx} · layout {name}")));
+            if d.of("Region").any(|p| p.id == "compact-screen") || d.of("Image").next().is_none() {
+                problems.push(format!("{ctx}: layout {name} left the workspace"));
+            }
         }
     }
     report(problems);
@@ -2116,4 +2119,123 @@ fn motion_traces() {
     problems.extend(golden_trace("fold.turn", &trace_text(&turn)));
     problems.extend(found.into_inner());
     report(problems);
+}
+
+/// Screenshots of the new states for a person to look at
+/// (`VB_GALLERY=<dir>`; not a check).
+#[test]
+fn gallery() {
+    let Some(out) = std::env::var_os("VB_GALLERY").map(PathBuf::from) else {
+        return;
+    };
+    if !enabled() {
+        return;
+    }
+    std::fs::create_dir_all(&out).unwrap();
+    let save = |app: &App, name: &str| {
+        app.settle();
+        app.capture()
+            .save_png(out.join(format!("{name}.png")))
+            .unwrap();
+    };
+    // DICOM folder with an issue row, navigator open, 08 page of the issue.
+    use vb_app::dicom::testdata::{Slice, stack, write};
+    let dir = scratch("gallery-dicom");
+    let root = dir.join("P0142");
+    stack(&root.join("t1"), "1.2.3.2", 2, "t1_mprage_sag");
+    stack(&root.join("t2"), "1.2.3.3", 3, "t2_space");
+    for (i, o) in ["1\\0\\0\\0\\1\\0", "1\\0\\0\\0\\0\\1"]
+        .into_iter()
+        .enumerate()
+    {
+        write(
+            &root.join(format!("loc_{i}.dcm")),
+            &Slice {
+                series: "1.2.3.1",
+                number: 1,
+                description: "localizer",
+                orientation: o,
+                instance: i as i32 + 1,
+                ..Slice::default()
+            },
+        );
+    }
+    let run = scratch_lang("gallery-dicom-run", "zh");
+    let app = App::launch((1440, 900), &[root.to_str().unwrap()], &run);
+    app.settle();
+    app.after(|a| a.key("grave"));
+    save(&app, "dicom-navigator");
+    let d = app.settle();
+    if let Some(b) = d.button("file-0").map(|p| p.b) {
+        let (x, y) = b.centre();
+        app.after(|a| a.click(x, y));
+        save(&app, "dicom-issue-file-page");
+    }
+    let d = app.settle();
+    if let Some(b) = d.button("file-1").map(|p| p.b) {
+        let (x, y) = (b.x + b.w - 15.0, b.y + b.h / 2.0);
+        app.after(|a| a.click(x, y));
+        let d = app.settle();
+        if let Some(e) = d.button("fm-export").map(|p| p.b) {
+            let (x, y) = e.centre();
+            app.after(|a| a.click(x, y));
+        }
+        save(&app, "file-menu-export");
+    }
+    drop(app);
+    // Layers: a z map over the phantom, pages and arrangements.
+    let dir = scratch("gallery-layers");
+    let image = dir.join("sub-01_T1w.nii.gz");
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &img).unwrap();
+    let mut z = img.clone();
+    let c = [48.0f32, 48.0, 40.0];
+    for (i, v) in z.data.iter_mut().enumerate() {
+        let (x, y, k) = (
+            (i % 96) as f32,
+            ((i / 96) % 96) as f32,
+            (i / (96 * 96)) as f32,
+        );
+        let d = (x - c[0] - 12.0).powi(2) + (y - c[1]).powi(2) + (k - c[2]).powi(2);
+        let e = (x - c[0] + 14.0).powi(2) + (y - c[1] - 6.0).powi(2) + (k - c[2]).powi(2);
+        *v = 8.0 * (-d / 60.0).exp() - 5.0 * (-e / 40.0).exp();
+    }
+    let stat = dir.join("task-motor_zstat1.nii.gz");
+    vb_core::nifti::write_volume(&stat, &z).unwrap();
+    let run = scratch_lang("gallery-layers-run", "zh");
+    let app = App::launch(
+        (1440, 900),
+        &[image.to_str().unwrap(), "--overlay", stat.to_str().unwrap()],
+        &run,
+    );
+    let mut d = app.settle();
+    for _ in 0..20 {
+        if d.button("page-11").is_some() {
+            break;
+        }
+        d = app.after(|a| a.rest());
+    }
+    save(&app, "layers-rest");
+    for page in ["page-11", "page-12", "page-8"] {
+        if let Some(b) = app.settle().button(page).map(|p| p.b) {
+            let (x, y) = b.centre();
+            app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            save(&app, &format!("layers-{page}"));
+        }
+    }
+    for (k, name) in [
+        ("2", "main"),
+        ("4", "montage"),
+        ("5", "pair"),
+        ("1", "quad"),
+    ] {
+        app.after(|a| {
+            a.key(k);
+            a.rest();
+        });
+        save(&app, &format!("layout-{name}"));
+    }
 }

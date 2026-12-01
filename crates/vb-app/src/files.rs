@@ -1014,11 +1014,17 @@ impl Workspace {
         let entry = if directory {
             // The subject of the first image still to do, at its default
             // underlay (formats.md §4A).
+            // Never an entry that cannot be opened (a localizer in mixed
+            // planes, a format not read yet).
             let first = ws
                 .images
                 .iter()
-                .find(|e| e.source.is_work() && e.edited().is_none())
-                .or(ws.images.iter().find(|e| e.class.opens()));
+                .filter(|e| e.issue().is_none())
+                .find(|e| e.source.is_work() && e.class.opens() && e.edited().is_none())
+                .or(ws
+                    .images
+                    .iter()
+                    .find(|e| e.issue().is_none() && e.class.opens()));
             match first {
                 Some(e) if ws.is_bids() && !e.subject.is_empty() => ws
                     .suggest_underlay(&e.subject)

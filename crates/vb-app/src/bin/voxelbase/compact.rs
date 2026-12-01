@@ -194,7 +194,9 @@ fn fits(layout: &Layout, margin: f64) -> bool {
     let (need_w, need_h) = WORKSPACE_MIN;
     width >= need_w + margin
         && height >= need_h + margin
-        && layout.panes.iter().all(|(_, pane)| {
+        // Panes an arrangement leaves out (single, montage, pair) are
+        // empty on purpose.
+        && layout.panes.iter().filter(|(_, pane)| pane.w > 0).all(|(_, pane)| {
             f64::from(pane.w) / scale >= 96.0 + margin && f64::from(pane.h) / scale >= 96.0 + margin
         })
 }

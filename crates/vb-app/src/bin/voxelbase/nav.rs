@@ -1246,7 +1246,11 @@ impl VoxelBase {
             // DICOM: the geometry is the context (176 SL · 1.0).
             _ => (
                 e.name.stem.clone(),
-                e.dicom.as_ref().map_or_else(String::new, |s| s.geometry()),
+                // A series that cannot open says why instead.
+                e.dicom
+                    .as_ref()
+                    .filter(|_| e.issue().is_none())
+                    .map_or_else(String::new, |s| s.geometry()),
             ),
         };
         let dicom_row = e.dicom.is_some();
@@ -1267,6 +1271,7 @@ impl VoxelBase {
             .rounded(px(4.0))
             .cursor_pointer();
         let line1 = div()
+            .relative()
             .flex()
             .items_center()
             .gap(px(8.0))
@@ -1331,6 +1336,13 @@ impl VoxelBase {
                     10.0,
                 )
                 .flex_none()
+                // Over the right end of the row: hidden, it takes no room
+                // from the name.
+                .absolute()
+                .right(px(28.0))
+                .px(px(6.0))
+                .rounded(px(3.0))
+                .bg(c(SURFACE))
                 .text_color(c(TEXT))
                 .opacity(0.0)
                 .group_hover(SharedString::from(format!("file-{i}")), |s| s.opacity(1.0))
