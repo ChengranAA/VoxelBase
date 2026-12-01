@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Surfaces and depth</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1080px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">P3 · SURFACES &amp; DEPTH · 表面与分层</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">同一张统计图，换三种看法：贴在皮层表面上、沿皮层深度展开、一个成分一个成分地翻。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">ALREADY · 已经有的</span>
+      <span>表面轮廓（MESH 图层在切片上画 1px 线）、3D 表面按 thickness / curv / annot 着色、CORTEX 页的等体积分层。P3 只补下面三件。</span>
+    </div>
+  </header>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; flex: 1; min-height: 0">
+    <sc-for list="{{parts}}" as="p" hint-placeholder-count="3">
+      <div style="display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: #0A0A0A">
+        <div style="display: flex; align-items: baseline; justify-content: space-between">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px; letter-spacing: 0.04em">{{p.name}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{p.tier}}</span>
+        </div>
+        <span style="font-size: 14px; line-height: 1.5">{{p.goal}}</span>
+        <div style="position: relative; height: 230px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.08); background: #000; overflow: hidden">
+          <div style="position: absolute; inset: 0; background-image: {{p.art}}; background-size: {{p.size}}; background-position: center; background-repeat: {{p.rep}}"></div>
+          <div style="position: absolute; left: 10px; right: 10px; bottom: 8px; display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #858787">
+            <span>{{p.capL}}</span><span>{{p.capR}}</span>
+          </div>
+        </div>
+        <sc-for list="{{p.rows}}" as="r" hint-placeholder-count="5">
+          <div style="display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px">
+            <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787; padding-top: 2px">{{r.k}}</span>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.v}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </sc-for>
+  </section>
+
+  <section style="display: flex; gap: 28px">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">TO DECIDE · 待你决定</span>
+      <sc-for list="{{questions}}" as="q" hint-placeholder-count="3">
+        <span style="font-size: 12px; line-height: 1.6; color: #D6D8D8"><span style="font-family: 'Geist Mono', monospace; color: #858787">{{q.n}}  </span>{{q.t}}</span>
+      </sc-for>
+    </div>
+    <div style="width: 460px; display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">ORDER · 建议顺序</span>
+      <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">先 DEPTH（7T 分层最常用，分层与图层都已就绪），再 ON SURFACE（复用 MESH 的着色），最后 COMPONENTS（需要新读 melodic 的混合矩阵）。</span>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    // A cortex-like band with warm overlay blobs on it, grey elsewhere.
+    const surface = 'radial-gradient(circle at 38% 42%, rgba(255,170,60,0.95) 0 5%, rgba(255,80,40,0.5) 9%, transparent 14%), radial-gradient(circle at 63% 58%, rgba(255,170,60,0.85) 0 4%, rgba(255,80,40,0.45) 7%, transparent 11%), radial-gradient(circle at 55% 30%, rgba(80,150,255,0.7) 0 3%, transparent 7%), radial-gradient(ellipse 40% 34% at 50% 48%, #5a5c5c 0 60%, #3a3c3c 85%, transparent 100%)';
+    // Depth profile as dots: a rising curve across 12 depth bins.
+    const ys = [70, 66, 61, 55, 50, 46, 43, 41, 42, 45, 52, 60];
+    const prof = ys.map((y, i) => `radial-gradient(circle at ${10 + i * 7.3}% ${y}%, #F4F4F4 0 3px, transparent 3.5px)`).join(', ')
+      + ', ' + ys.map((y, i) => `radial-gradient(circle at ${10 + i * 7.3}% ${y - 8}%, rgba(255,255,255,0.3) 0 1.5px, transparent 2px), radial-gradient(circle at ${10 + i * 7.3}% ${y + 8}%, rgba(255,255,255,0.3) 0 1.5px, transparent 2px)`).join(', ');
+    // Components: a strip of small map tiles, one highlighted.
+    const comps = 'linear-gradient(90deg, transparent 0 41%, rgba(255,255,255,0.9) 41% 41.4%, transparent 41.4% 58.6%, rgba(255,255,255,0.9) 58.6% 59%, transparent 59%), radial-gradient(circle at 50% 45%, rgba(255,170,60,0.9) 0 6%, transparent 12%), radial-gradient(circle at 20% 45%, rgba(255,170,60,0.45) 0 5%, transparent 10%), radial-gradient(circle at 80% 45%, rgba(80,150,255,0.5) 0 5%, transparent 10%), radial-gradient(ellipse 13% 22% at 20% 45%, #333 0 98%, transparent 100%), radial-gradient(ellipse 13% 22% at 50% 45%, #444 0 98%, transparent 100%), radial-gradient(ellipse 13% 22% at 80% 45%, #333 0 98%, transparent 100%)';
+    const parts = [
+      { name: 'ON SURFACE', tier: 'T2 · 图层卡一行', goal: '把当前统计图贴到 3D 皮层表面上。',
+        art: surface, size: 'auto', rep: 'no-repeat', capL: 'LH · PIAL', capR: 'ZSTAT1 ≥ 3.1',
+        rows: [
+          { k: 'SAMPLE', v: '每个顶点沿 white → pial 取 6 个点求平均（不是只取顶点处），所以 7T 薄皮层不会只看到一层。' },
+          { k: 'COLOUR', v: '与切片同一色图、同一阈值；阈值以下露出曲率灰度。阈值一拖，切片与表面在同一帧更新。' },
+          { k: 'WHERE', v: '层卡多一行 SURFACE（只在有表面图层时出现）：选哪个表面、开或关。' },
+          { k: 'NOT', v: '不做重采样到 fsaverage、不做表面平滑：那是分析，不是浏览。' },
+        ] },
+      { name: 'DEPTH', tier: 'T2 · CORTEX 页', goal: '十字线附近一片皮层里，统计值随深度怎样变化。',
+        art: prof, size: 'auto', rep: 'no-repeat', capL: 'WM  0', capR: '1  CSF',
+        rows: [
+          { k: 'REGION', v: '十字线周围半径 r 内的灰质体素（r = 3 / 5 / 10 mm，默认 5）；也可以用当前标签。' },
+          { k: 'BINS', v: '按等体积分层的深度分 N 段（跟 CORTEX 页的层数，默认 12）；每段一个白点 = 平均值，上下灰点 = ±1 SE。' },
+          { k: 'LIVE', v: '十字线移动、阈值或图层改变时重算（后台线程，等的时候是 BREATH 点阵波）。' },
+          { k: 'EXPORT', v: '次级菜单“导出剖面 CSV”：depth, mean, se, n。' },
+        ] },
+      { name: 'COMPONENTS', tier: 'T2 · 图层模式', goal: '一个成分一个成分地看 ICA（MELODIC）结果，并标信号或噪声。',
+        art: comps, size: 'auto', rep: 'no-repeat', capL: 'IC 07 / 42', capR: 'S · N · ?',
+        rows: [
+          { k: 'OPEN', v: 'melodic_IC.nii.gz 作为图层打开时，层卡变成成分模式：当前 IC 编号 / 总数。' },
+          { k: 'STEP', v: '翻上一个/下一个成分（键位待定：[ ] 已是“换图层”）。' },
+          { k: 'LABEL', v: 'S 信号、N 噪声、? 不确定；存成旁边的 labels.txt（FIX 的格式），不改原文件。' },
+          { k: 'TIME', v: '找到 melodic_mix 时，时间抽屉 TRACE 显示该成分的时间曲线与功率谱。' },
+        ] },
+    ];
+    const questions = [
+      { n: '1', t: 'ON SURFACE 的取样：沿 white → pial 平均（推荐），还是只取 mid-thickness 一层？' },
+      { n: '2', t: 'DEPTH 的区域：默认十字线周围 5 mm 球（推荐），还是默认当前标签？' },
+      { n: '3', t: 'COMPONENTS 翻页的键：⌥[ ⌥]（推荐），还是 < >（与 4D 逐帧 , . 相邻，容易按错）？' },
+    ];
+    return { parts, questions };
+  }
+}
+</script>
+</body>
+</html>

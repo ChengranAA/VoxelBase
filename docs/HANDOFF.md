@@ -199,6 +199,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | Formats · 文件格式与被试 | 第二版：被试视图（同一被试的 BIDS / FreeSurfer / fMRIPrep / DICOM / 我们的分割归在一起）、配方换被试、DICOM / FS / 文件夹三种打开方式、08 FILE 页、次级菜单与导出、保存位置（§7.26） | 方向已定，细节待确认 |
 | Flows · 动线与看法 | 打开只带影像，其余“在旁边”；六种看法 LOOK / ALIGN / COVERAGE / STATS / TIME / EDIT；在哪里换看法；两个待决问题（§7.27） | 待用户确认 |
 | Empty · 三处空白 | 3D 关闭、导航器只有一个文件、04 页没有协作者：各有现状与 A/B（§7.6） | 待用户选择 |
+| Depth · P3 表面与分层 | ON SURFACE（统计图贴到皮层表面，沿 white→pial 取样）、DEPTH（十字线附近皮层的深度剖面，CORTEX 页）、COMPONENTS（MELODIC 成分翻页与 S/N 标注）；三个待决问题；建议顺序 DEPTH → ON SURFACE → COMPONENTS（§7.21） | 待用户确认 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -633,6 +634,8 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 1. ~~四张画板的方向~~（已认可整体方向，细节随实现逐项再看）。
 2. P1 的范围和先后。
 3. 统计图叠加需要的 vb-render 支持（多层合成、色图 LUT、阈值）先于界面实现。
+
+- P3 · 设计稿 `Depth`（2026-12-01，已发布到画布，待用户确认）：表面轮廓与 3D 按 thickness/curv/annot 着色已在 MESH 图层里实现；P3 只补 ON SURFACE、DEPTH、COMPONENTS 三件。
 
 ### 7.22 数据可视化（设计待确认）
 
