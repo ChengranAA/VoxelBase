@@ -1322,6 +1322,36 @@ impl VoxelBase {
         panel.child(head).child(tree).child(foot)
     }
 
+    /// A BIDS row's entities, those shared by every sibling (same subject,
+    /// session, group and suffix) left out: two runs read `run-1`, `run-2`
+    /// rather than the same cut-off `task-rest acq-…`. Alone, all of them.
+    fn telling_detail(&self, e: &Entry) -> Vec<String> {
+        let all = e.name.detail();
+        let Some(ws) = &self.nav.ws else {
+            return all;
+        };
+        let siblings: Vec<Vec<String>> = ws
+            .images
+            .iter()
+            .filter(|o| {
+                o.subject == e.subject
+                    && o.session == e.session
+                    && o.group == e.group
+                    && o.name.suffix == e.name.suffix
+            })
+            .map(|o| o.name.detail())
+            .collect();
+        if siblings.len() < 2 {
+            return all;
+        }
+        let telling: Vec<String> = all
+            .iter()
+            .filter(|d| !siblings.iter().all(|s| s.contains(d)))
+            .cloned()
+            .collect();
+        if telling.is_empty() { all } else { telling }
+    }
+
     fn file_row(
         &self,
         i: usize,
@@ -1336,7 +1366,7 @@ impl VoxelBase {
             .filter(|o| o.path == e.path)
             .map(|o| o.progress.load(Ordering::Relaxed) as f32 / 1000.0);
         let (title, detail) = match (&e.name.suffix, e.subject.is_empty()) {
-            (Some(s), false) => (s.clone(), e.name.detail().join(" ")),
+            (Some(s), false) => (s.clone(), self.telling_detail(e).join(" ")),
             // DICOM: the geometry is the context (176 SL · 1.0).
             _ => (
                 e.name.stem.clone(),
@@ -1387,6 +1417,7 @@ impl VoxelBase {
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(px(13.0))
                         .child(title.clone()),
                 )
@@ -1404,6 +1435,7 @@ impl VoxelBase {
                             .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_color(if current { ca(INK, 0.6) } else { c(TEXT_3) }),
                     )
             })
@@ -1492,19 +1524,30 @@ impl VoxelBase {
                     d.border_1().border_color(ca(TEXT, 0.55))
                 });
         }
-        let row = row.on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                this.open_file_menu(
-                    i,
-                    (
-                        f32::from(ev.position.x) + 2.0,
-                        f32::from(ev.position.y) + 2.0,
-                    ),
-                    cx,
-                );
-            }),
-        );
+        // The whole file name on hover: the row shows a short suffix and
+        // entities that may be cut.
+        let full_name = e
+            .path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        let row = row
+            .tooltip(move |_, cx| {
+                cx.new(|_| ui::Tip(full_name.clone().into(), "".into()))
+                    .into()
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    this.open_file_menu(
+                        i,
+                        (
+                            f32::from(ev.position.x) + 2.0,
+                            f32::from(ev.position.y) + 2.0,
+                        ),
+                        cx,
+                    );
+                }),
+            );
         // A row a rescan found: arrives (row.arrive), a quarter beat after
         // the one before it.
         let row = match self.row_arrival(&e.path) {

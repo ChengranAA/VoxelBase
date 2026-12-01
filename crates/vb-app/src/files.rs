@@ -806,7 +806,25 @@ impl Workspace {
                 })
                 .count() as u32;
             let owners: Vec<usize> = if bids && name.get("sub").is_some() {
+                // An anat segmentation is not offered to a func run (another
+                // grid, it could never load): same BIDS datatype only.
+                const DATATYPES: [&str; 8] =
+                    ["anat", "func", "dwi", "fmap", "perf", "pet", "meg", "eeg"];
+                let parent = |p: &Path| {
+                    p.parent()
+                        .and_then(|d| d.file_name())
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                };
                 bids_owners(&images, &name)
+                    .into_iter()
+                    .filter(|&i| {
+                        let own = parent(&images[i].path);
+                        !(DATATYPES.contains(&folder.as_str())
+                            && DATATYPES.contains(&own.as_str())
+                            && own != folder)
+                    })
+                    .collect()
             } else {
                 folder_owners(&images, &path, &name)
             };
@@ -1813,9 +1831,9 @@ mod tests {
             .iter()
             .find(|e| e.name.suffix.as_deref() == Some("bold"))
             .unwrap();
-        // Both pair (the session-wide one matches by entities), the
-        // functional one first.
-        assert_eq!(bold.segmentations.len(), 2);
+        // Only the functional one: the session-wide anat segmentation sits
+        // on another grid and could never load on the run.
+        assert_eq!(bold.segmentations.len(), 1);
         assert!(bold.segmentations[0].label.contains("task-rest_acq-pfc"));
         let t1 = ws
             .images

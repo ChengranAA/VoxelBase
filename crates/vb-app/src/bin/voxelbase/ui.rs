@@ -1335,3 +1335,119 @@ impl AssetSource for Icons {
             .collect())
     }
 }
+
+/// A name in a narrow place: one line, an ellipsis where it is cut, and
+/// the whole name in a tip on hover.
+/// `shown` may be shortened ([`short_name`]) and is cut in the middle to
+/// `budget` ([`elide_middle`]: a box sized by its content gets no ellipsis
+/// from the layout); the tip always has `full`.
+pub fn long_name(
+    id: impl Into<String>,
+    shown: impl AsRef<str>,
+    full: impl Into<SharedString>,
+    budget: usize,
+) -> gpui::Stateful<Div> {
+    let id: String = id.into();
+    let name: SharedString = elide_middle(shown.as_ref(), budget).into();
+    let full: SharedString = full.into();
+    probe(div(), Probe::Clip, id.clone())
+        .id(SharedString::from(id))
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .child(name)
+        .tooltip(move |_, cx| gpui::AppContext::new(cx, |_| Tip(full.clone(), "".into())).into())
+}
+
+/// A file name without what the screen already says: the extension, and
+/// the subject and session entities at its start (`sub-01_ses-1_task-rest
+/// _bold.nii.gz` → `task-rest_bold`). Unchanged when nothing would remain.
+pub fn short_name(name: &str) -> String {
+    let mut n = name;
+    for ext in [".dscalar.nii", ".nii.gz", ".nii", ".mgz", ".mgh", ".gii"] {
+        if let Some(s) = n.strip_suffix(ext) {
+            n = s;
+            break;
+        }
+    }
+    let mut rest = n;
+    for key in ["sub-", "ses-"] {
+        if let Some(after) = rest.strip_prefix(key)
+            && let Some((_, tail)) = after.split_once('_')
+        {
+            rest = tail;
+        }
+    }
+    if rest.is_empty() { n } else { rest }.to_string()
+}
+
+/// Cut `s` in the middle to about `budget` units (a Latin letter 1, a CJK
+/// character 2), keeping its start and its end, which in file names is
+/// what tells them apart (`sub-01_ses-1_task-r…_zstat1.nii.gz`).
+pub fn elide_middle(s: &str, budget: usize) -> String {
+    let unit = |ch: char| if ch.is_ascii() { 1 } else { 2 };
+    let total: usize = s.chars().map(unit).sum();
+    if total <= budget || budget < 6 {
+        return s.to_string();
+    }
+    let room = budget - 2; // the ellipsis counts as wide
+    let tail_room = room / 2;
+    let head_room = room - tail_room;
+    let mut head = String::new();
+    let mut used = 0;
+    for ch in s.chars() {
+        if used + unit(ch) > head_room {
+            break;
+        }
+        used += unit(ch);
+        head.push(ch);
+    }
+    let mut tail: Vec<char> = Vec::new();
+    let mut used = 0;
+    for ch in s.chars().rev() {
+        if used + unit(ch) > tail_room {
+            break;
+        }
+        used += unit(ch);
+        tail.push(ch);
+    }
+    tail.reverse();
+    format!("{head}…{}", tail.into_iter().collect::<String>())
+}
+
+#[cfg(test)]
+mod name_tests {
+    #[test]
+    fn the_middle_goes_first() {
+        let e = super::elide_middle;
+        assert_eq!(e("short", 20), "short");
+        let long = "sub-01_ses-1_task-rest_acq-prefrontal_space-bold_desc-x_zstat1.nii.gz";
+        let cut = e(long, 30);
+        assert!(
+            cut.starts_with("sub-01_ses-1") && cut.ends_with("zstat1.nii.gz"),
+            "{cut}"
+        );
+        assert!(cut.chars().count() <= 30, "{cut}");
+        let zh = e(
+            "已加为图层 · sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz",
+            36,
+        );
+        let units: usize = zh.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+        assert!(units <= 36 && zh.starts_with("已加为图层"), "{zh}");
+    }
+
+    #[test]
+    fn short_names_drop_what_the_screen_says() {
+        let s = super::short_name;
+        assert_eq!(
+            s("sub-01_ses-1_task-rest_acq-pfc_bold.nii.gz"),
+            "task-rest_acq-pfc_bold"
+        );
+        assert_eq!(s("sub-01_T1w.nii"), "T1w");
+        assert_eq!(s("zstat1.nii.gz"), "zstat1");
+        assert_eq!(s("sub-01.nii.gz"), "sub-01");
+        assert_eq!(s("coverage · 2 runs"), "coverage · 2 runs");
+    }
+}

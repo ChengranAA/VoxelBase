@@ -345,12 +345,28 @@ impl VoxelBase {
                         .flex()
                         .gap(px(6.0))
                         .child(ui::mono("to", 9.0).flex_none().text_color(c(TEXT_4)))
-                        .child(
-                            ui::mono(dir, 9.0)
+                        .child({
+                            // The end of the path says where it lands; a
+                            // long one keeps its end and the tip has all.
+                            const ROOM: usize = 24;
+                            let n = dir.chars().count();
+                            let shown = if n > ROOM {
+                                let tail: String = dir.chars().skip(n - (ROOM - 1)).collect();
+                                format!("…{tail}")
+                            } else {
+                                dir.clone()
+                            };
+                            let full = dir.clone();
+                            ui::probe(div(), ui::Probe::Clip, "export-dir")
+                                .id("export-dir")
                                 .min_w_0()
                                 .overflow_hidden()
-                                .text_color(c(TEXT_2)),
-                        ),
+                                .whitespace_nowrap()
+                                .child(ui::mono(shown, 9.0).text_color(c(TEXT_2)))
+                                .tooltip(move |_, cx| {
+                                    cx.new(|_| ui::Tip(full.clone().into(), "".into())).into()
+                                })
+                        }),
                 )
         });
         // Keep the float inside the window.
@@ -359,13 +375,29 @@ impl VoxelBase {
             self.frame_size.0 as f32 / scale,
             self.frame_size.1 as f32 / scale,
         );
-        let width = match menu.sub {
-            Some(Sub::Export) => 210.0 + 4.0 + 230.0,
-            Some(Sub::Subject) => 210.0 + 4.0 + 160.0,
-            None => 210.0,
+        // The main menu stays where it opened; a submenu goes to whichever
+        // side has room, level with the row that opened it, and never
+        // pushes the main menu (it used to jump left when one opened).
+        let rows = 6 + unassigned as usize;
+        let main_h = 8.0 + rows as f32 * 32.0 + 5.0;
+        let x = menu.at.0.min(win_w - 210.0 - 8.0).max(8.0);
+        let y = menu.at.1.min(win_h - main_h - 8.0).max(8.0);
+        let (sub_w, sub_h, row) = match menu.sub {
+            Some(Sub::Export) => (230.0, 8.0 + Format::ALL.len() as f32 * 36.0 + 30.0, 3.0),
+            Some(Sub::Subject) => (160.0, 8.0 + ws.subjects().len() as f32 * 32.0, 4.0),
+            None => (0.0, 0.0, 0.0),
         };
-        let x = menu.at.0.min(win_w - width - 8.0).max(8.0);
-        let y = menu.at.1.min(win_h - 190.0).max(8.0);
+        let sub_x = if x + 214.0 + sub_w <= win_w - 8.0 {
+            x + 214.0
+        } else {
+            (x - 4.0 - sub_w).max(8.0)
+        };
+        let sub_y = (y + 4.0 + row * 32.0 - 4.0)
+            .min(win_h - sub_h - 8.0)
+            .max(8.0);
+        let float = |d: gpui::Stateful<Div>, fx: f32, fy: f32| {
+            div().absolute().left(px(fx)).top(px(fy)).child(d)
+        };
         Some(
             div()
                 .absolute()
@@ -392,18 +424,9 @@ impl VoxelBase {
                             }),
                         ),
                 )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(x))
-                        .top(px(y))
-                        .flex()
-                        .items_start()
-                        .gap(px(4.0))
-                        .child(main)
-                        .children(sub)
-                        .children(subjects),
-                ),
+                .child(float(main, x, y))
+                .children(sub.map(|d| float(d, sub_x, sub_y)))
+                .children(subjects.map(|d| float(d, sub_x, sub_y))),
         )
     }
 

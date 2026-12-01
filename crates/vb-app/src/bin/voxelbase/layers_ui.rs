@@ -36,6 +36,22 @@ pub(crate) struct PendingLayers {
     pub pan: [f64; 3],
 }
 
+/// The `×` that takes a layer or mesh off: quiet until hovered, on the
+/// lit row in ink.
+fn remove_button(id: String, on: bool) -> gpui::Stateful<Div> {
+    ui::hit(SharedId(id))
+        .size(px(20.0))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.0))
+        .cursor_pointer()
+        .text_color(if on { c(INK) } else { c(TEXT_4) })
+        .hover(|s| s.bg(line(0.10)))
+        .child(ui::mono("×", 12.0))
+}
+
 impl VoxelBase {
     /// The subject of the open image (BIDS).
     pub(crate) fn current_subject(&self) -> Option<String> {
@@ -124,6 +140,19 @@ impl VoxelBase {
     /// Browsing posture with layers: the layer card and keys apply.
     pub(crate) fn browsing_layers(&self) -> bool {
         self.viewer.edit.tool == Tool::Navigate && !self.viewer.overlays.is_empty()
+    }
+
+    /// Take layer `k` off (the file is untouched).
+    pub(crate) fn remove_layer(&mut self, k: usize, cx: &mut Context<Self>) {
+        let v = &mut self.viewer;
+        if k >= v.overlays.len() {
+            return;
+        }
+        v.overlays.remove(k);
+        if v.current_overlay > k || v.current_overlay >= v.overlays.len() {
+            v.current_overlay = v.current_overlay.saturating_sub(1);
+        }
+        self.changed(cx);
     }
 
     fn current_layer(&self) -> Option<&Layer> {
@@ -369,8 +398,8 @@ impl VoxelBase {
             }
             (_, "c") => v.overlays[i].style.map = v.overlays[i].style.map.next(),
             (_, "backspace" | "delete") => {
-                v.overlays.remove(i);
-                v.current_overlay = i.saturating_sub(1);
+                self.remove_layer(i, cx);
+                return true;
             }
             (_, "u") => {
                 // The layer becomes the underlay: its file opens; the other
@@ -433,12 +462,16 @@ impl VoxelBase {
                     .child(ui::mono(if l.visible { "file" } else { "hidden" }, 10.0)),
             )
             .child(
-                div()
+                div().flex().child(
+                    ui::long_name(
+                        "layer-card-name",
+                        ui::short_name(&l.name),
+                        l.name.clone(),
+                        38,
+                    )
                     .text_size(px(14.0))
-                    .text_color(c(TEXT))
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .child(l.name.clone()),
+                    .text_color(c(TEXT)),
+                ),
             )
             .child(
                 div()
@@ -497,14 +530,12 @@ impl VoxelBase {
                     .text_size(px(12.0))
                     .text_color(if supra { c(TEXT) } else { c(TEXT_3) })
                     .child(ui::dot(dot, 6.0))
-                    .child(
-                        ui::probe(div(), ui::Probe::Clip, "layer-readout-name")
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(l.name.clone()),
-                    )
+                    .child(ui::long_name(
+                        "layer-readout-name",
+                        ui::short_name(&l.name),
+                        l.name.clone(),
+                        30,
+                    ))
                     .child(ui::mono(
                         match value {
                             Some(x) if l.stat == Stat::R => format!("{x:+.2}"),
@@ -537,13 +568,8 @@ impl VoxelBase {
                 .when(!on, |d| d.text_color(c(TEXT)).hover(|s| s.bg(line(0.06))))
                 .child(ramp.w(px(22.0)).h(px(6.0)).rounded(px(3.0)).flex_none())
                 .child(
-                    ui::probe(div(), ui::Probe::Clip, "layer-row-name")
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_size(px(12.0))
-                        .child(name),
+                    ui::long_name("layer-row-name", ui::short_name(&name), name.clone(), 26)
+                        .text_size(px(12.0)),
                 )
                 .child(ui::mono(kind, 9.0).flex_none().opacity(0.7))
         };
@@ -607,6 +633,14 @@ impl VoxelBase {
                 )
                 .cursor_pointer()
                 .child(eye)
+                .child(
+                    remove_button(format!("layer-remove-{k}"), on).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.remove_layer(k, cx);
+                        },
+                    )),
+                )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.viewer.current_overlay = k;
                     this.changed(cx);
@@ -665,7 +699,19 @@ impl VoxelBase {
                     div().bg(c(rgb([r, g, b]))),
                     false,
                 )
-                .child(eye),
+                .child(eye)
+                .child(
+                    remove_button(format!("mesh-remove-{k}"), false).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            if k < this.viewer.meshes.len() {
+                                this.viewer.meshes.remove(k);
+                                this.viewer.meshes_generation += 1;
+                            }
+                            this.changed(cx);
+                        },
+                    )),
+                ),
             );
             if !m.placed() {
                 // ALIGN TO, asked once, in place (no dialog).

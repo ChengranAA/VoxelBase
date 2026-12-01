@@ -663,6 +663,19 @@ fn scratch(name: &str) -> PathBuf {
 /// longer, so every screen is checked in both.
 const LANGS: [&str; 2] = ["zh", "en"];
 
+/// Window sizes to check. `VB_LINT_QUICK=1` (`run.sh --quick`) keeps only
+/// the smallest, where most cut-offs happen; both languages still run.
+fn sizes<const N: usize>(all: [(u32, u32); N]) -> Vec<(u32, u32)> {
+    let quick = std::env::var("VB_LINT_QUICK").is_ok_and(|v| !v.is_empty() && v != "0");
+    if !quick {
+        return all.to_vec();
+    }
+    all.into_iter()
+        .min_by_key(|(w, h)| w * h)
+        .into_iter()
+        .collect()
+}
+
 /// A scratch directory whose settings pick `lang`.
 fn scratch_lang(name: &str, lang: &str) -> PathBuf {
     let p = scratch(&format!("{name}-{lang}"));
@@ -1059,13 +1072,13 @@ fn every_state_at_every_size() {
         return;
     }
     let mut problems = Vec::new();
-    for size in [
+    for size in sizes([
         (1440, 900),
         (1200, 820),
         (1024, 700),
         (880, 620),
         (1920, 1080),
-    ] {
+    ]) {
         for lang in LANGS {
             let (app, _dir) = phantom_lang(size, "states", lang);
             sweep(
@@ -1086,7 +1099,7 @@ fn busy_states() {
     // Computing layers, meshing, thickness: pinned at 62 % so their dot
     // bars and labels stay on screen long enough to check, with layers on.
     let mut problems = Vec::new();
-    for size in [(1440, 900), (1024, 700), (880, 620)] {
+    for size in sizes([(1440, 900), (1024, 700), (880, 620)]) {
         for lang in LANGS {
             let dir = scratch_lang(&format!("busy-{}x{}", size.0, size.1), lang);
             let app = App::launch_env(
@@ -1112,7 +1125,7 @@ fn the_start_screen() {
         return;
     }
     let mut problems = Vec::new();
-    for size in [(1440, 900), (880, 620)] {
+    for size in sizes([(1440, 900), (880, 620)]) {
         for lang in LANGS {
             let dir = scratch_lang(&format!("start-{}x{}", size.0, size.1), lang);
             let app = App::launch(size, &[], &dir);
@@ -1570,7 +1583,7 @@ fn layers_and_clusters() {
     let stat = dir.join("task-motor_zstat1_with_a_long_contrast_name.nii.gz");
     vb_core::nifti::write_volume(&stat, &z).unwrap();
     let mut problems = Vec::new();
-    for (size, lang) in [(1440, 900), (1024, 700)]
+    for (size, lang) in sizes([(1440, 900), (1024, 700)])
         .into_iter()
         .flat_map(|s| LANGS.map(|l| (s, l)))
     {
@@ -1622,6 +1635,28 @@ fn layers_and_clusters() {
             a.rest();
         });
         problems.extend(lint(&d, &format!("{ctx} · after layer keys")));
+        // A layer comes off from its row (the × in 01 LAYERS).
+        if let Some(b) = app.settle().button("page-11").map(|p| p.b) {
+            let (x, y) = b.centre();
+            let d = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            match d.button("layer-remove-0").map(|p| p.b) {
+                Some(r) => {
+                    let (x, y) = r.centre();
+                    let d = app.after(|a| {
+                        a.click(x, y);
+                        a.rest();
+                    });
+                    if d.button("layer-0").is_some() {
+                        problems.push(format!("{ctx}: the layer stayed after ×"));
+                    }
+                    problems.extend(lint(&d, &format!("{ctx} · layer removed")));
+                }
+                None => problems.push(format!("{ctx}: no layer-remove-0")),
+            }
+        }
         // The five arrangements (keys 1–5), back to 2×2.
         for (key, name) in [
             ("2", "1+3"),
@@ -1693,7 +1728,7 @@ fn a_dicom_folder() {
         },
     );
     let mut problems = Vec::new();
-    for (size, lang) in [(1440, 900), (1024, 700)]
+    for (size, lang) in sizes([(1440, 900), (1024, 700)])
         .into_iter()
         .flat_map(|s| LANGS.map(|l| (s, l)))
     {
@@ -1782,7 +1817,7 @@ fn a_bids_folder_and_a_4d_run() {
     .unwrap();
 
     let mut problems = Vec::new();
-    for (size, lang) in [(1440, 900), (1024, 700)]
+    for (size, lang) in sizes([(1440, 900), (1024, 700)])
         .into_iter()
         .flat_map(|s| LANGS.map(|l| (s, l)))
     {
@@ -1796,6 +1831,42 @@ fn a_bids_folder_and_a_4d_run() {
             a.rest();
         });
         problems.extend(lint(&d, &format!("{ctx} · navigator")));
+        // The FILE menu holds still when its submenu opens.
+        if let Some(b) = d
+            .of("Button")
+            .find(|p| p.id.starts_with("file-more-"))
+            .map(|p| p.b)
+        {
+            let (x, y) = b.centre();
+            let m = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            let at = |d: &Dump| {
+                d.of("Float")
+                    .find(|p| p.id == "file-menu")
+                    .map(|p| (p.b.x, p.b.y))
+            };
+            let before = at(&m);
+            if let Some(e) = m.button("fm-export").map(|p| p.b) {
+                let (x, y) = e.centre();
+                let sub = app.after(|a| {
+                    a.click(x, y);
+                    a.rest();
+                });
+                problems.extend(lint(&sub, &format!("{ctx} · file menu export")));
+                if at(&sub) != before {
+                    problems.push(format!(
+                        "{ctx}: the file menu moved when its submenu opened: {before:?} → {:?}",
+                        at(&sub)
+                    ));
+                }
+            }
+            app.after(|a| a.key("Escape"));
+            app.settle();
+        } else {
+            problems.push(format!("{ctx}: no ⋯ on any navigator row"));
+        }
         // Lenses: each one offered here, then back to LOOK.
         for lens in ["align", "coverage", "stats", "edit", "look"] {
             let id = format!("lens-{lens}");
@@ -2897,5 +2968,185 @@ fn gallery() {
                 save(&app, &format!("drawer-{name}"));
             }
         }
+    }
+}
+
+/// Real data stored many ways (`target/real-variants`, made by the vb-core
+/// example `real_variants` and mounted by run.sh): the BIDS folder and the
+/// lenses it offers, then each oddly stored file on its own, the anatomy
+/// with a long-named z map as a layer.
+#[test]
+fn real_variants() {
+    if !enabled() {
+        return;
+    }
+    let Some(root) = std::env::var_os("VB_REAL_VARIANTS")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+    else {
+        eprintln!("real_variants: no VB_REAL_VARIANTS folder, skipped");
+        return;
+    };
+    let mut problems = Vec::new();
+    for (size, lang) in sizes([(1440, 900), (1024, 700)])
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let run = scratch_lang(&format!("variants-{}x{}", size.0, size.1), lang);
+        let ctx = format!("variants {}x{} {lang}", size.0, size.1);
+        let app = App::launch(size, &[root.to_str().unwrap()], &run);
+        problems.extend(lint(&app.settle(), &format!("{ctx} · rest")));
+        let d = app.after(|a| {
+            a.key("grave");
+            a.rest();
+        });
+        problems.extend(lint(&d, &format!("{ctx} · navigator")));
+        for lens in ["align", "coverage", "stats", "time", "edit", "look"] {
+            // Which lenses show depends on the image the folder opened.
+            let Some(b) = app.settle().button(&format!("lens-{lens}")).map(|p| p.b) else {
+                continue;
+            };
+            let (x, y) = b.centre();
+            let d = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            problems.extend(lint(&d, &format!("{ctx} · lens {lens}")));
+        }
+    }
+    let zstat = root.join(
+        "derivatives/glm/sub-01/ses-1/func/sub-01_ses-1_task-rest_acq-prefrontal_space-bold_desc-anteriorVersusPosteriorPrefrontalSignalAfterHighPassFiltering_zstat1.nii.gz",
+    );
+    let size = sizes([(1024, 700)])[0];
+    for rel in [
+        "sub-01/ses-2/anat/sub-01_ses-2_acq-lps_T1w.nii.gz",
+        "sub-02/ses-1/anat/sub-02_ses-1_acq-oblique_T1w.nii.gz",
+        "sub-02/ses-1/anat/sub-02_ses-1_acq-thick_T1w.nii.gz",
+        "sub-03/ses-1/anat/sub-03_ses-1_acq-pir_T1w.nii.gz",
+        "sub-03/ses-1/anat/sub-03_ses-1_acq-slab_T1w.nii.gz",
+    ] {
+        for lang in LANGS {
+            let short = rel.rsplit('/').next().unwrap();
+            let run = scratch_lang(&format!("variant-{short}"), lang);
+            let ctx = format!("{short} {lang}");
+            let image = root.join(rel);
+            let app = App::launch(
+                size,
+                &[
+                    image.to_str().unwrap(),
+                    "--overlay",
+                    zstat.to_str().unwrap(),
+                ],
+                &run,
+            );
+            let d = app.settle();
+            problems.extend(lint(&d, &format!("{ctx} · rest")));
+            if let Some(b) = d.button("page-11").map(|p| p.b) {
+                let (x, y) = b.centre();
+                let d = app.after(|a| {
+                    a.click(x, y);
+                    a.rest();
+                });
+                problems.extend(lint(&d, &format!("{ctx} · layers")));
+            }
+        }
+    }
+    report(problems);
+}
+
+/// A researcher's first minutes with real data, one screenshot per step
+/// (`VB_GALLERY` and `VB_REAL_VARIANTS`; not a check): the folder, the
+/// navigator, a z map added as a layer from the file menu, the layer
+/// table, the layer taken off, a run opened, COVERAGE.
+#[test]
+fn walkthrough() {
+    let (Some(out), Some(root)) = (
+        std::env::var_os("VB_GALLERY").map(PathBuf::from),
+        std::env::var_os("VB_REAL_VARIANTS").map(PathBuf::from),
+    ) else {
+        return;
+    };
+    if !enabled() {
+        return;
+    }
+    std::fs::create_dir_all(&out).unwrap();
+    let step = std::cell::Cell::new(0);
+    let save = |app: &App, name: &str| {
+        app.settle();
+        step.set(step.get() + 1);
+        app.capture()
+            .save_png(out.join(format!("walk-{:02}-{name}.png", step.get())))
+            .unwrap();
+    };
+    // A navigator row by a piece of its file name (`file-{i}` follows the
+    // workspace's order); `more` picks its ⋯ instead.
+    let ws = vb_app::files::Workspace::scan(&root);
+    let row_with = |d: &Dump, needle: &str, more: bool| -> Option<R> {
+        let i = ws
+            .images
+            .iter()
+            .position(|e| e.path.to_string_lossy().contains(needle))?;
+        let id = if more {
+            format!("file-more-{i}")
+        } else {
+            format!("file-{i}")
+        };
+        d.button(&id).map(|p| p.b)
+    };
+    let click = |app: &App, b: R| {
+        let (x, y) = b.centre();
+        app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        })
+    };
+    // Chinese, the default.
+    {
+        let run = scratch_lang("walk", "zh");
+        let app = App::launch((1440, 900), &[root.to_str().unwrap()], &run);
+        save(&app, "folder");
+        let d = app.after(|a| {
+            a.key("grave");
+            a.rest();
+        });
+        save(&app, "navigator");
+        // The z map: its row's ⋯, then "add as layer".
+        if let Some(r) = row_with(&d, "zstat", true) {
+            let m = click(&app, r);
+            save(&app, "file-menu");
+            if let Some(b) = m.button("fm-layer").map(|p| p.b) {
+                click(&app, b);
+                save(&app, "layer-added");
+            }
+        }
+        if let Some(b) = app.settle().button("page-11").map(|p| p.b) {
+            let d = click(&app, b);
+            save(&app, "layers-page");
+            if let Some(b) = d.button("layer-remove-0").map(|p| p.b) {
+                click(&app, b);
+                save(&app, "layer-removed");
+            }
+        }
+        // A run, then the anatomy of the same session with COVERAGE.
+        let d = app.settle();
+        if let Some(r) = row_with(&d, "ses-1_task-rest_acq-prefrontal_bold", false) {
+            click(&app, r);
+            // A run converts into the brick cache first.
+            for _ in 0..12 {
+                app.after(|a| a.rest());
+            }
+            save(&app, "run-opened");
+        }
+        let d = app.settle();
+        if let Some(r) = row_with(&d, "acq-lps", false) {
+            click(&app, r);
+            app.after(|a| a.rest());
+            save(&app, "anatomy-opened");
+            if let Some(b) = app.settle().button("lens-coverage").map(|p| p.b) {
+                click(&app, b);
+                save(&app, "coverage");
+            }
+        }
+        drop(app);
     }
 }

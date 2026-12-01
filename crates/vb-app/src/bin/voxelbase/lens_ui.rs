@@ -127,10 +127,17 @@ impl VoxelBase {
         let Some(ws) = &self.nav.ws else {
             return;
         };
+        // Runs of the same session only: another session put the head
+        // somewhere else in the scanner.
+        let session = self
+            .current_entry()
+            .map(|i| ws.images[i].session.clone())
+            .unwrap_or_default();
         let runs: Vec<vb_app::coverage::Fov> = self
             .subject_images()
             .into_iter()
             .filter(|&i| ws.images[i].class == Class::Series4d)
+            .filter(|&i| session.is_empty() || ws.images[i].session == session)
             .filter_map(|i| vb_core::nifti::read_header(&ws.images[i].path).ok())
             .map(|h| vb_app::coverage::Fov {
                 dims: h.dims,
@@ -150,6 +157,20 @@ impl VoxelBase {
         // The head: brighter than a tenth of the display window's top.
         let floor = self.viewer.window.1 * 0.1;
         let [nx, ny, _] = image.dims().0;
+        // The crosshair goes to the middle of what the runs reach, so the
+        // slices show it at once.
+        let centre = {
+            let (mut n, mut acc) = (0.0f64, [0.0f64; 3]);
+            for (i, &v) in count.data.iter().enumerate() {
+                if v > 0.0 {
+                    let (x, y, z) = (i as u32 % nx, (i as u32 / nx) % ny, i as u32 / (nx * ny));
+                    let p = count.affine.apply([x as f64, y as f64, z as f64]);
+                    (0..3).for_each(|k| acc[k] += p[k]);
+                    n += 1.0;
+                }
+            }
+            (n > 0.0).then(|| acc.map(|a| a / n))
+        };
         let missed = vb_app::coverage::missed(&count, |i| {
             let (x, y, z) = (i as u32 % nx, (i as u32 / nx) % ny, i as u32 / (nx * ny));
             image.value([x, y, z]) > floor
@@ -161,6 +182,10 @@ impl VoxelBase {
         layer.style.max = n as f32;
         layer.style.map = vb_render::OverlayMap::Viridis;
         layer.style.edge = vb_render::Edge::Fade;
+        if let Some(at) = centre {
+            self.viewer.cursor = at;
+            self.viewer.pan = at;
+        }
         self.viewer
             .overlays
             .retain(|l| !l.name.starts_with("coverage · "));

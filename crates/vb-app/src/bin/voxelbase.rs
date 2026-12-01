@@ -5493,7 +5493,8 @@ impl Render for VoxelBase {
                         } else {
                             ui::dot(c(LIVE), 7.0).into_any_element()
                         })
-                        .child(text.clone()),
+                        // Sized by its content, so cut here, not by layout.
+                        .child(ui::elide_middle(text, 38)),
                 )
                 .with_animation(
                     gpui::ElementId::NamedInteger("toast".into(), *serial),

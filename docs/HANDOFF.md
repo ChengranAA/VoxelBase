@@ -199,7 +199,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | Formats · 文件格式与被试 | 第二版：被试视图（同一被试的 BIDS / FreeSurfer / fMRIPrep / DICOM / 我们的分割归在一起）、配方换被试、DICOM / FS / 文件夹三种打开方式、08 FILE 页、次级菜单与导出、保存位置（§7.26） | 方向已定，细节待确认 |
 | Flows · 动线与看法 | 打开只带影像，其余“在旁边”；六种看法 LOOK / ALIGN / COVERAGE / STATS / TIME / EDIT；在哪里换看法（§7.27） | 已认可（A、A）；已实现（ALIGN 闪回键待定） |
 | Empty · 三处空白 | 3D 关闭、导航器只有一个文件、04 页没有协作者（§7.6） | 已实现：01 B、02 A；03 维持现状 |
-| Depth · P3 表面与分层 | ON SURFACE（统计图贴到皮层表面，沿 white→pial 取样）、DEPTH（十字线附近皮层的深度剖面，CORTEX 页）、COMPONENTS（MELODIC 成分翻页与 S/N 标注）；三个待决问题；建议顺序 DEPTH → ON SURFACE → COMPONENTS（§7.21）；第二版按分层研究的做法改：选深度取样、ROI 优先、沿皮层柱、阈值前的值 | 第二版待用户确认 |
+| Depth · P3 表面与分层 | ON SURFACE（统计图贴到皮层表面，沿 white→pial 取样）、DEPTH（十字线附近皮层的深度剖面，CORTEX 页）、COMPONENTS（MELODIC 成分翻页与 S/N 标注）；三个待决问题；建议顺序 DEPTH → ON SURFACE → COMPONENTS（§7.21）；第二版按分层研究的做法改：选深度取样、ROI 优先、沿皮层柱、阈值前的值 | 第二版已认可（2026-12-01）；COMPONENTS 先不做，以后再议 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -314,7 +314,9 @@ cargo test --workspace                          # 全部测试
 cargo test -p vb-app --test headless            # 无界面行为测试；VB_SCENARIOS=400 跑更多种子
 VB_GUI_TEST=1 cargo test -p vb-app --test gui     # GUI 端到端（需要 Xvfb、xdotool、ImageMagick）
 VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint # 界面 lint：截断、拥挤、跳动、遮挡、点不到、Esc 回不去（DESIGN §14.8）
-tools/ui-lint/run.sh [测试名]                     # macOS：在 Docker 的 Linux 容器里跑上一行（源码先复制一份）
+tools/ui-lint/run.sh [测试名]                     # macOS：在 Docker 的 Linux 容器里跑上一行（源码先复制一份），全套约 6 分钟
+tools/ui-lint/run.sh --quick [测试名]             # 日常用：只测最小窗口、两种语言都测、跳过动效轨迹，约 2 分钟；提交前、改布局后再跑全套
+VB_GALLERY=<目录> tools/ui-lint/run.sh walkthrough # 真实数据的使用流程截图（每步一张，需先生成 real-variants）
 VB_GUI_TEST=1 cargo test -p vb-app --test pixels  # 渲染可信：1/1.5/2 倍屏下屏幕逐像素等于渲染（DESIGN §14.9）
 cargo clippy --workspace --all-targets
 cargo run --release -p vb-app -- <image|folder> [--labels rim.nii.gz]
@@ -331,6 +333,11 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 脚本还会生成两个自动 rim（很粗糙），放在 `derivatives/autorim`：
   - 解剖 rim：由 `examples/startup.rs` 生成；
   - EPI rim：由 `epi_rim.py` 生成，需要 numpy 和 scipy。
+- 多样化的真实数据（不下载，从上面那份生成，约 130 MB）：`cargo run --release -p vb-core --example real_variants -- target/real-bids target/real-variants`。
+  - 同一个头的多种存法：LPS 翻转、轴换序（PIR）、倾斜 14°（斜扫）、4 倍厚层 int16、24 层薄片；3 个被试、sub-01 两个 session；
+  - 两个视野相隔 18 mm 的功能像（COVERAGE 有话可说）、长名字的 z 图（衍生目录，功能像网格）、rim 分割；
+  - `VOXELBASE_REAL_VARIANTS=$PWD/target/real-variants cargo test --release -p vb-app --test real_variants -- --ignored`：各种存法的头在世界坐标里落在同一处（误差 0.01 mm 内）、目录读成被试 / session / run / 衍生；
+  - 有这个目录时 `tools/ui-lint/run.sh` 会挂进容器，`ui_lint::real_variants` 用它跑界面检查。
 
 **设计画布的发布**：先改仓库 `docs/design/prototype/`，再发布。步骤见 `docs/design/prototype/README.md`「发布到画布」：图片路径按 `assets/canvas-blobs.json` 换成画布地址，只发改过的画板，`canvas.json` 只改自己的条目。
 
@@ -637,7 +644,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 2. P1 的范围和先后。
 3. 统计图叠加需要的 vb-render 支持（多层合成、色图 LUT、阈值）先于界面实现。
 
-- P3 · 设计稿 `Depth`（2026-12-01，第二版已发布到画布，待用户确认）。第二版按分层 fMRI 的做法改：ON SURFACE 在选定深度取样（默认 0.5，可逐层走），全层平均只是选项；DEPTH 先用十字线所在的 ROI，没有时用沿皮层柱、半径 r 的一片皮层（不是球），按等体积分层出均值 ±SE 与体素数，用阈值前的值，可多图层对比（BOLD 与 VASO），导出 CSV；COMPONENTS 排最后或先不做。表面轮廓与 3D 按 thickness/curv/annot 着色已在 MESH 图层里实现；P3 只补 ON SURFACE、DEPTH、COMPONENTS 三件。
+- P3 · 设计稿 `Depth`（2026-12-01，第二版用户已认可：取样方式可以；COMPONENTS 先不做，以后再说）。第二版按分层 fMRI 的做法改：ON SURFACE 在选定深度取样（默认 0.5，可逐层走），全层平均只是选项；DEPTH 先用十字线所在的 ROI，没有时用沿皮层柱、半径 r 的一片皮层（不是球），按等体积分层出均值 ±SE 与体素数，用阈值前的值，可多图层对比（BOLD 与 VASO），导出 CSV；COMPONENTS 排最后或先不做。表面轮廓与 3D 按 thickness/curv/annot 着色已在 MESH 图层里实现；P3 只补 ON SURFACE、DEPTH、COMPONENTS 三件。
 
 ### 7.22 数据可视化（设计待确认）
 
@@ -708,6 +715,31 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - ⌘K：不可用的看法变暗，行尾写明缺什么。
 
 还没做：ALIGN 的闪回键（等用户定，空格已是快捷环）。
+
+第三批：用户反馈后修的 bug（2026-12-01）。用户指出长名字显示不全、FILE 菜单乱跳、图层卸不掉、动线不顺、全套 lint 太慢、真实数据不够多样。
+- 长名字：
+  - 新的 `ui::long_name` 用于图层表、层卡、十字线读数。它去掉屏幕上已有的 `sub-/ses-` 和扩展名（`ui::short_name`），从中间截断、保留首尾（`ui::elide_middle`），悬停显示全名。按字数截断，因为按内容定宽的盒子不会得到 gpui 的省略号。
+  - 提示条也从中间截断。导航器行悬停显示文件全名。导出目标路径保留尾部。
+  - BIDS 行只列兄弟文件之间不同的实体（两个 run 显示 `run-1` / `run-2`，不再都被截成 `task-rest acq-…`）。
+- FILE 菜单：以前打开子菜单时整个菜单向左跳（总宽变了，被窗口边推回去）。现在主菜单不动，子菜单开在有空间的一侧，并与开它的那一行对齐。lint 检查菜单不动。
+- 卸图层：01 LAYERS 每个图层和网格行末加 ×，原来只有 Backspace 键。lint 检查点了以后图层确实消失。
+- COVERAGE：
+  - 只数同一 session 的功能像（换 session 头的位置就变了）。真实数据发现的：曾把 ses-1 的 run 算进 ses-2 的解剖像。
+  - 十字线跳到覆盖区域中心，切片立刻看得到。
+- 分割配对：BIDS 里 anat 的分割不再配给 func 的 run（网格不同，永远载不进去）。
+- 窄窗格放不下名字时不显示缩放倍数。
+- 测试：
+  - `run.sh --quick`（日常用）。
+  - 多样化真实数据 `real_variants`（§6）。
+  - `ui_lint::real_variants`。
+  - 使用流程截图 `ui_lint::walkthrough`。
+
+真实数据走一遍后发现、要用户定的动线问题（还没改）：
+1. LOOK 里检查器顶上仍是笔卡（“灰质 GM”、1.5 MM 笔刷），可当时没有分割、也不在画。建议 LOOK 时换成影像卡：文件名、网格、体素、显示窗。
+2. 十字线卡的 DEPTH 行（“分层未开启 · Y”）总是出现。建议只在打开分层后才显示。
+3. 导航器当前行的 “EDITING” 标签在只看不改时也出现。建议没编辑时写 “OPEN”，改了才写 “EDITING”。
+4. 打开 4D run（200×60×40 的前额叶 slab）仍是 2×2，图很小。建议 slab 类影像（某一轴远小于其余）打开时用 1+3，并缩放到数据范围。
+5. 层卡把 coverage 标成 STAT（它是计数）。建议给计数类图层单独的类型名。
 
 ### 7.26 检查器页签（已实现，2026-11-30）
 
