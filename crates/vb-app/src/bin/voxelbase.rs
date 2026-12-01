@@ -425,6 +425,13 @@ struct VoxelBase {
     menu_opened: clock::Instant,
     /// How the view area is divided (the header's layout bar, board Layouts).
     arrangement: vb_app::Arrangement,
+    /// A DICOM series put the views in MOSAIC (board Mosaic 05 A): the
+    /// arrangement it replaced, given back when an image that does not
+    /// open in MOSAIC follows.
+    mosaic_auto: Option<vb_app::Arrangement>,
+    /// Folders whose DICOM the user moved out of MOSAIC: they open in the
+    /// usual views from then on (this session).
+    mosaic_declined: std::collections::HashSet<PathBuf>,
     /// The view that takes the large frame in 1+3 (and in 1+2 with 3D
     /// off), a slice or 3D; 3D here also makes SINGLE a page of 3D alone.
     /// Apart from the current view (`viewer.active_plane`): clicking a
@@ -958,6 +965,40 @@ impl VoxelBase {
         }
     }
 
+    /// After an image opens: a DICOM series goes into MOSAIC in its
+    /// acquisition plane (board Mosaic 05 A), unless its folder was taken
+    /// out of it; anything else gives back the views MOSAIC replaced.
+    pub(crate) fn mosaic_default(&mut self) {
+        let path = self.image_path.clone();
+        let found = path.as_ref().and_then(|p| {
+            self.nav
+                .ws
+                .iter()
+                .chain(&self.nav.more)
+                .find_map(|ws| ws.find(p).map(|i| (ws.root.clone(), ws.images[i].clone())))
+        });
+        let plane = found
+            .as_ref()
+            .filter(|(root, _)| !self.mosaic_declined.contains(root))
+            .and_then(|(_, e)| mosaic_plane(Some(e), &self.viewer));
+        match plane {
+            Some(p) => {
+                if self.arrangement != vb_app::Arrangement::Montage {
+                    self.mosaic_auto.get_or_insert(self.arrangement);
+                    self.arrangement = vb_app::Arrangement::Montage;
+                }
+                self.viewer.active_plane = p;
+            }
+            None => {
+                if let Some(prev) = self.mosaic_auto.take()
+                    && self.arrangement == vb_app::Arrangement::Montage
+                {
+                    self.arrangement = prev;
+                }
+            }
+        }
+    }
+
     /// Divide the view area another way (the header's layout bar).
     pub(crate) fn set_arrangement(&mut self, a: vb_app::Arrangement, cx: &mut Context<Self>) {
         // Another layout leaves the subjects' grid (its glyph stays).
@@ -967,6 +1008,13 @@ impl VoxelBase {
         }
         if self.arrangement == a {
             return;
+        }
+        // Out of a MOSAIC a DICOM series chose: its folder keeps the
+        // views the user picks.
+        if self.mosaic_auto.take().is_some()
+            && let Some(ws) = &self.nav.ws
+        {
+            self.mosaic_declined.insert(ws.root.clone());
         }
         self.arrangement = a;
         // Choosing 1+3 puts the current slice in the large frame, unless
@@ -5255,6 +5303,38 @@ impl VoxelBase {
                     .into_any_element(),
             );
         }
+        // MOSAIC (board Mosaic 03 B): the slice's position on the
+        // crosshair's tile and on the tile under the pointer only.
+        if let Some(plane) = layout.montage
+            && let Some(r) = layout.panes.iter().find(|p| p.0 == plane).map(|p| p.1)
+        {
+            let (axis, k) = match plane {
+                Plane::Axial => ("z", 2),
+                Plane::Coronal => ("y", 1),
+                Plane::Sagittal => ("x", 0),
+            };
+            let hover = self.viewer.hover;
+            for (tile, view) in self.viewer.montage_tiles(plane, r) {
+                let here = view.crosshair.is_some();
+                let under = hover.is_some_and(|(x, y)| tile.contains(x, y));
+                if !here && !under {
+                    continue;
+                }
+                let mm = view.center[k];
+                let text = format!("{axis} {}", format!("{mm:.0}").replace('-', "−"));
+                out.push(
+                    div()
+                        .absolute()
+                        .left(lp(tile.x) + px(5.0))
+                        .top(lp(tile.y + tile.h) - px(15.0))
+                        .child(
+                            ui::mono(text, 9.0)
+                                .text_color(if here { c(TEXT) } else { c(TEXT_3) }),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
         for (i, f) in layout.frames.iter().enumerate() {
             if f.w == 0 || f.h == 0 {
                 continue;
@@ -6254,9 +6334,26 @@ impl Render for VoxelBase {
                         shift: e.modifiers.shift,
                         alt: e.modifiers.alt,
                     };
+                    let layout = this.layout();
+                    // A double click on a MOSAIC tile: the slice the first
+                    // click moved to, alone (the tiles have re-centred, so
+                    // the second press does not move it again).
+                    if e.click_count >= 2
+                        && let Some((plane, r)) = layout.pane_at(x, y)
+                        && layout.montage == Some(plane)
+                        && this
+                            .viewer
+                            .montage_tiles(plane, r)
+                            .iter()
+                            .any(|(t, _)| t.contains(x, y))
+                    {
+                        this.main_view = vb_app::MainView::Slice(plane);
+                        this.set_arrangement(vb_app::Arrangement::Single, cx);
+                        return;
+                    }
                     if this
                         .viewer
-                        .pointer_down_with(&this.layout(), x, y, Button::Primary, mods)
+                        .pointer_down_with(&layout, x, y, Button::Primary, mods)
                     {
                         this.changed(cx);
                     }
@@ -6420,9 +6517,27 @@ impl Render for VoxelBase {
                 if steps == 0 {
                     return;
                 }
+                // MOSAIC (board Mosaic): a notch moves a row, ⇧ a page,
+                // ⌘ makes the tiles larger or smaller.
+                let (x, y) = Self::device_pos(window, e.position);
+                let layout = this.layout();
+                if let Some((plane, r)) = layout.pane_at(x, y)
+                    && layout.montage == Some(plane)
+                {
+                    if e.modifiers.control || e.modifiers.platform {
+                        if this.viewer.montage_resize(steps) {
+                            this.changed(cx);
+                        }
+                        return;
+                    }
+                    let per = this.viewer.montage_scroll_slices(r, e.modifiers.shift);
+                    if this.viewer.scroll(&layout, x, y, steps * per) {
+                        this.changed(cx);
+                    }
+                    return;
+                }
                 if e.modifiers.control || e.modifiers.platform {
                     // Around the pointer, as in image viewers.
-                    let (x, y) = Self::device_pos(window, e.position);
                     this.viewer
                         .zoom_at(&this.layout(), x, y, 1.1f64.powi(steps));
                     this.changed(cx);
@@ -7037,6 +7152,31 @@ impl gpui::EntityInputHandler for VoxelBase {
     }
 }
 
+/// Slices a DICOM series needs to open in MOSAIC (fewer than a row
+/// stay in the usual views).
+const MOSAIC_MIN_SLICES: u32 = 8;
+
+/// The plane a DICOM series opens in MOSAIC in (board Mosaic 05 A): its
+/// acquisition plane, for a structural series (not 4D) of enough slices;
+/// None for anything else.
+fn mosaic_plane(entry: Option<&vb_app::files::Entry>, viewer: &vb_app::Viewer) -> Option<Plane> {
+    let e = entry?;
+    if e.dicom.is_none() || e.class != vb_app::files::Class::Volume || viewer.mesh_only {
+        return None;
+    }
+    let a = viewer.image.affine();
+    let (o, k) = (a.apply([0.0; 3]), a.apply([0.0, 0.0, 1.0]));
+    let d = [0, 1, 2].map(|i| (k[i] - o[i]).abs());
+    let plane = if d[2] >= d[0] && d[2] >= d[1] {
+        Plane::Axial
+    } else if d[1] >= d[0] {
+        Plane::Coronal
+    } else {
+        Plane::Sagittal
+    };
+    (viewer.image.dims().0[2] >= MOSAIC_MIN_SLICES).then_some(plane)
+}
+
 fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let args = match parse_args() {
@@ -7149,6 +7289,17 @@ fn main() -> ExitCode {
     // Otherwise 3D is off until asked for.
     let mesh_only = viewer.mesh_only;
     viewer.surface.shown = mesh_only;
+    // A DICOM series opens in MOSAIC, in its acquisition plane.
+    let mosaic = mosaic_plane(
+        workspace
+            .as_ref()
+            .zip(target.as_ref())
+            .and_then(|(ws, t)| ws.find(t).map(|i| &ws.images[i])),
+        &viewer,
+    );
+    if let Some(p) = mosaic {
+        viewer.active_plane = p;
+    }
     // Never block the UI on whole-volume computations.
     viewer.compute_in_background = true;
     // Never waits for the network: the session connects in the background.
@@ -7207,9 +7358,13 @@ fn main() -> ExitCode {
     if let Some(out) = &args.screenshot
         && !start_capture
     {
-        // Slice views only, on the window background, at scale 1.
+        // Slice views only, on the window background, at scale 1 (a
+        // DICOM series in MOSAIC, as it opens).
         let (w, h) = args.size;
-        let layout = Layout::new(w, h);
+        let layout = match mosaic {
+            Some(p) => Layout::new(w, h).arranged(vb_app::Arrangement::Montage, p),
+            None => Layout::new(w, h),
+        };
         let (panes, missing) = backend.panes(&viewer, &layout, Some(Duration::from_secs(120)));
         if missing > 0 {
             eprintln!("warning: {missing} bricks did not load in time");
@@ -7333,9 +7488,13 @@ fn main() -> ExitCode {
                             menu_opened: clock::Instant::now(),
                             arrangement: if mesh_only {
                                 vb_app::Arrangement::Single
+                            } else if mosaic.is_some() {
+                                vb_app::Arrangement::Montage
                             } else {
                                 vb_app::Arrangement::Quad
                             },
+                            mosaic_auto: mosaic.map(|_| vb_app::Arrangement::Quad),
+                            mosaic_declined: Default::default(),
                             main_view: if mesh_only {
                                 vb_app::MainView::Surface
                             } else {

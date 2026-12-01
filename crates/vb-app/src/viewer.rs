@@ -146,6 +146,12 @@ pub struct Viewer {
     pub mesh_only: bool,
     /// Distance between montage slices, in slices of the plane.
     pub montage_step: u32,
+    /// MOSAIC tiles across the pane's short side (board Mosaic 01 A):
+    /// fewer is larger.
+    pub montage_size: u32,
+    /// A press in a MOSAIC pane: on the localizer (`true`, a drag moves
+    /// the slice) or on a tile (`false`, a drag stays on its slice).
+    montage_press: Option<bool>,
     /// The neighbour strip under the views (K).
     pub strip: bool,
     /// A second image shown beside the first in PAIR (else the current
@@ -176,8 +182,72 @@ pub fn strip_images(layout: &Layout) -> crate::Rect {
     }
 }
 
-/// Montage grid (AFNI-style), columns × rows.
-pub const MONTAGE: (u32, u32) = (3, 3);
+/// Gap between MOSAIC tiles, device pixels.
+const MONTAGE_GAP: u32 = 2;
+
+/// Tiles across a MOSAIC pane's short side: the three sizes (board
+/// Mosaic 01 A), smallest tiles last.
+pub const MONTAGE_SIZES: [u32; 3] = [3, 4, 6];
+
+/// A MOSAIC pane's grid: square tiles of side `tile`, `cols` × `rows`,
+/// the block centred in the pane at `(x, y)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MontageGrid {
+    pub cols: u32,
+    pub rows: u32,
+    pub tile: u32,
+    pub x: u32,
+    pub y: u32,
+}
+
+impl MontageGrid {
+    pub fn new(r: crate::Rect, across: u32) -> Self {
+        let gap = MONTAGE_GAP;
+        let across = across.max(1);
+        let short = r.w.min(r.h);
+        let tile = (short.saturating_sub(gap * (across - 1)) / across).max(1);
+        let cols = ((r.w + gap) / (tile + gap)).max(1);
+        let rows = ((r.h + gap) / (tile + gap)).max(1);
+        let bw = cols * tile + (cols - 1) * gap;
+        let bh = rows * tile + (rows - 1) * gap;
+        MontageGrid {
+            cols,
+            rows,
+            tile,
+            x: r.x + r.w.saturating_sub(bw) / 2,
+            y: r.y + r.h.saturating_sub(bh) / 2,
+        }
+    }
+
+    /// Cell `k` (left to right, top to bottom).
+    pub fn cell(&self, k: u32) -> crate::Rect {
+        crate::Rect {
+            x: self.x + (k % self.cols) * (self.tile + MONTAGE_GAP),
+            y: self.y + (k / self.cols) * (self.tile + MONTAGE_GAP),
+            w: self.tile,
+            h: self.tile,
+        }
+    }
+
+    /// A localizer in the first cell, when the grid holds a few rows.
+    pub fn localizer(&self) -> bool {
+        self.cols * self.rows >= 4
+    }
+
+    /// Cells holding slices.
+    pub fn slots(&self) -> u32 {
+        self.cols * self.rows - self.localizer() as u32
+    }
+}
+
+/// The plane a MOSAIC's localizer shows: one that holds the slices' normal.
+pub fn localizer_plane(plane: Plane) -> Plane {
+    match plane {
+        Plane::Axial => Plane::Coronal,
+        Plane::Coronal => Plane::Sagittal,
+        Plane::Sagittal => Plane::Coronal,
+    }
+}
 
 /// A layer field computing on a worker thread.
 pub(crate) struct LayersJob {
@@ -255,6 +325,8 @@ impl Viewer {
             mesh_only: false,
             reverted: (0, [false; 3], false),
             montage_step: 2,
+            montage_size: 4,
+            montage_press: None,
             strip: false,
             pair: None,
             subjects: None,
@@ -420,34 +492,94 @@ impl Viewer {
         *center = a.apply(c);
     }
 
-    /// The tiles of a montage pane: each tile's rect and the view of its
-    /// slice, `montage_step` slices apart around the crosshair.
+    /// The grid of a MOSAIC pane at the current size.
+    pub fn montage_grid(&self, r: crate::Rect) -> MontageGrid {
+        MontageGrid::new(r, self.montage_size)
+    }
+
+    /// The tiles of a MOSAIC pane (board Mosaic 01 A, 02 B): square,
+    /// filling the pane, `montage_step` slices apart and centred on the
+    /// crosshair's slice; slices beyond the volume are left out. The
+    /// crosshair shows on its own tile only.
     pub fn montage_tiles(&self, plane: Plane, r: crate::Rect) -> Vec<(crate::Rect, View)> {
-        let (cols, rows) = MONTAGE;
-        let gap = 2;
-        let tw = r.w.saturating_sub(gap * (cols - 1)) / cols;
-        let th = r.h.saturating_sub(gap * (rows - 1)) / rows;
+        let g = self.montage_grid(r);
+        let first = g.localizer() as u32;
+        let slots = g.slots();
         let n = self.plane_normal(plane);
         let step = self.slice_step(plane) * self.montage_step as f64;
-        let mid = (cols * rows / 2) as f64;
-        (0..rows * cols)
-            .map(|k| {
-                let tile = crate::Rect {
-                    x: r.x + (k % cols) * (tw + gap),
-                    y: r.y + (k / cols) * (th + gap),
-                    w: tw.max(1),
-                    h: th.max(1),
-                };
+        let (lo, hi) = self.extent_along(n);
+        let here = dot(self.cursor, n);
+        let mid = (slots / 2) as i64;
+        (0..slots)
+            .filter_map(|k| {
+                let off = (k as i64 - mid) as f64 * step;
+                let at = here + off;
+                if at < lo - step * 0.01 || at > hi + step * 0.01 {
+                    return None;
+                }
+                let tile = g.cell(first + k);
                 let mut v = self.view(plane, tile);
-                let off = (k as f64 - mid) * step;
                 v.center = add(v.center, n, off);
-                // The crosshair shows on the middle tile only.
-                if k as f64 != mid {
+                if k as i64 != mid {
                     v.crosshair = None;
                 }
-                (tile, v)
+                Some((tile, v))
             })
             .collect()
+    }
+
+    /// The MOSAIC's localizer (board Mosaic 04 A): the first cell, the
+    /// whole volume in an orthogonal plane through the crosshair.
+    pub fn montage_localizer(&self, plane: Plane, r: crate::Rect) -> Option<(crate::Rect, View)> {
+        let g = self.montage_grid(r);
+        if !g.localizer() {
+            return None;
+        }
+        let tile = g.cell(0);
+        let lp = localizer_plane(plane);
+        let mut v = self.view(lp, tile);
+        let (wlo, whi) = self.world_bounds();
+        let mid = [0, 1, 2].map(|a| (wlo[a] + whi[a]) / 2.0);
+        let ln = self.plane_normal(lp);
+        // The volume's middle, on the plane through the crosshair.
+        v.center = add(mid, ln, dot(self.cursor, ln) - dot(mid, ln));
+        v.mm_per_pixel = self.extent / tile.w.min(tile.h).max(1) as f64;
+        v.crosshair = None;
+        Some((tile, v))
+    }
+
+    /// The volume's extent along unit direction `n` (voxel centres).
+    fn extent_along(&self, n: [f64; 3]) -> (f64, f64) {
+        let d = self.image.dims().0.map(|k| k.saturating_sub(1) as f64);
+        let a = self.image.affine();
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for k in 0..8 {
+            let c = [0, 1, 2].map(|i| if k & (1 << i) != 0 { d[i] } else { 0.0 });
+            let t = dot(a.apply(c), n);
+            lo = lo.min(t);
+            hi = hi.max(t);
+        }
+        (lo, hi)
+    }
+
+    /// Tiles a wheel notch moves a MOSAIC by: a row, or a page.
+    pub fn montage_scroll_slices(&self, r: crate::Rect, page: bool) -> i32 {
+        let g = self.montage_grid(r);
+        let tiles = if page { g.slots() } else { g.cols };
+        (tiles * self.montage_step) as i32
+    }
+
+    /// Larger (`steps` > 0) or smaller MOSAIC tiles.
+    pub fn montage_resize(&mut self, steps: i32) -> bool {
+        let at = MONTAGE_SIZES
+            .iter()
+            .position(|&n| n == self.montage_size)
+            .unwrap_or(1) as i32;
+        let to = (at - steps.signum()).clamp(0, MONTAGE_SIZES.len() as i32 - 1) as usize;
+        let changed = MONTAGE_SIZES[to] != self.montage_size;
+        self.montage_size = MONTAGE_SIZES[to];
+        changed
     }
 
     /// The paired image (Pair arrangement): the current layer's volume in
@@ -534,6 +666,15 @@ impl Viewer {
             return Some((plane, self.subjects_world_at(plane, r, x, y)?));
         }
         if layout.montage == Some(plane) && r != layout.pair {
+            // On the localizer only the slice moves (board Mosaic 04 A).
+            if let Some((tile, view)) = self.montage_localizer(plane, r)
+                && tile.contains(x, y)
+            {
+                let w = view.pixel_to_world((x - tile.x as f64).floor(), (y - tile.y as f64).floor());
+                let n = self.plane_normal(plane);
+                let along = dot(w, n) - dot(self.cursor, n);
+                return Some((plane, add(self.cursor, n, along)));
+            }
             let (tile, view) = self
                 .montage_tiles(plane, r)
                 .into_iter()
@@ -559,6 +700,33 @@ impl Viewer {
             }
             None => false,
         }
+    }
+
+    /// Whether the MOSAIC tile under the pointer changed (its localizer
+    /// line lights).
+    fn montage_tile_changed(&self, layout: &Layout, old: Option<(f64, f64)>) -> bool {
+        let Some(plane) = layout.montage else {
+            return false;
+        };
+        let Some(r) = layout.panes.iter().find(|(p, _)| *p == plane).map(|p| p.1) else {
+            return false;
+        };
+        let tiles = self.montage_tiles(plane, r);
+        let under = |h: Option<(f64, f64)>| {
+            h.and_then(|(x, y)| tiles.iter().position(|(t, _)| t.contains(x, y)))
+        };
+        under(old) != under(self.hover)
+    }
+
+    /// Move the crosshair within its slice of the pane under `(x, y)`.
+    fn point_in_plane(&mut self, layout: &Layout, x: f64, y: f64) -> bool {
+        let Some((plane, w)) = self.world_at(layout, x, y) else {
+            return false;
+        };
+        let n = self.plane_normal(plane);
+        let along = dot(self.cursor, n) - dot(w, n);
+        self.cursor = self.clamp_to_volume(add(w, n, along));
+        true
     }
 
     /// Pointer pressed. Returns whether anything changed.
@@ -599,6 +767,12 @@ impl Viewer {
         let browse_only =
             layout.montage.is_some() || layout.pair.contains(x, y) || layout.strip.contains(x, y);
         if button == Button::Secondary || self.edit.tool == Tool::Navigate || browse_only {
+            self.montage_press = layout.pane_at(x, y).and_then(|(plane, r)| {
+                (layout.montage == Some(plane)).then(|| {
+                    self.montage_localizer(plane, r)
+                        .is_some_and(|(t, _)| t.contains(x, y))
+                })
+            });
             return self.point(layout, x, y);
         }
         if self.edit.tool == Tool::Lasso {
@@ -621,11 +795,17 @@ impl Viewer {
         }
         let old_hover = self.hover;
         self.hover = layout.pane_at(x, y).map(|_| (x, y));
-        let hover_changed = old_hover != self.hover && self.edit.tool.uses_brush();
+        let hover_changed = old_hover != self.hover
+            && (self.edit.tool.uses_brush() || self.montage_tile_changed(layout, old_hover));
         match held {
             Some(Button::Primary) if self.lasso.is_some() => self.lasso_extend(x, y),
             Some(Button::Primary) if self.stroke.is_some() => {
                 self.stroke_extend(layout, x, y) || hover_changed
+            }
+            // Dragging on a MOSAIC tile stays on the slice it was pressed
+            // on (the tiles re-centre on it after the press).
+            Some(Button::Primary) if self.montage_press == Some(false) => {
+                self.point_in_plane(layout, x, y)
             }
             Some(Button::Primary)
                 if self.edit.tool == Tool::Navigate
@@ -643,6 +823,7 @@ impl Viewer {
     /// Pointer released: commits a stroke in progress.
     pub fn pointer_up(&mut self) -> Option<StrokeOp> {
         self.tilting = None;
+        self.montage_press = None;
         if self.surface_up().is_some() {
             return None;
         }
@@ -1153,8 +1334,9 @@ impl Viewer {
             .filter(|(_, r)| r.w > 0 && r.h > 0)
             .flat_map(|&(plane, r)| {
                 if layout.montage == Some(plane) {
-                    self.montage_tiles(plane, r)
+                    self.montage_localizer(plane, r)
                         .into_iter()
+                        .chain(self.montage_tiles(plane, r))
                         .map(|(_, v)| v)
                         .collect::<Vec<_>>()
                 } else {
@@ -1264,7 +1446,16 @@ impl Viewer {
             .filter(|l| l.visible && !l.missing)
             .map(|l| l.overlay())
             .collect();
-        for (tile, view) in self.montage_tiles(plane, r) {
+        let tiles = self.montage_tiles(plane, r);
+        let hovered = self
+            .hover
+            .and_then(|(x, y)| tiles.iter().position(|(t, _)| t.contains(x, y)));
+        if let Some((tile, view)) = self.montage_localizer(plane, r) {
+            let mut img = render(&view);
+            self.draw_localizer_lines(plane, &view, &tiles, hovered, &mut img);
+            blit(&mut out, r, tile, &img);
+        }
+        for (tile, view) in tiles {
             let mut img = render(&view);
             if !shown.is_empty() {
                 vb_render::composite(&mut img, &view, &shown);
@@ -1274,15 +1465,50 @@ impl Viewer {
                     m.draw(&view, &mut img);
                 }
             }
-            let (ox, oy) = (tile.x - r.x, tile.y - r.y);
-            for y in 0..img.height.min(r.h - oy) {
-                let src = (4 * y * img.width) as usize;
-                let dst = (4 * ((oy + y) * r.w + ox)) as usize;
-                let n = 4 * img.width.min(r.w - ox) as usize;
-                out.rgba[dst..dst + n].copy_from_slice(&img.rgba[src..src + n]);
-            }
+            blit(&mut out, r, tile, &img);
         }
         out
+    }
+
+    /// The localizer's lines: one faint line per tile, the hovered tile's
+    /// bright, the crosshair's slice red and 2 px (board Mosaic 04 A).
+    fn draw_localizer_lines(
+        &self,
+        plane: Plane,
+        view: &View,
+        tiles: &[(crate::Rect, View)],
+        hovered: Option<usize>,
+        img: &mut Image,
+    ) {
+        let n = self.plane_normal(plane);
+        // Rows when the slices' normal runs down the localizer, else columns.
+        let rows = dot(n, view.v).abs() >= dot(n, view.u).abs();
+        let line = |img: &mut Image, w: [f64; 3], rgb: [u8; 3], alpha: f32, thick: i64| {
+            let (px, py) = view.world_to_pixel(w);
+            let at = if rows { py } else { px };
+            for d in 0..thick {
+                let k = at + d;
+                let len = if rows { img.width } else { img.height };
+                let lim = if rows { img.height } else { img.width };
+                if k < 0 || k >= lim as i64 {
+                    continue;
+                }
+                let inset = len / 12;
+                for t in inset..len - inset {
+                    let (x, y) = if rows { (t, k as u32) } else { (k as u32, t) };
+                    let i = (4 * (y * img.width + x)) as usize;
+                    for (o, &to) in img.rgba[i..i + 3].iter_mut().zip(&rgb) {
+                        let f = *o as f32;
+                        *o = (f + (to as f32 - f) * alpha).round() as u8;
+                    }
+                }
+            }
+        };
+        for (k, (_, v)) in tiles.iter().enumerate() {
+            let a = if Some(k) == hovered { 0.9 } else { 0.22 };
+            line(img, v.center, [255, 255, 255], a, 1);
+        }
+        line(img, self.cursor, [0xC8, 0x10, 0x2E], 1.0, 2);
     }
 
     /// Walk the crosshair one voxel across the current plane (arrow keys):
@@ -1438,6 +1664,17 @@ pub fn auto_window(image: &Volume<f32>) -> (f32, f32) {
     if hi > lo { (lo, hi) } else { (lo, lo + 1.0) }
 }
 
+/// Copy `img` into `out` (covering `r`) at `tile`.
+fn blit(out: &mut Image, r: crate::Rect, tile: crate::Rect, img: &Image) {
+    let (ox, oy) = (tile.x - r.x, tile.y - r.y);
+    for y in 0..img.height.min(r.h.saturating_sub(oy)) {
+        let src = (4 * y * img.width) as usize;
+        let dst = (4 * ((oy + y) * r.w + ox)) as usize;
+        let n = 4 * img.width.min(r.w.saturating_sub(ox)) as usize;
+        out.rgba[dst..dst + n].copy_from_slice(&img.rgba[src..src + n]);
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1446,6 +1683,56 @@ pub(crate) mod tests {
     pub(crate) fn viewer() -> Viewer {
         let (img, lab) = mp2rage_phantom();
         Viewer::new(img, Some(lab))
+    }
+
+    #[test]
+    fn a_mosaic_fills_the_pane_with_square_tiles_round_the_crosshair() {
+        let r = crate::Rect { x: 10, y: 20, w: 900, h: 600 };
+        let g = MontageGrid::new(r, 4);
+        assert_eq!((g.cols, g.rows), (6, 4));
+        assert_eq!(g.tile, (600 - 3 * MONTAGE_GAP) / 4);
+        let last = g.cell(g.cols * g.rows - 1);
+        assert!(last.x + last.w <= r.x + r.w && last.y + last.h <= r.y + r.h);
+        // Centred: the same margin on both sides.
+        assert_eq!(g.x - r.x, r.x + r.w - (last.x + last.w));
+
+        let mut v = viewer();
+        let plane = Plane::Axial;
+        let tiles = v.montage_tiles(plane, r);
+        let loc = v.montage_localizer(plane, r).unwrap();
+        assert_eq!(loc.0, g.cell(0), "the localizer is the first cell");
+        // Only the crosshair's tile shows it, and it is the middle slot.
+        let here: Vec<_> = tiles.iter().filter(|(_, t)| t.crosshair.is_some()).collect();
+        assert_eq!(here.len(), 1);
+        assert_eq!(here[0].0, g.cell(1 + g.slots() / 2));
+        // At the top slice the tiles past the volume are left out.
+        let n = v.plane_normal(plane);
+        let (_, hi) = v.extent_along(n);
+        v.cursor = add(v.cursor, n, hi - dot(v.cursor, n));
+        assert!(v.montage_tiles(plane, r).len() < tiles.len());
+        // A row, a page; larger tiles, then no larger than the largest.
+        assert_eq!(v.montage_scroll_slices(r, false), (g.cols * v.montage_step) as i32);
+        assert_eq!(v.montage_scroll_slices(r, true), (g.slots() * v.montage_step) as i32);
+        assert!(v.montage_resize(1));
+        assert_eq!(v.montage_size, 3);
+        assert!(!v.montage_resize(1));
+    }
+
+    #[test]
+    fn dragging_on_the_localizer_moves_only_the_slice() {
+        let mut v = viewer();
+        let mut layout = Layout::new(1200, 800);
+        layout = layout.arranged(crate::Arrangement::Montage, Plane::Axial);
+        let (_, r) = *layout.panes.iter().find(|p| p.0 == Plane::Axial).unwrap();
+        let (tile, _) = v.montage_localizer(Plane::Axial, r).unwrap();
+        let before = v.cursor;
+        let (x, y) = (tile.x as f64 + 4.0, tile.y as f64 + tile.h as f64 * 0.3);
+        assert!(v.pointer_down(&layout, x, y, Button::Primary));
+        assert_eq!(v.montage_press, Some(true));
+        assert_eq!([v.cursor[0], v.cursor[1]], [before[0], before[1]], "in-plane stays");
+        assert!(v.cursor[2] > before[2], "higher up the localizer is higher");
+        v.pointer_up();
+        assert_eq!(v.montage_press, None);
     }
 
     #[test]

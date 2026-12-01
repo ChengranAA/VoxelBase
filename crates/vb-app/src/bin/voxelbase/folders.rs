@@ -333,23 +333,108 @@ impl VoxelBase {
             }))
     }
 
-    /// The last row of the tree: another folder beside these.
-    pub(crate) fn add_folder_row(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        ui::hit("nav-add-folder")
-            .min_h(px(30.0))
-            .mt(px(4.0))
-            .px(px(6.0))
-            .flex()
+    /// The last row of the tree: another folder, or a file and its folder,
+    /// beside these.
+    pub(crate) fn add_rows(&self, cx: &mut Context<Self>) -> Div {
+        let add = |id: &'static str, word: &'static str| {
+            ui::hit(id)
+                .min_h(px(30.0))
+                .px(px(6.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .text_color(c(TEXT_4))
+                .hover(|s| s.bg(line(0.05)).text_color(c(TEXT_2)))
+                .child(ui::mono("+", 12.0))
+                .child(ui::mono(word, 10.0))
+        };
+        div()
             .flex_none()
-            .items_center()
-            .gap(px(8.0))
-            .rounded(px(4.0))
-            .cursor_pointer()
-            .text_color(c(TEXT_4))
-            .hover(|s| s.bg(line(0.05)).text_color(c(TEXT_2)))
-            .child(ui::mono("+", 12.0))
-            .child(ui::mono("add folder", 10.0))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_folder(cx)))
+            .mt(px(4.0))
+            .flex()
+            .gap(px(4.0))
+            .child(
+                add("nav-add-folder", "add folder")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_folder(cx))),
+            )
+            .child(
+                add("nav-add-file", "add file")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_file(cx))),
+            )
+    }
+
+    /// Pick files: the folders holding them join the sidebar and the first
+    /// one opens.
+    pub(crate) fn add_file(&mut self, cx: &mut Context<Self>) {
+        if self.nav.ws.is_none() {
+            return self.open_file_prompt(cx);
+        }
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(self.tr("加到侧栏", "Add to the sidebar").into()),
+        });
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |this: &mut VoxelBase, cx| this.join_files(paths, cx));
+        })
+        .detach();
+    }
+
+    /// Files to add: their folders not yet open are scanned off the main
+    /// thread and join; then the first file opens.
+    pub(crate) fn join_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let Some(first) = files.first().cloned() else {
+            return;
+        };
+        let held = |this: &Self, p: &Path| {
+            this.nav
+                .ws
+                .iter()
+                .chain(&this.nav.more)
+                .any(|w| w.find(p).is_some())
+        };
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for f in &files {
+            if held(self, f) {
+                continue;
+            }
+            let root = vb_app::files::workspace_root(f);
+            if !dirs.contains(&root)
+                && !self
+                    .nav
+                    .ws
+                    .iter()
+                    .chain(&self.nav.more)
+                    .any(|w| w.root == root)
+            {
+                dirs.push(root);
+            }
+        }
+        let task = cx.background_executor().spawn(async move {
+            dirs.iter()
+                .map(|d| Workspace::scan_folder(d))
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                for ws in found {
+                    if !ws.images.is_empty() {
+                        this.nav.more.push(ws);
+                    }
+                }
+                this.sync_folders();
+                this.open_path(&first, cx);
+            });
+        })
+        .detach();
     }
 
     /// A plain or DICOM folder's rows as a tree of its folders (02 A, 03 A).

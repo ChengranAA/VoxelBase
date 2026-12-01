@@ -36,22 +36,23 @@ fn a_montage_tile_points_at_its_own_slice() {
     let mut v = viewer();
     let l = Layout::new(1440, 900).arranged(Arrangement::Montage, Plane::Axial);
     let (_, r) = l.panes[0];
+    let grid = v.montage_grid(r);
     let tiles = v.montage_tiles(Plane::Axial, r);
-    assert_eq!(tiles.len(), 9);
+    assert!(!tiles.is_empty());
     let z0 = v.cursor[2];
-    // The middle tile is the crosshair's slice; the last is four steps on.
-    let (last, view) = &tiles[8];
+    // The crosshair's slice is the middle slot; the last tile is that
+    // many steps on (when the volume reaches that far).
+    let mid = (grid.slots() / 2) as usize;
+    let here = tiles.iter().position(|(_, t)| t.crosshair.is_some()).unwrap();
+    let (last, view) = tiles[here + 1];
     let (x, y) = ((last.x + last.w / 2) as f64, (last.y + last.h / 2) as f64);
     v.pointer_down(&l, x, y, Button::Primary);
     v.pointer_up();
-    // On the last tile's slice: four montage steps from the start.
+    // On the next tile's slice: one montage step from the start.
     let step = v.slice_step(Plane::Axial) * v.montage_step as f64;
     assert!((v.cursor[2] - view.center[2]).abs() < 0.5 * v.slice_step(Plane::Axial));
-    assert!(
-        (v.cursor[2] - z0 - 4.0 * step).abs() < step,
-        "{} {z0}",
-        v.cursor[2]
-    );
+    assert!((v.cursor[2] - z0 - step).abs() < 0.5 * step, "{} {z0}", v.cursor[2]);
+    assert!(mid > 0);
 }
 
 #[test]

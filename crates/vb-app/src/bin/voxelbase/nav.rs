@@ -537,6 +537,8 @@ impl VoxelBase {
         } else if from_meshes {
             self.arrangement = vb_app::Arrangement::Main;
             self.main_view = vb_app::MainView::Slice(self.viewer.active_plane);
+        } else if !start {
+            self.mosaic_default();
         }
         self.fit_slab_pending = !start;
         self.labels_offered = false;
@@ -1178,7 +1180,23 @@ impl VoxelBase {
                 self.flat_rows(fws, slot, active, &vis, filtered, cur, elapsed, cx)
             });
         }
-        tree = tree.child(self.add_folder_row(cx));
+        // A single file (board Empty, 02 A): say why, under its row.
+        if ws.images.len() == 1 && !filtered && !several {
+            tree = tree.child(
+                div()
+                    .flex_none()
+                    .px(px(6.0))
+                    .pt(px(6.0))
+                    .text_size(px(12.0))
+                    .line_height(px(17.0))
+                    .text_color(c(TEXT_3))
+                    .child(ui::prose(self.tr(
+                        "同一文件夹里没有其他影像。",
+                        "No other images in this folder.",
+                    ))),
+            );
+        }
+        tree = tree.child(self.add_rows(cx));
 
         // Foot.
         // Inside the workspace: relative; beside it (DICOM → P0142-voxelbase):
@@ -1283,7 +1301,6 @@ impl VoxelBase {
                                 .child(ui::mono("prev/next", 10.0).text_color(c(TEXT_4))),
                         ),
                 );
-        // A single file (board Empty, 02 A): say why, and fill the rest
         // Both edges fade wherever there is more beyond.
         let tree = div()
             .relative()
@@ -1295,33 +1312,6 @@ impl VoxelBase {
                 "nav-tree",
                 ui::Under::Flat(ui::FROSTED),
             ));
-        // with the reserve's dots instead of leaving a blank column.
-        if ws.images.len() == 1 && !filtered && !several {
-            let note = div()
-                .flex_none()
-                .px(px(16.0))
-                .pb(px(10.0))
-                .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(17.0))
-                        .text_color(c(TEXT_3))
-                        .child(ui::prose(self.tr(
-                            "同一文件夹里没有其他影像。",
-                            "No other images in this folder.",
-                        ))),
-                )
-                .child(ui::mono("⇧⌘O  open folder", 10.0).text_color(c(TEXT_4)));
-            return panel
-                .child(head)
-                .child(tree.flex_none())
-                .child(note)
-                .child(self.reserve_field("nav-reserve", cx))
-                .child(foot);
-        }
         panel.child(head).child(tree).child(foot)
     }
 

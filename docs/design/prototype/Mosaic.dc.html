@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Mosaic</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+button{font:inherit;color:inherit;cursor:pointer;padding:0;background:none;border:0}
+</style>
+</helmet>
+<div style="width: 1440px; box-sizing: border-box; padding: 40px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 36px">
+
+  <!-- Head -->
+  <section style="display: flex; flex-direction: column; gap: 10px; max-width: 980px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">MOSAIC · 像看胶片一样看一整个序列 · 待确认</span>
+    <span style="font-size: 22px; line-height: 1.45">MONTAGE 现在只是十字线周围 3×3 九格，格子跟着窗口拉成长方形，不写层位置，也翻不到别的层。改成读片用的胶片版：方格、一页排满、每格写位置、可以翻页。DICOM 序列打开时默认用它。</span>
+  </section>
+
+  <!-- 00 What others do -->
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">00 · 一般的 MOSAIC 是什么样</span>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <sc-for list="{{refs}}" as="r" hint-placeholder-count="4">
+        <div style="border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; background: rgba(4,4,4,0.6)">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em">{{r.name}}</span>
+          <span style="font-size: 13px; line-height: 1.6; color: #B1B3B3">{{r.text}}</span>
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.06em; color: #858787">{{r.take}}</span>
+        </div>
+      </sc-for>
+    </div>
+    <span style="font-size: 12px; line-height: 1.6; color: #858787">共同点：等大的格子；从左上到右下按层序排；每格角上写层位置；一张定位片画出每一格切在哪里；整页是一个序列，翻页而不是滑十字线。</span>
+  </section>
+
+  <!-- 01–04 Live film -->
+  <section style="display: flex; gap: 28px; align-items: flex-start">
+    <div style="width: 320px; flex: none; display: flex; flex-direction: column; gap: 18px">
+      <sc-for list="{{questions}}" as="q" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">{{q.title}}</span>
+          <sc-for list="{{q.options}}" as="o" hint-placeholder-count="3">
+            <button onClick="{{o.pick}}" style="text-align: left; display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px; border-radius: 8px; border: 1px solid {{o.border}}; background: {{o.bg}}">
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 15px; color: {{o.fg}}; width: 12px; flex: none">{{o.key}}</span>
+              <span style="display: flex; flex-direction: column; gap: 2px">
+                <span style="font-size: 13px; color: {{o.fg}}">{{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: {{o.sub}}">{{o.text}}</span>
+              </span>
+            </button>
+          </sc-for>
+        </div>
+      </sc-for>
+      <sc-if value="{{sizeOn}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">格子</span>
+          <sc-for list="{{sizes}}" as="z" hint-placeholder-count="3">
+            <button onClick="{{z.pick}}" style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; padding: 4px 10px; border-radius: 4px; border: 1px solid {{z.border}}; color: {{z.fg}}">{{z.name}}</button>
+          </sc-for>
+        </div>
+      </sc-if>
+      <sc-if value="{{filmOn}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787">版式</span>
+          <sc-for list="{{films}}" as="z" hint-placeholder-count="3">
+            <button onClick="{{z.pick}}" style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; padding: 4px 10px; border-radius: 4px; border: 1px solid {{z.border}}; color: {{z.fg}}">{{z.name}}</button>
+          </sc-for>
+        </div>
+      </sc-if>
+    </div>
+
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+      <!-- Title bar of the pane, as in the app -->
+      <div style="height: 20px; display: flex; align-items: center; gap: 8px; font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; white-space: nowrap">
+        <span style="width: 6px; height: 6px; border-radius: 50%; background: #C8102E"></span>
+        <span style="color: #F4F4F4">AXIAL</span><span>{{paneSub}}</span>
+        <span style="margin-left: auto">{{pageText}}</span>
+      </div>
+      <div style="width: 1000px; height: 720px; border-radius: 8px; background: #000; padding: 8px; box-sizing: border-box; overflow: hidden">
+        <div style="display: grid; gap: {{gap}}; grid-template-columns: repeat({{cols}}, {{tile}}); grid-auto-rows: {{tile}}; justify-content: center">
+          <sc-for list="{{tiles}}" as="t" hint-placeholder-count="30">
+            <button onClick="{{t.pick}}" onDoubleClick="{{t.single}}" onMouseEnter="{{t.enter}}" onMouseLeave="{{t.out}}" onMouseDown="{{t.down}}" onMouseMove="{{t.move}}" onMouseUp="{{t.up}}" aria-label="{{t.aria}}" style="position: relative; overflow: hidden; border-radius: 2px; background-color: #000; background-image: url({{t.src}}); background-size: {{t.bgSize}}; background-position: {{t.bgPos}}; background-repeat: no-repeat; outline: 1px solid {{t.ring}}; outline-offset: -1px; cursor: pointer">
+              <sc-if value="{{t.loc}}" hint-placeholder-val="{{ false }}">
+                <span style="position: absolute; left: 0; right: 0; top: 0; height: {{dimTop}}; background: rgba(0,0,0,0.6); pointer-events: none"></span>
+                <span style="position: absolute; left: 0; right: 0; bottom: 0; height: {{dimBottom}}; background: rgba(0,0,0,0.6); pointer-events: none"></span>
+                <sc-for list="{{lines}}" as="l" hint-placeholder-count="20">
+                  <span style="position: absolute; left: 8%; right: 8%; top: {{l.y}}; height: {{l.h}}; background: {{l.c}}; pointer-events: none"></span>
+                </sc-for>
+                <sc-for list="{{handles}}" as="h" hint-placeholder-count="2">
+                  <span style="position: absolute; left: 0; right: 0; top: {{h.y}}; height: 1px; background: {{h.c}}; pointer-events: none"></span>
+                  <span style="position: absolute; right: 0; top: {{h.y}}; transform: translateY(-50%); width: 10px; height: 6px; border-radius: 1px; background: {{h.c}}; pointer-events: none"></span>
+                </sc-for>
+              </sc-if>
+              <sc-if value="{{t.label}}" hint-placeholder-val="{{ true }}">
+                <span style="position: absolute; left: 5px; bottom: 3px; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.04em; color: {{t.labelC}}">{{t.text}}</span>
+              </sc-if>
+              <sc-if value="{{t.here}}" hint-placeholder-val="{{ false }}">
+                <span style="position: absolute; right: 5px; top: 5px; width: 4px; height: 4px; border-radius: 50%; background: #C8102E"></span>
+              </sc-if>
+            </button>
+          </sc-for>
+        </div>
+      </div>
+      <span style="font-size: 12px; line-height: 1.6; color: #858787">点一格：十字线到那一层（红点，其他视图跟着）。定位片上拖红线也一样；拖边线改这一页的范围。双击：SINGLE 里看这一层。滚轮：翻一行；⇧ 滚轮：翻一页。⌘ 滚轮：格子大小。窗宽窗位、图层、分割和其他视图一样，在格子里拖动照常调窗。</span>
+    </div>
+  </section>
+
+  <!-- 05 DICOM default -->
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">05 · DICOM 默认用 MOSAIC 打开</span>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+      <sc-for list="{{defaults}}" as="d" hint-placeholder-count="3">
+        <button onClick="{{d.pick}}" style="text-align: left; border: 1px solid {{d.border}}; background: {{d.bg}}; border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
+          <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: {{d.fg}}">{{d.name}}</span>
+          <span style="font-size: 13px; line-height: 1.6; color: {{d.sub}}">{{d.text}}</span>
+        </button>
+      </sc-for>
+    </div>
+    <span style="font-size: 12px; line-height: 1.6; color: #858787">不管选哪个都不进 MOSAIC 的：fMRI 等 4D 序列（看时间更要紧）、定位片（三个方向混在一起）、只有一层或几层的序列（少于一行）。方向取采集平面：轴位采集排轴位，矢状采集排矢状。从 MOSAIC 换走后，这个文件夹记住你的布局，下次不再自动进。</span>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { grid: 'A', range: 'A', label: 'A', loc: 'A', size: 'M', film: '6×5', cur: 36, hover: -1, def: 'A', lo: 2, hi: 61, drag: null };
+  }
+  renderVals() {
+    const s = this.state;
+    // Sprite: 64 axial slices of the N27 template, 8×8, z from −66 to 83 mm.
+    const N = 64, ZMIN = -66, ZMAX = 83;
+    const zmm = (i) => Math.round(ZMIN + (ZMAX - ZMIN) * i / (N - 1));
+    const W = 984, H = 704;
+    let cols, rows, gapPx = 2;
+    if (s.grid === 'A') {
+      const t = { S: 92, M: 124, L: 168 }[s.size];
+      cols = Math.floor((W + gapPx) / (t + gapPx));
+      rows = Math.floor((H + gapPx) / (t + gapPx));
+    } else if (s.grid === 'B') {
+      [cols, rows] = s.film.split('×').map(Number);
+    } else {
+      cols = 3; rows = 3;
+    }
+    const tile = Math.floor(Math.min((W - gapPx * (cols - 1)) / cols, (H - gapPx * (rows - 1)) / rows));
+    const locOn = s.loc === 'A';
+    const slots = cols * rows - (locOn ? 1 : 0);
+    // Which slices.
+    let idx = [];
+    if (s.range === 'A') {
+      // The whole brain on one page; past 64 slots every slice, then pages.
+      // Between the localizer's two edge lines (lo…hi).
+      const span = s.hi - s.lo + 1;
+      if (slots >= span) idx = Array.from({ length: span }, (_, i) => s.lo + i);
+      else idx = Array.from({ length: slots }, (_, i) => s.lo + Math.round(i * (span - 1) / (slots - 1)));
+    } else {
+      // Around the crosshair, a fixed step (now: 2 slices).
+      const mid = Math.floor(slots / 2);
+      for (let k = 0; k < slots; k++) {
+        const i = s.cur + (k - mid) * 2;
+        if (i >= 0 && i < N) idx.push(i); else idx.push(null);
+      }
+    }
+    const nearest = idx.reduce((b, i, k) => (i !== null && Math.abs(i - s.cur) < Math.abs((idx[b] ?? 999) - s.cur) ? k : b), 0);
+    const tiles = [];
+    const bgSize = '800% 800%';
+    if (locOn) {
+      // Drag on the localizer: near an edge line moves that edge (range A),
+      // anywhere else moves the current slice (the red line).
+      const at = (e) => {
+        const b = e.currentTarget.getBoundingClientRect();
+        const z = 85 - ((e.clientY - b.top) / b.height) * 154;
+        return Math.max(0, Math.min(N - 1, Math.round((z - ZMIN) / (ZMAX - ZMIN) * (N - 1))));
+      };
+      const apply = (which, i) => {
+        if (which === 'lo') this.setState({ lo: Math.min(i, s.hi - 1) });
+        else if (which === 'hi') this.setState({ hi: Math.max(i, s.lo + 1) });
+        else this.setState({ cur: i });
+      };
+      tiles.push({ src: 'assets/mosaic-localizer.png', bgSize: 'contain', bgPos: 'center', ring: s.drag ? 'rgba(255,255,255,0.4)' : 'rgba(255,255,255,0.12)', loc: true, label: s.label !== 'C', text: 'COR · 拖线', labelC: '#858787', here: false, aria: 'Localizer: drag the red line or the edges',
+        pick: () => {}, single: () => {}, enter: () => {}, out: () => this.setState({ drag: null, hover: -1 }),
+        down: (e) => {
+          const i = at(e);
+          const which = s.range === 'A' && Math.abs(i - s.lo) <= 1 ? 'lo' : s.range === 'A' && Math.abs(i - s.hi) <= 1 ? 'hi' : 'cur';
+          this.setState({ drag: which }); apply(which, i);
+        },
+        move: (e) => { if (s.drag) apply(s.drag, at(e)); },
+        up: () => this.setState({ drag: null }) });
+    }
+    idx.forEach((i, k) => {
+      const none = () => {};
+      if (i === null) { tiles.push({ src: '', bgSize, bgPos: '0 0', ring: 'transparent', loc: false, label: false, text: '', labelC: '', here: false, aria: '', pick: none, single: none, enter: none, out: none, down: none, move: none, up: none }); return; }
+      const here = k === nearest;
+      const hov = s.hover === i;
+      const showLabel = s.label === 'A' || (s.label === 'B' && (here || hov));
+      tiles.push({
+        src: 'assets/mosaic-axial.png', bgSize,
+        bgPos: ((i % 8) / 7 * 100) + '% ' + (Math.floor(i / 8) / 7 * 100) + '%',
+        ring: here ? 'rgba(200,16,46,0.7)' : hov ? 'rgba(255,255,255,0.4)' : 'transparent',
+        loc: false, label: showLabel, text: 'Z ' + zmm(i), labelC: here ? '#F4F4F4' : '#9B9D9D', here,
+        aria: 'Slice Z ' + zmm(i),
+        pick: () => this.setState({ cur: i }),
+        single: () => this.setState({ cur: i }),
+        enter: () => this.setState({ hover: i }),
+        out: () => this.setState({ hover: -1 }), down: none, move: none, up: none,
+      });
+    });
+    // Localizer lines: one per tile (z top 85, bottom −68 over the image height).
+    const yOf = (z) => (((85 - z) / 154) * 100).toFixed(2) + '%';
+    const lines = idx.filter((i) => i !== null).map((i) => ({
+      y: yOf(zmm(i)),
+      h: '1px',
+      c: s.hover === i ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.22)',
+    }));
+    // The current slice: a red line, 2 px, wherever the drag puts it.
+    lines.push({ y: yOf(zmm(s.cur)), h: '2px', c: '#C8102E' });
+    const handles = s.range === 'A' ? [s.lo, s.hi].map((i, k) => ({ y: yOf(zmm(i)), c: s.drag === (k ? 'hi' : 'lo') ? '#F4F4F4' : 'rgba(244,244,244,0.6)' })) : [];
+    const pct = (z) => Math.max(0, Math.min(100, ((85 - z) / 154) * 100));
+    const dimTop = s.range === 'A' ? pct(zmm(s.hi)).toFixed(2) + '%' : '0%';
+    const dimBottom = s.range === 'A' ? (100 - pct(zmm(s.lo))).toFixed(2) + '%' : '0%';
+    const shown = idx.filter((i) => i !== null);
+    const step = shown.length > 1 ? ((zmm(shown[shown.length - 1]) - zmm(shown[0])) / (shown.length - 1)).toFixed(1) : '—';
+    const opt = (q, key, name, text) => {
+      const on = s[q] === key;
+      return { key, name, text, pick: () => this.setState({ [q]: key }), bg: on ? '#F4F4F4' : 'transparent', fg: on ? '#040404' : '#F4F4F4', sub: on ? 'rgba(4,4,4,0.7)' : '#B1B3B3', border: on ? '#F4F4F4' : 'rgba(255,255,255,0.12)' };
+    };
+    const chip = (q, v) => ({ name: v, pick: () => this.setState({ [q]: v }), border: s[q] === v ? '#F4F4F4' : 'rgba(255,255,255,0.12)', fg: s[q] === v ? '#F4F4F4' : '#858787' });
+    return {
+      refs: [
+        { name: 'CT / MR 胶片', text: '一张片子分成等大的格子（4×5、5×6、6×8 之类的版式），按层序从左上排到右下；每格角上写层位置和层厚；常有一格是定位片，画出每一层的线。', take: '→ 方格、版式、层位置、定位片' },
+        { name: 'FSLEYES LIGHTBOX', text: '一个方向的很多层铺满窗口；行列按窗口自动算，用“层间距”和“Z 范围”决定看哪些层；可以高亮当前层、画格线。', take: '→ 自动排满、按范围取层' },
+        { name: 'AFNI MONTAGE', text: '在单个视图里开 N×M 蒙太奇，以十字线所在层为中心，按间隔取层（VoxelBase 现在就是这个）。', take: '→ 十字线居中、固定间隔' },
+        { name: 'MRICROGL MOSAIC', text: '设计器里定行数、列数、重叠，可以每行换一个方向；格子上可以写坐标，适合出图。', take: '→ 行列 + 坐标标注' },
+      ],
+      questions: [
+        { title: '01 · 格子怎么排', options: [
+          opt('grid', 'A', '按窗口排满（推荐）', '格子是正方形，大小有三档，列数随窗口宽度变；窗口变了重排，不拉伸。'),
+          opt('grid', 'B', '胶片版式', '固定列 × 行（5×4、6×5、8×6），像打印胶片。'),
+          opt('grid', 'C', '现在的 3×3', '只改成方格，其他不变。'),
+        ] },
+        { title: '02 · 排哪些层', options: [
+          opt('range', 'A', '整段一页（推荐）', '有信号的层从头到尾均匀铺满这一页；格子多于层数时每层一格，再多就翻页。'),
+          opt('range', 'B', '十字线居中', '以当前层为中心，固定每隔几层取一格（AFNI 和现在的做法）。'),
+        ] },
+        { title: '03 · 每格写什么', options: [
+          opt('label', 'A', '每格写层位置（推荐）', '左下角小字 Z −12；当前层白字加红点。'),
+          opt('label', 'B', '只写当前层和指着的一格', '其他格只有图。'),
+          opt('label', 'C', '不写', ''),
+        ] },
+        { title: '04 · 定位片', options: [
+          opt('loc', 'A', '第一格是定位片，可以拖（推荐）', '正交方向的一张，每一格一条细线，指着的格子亮。拖红线：换当前层，其他视图跟着。拖上下两条边线：这一页铺哪一段（02 A 时），线外变暗。'),
+          opt('loc', 'B', '不要定位片', '其他视图本来就画了十字线。'),
+        ] },
+      ],
+      sizeOn: s.grid === 'A',
+      sizes: ['S', 'M', 'L'].map((v) => chip('size', v)),
+      filmOn: s.grid === 'B',
+      films: ['5×4', '6×5', '8×6'].map((v) => chip('film', v)),
+      cols, tile: tile + 'px', gap: gapPx + 'px',
+      tiles, lines, handles, dimTop, dimBottom,
+      paneSub: 'Z ' + zmm(s.cur) + ' MM',
+      pageText: shown.length + ' 层 · 每格 ' + step + ' MM' + (s.range === 'A' && slots >= N ? '' : s.range === 'A' ? ' · 1 / 1 页' : ''),
+      defaults: [
+        opt('def', 'A', 'A · 所有 DICOM 序列（推荐）', '打开一个 DICOM 结构像序列（CT、MR 的 T1、T2……）就是 MOSAIC。NIfTI 照旧 2×2。'),
+        opt('def', 'B', 'B · 只有 CT', 'CT 默认 MOSAIC；MR 仍是 2×2。'),
+        opt('def', 'C', 'C · 不默认', '布局条里点 MONTAGE 才进。'),
+      ].map((o) => ({ ...o, name: o.name })),
+    };
+  }
+}
+</script>
+</body>
+</html>
