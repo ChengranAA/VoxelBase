@@ -314,6 +314,11 @@ impl Fold {
     pub fn moving(&self) -> bool {
         self.value != self.target
     }
+
+    /// Where the fold is (0 workspace, 1 compact screen).
+    pub fn value(&self) -> f32 {
+        self.value
+    }
 }
 
 /// A running scene change.

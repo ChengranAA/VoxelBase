@@ -10,14 +10,17 @@
 
 ---
 
-## 1. 现状（2026-11-30）
+## 1. 现状（2026-12-01：F0–F13 已实现，见 §8）
 
-| 来源 | 内容 | 位置 |
+| 部分 | 内容 | 位置 |
 |---|---|---|
-| main | NIfTI-1/2 读（`.nii` `.nii.gz`，流式，含 4D）、NIfTI-1 写；BIDS 与普通文件夹工作区 | `vb-core/src/nifti.rs`、`vb-app/src/files.rs` |
-| 分支 `codex/nifti-zstd-dicom`（未合并） | `.nii.zst` 读写；DICOM 切片堆叠与增强多帧读成 3D 体积；导航器按序列列出 DICOM；分割存配置目录 `dicom-labels`（**要改成 DICOM 文件夹旁，见 §4F**）；Siemens mosaic 4D 的库接口（未接主程序） | `vb-core/src/nifti.rs`、`vb-app/src/dicom.rs`、`dicom/mosaic.rs`、`files.rs`（`Kind::Dicom`、`scan_dicom`、`for_input`）、`open.rs`（`open_entry`） |
-| 分支 `codex/surface-formats`（未合并） | FreeSurfer 二进制表面、MGH/MGZ、OBJ、STL 的库读取；`FreeSurferSubject::open` 发现受试者目录里的表面与体积。全部未接界面 | `vb-core/src/mgh.rs`、`vb-mesh/src/import.rs`、`vb-mesh/src/freesurfer.rs` |
-| 参考：ffs_viewer | `fastfuncstuff/viewer/catalog.py`（只读文件头的目录、自然排序、拖入分拣、重扫）、`io/freesurfer.py`（被试目录识别、表面无扩展名时看魔数）、`ui/window.py`（多控制器、文件夹监视） | github.com/dowdlelt/fastfuncstuff |
+| 体积读取 | NIfTI-1/2（`.nii` `.nii.gz` `.nii.zst`，流式，含 4D）；DICOM 切片堆叠与增强多帧；Siemens mosaic（4D）；MGH/MGZ；NRRD、MetaImage、Analyze 与 NIfTI 双文件、AFNI、MRtrix | `vb-core/src/{nifti,mgh,volfmt}.rs`、`vb-app/src/{dicom,dicom/mosaic,volumes}.rs` |
+| 表面与网格 | FreeSurfer 表面（tkReg → scanner）、OBJ、STL、GIfTI；`curv`/`thickness`/`sulc`、`.annot`、GIfTI 表面图与标签 | `vb-mesh/src/{import,freesurfer,gifti}.rs`、`vb-app/src/meshes.rs` |
+| 识别但不读 | BrainVoyager、MINC、PAR/REC、CIFTI：列出并标 `UNSUPPORTED` | `vb-app/src/volumes.rs` |
+| 表格 | BIDS `events.tsv`、fMRIPrep confounds（FD）读取；进时间抽屉等 P2 | `vb-app/src/tables.rs` |
+| 工作区 | BIDS（含 derivatives 各流程、`sourcedata` 里的 DICOM、`derivatives/freesurfer`）、DICOM 文件夹、FreeSurfer 被试目录、普通文件夹；被试视图、自然顺序、重扫、拖入分拣 | `vb-app/src/{files,watch,recipe}.rs` |
+| 界面 | 导航器（来源点、问题行、`⋯`）、08 FILE、次级菜单与导出、图层（统计 / MESH）、配方换被试 | `bin/voxelbase/{nav,file_menu,layers_ui}.rs` |
+| 参考：ffs_viewer | `fastfuncstuff/viewer/catalog.py`、`io/freesurfer.py`、`ui/window.py` | github.com/dowdlelt/fastfuncstuff |
 
 ---
 
@@ -30,21 +33,21 @@
 | 格式 | 类 | 读 | 写 | 状态 | 优先级 |
 |---|---|---|---|---|---|
 | NIfTI-1/2 `.nii` `.nii.gz` | 体积 / 4D | ✓ | ✓（NIfTI-1，**默认**） | main | — |
-| NIfTI `.nii.zst` | 体积 / 4D | ✓ | ✓ | 分支 | P0 |
-| DICOM 切片堆叠、增强多帧 | 序列 → 体积 | ✓ | ✗ 只读，可导出为 NIfTI | 分支 | P0 |
-| DICOM Siemens mosaic | 序列 → 4D | 库 | ✗ | 分支 | P1 |
-| MGH / MGZ | 体积 / 标签 | 库 | — | 分支 | P1 |
-| FreeSurfer 表面 `lh.white` `lh.pial` … | 表面 | 库 | — | 分支 | P1 |
-| OBJ / STL | 网格 | 库 | — | 分支 | P1 |
-| BIDS JSON 旁注 | 元数据（TR、相位编码…） | — | 导出时写 | 待做 | P1 |
-| BIDS `events.tsv`、fMRIPrep `confounds.tsv` | 表格（进时间抽屉） | — | — | 待做 | P1 |
-| FreeSurfer `curv` `thickness` `sulc`、`.annot`、`.label`、`FreeSurferColorLUT.txt` | 表面图 / 表面标签 / 色表 | — | — | 待做 | P2 |
-| GIfTI `.surf.gii` `.func.gii` `.shape.gii` `.label.gii` | 表面 / 表面图 / 表面标签 | — | — | 待做 | P2 |
-| AFNI `+orig/+tlrc .HEAD/.BRIK(.gz)` | 体积 / 4D / 统计（子块标签） | — | — | 待做 | P2 |
-| NRRD `.nrrd` `.nhdr`、Analyze / NIfTI 双文件 `.hdr/.img` | 体积 | — | — | 待做 | P2 |
-| BrainVoyager `.vmr` `.vtc` `.vmp` `.srf` `.smp` | 体积 / 4D / 统计 / 表面 / 表面图 | — | — | 待做 | P3 |
-| MINC `.mnc`、MRtrix `.mif`、MetaImage `.mha/.mhd`、Philips PAR/REC | 体积 / 4D | — | — | 待做 | P3 |
-| CIFTI `.dscalar.nii` `.dtseries.nii` `.dlabel.nii` | 灰坐标图 | — | — | 待做 | P3 |
+| NIfTI `.nii.zst` | 体积 / 4D | ✓ | ✓ | 已实现 | P0 |
+| DICOM 切片堆叠、增强多帧 | 序列 → 体积 | ✓ | ✗ 只读，可导出为 NIfTI | 已实现 | P0 |
+| DICOM Siemens mosaic | 序列 → 4D | ✓ | ✗ | 已实现 | P1 |
+| MGH / MGZ | 体积 / 标签 | ✓ | — | 已实现 | P1 |
+| FreeSurfer 表面 `lh.white` `lh.pial` … | 表面 | ✓ | — | 已实现 | P1 |
+| OBJ / STL | 网格 | ✓ | — | 已实现 | P1 |
+| BIDS JSON 旁注 | 元数据（TR、相位编码…） | — | 导出时写 | 已实现 | P1 |
+| BIDS `events.tsv`、fMRIPrep `confounds.tsv` | 表格（进时间抽屉） | ✓ | — | 读取已实现；抽屉等 P2 | P1 |
+| FreeSurfer `curv` `thickness` `sulc`、`.annot`、`.label`、`FreeSurferColorLUT.txt` | 表面图 / 表面标签 / 色表 | ✓（`.label` 待做；色表已有导入） | — | 大部分已实现 | P2 |
+| GIfTI `.surf.gii` `.func.gii` `.shape.gii` `.label.gii` | 表面 / 表面图 / 表面标签 | ✓ | — | 已实现 | P2 |
+| AFNI `+orig/+tlrc .HEAD/.BRIK(.gz)` | 体积 / 4D / 统计（子块标签） | ✓ | — | 已实现 | P2 |
+| NRRD `.nrrd` `.nhdr`、Analyze / NIfTI 双文件 `.hdr/.img` | 体积 | ✓ | — | 已实现 | P2 |
+| BrainVoyager `.vmr` `.vtc` `.vmp` `.srf` `.smp` | 体积 / 4D / 统计 / 表面 / 表面图 | 识别 | — | 列出为 UNSUPPORTED | P3 |
+| MINC `.mnc`、MRtrix `.mif`、MetaImage `.mha/.mhd`、Philips PAR/REC | 体积 / 4D | MRtrix、MetaImage ✓；MINC、PAR/REC 识别 | — | 部分已实现 | P3 |
+| CIFTI `.dscalar.nii` `.dtseries.nii` `.dlabel.nii` | 灰坐标图 | 识别 | — | 列出为 UNSUPPORTED | P3 |
 
 **写**：VoxelBase 只写自己的分割（默认 `.nii.gz`）和用户主动导出的文件（§4E），从不改写原始数据。
 
@@ -184,3 +187,27 @@
 **待确认**
 1. 画板第二版的细节（被试视图、配方换被试、次级菜单的样子）。
 2. 换被试时配方是否默认自动套用（本稿：是；按住 ⇧ 换被试则只换底图）。
+
+---
+
+## 8. 实现记录（2026-12-01）
+
+用户 2026-12-01 设定目标“开发直至完成需求”，F0–F13 按 §6 做完；画板细节与配方默认值按本稿（配方默认自动套用）实现，仍可在 app 里看过后改。
+
+| 包 | 状态 | 备注 |
+|---|---|---|
+| F0 | ✓ | 两个分支已合并；读取层报错双语 |
+| F1 | ✓ | 按检查分组、序列号、几何、多回波拆行、问题行（MIXED PLANES / OVERLAPPING / NO GEOMETRY / UNSUPPORTED）、`N SKIPPED`；保存到 `P0142-voxelbase/`，BIDS sourcedata 存为被试的 derivative，不可写时退到配置目录（SAVES TO 与第一次保存提示各说一次）；旧的配置目录分割仍能载入 |
+| F2 | ✓ | 测试断言 08 页与 JSON 不含病人姓名 |
+| F3 | ✓ | DICOM、FS 最近打开显示序列数 / 表面数 |
+| F4 | ✓ | 行尾 `⋯`、右键、08 页 `⋯`、⌘K；导出与 DICOM 读取体素一致（合成数据）；JSON 白名单测试 |
+| F5 | ✓ | 来源点、来源小标题、UNASSIGNED 与 `subjects.tsv`、按体素大小选底图、自然顺序 |
+| F6 | ✓ | 每半拍看一次文件夹，安静 2 拍后重扫；DICOM 文件头缓存；新行 row.arrive；拖入分拣 |
+| F7 | ✓ | 真实 Prisma mosaic：帧数、TR 与头信息一致 |
+| F8 | ✓ | MESH 层：切片交线 + 3D；`3D ONLY`；真实 sample 被试 lh.white 落在 T1 的白质边界（未对照 NiBabel：本机没有，不擅自下载） |
+| F9 | ✓ | **偏离**：⌥↑↓ 已是斜切，换被试用 ⌘⇧↑↓（与 ⌘↑↓ 换影像一致）；“只换底图”在 ⌘K |
+| F10 | ✓ | `ALIGN TO`（CURRENT IMAGE / FILE COORDS）就地问；`OUTSIDE IMAGE` |
+| F11 | ✓ | curv / thickness / sulc、`.annot`、GIfTI；表面 `.label` 未做 |
+| F12 | 部分 | 读取与列出已做；时间抽屉本身是 P2，等设计确认 |
+| F13 | 部分 | AFNI、NRRD、Analyze、MetaImage、MRtrix 已读（合成数据测试，未对照真实文件）；BrainVoyager、MINC（需 HDF5）、PAR/REC、CIFTI 列出为 UNSUPPORTED |
+

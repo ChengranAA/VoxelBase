@@ -9,9 +9,7 @@
 
 ## 0. 接手清单
 
-2026-11-30 · `codex/nifti-zstd-dicom` 增加 `.nii.zst` 读写和 DICOM 直接读取。DICOM-rs 解码后在内存组装规则 3D 体积，文件导航器按序列列出。原始影像只读，分割默认存入配置目录的 `dicom-labels`。真实数据测试的复跑命令与格式边界见 [README](../README.md#tests-with-real-images)。
-
-`vb_app::dicom::mosaic::MosaicSeries` 已提供 Siemens CSA2 多体积 mosaic 的库接口，按序读取头信息并按索引解码单个体积。Prisma EPI 的双向切片编号均有真实数据回归。主程序接线暂缓，复跑方式见 [README](../README.md#siemens-mosaic-library-api)。
+2026-12-01 · 文件格式 F0–F13、浏览平台 P1 第二、三段已实现（§7.21、§7.26）。格式现状一览见 [`design/formats.md`](design/formats.md) §1、§8；真实数据测试的复跑命令见 [README](../README.md#tests-with-real-images)。
 
 1. 读完本文件的 §1（工作方式）和 §2（设计原则）。这两节比代码重要：所有界面决定都由它们来判断。
 2. 当前要做的事在 §7。§7.1 是已经确定的下一步，可以直接开始。
@@ -312,6 +310,7 @@ cargo test --workspace                          # 全部测试
 cargo test -p vb-app --test headless            # 无界面行为测试；VB_SCENARIOS=400 跑更多种子
 VB_GUI_TEST=1 cargo test -p vb-app --test gui     # GUI 端到端（需要 Xvfb、xdotool、ImageMagick）
 VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint # 界面 lint：截断、拥挤、跳动、遮挡、点不到、Esc 回不去（DESIGN §14.8）
+tools/ui-lint/run.sh [测试名]                     # macOS：在 Docker 的 Linux 容器里跑上一行（源码先复制一份）
 VB_GUI_TEST=1 cargo test -p vb-app --test pixels  # 渲染可信：1/1.5/2 倍屏下屏幕逐像素等于渲染（DESIGN §14.9）
 cargo clippy --workspace --all-targets
 cargo run --release -p vb-app -- <image|folder> [--labels rim.nii.gz]
@@ -618,8 +617,8 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 
 **实现进度**（用户 2026-11-30 同意开始 P1，分段做，每段在 app 里看过再做下一段）：
 - 第一段 · 渲染层 —— **已完成**：`vb_render::overlay`（阈值、正负号、FADE / HARD、四种色图、跨网格重采样），见 DESIGN §14.11。界面未接。
-- 第二段 · 层卡与 01 LAYERS 页、02 CLUSTER 页 —— 待做。需要：`Viewer` 持有叠加层列表并在 `compose_panes` 里调用 `composite`；命令行 `--overlay FILE`；键位 `[ ] { } U O T ⇧T S A C`。
-- 第三段 · 布局数字键 1–5、方向键走十字线 —— 待做。
+- 第二段 · 层卡与 01 LAYERS 页、02 CLUSTER 页 —— **已实现（2026-12-01）**：`vb_app::overlays`（阈值的 p 与 BH q、随阈值的聚类、十字线处取值）；`Viewer::overlays` 在 `compose_panes` 里合成；浏览姿态（NAVIGATE 工具且有图层）时检查器顶部是层卡，键位 `[ ] { } U O T ⇧T S A C`（另加 ⌫ 移除当前层）；其他时候这些键仍是工具键。`--overlay FILE`；次级菜单“加为图层”。检查器页签改为 4 列（多了 LAYERS、CLUSTER、FILE；原来的皮层分层页改名 DEPTH）。
+- 第三段 · 布局与方向键 —— **已实现（2026-12-01）**：1 = 2×2，2 = 1+3，3 = 单视图，4 = 蒙太奇（当前方向 3×3 相邻层，层距在 ⌘K 调），5 = PAIR（当前图层与影像并排，十字线与缩放联动）。蒙太奇与 PAIR 里所有工具都只移动十字线。方向键按体素走十字线（⇧ 十步；4D 取样模式下左右仍是帧）。**没做**：K 邻层条（K 已是“保留其他标签”）；PAIR 目前只能和当前图层并排，不能并排两个独立文件。
 
 **表面格式接口（`codex/surface-formats`）**：先提供 FreeSurfer 二进制三角表面、MGH/MGZ 参考几何，以及 OBJ、ASCII 与二进制 STL 的库读取接口。FreeSurfer 保留顶点编号与有效的内嵌重建几何。普通网格保留文件坐标，由上层显式指定和影像的空间关系。MESH 图层接线留待后续，测试复跑见 [README](../README.md#surface-and-mesh-readers)。
 
@@ -648,7 +647,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - [FolderMotion](design/prototype/FolderMotion.dc.html) 已确认并接入原生工作区。整个 FILES 面板从低 6 px 的位置淡入落定（SETTLE，312.5 ms），收起时回落淡出（LEAVE，156.25 ms）。文字和列表使用最终宽度排版，影像只在占位变化时重排。
 - 开合途中重复切换从当前透明度和位置反向。展开时分组状态点按目录种子提亮并回落；普通操作可结束过渡，关闭动效或系统减少动态效果时直接显示目标状态。
 
-### 7.25 动画标准与自动测试（方案已确认；第 1、2 步已完成）
+### 7.25 动画标准与自动测试（方案已确认；第 1、2、4 步已完成，第 3 步大部分）
 
 用户 2026-11-30：现在靠 LLM 快速截图检查动画，不可靠，要一套动画标准和自动测试框架。方案在 [`docs/design/motion.md`](design/motion.md)：每个动画一张规格卡（`CATALOG`），十二条可断言的规则 M1–M12，四层测试（可控时钟 → 纯函数 → 手动时钟下的数值轨迹 → 给人看的胶片，截图只用来解释失败）。
 
@@ -657,18 +656,21 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 第 1 步 · 一个时钟 —— **已完成**：外壳 `clock.rs`（`clock::Instant` 代替 `std::time::Instant`，`clock::seed()` 代替用系统时间做种子）；`VOXELBASE_CLOCK=manual` 时时钟从 0 开始、只由 `clock::advance` 推进，种子固定。GPU 图像延迟释放仍用真实时间（标 `// clock: real`）。静态检查 `tests/motion_clock.rs`（M1）。行为不变：启动页截图在真实 / 手动时钟下逐像素相同。
 - 第 2 步 · 目录与纯函数测试 —— **已完成**：`vb_app::motion` 二十张规格卡（`CATALOG`），外壳的时长从卡片取；通用检查 `motion::jumps`（时间步缩小 8 倍、变化不跟着缩小就是跳变）和 `motion::last_change`（实测时长）。测试：`tests/motion_catalog.rs`（卡片规则 M3 / M6 / 拍长，motion.md §6 的表由它生成，`UPDATE_GOLDEN=1` 重写）、`transition.rs`（场景与折叠的端点、实测时长、跳变）、`nav.rs`（文件侧栏中途反向）。
   - 查出的不合规列在 motion.md §5，登记在测试的已知清单里，**等用户逐条决定**改动画还是改规则。两条画面跳变已修（用户 2026-11-30 同意）：进入工作区时起始页三块同时离场（原来 Recent 和底栏晚半个 1/16 拍，在约 58% 不透明度时被剪掉，Transitions 画板同步改）；视图边框进来时和标题栏一起淡入。M3 / M6 / 拍长几条仍待用户决定。
-- 第 3 步 · 手动时钟的驱动管道（测试发 `step`、等外壳回报帧完成）、探针记录动画属性、轨迹快照与十个场景 —— 待做；`VOXELBASE_FREEZE_TRANSITION` 届时并入时钟。
-- 第 4 步 · 胶片工具与文档 —— 待做。
+- 第 3 步 · 驱动管道与轨迹 —— **大部分已完成（2026-12-01）**：七个场景，见 motion.md §3 与 DESIGN §14.15。还差返回起始页、起始页渐隐、检查器页、⌘K、CADENCE、BREATH；`VOXELBASE_FREEZE_TRANSITION` 还没并入时钟。
+- 第 4 步 · 胶片工具 —— **已完成**：`motion-sheet`。
 
-### 7.26 文件格式（方向已定，画板细节待确认）
+### 7.26 文件格式（已实现，2026-12-01）
 
-用户 2026-11-30：设计里要囊括不同的文件格式；远端分支已有读取实现，**先不合并，先设计**。看过第一版后回答：参考 ffs_viewer 怎样用文件夹，同一被试可能同时有 FreeSurfer、NIfTI、BIDS；尽可能能读各种文件；DICOM 病人信息不显示（同意）；默认格式 NIfTI，DICOM 上的分割默认存在 DICOM 文件夹旁；支持导出，放在次级菜单。
+用户 2026-11-30：设计里要囊括不同的文件格式；参考 ffs_viewer 怎样用文件夹，同一被试可能同时有 FreeSurfer、NIfTI、BIDS；尽可能能读各种文件；DICOM 病人信息不显示；默认格式 NIfTI，DICOM 上的分割默认存在 DICOM 文件夹旁；支持导出，放在次级菜单。用户 2026-12-01：开发直至完成需求（不只 formats 里的）。
 
-- 规格与工作包在 [`design/formats.md`](design/formats.md)（第二版）：现状、格式表（全部计划内，P0–P3）、七条规则、界面落点（被试视图、三种打开方式、08 FILE、问题行、次级菜单与导出、保存位置、索引与重扫、起始页）、结构约定、工作包 F0–F13、决定与待确认。接手先读它的 §0、§3、§5。
-- 从 ffs_viewer 借来五件事：只读文件头建目录；按名字的自然顺序；拖入时先分拣（FreeSurfer 表面看魔数）；安静 2 拍后重扫，只重读变化的文件头；换被试带着图层配方（AFNI A/B 控制器的思路）。
-- 画板 [Formats](design/prototype/Formats.dc.html)（画布第九行）：SUBJECT / DICOM / FS / FOLDER 四种打开方式；⌥↓ 换被试看配方与 `MISSING`；行尾 `⋯` 与 08 页 `⋯` 打开次级菜单，`导出为 ▸` 子菜单。
-- 读取层在两个未合并分支：`codex/nifti-zstd-dicom`（比 main 落后，与 `README.md`、`bin/voxelbase.rs`、`bin/voxelbase/start.rs` 冲突；保存位置要从配置目录改为 DICOM 文件夹旁）和 `codex/surface-formats`（可直接合并）。合并是工作包 F0，等用户同意。
-- 等用户确认：画板第二版的细节；换被试时配方是否默认自动套用。
+- 规格、工作包与实现记录在 [`design/formats.md`](design/formats.md)（§8 是逐包状态和偏离）。画板 [Formats](design/prototype/Formats.dc.html)。
+- 实现：两个格式分支已合并（F0）。DICOM 导航与保存位置、08 FILE、次级菜单与导出（`.nii.gz` / `.nii.zst` / `+ JSON`）、被试视图（来源点、UNASSIGNED、`subjects.tsv`）、重扫与拖入分拣、mosaic 4D、FreeSurfer / OBJ / STL / GIfTI 的 MESH 层（切片交线与 3D、`ALIGN TO`、`OUTSIDE IMAGE`、`3D ONLY`）、表面图与标注、配方换被试（`MISSING`）、AFNI / NRRD / Analyze / MetaImage / MRtrix 读取。
+- 偏离与没做（要给用户看）：
+  - 换被试是 ⌘⇧↑↓（⌥↑↓ 已是斜切）；“只换底图”在 ⌘K。配方默认自动套用（按本稿）。
+  - 时间抽屉（F12 的界面）属于 P2，表格已能读取和列出。
+  - BrainVoyager、MINC、PAR/REC、CIFTI 只识别并列出为 UNSUPPORTED。
+  - 新读取器只用合成数据测过；FreeSurfer 表面用 MNE sample 被试做了解剖位置检查，没有 NiBabel 对照（本机没有，未擅自下载）。
+- 新动画卡 `row.arrive`（重扫发现的新行每 ¼ 拍落位，输入即结束）。
 
 ### 7.19 之后（路线图，未设计）
 

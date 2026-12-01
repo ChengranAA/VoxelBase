@@ -617,6 +617,20 @@ StrokeOp {
 - `jumps(f, from, to, eps)`：对任意 `f(t) -> Vec<f32>` 找跳变。每 1/240 s 取样，变化超过 `eps` 时把这一步细分 8 份、再细分三层，最大的一份仍占一半以上就是跳变（平滑运动每细分一次缩小约 8 倍）。`last_change` 给出实测时长。第 3 步的帧轨迹会用同一套函数。
 - 场景测试把 `Stage` 换算成“屏幕上看得见的数”：不在当前画面的部分不透明度为 0，位移乘以不透明度（看不见的东西在哪儿不算）；图像和画面切换本身是设计上的直切，不算。
 
+## 14.14 文件格式与图层（2026-12-01，规格 `docs/design/formats.md`）
+
+- 一个入口：`Workspace::for_input` → `open::open_entry`。NIfTI 走砖缓存；DICOM、MGH/MGZ 和 `vb_core::volfmt`（NRRD、MetaImage、Analyze/NIfTI 双文件、AFNI、MRtrix）读进内存（`vb_app::volumes` 统一读帧）；多帧的走 `series::Series`（`open`、`open_mosaic`、`open_volumes` 共用一个转换器）。
+- `files::Entry` 有 `source`（RAW / FREESURFER / 流程 / DICOM / 散件）、`class`（决定 OPEN 还是 + LAYER）、`issue()`（读不了的原因，行尾一个词、08 页一句话）。DICOM 只读文件头建目录，头缓存按大小和修改时间失效。
+- 图层：`Viewer::overlays`（统计图，`vb_render::composite`）与 `Viewer::meshes`（`meshes::MeshLayer`：切片里画交线，3D 里和标签表面一起渲染）。配方：`recipe::Key` = 来源 + 去掉被试号的路径。
+- 布局：`Layout::arranged(Arrangement, 当前平面)`；蒙太奇由 `Viewer::montage_tiles` 分块渲染，GPU 预取同样的视图；PAIR 的右半边是 `Viewer::pair_image`。
+
+## 14.15 动画轨迹与胶片（2026-12-01，motion.md 第 3、4 步）
+
+- `VOXELBASE_CLOCK=manual` 加 `VOXELBASE_CLOCK_STEP=<文件>`：测试往文件里追加 `<n> <秒>`，外壳把手动时钟推进这么多秒并重画，探针里写 `clock\t<n>` 和本帧的动画值（`anim\t元素\to=… dx=… dy=…`：Stage 的各块、wordmark、折叠、文件侧栏、页签）。
+- `ui_lint::motion_traces`：进入工作区、文件侧栏开 / 合、切页签、折叠 / 展开 / 中途反向，每 1/16 拍一帧；检查 M2（实测时长等于卡片）和 M5（相邻两帧不跳），轨迹存成 `crates/vb-app/tests/motion/*.trace`（`UPDATE_GOLDEN=1` 重写）。
+- 胶片：`cargo run -p vb-app --bin motion-sheet -- <场景>` 把轨迹画成点阵 PNG（每个值一行、每 1/16 拍一列，上一帧的位置淡显，跳变标红点）。只给人看，不参与判定。
+- macOS 上用 `tools/ui-lint/run.sh` 在 Docker 里跑 Xvfb 套件。
+
 ## 15. 界面（已落地 GPUI）
 
 - 设计语言：`docs/design/language.md`（总纲；起点是对 Nothing 的研究 `docs/design/nothing-study.md`），变量见 `docs/design/tokens.json`，画板见 `docs/design/prototype/`

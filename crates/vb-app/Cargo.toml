@@ -42,6 +42,10 @@ x11rb = { version = "0.13", optional = true }
 windows-sys = { version = "0.59", optional = true, features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
 
 [[bin]]
+name = "motion-sheet"
+path = "src/bin/motion-sheet.rs"
+
+[[bin]]
 name = "voxelbase"
 path = "src/bin/voxelbase.rs"
 required-features = ["gui"]

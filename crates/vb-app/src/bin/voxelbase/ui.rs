@@ -74,6 +74,10 @@ struct Probed {
 struct ProbeLog {
     path: std::path::PathBuf,
     frame: Vec<Probed>,
+    /// Animated values of this frame (motion.md §2.3): `anim\tid\tk=v…`.
+    anims: Vec<String>,
+    /// The last manual clock step this frame shows.
+    step: u64,
     clicks: std::collections::BTreeMap<String, u32>,
     last: String,
 }
@@ -86,6 +90,8 @@ fn probe_log() -> Option<&'static std::sync::Mutex<ProbeLog>> {
             std::sync::Mutex::new(ProbeLog {
                 path: p.into(),
                 frame: Vec::new(),
+                anims: Vec::new(),
+                step: 0,
                 clicks: Default::default(),
                 last: String::new(),
             })
@@ -105,6 +111,24 @@ pub fn forced_progress() -> Option<f32> {
             .and_then(|v| v.parse::<f32>().ok())
             .map(|p| p.clamp(0.0, 1.0))
     })
+}
+
+/// Record animated values of one element for this frame (trace tests,
+/// motion.md §2.3).
+pub fn probe_anim(id: &str, values: &[(&str, f32)]) {
+    let Some(log) = probe_log() else { return };
+    let mut line = format!("anim\t{id}");
+    for (k, v) in values {
+        line.push_str(&format!("\t{k}={v:.4}"));
+    }
+    log.lock().unwrap().anims.push(line);
+}
+
+/// The frame being drawn shows manual clock step `n`.
+pub fn probe_step(n: u64) {
+    if let Some(log) = probe_log() {
+        log.lock().unwrap().step = n;
+    }
 }
 
 /// Whether probes are recording.
@@ -234,6 +258,16 @@ pub fn probe_flush() -> impl IntoElement {
             for (id, n) in &log.clicks {
                 out.push_str(&format!("click\t{id}\t{n}\n"));
             }
+            for a in &log.anims {
+                out.push_str(a);
+                out.push('\n');
+            }
+            out.push_str(&format!(
+                "clock\t{}\t{:.6}\n",
+                log.step,
+                super::clock::since_start().as_secs_f64()
+            ));
+            log.anims.clear();
             log.frame.clear();
             if out != log.last {
                 let tmp = log.path.with_extension("tmp");

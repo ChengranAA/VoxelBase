@@ -84,17 +84,32 @@ impl std::ops::Sub<Instant> for Instant {
 }
 
 /// Whether the clock only moves through `advance`.
-#[allow(dead_code)] // used by the frame driver (motion.md §2.3)
 pub fn manual() -> bool {
     matches!(mode(), Mode::Manual { .. })
 }
 
 /// Move a manual clock on by `d` (no effect on the real clock).
-#[allow(dead_code)] // used by the frame driver (motion.md §2.3)
 pub fn advance(d: Duration) {
     if let Mode::Manual { nanos, .. } = mode() {
         nanos.fetch_add(d.as_nanos() as u64, Ordering::SeqCst);
     }
+}
+
+/// Time on the clock since it started (manual clock: the virtual time).
+pub fn since_start() -> Duration {
+    match mode() {
+        Mode::Real => Duration::ZERO,
+        Mode::Manual { nanos, .. } => Duration::from_nanos(nanos.load(Ordering::SeqCst)),
+    }
+}
+
+/// The step file of a trace test (`VOXELBASE_CLOCK_STEP`): lines of
+/// `<n> <seconds>`; the shell advances the manual clock by the seconds of
+/// each new `n` and reports `n` with the next frame's probes.
+pub fn step_file() -> Option<std::path::PathBuf> {
+    manual()
+        .then(|| std::env::var_os("VOXELBASE_CLOCK_STEP").map(Into::into))
+        .flatten()
 }
 
 /// A fresh seed for a seeded motion: the wall clock's nanoseconds, or a

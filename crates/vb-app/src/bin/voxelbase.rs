@@ -579,6 +579,105 @@ impl VoxelBase {
         }
     }
 
+    /// Trace tests (motion.md §2.3): the animated values of this frame,
+    /// as seen: an element not on the screen shown has opacity 0, and its
+    /// offset counts only as much as it is visible (DESIGN §14.13).
+    fn probe_motion(&self) {
+        if !ui::probing() {
+            return;
+        }
+        let st = self.stage;
+        let compact = self.compact.active && !self.fold.moving() && !st.start;
+        let workspace = !st.start && !compact;
+        for (id, l, shown) in [
+            ("frames", st.frames, workspace),
+            ("header", st.header, workspace),
+            ("rail", st.rail, workspace),
+            ("inspector", st.inspector, workspace),
+            ("footer", st.footer, workspace),
+            ("start-left", st.start_left, st.start),
+            ("start-recent", st.start_recent, st.start),
+            ("start-footer", st.start_footer, st.start),
+        ] {
+            let o = if shown { l.o } else { 0.0 };
+            ui::probe_anim(id, &[("o", o), ("dx", l.dx * o), ("dy", l.dy * o)]);
+        }
+        ui::probe_anim(
+            "stage",
+            &[
+                ("mark", st.mark),
+                ("fold", self.fold.value()),
+                ("start", st.start as u8 as f32),
+                ("images", st.images as u8 as f32),
+            ],
+        );
+        let (drawer, run) = self.nav.drawer_run.as_ref().map_or(
+            (if self.nav.open { 1.0 } else { 0.0 }, 1.0),
+            |run| {
+                let card = if run.opening {
+                    vb_app::motion::FILES_OPEN.secs()
+                } else {
+                    vb_app::motion::FILES_CLOSE.secs()
+                };
+                (
+                    run.opacity_at(run.elapsed()),
+                    (run.elapsed() / card).min(1.0) as f32,
+                )
+            },
+        );
+        ui::probe_anim("files", &[("o", drawer), ("run", run)]);
+        let tab = self.tab_run.map_or(1.0, |r| r.progress());
+        ui::probe_anim("tab", &[("p", tab), ("open", self.open_section as f32)]);
+    }
+
+    /// Trace tests: follow the step file, advancing the manual clock by
+    /// each new step and redrawing.
+    fn start_step_pipe(&self, cx: &mut Context<Self>) {
+        static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let Some(file) = clock::step_file() else {
+            return;
+        };
+        if STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            let mut last = 0u64;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(5))
+                    .await;
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                let mut advanced = false;
+                for line in text.lines() {
+                    let mut parts = line.split_whitespace();
+                    let (Some(n), Some(secs)) = (
+                        parts.next().and_then(|n| n.parse::<u64>().ok()),
+                        parts.next().and_then(|s| s.parse::<f64>().ok()),
+                    ) else {
+                        continue;
+                    };
+                    if n > last {
+                        clock::advance(Duration::from_secs_f64(secs.max(0.0)));
+                        last = n;
+                        advanced = true;
+                    }
+                }
+                if advanced {
+                    ui::probe_step(last);
+                    let alive = this.update(cx, |this: &mut VoxelBase, cx| {
+                        this.dirty = true;
+                        this.surface_dirty = true;
+                        cx.notify();
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Divide the view area another way (keys 1–5).
     pub(crate) fn set_arrangement(&mut self, a: vb_app::Arrangement, cx: &mut Context<Self>) {
         if self.arrangement == a {
@@ -3690,8 +3789,14 @@ impl VoxelBase {
                     // Whatever room is left: the reserve area, never a hole.
                     .child(self.reserve(cx)),
             )
-            .child(
-                canvas(
+            .child({
+                // While there is more below, the fade lies over whatever
+                // is at the bottom: probed as an overlay so the lint reads
+                // what is under it as covered, not as crammed.
+                let more = f32::from(
+                    self.inspector_scroll.max_offset().height + self.inspector_scroll.offset().y,
+                ) > 0.5;
+                let fade = canvas(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
                         // The scroll element has already laid out its contents
@@ -3712,8 +3817,20 @@ impl VoxelBase {
                 .bottom_0()
                 .left_0()
                 .right_0()
-                .h(px(20.0)),
-            )
+                .h(px(20.0));
+                if more {
+                    ui::probe(div(), ui::Probe::Overlay, "inspector-fade")
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(20.0))
+                        .child(fade.size_full())
+                        .into_any_element()
+                } else {
+                    fade.into_any_element()
+                }
+            })
     }
 
     fn inspector_readouts(&self, cx: &mut Context<Self>) -> Div {
@@ -4786,6 +4903,7 @@ impl From<SharedId> for gpui::ElementId {
 
 impl Render for VoxelBase {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.start_step_pipe(cx);
         let now = std::time::Instant::now(); // clock: real
         let (old, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stale)
             .into_iter()
@@ -4879,6 +4997,7 @@ impl Render for VoxelBase {
             // The views are not drawn meanwhile: whatever size the window
             // has when they come back, they are drawn afresh.
             self.dirty = true;
+            self.probe_motion();
             return self.compact_screen(window, cx);
         }
         self.fourd_update(cx);
@@ -5318,6 +5437,7 @@ impl Render for VoxelBase {
                 this.open_dropped(paths.paths(), cx);
             }))
             .map(|root| {
+                self.probe_motion();
                 if let Some(background) = start_background {
                     // Entering: the new images are already painted (unseen).
                     return root

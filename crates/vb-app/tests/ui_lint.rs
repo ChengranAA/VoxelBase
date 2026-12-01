@@ -1787,3 +1787,323 @@ fn a_bids_folder_and_a_4d_run() {
     }
     report(problems);
 }
+
+// --- Motion traces (docs/design/motion.md §2.3, step 3) -------------------
+
+/// A window on a manual clock, stepped one sixteenth of a beat at a time.
+struct Traced {
+    app: App,
+    steps: PathBuf,
+    n: std::cell::Cell<u64>,
+}
+
+/// Values of one frame: element → property → value.
+type Frame = std::collections::BTreeMap<String, std::collections::BTreeMap<String, f32>>;
+
+fn frame_of(text: &str) -> (u64, Frame) {
+    let mut f = Frame::new();
+    let mut step = 0;
+    for line in text.lines() {
+        let mut parts = line.split('\t');
+        match parts.next() {
+            Some("anim") => {
+                let id = parts.next().unwrap_or("").to_string();
+                let e = f.entry(id).or_default();
+                for kv in parts {
+                    if let Some((k, v)) = kv.split_once('=') {
+                        e.insert(k.to_string(), v.parse().unwrap_or(f32::NAN));
+                    }
+                }
+            }
+            Some("clock") => step = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0),
+            _ => {}
+        }
+    }
+    (step, f)
+}
+
+impl Traced {
+    fn launch(size: (u32, u32), args: &[&str], dir: &Path) -> Traced {
+        let steps = dir.join("steps.txt");
+        std::fs::write(&steps, "").unwrap();
+        let s = steps.to_string_lossy().to_string();
+        let app = App::launch_env(
+            size,
+            args,
+            dir,
+            &[
+                ("VOXELBASE_CLOCK", "manual"),
+                ("VOXELBASE_CLOCK_STEP", &s),
+                ("VOXELBASE_REDUCED_MOTION", "0"),
+            ],
+        );
+        Traced {
+            app,
+            steps,
+            n: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Advance the clock by `secs` and wait for the frame that shows it.
+    fn step(&self, secs: f64) -> Frame {
+        let n = self.n.get() + 1;
+        self.n.set(n);
+        let mut text = std::fs::read_to_string(&self.steps).unwrap_or_default();
+        text.push_str(&format!("{n} {secs}\n"));
+        std::fs::write(&self.steps, text).unwrap();
+        let t = Instant::now();
+        loop {
+            let (step, f) = frame_of(&self.app.read());
+            if step >= n && !f.is_empty() {
+                return f;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "frame for step {n} never came"
+            );
+            sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// `count` steps of a sixteenth of a beat.
+    fn run(&self, count: usize) -> Vec<Frame> {
+        // Four steps per sixteenth (1/64 beat): fine enough to tell a fast
+        // curve from a jump.
+        let quarter = 60.0 / 96.0 / 64.0;
+        (0..count * 4).map(|_| self.step(quarter)).collect()
+    }
+}
+
+/// One line per sixteenth: the values that are not at rest, rounded.
+fn trace_text(frames: &[Frame]) -> String {
+    let mut out = String::new();
+    for (k, f) in frames.iter().step_by(4).enumerate() {
+        out.push_str(&format!("{k:02}"));
+        for (id, props) in f {
+            for (p, v) in props {
+                out.push_str(&format!(" {id}.{p}={v:.2}"));
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The largest step a curve takes in `h` of its length (its steepest part).
+fn steepest(c: vb_app::ease::Curve, h: f64) -> f64 {
+    (0..=1000)
+        .map(|i| {
+            let x = i as f64 / 1000.0;
+            (c.at((x + h).min(1.0)) - c.at(x)).abs()
+        })
+        .fold(0.0, f64::max)
+}
+
+/// How much of a curve's end is within 0.001 of its end value (the tail
+/// that looks still), as a fraction of its length.
+fn still_tail(c: vb_app::ease::Curve) -> f64 {
+    (0..=1000)
+        .map(|i| i as f64 / 1000.0)
+        .find(|&x| (1.0 - c.at(x)).abs() < 1e-3)
+        .map_or(0.0, |x| 1.0 - x)
+}
+
+/// Rule M2 (the measured length matches the card) and M5 (no jumps) on a
+/// trace stepped every 1/64 beat. The jump limit is the steepest 1/64 beat
+/// of the standard curves over the card's shortest part (a quarter-beat
+/// LEAVE), with a quarter more for margin; the length may come short by
+/// the still tail of its last SETTLE.
+fn trace_rules(name: &str, frames: &[Frame], beats: f64, watch: &[(&str, &str)]) -> Vec<String> {
+    use vb_app::ease::{GLIDE, LEAVE, SETTLE};
+    let step =
+        |c: vb_app::ease::Curve| steepest(c, (1.0 / 64.0) / c.beats.min(beats).max(1.0 / 16.0));
+    let limit_o = 1.25
+        * [SETTLE, LEAVE, GLIDE]
+            .map(step)
+            .into_iter()
+            .fold(0.0, f64::max) as f32;
+    let tail = still_tail(SETTLE) * SETTLE.beats.min(beats);
+    let mut out = Vec::new();
+    let value = |f: &Frame, id: &str, p: &str| f.get(id).and_then(|e| e.get(p)).copied();
+    let mut last_change = 0usize;
+    for k in 1..frames.len() {
+        for &(id, p) in watch {
+            let (Some(a), Some(b)) = (value(&frames[k - 1], id, p), value(&frames[k], id, p))
+            else {
+                continue;
+            };
+            if (a - b).abs() > 1e-3 {
+                last_change = k;
+            }
+            // A 1/64 beat is 9.8 ms: a third of the way in that time is a
+            // jump, not a curve.
+            let limit = if matches!(p, "o" | "p" | "fold" | "mark" | "run") {
+                limit_o
+            } else {
+                6.0 * limit_o / 0.34
+            };
+            if (a - b).abs() > limit {
+                out.push(format!(
+                    "{name}: {id}.{p} jumps {a:.2} → {b:.2} at 1/64 beat {k} (M5)"
+                ));
+            }
+        }
+    }
+    let measured = last_change as f64 / 64.0;
+    if measured > beats + 1.0 / 16.0 + 1e-9 || measured < beats - tail - 1.0 / 16.0 - 1e-9 {
+        out.push(format!(
+            "{name}: moves for {measured:.3} beats, its card says {beats:.3} (M2)"
+        ));
+    }
+    out
+}
+
+fn golden_trace(name: &str, text: &str) -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/motion")
+        .join(format!("{name}.trace"));
+    if std::env::var_os("UPDATE_GOLDEN").is_some() || !path.exists() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        return Vec::new();
+    }
+    let want = std::fs::read_to_string(&path).unwrap();
+    if want == text {
+        return Vec::new();
+    }
+    let first = want
+        .lines()
+        .zip(text.lines())
+        .position(|(a, b)| a != b)
+        .unwrap_or(0);
+    vec![format!(
+        "{name}: trace differs from tests/motion/{name}.trace from line {first} (UPDATE_GOLDEN=1 to accept)"
+    )]
+}
+
+/// The scenes of motion.md §2.3 that the shell traces: entering the
+/// workspace, the files drawer opening and closing, a page tab, the fold to
+/// the compact screen and back (with a turn half-way), and the return to
+/// the start screen. Each is stepped on the manual clock; its trace is
+/// checked against rules M2 and M5 and kept as a snapshot.
+#[test]
+fn motion_traces() {
+    if !enabled() {
+        return;
+    }
+    use vb_app::motion as m;
+    let mut problems = Vec::new();
+    let fixture = scratch("trace-image");
+    let image = fixture.join("fixture.nii.gz");
+    let (volume, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &volume).unwrap();
+    let dir = scratch("trace");
+    vb_app::recent::touch(&dir.join("config/recent.txt"), &image, vb_app::now_secs()).unwrap();
+    let t = Traced::launch((1440, 900), &[], &dir);
+    t.step(0.0);
+    let d = t.app.settle();
+    let Some(b) = d.button("recent-0").map(|p| p.b) else {
+        panic!("no recent image on the start screen");
+    };
+    let found = std::cell::RefCell::new(Vec::new());
+    let scene =
+        |name: &str, act: &dyn Fn(&App), card: &m::Spec, watch: &[(&str, &str)], extra: usize| {
+            act(&t.app);
+            // Let the shell take the input (the clock stands still).
+            t.app.settle();
+            let frames = t.run((card.beats * 16.0).round() as usize + extra);
+            let mut p = found.borrow_mut();
+            p.extend(trace_rules(name, &frames, card.beats, watch));
+            p.extend(golden_trace(name, &trace_text(&frames)));
+        };
+    let (x, y) = b.centre();
+    scene(
+        "enter",
+        &|a: &App| a.click(x, y),
+        &m::SCENE_ENTER,
+        &[
+            ("start-left", "o"),
+            ("start-recent", "o"),
+            ("header", "o"),
+            ("rail", "o"),
+            ("inspector", "o"),
+            ("footer", "o"),
+            ("header", "dy"),
+            ("stage", "mark"),
+        ],
+        4,
+    );
+    scene(
+        "files.open",
+        &|a: &App| a.key("grave"),
+        &m::FILES_OPEN,
+        &[("files", "o"), ("files", "run")],
+        4,
+    );
+    scene(
+        "files.close",
+        &|a: &App| a.key("grave"),
+        &m::FILES_CLOSE,
+        &[("files", "o"), ("files", "run")],
+        4,
+    );
+    let d = t.app.settle();
+    // The highlight glides between two open pages (opening the first
+    // has none).
+    if let (Some(a), Some(b)) = (
+        d.button("page-5").map(|p| p.b),
+        d.button("page-6").map(|p| p.b),
+    ) {
+        let (x, y) = a.centre();
+        t.app.click(x, y);
+        t.app.settle();
+        t.run(16);
+        let (x, y) = b.centre();
+        scene(
+            "tab",
+            &|a: &App| a.click(x, y),
+            &m::TAB_GLIDE,
+            &[("tab", "p")],
+            4,
+        );
+    } else {
+        found.borrow_mut().push("no QC tab to switch to".into());
+    }
+    scene(
+        "fold",
+        &|a: &App| a.resize(660, 660),
+        &m::FOLD,
+        &[("stage", "fold")],
+        4,
+    );
+    scene(
+        "unfold",
+        &|a: &App| a.resize(1440, 900),
+        &m::FOLD,
+        &[("stage", "fold")],
+        4,
+    );
+    // Half-way back: the fold turns round from where it is, without a jump.
+    t.app.resize(660, 660);
+    t.app.settle();
+    let half = t.run(((m::FOLD.beats * 16.0) / 2.0).round() as usize);
+    t.app.resize(1440, 900);
+    t.app.settle();
+    let back = t.run((m::FOLD.beats * 16.0).round() as usize + 4);
+    let turn: Vec<Frame> = half.into_iter().chain(back).collect();
+    for k in 1..turn.len() {
+        let f = |i: usize| {
+            turn[i]
+                .get("stage")
+                .and_then(|e| e.get("fold"))
+                .copied()
+                .unwrap_or(0.0)
+        };
+        if (f(k) - f(k - 1)).abs() > 0.34 {
+            problems.push(format!("fold turn: jumps at sixteenth {k} (M5)"));
+        }
+    }
+    problems.extend(golden_trace("fold.turn", &trace_text(&turn)));
+    problems.extend(found.into_inner());
+    report(problems);
+}
