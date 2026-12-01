@@ -627,7 +627,7 @@ StrokeOp {
 ## 14.15 动画轨迹与胶片（2026-12-01，motion.md 第 3、4 步）
 
 - `VOXELBASE_CLOCK=manual` 加 `VOXELBASE_CLOCK_STEP=<文件>`：测试往文件里追加 `<n> <秒>`，外壳把手动时钟推进这么多秒并重画，探针里写 `clock\t<n>` 和本帧的动画值（`anim\t元素\to=… dx=… dy=…`：Stage 的各块、wordmark、折叠、文件侧栏、页签）。
-- `ui_lint::motion_traces`：进入工作区、文件侧栏开 / 合、切页签、折叠 / 展开 / 中途反向，每 1/16 拍一帧；检查 M2（实测时长等于卡片）和 M5（相邻两帧不跳），轨迹存成 `crates/vb-app/tests/motion/*.trace`（`UPDATE_GOLDEN=1` 重写）。
+- `ui_lint::motion_traces`：进入工作区、文件侧栏开 / 合、切页签、折叠 / 展开 / 中途反向，以及起始页波纹、字标悬停、ARRIVE、点阵与菜单悬停、储备区触碰、新文件行、小窗口等待（只在播放时写探针，`anim\tarrive p=…` 等），每 1/16 拍一帧；循环卡用 `loop_period` 量两次回绕的间隔；已知不合规列在 `KNOWN_TRACE`（motion.md §5）；检查 M2（实测时长等于卡片）和 M5（相邻两帧不跳），轨迹存成 `crates/vb-app/tests/motion/*.trace`（`UPDATE_GOLDEN=1` 重写）。
 - 胶片：`cargo run -p vb-app --bin motion-sheet -- <场景>` 把轨迹画成点阵 PNG（每个值一行、每 1/16 拍一列，上一帧的位置淡显，跳变标红点）。只给人看，不参与判定。
 - macOS 上用 `tools/ui-lint/run.sh` 在 Docker 里跑 Xvfb 套件。
 

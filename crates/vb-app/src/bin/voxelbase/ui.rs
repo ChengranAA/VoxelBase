@@ -883,6 +883,13 @@ impl DotHover {
         true
     }
 
+    /// How far the hover has come (dots.hover), 0..1; None when nothing
+    /// is hovered.
+    pub(super) fn phase(&self) -> Option<f32> {
+        let (_, since) = self.0?;
+        Some((since.elapsed().as_secs_f64() / vb_app::motion::DOT_HOVER.secs()).min(1.0) as f32)
+    }
+
     pub(super) fn draw(&self, mut marks: DotField, spread: f32, reduced: bool) -> Dots {
         let Some((index, since)) = self.0 else {
             return field(marks);

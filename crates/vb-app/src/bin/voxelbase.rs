@@ -669,6 +669,67 @@ impl VoxelBase {
         );
         let drift = self.motion.drifting().map_or(0.0, |d| d as f32);
         ui::probe_anim("drift", &[("secs", drift)]);
+        // Phrases, responses and loops: only while they play, so a trace
+        // lists what moves.
+        if let Some((_, p)) = motion::Motion::playing(&self.motion.arrive) {
+            ui::probe_anim("arrive", &[("p", p as f32)]);
+        }
+        if let Some((_, p)) = motion::Motion::playing(&self.motion.notice) {
+            ui::probe_anim("notice", &[("p", p as f32)]);
+        }
+        for (id, h) in [
+            ("dots-hover", Some(&self.brush_scale_hover)),
+            ("dots-hover-timeline", self.fourd.as_ref().map(|f| &f.hover)),
+        ] {
+            if let Some(p) = h.and_then(|h| h.phase()).filter(|p| *p < 1.0) {
+                ui::probe_anim(id, &[("p", p)]);
+            }
+        }
+        if let Some((_, since)) = self.workspace_menu_hover {
+            let p = since.elapsed().as_secs_f64() / vb_app::motion::MENU_DOTS.secs();
+            if p < 1.0 {
+                ui::probe_anim("menu-dots", &[("p", p as f32)]);
+            }
+        }
+        if let Some((_, _, t)) = self.fill_touches.last() {
+            let p = t.elapsed().as_secs_f64() / motion::touch_life();
+            if p < 1.0 {
+                ui::probe_anim("fill-touch", &[("p", p as f32)]);
+            }
+        }
+        if let Some(p) = self
+            .nav
+            .arrived
+            .as_ref()
+            .and_then(|(_, rows)| rows.first())
+            .and_then(|p| self.row_arrival(p))
+            .filter(|p| *p < 1.0)
+        {
+            ui::probe_anim("rows", &[("p", p)]);
+        }
+        if let Some((start, _, None)) = self.logo {
+            let cycle = vb_app::wordmark::CYCLE;
+            ui::probe_anim(
+                "wordmark",
+                &[(
+                    "phase",
+                    (start.elapsed().as_secs_f64() % cycle / cycle) as f32,
+                )],
+            );
+        }
+        if st.start && self.motion.ambient && !self.motion.reduced {
+            ui::probe_anim("waves", &[("phase", self.start_motion.wave_phase() as f32)]);
+        }
+        if compact {
+            let beat2 = vb_app::rhythm::TEMPO.beat() * 2.0;
+            ui::probe_anim(
+                "compact-wait",
+                &[
+                    ("o", self.compact.wait_strength()),
+                    ("phase", (ui::clock() / beat2).fract() as f32),
+                ],
+            );
+        }
         if st.start {
             let s = self.scale as f32;
             let l =
@@ -5797,7 +5858,7 @@ impl VoxelBase {
             .pitch(pitch)
             .size(wm::COLS as f32 * pitch, wm::ROWS as f32 * pitch);
         let dots = if moving { dots.animate() } else { dots };
-        div()
+        ui::probe(div(), ui::Probe::Region, id)
             .id(id)
             .py(px(6.0))
             // Gliding between its two places: drawn by `wordmark_glide`.

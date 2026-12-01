@@ -587,7 +587,7 @@ impl VoxelBase {
     }
 
     /// How far a newly found row has arrived (0..1), if it is new.
-    fn row_arrival(&self, path: &Path) -> Option<f32> {
+    pub(crate) fn row_arrival(&self, path: &Path) -> Option<f32> {
         let (since, rows) = self.nav.arrived.as_ref()?;
         let k = rows.iter().position(|p| p == path)?;
         // Input finishes it (rule M6).

@@ -121,7 +121,9 @@ impl VoxelBase {
                     .timer(Duration::from_millis(80))
                     .await;
                 let more = this.update(cx, |this: &mut VoxelBase, cx| {
-                    let Some(f) = &mut this.fourd else { return false };
+                    let Some(f) = &mut this.fourd else {
+                        return false;
+                    };
                     let d = &mut f.drawer;
                     if let Some(rx) = &d.carpet_job
                         && let Ok(c) = rx.try_recv()
@@ -143,10 +145,9 @@ impl VoxelBase {
                     if let Some((seed, v)) = layer {
                         this.set_insta_layer(seed, v);
                     }
-                    let busy = this
-                        .fourd
-                        .as_ref()
-                        .is_some_and(|f| f.drawer.carpet_job.is_some() || f.drawer.insta_job.is_some());
+                    let busy = this.fourd.as_ref().is_some_and(|f| {
+                        f.drawer.carpet_job.is_some() || f.drawer.insta_job.is_some()
+                    });
                     this.dirty = true;
                     cx.notify();
                     busy
@@ -169,7 +170,10 @@ impl VoxelBase {
         layer.style.max = 1.0;
         layer.style.sign = vb_render::Sign::Both;
         let overlays = &mut self.viewer.overlays;
-        match overlays.iter().position(|l| l.name.starts_with("InstaCorr")) {
+        match overlays
+            .iter()
+            .position(|l| l.name.starts_with("InstaCorr"))
+        {
             Some(i) => {
                 layer.style = overlays[i].style;
                 overlays[i] = layer;
@@ -196,7 +200,9 @@ impl VoxelBase {
             f.drawer.insta = !f.drawer.insta;
             f.drawer.insta_seed = None;
             if !f.drawer.insta {
-                self.viewer.overlays.retain(|l| !l.name.starts_with("InstaCorr"));
+                self.viewer
+                    .overlays
+                    .retain(|l| !l.name.starts_with("InstaCorr"));
                 self.viewer.current_overlay = 0;
             }
         }
@@ -205,7 +211,11 @@ impl VoxelBase {
     }
 
     /// The open drawer, in the timeline's place.
-    pub(crate) fn drawer_view(&self, layout: &Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn drawer_view(
+        &self,
+        layout: &Layout,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let f = self.fourd.as_ref()?;
         let page = f.drawer.page?;
         let s = self.scale as f32;
@@ -215,14 +225,23 @@ impl VoxelBase {
         // Narrow drawers drop the run's length first.
         let wide = r.w as f32 / s >= 760.0;
         let tab = |id: &'static str, name: &'static str, p: Page| {
-            ui::segment(id, name, page == p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.set_drawer(Some(p), cx);
-            }))
+            ui::segment(id, name, page == p).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.set_drawer(Some(p), cx);
+                },
+            ))
         };
         // Narrow drawers (a small window with the file list open) put the
         // controls on a second row.
         let narrow = (r.w as f32 / s) < 620.0;
-        let row = || div().h(px(40.0)).flex_none().flex().items_center().gap(px(12.0));
+        let row = || {
+            div()
+                .h(px(40.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+        };
         let first = row()
             .child(
                 ui::hit("drawer-play")
@@ -235,7 +254,11 @@ impl VoxelBase {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .child(div().text_size(px(9.0)).child(if f.playing { "❚❚" } else { "▶" }))
+                    .child(
+                        div()
+                            .text_size(px(9.0))
+                            .child(if f.playing { "❚❚" } else { "▶" }),
+                    )
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fourd_play(cx))),
             )
             .child(ui::dots(format!("{:03}", frame + 1), 17.0).text_color(c(TEXT)))
@@ -260,13 +283,19 @@ impl VoxelBase {
             let mut ns = ui::segmented().h(px(30.0)).w(px(132.0)).flex_none();
             for (k, name) in [(1, "1×1"), (3, "3×3"), (5, "5×5")] {
                 ns = ns.child(
-                    ui::segment(SharedString::from(format!("drawer-n{k}")), name, f.drawer.n == k)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    ui::segment(
+                        SharedString::from(format!("drawer-n{k}")),
+                        name,
+                        f.drawer.n == k,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
                             if let Some(f) = &mut this.fourd {
                                 f.drawer.n = k;
                             }
                             cx.notify();
-                        })),
+                        },
+                    )),
                 );
             }
             second = second.child(ns);
@@ -285,7 +314,9 @@ impl VoxelBase {
                     .rounded(px(4.0))
                     .cursor_pointer()
                     .when(insta, |d| d.bg(c(TEXT)).text_color(c(INK)))
-                    .when(!insta, |d| d.border_1().border_color(line(0.14)).text_color(c(TEXT_2)))
+                    .when(!insta, |d| {
+                        d.border_1().border_color(line(0.14)).text_color(c(TEXT_2))
+                    })
                     .child(ui::dot(if insta { c(LIVE) } else { ca(TEXT, 0.35) }, 5.0))
                     .child(ui::mono("insta", 10.0))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_insta(cx))),
@@ -350,11 +381,7 @@ impl VoxelBase {
         let voxels = timecourse::grid_voxels(center, axes, k, f.series.dims.0);
         let frame = f.frame;
         let n = f.series.frames;
-        let mut grid = div()
-            .p(px(10.0))
-            .grid()
-            .grid_cols(k as u16)
-            .gap(px(4.0));
+        let mut grid = div().p(px(10.0)).grid().grid_cols(k as u16).gap(px(4.0));
         let half = (k as i32 - 1) / 2;
         for (i, (tc, v)) in cells.iter().zip(voxels).enumerate() {
             let (di, dj) = (i as i32 % k as i32 - half, i as i32 / k as i32 - half);
@@ -369,7 +396,14 @@ impl VoxelBase {
                 |_, _, _| (),
                 move |bounds, _, window, _| {
                     let Some(tc) = &tc else { return };
-                    plot_dots(window, bounds, tc, frame, if centre { TEXT } else { TEXT_3 }, n);
+                    plot_dots(
+                        window,
+                        bounds,
+                        tc,
+                        frame,
+                        if centre { TEXT } else { TEXT_3 },
+                        n,
+                    );
                 },
             )
             .size_full();
@@ -415,7 +449,9 @@ impl VoxelBase {
                 fit.betas.first().copied().unwrap_or(0.0),
                 fit.r2
             ),
-            None => self.tr("没有事件表：无模型", "No events table: no model").to_string(),
+            None => self
+                .tr("没有事件表：无模型", "No events table: no model")
+                .to_string(),
         };
         let legend_item = |colour: gpui::Rgba, name: String| {
             div()
@@ -433,7 +469,13 @@ impl VoxelBase {
             .child(legend_item(c(TEXT), "voxel".into()))
             .child(legend_item(c(TEXT_3), "fit".into()));
         let room = (self.layout().timeline.w as f32 / self.scale as f32) >= 700.0;
-        for (k, name) in f.tables.conditions.iter().take(if room { 4 } else { 0 }).enumerate() {
+        for (k, name) in f
+            .tables
+            .conditions
+            .iter()
+            .take(if room { 4 } else { 0 })
+            .enumerate()
+        {
             legend = legend.child(legend_item(
                 rgb(vb_app::tables::CONDITION_COLORS[k]),
                 vb_app::i18n::clip(name, 14),
@@ -522,7 +564,9 @@ impl VoxelBase {
                     .h(px(0.0))
                     .min_h(px(0.0))
                     .flex_1()
-                    .when(*k * 4 >= total / 4, |d| d.child(ui::mono(name.clone(), 9.0))),
+                    .when(*k * 4 >= total / 4, |d| {
+                        d.child(ui::mono(name.clone(), 9.0))
+                    }),
             );
         }
         let data = carpet.clone();
@@ -541,7 +585,12 @@ impl VoxelBase {
                                 bounds.origin + gpui::point(px(t as f32 * cw), px(r as f32 * rh)),
                                 gpui::size(px(cw.max(1.0)), px(rh.max(1.0))),
                             ),
-                            gpui::Rgba { r: g, g, b: g, a: 1.0 },
+                            gpui::Rgba {
+                                r: g,
+                                g,
+                                b: g,
+                                a: 1.0,
+                            },
                         ));
                     }
                 }
@@ -651,13 +700,24 @@ impl VoxelBase {
     }
 
     /// A click in TRACE or CARPET: the frame under it.
-    fn drawer_pick_frame(&mut self, layout: &Layout, pos: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+    fn drawer_pick_frame(
+        &mut self,
+        layout: &Layout,
+        pos: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(f) = &self.fourd else { return };
         let s = self.scale as f32;
         let r = layout.timeline;
         // The plots span the drawer less its side padding (and the carpet's
         // names column).
-        let left = r.x as f32 / s + 14.0 + if f.drawer.page == Some(Page::Carpet) { 74.0 } else { 0.0 };
+        let left = r.x as f32 / s
+            + 14.0
+            + if f.drawer.page == Some(Page::Carpet) {
+                74.0
+            } else {
+                0.0
+            };
         let right = (r.x + r.w) as f32 / s - 14.0;
         let k = ((f32::from(pos.x) - left) / (right - left).max(1.0)).clamp(0.0, 0.999);
         let t = (k * f.series.frames as f32) as usize;

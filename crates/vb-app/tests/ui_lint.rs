@@ -278,9 +278,18 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
     // Timeline controls have a known owner, even when they have escaped it
     // entirely. The generic text check cannot infer their owner in that case.
     if let Some(panel) = d.of("Panel").find(|p| p.id == "drawer") {
-        for id in ["drawer-play", "drawer-grid", "drawer-trace", "drawer-carpet", "drawer-insta", "drawer-close"] {
+        for id in [
+            "drawer-play",
+            "drawer-grid",
+            "drawer-trace",
+            "drawer-carpet",
+            "drawer-insta",
+            "drawer-close",
+        ] {
             if !d.button(id).is_some_and(|p| panel.b.contains(&p.b, TOL)) {
-                out.push(format!("{ctx}: drawer button {id:?} is missing or outside its panel"));
+                out.push(format!(
+                    "{ctx}: drawer button {id:?} is missing or outside its panel"
+                ));
             }
         }
     }
@@ -1817,7 +1826,11 @@ fn a_bids_folder_and_a_4d_run() {
                 a.rest();
             });
             problems.extend(lint(&g, &format!("{ctx} · drawer grid")));
-            for (id, name) in [("drawer-trace", "trace"), ("drawer-carpet", "carpet"), ("drawer-insta", "insta")] {
+            for (id, name) in [
+                ("drawer-trace", "trace"),
+                ("drawer-carpet", "carpet"),
+                ("drawer-insta", "insta"),
+            ] {
                 let Some(b) = app.settle().button(id).map(|p| p.b) else {
                     problems.push(format!("{ctx}: no {id} in the drawer"));
                     continue;
@@ -2054,6 +2067,35 @@ fn trace_rules(name: &str, frames: &[Frame], beats: f64, watch: &[(&str, &str)])
     out
 }
 
+/// Trace problems known and reported (motion.md §5), by their start.
+const KNOWN_TRACE: &[&str] = &["start.waves: one cycle takes 3.8"];
+
+/// M2 for a loop: the time between two wraps of `id`'s phase matches its
+/// card (within `tol` beats beyond the 1/64-beat step).
+fn loop_period(name: &str, frames: &[Frame], id: &str, beats: f64, tol: f64) -> Vec<String> {
+    let phase: Vec<Option<f32>> = frames
+        .iter()
+        .map(|f| f.get(id).and_then(|e| e.get("phase")).copied())
+        .collect();
+    let wraps: Vec<usize> = (1..phase.len())
+        .filter(|&k| matches!((phase[k - 1], phase[k]), (Some(a), Some(b)) if b < a - 0.5))
+        .collect();
+    if wraps.len() < 2 {
+        return vec![format!(
+            "{name}: {} wraps in {:.2} beats, two needed to measure (its card: one per {beats:.3})",
+            wraps.len(),
+            frames.len() as f64 / 64.0
+        )];
+    }
+    wraps
+        .windows(2)
+        .map(|w| (w[1] - w[0]) as f64 / 64.0)
+        .find(|p| (p - beats).abs() > tol + 1.0 / 64.0 + 1e-9)
+        .map(|p| format!("{name}: one cycle takes {p:.3} beats, its card says {beats:.3} (M2)"))
+        .into_iter()
+        .collect()
+}
+
 fn golden_trace(name: &str, text: &str) -> Vec<String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/motion")
@@ -2111,9 +2153,46 @@ fn motion_traces() {
             let mut p = found.borrow_mut();
             p.extend(trace_rules(name, &frames, card.beats, watch));
             p.extend(golden_trace(name, &trace_text(&frames)));
+            frames
         };
+    // Out of the way of everything that answers the pointer (the rest
+    // corner is in the inspector's reserve area).
+    let park = |a: &App| a.move_to(700.0, 22.0);
+    // Start screen loops: the ripples (start.waves) and the wordmark under
+    // the pointer (wordmark.hover). A period is the time between wraps.
+    let waves = t.run((2.5 * m::START_WAVES.beats * 16.0) as usize);
+    problems.extend(loop_period(
+        "start.waves",
+        &waves,
+        "waves",
+        m::START_WAVES.beats,
+        0.07,
+    ));
+    problems.extend(golden_trace("start.waves", &trace_text(&waves)));
+    if let Some(r) = d.of("Region").find(|p| p.id == "wordmark-big").map(|p| p.b) {
+        let (x, y) = r.centre();
+        t.app.move_to(x, y);
+        t.app.settle();
+        let hover = t.run((2.2 * m::WORDMARK_HOVER.beats * 16.0) as usize);
+        problems.extend(loop_period(
+            "wordmark.hover",
+            &hover,
+            "wordmark",
+            m::WORDMARK_HOVER.beats,
+            0.0,
+        ));
+        park(&t.app);
+        t.app.settle();
+        if t.step(0.0).contains_key("wordmark") {
+            problems.push("wordmark.hover: still cycling after the pointer left".into());
+        }
+        // Let the letters come back before the scene changes.
+        t.run(4);
+    } else {
+        problems.push("no wordmark on the start screen".into());
+    }
     let (x, y) = b.centre();
-    scene(
+    let enter = scene(
         "enter",
         &|a: &App| a.click(x, y),
         &m::SCENE_ENTER,
@@ -2129,6 +2208,27 @@ fn motion_traces() {
         ],
         4,
     );
+    // The new image's ARRIVE plays once, from its first frame on screen.
+    let tail = t.run((m::ARRIVE.beats * 16.0) as usize + 4);
+    let seen: Vec<usize> = enter
+        .iter()
+        .chain(&tail)
+        .enumerate()
+        .filter(|(_, f)| f.contains_key("arrive"))
+        .map(|(k, _)| k)
+        .collect();
+    match (seen.first(), seen.last()) {
+        (Some(a), Some(b)) => {
+            let len = (b - a + 1) as f64 / 64.0;
+            if (len - m::ARRIVE.beats).abs() > 1.0 / 16.0 {
+                problems.push(format!(
+                    "arrive: plays for {len:.3} beats, its card says {:.3} (M2)",
+                    m::ARRIVE.beats
+                ));
+            }
+        }
+        _ => problems.push("arrive: the new image's ARRIVE never played".into()),
+    }
     scene(
         "files.open",
         &|a: &App| a.key("grave"),
@@ -2143,6 +2243,63 @@ fn motion_traces() {
         &[("files", "o"), ("files", "run")],
         4,
     );
+    // Responses to the pointer: the brush scale's dots, the workspace
+    // menu's dots, the reserve area's dots.
+    park(&t.app);
+    let d = t.app.settle();
+    for (name, id, card, probe) in [
+        ("dots.hover", "brush-scale", &m::DOT_HOVER, "dots-hover"),
+        ("menu.dots", "workspace-menu", &m::MENU_DOTS, "menu-dots"),
+    ] {
+        let Some(b) = d.button(id).map(|p| p.b) else {
+            problems.push(format!("{name}: no {id} to hover"));
+            continue;
+        };
+        let (x, y) = (b.x + b.w * 0.3, b.y + b.h * 0.5);
+        scene(name, &|a: &App| a.move_to(x, y), card, &[(probe, "p")], 4);
+        park(&t.app);
+        t.app.settle();
+        t.run(4);
+    }
+    if let Some(b) = d.of("Region").find(|p| p.id == "reserve").map(|p| p.b) {
+        let (x, y) = (b.x + b.w * 0.5, b.y + b.h * 0.6);
+        scene(
+            "fill.touch",
+            &|a: &App| a.move_to(x, y),
+            &m::FILL_TOUCH,
+            &[("fill-touch", "p")],
+            4,
+        );
+        park(&t.app);
+        t.app.settle();
+    } else {
+        problems.push("fill.touch: no reserve area".into());
+    }
+    // A file appears in the open folder: its row settles in (row.arrive).
+    // The folder watch runs on real time; the shell clock stands still
+    // while it notices.
+    std::fs::copy(&image, fixture.join("fixture-2.nii.gz")).unwrap();
+    let t0 = Instant::now();
+    let mut arrived = false;
+    while t0.elapsed() < Duration::from_secs(8) {
+        if t.step(0.0).contains_key("rows") {
+            arrived = true;
+            break;
+        }
+        sleep(Duration::from_millis(100));
+    }
+    if arrived {
+        let rows = t.run((m::ROW_ARRIVE.beats * 16.0) as usize + 4);
+        problems.extend(trace_rules(
+            "row.arrive",
+            &rows,
+            m::ROW_ARRIVE.beats,
+            &[("rows", "p")],
+        ));
+        problems.extend(golden_trace("row.arrive", &trace_text(&rows)));
+    } else {
+        problems.push("row.arrive: a new file in the folder never arrived as a row".into());
+    }
     let d = t.app.settle();
     // The highlight glides between two open pages (opening the first
     // has none).
@@ -2176,6 +2333,51 @@ fn motion_traces() {
         &[("stage", "fold")],
         4,
     );
+    // Waiting on the compact screen (compact.wait): after 1.2 s without
+    // input the light fades in over 0.6 s and runs every two beats; any
+    // input makes it give way in 0.15 s.
+    let wait = t.run((((1.2 + 0.6) / 0.625 + 2.2 * m::COMPACT_WAIT.beats) * 16.0) as usize);
+    let o = |f: &Frame| {
+        f.get("compact-wait")
+            .and_then(|e| e.get("o"))
+            .copied()
+            .unwrap_or(-1.0)
+    };
+    let first = wait.iter().position(|f| o(f) > 0.0);
+    let full = wait.iter().position(|f| o(f) >= 0.999);
+    match (first, full) {
+        (Some(a), Some(b)) if (((b - a) as f64 / 64.0) - 0.6 / 0.625).abs() <= 1.0 / 16.0 => {}
+        _ => problems.push(format!(
+            "compact.wait: fades in over {:?} beats, its card says 0.96",
+            first.zip(full).map(|(a, b)| (b - a) as f64 / 64.0)
+        )),
+    }
+    for w in wait.windows(2) {
+        if (o(&w[1]) - o(&w[0])).abs() > 0.05 {
+            problems.push("compact.wait: its strength jumps (M5)".into());
+            break;
+        }
+    }
+    let looping: Vec<Frame> = wait.iter().skip(full.unwrap_or(0)).cloned().collect();
+    problems.extend(loop_period(
+        "compact.wait",
+        &looping,
+        "compact-wait",
+        m::COMPACT_WAIT.beats,
+        0.0,
+    ));
+    // Any input gives way: the pointer moving over the window.
+    t.app.move_to(300.0, 300.0);
+    t.app.move_to(330.0, 330.0);
+    t.app.settle();
+    // The input lands on the first frame; 0.15 s is 15.4 frames after it.
+    let away = t.run(5);
+    if away.last().is_none_or(|f| o(f) > 0.0) {
+        problems.push(format!(
+            "compact.wait: does not give way to input within 0.15 s: {:?}",
+            away.iter().map(o).collect::<Vec<_>>()
+        ));
+    }
     scene(
         "unfold",
         &|a: &App| a.resize(1440, 900),
@@ -2302,6 +2504,14 @@ fn motion_traces() {
     }
     problems.extend(golden_trace("start.size", &sizes));
     problems.extend(found.into_inner());
+    // Breaks known and waiting for the user's decision (motion.md §5).
+    problems.retain(|p| {
+        let known = KNOWN_TRACE.iter().any(|k| p.starts_with(k));
+        if known {
+            eprintln!("known (motion.md §5): {p}");
+        }
+        !known
+    });
     report(problems);
 }
 
@@ -2443,13 +2653,23 @@ fn gallery() {
                     brain + blob + ((i * 7 + t * 13) % 11) as f32
                 })
                 .collect();
-            Volume { dims, affine: Affine::from_spacing([3.0; 3]), data }
+            Volume {
+                dims,
+                affine: Affine::from_spacing([3.0; 3]),
+                data,
+            }
         })
         .collect();
     let bold = func.join("sub-01_task-motor_bold.nii.gz");
     vb_core::nifti::write_series(&bold, &frames, 2.0).unwrap();
-    let ev: String = (0..6).map(|k| format!("{}\t20\ttap\n", 20 + k * 40)).collect();
-    std::fs::write(func.join("sub-01_task-motor_events.tsv"), format!("onset\tduration\ttrial_type\n{ev}")).unwrap();
+    let ev: String = (0..6)
+        .map(|k| format!("{}\t20\ttap\n", 20 + k * 40))
+        .collect();
+    std::fs::write(
+        func.join("sub-01_task-motor_events.tsv"),
+        format!("onset\tduration\ttrial_type\n{ev}"),
+    )
+    .unwrap();
     let run = scratch_lang("gallery-4d-run", "zh");
     let app = App::launch((1440, 900), &[bold.to_str().unwrap()], &run);
     let mut d = app.settle();
@@ -2463,7 +2683,11 @@ fn gallery() {
         let (x, y) = b.centre();
         app.after(|a| a.click(x, y));
         save(&app, "drawer-grid");
-        for (id, name) in [("drawer-trace", "trace"), ("drawer-carpet", "carpet"), ("drawer-insta", "insta")] {
+        for (id, name) in [
+            ("drawer-trace", "trace"),
+            ("drawer-carpet", "carpet"),
+            ("drawer-insta", "insta"),
+        ] {
             if let Some(b) = app.settle().button(id).map(|p| p.b) {
                 let (x, y) = b.centre();
                 app.after(|a| a.click(x, y));

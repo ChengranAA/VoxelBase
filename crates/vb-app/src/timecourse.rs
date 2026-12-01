@@ -10,7 +10,12 @@ use crate::series::Series;
 
 /// The voxels of an `n`×`n` square around `center` in a plane, row by row
 /// (`axes` are the two voxel axes of the plane). Outside the grid: None.
-pub fn grid_voxels(center: Voxel, axes: (usize, usize), n: usize, dims: [u32; 3]) -> Vec<Option<Voxel>> {
+pub fn grid_voxels(
+    center: Voxel,
+    axes: (usize, usize),
+    n: usize,
+    dims: [u32; 3],
+) -> Vec<Option<Voxel>> {
     let half = (n as i64 - 1) / 2;
     let mut out = Vec::with_capacity(n * n);
     for j in -half..=half {
@@ -56,13 +61,12 @@ pub fn regressors(events: &[u8], conditions: usize, tr: f64) -> Vec<Vec<f64>> {
     let h = hrf(tr);
     (1..=conditions)
         .map(|c| {
-            let boxcar: Vec<f64> = events.iter().map(|&e| (e as usize == c) as u8 as f64).collect();
+            let boxcar: Vec<f64> = events
+                .iter()
+                .map(|&e| (e as usize == c) as u8 as f64)
+                .collect();
             (0..boxcar.len())
-                .map(|t| {
-                    (0..h.len().min(t + 1))
-                        .map(|k| h[k] * boxcar[t - k])
-                        .sum()
-                })
+                .map(|t| (0..h.len().min(t + 1)).map(|k| h[k] * boxcar[t - k]).sum())
                 .collect()
         })
         .collect()
@@ -110,10 +114,16 @@ pub fn fit(y: &[f32], xs: &[Vec<f64>]) -> Option<Fit> {
         }
     }
     let b: Vec<f64> = (0..p).map(|k| a[k][p] / a[k][k]).collect();
-    let fitted: Vec<f64> = (0..n).map(|t| (0..p).map(|j| b[j] * col(j, t)).sum()).collect();
+    let fitted: Vec<f64> = (0..n)
+        .map(|t| (0..p).map(|j| b[j] * col(j, t)).sum())
+        .collect();
     let mean = y.iter().map(|&v| v as f64).sum::<f64>() / n as f64;
     let sst: f64 = y.iter().map(|&v| (v as f64 - mean).powi(2)).sum();
-    let ssr: f64 = y.iter().zip(&fitted).map(|(&v, f)| (v as f64 - f).powi(2)).sum();
+    let ssr: f64 = y
+        .iter()
+        .zip(&fitted)
+        .map(|(&v, f)| (v as f64 - f).powi(2))
+        .sum();
     Some(Fit {
         betas: b[1..].to_vec(),
         r2: if sst > 0.0 { 1.0 - ssr / sst } else { 0.0 },
@@ -139,7 +149,9 @@ pub fn carpet(series: &Series, groups: &[(String, Vec<Voxel>)], rows: usize) -> 
         rows: Vec::new(),
     };
     for (name, voxels) in groups {
-        let k = ((voxels.len() * rows) as f64 / total as f64).round().max(1.0) as usize;
+        let k = ((voxels.len() * rows) as f64 / total as f64)
+            .round()
+            .max(1.0) as usize;
         let k = k.min(voxels.len());
         if k == 0 {
             continue;
@@ -196,7 +208,11 @@ pub fn groups_by_mean(series: &Series) -> Vec<(String, Vec<Voxel>)> {
 
 /// InstaCorr: the correlation of every voxel's time course with the
 /// seed's, one pass over the frames.
-pub fn instacorr(series: &Series, seed: Voxel, mut progress: impl FnMut(f64)) -> std::io::Result<Volume<f32>> {
+pub fn instacorr(
+    series: &Series,
+    seed: Voxel,
+    mut progress: impl FnMut(f64),
+) -> std::io::Result<Volume<f32>> {
     let s = series.time_course(seed)?;
     let n = series.frames;
     let sm = s.iter().map(|&v| v as f64).sum::<f64>() / n as f64;
@@ -283,7 +299,12 @@ mod tests {
                     dims,
                     affine: Affine::IDENTITY,
                     // Same as the seed, its opposite, unrelated, the seed.
-                    data: vec![100.0 + s, 100.0 - s, 100.0 + ((t * 31 % 7) as f32), 100.0 + 2.0 * s],
+                    data: vec![
+                        100.0 + s,
+                        100.0 - s,
+                        100.0 + ((t * 31 % 7) as f32),
+                        100.0 + 2.0 * s,
+                    ],
                 }
             })
             .collect();

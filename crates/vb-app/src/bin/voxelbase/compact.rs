@@ -32,6 +32,11 @@ const WAIT_IN: f64 = 0.6;
 const WAIT_OUT: f64 = 0.15;
 
 impl Compact {
+    /// The waiting motion's strength last drawn (trace tests).
+    pub fn wait_strength(&self) -> f32 {
+        self.wait
+    }
+
     /// The waiting motion's strength now: rises after a pause in input and
     /// resizing, gives way at once (in 0.15 s) when either resumes.
     pub fn waiting(&mut self, size: (u32, u32), last_input: Instant, allowed: bool) -> f32 {
@@ -51,6 +56,9 @@ impl Compact {
             .map_or(0.0, |t| now.duration_since(t).as_secs_f64());
         let up = allowed && quiet >= WAIT_AFTER;
         self.wait = if up {
+            // Rise only for the time since the pause became long enough
+            // (the first frame after a quiet spell spans the whole spell).
+            let dt = dt.min(quiet - WAIT_AFTER);
             (self.wait + (dt / WAIT_IN) as f32).min(1.0)
         } else {
             (self.wait - (dt / WAIT_OUT) as f32).max(0.0)

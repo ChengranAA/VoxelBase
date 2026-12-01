@@ -12,6 +12,8 @@ use vb_render::Image;
 use super::{VoxelBase, to_render_image};
 
 const WAVE_RATE: f64 = 0.58;
+/// Ripples start once every this many wave units (÷ `WAVE_RATE` = beats).
+const WAVE_INTERVAL: f64 = 2.25;
 const WAVE_LIFE: f32 = 3.1;
 const GLASS_STEP: u32 = 4;
 const FRAME: Duration = Duration::from_millis(42);
@@ -28,6 +30,15 @@ pub(super) struct StartMotion {
 impl StartMotion {
     pub(super) fn debug_frame(&self) -> Option<(f64, u64)> {
         self.fixed_phase.map(|phase| (phase, self.seed))
+    }
+
+    /// Where the start screen's ripples are in their cycle (start.waves),
+    /// 0..1: a new ripple starts each time it wraps.
+    pub(super) fn wave_phase(&self) -> f64 {
+        let frame = (self.epoch.elapsed().as_millis() / FRAME.as_millis()) as u64;
+        let beats = vb_app::rhythm::TEMPO.beats(frame as f64 * FRAME.as_secs_f64());
+        let quiet = beats * WAVE_RATE + rand(self.seed, 0, 40) * WAVE_INTERVAL;
+        (quiet / WAVE_INTERVAL).fract()
     }
 
     pub(super) fn new() -> Self {
@@ -184,7 +195,7 @@ impl VoxelBase {
         let mut duck = 1.0;
         if !reduced {
             if ambient {
-                let interval = 2.25;
+                let interval = WAVE_INTERVAL;
                 let quiet = clock * WAVE_RATE + rand(state.seed, 0, 40) * interval;
                 let cycle = (quiet / interval).floor() as usize;
                 for offset in [0, 1] {

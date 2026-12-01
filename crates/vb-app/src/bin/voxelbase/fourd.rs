@@ -41,7 +41,7 @@ pub(crate) struct FourD {
     pub means_job: Option<(u64, Receiver<MeanPair>)>,
     /// Timeline drag: first frame and whether it adds or removes.
     pub drag: Option<(usize, bool)>,
-    hover: ui::DotHover,
+    pub hover: ui::DotHover,
     /// The FRAME / MEAN / TSNR / SAMPLE MEAN menu is open.
     pub show_menu: bool,
     /// The run's events and confounds, per frame (F12).
