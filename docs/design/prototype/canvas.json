@@ -441,6 +441,13 @@
       "w": 1440,
       "h": 1300,
       "title": "MainView · 换主视图（定稿：B 拖标题条，已实现）"
+    },
+    "Volume3D.dc.html": {
+      "x": 15200,
+      "y": 18560,
+      "w": 1440,
+      "h": 1820,
+      "title": "Volume3D · 没有分割的 3D、切开、多被试对比"
     }
   },
   "createdOnFiles": {
@@ -592,7 +599,8 @@
     "Views.dc.html",
     "LayoutBar.dc.html",
     "LayoutGlyphs.dc.html",
-    "MainView.dc.html"
+    "MainView.dc.html",
+    "Volume3D.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

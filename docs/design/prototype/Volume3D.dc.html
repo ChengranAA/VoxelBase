@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Volume3D</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1820px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+<style>
+  .cap { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; }
+  .tag { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; }
+  .card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; background: #0A0A0A; border: 1px solid rgba(255,255,255,0.10); }
+  .card.rec { border-color: rgba(255,255,255,0.35); }
+  .note { font-size: 12px; line-height: 1.55; color: #B1B3B3; }
+  .stage { position: relative; border-radius: 6px; background: #000; border: 1px solid rgba(255,255,255,0.08); height: 210px; overflow: hidden; box-sizing: border-box; }
+  .row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #D6D8D8; height: 26px; padding: 0 8px; }
+  .mono { font-family: 'Geist Mono', monospace; }
+  .lab { position: absolute; left: 8px; bottom: 6px; }
+  .seg { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787; padding: 2px 6px; border-radius: 3px; }
+  .seg.on { background: #F4F4F4; color: #040404; }
+  .brain { position: absolute; border-radius: 48% 52% 46% 54% / 56% 56% 44% 44%; }
+</style>
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="cap">VOLUME 3D · 没有分割也有 3D，可以切开，可以多被试并排</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 920px">3D 不再只是“分割的表面”：影像本身就能立起来，十字线就是刀，同一个文件在每个被试里并排看。</span>
+    </div>
+    <div style="width: 420px" class="note">来自用户 2026-12-01：“我想加入更多的 3D 功能，比如没有 segmentation 的 3D render，可以切开，比如多被试 nifti 对比。”现在没有分割也没有网格时，3D 格子自己让位，并提示“没有可画的表面”。</div>
+  </header>
+
+  <!-- 01 VOLUME -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">01</span>
+      <span style="font-size: 15px">没有分割的 3D</span>
+      <span class="note" style="color:#9B9D9D">影像自己在 3D 里怎么画。现在 3D 只画分割或网格。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 等值面 + MIP 两种</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage">
+        <div class="brain" style="left:22%;top:16%;width:56%;height:62%;background:radial-gradient(ellipse at 38% 30%,#cfcfcf,#7a7a7a 45%,#2a2a2a 80%)"></div>
+        <div class="brain" style="left:30%;top:24%;width:12%;height:9%;background:rgba(255,120,60,0.85)"></div>
+        <div class="lab" style="display:flex;gap:4px"><span class="seg on">SURFACE</span><span class="seg">MIP</span></div>
+      </div>
+      <span class="note"><b style="color:#F4F4F4;font-weight:500">SURFACE</b>：按一个阈值（默认自动取脑与背景的分界）把影像变成表面，走现有的 Surface Nets 管线，所以点击拾取、十字线联动、统计图着色都直接能用。<b style="color:#F4F4F4;font-weight:500">MIP</b>：沿视线取最大值，看血管（TOF）和统计图的全脑分布最快。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 只做等值面</span></div>
+      <div class="stage">
+        <div class="brain" style="left:22%;top:16%;width:56%;height:62%;background:radial-gradient(ellipse at 38% 30%,#cfcfcf,#7a7a7a 45%,#2a2a2a 80%)"></div>
+        <div class="lab"><span class="seg on">SURFACE</span></div>
+      </div>
+      <span class="note">最省事：没有分割时用阈值临时造一个“分割”给 3D。缺点是看不到血管和弥散的统计图。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">C · 再加半透明体渲染</span></div>
+      <div class="stage">
+        <div class="brain" style="left:22%;top:16%;width:56%;height:62%;background:radial-gradient(ellipse at 45% 40%,rgba(220,220,220,0.35),rgba(120,120,120,0.18) 55%,rgba(40,40,40,0.05) 80%);border:1px solid rgba(255,255,255,0.12)"></div>
+        <div class="brain" style="left:44%;top:36%;width:14%;height:12%;background:rgba(255,120,60,0.8)"></div>
+        <div class="lab" style="display:flex;gap:4px"><span class="seg">SURFACE</span><span class="seg">MIP</span><span class="seg on">GLASS</span></div>
+      </div>
+      <span class="note">GLASS：脑像一块玻璃，统计图在里面发光。最好看，但要一条传递函数（哪些强度多透明），多一个要调的东西。可以在 A 之后再加。</span>
+    </div>
+  </section>
+
+  <!-- 02 CUT -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">02</span>
+      <span style="font-size: 15px">切开</span>
+      <span class="note" style="color:#9B9D9D">切面上画的是真正的切片（灰度 + 图层 + 分割），不是一块平色。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 十字线就是刀</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage">
+        <div class="brain" style="left:22%;top:16%;width:56%;height:62%;background:radial-gradient(ellipse at 38% 30%,#cfcfcf,#7a7a7a 45%,#2a2a2a 80%)"></div>
+        <div style="position:absolute;left:50%;top:16%;width:28%;height:31%;background:linear-gradient(135deg,#3b3b3b,#1d1d1d);border-left:1px solid #E8E8E8;border-bottom:1px solid #E8E8E8;border-top-right-radius:60px"></div>
+        <div style="position:absolute;left:56%;top:26%;width:9%;height:8%;border-radius:50%;background:rgba(255,120,60,0.85)"></div>
+        <div style="position:absolute;left:50%;top:47%;width:5px;height:5px;margin:-2px 0 0 -2px;border-radius:50%;background:#C8102E"></div>
+        <div class="lab" style="display:flex;gap:4px"><span class="seg">OFF</span><span class="seg on">CORNER</span><span class="seg">HALF</span></div>
+      </div>
+      <span class="note">三个切片平面过十字线；<b style="color:#F4F4F4;font-weight:500">CORNER</b> 切掉朝着镜头的那一角，<b style="color:#F4F4F4;font-weight:500">HALF</b> 沿主视图的平面切掉前一半。在切片里走十字线，刀就跟着走；转 3D 时切掉哪一角自动跟着镜头换。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 自由的切面</span></div>
+      <div class="stage">
+        <div class="brain" style="left:22%;top:16%;width:56%;height:62%;background:radial-gradient(ellipse at 38% 30%,#cfcfcf,#7a7a7a 45%,#2a2a2a 80%);clip-path:polygon(0 0,70% 0,35% 100%,0 100%)"></div>
+        <div style="position:absolute;left:44%;top:10%;width:1px;height:78%;background:#E8E8E8;transform:rotate(22deg);transform-origin:top"></div>
+        <div style="position:absolute;left:47%;top:44%;width:9px;height:9px;border-radius:50%;border:1px solid #E8E8E8"></div>
+        <div class="lab"><span class="seg on">PLANE</span></div>
+      </div>
+      <span class="note">在 3D 里拖一个手柄，任意斜角切。最灵活，但影像上要有常驻手柄，和“影像不被遮挡”冲突；切的角度也很难和切片对上。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">C · 只留一片厚板</span></div>
+      <div class="stage">
+        <div style="position:absolute;left:22%;top:38%;width:56%;height:16%;background:linear-gradient(90deg,#2a2a2a,#8a8a8a 40%,#5a5a5a 70%,#2a2a2a);border-top:1px solid rgba(255,255,255,0.4);border-bottom:1px solid rgba(255,255,255,0.4)"></div>
+        <div style="position:absolute;left:40%;top:42%;width:8%;height:6%;border-radius:50%;background:rgba(255,120,60,0.85)"></div>
+        <div class="lab"><span class="seg on">SLAB 10 MM</span></div>
+      </div>
+      <span class="note">只画十字线前后一片厚板（配 MIP 就是 7T 血管常用的 thick-slab MIP）。和 A 不冲突：可以作为 A 的第三档。</span>
+    </div>
+  </section>
+
+  <!-- 03 COMPARE -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">03</span>
+      <span style="font-size: 15px">多被试对比</span>
+      <span class="note" style="color:#9B9D9D">现在的 PAIR 只能两个影像并排。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 每个被试的同一个文件</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage" style="padding:10px;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,1fr);gap:6px">
+        <sc-for list="{{subs}}" as="s" hint-placeholder-count="6">
+        <div style="position:relative;border-radius:3px;background:#050505;border:1px solid {{s.edge}}">
+          <div class="brain" style="left:18%;top:14%;width:64%;height:70%;background:radial-gradient(ellipse at 45% 40%,#6a6a6a,#2a2a2a 70%,#0a0a0a)"></div>
+          <div class="brain" style="left:{{s.x}}%;top:{{s.y}}%;width:16%;height:14%;background:rgba(255,120,60,0.8)"></div>
+          <div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(200,16,46,0.5)"></div>
+          <div style="position:absolute;top:50%;left:0;right:0;height:1px;background:rgba(200,16,46,0.5)"></div>
+          <span class="mono" style="position:absolute;left:4px;top:3px;font-size:9px;color:#9B9D9D">{{s.name}}</span>
+        </div>
+        </sc-for>
+      </div>
+      <span class="note">在一个被试的文件 ⋯ 菜单选“在所有被试里并排”：按 BIDS 名字（去掉 sub-）找出每个被试的同一个文件，排成网格。十字线按世界坐标联动（MNI 空间里就是同一个解剖位置），缩放、帧号、阈值、色图一起变；点一格让它变大。3D 格子也一起转。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 叠在一张模板上</span></div>
+      <div class="stage">
+        <div class="brain" style="left:22%;top:16%;width:56%;height:62%;background:radial-gradient(ellipse at 45% 40%,#6a6a6a,#2a2a2a 70%,#0a0a0a)"></div>
+        <div class="brain" style="left:26%;top:20%;width:48%;height:54%;border:1px solid rgba(125,190,255,0.8)"></div>
+        <div class="brain" style="left:27%;top:19%;width:47%;height:56%;border:1px solid rgba(255,170,90,0.8)"></div>
+        <div class="brain" style="left:25%;top:21%;width:49%;height:53%;border:1px solid rgba(150,220,170,0.8)"></div>
+        <div class="lab"><span class="cap">SUB-01 · 02 · 03 轮廓</span></div>
+      </div>
+      <span class="note">每个被试一条轮廓（或一个统计图），叠在同一个模板上。看配准和组内一致性很快，但超过三四个就分不清颜色。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">C · 自己挑文件</span></div>
+      <div class="stage" style="padding:12px;display:flex;flex-direction:column;gap:2px">
+        <div class="row" style="background:#F4F4F4;color:#040404;border-radius:4px"><span class="mono" style="font-size:10px">✓</span>sub-01 · zstat1</div>
+        <div class="row" style="background:#F4F4F4;color:#040404;border-radius:4px"><span class="mono" style="font-size:10px">✓</span>sub-04 · zstat1</div>
+        <div class="row"><span class="mono" style="font-size:10px;color:#585A5A">○</span>sub-07 · zstat1</div>
+        <div class="row" style="background:#F4F4F4;color:#040404;border-radius:4px"><span class="mono" style="font-size:10px">✓</span>group · mean_zstat1</div>
+        <div class="lab"><span class="cap">⌘-点击文件 · 并排 3</span></div>
+      </div>
+      <span class="note">在文件侧栏 ⌘-点击挑几个文件，不限是不是同一种。比 A 自由，但被试多时要点很多下。可以作为 A 的补充：A 找好以后，⌘-点击去掉不要的。</span>
+    </div>
+  </section>
+
+  <section style="display:grid;grid-template-columns:220px 1fr;gap:16px">
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <span style="font-family:'Doto',monospace;font-weight:700;font-size:20px">04</span>
+      <span style="font-size:15px">放在哪里</span>
+      <span class="note" style="color:#9B9D9D">按 T0–T3：静止时只看见影像。</span>
+    </div>
+    <div class="card" style="flex-direction:row;gap:24px">
+      <div style="width:330px;border-radius:6px;background:#131313;border:1px solid rgba(255,255,255,0.10);padding:10px 4px;display:flex;flex-direction:column">
+        <div class="row"><span class="cap" style="color:#9B9D9D">05 · 3D</span></div>
+        <div class="row"><span class="mono" style="font-size:10px;color:#858787;width:62px">DRAW</span><span class="seg">SEG</span><span class="seg on">SURFACE</span><span class="seg">MIP</span></div>
+        <div class="row"><span class="mono" style="font-size:10px;color:#858787;width:62px">LEVEL</span><span style="flex:1;display:flex;gap:3px;align-items:center"><sc-for list="{{dots}}" as="d" hint-placeholder-count="28"><span style="width:4px;height:4px;border-radius:50%;background:{{d}}"></span></sc-for></span><span style="font-family:'Doto',monospace;font-weight:700;font-size:13px">412</span></div>
+        <div class="row"><span class="mono" style="font-size:10px;color:#858787;width:62px">CUT</span><span class="seg">OFF</span><span class="seg on">CORNER</span><span class="seg">HALF</span><span class="seg">SLAB</span></div>
+        <div class="row"><span class="mono" style="font-size:10px;color:#858787;width:62px">COLOUR</span><span style="color:#B1B3B3">标签 · 厚度 · 曲率 · 图层</span></div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:8px" class="note">
+        <span><b style="color:#F4F4F4;font-weight:500">T0</b>：什么都不加。没有分割时 3D 格子不再让位，直接画 SURFACE；影像上不放手柄。</span>
+        <span><b style="color:#F4F4F4;font-weight:500">T2</b>：检查器 05 · 3D 卡多三行：DRAW（有分割时 SEG 是第一档）、LEVEL（点阵阈值，同层卡的滑条）、CUT。都是“名字 · 当前值”的行，没有新的面板。</span>
+        <span><b style="color:#F4F4F4;font-weight:500">T2</b>：多被试是一种布局：布局条多一个 SUBJECTS 字形，只在用了“在所有被试里并排”以后出现；关掉回到原来的布局。</span>
+        <span><b style="color:#F4F4F4;font-weight:500">T3</b>：⌘K “3D › 等值面 / MIP”“3D › 切开一角 / 切掉前一半 / 厚板 / 不切”“在所有被试里并排”。键位实现时从空闲的键里挑，写进同一张键位表。</span>
+        <span style="color:#9B9D9D">实现顺序建议：01 A → 02 A（含 C 作第三档）→ 03 A。现在的 3D 在 CPU 上画，MIP 和切面要画切片纹理，先在 CPU 上做，慢了再搬到 GPU。</span>
+      </div>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const subs = [
+      { name: 'SUB-01', x: 30, y: 24, main: true },
+      { name: 'SUB-02', x: 34, y: 28 },
+      { name: 'SUB-03', x: 28, y: 22 },
+      { name: 'SUB-04', x: 36, y: 26 },
+      { name: 'SUB-05', x: 31, y: 30 },
+      { name: 'SUB-06', x: 33, y: 23 },
+    ].map(s => ({ ...s, edge: s.main ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.08)' }));
+    const dots = Array.from({ length: 28 }, (_, i) => i === 12 ? '#C8102E' : i < 12 ? '#F4F4F4' : 'rgba(255,255,255,0.18)');
+    return { subs, dots };
+  }
+}
+</script>
+</body>
+</html>
