@@ -849,6 +849,17 @@ impl Viewer {
         true
     }
 
+    /// The slice of `plane` through world point `w`, counted from 1, and
+    /// how many there are (the voxel axis along the plane's normal).
+    pub fn slice_number(&self, plane: Plane, w: [f64; 3]) -> Option<(u32, u32)> {
+        let a = self.image.affine();
+        let inv = a.inverse()?;
+        let (_, [_, _, kn]) = crate::oblique::aligned_frame(&a, plane);
+        let n = self.image.dims().0[kn];
+        let i = inv.apply(w)[kn].round();
+        (i >= 0.0 && i < n as f64).then(|| (i as u32 + 1, n))
+    }
+
     /// One slice of `plane`: the voxel size along its normal when it cuts
     /// along the grid, else the smallest voxel size.
     pub fn slice_step(&self, plane: Plane) -> f64 {

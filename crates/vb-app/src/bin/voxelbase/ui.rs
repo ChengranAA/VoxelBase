@@ -401,6 +401,37 @@ pub fn prose(text: impl AsRef<str>) -> Div {
 
 /// Text with letter spacing. GPUI has no letter-spacing, so each glyph is
 /// its own box with a gap; fine for the short labels this is used for.
+/// Width of [`tracked`] text as it is laid out: each letter's advance in
+/// `family`, the tracking between letters, spaces as `tracked` draws them.
+pub fn tracked_width(cx: &gpui::App, text: &str, family: &'static str, size_px: f32, em: f32) -> f32 {
+    let ts = cx.text_system();
+    let id = ts.resolve_font(&gpui::font(family));
+    let gap = size_px * em;
+    let n = text.chars().count();
+    let letters: f32 = text
+        .chars()
+        .map(|ch| {
+            if ch == ' ' {
+                size_px * 0.6 - gap
+            } else {
+                ts.advance(id, px(size_px), ch)
+                    .map_or(size_px * 0.6, |a| f32::from(a.width))
+            }
+        })
+        .sum();
+    letters + gap * n.saturating_sub(1) as f32
+}
+
+/// Width of [`mono`] text.
+pub fn mono_width(cx: &gpui::App, text: &str, size_px: f32) -> f32 {
+    tracked_width(cx, &text.to_uppercase(), MONO, size_px, 0.08)
+}
+
+/// Width of plain text in `family` (no tracking).
+pub fn plain_width(cx: &gpui::App, text: &str, family: &'static str, size_px: f32) -> f32 {
+    tracked_width(cx, text, family, size_px, 0.0)
+}
+
 pub fn tracked(text: impl AsRef<str>, family: &'static str, size_px: f32, em: f32) -> Div {
     let gap = size_px * em;
     let (start, end) = text_probe(text.as_ref().to_string(), gap).unzip();

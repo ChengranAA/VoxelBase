@@ -556,6 +556,8 @@ struct VoxelBase {
     brush_scale_hover: ui::DotHover,
     /// The image card's rows under the pointer (Views 01 A).
     image_rows: rows::RowLens<4>,
+    /// The image card's inner width as last laid out (its rows fit it).
+    image_card_w: std::rc::Rc<std::cell::Cell<f32>>,
     /// The cursor card's readings glowing under the pointer: x, y, z,
     /// value, label (motion card `readout.glow`).
     readout_glow: [rows::Fold; 5],
@@ -4769,11 +4771,36 @@ impl VoxelBase {
         let lens = &self.image_rows;
         // Slot heights fit each row at its largest.
         const SLOTS: [f32; 4] = [16.0, 22.0, 16.0, 16.0];
+        // The row under the pointer is drawn as large as its own text and
+        // its detail let it, side by side within the card: its size comes
+        // from their measured widths (never beyond LIFT, smaller than at
+        // rest when the two would not fit otherwise).
+        let mono_w = |t: &str, size: f32| ui::mono_width(cx, t, size);
+        let measured = self.image_card_w.get();
+        let room = if measured > 0.0 {
+            measured
+        } else {
+            self.layout().inspector.w as f32 / self.scale as f32 - 48.0
+        } - 4.0;
+        let window_text = format!("{lo:.0} … {hi:.0}");
+        let name = ui::short_name(&full);
+        let rest = [
+            mono_w("image", 10.0) + mono_w("·", 10.0) + mono_w(&kind, 10.0) + 16.0,
+            ui::plain_width(cx, &name.chars().take(38).collect::<String>(), ui::SANS, 14.0),
+            mono_w(&grid, 10.0),
+            mono_w("window", 10.0) + 8.0 + mono_w(&window_text, 10.0),
+        ];
+        let target = [0, 1, 2, 3].map(|i| {
+            let own = room - 10.0 - mono_w(&detail[i], 9.0);
+            (own / rest[i].max(1.0)).min(1.0 + rows::LIFT)
+        });
         let row = |i: usize, content: Div, cx: &mut Context<Self>| {
             let d = lens.detail(i, reduced);
             div()
                 .id(("image-row", i))
                 .h(px(SLOTS[i]))
+                .w_full()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap(px(10.0))
@@ -4799,7 +4826,11 @@ impl VoxelBase {
                     }
                 }))
         };
-        let s = |i: usize| lens.scale(i, reduced);
+        // How far the row has come (0…1 of LIFT) takes it towards its size.
+        let s = |i: usize| {
+            let come = (lens.scale(i, reduced) - 1.0) / rows::LIFT;
+            1.0 + come * (target[i] - 1.0)
+        };
         let r0 = row(
             0,
             div()
@@ -4841,12 +4872,22 @@ impl VoxelBase {
                 .items_center()
                 .gap(px(8.0 * s(3)))
                 .child(ui::mono("window", 10.0 * s(3)).text_color(c(TEXT_4)))
-                .child(ui::mono(format!("{lo:.0} … {hi:.0}"), 10.0 * s(3)).text_color(c(TEXT_2))),
+                .child(ui::mono(window_text.clone(), 10.0 * s(3)).text_color(c(TEXT_2))),
             cx,
         );
+        let card_w = self.image_card_w.clone();
         let body = div()
             .id("image-card")
             .map(|d| ui::probe_button(d, "image-card"))
+            .relative()
+            .child(
+                canvas(
+                    move |bounds, _, _| card_w.set(f32::from(bounds.size.width)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -5303,16 +5344,14 @@ impl VoxelBase {
                     .into_any_element(),
             );
         }
-        // MOSAIC (board Mosaic 03 B): the slice's position on the
-        // crosshair's tile and on the tile under the pointer only.
+        // Drawn over the images (pushed after them below).
+        let mut marks: Vec<AnyElement> = Vec::new();
+        // MOSAIC (board Mosaic 03 B): the crosshair's tile framed in red
+        // with a dot, the tile under the pointer in white; both say their
+        // slice number, no other tile does.
         if let Some(plane) = layout.montage
             && let Some(r) = layout.panes.iter().find(|p| p.0 == plane).map(|p| p.1)
         {
-            let (axis, k) = match plane {
-                Plane::Axial => ("z", 2),
-                Plane::Coronal => ("y", 1),
-                Plane::Sagittal => ("x", 0),
-            };
             let hover = self.viewer.hover;
             for (tile, view) in self.viewer.montage_tiles(plane, r) {
                 let here = view.crosshair.is_some();
@@ -5320,9 +5359,40 @@ impl VoxelBase {
                 if !here && !under {
                     continue;
                 }
-                let mm = view.center[k];
-                let text = format!("{axis} {}", format!("{mm:.0}").replace('-', "−"));
-                out.push(
+                // The slice number, from 1 (the user asked for numbers,
+                // not millimetres).
+                let Some((n, _)) = self.viewer.slice_number(plane, view.center) else {
+                    continue;
+                };
+                let text = format!("sl {n}");
+                marks.push(
+                    div()
+                        .absolute()
+                        .left(lp(tile.x))
+                        .top(lp(tile.y))
+                        .w(lp(tile.w))
+                        .h(lp(tile.h))
+                        .rounded(px(2.0))
+                        .border_1()
+                        .border_color(if here {
+                            ui::ca(ui::LIVE, 0.7)
+                        } else {
+                            ui::line(0.4)
+                        })
+                        .when(here, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(5.0))
+                                    .right(px(5.0))
+                                    .size(px(4.0))
+                                    .rounded_full()
+                                    .bg(c(ui::LIVE)),
+                            )
+                        })
+                        .into_any_element(),
+                );
+                marks.push(
                     div()
                         .absolute()
                         .left(lp(tile.x) + px(5.0))
@@ -5650,6 +5720,7 @@ impl VoxelBase {
             out.push(self.stage.frames.on(frame).into_any_element());
         }
         out.extend(self.images(self.stage.images));
+        out.extend(marks);
         out.extend(self.swap_overlay());
         if ui::probing() {
             let rects = self
@@ -7567,6 +7638,7 @@ fn main() -> ExitCode {
                             workspace_menu_hover: None,
                             brush_scale_hover: ui::DotHover::default(),
                             image_rows: rows::RowLens::default(),
+                            image_card_w: std::rc::Rc::new(std::cell::Cell::new(0.0)),
                             readout_glow: std::array::from_fn(|_| {
                                 rows::Fold::new(&vb_app::motion::READOUT_GLOW)
                             }),
