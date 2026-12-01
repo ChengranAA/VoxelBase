@@ -3660,7 +3660,7 @@ impl VoxelBase {
         }
         pages.extend([
             (2, "tool", false),
-            (3, "depth", false),
+            (3, "cortex", false),
             (5, "qc", qc_alert),
             (6, "notes", notes_alert),
             (4, "collab", collab_alert),

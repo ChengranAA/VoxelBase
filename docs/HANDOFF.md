@@ -618,7 +618,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 
 **实现进度**（用户 2026-11-30 同意开始 P1，分段做，每段在 app 里看过再做下一段）：
 - 第一段 · 渲染层 —— **已完成**：`vb_render::overlay`（阈值、正负号、FADE / HARD、四种色图、跨网格重采样），见 DESIGN §14.11。界面未接。
-- 第二段 · 层卡与 01 LAYERS 页、02 CLUSTER 页 —— **已实现（2026-12-01）**：`vb_app::overlays`（阈值的 p 与 BH q、随阈值的聚类、十字线处取值）；`Viewer::overlays` 在 `compose_panes` 里合成；浏览姿态（NAVIGATE 工具且有图层）时检查器顶部是层卡，键位 `[ ] { } U O T ⇧T S A C`（另加 ⌫ 移除当前层）；其他时候这些键仍是工具键。`--overlay FILE`；次级菜单“加为图层”。检查器页签改为 4 列（多了 LAYERS、CLUSTER、FILE；原来的皮层分层页改名 DEPTH）。
+- 第二段 · 层卡与 01 LAYERS 页、02 CLUSTER 页 —— **已实现（2026-12-01）**：`vb_app::overlays`（阈值的 p 与 BH q、随阈值的聚类、十字线处取值）；`Viewer::overlays` 在 `compose_panes` 里合成；浏览姿态（NAVIGATE 工具且有图层）时检查器顶部是层卡，键位 `[ ] { } U O T ⇧T S A C`（另加 ⌫ 移除当前层）；其他时候这些键仍是工具键。`--overlay FILE`；次级菜单“加为图层”。检查器页签改为 4 列（多了 LAYERS、CLUSTER、FILE；原来的皮层分层页改名 CORTEX（4D 的剖面页叫 DEPTH））。
 - 第三段 · 布局与方向键 —— **已实现（2026-12-01）**：1 = 2×2，2 = 1+3，3 = 单视图，4 = 蒙太奇（当前方向 3×3 相邻层，层距在 ⌘K 调），5 = PAIR（当前图层与影像并排，十字线与缩放联动）。蒙太奇与 PAIR 里所有工具都只移动十字线。方向键按体素走十字线（⇧ 十步；4D 取样模式下左右仍是帧）。**没做**：K 邻层条（K 已是“保留其他标签”）；PAIR 目前只能和当前图层并排，不能并排两个独立文件。
 
 **表面格式接口（`codex/surface-formats`）**：先提供 FreeSurfer 二进制三角表面、MGH/MGZ 参考几何，以及 OBJ、ASCII 与二进制 STL 的库读取接口。FreeSurfer 保留顶点编号与有效的内嵌重建几何。普通网格保留文件坐标，由上层显式指定和影像的空间关系。MESH 图层接线留待后续，测试复跑见 [README](../README.md#surface-and-mesh-readers)。
