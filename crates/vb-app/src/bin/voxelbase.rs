@@ -25,12 +25,16 @@ mod fourd;
 mod laid_ui;
 #[path = "voxelbase/layers_ui.rs"]
 mod layers_ui;
+#[path = "voxelbase/layout_bar.rs"]
+mod layout_bar;
 #[path = "voxelbase/motion.rs"]
 mod motion;
 #[path = "voxelbase/nav.rs"]
 mod nav;
 #[path = "voxelbase/palette.rs"]
 mod palette;
+#[path = "voxelbase/rows.rs"]
+mod rows;
 #[path = "voxelbase/screenshot.rs"]
 mod screenshot;
 #[path = "voxelbase/start.rs"]
@@ -402,8 +406,16 @@ struct VoxelBase {
     quick_path: PathBuf,
     menu: Option<vb_app::quick::OpenMenu>,
     menu_opened: clock::Instant,
-    /// How the view area is divided (keys 1–5, board Layouts).
+    /// How the view area is divided (the header's layout bar, board Layouts).
     arrangement: vb_app::Arrangement,
+    /// The view that takes the large frame in 1+3 (and in 1+2 with 3D
+    /// off), a slice or 3D; 3D here also makes SINGLE a page of 3D alone.
+    /// Apart from the current view (`viewer.active_plane`): clicking a
+    /// view makes it current, dragging its strip onto the large frame
+    /// moves it here (board MainView B).
+    main_view: vb_app::MainView,
+    /// Whether the last frame gave 3D a frame (redraw when that changes).
+    surface_framed: bool,
     /// Last pointer position, logical px.
     pointer: (f64, f64),
     toast_serial: u64,
@@ -434,6 +446,9 @@ struct VoxelBase {
     surface_depth: f32,
     /// What the surface colours were last made from.
     surface_key: Option<String>,
+    /// What each folder had laid on (board "Implicit"), the folder whose
+    /// state is being written down, and how the segmentation was drawn
+    /// before a brush was picked up.
     /// ` pressed over a drawn segmentation: Some(false) until it is held,
     /// Some(true) while it is flashed off (Walk 06).
     align_flash: Option<bool>,
@@ -483,6 +498,12 @@ struct VoxelBase {
     workspace_menu_open: bool,
     workspace_menu_hover: Option<(&'static str, clock::Instant)>,
     brush_scale_hover: ui::DotHover,
+    /// The image card's rows under the pointer (Views 01 A).
+    image_rows: rows::RowLens<4>,
+    /// The header's layout bar opening under the pointer.
+    layout_bar: rows::Fold,
+    /// The image card's row details, for the open image (read once).
+    image_detail: std::cell::RefCell<Option<(std::path::PathBuf, [String; 4])>>,
     brush_scale_drag: Option<gpui::Pixels>,
     compact: compact::Compact,
     /// The workspace ⇄ compact screen fold.
@@ -520,6 +541,31 @@ impl Focusable for VoxelBase {
 }
 
 type Listener<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
+
+/// A view's title strip being dragged onto another view (board MainView B).
+#[derive(Clone, Copy)]
+struct PaneDrag(vb_app::MainView);
+
+/// What follows the pointer while a strip is dragged: the view's name in a
+/// small frame.
+struct PaneGhost(SharedString);
+
+impl Render for PaneGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .h(px(22.0))
+            .px(px(9.0))
+            .flex()
+            .items_center()
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(ca(TEXT, 0.35))
+            .bg(c(SURFACE))
+            .text_size(px(11.0))
+            .text_color(c(TEXT))
+            .child(self.0.clone())
+    }
+}
 
 impl VoxelBase {
     fn warm_start_backend(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -599,8 +645,13 @@ impl VoxelBase {
                 self.top_inset,
                 timeline,
             )
-            .arranged(self.arrangement, self.viewer.active_plane)
-            .without_surface(!self.viewer.surface.shown, self.viewer.active_plane)
+            .arranged(self.arrangement, self.layout_main())
+            .without_surface(
+                !self.surface_in_layout(),
+                self.layout_main()
+                    .plane()
+                    .unwrap_or(self.viewer.active_plane),
+            )
             .with_strip(self.viewer.strip)
         };
         match &self.fourd {
@@ -725,6 +776,12 @@ impl VoxelBase {
                 ui::probe_anim(id, &[("p", p)]);
             }
         }
+        if let Some(p) = self.image_rows.trace() {
+            ui::probe_anim("card-rows", &[("p", p)]);
+        }
+        if let Some(p) = self.layout_bar.trace() {
+            ui::probe_anim("layout-bar", &[("p", p)]);
+        }
         if let Some((_, since)) = self.workspace_menu_hover {
             let p = since.elapsed().as_secs_f64() / vb_app::motion::MENU_DOTS.secs();
             if p < 1.0 {
@@ -829,12 +886,74 @@ impl VoxelBase {
         .detach();
     }
 
-    /// Divide the view area another way (keys 1–5).
+    /// The large view as it can be drawn: 3D only while there is 3D to
+    /// draw, else the current slice takes its place.
+    fn main_drawn(&self) -> vb_app::MainView {
+        match self.main_view {
+            vb_app::MainView::Surface if !self.surface_in_layout() => {
+                vb_app::MainView::Slice(self.viewer.active_plane)
+            }
+            m => m,
+        }
+    }
+
+    /// The view the arrangement is built around: the large frame of 1+3
+    /// and 2×2 (with 3D off); in SINGLE 3D when it is the large view,
+    /// else the current slice; in MONTAGE and PAIR the current slice.
+    fn layout_main(&self) -> vb_app::MainView {
+        use vb_app::{Arrangement::*, MainView};
+        match (self.arrangement, self.main_drawn()) {
+            (Quad | Main, m) => m,
+            (Single, MainView::Surface) => MainView::Surface,
+            _ => MainView::Slice(self.viewer.active_plane),
+        }
+    }
+
+    /// The view in the large frame, when the arrangement has one: 1+3, or
+    /// 2×2 with no 3D to draw (1+2).
+    fn big_frame(&self) -> Option<vb_app::MainView> {
+        use vb_app::Arrangement::{Main, Quad};
+        match self.arrangement {
+            Main => Some(self.main_drawn()),
+            Quad if !self.surface_in_layout() => Some(self.main_drawn()),
+            _ => None,
+        }
+    }
+
+    /// A view's title strip dropped on another view (board MainView B):
+    /// the two change places when one of them is the large frame.
+    fn swap_views(
+        &mut self,
+        dragged: vb_app::MainView,
+        onto: vb_app::MainView,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(big) = self.big_frame() else {
+            return;
+        };
+        if dragged == onto || (dragged != big && onto != big) {
+            return;
+        }
+        self.main_view = if onto == big { dragged } else { onto };
+        if let Some(p) = dragged.plane() {
+            self.viewer.active_plane = p;
+        }
+        self.dirty = true;
+        self.surface_dirty = true;
+        cx.notify();
+    }
+
+    /// Divide the view area another way (the header's layout bar).
     pub(crate) fn set_arrangement(&mut self, a: vb_app::Arrangement, cx: &mut Context<Self>) {
         if self.arrangement == a {
             return;
         }
         self.arrangement = a;
+        // Choosing 1+3 puts the current slice in the large frame, unless
+        // 3D is there (dragged there, it stays, also for SINGLE).
+        if a == vb_app::Arrangement::Main && self.main_view != vb_app::MainView::Surface {
+            self.main_view = vb_app::MainView::Slice(self.viewer.active_plane);
+        }
         if a == vb_app::Arrangement::Pair
             && self.viewer.overlays.is_empty()
             && self.viewer.pair.is_none()
@@ -1154,11 +1273,6 @@ impl VoxelBase {
                 let p = v.active_plane;
                 v.reset_tilt(p);
             }
-            (_, _, k @ ("1" | "2" | "3" | "4" | "5")) => {
-                let i = k.parse::<usize>().unwrap() - 1;
-                self.set_arrangement(vb_app::Arrangement::ALL[i], cx);
-                return true;
-            }
             (_, shift, k @ ("left" | "right" | "up" | "down")) if !m.alt => {
                 let (dx, dy) = match k {
                     "left" => (-1, 0),
@@ -1220,7 +1334,17 @@ impl VoxelBase {
                 return folded;
             }
             (_, _, "y") => v.toggle_layers(),
-            (_, _, "s") => v.surface.shown = !v.surface.shown,
+            (_, _, "s") => {
+                if !self.surface_drawable() {
+                    let t = self.tr(
+                        "没有可画的表面：载入分割或网格（L）后 3D 会自己出现。",
+                        "Nothing to draw in 3D: load a segmentation or a mesh (L) and 3D appears by itself.",
+                    );
+                    self.show_toast(t.into(), false, cx);
+                    return true;
+                }
+                self.viewer.surface.shown = !self.viewer.surface.shown;
+            }
             (_, _, "r") => v.surface.reset_camera(),
             (_, _, "j") => {
                 let next = v.surface_coloring().next();
@@ -3240,6 +3364,7 @@ impl VoxelBase {
                 )
             })
             .child(div().flex_1())
+            .child(self.layout_bar(cx))
             .child(
                 ui::hit("glyph")
                     .flex()
@@ -4339,6 +4464,7 @@ impl VoxelBase {
         };
         self.arrangement = vb_app::Arrangement::Main;
         self.viewer.active_plane = plane;
+        self.main_view = vb_app::MainView::Slice(plane);
         let centre = [0, 1, 2].map(|a| (lo[a] + hi[a]) / 2.0);
         self.viewer.pan = centre;
         self.viewer.cursor = centre;
@@ -4353,6 +4479,19 @@ impl VoxelBase {
         self.dirty = true;
     }
 
+    /// Whether 3D has anything to draw: a segmentation loaded or being
+    /// drawn, or a mesh (Views 03 A). Without, 3D takes no frame.
+    fn surface_drawable(&self) -> bool {
+        !self.only_looking()
+            || !self.viewer.meshes.is_empty()
+            || self.viewer.surface.triangle_count() > 0
+    }
+
+    /// The 3D view has a frame: wanted (S) and something to draw.
+    fn surface_in_layout(&self) -> bool {
+        self.viewer.surface.shown && self.surface_drawable()
+    }
+
     /// Only looking: navigating, no segmentation loaded or being drawn.
     /// The pen card then gives its place to the image (board Walk 01).
     fn only_looking(&self) -> bool {
@@ -4363,7 +4502,10 @@ impl VoxelBase {
     }
 
     /// IMAGE · KIND, the name, the grid and the display window. Opens the
-    /// FILE page.
+    /// FILE page. The row under the pointer comes closer (Views 01 A): it
+    /// grows from its left edge, its neighbours a little, and a line of
+    /// detail fades in at its end; every row keeps its slot, so nothing
+    /// else moves.
     fn image_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let v = &self.viewer;
         let full = self
@@ -4377,43 +4519,104 @@ impl VoxelBase {
             .unwrap_or_else(|| "nifti".into());
         let grid = vb_app::fileinfo::grid(v.image.dims(), &v.image.affine(), 1);
         let (lo, hi) = v.window;
+        let detail = self.image_details();
+        let reduced = self.motion.reduced;
+        let lens = &self.image_rows;
+        // Slot heights fit each row at its largest.
+        const SLOTS: [f32; 4] = [16.0, 22.0, 16.0, 30.0];
+        let row = |i: usize, content: Div, cx: &mut Context<Self>| {
+            let d = lens.detail(i, reduced);
+            div()
+                .id(("image-row", i))
+                .h(px(SLOTS[i]))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .overflow_hidden()
+                .child(content)
+                .when(d > 0.0, |r| {
+                    r.child(
+                        ui::mono(detail[i].clone(), 9.0)
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_color(c(TEXT_4))
+                            .opacity(d),
+                    )
+                })
+                .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
+                    let changed = if *inside {
+                        this.image_rows.set(Some(i))
+                    } else {
+                        this.image_rows.leave(i)
+                    };
+                    if changed {
+                        cx.notify();
+                    }
+                }))
+        };
+        let s = |i: usize| lens.scale(i, reduced);
+        let r0 = row(
+            0,
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0 * s(0)))
+                .text_color(c(TEXT_4))
+                .child(ui::mono("image", 10.0 * s(0)))
+                .child(ui::mono("·", 10.0 * s(0)))
+                .child(ui::mono(kind, 10.0 * s(0))),
+            cx,
+        );
+        let r1 = row(
+            1,
+            div().flex().flex_initial().min_w_0().child(
+                ui::long_name("image-card-name", ui::short_name(&full), full.clone(), 38)
+                    .flex_initial()
+                    .text_size(px(14.0 * s(1)))
+                    .text_color(c(TEXT)),
+            ),
+            cx,
+        );
+        let r2 = row(
+            2,
+            ui::mono(grid, 10.0 * s(2))
+                .flex_none()
+                .text_color(c(TEXT_2)),
+            cx,
+        );
+        let r3 = row(
+            3,
+            div()
+                .flex()
+                .flex_none()
+                .items_end()
+                .gap(px(8.0 * s(3)))
+                .child(
+                    ui::mono("window", 10.0 * s(3))
+                        .pb(px(4.0 * s(3)))
+                        .text_color(c(TEXT_4)),
+                )
+                .child(ui::dots(format!("{lo:.0}"), 20.0 * s(3)).text_color(c(TEXT)))
+                .child(
+                    ui::mono("…", 10.0 * s(3))
+                        .pb(px(4.0 * s(3)))
+                        .text_color(c(TEXT_4)),
+                )
+                .child(ui::dots(format!("{hi:.0}"), 20.0 * s(3)).text_color(c(TEXT))),
+            cx,
+        );
         let body = div()
             .id("image-card")
             .map(|d| ui::probe_button(d, "image-card"))
-            .rounded(px(6.0))
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(4.0))
             .cursor_pointer()
-            .hover(|s| s.bg(line(0.035)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .text_color(c(TEXT_4))
-                    .child(ui::mono("image", 10.0))
-                    .child(ui::mono("·", 10.0))
-                    .child(ui::mono(kind, 10.0)),
-            )
-            .child(
-                div().flex().child(
-                    ui::long_name("image-card-name", ui::short_name(&full), full.clone(), 38)
-                        .text_size(px(14.0))
-                        .text_color(c(TEXT)),
-                ),
-            )
-            .child(ui::mono(grid, 10.0).text_color(c(TEXT_2)))
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(8.0))
-                    .child(ui::mono("window", 10.0).pb(px(4.0)).text_color(c(TEXT_4)))
-                    .child(ui::dots(format!("{lo:.0}"), 20.0).text_color(c(TEXT)))
-                    .child(ui::mono("…", 10.0).pb(px(4.0)).text_color(c(TEXT_4)))
-                    .child(ui::dots(format!("{hi:.0}"), 20.0).text_color(c(TEXT))),
-            )
+            .child(r0)
+            .child(r1)
+            .child(r2)
+            .child(r3)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.open_section = if this.open_section == 8 { 0 } else { 8 };
                 cx.notify();
@@ -4423,6 +4626,57 @@ impl VoxelBase {
             .p(px(16.0))
             .pb(px(10.0))
             .child(body)
+    }
+
+    /// The image card's row details (T1): the file's format and size, its
+    /// full name, its space, how the window was chosen. Read once per
+    /// image.
+    fn image_details(&self) -> [String; 4] {
+        let Some(path) = self.image_path.clone() else {
+            return Default::default();
+        };
+        if let Some((p, d)) = self.image_detail.borrow().as_ref()
+            && *p == path
+        {
+            return d.clone();
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let nifti = name.ends_with(".nii") || name.ends_with(".nii.gz");
+        let format = if nifti {
+            vb_app::fileinfo::nifti_format(&path)
+        } else {
+            path.extension()
+                .map(|e| e.to_string_lossy().to_uppercase())
+                .unwrap_or_else(|| "FOLDER".into())
+        };
+        let size = std::fs::metadata(&path)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| {
+                let mb = m.len() as f64 / 1e6;
+                if mb >= 10.0 {
+                    format!(" · {mb:.0} MB")
+                } else {
+                    format!(" · {mb:.1} MB")
+                }
+            })
+            .unwrap_or_default();
+        let space = if nifti {
+            vb_app::fileinfo::nifti_space(None, &path)
+        } else {
+            "SCANNER RAS".into()
+        };
+        let d = [
+            format!("{format}{size}"),
+            ui::elide_middle(&name, 30),
+            space,
+            "AUTO · 0.5–99.5 %".to_string(),
+        ];
+        *self.image_detail.borrow_mut() = Some((path, d.clone()));
+        d
     }
 
     /// The pen readout opens the tool page. Its scale adjusts the radius directly.
@@ -4948,7 +5202,26 @@ impl VoxelBase {
                         .animate(),
                 )
             });
+            // With a large frame, a slice view's strip can be dragged onto
+            // another view to swap them (board MainView B).
+            let big = self.big_frame();
+            // Each frame's view (the paired image is none).
+            let view = match plane {
+                Some(p) => Some(vb_app::MainView::Slice(p)),
+                None if pair => None,
+                None => Some(vb_app::MainView::Surface),
+            };
+            let drag = view.filter(|_| big.is_some());
+            let ghost_name = SharedString::from(zh.to_string());
             let head = div()
+                .id(SharedString::from(format!("pane-head-{i}")))
+                .when_some(drag, |d, p| {
+                    let name = ghost_name.clone();
+                    d.cursor(gpui::CursorStyle::OpenHand)
+                        .on_drag(PaneDrag(p), move |_, _, _, cx| {
+                            cx.new(|_| PaneGhost(name.clone()))
+                        })
+                })
                 .relative()
                 .h(px(25.0))
                 .px(px(10.0))
@@ -5035,7 +5308,22 @@ impl VoxelBase {
                 .rounded(px(6.0))
                 .border_1()
                 .bg(c(SURFACE))
-                .child(head);
+                .child(head)
+                .when_some(view.zip(big), |d, (onto, big)| {
+                    d.drag_over::<PaneDrag>(move |s, dragged, _, _| {
+                        let p = dragged.0;
+                        if p != onto && (p == big || onto == big) {
+                            s.border_color(ca(TEXT, 0.6))
+                        } else {
+                            s
+                        }
+                    })
+                    .on_drop(cx.listener(
+                        move |this, dragged: &PaneDrag, _, cx| {
+                            this.swap_views(dragged.0, onto, cx);
+                        },
+                    ))
+                });
             frame = if active {
                 frame.border_color(ca(TEXT, 0.4))
             } else {
@@ -5297,6 +5585,15 @@ impl Render for VoxelBase {
         self.stale = keep;
         for (_, img) in old {
             window.drop_image(img).ok();
+        }
+        let framed = self.surface_in_layout();
+        if framed != self.surface_framed {
+            self.surface_framed = framed;
+            self.dirty = true;
+            self.surface_dirty = true;
+        }
+        if (self.image_rows.moving() || self.layout_bar.moving()) && !self.motion.reduced {
+            window.request_animation_frame();
         }
         let title = match &self.image_path {
             Some(_) => format!("VoxelBase — {}", self.breadcrumb_parts().join(" / ")),
@@ -6713,6 +7010,8 @@ fn main() -> ExitCode {
                             menu: None,
                             menu_opened: clock::Instant::now(),
                             arrangement: vb_app::Arrangement::Quad,
+                            main_view: vb_app::MainView::Slice(Plane::Axial),
+                            surface_framed: false,
                             pointer: (0.0, 0.0),
                             toast_serial: 0,
                             streaming: 0,
@@ -6764,6 +7063,9 @@ fn main() -> ExitCode {
                             workspace_menu_open: false,
                             workspace_menu_hover: None,
                             brush_scale_hover: ui::DotHover::default(),
+                            image_rows: rows::RowLens::default(),
+                            layout_bar: rows::Fold::new(&vb_app::motion::LAYOUT_BAR),
+                            image_detail: Default::default(),
                             brush_scale_drag: None,
                             compact: compact::Compact::default(),
                             fold: transition::Fold::default(),

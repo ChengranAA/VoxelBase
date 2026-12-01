@@ -169,4 +169,6 @@
 | `crumb.leave` | Phrase | MOTIF LEAVE | 1 | 625 | Finish | End | old file name's letters in the header o 1>0 in a seeded order; then ARRIVE | another file replaces the open one |
 | `revert.flash` | Phrase | CUSTOM: undo: lit row goes out dot by dot; redo: in dot by dot, then out | 1 | 625 | Finish | End | a row of 2 px dots on the title strip of each pane whose slice changed | undo or redo |
 | `wordmark.idle` | Ambient | CUSTOM: the hover animation once, up to its resolve | 3.25 | 2031 | GiveWay | Off | header wordmark dots | 4 beats into the idle drift, then every 96 beats |
+| `card.rows` | Respond | FOLD · SETTLE | 0.5 | 312 | Reverse | End | image card: row under the pointer scale 1>1.28 from its left edge, neighbours 1>1.08; its detail o 0>1 | pointer over a row of the image card |
+| `layout.bar` | Respond | FOLD · SETTLE | 0.5 | 312 | Reverse | End | layout bar: the other layouts' glyphs open leftwards from the current one, width 0>26 px, o 0>1; the hairline frame o 0>0.12 | pointer over the layout glyph in the header |
 <!-- /catalog -->

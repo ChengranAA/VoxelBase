@@ -93,7 +93,39 @@ pub struct Layout {
     pub strip: Rect,
 }
 
-/// How the view area is divided (board Layouts; keys 1–5).
+/// What the large frame shows (board MainView): a slice, or 3D.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainView {
+    Slice(Plane),
+    Surface,
+}
+
+impl MainView {
+    /// Its frame: 0–2 the slices, 3 the 3D view.
+    pub fn frame(self) -> usize {
+        match self {
+            MainView::Slice(Plane::Axial) => 0,
+            MainView::Slice(Plane::Coronal) => 1,
+            MainView::Slice(Plane::Sagittal) => 2,
+            MainView::Surface => 3,
+        }
+    }
+
+    pub fn plane(self) -> Option<Plane> {
+        match self {
+            MainView::Slice(p) => Some(p),
+            MainView::Surface => None,
+        }
+    }
+}
+
+impl From<Plane> for MainView {
+    fn from(p: Plane) -> Self {
+        MainView::Slice(p)
+    }
+}
+
+/// How the view area is divided (board Layouts; the header's layout bar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Arrangement {
     /// 2×2: three slices and 3D.
@@ -332,8 +364,16 @@ impl Layout {
     }
 
     /// The same layout with the view area divided by `arrangement` around
-    /// `main` (the current plane).
-    pub fn arranged(mut self, arrangement: Arrangement, main: Plane) -> Self {
+    /// `main`: the large frame of 1+3, the one view of SINGLE (3D there is
+    /// a page of 3D alone). MONTAGE and PAIR need a slice; given 3D they
+    /// use the axial one.
+    pub fn arranged(mut self, arrangement: Arrangement, main: impl Into<MainView>) -> Self {
+        let mut main: MainView = main.into();
+        if matches!(arrangement, Arrangement::Montage | Arrangement::Pair)
+            && main == MainView::Surface
+        {
+            main = MainView::Slice(Plane::Axial);
+        }
         self.arrangement = arrangement;
         if arrangement == Arrangement::Quad {
             return self;
@@ -350,11 +390,7 @@ impl Layout {
             w: 0,
             h: 0,
         };
-        let m = match main {
-            Plane::Axial => 0,
-            Plane::Coronal => 1,
-            Plane::Sagittal => 2,
-        };
+        let m = main.frame();
         let mut frames = [none; 4];
         match arrangement {
             Arrangement::Quad => {}
@@ -397,7 +433,7 @@ impl Layout {
         } else {
             self.surface = image(frames[3]);
         }
-        self.montage = (arrangement == Arrangement::Montage).then_some(main);
+        self.montage = main.plane().filter(|_| arrangement == Arrangement::Montage);
         self.frames = frames;
         self
     }
@@ -530,6 +566,25 @@ mod tests {
             None,
             "3D cell"
         );
+    }
+
+    #[test]
+    fn three_d_can_take_the_large_frame() {
+        let q = Layout::new(1440, 900);
+        // 1+3 around 3D: 3D large at the left, the three slices stacked.
+        let main = q.arranged(Arrangement::Main, MainView::Surface);
+        assert_eq!(main.frames[3].x, q.frames[0].x);
+        assert!(main.surface.w > 2 * main.panes[0].1.w);
+        assert!(main.panes.iter().all(|(_, r)| r.w > 0));
+        assert!(main.panes[0].1.y < main.panes[1].1.y && main.panes[1].1.y < main.panes[2].1.y);
+        // SINGLE around 3D: a page of 3D alone.
+        let single = q.arranged(Arrangement::Single, MainView::Surface);
+        assert!(single.panes.iter().all(|(_, r)| r.w == 0));
+        assert!(single.surface.w > q.surface.w * 2);
+        // MONTAGE and PAIR need a slice.
+        let montage = q.arranged(Arrangement::Montage, MainView::Surface);
+        assert_eq!(montage.montage, Some(Plane::Axial));
+        assert_eq!(montage.surface.w, 0);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The five view arrangements (keys 1–5): every pane composes at its rect,
+//! The five view arrangements (the header's layout bar): every pane composes at its rect,
 //! a montage tile maps clicks to its own slice, the paired image follows
 //! the crosshair, and arrows walk the crosshair.
 

@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Views and Rows</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1680px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+<style>
+  .cap { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; }
+  .tag { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; }
+  .card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; background: #0A0A0A; border: 1px solid rgba(255,255,255,0.10); }
+  .card.rec { border-color: rgba(255,255,255,0.35); }
+  .note { font-size: 12px; line-height: 1.55; color: #B1B3B3; }
+  .stage { position: relative; border-radius: 6px; background: #000; border: 1px solid rgba(255,255,255,0.08); padding: 14px; box-sizing: border-box; }
+  .mono { font-family: 'Geist Mono', monospace; }
+  .dot { font-family: 'Doto', monospace; font-weight: 700; }
+  .try { font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #585A5A; }
+
+  /* 01 image card */
+  .ic { border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); background: #0A0A0A; padding: 14px 16px; display: flex; flex-direction: column; }
+  .ic .r { position: relative; height: 30px; display: flex; align-items: center; }
+  .ic .r > .in { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; transform-origin: 0 50%; }
+  .ic .k { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; }
+  .ic .v { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #B1B3B3; }
+  .ic .nm { font-size: 14px; color: #F4F4F4; }
+  .ic .num { font-family: 'Doto', monospace; font-weight: 700; font-size: 20px; color: #F4F4F4; }
+  .ic .more { font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #858787; opacity: 0; }
+  /* NOW: the whole card tints */
+  .ic.now:hover { background: #141414; cursor: pointer; }
+  /* A: the row under the pointer grows, its neighbours a little; the card itself does not tint */
+  .ic.a .r > .in { transition: transform 312ms cubic-bezier(0.16,1,0.3,1); }
+  .ic.a .r .more { transition: opacity 312ms cubic-bezier(0.16,1,0.3,1); }
+  .ic.a .r:hover > .in { transform: scale(1.28); }
+  .ic.a .r:hover .more { opacity: 1; }
+  .ic.a .r:hover + .r > .in, .ic.a .r:has(+ .r:hover) > .in { transform: scale(1.08); }
+  .ic.a .r:hover { cursor: pointer; }
+  /* B: a line of detail opens under the row */
+  .ic.b .r { flex-direction: column; align-items: flex-start; justify-content: center; height: auto; min-height: 30px; }
+  .ic.b .r .sub { max-height: 0; overflow: hidden; opacity: 0; transition: max-height 312ms cubic-bezier(0.16,1,0.3,1), opacity 312ms; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #858787; }
+  .ic.b .r:hover .sub { max-height: 20px; opacity: 1; }
+  .ic.b .r:hover { background: rgba(255,255,255,0.035); border-radius: 4px; }
+  .rule { height: 1px; background: rgba(255,255,255,0.10); margin: 10px 0 4px; }
+
+  /* 02 / 03 view mockups */
+  .vw { position: relative; height: 250px; display: grid; gap: 4px; }
+  .pn { position: relative; border-radius: 5px; border: 1px solid rgba(255,255,255,0.16); background: #000; overflow: hidden; display: flex; flex-direction: column; }
+  .pn .hd { height: 18px; flex: none; display: flex; align-items: center; gap: 5px; padding: 0 6px; background: #0A0A0A; font-size: 9px; color: #D6D8D8; }
+  .pn .hd .d { width: 4px; height: 4px; border-radius: 2px; background: #585A5A; }
+  .pn.cur .hd .d { background: #C8102E; }
+  .pn .hd .x { margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 8px; color: #585A5A; }
+  .pn img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+  .pn .empty { flex: 1; display: flex; align-items: center; justify-content: center; }
+  .cross { width: 9px; height: 9px; position: relative; }
+  .cross::before, .cross::after { content: ''; position: absolute; background: #C8102E; }
+  .cross::before { left: 4px; top: 0; width: 1px; height: 9px; }
+  .cross::after { top: 4px; left: 0; height: 1px; width: 9px; }
+  .ptr { position: absolute; width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 11px solid #F4F4F4; transform: rotate(-30deg); filter: drop-shadow(0 0 2px #000); }
+  .arrow { position: absolute; font-family: 'Geist Mono', monospace; font-size: 10px; color: #F4F4F4; }
+  .chip { font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; padding: 2px 5px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.18); color: #B1B3B3; }
+  .chip.on { background: #F4F4F4; color: #040404; border-color: #F4F4F4; }
+  .strip { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.14); background: #0D0D0D; }
+</style>
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="cap">VIEWS · 检查器卡片的悬停、点视图换大格、3D 开关</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">指到哪一行，哪一行就凑近你；点一下只是看那里，不搬家；没有东西可画，就不留一块空格。</span>
+    </div>
+    <div style="width: 420px" class="note">来自用户 2026-12-01：① 影像卡加动画，鼠标移到哪一行就放大那一行，原来的悬停效果要改；② 点一下视图就切到大格，逻辑奇怪；③ 没有 3D 渲染时还有 3D 窗口，最好有 3D 开关。</div>
+  </header>
+
+  <!-- 01 rows -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="dot" style="font-size: 20px">01</span>
+      <span style="font-size: 15px">影像卡：指到哪行放大哪行</span>
+      <span class="note" style="color:#9B9D9D">检查器顶上的 IMAGE 卡（只看时）。同样的做法以后可用在笔卡、层卡、十字线卡。</span>
+      <span class="try">HOVER THE CARDS · 把鼠标移上去试</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">NOW · 现在</span>
+      <div class="stage">
+        <div class="ic now">
+          <div class="r"><div class="in"><span class="k">IMAGE · T1W</span></div></div>
+          <div class="r"><div class="in"><span class="nm">T1w</span></div></div>
+          <div class="r"><div class="in"><span class="v">240×320×320 · 0.70 MM</span></div></div>
+          <div class="r"><div class="in"><span class="k">WINDOW</span><span class="num">0</span><span class="k">…</span><span class="num">3645</span></div></div>
+        </div>
+      </div>
+      <span class="note">悬停时整张卡底色变浅，像一个大按钮；说不出指着的是哪一行，也不多给任何信息。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 行放大</span><span class="cap">CHOSEN</span></div>
+      <div class="stage">
+        <div class="ic a">
+          <div class="r"><div class="in"><span class="k">IMAGE · T1W</span><span class="more">NIFTI-GZ · 61 MB</span></div></div>
+          <div class="r"><div class="in"><span class="nm">T1w</span><span class="more">sub-01_ses-1_T1w.nii.gz</span></div></div>
+          <div class="r"><div class="in"><span class="v">240×320×320 · 0.70 MM</span><span class="more">RAS · ISO</span></div></div>
+          <div class="r"><div class="in"><span class="k">WINDOW</span><span class="num">0</span><span class="k">…</span><span class="num">3645</span><span class="more">↔ 拖动</span></div></div>
+        </div>
+      </div>
+      <span class="note">指针下那一行以左边线为锚放大到 1.28 倍，上下两行 1.08 倍，像放大镜扫过；整卡不再变底色，也不加指示点（用户 2026-12-01）。放大的行末尾淡出一句 T1 细节（格式与大小、全名、方向、拖动调窗）。每行的高度预留好，放大不推动别的行；SETTLE ½ 拍，移开即回。减少动效时不放大，只显示细节。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">B · 行下展开</span>
+      <div class="stage">
+        <div class="ic b">
+          <div class="r"><span class="k">IMAGE · T1W</span><span class="sub">NIFTI-GZ · 61 MB</span></div>
+          <div class="r"><span class="nm">T1w</span><span class="sub">sub-01_ses-1_T1w.nii.gz</span></div>
+          <div class="r"><span class="v">240×320×320 · 0.70 MM</span><span class="sub">RAS · ISO</span></div>
+          <div class="r"><div style="display:flex;align-items:baseline;gap:8px"><span class="k">WINDOW</span><span class="num">0</span><span class="k">…</span><span class="num">3645</span></div><span class="sub">↔ 拖动</span></div>
+        </div>
+      </div>
+      <span class="note">字不变大，指着的行底色变浅，下面展开一行细节。信息一样多，但卡片会变高、下面的东西被推着动；也没有“凑近”的感觉。</span>
+    </div>
+  </section>
+
+  <!-- 02 click to swap -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="dot" style="font-size: 20px">02</span>
+      <span style="font-size: 15px">点视图：看那里，不搬家</span>
+      <span class="note" style="color:#9B9D9D">1+3 布局。现在“当前视图”和“大格”是同一件事，所以任何一次点击都会把那格换到大格。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">NOW · 现在</span>
+      <div class="stage">
+        <div class="vw" style="grid-template-columns: 2fr 1fr; grid-template-rows: repeat(3, 1fr)">
+          <div class="pn" style="grid-row: 1 / 4"><div class="hd"><span class="d"></span>Coronal<span class="x">1×</span></div><img src="assets/real-coronal.png"></div>
+          <div class="pn cur"><div class="hd"><span class="d"></span>Axial<span class="x">1×</span></div><img src="assets/real-axial.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>Sagittal<span class="x">1×</span></div><img src="assets/real-sagittal.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>3D<span class="x">1×</span></div><div class="empty"><span class="cross"></span></div></div>
+          <span class="ptr" style="right: 46px; top: 46px"></span>
+          <span class="arrow" style="left: 46%; top: 14px">⟵ 整格换过去</span>
+        </div>
+      </div>
+      <span class="note">想在小格里挪一下十字线，结果小格跳到大格、大格缩进小格，指针下面的东西全变了。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 点 = 当前，MAIN = 换大格</span><span class="cap">CHOSEN</span></div>
+      <div class="stage">
+        <div class="vw" style="grid-template-columns: 2fr 1fr; grid-template-rows: repeat(3, 1fr)">
+          <div class="pn" style="grid-row: 1 / 4"><div class="hd"><span class="d"></span>Coronal<span class="x">1×</span></div><img src="assets/real-coronal.png"></div>
+          <div class="pn cur"><div class="hd"><span class="d"></span>Axial<span class="x" style="color:#F4F4F4">MAIN&nbsp;&nbsp;1×</span></div><img src="assets/real-axial.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>Sagittal<span class="x">1×</span></div><img src="assets/real-sagittal.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>3D<span class="x">1×</span></div><div class="empty"><span class="cross"></span></div></div>
+          <span class="ptr" style="right: 46px; top: 46px"></span>
+        </div>
+      </div>
+      <span class="note">点击只做两件事：移十字线、让这格成为当前视图（红点，键盘操作对它生效）；格子不动。要让它当大格：悬停标题条时出现 MAIN（T1，和倍率同排），或双击标题条。2×2 里也一样，MAIN 把这格放大成 1+3 的大格；之后大格的标题条上是 BACK，回到原布局。换格时影像直接出现在新位置（影像不做动画），只有标题条随 SETTLE 淡入。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">B · 大格固定，用键换</span>
+      <div class="stage">
+        <div class="vw" style="grid-template-columns: 2fr 1fr; grid-template-rows: repeat(3, 1fr)">
+          <div class="pn" style="grid-row: 1 / 4"><div class="hd"><span class="d"></span>Coronal<span class="x">1×</span></div><img src="assets/real-coronal.png"></div>
+          <div class="pn cur"><div class="hd"><span class="d"></span>Axial<span class="x">1×</span></div><img src="assets/real-axial.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>Sagittal<span class="x">1×</span></div><img src="assets/real-sagittal.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>3D<span class="x">1×</span></div><div class="empty"><span class="cross"></span></div></div>
+          <span class="chip" style="position:absolute;left:12px;bottom:10px">M · 当前视图换到大格</span>
+        </div>
+      </div>
+      <span class="note">点击同 A，不换格；换大格只靠 M 键和 ⌘K。界面上什么都不加，最安静，但没人会发现这个键。</span>
+    </div>
+  </section>
+
+  <!-- 03 3D toggle -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="dot" style="font-size: 20px">03</span>
+      <span style="font-size: 15px">3D：没有可画的就不占格</span>
+      <span class="note" style="color:#9B9D9D">“可画的”= 已载入的分割或网格（表面）。现在 S 键能关 3D（关掉后是 1+2，Empty 01 B），但界面上看不到这个开关。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">NOW · 现在</span>
+      <div class="stage">
+        <div class="vw" style="grid-template-columns: 2fr 1fr; grid-template-rows: repeat(3, 1fr)">
+          <div class="pn cur" style="grid-row: 1 / 4"><div class="hd"><span class="d"></span>Coronal<span class="x">1×</span></div><img src="assets/real-coronal.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>Axial<span class="x">1×</span></div><img src="assets/real-axial.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>Sagittal<span class="x">1×</span></div><img src="assets/real-sagittal.png"></div>
+          <div class="pn" style="outline: 1px dashed rgba(200,16,46,0.6); outline-offset: 2px"><div class="hd"><span class="d"></span>3D<span class="x">1×</span></div><div class="empty"><span class="cross"></span></div></div>
+        </div>
+      </div>
+      <span class="note">只看影像时，四分之一的视图区是一块只有红十字的黑格。开关藏在 S 键里。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 自动 + 布局条</span><span class="cap">CHOSEN · 布局条见 LayoutBar</span></div>
+      <div class="stage">
+        <div style="display:flex;justify-content:flex-end;margin-bottom:6px">
+          <div class="strip"><span class="chip">2×2</span><span class="chip on">1+3</span><span class="chip">1</span><span class="chip">▦</span><span class="chip">⇆</span><span style="width:1px;height:12px;background:rgba(255,255,255,0.14);margin:0 3px"></span><span class="chip" style="color:#585A5A">3D · 无表面</span></div>
+        </div>
+        <div class="vw" style="height: 220px; grid-template-columns: 2fr 1fr; grid-template-rows: repeat(2, 1fr)">
+          <div class="pn cur" style="grid-row: 1 / 3"><div class="hd"><span class="d"></span>Coronal<span class="x">1×</span></div><img src="assets/real-coronal.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>Axial<span class="x">1×</span></div><img src="assets/real-axial.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>Sagittal<span class="x">1×</span></div><img src="assets/real-sagittal.png"></div>
+        </div>
+      </div>
+      <span class="note">没有可画的东西时 3D 自动不占格（1+2）；载入分割或网格后 3D 格回来（ARRIVE 一拍），除非你手动关过。开关放在视图区右上角的布局条里：平时不显示，指针靠近视图区顶边时淡入（T1），一排是 1–5 五种布局，竖线后是 3D（亮 = 开；没有表面时变暗写“无表面”，点了也只提示）。S 键照旧。布局条也顺带让 1–5 这几个键被看见。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">B · 空格说明自己</span>
+      <div class="stage">
+        <div class="vw" style="grid-template-columns: 2fr 1fr; grid-template-rows: repeat(3, 1fr)">
+          <div class="pn cur" style="grid-row: 1 / 4"><div class="hd"><span class="d"></span>Coronal<span class="x">1×</span></div><img src="assets/real-coronal.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>Axial<span class="x">1×</span></div><img src="assets/real-axial.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>Sagittal<span class="x">1×</span></div><img src="assets/real-sagittal.png"></div>
+          <div class="pn"><div class="hd"><span class="d"></span>3D<span class="x">HIDE · S</span></div><div class="empty" style="flex-direction:column;gap:6px"><span class="cap" style="font-size:8px">没有可画的表面</span><span style="display:flex;gap:4px"><span class="chip">载入分割 L</span><span class="chip">收起 S</span></span></div></div>
+        </div>
+      </div>
+      <span class="note">3D 格保留，但空的时候写清楚为什么空，给两个按钮。收起后右栏底边留一条细的“3D ▸”把手可以拉回来。好找，但空格还在，影像也没有多得到地方。</span>
+    </div>
+  </section>
+
+  <section class="card" style="flex-direction: row; gap: 32px; align-items: flex-start">
+    <span class="tag" style="width: 188px; flex: none">实现提示</span>
+    <span class="note" style="flex: 1">01 A：每行固定槽高，放大用变换而不是改字号，不触发重排；细节文字已在 T1 清单里（格式、全名、方向、拖动调窗）。02 A：把“当前视图”（`active_plane`）和“大格”（新的 `main_plane`）分开；点击只改前者，⤢ / 双击标题条改后者；打开 slab 时两者一起设。03 A：`surface.shown` 改为“用户是否想要” + “有没有可画的”，布局只在两者都成立时留 3D 格；布局条是视图区顶边的 T1，和标题条悬停同一套淡入。</span>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1680}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -52,7 +52,7 @@ pub fn nifti_format(path: &Path) -> String {
 
 /// Space of a NIfTI file: the BIDS `space-` entity, else from its form
 /// codes (scanner, aligned, Talairach, MNI).
-fn nifti_space(entry: Option<&Entry>, path: &Path) -> String {
+pub fn nifti_space(entry: Option<&Entry>, path: &Path) -> String {
     if let Some(space) = entry.and_then(|e| e.name.get("space")) {
         return space.to_string();
     }

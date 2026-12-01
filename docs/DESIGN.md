@@ -706,3 +706,22 @@ ON SURFACE：
 
 - `nav.rs::seg_choices` 画一行 `seg-pick` 和下拉；`Nav.seg_menu` 开合，`seg_extra`（影像 → 从别处载入的分割）与 `seg_hidden`（× 去掉的候选）只在本次运行内。切换走 `pick_segmentation`：当前影像且没有未保存修改时原地换，否则经 `request_open`（会问未保存）。
 - `Layout::with_reveal(…, reveal, …)`：`with_options` 的 bool 等于 reveal 0 / 1。侧栏矩形保持全宽，视图左边 = 侧栏左边 + (侧栏宽 + 间距) × reveal。外壳 `navigator_reveal()` 取侧栏动画的 `opacity_at`，动画期间每帧置 `dirty`。
+
+### 14.21 行放大、大格与当前视图、3D 自动让位（画板 Views，2026-12-01）
+
+- 影像卡（`image_card`）：四行固定槽高（16 / 22 / 16 / 30 px），放大只改这一行的字号，不推动别的行。外壳 `rows.rs` 的 `RowLens<N>`：每行一个进度，匀速走向目标（指针下 1，相邻行停在 SETTLE 取到 0.08 / 0.28 的位置，其余 0），画出来的大小是进度过 SETTLE；指针中途换行时从当前进度反向，不跳。细节文字的透明度只在超过相邻行的位置后才升起。细节每张影像读一次（`image_detail`）。动画卡 `card.rows`，轨迹 `tests/motion/card.rows.trace`。
+- 大格：`App::main_view` 决定 1+3 的大格和 2×2 关 3D 后 1+2 的大格（`layout_main`）；其余布局仍跟当前视图。换大格靠拖标题条（§14.23）；切到 1+3 时当前视图进大格。
+- 3D 让位：`surface_drawable()` = 不是“只看影像”，或有网格，或已有表面三角形；`surface_in_layout()` = `surface.shown` 且可画，布局只在两者都成立时留 3D 格。变化时标记重画（`surface_framed`）。
+
+### 14.22 顶栏布局条（画板 LayoutBar B，2026-12-01）
+
+- `layout_bar.rs`：字形只画分割（`cells(arrangement)`，26×16 盒里的圆角细框），不画格子里的内容；当前布局亮 0.8，第一格左上一个 LIVE 红点。放在顶栏协作 Glyph 左边。
+- 静止只有当前字形；`rows::Fold`（单个可反向的匀速进度，时长取动画卡）在悬停时打开：0.12 细框淡入，其余布局按 `Arrangement::ALL` 顺序在当前字形左边展开，宽度和透明度随进度，当前字形始终在最右、不在指针下移动。点击 `set_arrangement`。动画卡 `layout.bar`，轨迹 `tests/motion/layout.bar.trace`。
+- 没有名字、没有键位：布局没有快捷键（数字键 1–5 已删），⌘K 里仍可按名字找到。UI lint 用 `App::pick_layout` 从布局条点选。
+
+### 14.23 拖标题条换大格，3D 也可以进大格（画板 MainView B，2026-12-01）
+
+- `big_frame()`：1+3 是 `main_plane`，2×2 在 3D 不占格时（1+2）也是；其余布局没有大格。
+- 有大格时，切面视图的标题条（`pane-head-{i}`）`on_drag(PaneDrag(plane))`，拖动时跟着指针的是 `PaneGhost`（视图名字的小框）。每个切面视图的外框 `on_drop` → `swap_views(dragged, onto)`：两者之一是大格才对调，`drag_over` 只在能对调时把外框提到 0.6。被拖的视图成为当前视图。
+- 大格是 `vb_app::MainView`（`Slice(Plane)` 或 `Surface`），`Layout::arranged(arrangement, main)` 收 `impl Into<MainView>`：1+3 围着 3D 时 3D 在左、三个切面一列；SINGLE 围着 3D 是只有 3D 的整页；MONTAGE / PAIR 给 3D 时用轴位。外壳 `main_view` + `main_drawn()`（没有可画的 3D 时退回当前切面）；`layout_main()` 在 SINGLE 里只有大格是 3D 时才用 3D，否则跟当前切面。3D 的标题条和外框也参与拖放（PAIR 的并排影像不参与）。`compact::fits` 把 3D 也算作视图。
+- 原来的 MAIN / BACK 小字、双击标题条、`promote`、`promoted_from` 已删。UI lint：`layers_and_clusters` 在 1+3 里把 CORONAL 的标题条拖到大格上，检查最大的影像变成 CORONAL（`App::drag`）。

@@ -798,6 +798,34 @@ impl App {
     }
 
     /// The frame once it has stopped changing.
+    /// Press at `from`, move to `to` in steps, release.
+    fn drag(&self, from: (f32, f32), to: (f32, f32)) {
+        self.move_to(from.0, from.1);
+        self.xdotool(&["mousedown", "1"]);
+        for k in 1..=8 {
+            let t = k as f32 / 8.0;
+            self.move_to(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+        }
+        self.xdotool(&["mouseup", "1"]);
+    }
+
+    /// Pick a layout from the header's layout bar (layouts have no keys):
+    /// point at the bar, let it open, click the layout's glyph.
+    fn pick_layout(&self, name: &str) -> bool {
+        let Some(bar) = self.settle().button("layout-bar").map(|p| p.b) else {
+            return false;
+        };
+        let (x, y) = (bar.x + bar.w - 12.0, bar.y + bar.h * 0.5);
+        // (Not `rest()`: that moves the pointer away and the bar shuts.)
+        let d = self.after(|a| a.move_to(x, y));
+        let Some(g) = d.button(&format!("layout-{name}")).map(|p| p.b) else {
+            return false;
+        };
+        let (gx, gy) = g.centre();
+        self.click(gx, gy);
+        true
+    }
+
     fn settle(&self) -> Dump {
         let t = Instant::now();
         let mut last = self.read();
@@ -1671,21 +1699,42 @@ fn layers_and_clusters() {
                 None => problems.push(format!("{ctx}: no layer-remove-0")),
             }
         }
-        // The five arrangements (keys 1–5), back to 2×2.
-        for (key, name) in [
-            ("2", "1+3"),
-            ("3", "single"),
-            ("4", "montage"),
-            ("5", "pair"),
-            ("1", "2×2"),
-        ] {
-            let d = app.after(|a| {
-                a.key(key);
-                a.rest();
-            });
+        // The five arrangements from the layout bar, back to 2×2.
+        for name in ["1+3", "SINGLE", "MONTAGE", "PAIR", "2×2"] {
+            if !app.pick_layout(name) {
+                problems.push(format!("{ctx}: no {name} in the layout bar"));
+                continue;
+            }
+            let d = app.after(|a| a.rest());
             problems.extend(lint(&d, &format!("{ctx} · layout {name}")));
             if d.of("Region").any(|p| p.id == "compact-screen") || d.of("Image").next().is_none() {
                 problems.push(format!("{ctx}: layout {name} left the workspace"));
+            }
+            // 1+3: a small view's strip dropped on the large view swaps
+            // them (board MainView B).
+            if name == "1+3" {
+                let largest = |d: &Dump| {
+                    d.of("Image")
+                        .max_by(|a, b| (a.b.w * a.b.h).total_cmp(&(b.b.w * b.b.h)))
+                        .map(|p| (p.id.clone(), p.b))
+                };
+                let frame = |d: &Dump, id: &str| d.of("Panel").find(|p| p.id == id).map(|p| p.b);
+                match (largest(&d), frame(&d, "frame-1")) {
+                    (Some((before, big)), Some(small)) if before != "image-Coronal" => {
+                        let after = app.after(|a| {
+                            a.drag((small.x + 40.0, small.y + 12.0), big.centre());
+                            a.rest();
+                        });
+                        problems.extend(lint(&after, &format!("{ctx} · views swapped")));
+                        match largest(&after) {
+                            Some((id, _)) if id == "image-Coronal" => {}
+                            other => problems.push(format!(
+                                "{ctx}: dragging CORONAL's strip onto {before} left {other:?} large"
+                            )),
+                        }
+                    }
+                    other => problems.push(format!("{ctx}: no views to swap in 1+3: {other:?}")),
+                }
             }
             // The neighbour strip on and off again in this arrangement.
             let d = app.after(|a| {
@@ -2373,6 +2422,43 @@ fn motion_traces() {
         &[("files", "o"), ("files", "run")],
         4,
     );
+    // The image card's rows come closer under the pointer (Views 01 A):
+    // only looking, before a brush is picked up.
+    {
+        let d = t.app.settle();
+        if let Some(b) = d.button("image-card").map(|p| p.b) {
+            let (x, y) = (b.x + 20.0, b.y + b.h * 0.85);
+            scene(
+                "card.rows",
+                &|a: &App| a.move_to(x, y),
+                &m::CARD_ROWS,
+                &[("card-rows", "p")],
+                4,
+            );
+            park(&t.app);
+            t.app.settle();
+        } else {
+            problems.push("card.rows: no image card to hover".into());
+        }
+    }
+    // The header's layout bar opens under the pointer (LayoutGlyphs).
+    {
+        let d = t.app.settle();
+        if let Some(b) = d.button("layout-bar").map(|p| p.b) {
+            let (x, y) = (b.x + b.w - 12.0, b.y + b.h * 0.5);
+            scene(
+                "layout.bar",
+                &|a: &App| a.move_to(x, y),
+                &m::LAYOUT_BAR,
+                &[("layout-bar", "p")],
+                4,
+            );
+            park(&t.app);
+            t.app.settle();
+        } else {
+            problems.push("layout.bar: no layout bar in the header".into());
+        }
+    }
     // Responses to the pointer: the brush scale's dots, the workspace
     // menu's dots, the reserve area's dots. The brush scale lives on the
     // pen card, which shows once a brush is picked up (Walk 01).
@@ -2932,19 +3018,21 @@ fn gallery() {
             save(&app, &format!("layers-{page}"));
         }
     }
-    for (k, name) in [
-        ("2", "main"),
-        ("4", "montage"),
-        ("5", "pair"),
-        ("1", "quad"),
-        ("k", "strip"),
+    for (pick, name) in [
+        ("1+3", "main"),
+        ("MONTAGE", "montage"),
+        ("PAIR", "pair"),
+        ("2×2", "quad"),
     ] {
-        app.after(|a| {
-            a.key(k);
-            a.rest();
-        });
+        app.pick_layout(pick);
+        app.after(|a| a.rest());
         save(&app, &format!("layout-{name}"));
     }
+    app.after(|a| {
+        a.key("k");
+        a.rest();
+    });
+    save(&app, "layout-strip");
     drop(app);
     // The time drawer on a run whose blob follows the task.
     use vb_core::{Affine, Dims, Volume};
@@ -3108,7 +3196,8 @@ fn real_variants() {
         let run = scratch_lang("variant-slab-run", lang);
         let app = App::launch(size, &[bold.to_str().unwrap()], &run);
         let d = app.settle();
-        // 1+3: three of the pane zoom readouts share one column.
+        // 1+3 (1+2 when 3D has nothing to draw, Views 03 A): the side
+        // panes' zoom readouts share one column.
         let mut xs: Vec<i64> = d
             .texts()
             .iter()
@@ -3119,7 +3208,7 @@ fn real_variants() {
             })
             .collect();
         xs.sort();
-        let column = xs.windows(3).any(|w| w[0] == w[2]);
+        let column = xs.windows(2).any(|w| w[0] == w[1]) && xs.len() >= 3;
         if !column {
             problems.push(format!("slab run {lang}: did not open as 1+3: {xs:?}"));
         }
@@ -3453,6 +3542,58 @@ fn a_map_on_the_surface() {
             app.capture()
                 .save_png(out.join(format!("surface-{}x{}-{lang}.png", size.0, size.1)))
                 .unwrap();
+        }
+        // 3D into the large frame (board MainView B): 1+3, drag its strip
+        // onto the large view; then SINGLE is a page of 3D alone.
+        let area = |p: &Probe| p.b.w * p.b.h;
+        if !app.pick_layout("1+3") {
+            problems.push(format!("{ctx}: no 1+3 in the layout bar"));
+            continue;
+        }
+        let d = app.after(|a| a.rest());
+        let largest = |d: &Dump| {
+            d.of("Image")
+                .max_by(|a, b| area(a).total_cmp(&area(b)))
+                .map(|p| (p.id.clone(), p.b))
+        };
+        let strip = d.of("Panel").find(|p| p.id == "frame-3").map(|p| p.b);
+        match (largest(&d), strip) {
+            (Some((_, big)), Some(s3)) if s3.w > 0.0 => {
+                let d = app.after(|a| {
+                    a.drag((s3.x + 40.0, s3.y + 12.0), big.centre());
+                    a.rest();
+                });
+                problems.extend(lint(&d, &format!("{ctx} · 3D large")));
+                match largest(&d) {
+                    Some((id, _)) if id == "image-3d" => {}
+                    other => problems.push(format!(
+                        "{ctx}: 3D dragged onto the large view, {other:?} large"
+                    )),
+                }
+                if !app.pick_layout("SINGLE") {
+                    problems.push(format!("{ctx}: no SINGLE in the layout bar"));
+                    continue;
+                }
+                let d = app.after(|a| a.rest());
+                problems.extend(lint(&d, &format!("{ctx} · 3D alone")));
+                let slices = d
+                    .of("Image")
+                    .filter(|p| p.id != "image-3d" && area(p) > 0.0)
+                    .count();
+                if slices > 0 || !d.of("Image").any(|p| p.id == "image-3d" && area(p) > 0.0) {
+                    problems.push(format!(
+                        "{ctx}: SINGLE after 3D took the large frame is not 3D alone"
+                    ));
+                }
+                if let Some(out) = &gallery {
+                    app.capture()
+                        .save_png(
+                            out.join(format!("surface-alone-{}x{}-{lang}.png", size.0, size.1)),
+                        )
+                        .unwrap();
+                }
+            }
+            other => problems.push(format!("{ctx}: no 3D view in 1+3: {other:?}")),
         }
     }
     report(problems);

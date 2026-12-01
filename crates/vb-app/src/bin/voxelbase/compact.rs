@@ -202,16 +202,18 @@ fn fits(layout: &Layout, margin: f64) -> bool {
     let (need_w, need_h) = WORKSPACE_MIN;
     width >= need_w + margin
         && height >= need_h + margin
-        // The largest slice must fit: in 1+3 the column beside it may grow
+        // The largest view must fit: in 1+3 the column beside it may grow
         // small (the time drawer open) without the workspace folding away.
         // Panes an arrangement leaves out (single, montage, pair) are
-        // empty on purpose.
+        // empty on purpose; 3D alone in SINGLE counts as the view.
         && layout
             .panes
             .iter()
-            .filter(|(_, pane)| pane.w > 0)
-            .max_by_key(|(_, pane)| u64::from(pane.w) * u64::from(pane.h))
-            .is_some_and(|(_, pane)| {
+            .map(|(_, pane)| *pane)
+            .chain(std::iter::once(layout.surface))
+            .filter(|pane| pane.w > 0)
+            .max_by_key(|pane| u64::from(pane.w) * u64::from(pane.h))
+            .is_some_and(|pane| {
                 f64::from(pane.w) / scale >= 96.0 + margin
                     && f64::from(pane.h) / scale >= 96.0 + margin
             })

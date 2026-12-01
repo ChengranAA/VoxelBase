@@ -13,7 +13,7 @@ pub enum ShellCmd {
     OpenFolder,
     /// The open file as NIfTI (`.nii.gz`), where edits are saved.
     ExportNifti,
-    /// View arrangements (keys 1–5).
+    /// View arrangements (also the header's layout bar; no keys).
     LayoutQuad,
     LayoutMain,
     LayoutSingle,
@@ -463,7 +463,7 @@ pub fn all() -> Vec<Command> {
             "2×2 视图",
             "2×2 views",
             "layout quad four views",
-            "1",
+            "",
         ),
         c(
             s(S::LayoutMain),
@@ -471,7 +471,7 @@ pub fn all() -> Vec<Command> {
             "1+3 视图",
             "1+3 views",
             "layout main big view",
-            "2",
+            "",
         ),
         c(
             s(S::LayoutSingle),
@@ -479,7 +479,7 @@ pub fn all() -> Vec<Command> {
             "单视图",
             "Single view",
             "layout single one view",
-            "3",
+            "",
         ),
         c(
             s(S::LayoutMontage),
@@ -487,7 +487,7 @@ pub fn all() -> Vec<Command> {
             "蒙太奇",
             "Montage",
             "layout montage slices grid afni",
-            "4",
+            "",
         ),
         c(
             s(S::LayoutPair),
@@ -495,7 +495,7 @@ pub fn all() -> Vec<Command> {
             "两个影像并排",
             "Pair images",
             "layout pair side by side compare",
-            "5",
+            "",
         ),
         c(
             s(S::ToggleStrip),

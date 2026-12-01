@@ -411,6 +411,36 @@
       "w": 1440,
       "h": 1500,
       "title": "Implicit · 看法是隐含的、可组合的"
+    },
+    "Views.dc.html": {
+      "x": 7600,
+      "y": 18560,
+      "w": 1440,
+      "h": 1680,
+      "title": "Views · 行放大、点视图不搬家、3D 开关",
+      "is_interactive": true
+    },
+    "LayoutBar.dc.html": {
+      "x": 9120,
+      "y": 18560,
+      "w": 1440,
+      "h": 1400,
+      "title": "LayoutBar · 布局条（定稿：B 细线框，已实现）",
+      "is_interactive": true
+    },
+    "LayoutGlyphs.dc.html": {
+      "x": 10640,
+      "y": 18560,
+      "w": 1440,
+      "h": 1260,
+      "title": "LayoutGlyphs · 布局字形六版"
+    },
+    "MainView.dc.html": {
+      "x": 13680,
+      "y": 18560,
+      "w": 1440,
+      "h": 1300,
+      "title": "MainView · 换主视图（定稿：B 拖标题条，已实现）"
     }
   },
   "createdOnFiles": {
@@ -558,7 +588,11 @@
     "Depth.dc.html",
     "Walk.dc.html",
     "Picks.dc.html",
-    "Implicit.dc.html"
+    "Implicit.dc.html",
+    "Views.dc.html",
+    "LayoutBar.dc.html",
+    "LayoutGlyphs.dc.html",
+    "MainView.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

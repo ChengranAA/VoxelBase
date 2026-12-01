@@ -397,6 +397,30 @@ pub const WORDMARK_IDLE: Spec = Spec {
     trigger: "4 beats into the idle drift, then every 96 beats",
 };
 
+pub const CARD_ROWS: Spec = Spec {
+    id: "card.rows",
+    role: Role::Respond,
+    shape: Shape::Fold(SETTLE),
+    beats: SETTLE.beats,
+    looping: false,
+    props: "image card: row under the pointer scale 1>1.28 from its left edge, neighbours 1>1.08; its detail o 0>1",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "pointer over a row of the image card",
+};
+
+pub const LAYOUT_BAR: Spec = Spec {
+    id: "layout.bar",
+    role: Role::Respond,
+    shape: Shape::Fold(SETTLE),
+    beats: SETTLE.beats,
+    looping: false,
+    props: "layout bar: the other layouts' glyphs open leftwards from the current one, width 0>26 px, o 0>1; the hairline frame o 0>0.12",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "pointer over the layout glyph in the header",
+};
+
 /// Every animation in the interface.
 pub const CATALOG: &[Spec] = &[
     SCENE_ENTER,
@@ -423,6 +447,8 @@ pub const CATALOG: &[Spec] = &[
     CRUMB_LEAVE,
     REVERT,
     WORDMARK_IDLE,
+    CARD_ROWS,
+    LAYOUT_BAR,
 ];
 
 /// The card with this id.
