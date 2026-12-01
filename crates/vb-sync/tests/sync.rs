@@ -142,6 +142,11 @@ fn until(m: &mut [&mut Member], what: &str, mut done: impl FnMut(&[&mut Member])
             x.pump();
         }
         if done(m) {
+            // What made it true may have arrived after the pump: take in
+            // its events too (the journal records acks from them).
+            for x in m.iter_mut() {
+                x.pump();
+            }
             return;
         }
         assert!(Instant::now() < deadline, "timed out: {what}");

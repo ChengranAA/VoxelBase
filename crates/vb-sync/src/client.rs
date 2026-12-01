@@ -435,11 +435,18 @@ async fn connected(
                         Ok(ServerMsg::Label(l)) => { deliver_label(l, shared, events); continue }
                         Ok(ServerMsg::Note(n)) => { deliver_note(n, shared, events); continue }
                         Ok(ServerMsg::Ack { lamport, seq }) => {
+                            // The event goes out under the same lock as the
+                            // state change: whoever sees the op acknowledged
+                            // can already poll its Ack.
                             let mut sh = shared.lock().unwrap();
                             sh.pending.retain(|o| o.id.lamport != lamport);
                             let e = sh.have.entry(opts.author).or_default();
                             *e = (*e).max(lamport);
-                            Event::Ack { id: OpId { lamport, author: opts.author }, seq }
+                            let ack = Event::Ack { id: OpId { lamport, author: opts.author }, seq };
+                            if events.send(ack).is_err() {
+                                return Ok(Stop::Shutdown);
+                            }
+                            continue;
                         }
                         Ok(ServerMsg::Cursor { author, world }) => Event::Cursor { author, world },
                         Ok(ServerMsg::PeerJoined { author, name }) => Event::PeerJoined { author, name },
@@ -503,13 +510,12 @@ fn deliver(
         lamport: wire.lamport,
         author: wire.author,
     };
-    {
-        let mut sh = shared.lock().unwrap();
-        let e = sh.have.entry(wire.author).or_default();
-        *e = (*e).max(wire.lamport);
-        if wire.author == me {
-            sh.pending.retain(|o| o.id != id);
-        }
+    // State and event change together (see the Ack above).
+    let mut sh = shared.lock().unwrap();
+    let e = sh.have.entry(wire.author).or_default();
+    *e = (*e).max(wire.lamport);
+    if wire.author == me {
+        sh.pending.retain(|o| o.id != id);
     }
     let _ = events.send(if wire.author == me {
         Event::Ack { id, seq }
@@ -519,4 +525,5 @@ fn deliver(
             seq,
         }
     });
+    drop(sh);
 }
