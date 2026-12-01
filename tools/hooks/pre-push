@@ -1,7 +1,8 @@
 #!/bin/bash
-# Before a push: the whole UI lint, every test at every size
-# (tools/ui-lint/run.sh --all). Day to day only the tests a change touches
-# run (tools/ui-lint/run.sh). Installed with
+# Before a push: the UI lint tests the pushed commits touch
+# (tools/ui-lint/pick.py against the remote), on what is pushed exactly as
+# committed. The whole suite, every test at every size, runs in CI
+# (.github/workflows/ci.yml). Installed with
 #   git config core.hooksPath tools/hooks
 # Skipped when the pushed commits touch no code; VB_SKIP_UI_LINT=1 skips it.
 set -euo pipefail
@@ -12,52 +13,33 @@ root=$(git rev-parse --show-toplevel)
 zero=0000000000000000000000000000000000000000
 need=""
 rev=""
+base=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
     [ "$local_sha" = "$zero" ] && continue # deleting a branch
-    # A new branch on the remote: always.
-    if [ "$remote_sha" = "$zero" ] \
-        || git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null \
-            | grep -qE '^(crates/|tools/ui-lint/|vendor/|Cargo\.)'; then
+    if [ "$remote_sha" = "$zero" ]; then
+        # A new branch on the remote: against where it left main.
+        remote_sha=$(git merge-base "$local_sha" origin/main 2>/dev/null || true)
+        [ -z "$remote_sha" ] && continue
+    fi
+    if git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null \
+        | grep -qE '^(crates/|tools/ui-lint/|vendor/|Cargo\.)'; then
         need=1
         rev="$local_sha"
+        base="$remote_sha"
     fi
 done
 if [ -z "$need" ]; then
     exit 0
 fi
 if ! docker info >/dev/null 2>&1; then
-    echo "pre-push: Docker is not running, so the full UI lint cannot run." >&2
-    echo "pre-push: start Docker, or push with VB_SKIP_UI_LINT=1 to skip it." >&2
+    echo "pre-push: Docker is not running, so the UI lint cannot run." >&2
+    echo "pre-push: start Docker, or push with VB_SKIP_UI_LINT=1 (CI still runs it all)." >&2
     exit 1
 fi
-echo "pre-push: full UI lint (tools/ui-lint/run.sh --all) …" >&2
-# What is pushed, exactly as committed (not the working tree).
-log=$(mktemp "${TMPDIR:-/tmp}/vb-pre-push.XXXXXX")
-if VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" --all 2>&1 | tee "$log"; then
-    rm -f "$log"
+echo "pre-push: the UI lint tests this push touches (tools/ui-lint/run.sh) …" >&2
+if VB_LINT_REV="$rev" VB_PICK_BASE="$base" "$root/tools/ui-lint/run.sh"; then
     exit 0
 fi
-# Many windows share one software renderer, so under the whole suite a test
-# can miss a frame. Each failed test runs again on its own; only a test that
-# fails alone too stops the push.
-failed=$(awk '/^failures:$/ {n++; next} n == 2 && /^    [a-z_0-9]+$/ {print $1}' "$log")
-rm -f "$log"
-if [ -z "$failed" ]; then
-    echo "pre-push: the UI lint failed; nothing was pushed." >&2
-    echo "pre-push: VB_SKIP_UI_LINT=1 git push pushes anyway." >&2
-    exit 1
-fi
-still=""
-for t in $failed; do
-    echo "pre-push: $t again, on its own …" >&2
-    if ! VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" "$t" >/dev/null 2>&1 \
-        && ! VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" "$t"; then
-        still="$still $t"
-    fi
-done
-if [ -n "$still" ]; then
-    echo "pre-push: fails on its own too:$still; nothing was pushed." >&2
-    echo "pre-push: VB_SKIP_UI_LINT=1 git push pushes anyway." >&2
-    exit 1
-fi
-echo "pre-push: every failed test passes on its own (a frame missed under load)." >&2
+echo "pre-push: the UI lint failed; nothing was pushed." >&2
+echo "pre-push: VB_SKIP_UI_LINT=1 git push pushes anyway." >&2
+exit 1

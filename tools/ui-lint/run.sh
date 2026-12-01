@@ -7,7 +7,7 @@
 #                                        # change touches (tools/ui-lint/pick.py),
 #                                        # smallest size, both languages
 #   tools/ui-lint/run.sh --all           # whole suite, every size (~6 min);
-#                                        # what the pre-push hook runs
+#                                        # what CI runs (.github/workflows/ci.yml)
 #   tools/ui-lint/run.sh --quick         # every test, smallest size only, no
 #                                        # motion traces (~2 min)
 #   tools/ui-lint/run.sh --quick a_bids  # quick, one test
@@ -15,6 +15,8 @@
 #   UPDATE_GOLDEN=1 tools/ui-lint/run.sh motion_traces
 #   VB_LINT_REV=<commit> tools/ui-lint/run.sh --all   # that commit, not the
 #                                        # working tree
+#   VB_PICK_BASE=<commit> tools/ui-lint/run.sh   # pick against that commit
+#                                        # (the pre-push hook: the remote's)
 #
 # Exits non-zero when a test fails.
 set -euo pipefail
@@ -24,7 +26,7 @@ filters=()
 skip=()
 case "${1:-}" in
     "")
-        picked=$(python3 "$root/tools/ui-lint/pick.py")
+        picked=$(python3 "$root/tools/ui-lint/pick.py" ${VB_PICK_BASE:+"$VB_PICK_BASE"})
         if [ -z "$picked" ]; then
             echo "ui-lint: the change touches no UI test (tools/ui-lint/run.sh --all runs them all)"
             exit 0
