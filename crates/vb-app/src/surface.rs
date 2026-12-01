@@ -30,6 +30,8 @@ struct Key {
     camera: [f64; 6],
     size: (u32, u32),
     cursor: [f64; 3],
+    /// Draw mode, cut, level, layer (board Volume3D).
+    vol: [u64; 6],
 }
 
 /// What per-vertex colours depend on.
@@ -85,6 +87,8 @@ pub struct Surface {
     hidden_3d: Vec<u16>,
     /// The press in the pane held ⌥: a click peels the surface under it.
     drag_alt: bool,
+    /// What else 3D draws, and the cut (board Volume3D).
+    pub(crate) vol: crate::view3d::Vol3d,
 }
 
 /// Zoom steps of the 3D view (× its home size).
@@ -132,6 +136,7 @@ impl Surface {
             hidden: Vec::new(),
             hidden_3d: Vec::new(),
             drag_alt: false,
+            vol: Default::default(),
         }
     }
 
@@ -141,7 +146,7 @@ impl Surface {
 
     /// A full build is running in the background.
     pub fn building(&self) -> bool {
-        self.building.is_some()
+        self.building.is_some() || self.vol.building()
     }
 
     /// Whether the surface is meshed at full resolution.
@@ -335,6 +340,10 @@ impl Viewer {
     /// progress). Returns the number of bricks re-meshed.
     pub fn update_surface(&mut self) -> usize {
         self.collect_dirty();
+        self.update_volume3d();
+        let three_d = self.surface.shown;
+        self.update_subjects(three_d);
+        self.surface.vol.waiting = self.subjects.as_ref().is_some_and(|s| s.busy());
         let s = &mut self.surface;
         if !s.shown {
             return 0;
@@ -404,6 +413,9 @@ impl Viewer {
         if !s.shown || rect.w == 0 || rect.h == 0 {
             return None;
         }
+        if let Some(sub) = self.subjects_shown() {
+            return Some(self.subjects_3d(sub, rect, SURFACE_BACKGROUND));
+        }
         let coarse = s.slow.get() && s.drag.is_some_and(|d| d.2);
         let rect = if coarse {
             Rect {
@@ -429,48 +441,52 @@ impl Viewer {
             ],
             size: (rect.w, rect.h),
             cursor: self.cursor,
+            vol: self.key_3d(),
         };
         let mut last = s.last.borrow_mut();
         if last.as_ref().is_none_or(|(k, _)| *k != key) {
-            let ckey = (
-                s.mesher.generation(),
-                s.coloring,
-                s.field_gen,
-                self.palette_generation,
-            );
-            let mut cache = s.colors.borrow_mut();
-            if cache.as_ref().is_none_or(|(k, _)| *k != ckey) {
-                use rayon::prelude::*;
-                let vc = self.vertex_colors();
-                let chunks: Vec<&vb_mesh::Chunk> = s.mesher.chunks().collect();
-                let cols = chunks
-                    .par_iter()
-                    .map(|ch| (0..ch.positions.len()).map(|i| vc.color(ch, i)).collect())
+            let frame = self.render_3d(&c, rect.w, rect.h, SURFACE_BACKGROUND, |clip| {
+                let ckey = (
+                    s.mesher.generation(),
+                    s.coloring,
+                    s.field_gen,
+                    self.palette_generation,
+                );
+                let mut cache = s.colors.borrow_mut();
+                if cache.as_ref().is_none_or(|(k, _)| *k != ckey) {
+                    use rayon::prelude::*;
+                    let vc = self.vertex_colors();
+                    let chunks: Vec<&vb_mesh::Chunk> = s.mesher.chunks().collect();
+                    let cols = chunks
+                        .par_iter()
+                        .map(|ch| (0..ch.positions.len()).map(|i| vc.color(ch, i)).collect())
+                        .collect();
+                    *cache = Some((ckey, cols));
+                }
+                let cols = &cache.as_ref().unwrap().1;
+                // MESH layers after the label surface.
+                let meshes: Vec<&crate::meshes::MeshLayer> = self
+                    .meshes
+                    .iter()
+                    .filter(|m| m.visible && m.placed())
                     .collect();
-                *cache = Some((ckey, cols));
-            }
-            let cols = &cache.as_ref().unwrap().1;
-            // MESH layers after the label surface.
-            let meshes: Vec<&crate::meshes::MeshLayer> = self
-                .meshes
-                .iter()
-                .filter(|m| m.visible && m.placed())
-                .collect();
-            let n = cols.len();
-            let frame = vb_mesh::render(
-                s.mesher.chunks().chain(meshes.iter().map(|m| &m.chunk)),
-                &c,
-                rect.w,
-                rect.h,
-                SURFACE_BACKGROUND,
-                |k: usize, _: &vb_mesh::Chunk, i: usize| {
-                    if k < n {
-                        cols[k][i]
-                    } else {
-                        meshes[k - n].vertex_color(i)
-                    }
-                },
-            );
+                let n = cols.len();
+                vb_mesh::render_clipped(
+                    s.mesher.chunks().chain(meshes.iter().map(|m| &m.chunk)),
+                    &c,
+                    rect.w,
+                    rect.h,
+                    SURFACE_BACKGROUND,
+                    |k: usize, _: &vb_mesh::Chunk, i: usize| {
+                        if k < n {
+                            cols[k][i]
+                        } else {
+                            meshes[k - n].vertex_color(i)
+                        }
+                    },
+                    clip,
+                )
+            });
             *last = Some((key, frame));
             if !coarse {
                 s.slow
@@ -535,6 +551,10 @@ impl Viewer {
         let (start, _, moved) = self.surface.drag.take()?;
         if moved {
             return Some(true);
+        }
+        if self.subjects_shown().is_some() {
+            // The cells are not picked.
+            return Some(false);
         }
         let r = self.surface.drag_rect;
         // The last frame may be a half-resolution one.

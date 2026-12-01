@@ -105,6 +105,9 @@ impl VoxelBase {
             Cmd::Shell(ShellCmd::Coverage) => self.coverage_laid(),
             Cmd::Shell(ShellCmd::Statistic) => self.statistic_laid(),
             Cmd::Shell(ShellCmd::InstaCorr) => self.corr.is_some(),
+            Cmd::Shell(ShellCmd::Draw3d(d)) => self.viewer.draw_3d() == d,
+            Cmd::Shell(ShellCmd::Subjects) => self.viewer.subjects_shown().is_some(),
+            Cmd::Shell(ShellCmd::Cut3d(k)) => self.viewer.cut_3d() == k,
             _ => false,
         }
     }
@@ -165,6 +168,18 @@ impl VoxelBase {
                     v.surface.cycle_labels(&ids);
                 }
                 ShellCmd::ResetSurface => v.surface.reset_camera(),
+                ShellCmd::Draw3d(d) => v.set_draw_3d(d),
+                ShellCmd::Cut3d(k) => v.set_cut_3d(k),
+                ShellCmd::Level3dAuto => v.nudge_level_3d(0),
+                ShellCmd::Subjects => {
+                    if self.viewer.subjects.is_some() {
+                        return self.subjects_show(cx);
+                    }
+                    if let Some(i) = self.current_entry() {
+                        return self.subjects_side_by_side(i, cx);
+                    }
+                }
+                ShellCmd::SubjectsClose => return self.subjects_close(cx),
                 ShellCmd::MergeBlob => {
                     v.merge_label_at_cursor(true);
                 }

@@ -63,6 +63,16 @@ pub enum ShellCmd {
     InstaCorr,
     /// InstaCorr from the session's next run.
     InstaCorrRun,
+    /// What 3D draws (board Volume3D).
+    Draw3d(crate::volume3d::Draw),
+    /// How the crosshair cuts 3D.
+    Cut3d(crate::volume3d::Cut),
+    /// The 3D surface's level back to automatic.
+    Level3dAuto,
+    /// The open file from every subject, side by side (board Volume3D 03).
+    Subjects,
+    /// Close that grid and unload it.
+    SubjectsClose,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,6 +360,22 @@ pub fn all() -> Vec<Command> {
             "",
         ),
         c(
+            s(S::Subjects),
+            "VIEW",
+            "在所有被试里并排",
+            "Side by side in every subject",
+            "subjects compare grid group all side by side",
+            "",
+        ),
+        c(
+            s(S::SubjectsClose),
+            "VIEW",
+            "关掉并排的被试",
+            "Close the subjects side by side",
+            "subjects close unload grid",
+            "",
+        ),
+        c(
             s(S::InstaCorr),
             "LAYERS",
             "InstaCorr · 以这里为种子 / 拿掉",
@@ -420,6 +446,70 @@ pub fn all() -> Vec<Command> {
             "3D: Full / half resolution",
             "surface detail resolution",
             "W",
+        ),
+        c(
+            s(S::Draw3d(crate::volume3d::Draw::Seg)),
+            "3D",
+            "3D：画分割",
+            "3D: Draw the segmentation",
+            "draw seg segmentation surface labels",
+            "",
+        ),
+        c(
+            s(S::Draw3d(crate::volume3d::Draw::Surface)),
+            "3D",
+            "3D：画等值面",
+            "3D: Draw an iso-surface",
+            "draw surface iso threshold render head brain skin",
+            "",
+        ),
+        c(
+            s(S::Draw3d(crate::volume3d::Draw::Mip)),
+            "3D",
+            "3D：最大强度投影",
+            "3D: Maximum intensity projection",
+            "draw mip maximum intensity projection vessels tof angiography",
+            "",
+        ),
+        c(
+            s(S::Draw3d(crate::volume3d::Draw::Glass)),
+            "3D",
+            "3D：半透明体渲染",
+            "3D: Half-clear volume rendering",
+            "draw glass volume rendering translucent",
+            "",
+        ),
+        c(
+            s(S::Level3dAuto),
+            "3D",
+            "3D：等值面阈值复原为自动",
+            "3D: Surface level back to automatic",
+            "level threshold auto surface",
+            "",
+        ),
+        c(
+            s(S::Cut3d(crate::volume3d::Cut::Corner)),
+            "3D",
+            "3D：沿十字线切掉一角",
+            "3D: Cut a corner at the crosshair",
+            "cut corner open clip slice octant",
+            "",
+        ),
+        c(
+            s(S::Cut3d(crate::volume3d::Cut::Half)),
+            "3D",
+            "3D：沿十字线切掉前一半",
+            "3D: Cut the front half at the crosshair",
+            "cut half open clip slice plane",
+            "",
+        ),
+        c(
+            s(S::Cut3d(crate::volume3d::Cut::Off)),
+            "3D",
+            "3D：不切",
+            "3D: Uncut",
+            "cut off close whole uncut",
+            "",
         ),
         c(
             s(S::ResetSurface),

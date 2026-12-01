@@ -43,12 +43,29 @@ fn cells(a: vb_app::Arrangement) -> &'static [(f32, f32, f32, f32)] {
     }
 }
 
+/// SUBJECTS (board Volume3D 03): a grid of small equal cells, each with
+/// a name bar over it.
+const SUBJECTS: &[(f32, f32, f32, f32)] = &[
+    (0.0, 2.0, 5.0, 5.0),
+    (7.0, 2.0, 5.0, 5.0),
+    (14.0, 2.0, 5.0, 5.0),
+    (21.0, 2.0, 5.0, 5.0),
+    (0.0, 11.0, 5.0, 5.0),
+    (7.0, 11.0, 5.0, 5.0),
+    (14.0, 11.0, 5.0, 5.0),
+    (21.0, 11.0, 5.0, 5.0),
+];
+
 /// One glyph: thin rounded frames; the current layout brighter, with the
 /// signal dot in its first cell.
 fn glyph(a: vb_app::Arrangement, current: bool) -> Div {
+    glyph_of(cells(a), current)
+}
+
+fn glyph_of(cells: &[(f32, f32, f32, f32)], current: bool) -> Div {
     let ink = if current { 0.8 } else { 0.36 };
     let mut g = div().relative().w(px(W)).h(px(H)).flex_none();
-    for &(x, y, w, h) in cells(a) {
+    for &(x, y, w, h) in cells {
         g = g.child(
             div()
                 .absolute()
@@ -62,7 +79,7 @@ fn glyph(a: vb_app::Arrangement, current: bool) -> Div {
         );
     }
     if current {
-        let (x, y, _, _) = cells(a)[0];
+        let (x, y, _, _) = cells[0];
         g = g.child(
             div()
                 .absolute()
@@ -80,6 +97,8 @@ impl VoxelBase {
     pub(crate) fn layout_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let p = self.layout_bar.eased(self.motion.reduced);
         let current = self.arrangement;
+        // SUBJECTS: only once the grid was used; current while shown.
+        let subjects = self.viewer.subjects.as_ref().map(|s| s.shown);
         let mut bar = ui::hit("layout-bar")
             .flex()
             .items_center()
@@ -95,9 +114,31 @@ impl VoxelBase {
                 }
             }));
         if p > 0.0 {
+            if subjects == Some(false) {
+                bar = bar.child(
+                    div()
+                        .flex_none()
+                        .w(px((W + GAP) * p))
+                        .h(px(H))
+                        .overflow_hidden()
+                        .opacity(p)
+                        .child(
+                            ui::hit("layout-subjects")
+                                .w(px(W))
+                                .h(px(H))
+                                .cursor_pointer()
+                                .opacity(0.8)
+                                .hover(|s| s.opacity(1.0))
+                                .child(glyph_of(SUBJECTS, false))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.subjects_show(cx);
+                                })),
+                        ),
+                );
+            }
             for a in vb_app::Arrangement::ALL
                 .into_iter()
-                .filter(|a| *a != current)
+                .filter(|a| *a != current || subjects == Some(true))
             {
                 bar = bar.child(
                     div()
@@ -121,6 +162,11 @@ impl VoxelBase {
                 );
             }
         }
-        bar.child(div().opacity(0.6 + 0.4 * p).child(glyph(current, true)))
+        let now = if subjects == Some(true) {
+            glyph_of(SUBJECTS, true)
+        } else {
+            glyph(current, true)
+        };
+        bar.child(div().opacity(0.6 + 0.4 * p).child(now))
     }
 }

@@ -1,0 +1,695 @@
+//! The same file from every subject, side by side (board Volume3D 03 A + C).
+//!
+//! A file's ⋯ menu finds the same file in every subject by its BIDS name
+//! (the `sub-` entity left out) and lays them out as a grid in the view
+//! area. The crosshair is shared in world coordinates (in a template space
+//! that is the same anatomy), zoom, window and colour map change together,
+//! and in 3D every cell turns with the one camera. ⌘-clicking files in the
+//! navigator adds or removes cells. Cells load on workers; closing drops
+//! them.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use vb_core::IntensitySource;
+use vb_mesh::{Camera, SurfaceMesher};
+use vb_render::{Image, Plane, View};
+
+use crate::files::Entry;
+use crate::layout::Rect;
+use crate::viewer::Viewer;
+use crate::volume3d::{Clip, Cut, Draw, Grid};
+
+/// Grid budget of a cell in 3D (voxels): smaller than the main view's.
+const CELL_GRID: usize = 1 << 20;
+
+/// Caption band over each cell, logical px.
+pub const CAPTION: f64 = 20.0;
+/// Space between cells, logical px.
+const GAP: f64 = 6.0;
+
+type Loaded = Result<Arc<dyn IntensitySource>, String>;
+
+/// One cell: a file and what is loaded of it.
+pub struct Cell {
+    /// `sub-02`, or the subject and the file for a hand-picked one.
+    pub name: String,
+    pub path: PathBuf,
+    pub source: Option<Arc<dyn IntensitySource>>,
+    pub error: Option<String>,
+    job: Option<Receiver<Loaded>>,
+    /// 99th percentile of the non-zero values: windows scale by it.
+    pub p99: f32,
+    grid: Option<Arc<Grid>>,
+    grid_job: Option<Receiver<Grid>>,
+    iso: Option<(u32, Arc<SurfaceMesher>)>,
+    iso_job: Option<(u32, Receiver<SurfaceMesher>)>,
+}
+
+impl Cell {
+    /// Start loading `entry` (its first frame).
+    pub fn load(name: String, entry: &Entry) -> Cell {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = entry.path.clone();
+        let dicom = entry.dicom.clone();
+        std::thread::spawn(move || {
+            let v = match &dicom {
+                Some(series) => crate::dicom::read(series, |_| {}),
+                None => crate::volumes::read_frame(&path, 0),
+            };
+            let _ = tx.send(v.map(|v| Arc::new(v) as Arc<dyn IntensitySource>));
+        });
+        Cell {
+            name,
+            path: entry.path.clone(),
+            source: None,
+            error: None,
+            job: Some(rx),
+            p99: 0.0,
+            grid: None,
+            grid_job: None,
+            iso: None,
+            iso_job: None,
+        }
+    }
+
+    /// The open image itself (already loaded).
+    pub fn open(name: String, path: PathBuf, source: Arc<dyn IntensitySource>) -> Cell {
+        Cell {
+            name,
+            path,
+            p99: p99(&*source),
+            source: Some(source),
+            error: None,
+            job: None,
+            grid: None,
+            grid_job: None,
+            iso: None,
+            iso_job: None,
+        }
+    }
+
+    pub fn loading(&self) -> bool {
+        self.job.is_some()
+    }
+
+    fn busy(&self) -> bool {
+        self.job.is_some() || self.grid_job.is_some() || self.iso_job.is_some()
+    }
+}
+
+/// 99th percentile of the non-zero values, from a sparse sample.
+fn p99(s: &dyn IntensitySource) -> f32 {
+    let d = s.dims().0;
+    let n: u64 = d.iter().map(|&x| x as u64).product();
+    let stride = (n / 200_000).max(1);
+    let mut v: Vec<f32> = (0..n)
+        .step_by(stride as usize)
+        .map(|i| {
+            let x = (i % d[0] as u64) as u32;
+            let y = ((i / d[0] as u64) % d[1] as u64) as u32;
+            let z = (i / (d[0] as u64 * d[1] as u64)) as u32;
+            s.value([x, y, z])
+        })
+        .filter(|x| x.is_finite() && *x != 0.0)
+        .map(f32::abs)
+        .collect();
+    if v.is_empty() {
+        return 1.0;
+    }
+    let k = (v.len() * 99 / 100).min(v.len() - 1);
+    v.select_nth_unstable_by(k, f32::total_cmp).1.max(1e-6)
+}
+
+/// Every subject's cell, side by side.
+pub struct Subjects {
+    pub cells: Vec<Cell>,
+    /// Shown in the view area (else only kept for the layout bar's
+    /// SUBJECTS glyph).
+    pub shown: bool,
+    /// The cell drawn large (a click on its name).
+    pub focus: Option<usize>,
+    /// The open file (its name is drawn brighter).
+    pub open: PathBuf,
+    /// The open image's 99th percentile: the others' windows scale to it.
+    base_p99: f32,
+    /// A statistic map: every cell takes the same window (no scaling).
+    pub statistic: bool,
+    /// Device px per logical px, from the last layout.
+    scale: std::cell::Cell<f64>,
+}
+
+impl Subjects {
+    /// `base` is the image whose window the cells follow.
+    pub fn new(cells: Vec<Cell>, open: PathBuf, base: &dyn IntensitySource) -> Subjects {
+        let name = open
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        Subjects {
+            cells,
+            shown: true,
+            focus: None,
+            statistic: crate::laid::is_statistic(&name),
+            open,
+            base_p99: p99(base),
+            scale: std::cell::Cell::new(1.0),
+        }
+    }
+
+    /// Something is still loading or being built.
+    pub fn busy(&self) -> bool {
+        self.cells.iter().any(Cell::busy)
+    }
+
+    /// Add `entry` as a cell, or take it away when it is there (⌘-click).
+    /// Returns whether it is now in.
+    pub fn toggle(&mut self, name: String, entry: &Entry) -> bool {
+        if let Some(i) = self.cells.iter().position(|c| c.path == entry.path) {
+            self.remove(i);
+            return false;
+        }
+        self.cells.push(Cell::load(name, entry));
+        true
+    }
+
+    pub fn remove(&mut self, i: usize) {
+        if i < self.cells.len() {
+            self.cells.remove(i);
+        }
+        self.focus = match self.focus {
+            Some(f) if f == i => None,
+            Some(f) if f > i => Some(f - 1),
+            f => f,
+        };
+    }
+
+    pub(crate) fn set_scale(&self, scale: f64) {
+        self.scale.set(scale);
+    }
+
+    pub fn contains(&self, path: &Path) -> bool {
+        self.cells.iter().any(|c| c.path == path)
+    }
+}
+
+/// The key that makes two subjects' files the same file: the path below
+/// the folder with every `sub-<label>` written as `sub-*`.
+fn same_key(e: &Entry) -> Option<String> {
+    if e.subject.is_empty() {
+        return None;
+    }
+    let rel = e.rel.to_string_lossy();
+    Some(rel.replace(&format!("sub-{}", e.subject), "sub-*"))
+}
+
+/// Entries that are `images[i]` in each subject (itself included), in
+/// the workspace's order.
+pub fn same_file(images: &[Entry], i: usize) -> Vec<usize> {
+    let Some(k) = images.get(i).and_then(same_key) else {
+        return vec![i];
+    };
+    images
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| same_key(e).as_deref() == Some(k.as_str()))
+        .map(|(j, _)| j)
+        .collect()
+}
+
+/// Cells laid out in `r` (device px): per cell its image rect and its
+/// caption band. With a focus, that cell takes the left three fifths and
+/// the others share the rest.
+pub fn tiles(n: usize, focus: Option<usize>, r: Rect, scale: f64) -> Vec<(Rect, Rect)> {
+    let cap = (CAPTION * scale).round();
+    let gap = (GAP * scale).round();
+    let mut out = vec![(Rect::default(), Rect::default()); n];
+    if n == 0 || r.w == 0 || r.h == 0 {
+        return out;
+    }
+    let cell = |x: f64, y: f64, w: f64, h: f64| -> (Rect, Rect) {
+        let (w, h) = (w.max(0.0), h.max(0.0));
+        let band = rect_f(x, y, x + w, y + cap.min(h));
+        let img = rect_f(x, y + cap.min(h), x + w, y + h);
+        (img, band)
+    };
+    // The most even grid for `k` cells in a box: the largest image side.
+    let grid = |k: usize, x0: f64, y0: f64, w: f64, h: f64| -> Vec<(Rect, Rect)> {
+        let mut best = (1usize, f64::MIN);
+        for cols in 1..=k {
+            let rows = k.div_ceil(cols);
+            let cw = (w - gap * (cols - 1) as f64) / cols as f64;
+            let ch = (h - gap * (rows - 1) as f64) / rows as f64 - cap;
+            let side = cw.min(ch);
+            if side > best.1 {
+                best = (cols, side);
+            }
+        }
+        let cols = best.0;
+        let rows = k.div_ceil(cols);
+        let cw = ((w - gap * (cols - 1) as f64) / cols as f64).floor();
+        let ch = ((h - gap * (rows - 1) as f64) / rows as f64).floor();
+        (0..k)
+            .map(|i| {
+                let (c, row) = ((i % cols) as f64, (i / cols) as f64);
+                cell(x0 + c * (cw + gap), y0 + row * (ch + gap), cw, ch)
+            })
+            .collect()
+    };
+    let (x, y, w, h) = (r.x as f64, r.y as f64, r.w as f64, r.h as f64);
+    match focus.filter(|&f| f < n && n > 1) {
+        Some(f) => {
+            let big = ((w - gap) * 0.6).floor();
+            out[f] = cell(x, y, big, h);
+            let rest = grid(n - 1, x + big + gap, y, w - big - gap, h);
+            for (k, i) in (0..n).filter(|&i| i != f).enumerate() {
+                out[i] = rest[k];
+            }
+        }
+        None => out = grid(n, x, y, w, h),
+    }
+    out
+}
+
+impl Viewer {
+    /// The subjects shown side by side, if they are.
+    pub fn subjects_shown(&self) -> Option<&Subjects> {
+        self.subjects.as_ref().filter(|s| s.shown)
+    }
+
+    /// Per cell: its index, image rect and caption band in pane `r`.
+    pub fn subject_tiles(&self, r: Rect, scale: f64) -> Vec<(usize, Rect, Rect)> {
+        let Some(s) = self.subjects_shown() else {
+            return Vec::new();
+        };
+        s.scale.set(scale);
+        tiles(s.cells.len(), s.focus, r, scale)
+            .into_iter()
+            .enumerate()
+            .map(|(i, (img, band))| (i, img, band))
+            .collect()
+    }
+
+    /// The window for a cell: the same for statistic maps, else scaled by
+    /// the cell's brightness against the open file's.
+    fn cell_window(&self, s: &Subjects, c: &Cell) -> (f32, f32) {
+        if s.statistic {
+            return self.window;
+        }
+        let k = c.p99 / s.base_p99.max(1e-6);
+        (self.window.0 * k, self.window.1 * k)
+    }
+
+    /// The slice pane drawn as the grid of subjects.
+    pub(crate) fn compose_subjects(&self, s: &Subjects, plane: Plane, r: Rect) -> Image {
+        let mut out = Image {
+            width: r.w,
+            height: r.h,
+            rgba: crate::BACKGROUND.repeat((r.w * r.h) as usize),
+        };
+        let empty = vb_render::Palette::default();
+        for (i, (img_r, _)) in tiles(s.cells.len(), s.focus, r, s.scale.get())
+            .into_iter()
+            .enumerate()
+        {
+            let c = &s.cells[i];
+            let Some(src) = &c.source else {
+                continue;
+            };
+            if img_r.w == 0 || img_r.h == 0 {
+                continue;
+            }
+            let mut view: View = self.view(plane, img_r);
+            view.window = self.cell_window(s, c);
+            view.label_opacity = 0.0;
+            let img = vb_render::render_cpu_palette(&**src, None, &view, &empty);
+            blit(&mut out, r, img_r, &img);
+        }
+        out
+    }
+
+    /// World point under device pixel (`x`, `y`) in the grid.
+    pub(crate) fn subjects_world_at(
+        &self,
+        plane: Plane,
+        r: Rect,
+        x: f64,
+        y: f64,
+    ) -> Option<[f64; 3]> {
+        let s = self.subjects_shown()?;
+        let (img_r, _) = tiles(s.cells.len(), s.focus, r, s.scale.get())
+            .into_iter()
+            .find(|(t, _)| t.contains(x, y))?;
+        let view = self.view(plane, img_r);
+        Some(view.pixel_to_world((x - img_r.x as f64).floor(), (y - img_r.y as f64).floor()))
+    }
+
+    /// Collect loads and start what the 3D cells need. Returns whether
+    /// something arrived.
+    pub(crate) fn update_subjects(&mut self, three_d: bool) -> bool {
+        let draw = match self.draw_3d() {
+            Draw::Seg => Draw::Surface,
+            d => d,
+        };
+        let ratio = match (self.level_3d(), self.grid_3d()) {
+            (Some(l), Some(g)) if g.auto_level.abs() > 1e-9 => l / g.auto_level,
+            _ => 1.0,
+        };
+        let Some(s) = &mut self.subjects else {
+            return false;
+        };
+        let mut changed = false;
+        for c in &mut s.cells {
+            if let Some(rx) = &c.job {
+                match rx.try_recv() {
+                    Ok(Ok(src)) => {
+                        c.p99 = p99(&*src);
+                        c.source = Some(src);
+                        c.job = None;
+                        changed = true;
+                    }
+                    Ok(Err(e)) => {
+                        c.error = Some(e);
+                        c.job = None;
+                        changed = true;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => c.job = None,
+                }
+            }
+            if !s.shown || !three_d {
+                continue;
+            }
+            let Some(src) = c.source.clone() else {
+                continue;
+            };
+            if let Some(rx) = &c.grid_job {
+                match rx.try_recv() {
+                    Ok(g) => {
+                        c.grid = Some(Arc::new(g));
+                        c.grid_job = None;
+                        changed = true;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => c.grid_job = None,
+                }
+            }
+            if c.grid.is_none() && c.grid_job.is_none() {
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(Grid::sample(&*src, CELL_GRID));
+                });
+                c.grid_job = Some(rx);
+            }
+            if draw != Draw::Surface {
+                continue;
+            }
+            let Some(g) = c.grid.clone() else {
+                continue;
+            };
+            if let Some((l, rx)) = &c.iso_job {
+                match rx.try_recv() {
+                    Ok(m) => {
+                        c.iso = Some((*l, Arc::new(m)));
+                        c.iso_job = None;
+                        changed = true;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => c.iso_job = None,
+                }
+            }
+            let level = g.auto_level * ratio;
+            let bits = level.to_bits();
+            if c.iso.as_ref().is_none_or(|(l, _)| *l != bits) && c.iso_job.is_none() {
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(crate::volume3d::iso_surface(&g, level));
+                });
+                c.iso_job = Some((bits, rx));
+            }
+        }
+        changed
+    }
+
+    /// Block until every cell is loaded and built (tests, gallery).
+    pub fn wait_subjects(&mut self, three_d: bool) {
+        for _ in 0..2000 {
+            self.update_subjects(three_d);
+            if !self.subjects.as_ref().is_some_and(Subjects::busy) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The 3D pane drawn as the grid of subjects: one camera.
+    pub(crate) fn subjects_3d(&self, s: &Subjects, r: Rect, background: [u8; 3]) -> Image {
+        let mut out = Image {
+            width: r.w,
+            height: r.h,
+            rgba: background
+                .iter()
+                .copied()
+                .chain([255])
+                .cycle()
+                .take(4 * (r.w * r.h) as usize)
+                .collect(),
+        };
+        let draw = match self.draw_3d() {
+            Draw::Seg => Draw::Surface,
+            d => d,
+        };
+        let camera: Camera = self.surface.camera;
+        for (i, (img_r, _)) in tiles(s.cells.len(), s.focus, r, s.scale.get())
+            .into_iter()
+            .enumerate()
+        {
+            let c = &s.cells[i];
+            if img_r.w == 0 || img_r.h == 0 {
+                continue;
+            }
+            let Some(g) = &c.grid else {
+                continue;
+            };
+            let cut = self.cut_3d();
+            let clip = Clip::new(cut, self.cursor, &camera, 2);
+            let removed = move |p: [f32; 3]| clip.removed(p.map(|v| v as f64));
+            let clip_fn: Option<vb_mesh::ClipFn<'_>> =
+                (cut != Cut::Off).then_some(&removed as &(dyn Fn([f32; 3]) -> bool + Sync));
+            let frame = match draw {
+                Draw::Surface => match &c.iso {
+                    Some((_, m)) => vb_mesh::render_clipped(
+                        m.chunks(),
+                        &camera,
+                        img_r.w,
+                        img_r.h,
+                        background,
+                        |_, _, _| [200, 200, 196],
+                        clip_fn,
+                    ),
+                    None => continue,
+                },
+                _ => crate::volume3d::raymarch(
+                    g,
+                    None,
+                    &camera,
+                    img_r.w,
+                    img_r.h,
+                    draw,
+                    self.cell_window(s, c),
+                    g.auto_level,
+                    &clip,
+                    background,
+                ),
+            };
+            let img = Image {
+                width: frame.width,
+                height: frame.height,
+                rgba: frame.rgba,
+            };
+            blit(&mut out, r, img_r, &img);
+        }
+        out
+    }
+}
+
+/// Device rect from corners, rounded.
+fn rect_f(x0: f64, y0: f64, x1: f64, y1: f64) -> Rect {
+    let (x0, y0) = (x0.round().max(0.0), y0.round().max(0.0));
+    Rect {
+        x: x0 as u32,
+        y: y0 as u32,
+        w: (x1.round() - x0).max(0.0) as u32,
+        h: (y1.round() - y0).max(0.0) as u32,
+    }
+}
+
+/// Copy `img` (drawn for `tile`) into `out` (drawn for `r`).
+fn blit(out: &mut Image, r: Rect, tile: Rect, img: &Image) {
+    let (ox, oy) = (tile.x.saturating_sub(r.x), tile.y.saturating_sub(r.y));
+    if ox >= r.w || oy >= r.h {
+        return;
+    }
+    for y in 0..img.height.min(r.h - oy) {
+        let src = (4 * y * img.width) as usize;
+        let dst = (4 * ((oy + y) * r.w + ox)) as usize;
+        let n = 4 * img.width.min(r.w - ox) as usize;
+        out.rgba[dst..dst + n].copy_from_slice(&img.rgba[src..src + n]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiles_fill_the_pane_without_overlap() {
+        let r = Rect {
+            x: 10,
+            y: 20,
+            w: 900,
+            h: 600,
+        };
+        for n in 1..=9 {
+            for focus in [None, Some(0), Some(n - 1)] {
+                let t = tiles(n, focus, r, 2.0);
+                assert_eq!(t.len(), n);
+                for (i, (a, band)) in t.iter().enumerate() {
+                    assert!(a.w > 40 && a.h > 40, "{n} {focus:?} {a:?}");
+                    assert!(a.x >= r.x && a.x + a.w <= r.x + r.w && a.y + a.h <= r.y + r.h);
+                    assert_eq!(
+                        (band.y + band.h, band.x),
+                        (a.y, a.x),
+                        "caption over its image"
+                    );
+                    for (b, _) in &t[i + 1..] {
+                        let apart = a.x + a.w <= b.x
+                            || b.x + b.w <= a.x
+                            || a.y + a.h <= b.y
+                            || b.y + b.h <= a.y;
+                        assert!(apart, "{n} {focus:?}: {a:?} {b:?}");
+                    }
+                }
+                if let (Some(f), true) = (focus, n > 1) {
+                    let big = t[f].0;
+                    assert!(t.iter().all(|(a, _)| a.w <= big.w), "the focus is largest");
+                }
+            }
+        }
+        // Six cells in a wide pane: three by two.
+        let t = tiles(
+            6,
+            None,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 1200,
+                h: 600,
+            },
+            1.0,
+        );
+        assert_eq!(t[3].0.x, t[0].0.x);
+        assert!(t[1].0.x > t[0].0.x && t[3].0.y > t[0].0.y);
+    }
+
+    fn entry(rel: &str, subject: &str) -> Entry {
+        let rel = PathBuf::from(rel);
+        let name = crate::files::Name::parse(&rel.file_name().unwrap().to_string_lossy()).unwrap();
+        Entry {
+            path: Path::new("/data").join(&rel),
+            rel,
+            name,
+            subject: subject.into(),
+            session: String::new(),
+            group: "anat".into(),
+            bytes: 0,
+            dicom: None,
+            segmentations: Vec::new(),
+            source: crate::files::Source::Raw,
+            class: crate::files::Class::Volume,
+            unreadable: None,
+        }
+    }
+
+    #[test]
+    fn the_same_file_is_found_in_every_subject() {
+        let images = vec![
+            entry("sub-01/anat/sub-01_T1w.nii.gz", "01"),
+            entry("sub-01/anat/sub-01_T2w.nii.gz", "01"),
+            entry("sub-02/anat/sub-02_T1w.nii.gz", "02"),
+            entry("sub-03/anat/sub-03_acq-lo_T1w.nii.gz", "03"),
+            entry("sub-04/anat/sub-04_T1w.nii.gz", "04"),
+            entry("derivatives/x/sub-02/anat/sub-02_T1w.nii.gz", "02"),
+            entry("loose.nii.gz", ""),
+        ];
+        assert_eq!(same_file(&images, 2), vec![0, 2, 4]);
+        assert_eq!(same_file(&images, 1), vec![1]);
+        assert_eq!(same_file(&images, 5), vec![5]);
+        assert_eq!(same_file(&images, 6), vec![6]);
+    }
+
+    #[test]
+    fn cells_share_the_crosshair_the_window_and_the_camera() {
+        let mut v = crate::viewer::tests::viewer();
+        let img = v.image.clone();
+        let cells = (0..4)
+            .map(|k| {
+                Cell::open(
+                    format!("sub-0{k}"),
+                    PathBuf::from(format!("/d/{k}")),
+                    img.clone(),
+                )
+            })
+            .collect();
+        v.subjects = Some(Subjects::new(cells, PathBuf::from("/d/0"), &*img));
+        let l = crate::layout::Layout::new(1200, 900)
+            .arranged(crate::Arrangement::Single, Plane::Axial);
+        let panes = v.compose_panes(&l, |_| unreachable!("cells render on the CPU"));
+        let (_, r, pane) = panes.iter().find(|(p, _, _)| *p == Plane::Axial).unwrap();
+        let t = v.subject_tiles(*r, l.scale);
+        assert_eq!(t.len(), 4);
+        // Every cell is drawn.
+        for (_, img_r, _) in &t {
+            let (cx, cy) = (img_r.x + img_r.w / 2 - r.x, img_r.y + img_r.h / 2 - r.y);
+            let k = (4 * (cy * pane.width + cx)) as usize;
+            assert_ne!(pane.rgba[k..k + 3], crate::BACKGROUND[..3], "{img_r:?}");
+        }
+        // The same spot in two cells is the same world point.
+        let (a, b) = (t[0].1, t[3].1);
+        let wa = v
+            .world_at(&l, a.x as f64 + 30.0, a.y as f64 + 40.0)
+            .unwrap()
+            .1;
+        let wb = v
+            .world_at(&l, b.x as f64 + 30.0, b.y as f64 + 40.0)
+            .unwrap()
+            .1;
+        assert!((0..3).all(|k| (wa[k] - wb[k]).abs() < 1e-6));
+        // Captions hold no image.
+        let band = t[1].2;
+        assert!(
+            v.world_at(&l, band.x as f64 + 5.0, band.y as f64 + 2.0)
+                .is_none()
+        );
+        // 3D: every cell, one camera.
+        v.wait_subjects(true);
+        let three = crate::layout::Layout::new(1200, 900)
+            .arranged(crate::Arrangement::Single, crate::MainView::Surface);
+        let img = v.surface_image(three.surface).unwrap();
+        let t = v.subject_tiles(three.surface, three.scale);
+        for (_, img_r, _) in &t {
+            let lit = (img_r.y..img_r.y + img_r.h)
+                .flat_map(|y| (img_r.x..img_r.x + img_r.w).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    let k =
+                        (4 * ((y - three.surface.y) * img.width + x - three.surface.x)) as usize;
+                    img.rgba[k..k + 3] != crate::surface::SURFACE_BACKGROUND
+                })
+                .count();
+            assert!(lit > (img_r.w * img_r.h / 10) as usize, "{img_r:?}: {lit}");
+        }
+        // Hidden: the views are themselves again.
+        v.subjects.as_mut().unwrap().shown = false;
+        assert!(v.subject_tiles(*r, 1.0).is_empty());
+    }
+}

@@ -146,6 +146,23 @@ pub fn render<'a>(
     background: [u8; 3],
     color: impl Fn(usize, &Chunk, usize) -> [u8; 3] + Sync,
 ) -> Frame {
+    render_clipped(chunks, camera, width, height, background, color, None)
+}
+
+/// A world point the renderer leaves out (a cut through the view).
+pub type ClipFn<'c> = &'c (dyn Fn([f32; 3]) -> bool + Sync);
+
+/// [`render`], leaving out the surface wherever `clip` says so (the 3D
+/// view cut open along the crosshair).
+pub fn render_clipped<'a>(
+    chunks: impl IntoIterator<Item = &'a Chunk>,
+    camera: &Camera,
+    width: u32,
+    height: u32,
+    background: [u8; 3],
+    color: impl Fn(usize, &Chunk, usize) -> [u8; 3] + Sync,
+    clip: Option<ClipFn<'_>>,
+) -> Frame {
     let chunks: Vec<&Chunk> = chunks.into_iter().collect();
     let (right, up, forward) = camera.basis();
     let s = camera.scale(width, height);
@@ -292,7 +309,14 @@ pub fn render<'a>(
                             if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
                                 let z = w0 * za + w1 * zb + w2 * zc;
                                 let i = row + x as usize;
-                                if z < depth[i] {
+                                let kept = || {
+                                    clip.is_none_or(|cut| {
+                                        let (pa, pb, pc) =
+                                            (ch.positions[a], ch.positions[b], ch.positions[c]);
+                                        !cut([0, 1, 2].map(|j| w0 * pa[j] + w1 * pb[j] + w2 * pc[j]))
+                                    })
+                                };
+                                if z < depth[i] && kept() {
                                     depth[i] = z;
                                     hit[i] = (k as u32, ti);
                                     bary[i] = [w0, w1];

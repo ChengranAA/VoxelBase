@@ -148,6 +148,8 @@ pub struct Viewer {
     /// A second image shown beside the first in PAIR (else the current
     /// layer), with its name.
     pub pair: Option<(String, Arc<vb_core::Volume<f32>>)>,
+    /// The same file from every subject, side by side (board Volume3D 03).
+    pub subjects: Option<crate::subjects::Subjects>,
     /// The InstaCorr seed (world mm): a red ring on the slices through it.
     pub seed: Option<[f64; 3]>,
     /// The last undo or redo: a count that grows with each, the panes
@@ -251,6 +253,7 @@ impl Viewer {
             montage_step: 2,
             strip: false,
             pair: None,
+            subjects: None,
             seed: None,
             seg: Replica::new(1, labels),
             image,
@@ -522,6 +525,9 @@ impl Viewer {
                 plane,
                 view.pixel_to_world((x - tile.x as f64).floor(), (y - tile.y as f64).floor()),
             ));
+        }
+        if self.subjects_shown().is_some() && r != layout.strip {
+            return Some((plane, self.subjects_world_at(plane, r, x, y)?));
         }
         if layout.montage == Some(plane) && r != layout.pair {
             let (tile, view) = self
@@ -1172,6 +1178,11 @@ impl Viewer {
         let conflicts = self.conflict_groups();
         for (plane, r) in layout.panes {
             if r.w == 0 || r.h == 0 {
+                continue;
+            }
+            if let Some(s) = self.subjects_shown() {
+                s.set_scale(layout.scale);
+                out.push((plane, r, self.compose_subjects(s, plane, r)));
                 continue;
             }
             if layout.montage == Some(plane) {

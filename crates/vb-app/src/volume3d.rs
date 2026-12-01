@@ -1,0 +1,714 @@
+//! 3D without a segmentation, and cutting it open (board Volume3D,
+//! HANDOFF §7.30). UI-free.
+//!
+//! The image is sampled once onto a coarser grid ([`Grid`], a few million
+//! voxels). From it: SURFACE, an iso-surface at a level, meshed by the
+//! same Surface Nets as the segmentation (so picking and colouring work the
+//! same); MIP, the brightest value along each ray; GLASS, a half-clear
+//! volume in which supra-threshold layer voxels glow. The crosshair is the
+//! knife: CORNER takes away the octant facing the camera, HALF the half in
+//! front of the main plane, and the faces of the cut show the slices.
+
+use rayon::prelude::*;
+use vb_core::{Affine, Dims, IntensitySource, LabelSource, Voxel};
+use vb_mesh::{Camera, Frame, LabelSet, SurfaceMesher};
+
+/// How the 3D view draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Draw {
+    /// The segmentation's surface (and MESH layers).
+    #[default]
+    Seg,
+    /// The image as an iso-surface at a level.
+    Surface,
+    /// Maximum intensity projection.
+    Mip,
+    /// Half-clear volume rendering.
+    Glass,
+}
+
+impl Draw {
+    pub const ALL: [Draw; 4] = [Draw::Seg, Draw::Surface, Draw::Mip, Draw::Glass];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Draw::Seg => "SEG",
+            Draw::Surface => "SURFACE",
+            Draw::Mip => "MIP",
+            Draw::Glass => "GLASS",
+        }
+    }
+
+    /// Drawn from the image grid (not from the segmentation).
+    pub fn from_image(self) -> bool {
+        self != Draw::Seg
+    }
+}
+
+/// How the crosshair cuts the 3D view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Cut {
+    #[default]
+    Off,
+    /// The octant facing the camera.
+    Corner,
+    /// The half in front of the main plane.
+    Half,
+}
+
+impl Cut {
+    pub const ALL: [Cut; 3] = [Cut::Off, Cut::Corner, Cut::Half];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Cut::Off => "OFF",
+            Cut::Corner => "CORNER",
+            Cut::Half => "HALF",
+        }
+    }
+}
+
+/// The image on a coarser grid.
+pub struct Grid {
+    pub dims: Dims,
+    /// Grid voxel → world mm.
+    pub affine: Affine,
+    inv: Affine,
+    pub data: Vec<f32>,
+    /// `data` lightly smoothed (3³ box): the iso-surface and its level
+    /// are taken from it, so noise in the background does not wall the
+    /// head in.
+    pub smooth: Vec<f32>,
+    /// A level between background and head (Otsu).
+    pub auto_level: f32,
+    /// 1st and 99th percentile of the non-zero values.
+    pub range: (f32, f32),
+}
+
+impl Grid {
+    /// Sample `image` every `s` voxels, `s` the smallest stride that keeps
+    /// the grid within `max_voxels`.
+    pub fn sample(image: &dyn IntensitySource, max_voxels: usize) -> Grid {
+        let d = image.dims().0;
+        let mut s = 1u32;
+        let count = |s: u32| d.iter().map(|&n| n.div_ceil(s) as usize).product::<usize>();
+        while count(s) > max_voxels.max(1) {
+            s += 1;
+        }
+        let g = [d[0].div_ceil(s), d[1].div_ceil(s), d[2].div_ceil(s)];
+        let (gx, gy) = (g[0] as usize, g[1] as usize);
+        let mut data = vec![0f32; gx * gy * g[2] as usize];
+        data.par_chunks_mut(gx * gy)
+            .enumerate()
+            .for_each(|(z, plane)| {
+                for y in 0..gy {
+                    for x in 0..gx {
+                        let v = [x as u32 * s, y as u32 * s, z as u32 * s];
+                        let v = [v[0].min(d[0] - 1), v[1].min(d[1] - 1), v[2].min(d[2] - 1)];
+                        let val = image.value(v);
+                        plane[y * gx + x] = if val.is_finite() { val } else { 0.0 };
+                    }
+                }
+            });
+        let affine = image.affine().compose(Affine::from_spacing([s as f64; 3]));
+        let inv = affine.inverse().unwrap_or(Affine::IDENTITY);
+        let smooth = box3(&data, g);
+        let (auto_level, range) = levels(&smooth);
+        Grid {
+            dims: Dims(g),
+            affine,
+            inv,
+            data,
+            smooth,
+            auto_level,
+            range,
+        }
+    }
+
+    #[inline]
+    fn index(&self, v: [i64; 3]) -> Option<usize> {
+        let d = self.dims.0;
+        if v.iter().zip(d).all(|(&a, n)| a >= 0 && a < n as i64) {
+            Some(v[0] as usize + d[0] as usize * (v[1] as usize + d[1] as usize * v[2] as usize))
+        } else {
+            None
+        }
+    }
+
+    /// Nearest grid value at world `p` (0 outside).
+    #[inline]
+    pub fn at_world(&self, p: [f64; 3]) -> f32 {
+        let c = self.inv.apply(p);
+        self.index([
+            c[0].round() as i64,
+            c[1].round() as i64,
+            c[2].round() as i64,
+        ])
+        .map_or(0.0, |i| self.data[i])
+    }
+
+    /// The grid's corners in world mm.
+    fn corners(&self) -> [[f64; 3]; 8] {
+        let d = self.dims.0.map(|n| n as f64 - 0.5);
+        let mut out = [[0.0; 3]; 8];
+        for (k, o) in out.iter_mut().enumerate() {
+            let v = [
+                if k & 1 == 0 { -0.5 } else { d[0] },
+                if k & 2 == 0 { -0.5 } else { d[1] },
+                if k & 4 == 0 { -0.5 } else { d[2] },
+            ];
+            *o = self.affine.apply(v);
+        }
+        out
+    }
+
+    /// The smallest grid spacing, mm.
+    fn step(&self) -> f64 {
+        self.affine
+            .spacing()
+            .iter()
+            .cloned()
+            .fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// A 3×3×3 box average (separable; edges average what is there).
+fn box3(data: &[f32], d: [u32; 3]) -> Vec<f32> {
+    let (nx, ny, nz) = (d[0] as usize, d[1] as usize, d[2] as usize);
+    let pass = |src: &[f32], stride: usize, n: usize| -> Vec<f32> {
+        let mut out = vec![0f32; src.len()];
+        out.par_iter_mut().enumerate().for_each(|(i, o)| {
+            let k = (i / stride) % n;
+            let (mut sum, mut cnt) = (src[i], 1.0);
+            if k > 0 {
+                sum += src[i - stride];
+                cnt += 1.0;
+            }
+            if k + 1 < n {
+                sum += src[i + stride];
+                cnt += 1.0;
+            }
+            *o = sum / cnt;
+        });
+        out
+    };
+    let a = pass(data, 1, nx);
+    let b = pass(&a, nx, ny);
+    pass(&b, nx * ny, nz)
+}
+
+/// Otsu's level over a 256-bin histogram of the positive values, and the
+/// 1st–99th percentile range.
+fn levels(data: &[f32]) -> (f32, (f32, f32)) {
+    let mut v: Vec<f32> = data.iter().copied().filter(|x| *x > 0.0).collect();
+    if v.len() < 2 {
+        return (0.5, (0.0, 1.0));
+    }
+    let k1 = v.len() / 100;
+    let k99 = (v.len() * 99 / 100).min(v.len() - 1);
+    let lo = *v.select_nth_unstable_by(k1, f32::total_cmp).1;
+    let hi = *v.select_nth_unstable_by(k99, f32::total_cmp).1;
+    let hi = if hi > lo { hi } else { lo + 1.0 };
+    let mut hist = [0f64; 256];
+    for &x in data {
+        let b = (((x - lo) / (hi - lo)) * 255.0).clamp(0.0, 255.0) as usize;
+        hist[b] += 1.0;
+    }
+    let total: f64 = hist.iter().sum();
+    let sum: f64 = hist.iter().enumerate().map(|(i, h)| i as f64 * h).sum();
+    let (mut w0, mut s0, mut best, mut at) = (0.0, 0.0, -1.0, 0usize);
+    for (i, h) in hist.iter().enumerate() {
+        w0 += h;
+        s0 += i as f64 * h;
+        let w1 = total - w0;
+        if w0 == 0.0 || w1 == 0.0 {
+            continue;
+        }
+        let (m0, m1) = (s0 / w0, (sum - s0) / w1);
+        let between = w0 * w1 * (m0 - m1).powi(2);
+        if between > best {
+            best = between;
+            at = i;
+        }
+    }
+    (lo + (hi - lo) * (at as f32 + 0.5) / 255.0, (lo, hi))
+}
+
+/// The grid above a level, as labels (1 inside) for Surface Nets.
+pub struct IsoMask<'a> {
+    pub grid: &'a Grid,
+    pub level: f32,
+}
+
+impl LabelSource for IsoMask<'_> {
+    fn dims(&self) -> Dims {
+        self.grid.dims
+    }
+
+    fn label(&self, v: Voxel) -> u16 {
+        let i = self
+            .grid
+            .index([v[0] as i64, v[1] as i64, v[2] as i64])
+            .map_or(0.0, |i| self.grid.smooth[i]);
+        u16::from(i >= self.level)
+    }
+}
+
+/// The iso-surface of `grid` at `level`.
+pub fn iso_surface(grid: &Grid, level: f32) -> SurfaceMesher {
+    let mut m = SurfaceMesher::new(grid.dims, grid.affine, LabelSet::NonZero);
+    m.rebuild(&IsoMask { grid, level });
+    m
+}
+
+/// A layer resampled onto the grid: per voxel the supra-threshold colour
+/// (rgb) and how strong (0 = below threshold, 255 = at the layer's top).
+pub type LayerGrid = Vec<[u8; 4]>;
+
+/// Resample with `value(world) -> Some((rgb, strength 0..1))` above threshold.
+pub fn layer_grid(
+    grid: &Grid,
+    value: impl Fn([f64; 3]) -> Option<([u8; 3], f32)> + Sync,
+) -> LayerGrid {
+    let d = grid.dims.0.map(|n| n as usize);
+    let mut out = vec![[0u8; 4]; d[0] * d[1] * d[2]];
+    out.par_chunks_mut(d[0] * d[1])
+        .enumerate()
+        .for_each(|(z, plane)| {
+            for y in 0..d[1] {
+                for x in 0..d[0] {
+                    let p = grid.affine.apply([x as f64, y as f64, z as f64]);
+                    if let Some((rgb, s)) = value(p) {
+                        plane[y * d[0] + x] = [
+                            rgb[0],
+                            rgb[1],
+                            rgb[2],
+                            (s.clamp(0.0, 1.0) * 254.0) as u8 + 1,
+                        ];
+                    }
+                }
+            }
+        });
+    out
+}
+
+/// What the cut takes away.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clip {
+    pub cut: Cut,
+    pub at: [f64; 3],
+    /// Per axis, the side taken away (+1 or −1): the camera's side.
+    pub away: [f64; 3],
+    /// HALF: the axis normal to the main plane.
+    pub axis: usize,
+}
+
+impl Clip {
+    pub fn new(cut: Cut, at: [f64; 3], camera: &Camera, axis: usize) -> Clip {
+        let (_, _, f) = camera.basis();
+        // Toward the eye is −forward.
+        let away = f.map(|x| if x > 0.0 { -1.0 } else { 1.0 });
+        Clip {
+            cut,
+            at,
+            away,
+            axis: axis.min(2),
+        }
+    }
+
+    #[inline]
+    pub fn removed(&self, p: [f64; 3]) -> bool {
+        let side = |a: usize| (p[a] - self.at[a]) * self.away[a] > 0.0;
+        match self.cut {
+            Cut::Off => false,
+            Cut::Corner => side(0) && side(1) && side(2),
+            Cut::Half => side(self.axis),
+        }
+    }
+
+    fn faces(&self) -> &'static [usize] {
+        match (self.cut, self.axis) {
+            (Cut::Off, _) => &[],
+            (Cut::Corner, _) => &[0, 1, 2],
+            (Cut::Half, 0) => &[0],
+            (Cut::Half, 1) => &[1],
+            (Cut::Half, _) => &[2],
+        }
+    }
+
+    fn on_face(&self, axis: usize, p: [f64; 3]) -> bool {
+        match self.cut {
+            Cut::Corner => (0..3)
+                .filter(|&b| b != axis)
+                .all(|b| (p[b] - self.at[b]) * self.away[b] >= 0.0),
+            Cut::Half => true,
+            Cut::Off => false,
+        }
+    }
+}
+
+/// Pixel → ray origin (on the plane through the camera target) and the
+/// forward direction, for an orthographic camera.
+fn ray_setup(camera: &Camera, w: u32, h: u32) -> impl Fn(u32, u32) -> [f64; 3] + Sync {
+    let (r, u, _) = camera.basis();
+    let s = w.min(h) as f64 / (2.0 * camera.radius.max(1e-6));
+    let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+    let t = camera.target;
+    move |x, y| {
+        let dx = (x as f64 + 0.5 - cx) / s;
+        let dy = (cy - (y as f64 + 0.5)) / s;
+        [0, 1, 2].map(|a| t[a] + r[a] * dx + u[a] * dy)
+    }
+}
+
+/// Paint the cut's faces over `frame`: where the ray meets a face nearer
+/// than what is drawn, and `inside(p)`, the pixel takes `color(p)`.
+pub fn paint_faces(
+    frame: &mut Frame,
+    camera: &Camera,
+    clip: &Clip,
+    inside: impl Fn([f64; 3]) -> bool + Sync,
+    color: impl Fn([f64; 3]) -> [u8; 3] + Sync,
+) {
+    let faces = clip.faces();
+    if faces.is_empty() {
+        return;
+    }
+    let (w, h) = (frame.width, frame.height);
+    let origin = ray_setup(camera, w, h);
+    let (_, _, f) = camera.basis();
+    let Frame {
+        rgba, depth, world, ..
+    } = frame;
+    rgba.par_chunks_mut(4 * w as usize)
+        .zip(depth.par_chunks_mut(w as usize))
+        .zip(world.par_chunks_mut(w as usize))
+        .enumerate()
+        .for_each(|(y, ((rgba, depth), world))| {
+            for x in 0..w as usize {
+                let o = origin(x as u32, y as u32);
+                let mut best: Option<(f64, [f64; 3])> = None;
+                for &a in faces {
+                    if f[a].abs() < 1e-9 {
+                        continue;
+                    }
+                    let t = (clip.at[a] - o[a]) / f[a];
+                    let p = [0, 1, 2].map(|k| o[k] + f[k] * t);
+                    if clip.on_face(a, p) && best.is_none_or(|(bt, _)| t < bt) && inside(p) {
+                        best = Some((t, p));
+                    }
+                }
+                if let Some((t, p)) = best
+                    && (t as f32) < depth[x]
+                {
+                    depth[x] = t as f32;
+                    world[x] = p.map(|v| v as f32);
+                    let c = color(p);
+                    rgba[4 * x..4 * x + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                }
+            }
+        });
+}
+
+/// MIP or GLASS of `grid` (window `lo..hi` for grey), with an optional
+/// layer glowing in it, skipping what `clip` takes away.
+#[allow(clippy::too_many_arguments)]
+pub fn raymarch(
+    grid: &Grid,
+    layer: Option<&LayerGrid>,
+    camera: &Camera,
+    w: u32,
+    h: u32,
+    draw: Draw,
+    window: (f32, f32),
+    level: f32,
+    clip: &Clip,
+    background: [u8; 3],
+) -> Frame {
+    let (_, _, f) = camera.basis();
+    let origin = ray_setup(camera, w, h);
+    // Depth range: the grid's corners along the view.
+    let (mut t0, mut t1) = (f64::INFINITY, f64::NEG_INFINITY);
+    for c in grid.corners() {
+        let d: f64 = (0..3).map(|a| (c[a] - camera.target[a]) * f[a]).sum();
+        t0 = t0.min(d);
+        t1 = t1.max(d);
+    }
+    let step = grid.step() * 0.8;
+    let n = (((t1 - t0) / step).ceil() as usize).min(4096);
+    let span = (window.1 - window.0).max(1e-6);
+    let grey = |v: f32| ((v - window.0) / span).clamp(0.0, 1.0);
+    let (wu, hu) = (w as usize, h as usize);
+    let mut rgba = vec![0u8; 4 * wu * hu];
+    let mut depth = vec![f32::INFINITY; wu * hu];
+    let mut world = vec![[0f32; 3]; wu * hu];
+    let at = |p: [f64; 3]| -> (f32, [u8; 4]) {
+        let c = grid.inv.apply(p);
+        match grid.index([
+            c[0].round() as i64,
+            c[1].round() as i64,
+            c[2].round() as i64,
+        ]) {
+            Some(i) => (grid.data[i], layer.map_or([0; 4], |l| l[i])),
+            None => (0.0, [0; 4]),
+        }
+    };
+    rgba.par_chunks_mut(4 * wu)
+        .zip(depth.par_chunks_mut(wu))
+        .zip(world.par_chunks_mut(wu))
+        .enumerate()
+        .for_each(|(y, ((rgba, depth), world))| {
+            for x in 0..wu {
+                let o = origin(x as u32, y as u32);
+                let mut out = [
+                    background[0] as f32,
+                    background[1] as f32,
+                    background[2] as f32,
+                ];
+                let mut hit: Option<(f64, [f64; 3])> = None;
+                match draw {
+                    Draw::Mip => {
+                        let (mut best, mut glow, mut gs) = (f32::NEG_INFINITY, [0u8; 4], 0u8);
+                        for k in 0..n {
+                            let t = t0 + (k as f64 + 0.5) * step;
+                            let p = [0, 1, 2].map(|a| o[a] + f[a] * t);
+                            if clip.removed(p) {
+                                continue;
+                            }
+                            let (v, l) = at(p);
+                            if v > best {
+                                best = v;
+                                hit = Some((t, p));
+                            }
+                            if l[3] > gs {
+                                gs = l[3];
+                                glow = l;
+                            }
+                        }
+                        if best > window.0 {
+                            let g = grey(best) * 255.0;
+                            out = [g; 3];
+                        } else {
+                            hit = None;
+                        }
+                        if gs > 0 {
+                            let a = 0.45 + 0.4 * (gs as f32 / 255.0);
+                            for c in 0..3 {
+                                out[c] = out[c] * (1.0 - a) + glow[c] as f32 * a;
+                            }
+                        }
+                    }
+                    _ => {
+                        // GLASS, front to back.
+                        let (mut acc, mut alpha) = ([0f32; 3], 0f32);
+                        let soft = (level * 0.5, level * 1.5);
+                        for k in 0..n {
+                            let t = t0 + (k as f64 + 0.5) * step;
+                            let p = [0, 1, 2].map(|a| o[a] + f[a] * t);
+                            if clip.removed(p) {
+                                continue;
+                            }
+                            let (v, l) = at(p);
+                            let (c, a) = if l[3] > 0 {
+                                ([l[0] as f32, l[1] as f32, l[2] as f32], 0.35)
+                            } else {
+                                let a = ((v - soft.0) / (soft.1 - soft.0).max(1e-6))
+                                    .clamp(0.0, 1.0)
+                                    * 0.035;
+                                ([grey(v) * 255.0; 3], a)
+                            };
+                            if a <= 0.0 {
+                                continue;
+                            }
+                            for j in 0..3 {
+                                acc[j] += (1.0 - alpha) * a * c[j];
+                            }
+                            alpha += (1.0 - alpha) * a;
+                            if hit.is_none() && alpha > 0.3 {
+                                hit = Some((t, p));
+                            }
+                            if alpha > 0.97 {
+                                break;
+                            }
+                        }
+                        for j in 0..3 {
+                            out[j] = acc[j] + (1.0 - alpha) * out[j];
+                        }
+                    }
+                }
+                rgba[4 * x..4 * x + 4].copy_from_slice(&[
+                    out[0] as u8,
+                    out[1] as u8,
+                    out[2] as u8,
+                    255,
+                ]);
+                if let Some((t, p)) = hit {
+                    depth[x] = t as f32;
+                    world[x] = p.map(|v| v as f32);
+                }
+            }
+        });
+    Frame {
+        width: w,
+        height: h,
+        rgba,
+        depth,
+        world,
+        label: vec![0; wu * hu],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vb_core::Volume;
+
+    /// A bright ball of radius 10 voxels in a dark 40³ box (1 mm voxels).
+    fn ball() -> Volume<f32> {
+        let n = 40u32;
+        let mut data = Vec::new();
+        for z in 0..n {
+            for y in 0..n {
+                for x in 0..n {
+                    let d = ((x as f32 - 20.0).powi(2)
+                        + (y as f32 - 20.0).powi(2)
+                        + (z as f32 - 20.0).powi(2))
+                    .sqrt();
+                    data.push(if d < 10.0 { 100.0 } else { 5.0 });
+                }
+            }
+        }
+        Volume {
+            dims: Dims([n, n, n]),
+            affine: Affine::IDENTITY,
+            data,
+        }
+    }
+
+    fn camera() -> Camera {
+        Camera {
+            target: [20.0, 20.0, 20.0],
+            yaw: 0.7,
+            pitch: 0.4,
+            radius: 25.0,
+        }
+    }
+
+    #[test]
+    fn the_grid_keeps_within_its_budget_and_finds_the_head() {
+        let v = ball();
+        let g = Grid::sample(&v, 9000);
+        assert!(g.data.len() <= 9000, "{}", g.data.len());
+        assert!(
+            g.auto_level > 5.0 && g.auto_level < 100.0,
+            "{}",
+            g.auto_level
+        );
+        // World positions still line up.
+        assert_eq!(g.at_world([20.0, 20.0, 20.0]), 100.0);
+        assert_eq!(g.at_world([1.0, 1.0, 1.0]), 5.0);
+    }
+
+    #[test]
+    fn the_iso_surface_of_a_ball_is_closed_and_round() {
+        let v = ball();
+        let g = Grid::sample(&v, 1 << 20);
+        let m = iso_surface(&g, g.auto_level);
+        assert!(m.triangle_count() > 500);
+        let f = vb_mesh::render(m.chunks(), &camera(), 100, 100, [0; 3], |_, _, _| [200; 3]);
+        // A disc of radius ~10 mm in a 50 mm view: about π·20² px of 100².
+        let cover = f.covered() as f64;
+        assert!((900.0..1600.0).contains(&cover), "{cover}");
+    }
+
+    #[test]
+    fn mip_shows_the_ball_and_glass_lets_a_layer_glow() {
+        let v = ball();
+        let g = Grid::sample(&v, 1 << 20);
+        let clip = Clip::new(Cut::Off, [20.0; 3], &camera(), 2);
+        let f = raymarch(
+            &g,
+            None,
+            &camera(),
+            100,
+            100,
+            Draw::Mip,
+            (0.0, 100.0),
+            g.auto_level,
+            &clip,
+            [0; 3],
+        );
+        let centre = 4 * (50 * 100 + 50);
+        assert_eq!(
+            f.rgba[centre], 255,
+            "the ball is the brightest along the ray"
+        );
+        assert!(f.depth[50 * 100 + 50].is_finite());
+        let layer = layer_grid(&g, |p| {
+            let d = (0..3).map(|a| (p[a] - 20.0).powi(2)).sum::<f64>().sqrt();
+            (d < 3.0).then_some(([255, 0, 0], 1.0))
+        });
+        let f = raymarch(
+            &g,
+            Some(&layer),
+            &camera(),
+            100,
+            100,
+            Draw::Glass,
+            (0.0, 100.0),
+            g.auto_level,
+            &clip,
+            [0; 3],
+        );
+        let px = &f.rgba[centre..centre + 3];
+        assert!(px[0] > px[1] + 30, "red glows through the glass: {px:?}");
+    }
+
+    #[test]
+    fn a_corner_cut_takes_the_octant_facing_the_camera_and_shows_the_slices() {
+        let cam = camera();
+        let clip = Clip::new(Cut::Corner, [20.0; 3], &cam, 2);
+        let (_, _, f) = cam.basis();
+        let toward = [0, 1, 2].map(|a| 20.0 - f[a] * 5.0);
+        let behind = [0, 1, 2].map(|a| 20.0 + f[a] * 5.0);
+        assert!(clip.removed(toward));
+        assert!(!clip.removed(behind));
+        let v = ball();
+        let g = Grid::sample(&v, 1 << 20);
+        let m = iso_surface(&g, g.auto_level);
+        let removed = |p: [f32; 3]| clip.removed(p.map(f64::from));
+        let mut frame = vb_mesh::render_clipped(
+            m.chunks(),
+            &cam,
+            100,
+            100,
+            [0; 3],
+            |_, _, _| [200; 3],
+            Some(&removed),
+        );
+        paint_faces(
+            &mut frame,
+            &cam,
+            &clip,
+            |p| g.at_world(p) >= g.auto_level,
+            |_| [9, 99, 9],
+        );
+        // The middle of the view looks straight into the cut.
+        let centre = 4 * (50 * 100 + 50);
+        assert_eq!(&frame.rgba[centre..centre + 3], &[9, 99, 9]);
+        let p = frame.pick(50, 50).unwrap();
+        assert!(
+            (0..3).any(|a| (p[a] - 20.0).abs() < 0.6),
+            "on a face through the crosshair: {p:?}"
+        );
+    }
+
+    #[test]
+    fn half_takes_the_side_of_the_main_plane_toward_the_eye() {
+        let cam = camera();
+        let clip = Clip::new(Cut::Half, [20.0; 3], &cam, 2);
+        let up = clip.away[2];
+        assert!(clip.removed([20.0, 20.0, 20.0 + up]));
+        assert!(!clip.removed([20.0, 20.0, 20.0 - up]));
+    }
+}

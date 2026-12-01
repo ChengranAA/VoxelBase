@@ -179,6 +179,19 @@ impl VoxelBase {
                 this.pair_with(i, cx);
             }))
         });
+        // The same file from every subject (board Volume3D 03 A).
+        let side = self.subjects_offered(i);
+        let subjects = item(
+            "fm-subjects".into(),
+            self.tr("在所有被试里并排", "Side by side in every subject"),
+            side,
+        )
+        .when(side, |d| {
+            d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.close_file_menu();
+                this.subjects_side_by_side(i, cx);
+            }))
+        });
         let export = item(
             "fm-export".into(),
             self.tr("导出为 …", "Export as …"),
@@ -249,6 +262,7 @@ impl VoxelBase {
             .child(open)
             .child(add_layer)
             .child(compare)
+            .child(subjects)
             .child(export)
             .children(assign)
             .child(div().h(px(1.0)).mx(px(6.0)).my(px(2.0)).bg(line(0.10)))

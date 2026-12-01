@@ -171,6 +171,26 @@ impl VoxelBase {
             ShellCmd::InstaCorrRun if self.corr.is_none() || self.corr_runs().len() < 2 => {
                 Some(vb_app::i18n::tr("需要另一个功能像", "Needs another run"))
             }
+            ShellCmd::Subjects
+                if self.viewer.subjects.is_none()
+                    && !self
+                        .current_entry()
+                        .is_some_and(|i| self.subjects_offered(i)) =>
+            {
+                Some(vb_app::i18n::tr(
+                    "需要其他被试的同一个文件",
+                    "Needs the same file in other subjects",
+                ))
+            }
+            ShellCmd::SubjectsClose if self.viewer.subjects.is_none() => {
+                Some(vb_app::i18n::tr("没有并排的被试", "Nothing side by side"))
+            }
+            ShellCmd::Draw3d(vb_app::volume3d::Draw::Seg)
+                if self.viewer.seg.labels.allocated_bricks() == 0
+                    && self.viewer.meshes.is_empty() =>
+            {
+                Some(vb_app::i18n::tr("需要分割", "Needs a segmentation"))
+            }
             _ => None,
         }
     }

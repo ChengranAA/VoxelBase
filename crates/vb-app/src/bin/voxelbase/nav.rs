@@ -1565,7 +1565,12 @@ impl VoxelBase {
         };
         let opens = e.class.opens();
         let table = e.class == vb_app::files::Class::Table;
-        row.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        row.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            // ⌘-click: the file joins the side-by-side grid or leaves it
+            // (board Volume3D 03 C).
+            if ev.modifiers().platform && opens && this.subjects_pick(i, cx) {
+                return;
+            }
             if table {
                 let t = this.tr(
                     "这个表格属于时间抽屉（P2），时间抽屉的设计确认后接入。",

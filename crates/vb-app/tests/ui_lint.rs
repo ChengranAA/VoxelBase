@@ -3643,3 +3643,152 @@ fn a_map_on_the_surface() {
     }
     report(problems);
 }
+
+/// The same file from every subject, side by side (board Volume3D 03):
+/// the file ⋯ menu lays out every subject's T1w; a name makes its cell
+/// large; another layout leaves the grid and its glyph brings it back;
+/// × closes it.
+#[test]
+fn the_same_file_in_every_subject() {
+    if !enabled() {
+        return;
+    }
+    let dir = scratch("subjects");
+    let root = dir.join("ds-subjects");
+    std::fs::write(
+        {
+            std::fs::create_dir_all(&root).unwrap();
+            root.join("dataset_description.json")
+        },
+        r#"{"Name": "Subjects", "BIDSVersion": "1.8.0"}"#,
+    )
+    .unwrap();
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    for k in 1..=4 {
+        let anat = root.join(format!("sub-0{k}/anat"));
+        std::fs::create_dir_all(&anat).unwrap();
+        let mut v = img.clone();
+        for x in &mut v.data {
+            *x *= 0.8 + 0.1 * k as f32;
+        }
+        vb_core::nifti::write_volume(anat.join(format!("sub-0{k}_T1w.nii.gz")), &v).unwrap();
+    }
+    let gallery = std::env::var_os("VB_GALLERY").map(PathBuf::from);
+    let mut problems = Vec::new();
+    for (size, lang) in sizes([(1440, 900), (1024, 700)])
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let run = scratch_lang(&format!("subjects-{}x{}", size.0, size.1), lang);
+        let ctx = format!("subjects {}x{} {lang}", size.0, size.1);
+        let app = App::launch(size, &[root.to_str().unwrap()], &run);
+        app.settle();
+        let d = app.after(|a| {
+            a.key("grave");
+            a.rest();
+        });
+        let Some(b) = d
+            .of("Button")
+            .find(|p| p.id.starts_with("file-more-"))
+            .map(|p| p.b)
+        else {
+            problems.push(format!("{ctx}: no ⋯ on any navigator row"));
+            continue;
+        };
+        let (x, y) = b.centre();
+        let m = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        let Some(b) = m.button("fm-subjects").map(|p| p.b) else {
+            problems.push(format!(
+                "{ctx}: no SIDE BY SIDE IN EVERY SUBJECT in the file menu"
+            ));
+            continue;
+        };
+        let (x, y) = b.centre();
+        app.after(|a| a.click(x, y));
+        // Close the navigator so the grid has the room.
+        app.after(|a| a.key("grave"));
+        let mut d = app.settle();
+        for _ in 0..30 {
+            if d.button("subject-3").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        problems.extend(lint(&d, &format!("{ctx} · subjects")));
+        let names = (0..6)
+            .filter(|i| d.button(&format!("subject-{i}")).is_some())
+            .count();
+        if names != 4 {
+            problems.push(format!("{ctx}: {names} subjects side by side, not 4"));
+        }
+        if let Some(out) = &gallery {
+            std::fs::create_dir_all(out).unwrap();
+            app.capture()
+                .save_png(out.join(format!("subjects-{}x{}-{lang}.png", size.0, size.1)))
+                .unwrap();
+        }
+        // A name makes its cell large.
+        if let Some(b) = d.button("subject-2").map(|p| p.b) {
+            let (x, y) = b.centre();
+            let f = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            problems.extend(lint(&f, &format!("{ctx} · one cell large")));
+            let w = |d: &Dump, id: &str| d.button(id).map_or(0.0, |p| p.b.w);
+            if w(&f, "subject-2") <= w(&f, "subject-0") {
+                problems.push(format!("{ctx}: the clicked cell did not grow"));
+            }
+            if let Some(out) = &gallery {
+                app.capture()
+                    .save_png(out.join(format!("subjects-focus-{}x{}-{lang}.png", size.0, size.1)))
+                    .unwrap();
+            }
+        }
+        // Another layout leaves the grid; its glyph brings it back.
+        // (The bar opens as it is hovered: a click can land before it has.)
+        let mut q = app.settle();
+        for _ in 0..3 {
+            if !app.pick_layout("2×2") {
+                problems.push(format!("{ctx}: no 2×2 in the layout bar"));
+                break;
+            }
+            q = app.after(|a| a.rest());
+            if q.button("subject-0").is_none() {
+                break;
+            }
+        }
+        if q.button("subject-0").is_some() {
+            problems.push(format!("{ctx}: the grid stayed after choosing 2×2"));
+        }
+        if !app.pick_layout("subjects") {
+            problems.push(format!("{ctx}: no SUBJECTS glyph after leaving the grid"));
+        }
+        let back = app.after(|a| a.rest());
+        if back.button("subject-0").is_none() {
+            problems.push(format!(
+                "{ctx}: the SUBJECTS glyph did not bring the grid back"
+            ));
+        }
+        // × closes it and the glyph goes.
+        if let Some(b) = back.button("subjects-close").map(|p| p.b) {
+            let (x, y) = b.centre();
+            let c = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            if c.button("subject-0").is_some() {
+                problems.push(format!("{ctx}: × left the grid"));
+            }
+            if app.pick_layout("subjects") {
+                problems.push(format!("{ctx}: the SUBJECTS glyph stayed after ×"));
+            }
+        } else {
+            problems.push(format!("{ctx}: no × over the grid"));
+        }
+    }
+    report(problems);
+}

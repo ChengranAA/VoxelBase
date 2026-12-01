@@ -43,10 +43,14 @@ mod screenshot;
 mod start;
 #[path = "voxelbase/start_motion.rs"]
 mod start_motion;
+#[path = "voxelbase/subjects_ui.rs"]
+mod subjects_ui;
 #[path = "voxelbase/transition.rs"]
 mod transition;
 #[path = "voxelbase/ui.rs"]
 mod ui;
+#[path = "voxelbase/view3d_ui.rs"]
+mod view3d_ui;
 #[path = "voxelbase/workspace_menu.rs"]
 mod workspace_menu;
 
@@ -651,7 +655,7 @@ impl VoxelBase {
                 self.top_inset,
                 timeline,
             )
-            .arranged(self.arrangement, self.layout_main())
+            .arranged(self.shown_arrangement(), self.layout_main())
             .without_surface(
                 !self.surface_in_layout(),
                 self.layout_main()
@@ -951,6 +955,11 @@ impl VoxelBase {
 
     /// Divide the view area another way (the header's layout bar).
     pub(crate) fn set_arrangement(&mut self, a: vb_app::Arrangement, cx: &mut Context<Self>) {
+        // Another layout leaves the subjects' grid (its glyph stays).
+        if self.subjects_leave() && self.arrangement == a {
+            cx.notify();
+            return;
+        }
         if self.arrangement == a {
             return;
         }
@@ -1341,14 +1350,6 @@ impl VoxelBase {
             }
             (_, _, "y") => v.toggle_layers(),
             (_, _, "s") => {
-                if !self.surface_drawable() {
-                    let t = self.tr(
-                        "没有可画的表面：载入分割或网格（L）后 3D 会自己出现。",
-                        "Nothing to draw in 3D: load a segmentation or a mesh (L) and 3D appears by itself.",
-                    );
-                    self.show_toast(t.into(), false, cx);
-                    return true;
-                }
                 self.viewer.surface.shown = !self.viewer.surface.shown;
             }
             (_, _, "r") => v.surface.reset_camera(),
@@ -2842,6 +2843,13 @@ impl VoxelBase {
         use vb_app::Coloring;
         let v = &self.viewer;
         let mode = v.surface_coloring();
+        let rows3d = self.view3d_rows(cx);
+        if v.draw_3d() != vb_app::volume3d::Draw::Seg {
+            // Drawn from the image: no label colouring, no topology.
+            return ui::card()
+                .child(ui::section_head("3d", None))
+                .child(div().px(px(14.0)).pb(px(12.0)).child(rows3d));
+        }
         let mut seg = |id: &'static str, label: &'static str, m: Coloring| {
             ui::segment(id, label, mode == m)
                 .on_click(Self::act(cx, move |v| v.set_surface_coloring(m)))
@@ -2852,6 +2860,7 @@ impl VoxelBase {
             .flex()
             .flex_col()
             .gap(px(12.0))
+            .child(rows3d)
             .child({
                 let (a, b, d) = (
                     seg("col-lab", "LABELS", Coloring::Labels),
@@ -4485,17 +4494,10 @@ impl VoxelBase {
         self.dirty = true;
     }
 
-    /// Whether 3D has anything to draw: a segmentation loaded or being
-    /// drawn, or a mesh (Views 03 A). Without, 3D takes no frame.
-    fn surface_drawable(&self) -> bool {
-        !self.only_looking()
-            || !self.viewer.meshes.is_empty()
-            || self.viewer.surface.triangle_count() > 0
-    }
-
-    /// The 3D view has a frame: wanted (S) and something to draw.
+    /// The 3D view has a frame: wanted (S). Without a segmentation it
+    /// draws the image (board Volume3D).
     fn surface_in_layout(&self) -> bool {
-        self.viewer.surface.shown && self.surface_drawable()
+        self.viewer.surface.shown
     }
 
     /// Only looking: navigating, no segmentation loaded or being drawn.
@@ -5094,6 +5096,11 @@ impl VoxelBase {
                         .get(self.viewer.current_overlay)
                         .map_or_else(String::new, |l| l.name.clone()),
                 },
+                None if self.viewer.surface.shown
+                    && self.viewer.draw_3d() != vb_app::volume3d::Draw::Seg =>
+                {
+                    self.view3d_head()
+                }
                 None if self.viewer.surface.shown => {
                     let t = self.viewer.surface.triangle_count();
                     let which = match self.viewer.surface.label_set() {
@@ -5392,6 +5399,7 @@ impl VoxelBase {
             }
         }
         out.extend(self.minimaps_overlay(layout, cx));
+        out.extend(self.subjects_captions(layout, cx));
         out
     }
 
