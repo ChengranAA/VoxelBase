@@ -429,11 +429,14 @@ impl VoxelBase {
         let footer = ui::probe(div(), ui::Probe::Region, "start-footer")
             .h(px(30.0))
             .flex_none()
-            .px(px(14.0))
+            .pl(px(4.0))
+            .pr(px(14.0))
             .flex()
             .items_center()
             .gap(px(18.0))
             .text_color(c(TEXT_3))
+            // Language and motion (the rail's menu; the start page has no rail).
+            .child(div().mr(px(-10.0)).child(self.start_menu_button(cx)))
             .child(ui::mono(
                 format!("voxelbase {}", env!("CARGO_PKG_VERSION")),
                 11.0,
@@ -475,6 +478,7 @@ impl VoxelBase {
             .rounded(px(8.0))
             .w(px(recent_width))
             .flex_none()
+            .min_h_0()
             .p(px(14.0))
             .flex()
             .flex_col()
@@ -505,9 +509,19 @@ impl VoxelBase {
                 )),
             ));
         }
+        // More entries than fit: the list scrolls under its title.
+        let mut list = ui::probe(div(), ui::Probe::Scroll, "start-recent-list")
+            .id("start-recent-list")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(8.0));
         for (k, r) in self.recents.iter().enumerate() {
             let p = r.path.clone();
-            recent = recent.child(
+            list = list.child(
                 ui::hit(SharedId(format!("recent-{k}")))
                     .p(px(12.0))
                     .flex()
@@ -577,6 +591,9 @@ impl VoxelBase {
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.open_path(&p, cx)),
                     ),
             );
+        }
+        if !self.recents.is_empty() {
+            recent = recent.child(list);
         }
         recent
     }

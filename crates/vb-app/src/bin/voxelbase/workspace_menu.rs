@@ -143,9 +143,18 @@ impl VoxelBase {
     }
 
     pub(super) fn workspace_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        self.menu_button(32.0, cx)
+    }
+
+    /// The same menu from the start page's footer (it has no rail).
+    pub(super) fn start_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        self.menu_button(26.0, cx)
+    }
+
+    fn menu_button(&self, side: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let label = self.tr("工作区菜单", "Workspace menu");
         self.menu_control("workspace-menu", cx)
-            .size(px(32.0))
+            .size(px(side))
             .flex()
             .flex_none()
             .items_center()
@@ -165,7 +174,7 @@ impl VoxelBase {
         layout: &Layout,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        if !self.workspace_menu_open || self.start {
+        if !self.workspace_menu_open {
             return None;
         }
         let option = |app: &Self, cx: &mut Context<Self>, id, label, selected| {
@@ -243,6 +252,15 @@ impl VoxelBase {
         };
         let scale = self.scale as f32;
         let rail = layout.rail;
+        // From the rail's foot; on the start page, above its footer.
+        let (left, bottom) = if self.start {
+            (px(16.0), px(44.0))
+        } else {
+            (
+                px((rail.x + rail.w) as f32 / scale + 8.0),
+                px((self.frame_size.1 - rail.y - rail.h) as f32 / scale),
+            )
+        };
         Some(
             div()
                 .absolute()
@@ -268,8 +286,8 @@ impl VoxelBase {
                         .id("workspace-menu-panel")
                         .occlude()
                         .absolute()
-                        .left(px((rail.x + rail.w) as f32 / scale + 8.0))
-                        .bottom(px((self.frame_size.1 - rail.y - rail.h) as f32 / scale))
+                        .left(left)
+                        .bottom(bottom)
                         .w(px(260.0))
                         .p(px(12.0))
                         .flex()
@@ -297,23 +315,24 @@ impl VoxelBase {
                                 .text_color(c(TEXT_3))
                                 .child(ui::prose(hint)),
                         )
-                        .child(div().h(px(1.0)).bg(line(0.12)))
-                        .child(
-                            self.menu_control("wm-start", cx)
-                                .h(px(30.0))
-                                .flex()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(self.menu_dots("wm-start", 3, false))
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .child(self.tr("返回起始页", "Return to Start")),
-                                )
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.request_start(cx)
-                                })),
-                        ),
+                        .when(!self.start, |d| {
+                            d.child(div().h(px(1.0)).bg(line(0.12))).child(
+                                self.menu_control("wm-start", cx)
+                                    .h(px(30.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(self.menu_dots("wm-start", 3, false))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .child(self.tr("返回起始页", "Return to Start")),
+                                    )
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.request_start(cx)
+                                    })),
+                            )
+                        }),
                 ),
         )
     }

@@ -1178,6 +1178,25 @@ fn the_start_screen() {
             // The background moves, so the gutters are not checked here;
             // the room in its buttons is.
             problems.extend(lint_room(&d, &app.capture(), &ctx));
+            // The settings menu from the footer (the start page has no
+            // rail); no "Return to Start" there.
+            if let Some(b) = d.button("workspace-menu").map(|p| p.b) {
+                let (x, y) = b.centre();
+                let m = app.after(|a| {
+                    a.click(x, y);
+                    a.rest();
+                });
+                if m.of("Float").all(|p| p.id != "workspace-menu") {
+                    problems.push(format!("{ctx}: the footer's ⋯ opened no settings menu"));
+                }
+                if m.button("wm-start").is_some() {
+                    problems.push(format!("{ctx}: Return to Start on the start page"));
+                }
+                problems.extend(lint(&m, &format!("{ctx} · settings")));
+                app.after(|a| a.key("Escape"));
+            } else {
+                problems.push(format!("{ctx}: no settings menu in the footer"));
+            }
         }
     }
     report(problems);
