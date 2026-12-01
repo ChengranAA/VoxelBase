@@ -60,6 +60,11 @@ if [ -n "${VB_LINT_REV:-}" ]; then
 else
     rsync -a --exclude target --exclude .git "$root/" "$snap/"
 fi
+# Fresh times on every copied file: the build cache (the vb-target volume)
+# is shared, and git archive stamps files with the commit's time, rsync
+# with the working tree's, so cargo could take an older copy for built and
+# test a stale binary.
+find "$snap" -type f -exec touch {} +
 # Varied real data (crates/vb-core/examples/real_variants.rs), when made.
 real=()
 if [ -d "$root/target/real-variants" ]; then
