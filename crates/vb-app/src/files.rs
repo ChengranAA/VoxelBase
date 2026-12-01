@@ -27,6 +27,7 @@ use vb_core::nifti::file_stem;
 pub fn is_image_file(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| file_stem(&name.to_string_lossy()).is_some())
+        || crate::volumes::is_other_volume(path)
         || dicom::looks_like_dicom(path)
 }
 
@@ -160,6 +161,16 @@ impl Issue {
         }
     }
 
+    /// A format recognised by name but not read yet.
+    pub fn not_yet(format: &'static str) -> Self {
+        let _ = format;
+        Issue {
+            word: "UNSUPPORTED",
+            zh: "这种格式已能识别，但还不能读取。请先在原软件里导出为 NIfTI。", // i18n: paired with `en` below
+            en: "This format is recognised but cannot be read yet. Export it as NIfTI in its own software first.",
+        }
+    }
+
     pub fn unsupported_color() -> Self {
         Issue {
             word: "UNSUPPORTED",
@@ -289,10 +300,29 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
+/// The name of a non-NIfTI volume without its extension (`stats+orig`
+/// for an AFNI `.HEAD`, `T1` for `T1.mgz`).
+fn other_stem(file: &str) -> Option<String> {
+    let lower = file.to_ascii_lowercase();
+    for ext in [
+        ".nii.gz", ".mif.gz", ".hdr.gz", ".mnc.gz", ".head", ".nrrd", ".nhdr", ".mha", ".mhd",
+        ".hdr", ".mif", ".mgz", ".mgh", ".vmr", ".vtc", ".vmp", ".srf", ".smp", ".mnc", ".par",
+    ] {
+        if lower.ends_with(ext) {
+            return Some(file[..file.len() - ext.len()].to_string());
+        }
+    }
+    None
+}
+
 /// Meshes and GIfTI files by extension: OBJ / STL / `.surf.gii` meshes,
-/// `.func.gii` / `.shape.gii` maps, `.label.gii` labels.
+/// `.func.gii` / `.shape.gii` maps, `.label.gii` labels; and run tables
+/// (`_events.tsv`, confounds) for the time drawer.
 pub fn mesh_class(path: &Path) -> Option<Class> {
     let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if crate::tables::is_run_table(path) {
+        return Some(Class::Table);
+    }
     if name.ends_with(".obj") || name.ends_with(".stl") || name.ends_with(".surf.gii") {
         Some(Class::Mesh)
     } else if name.ends_with(".func.gii") || name.ends_with(".shape.gii") {
@@ -355,9 +385,19 @@ pub struct Entry {
     pub segmentations: Vec<Segmentation>,
     pub source: Source,
     pub class: Class,
+    /// Why it cannot be opened, for files that are not DICOM (formats
+    /// recognised but not read yet).
+    pub unreadable: Option<Issue>,
 }
 
 impl Entry {
+    /// Why the entry cannot be opened, if it cannot.
+    pub fn issue(&self) -> Option<&Issue> {
+        self.unreadable
+            .as_ref()
+            .or(self.dicom.as_ref().and_then(|s| s.issue.as_ref()))
+    }
+
     /// Our saved edits for this image, if any.
     pub fn edited(&self) -> Option<&Segmentation> {
         self.segmentations.iter().find(|s| s.ours)
@@ -515,16 +555,81 @@ impl Workspace {
             path.file_name()
                 .is_some_and(|name| file_stem(&name.to_string_lossy()).is_some())
                 || mesh_class(path).is_some()
+                || crate::volumes::is_other_volume(path)
+                || crate::volumes::unsupported(path).is_some()
         });
         let mut images = Vec::new();
         let mut segs: Vec<(PathBuf, Name, String, bool)> = Vec::new();
         for (path, bytes) in files {
             let rel = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
             let file = path.file_name().unwrap().to_string_lossy().to_string();
+            // Other volume formats (MGZ, NRRD, MetaImage, Analyze, AFNI,
+            // MRtrix) open like NIfTI; formats recognised but not read
+            // yet are listed with their reason.
+            let other = crate::volumes::is_other_volume(&path);
+            let unknown = file_stem(&file).is_none() && mesh_class(&path).is_none();
+            if (other || unknown)
+                && let Some(stem) = other_stem(&file)
+            {
+                let unreadable = crate::volumes::unsupported(&path);
+                let class = match crate::volumes::frames(&path) {
+                    Some(n) if n > 1 && unreadable.is_none() => Class::Series4d,
+                    _ => Class::Volume,
+                };
+                let name = Name::parse(&format!("{stem}.nii")).unwrap_or(Name {
+                    stem: stem.clone(),
+                    ..Name::default()
+                });
+                let derivative = bids && rel.starts_with("derivatives");
+                let pipeline = rel
+                    .components()
+                    .nth(1)
+                    .map(|c| c.as_os_str().to_string_lossy().to_string())
+                    .unwrap_or_default();
+                images.push(Entry {
+                    subject: if bids {
+                        name.get("sub").unwrap_or("").to_string()
+                    } else {
+                        String::new()
+                    },
+                    session: if bids {
+                        name.get("ses").unwrap_or("").to_string()
+                    } else {
+                        String::new()
+                    },
+                    group: if bids {
+                        rel.parent()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    } else {
+                        rel.parent()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    },
+                    name,
+                    path,
+                    rel,
+                    bytes,
+                    dicom: None,
+                    segmentations: Vec::new(),
+                    source: if derivative {
+                        Source::Pipeline(pipeline)
+                    } else if bids {
+                        Source::Raw
+                    } else {
+                        Source::Loose
+                    },
+                    class,
+                    unreadable,
+                });
+                continue;
+            }
             // Meshes and GIfTI surfaces, maps and labels: added as layers.
             if let Some(class) = mesh_class(&path) {
                 let stem = file
                     .trim_end_matches(".gii")
+                    .trim_end_matches(".tsv")
                     .rsplit_once('.')
                     .map_or(file.as_str(), |(s, _)| s)
                     .to_string();
@@ -575,6 +680,7 @@ impl Workspace {
                         Source::Loose
                     },
                     class,
+                    unreadable: None,
                 });
                 continue;
             }
@@ -622,6 +728,7 @@ impl Workspace {
                             segmentations: Vec::new(),
                             source: Source::Pipeline(pipeline),
                             class,
+                            unreadable: None,
                         });
                     }
                     continue;
@@ -648,6 +755,7 @@ impl Workspace {
                 (String::new(), String::new(), dir)
             };
             let class = nifti_class(&path, &name, bids);
+            let unreadable = crate::volumes::unsupported(&path);
             images.push(Entry {
                 path,
                 rel,
@@ -659,6 +767,7 @@ impl Workspace {
                 dicom: None,
                 segmentations: Vec::new(),
                 source: if bids { Source::Raw } else { Source::Loose },
+                unreadable,
                 class,
             });
         }
@@ -837,6 +946,7 @@ impl Workspace {
                     dicom: Some(series),
                     segmentations,
                     source: Source::Dicom,
+                    unreadable: None,
                 }
             })
             .collect();
@@ -1233,6 +1343,7 @@ pub fn freesurfer_entries(root: &Path, dir: &Path, sub: &str) -> Vec<Entry> {
             segmentations: Vec::new(),
             source: Source::FreeSurfer,
             class,
+            unreadable: None,
             path,
         });
     };
@@ -1934,6 +2045,55 @@ mod tests {
         let (_, target) = Workspace::for_input(&root).unwrap();
         assert_eq!(target, root.join("sub-01/anat/sub-01_T2w.nii.gz"));
         assert!(natural_cmp("run-2", "run-10").is_lt());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn other_volume_formats_list_and_open() {
+        let root = tmp("formats");
+        let ramp: Vec<u8> = (0..12i16).flat_map(|v| v.to_le_bytes()).collect();
+        let mut nrrd = b"NRRD0004\ntype: short\ndimension: 3\nspace: RAS\nsizes: 3 2 2\nspace directions: (1,0,0) (0,1,0) (0,0,1)\nencoding: raw\n\n".to_vec();
+        nrrd.extend(&ramp);
+        std::fs::write(root.join("T1.nrrd"), nrrd).unwrap();
+        let head = "type = integer-attribute\nname = DATASET_DIMENSIONS\ncount = 3\n 3 2 2\n\ntype = integer-attribute\nname = DATASET_RANK\ncount = 2\n 3 2\n\ntype = integer-attribute\nname = BRICK_TYPES\ncount = 2\n 1 1\n\ntype = string-attribute\nname = BRICK_LABS\ncount = 12\n'Coef~Tstat~\n\ntype = float-attribute\nname = IJK_TO_DICOM_REAL\ncount = 12\n 1 0 0 0 0 1 0 0 0 0 1 0\n";
+        std::fs::write(root.join("stats+orig.HEAD"), head).unwrap();
+        let mut brik = ramp.clone();
+        brik.extend(ramp.iter().map(|b| b.wrapping_mul(2)));
+        std::fs::write(root.join("stats+orig.BRIK"), brik).unwrap();
+        touch(&root.join("anat.vmr"));
+        touch(&root.join("sub.dscalar.nii"));
+        let ws = Workspace::scan(&root);
+        let find = |stem: &str| ws.images.iter().find(|e| e.name.stem == stem).unwrap();
+        assert_eq!(
+            ws.images.len(),
+            4,
+            "{:?}",
+            ws.images.iter().map(|e| &e.name.stem).collect::<Vec<_>>()
+        );
+        assert_eq!(find("T1").class, Class::Volume);
+        assert!(find("T1").issue().is_none());
+        assert_eq!(find("stats+orig").class, Class::Series4d);
+        assert_eq!(find("anat").issue().map(|i| i.word), Some("UNSUPPORTED"));
+        assert_eq!(
+            find("sub.dscalar").issue().map(|i| i.word),
+            Some("UNSUPPORTED")
+        );
+        // Opening: NRRD as a volume; the unsupported file says why.
+        let t1 = find("T1");
+        let doc = crate::open::open_entry(&t1.path, Some(t1), None, false, None, |_| {}).unwrap();
+        assert_eq!(doc.viewer.image.dims(), vb_core::Dims([3, 2, 2]));
+        let vmr = find("anat");
+        assert!(crate::open::open_entry(&vmr.path, Some(vmr), None, false, None, |_| {}).is_err());
+        // The AFNI statistic sub-brick becomes the layer.
+        let layer = crate::overlays::Layer::open(&root.join("stats+orig.HEAD")).unwrap();
+        assert_eq!(layer.volume.data[1], 2.0);
+        assert_eq!(layer.name, "stats+orig");
+        let info = crate::fileinfo::describe(Some(&ws), Some(t1), &t1.path, None);
+        assert!(
+            info.fields
+                .iter()
+                .any(|f| f.key == "FORMAT" && f.value == "NRRD")
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 }

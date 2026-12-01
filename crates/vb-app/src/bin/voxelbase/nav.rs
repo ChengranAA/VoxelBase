@@ -634,8 +634,10 @@ impl VoxelBase {
             let mut w = vb_app::watch::Watch::default();
             let start = std::time::Instant::now(); // clock: real
             while !watching.load(Ordering::Relaxed) {
-                if w.observe(vb_app::watch::snapshot(&root), start.elapsed().as_secs_f64())
-                    && tx.send(()).is_err()
+                if w.observe(
+                    vb_app::watch::snapshot(&root),
+                    start.elapsed().as_secs_f64(),
+                ) && tx.send(()).is_err()
                 {
                     break;
                 }
@@ -1250,7 +1252,7 @@ impl VoxelBase {
         let dicom_row = e.dicom.is_some();
         // A series that cannot be opened: reference grey, one word at the
         // end; the sentence is in the tooltip (and on the 08 FILE page).
-        let issue = e.dicom.as_ref().and_then(|s| s.issue.clone());
+        let issue = e.issue().cloned();
         let path = e.path.clone();
         let mut row = ui::hit(SharedId(format!("file-{i}")))
             .group(SharedString::from(format!("file-{i}")))
@@ -1317,7 +1319,9 @@ impl VoxelBase {
                     .into_any_element(),
                 // Size and OPEN > only on hover.
                 None => ui::mono(
-                    if !e.class.opens() {
+                    if e.class == vb_app::files::Class::Table {
+                        "time drawer >".to_string()
+                    } else if !e.class.opens() {
                         format!("{} · + layer", e.class.tag())
                     } else if dicom_row {
                         "open >".to_string()
@@ -1409,7 +1413,16 @@ impl VoxelBase {
             _ => row,
         };
         let opens = e.class.opens();
+        let table = e.class == vb_app::files::Class::Table;
         row.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if table {
+                let t = this.tr(
+                    "这个表格属于时间抽屉（P2），时间抽屉的设计确认后接入。",
+                    "This table belongs in the time drawer (P2), which comes once its design is approved.",
+                );
+                this.show_toast(t.into(), false, cx);
+                return;
+            }
             if !opens {
                 this.add_layer(i, cx);
                 return;

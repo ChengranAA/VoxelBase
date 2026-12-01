@@ -185,6 +185,50 @@ impl Series {
         Self::load(&dir, first, dims, affine, n, tr).map_err(|e| err(&e))
     }
 
+    /// A 4D run in another format (MGH, NRRD, AFNI, MRtrix…), converted
+    /// once into the cache.
+    pub fn open_volumes(
+        path: &Path,
+        cache_root: Option<&Path>,
+        mut progress: impl FnMut(f64),
+    ) -> Result<Series, String> {
+        let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+        let n = crate::volumes::frames(path).unwrap_or(1);
+        let first = crate::volumes::read_frame(path, 0)?;
+        let meta = std::fs::metadata(path).map_err(|e| err(&e))?;
+        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64);
+        let mut key = fnv(canon.to_string_lossy().as_bytes(), 0xcbf2_9ce4_8422_2325);
+        key = fnv(&meta.len().to_le_bytes(), key);
+        key = fnv(&mtime.to_le_bytes(), key);
+        let root = cache_root
+            .map(Path::to_path_buf)
+            .unwrap_or_else(vb_store::default_cache_dir);
+        let dir = root.join("series").join(format!("{key:016x}"));
+        let done = dir.join("done");
+        if !done.exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| err(&e))?;
+            let first_data = first.data.clone();
+            Self::convert(&dir, n, first.dims.len(), &mut progress, |i| {
+                if i == 0 {
+                    Ok(first_data.clone())
+                } else {
+                    crate::volumes::read_frame(path, i)
+                        .map(|v| v.data)
+                        .map_err(std::io::Error::other)
+                }
+            })
+            .map_err(|e| err(&e))?;
+            std::fs::write(&done, b"").map_err(|e| err(&e))?;
+        }
+        progress(1.0);
+        Self::load(&dir, path, first.dims, first.affine, n, 1.0).map_err(|e| err(&e))
+    }
+
     fn load(
         dir: &Path,
         source: &Path,

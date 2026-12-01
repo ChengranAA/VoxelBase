@@ -106,7 +106,7 @@ pub fn describe(
         value,
     };
     let series = entry.and_then(|e| e.dicom.as_ref());
-    let issue = series.and_then(|s| s.issue.clone());
+    let issue = entry.and_then(|e| e.issue().cloned());
     let frames = opened.map_or(1, |o| o.2);
     let class = match (&issue, series.is_some_and(|s| s.mosaic) || frames > 1) {
         (Some(i), _) => i.word,
@@ -164,12 +164,24 @@ pub fn describe(
             name = path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().to_string());
-            fields.push(field("FORMAT", nifti_format(path)));
+            fields.push(field(
+                "FORMAT",
+                crate::volumes::format_name(path).unwrap_or_else(|| nifti_format(path)),
+            ));
             fields.push(field(
                 "GRID",
                 opened.map_or_else(|| "—".into(), |(d, a, f)| grid(d, &a, f)),
             ));
-            fields.push(field("SPACE", nifti_space(entry, path)));
+            fields.push(field(
+                "SPACE",
+                if issue.is_some() {
+                    "—".into()
+                } else if crate::volumes::is_other_volume(path) {
+                    "SCANNER RAS".into()
+                } else {
+                    nifti_space(entry, path)
+                },
+            ));
         }
     }
     if let (Some(ws), Some(e)) = (ws, entry) {

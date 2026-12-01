@@ -1538,7 +1538,15 @@ fn layers_and_clusters() {
             &run,
         );
         let ctx = format!("layers {}x{} {lang}", size.0, size.1);
-        let d = app.settle();
+        // The first launch converts the image into the brick cache: wait
+        // for the workspace.
+        let mut d = app.settle();
+        for _ in 0..20 {
+            if d.button("page-11").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
         problems.extend(lint(&d, &format!("{ctx} · rest")));
         if !d.of("Region").any(|p| p.id == "layer-readout") {
             problems.push(format!("{ctx}: no layer card while browsing"));

@@ -43,6 +43,17 @@ pub fn open_entry(
         .file_name()
         .map(|n| n.to_string_lossy().to_ascii_lowercase())
         .is_some_and(|n| n.ends_with(".mgz") || n.ends_with(".mgh"));
+    if let Some(issue) = entry.and_then(|e| e.unreadable.as_ref()) {
+        return Err(issue.sentence().to_owned());
+    }
+    // Other formats with several volumes are 4D runs too.
+    if crate::volumes::is_other_volume(path) && crate::volumes::frames(path).is_some_and(|n| n > 1)
+    {
+        let run = crate::series::Series::open_volumes(path, cache, progress)?;
+        let mut opened = series_document(run, labels, &mut Vec::new());
+        opened.image = Some(path.to_path_buf());
+        return Ok(opened);
+    }
     // A Siemens mosaic run is 4D: it goes to the timeline like a 4D NIfTI.
     if let Some(series) = entry
         .and_then(|e| e.dicom.as_ref())
@@ -60,12 +71,9 @@ pub fn open_entry(
             }
             Some(crate::dicom::read(series, |p| progress(0.9 * p))?)
         }
-        None if mgh => {
+        None if mgh || crate::volumes::is_other_volume(path) => {
             progress(0.1);
-            Some(
-                vb_core::mgh::read_frame(path, 0)
-                    .map_err(|e| format!("{}: {e}", path.display()))?,
-            )
+            Some(crate::volumes::read_frame(path, 0)?)
         }
         None => None,
     };

@@ -8,6 +8,7 @@ pub mod brick;
 pub mod mgh;
 pub mod nifti;
 pub mod synthetic;
+pub mod volfmt;
 pub mod volume;
 
 pub use affine::Affine;

@@ -57,7 +57,7 @@ impl Format {
 /// Whether the entry can be exported (every image that reads; a series
 /// with an issue cannot).
 pub fn can_export(e: &Entry) -> bool {
-    e.dicom.as_ref().is_none_or(|s| s.issue.is_none())
+    e.issue().is_none() && e.class.opens()
 }
 
 /// Where an export of entry `i` goes.
@@ -86,7 +86,7 @@ pub fn export(
     mut progress: impl FnMut(f64),
 ) -> Result<PathBuf, String> {
     let e = &ws.images[i];
-    if let Some(issue) = e.dicom.as_ref().and_then(|s| s.issue.as_ref()) {
+    if let Some(issue) = e.issue() {
         return Err(issue.sentence().to_owned());
     }
     let out = target(ws, i, format);
@@ -109,6 +109,15 @@ pub fn export(
         Some(s) => {
             let v = crate::dicom::read(s, |p| progress(0.9 * p))?;
             write(&out, std::slice::from_ref(&v), 1.0)?;
+        }
+        None if crate::volumes::is_other_volume(&e.path) => {
+            let n = crate::volumes::frames(&e.path).unwrap_or(1).max(1);
+            let mut frames = Vec::with_capacity(n);
+            for k in 0..n {
+                frames.push(crate::volumes::read_frame(&e.path, k)?);
+                progress(0.95 * (k + 1) as f64 / n as f64);
+            }
+            write(&out, &frames, 1.0)?;
         }
         None => {
             let h = vb_core::nifti::read_header(&e.path).map_err(|err| err.to_string())?;

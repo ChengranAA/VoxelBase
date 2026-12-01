@@ -187,7 +187,8 @@ fn header(obj: &InMemDicomObject) -> Option<Header> {
 
 /// Headers read so far, by path, with the size and modification time they
 /// were read at: a rescan re-reads only files that changed.
-type HeaderCache = std::collections::HashMap<PathBuf, (u64, Option<std::time::SystemTime>, Option<Header>)>;
+type HeaderCache =
+    std::collections::HashMap<PathBuf, (u64, Option<std::time::SystemTime>, Option<Header>)>;
 static HEADERS: std::sync::LazyLock<std::sync::Mutex<HeaderCache>> =
     std::sync::LazyLock::new(Default::default);
 /// Files whose headers were actually read (for tests).
@@ -322,7 +323,6 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
         .collect();
     (series, skipped)
 }
-
 
 /// Cheap discovery hint. DICOM-rs decides whether the file really is DICOM.
 pub(crate) fn looks_like_dicom(path: &Path) -> bool {

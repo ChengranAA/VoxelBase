@@ -142,13 +142,20 @@ impl Layer {
 
     /// Read a NIfTI file (its first frame) as a layer.
     pub fn open(path: &Path) -> Result<Layer, String> {
-        let (_, volume) = vb_core::nifti::read_frame(path, 0).map_err(|e| e.to_string())?;
+        // An AFNI statistics dataset shows its statistic sub-brick.
+        let frame = if vb_core::volfmt::detect(path) == Some(vb_core::volfmt::Format::Afni) {
+            crate::volumes::stat_frame(path)
+        } else {
+            0
+        };
+        let volume = crate::volumes::read_frame(path, frame)?;
         let file = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());
         let name = vb_core::nifti::file_stem(&file)
-            .unwrap_or(&file)
-            .to_string();
+            .map(str::to_string)
+            .or_else(|| file.rsplit_once('.').map(|(s, _)| s.to_string()))
+            .unwrap_or_else(|| file.clone());
         Ok(Layer::new(name, Some(path.to_path_buf()), volume))
     }
 

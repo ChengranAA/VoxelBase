@@ -134,7 +134,13 @@ impl VoxelBase {
     /// (NIfTI, MGZ, a DICOM series) as an image layer, a surface or mesh as
     /// a MESH layer, a per-vertex map or annotation onto its surface.
     pub(crate) fn add_layer(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(e) = self.nav.ws.as_ref().and_then(|ws| ws.images.get(i)).cloned() else {
+        let Some(e) = self
+            .nav
+            .ws
+            .as_ref()
+            .and_then(|ws| ws.images.get(i))
+            .cloned()
+        else {
             return;
         };
         match &e.dicom {

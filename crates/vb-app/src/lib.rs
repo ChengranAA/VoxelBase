@@ -34,9 +34,11 @@ pub mod rhythm;
 pub mod series;
 mod session;
 mod surface;
+pub mod tables;
 pub mod testkit;
 mod tools;
 mod viewer;
+pub mod volumes;
 pub mod watch;
 pub mod wordmark;
 
