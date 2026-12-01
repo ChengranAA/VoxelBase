@@ -753,7 +753,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
   - `ui_lint::real_variants`。
   - 使用流程截图 `ui_lint::walkthrough`。
 
-真实数据走一遍后发现、要用户定的动线问题（还没改）：
+真实数据走一遍后发现、要用户定的动线问题（还没改；画成画板 Walk，2026-12-01 已发布到画布，六件各有 NOW / A 推荐 / B，第 6 件是 ALIGN 闪回键：A 按住 `，B 按住 L）：
 1. LOOK 里检查器顶上仍是笔卡（“灰质 GM”、1.5 MM 笔刷），可当时没有分割、也不在画。建议 LOOK 时换成影像卡：文件名、网格、体素、显示窗。
 2. 十字线卡的 DEPTH 行（“分层未开启 · Y”）总是出现。建议只在打开分层后才显示。
 3. 导航器当前行的 “EDITING” 标签在只看不改时也出现。建议没编辑时写 “OPEN”，改了才写 “EDITING”。

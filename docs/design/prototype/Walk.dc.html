@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Walk on real data</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1700px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 24px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">WALK · 用真实数据走一遍以后（Flows 的续篇）</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">只看的时候，屏幕上不该出现“画”的东西；打开什么，就先把它摆好。</span>
+    </div>
+    <div style="width: 400px; font-size: 12px; line-height: 1.6; color: #B1B3B3">从 ds001168 派生的多样数据（翻转、换序、斜扫、厚层、薄片、两个 session、两个 run、长名字的 z 图）上，按研究者头几分钟的顺序截图。名字截断、FILE 菜单跳动、图层卸不掉等已修好；下面六件会改变屏幕上出现什么，要你定。</div>
+  </header>
+
+  <sc-for list="{{cases}}" as="k" hint-placeholder-count="6">
+    <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch">
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">{{k.n}}</span>
+        <span style="font-size: 15px">{{k.title}}</span>
+        <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{k.when}}</span>
+      </div>
+      <sc-for list="{{k.opts}}" as="o" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px; border: 1px solid {{o.bd}}; background: #0A0A0A">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{o.mark}}</span>
+          </div>
+          <div style="position: relative; height: 112px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.08); background: #000; overflow: hidden">
+            <div style="position: absolute; left: 0; right: 0; top: 0; height: 22px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; gap: 6px; padding: 0 8px; font-family: 'Geist Mono', monospace; font-size: 9px; color: #9B9D9D"><span style="width: 4px; height: 4px; border-radius: 50%; background: #585A5A"></span>{{o.head}}</div>
+            <div style="position: absolute; left: 0; right: 0; top: 22px; bottom: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; padding: 10px; gap: 5px">
+              <sc-for list="{{o.lines}}" as="l" hint-placeholder-count="2">
+                <span style="font-family: {{l.f}}; font-size: {{l.s}}; color: {{l.c}}; letter-spacing: 0.04em; white-space: pre">{{l.t}}</span>
+              </sc-for>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </section>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1700}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const M = "'Geist Mono', monospace", S = "'Geist', 'PingFang SC', sans-serif", D = "'Doto', monospace";
+    const L = (t, s, c, f) => ({ t, s: s || '11px', c: c || '#9B9D9D', f: f || M });
+    const card = (o) => ({ bd: 'rgba(255,255,255,0.10)', tc: '#9B9D9D', mark: '', lines: [], ...o });
+    const rec = (o) => card({ mark: 'RECOMMENDED', bd: 'rgba(255,255,255,0.35)', tc: '#F4F4F4', ...o });
+    const cases = [
+      { n: '01', title: 'LOOK 里的笔卡', when: '只看影像时，检查器顶上仍是笔卡：一个标签名和笔刷大小，可当时没有分割、也不在画。',
+        opts: [
+          card({ tag: 'NOW · 现在', head: 'INSPECTOR', lines: [L('■ 灰质 GM      NAVIGATE · 2D', '10px', '#D6D8D8', S), L('1.5 MM', '20px', '#F4F4F4', D)],
+            text: '画的东西占着最显眼的位置，看的人用不上。' }),
+          rec({ tag: 'A · 影像卡', head: 'INSPECTOR', lines: [L('IMAGE · T1W', '9px', '#858787'), L('sub-01 · ses-1 · T1w', '12px', '#F4F4F4', S), L('240×320×320 · 0.70 MM · INT16', '9px', '#B1B3B3'), L('WINDOW 12 … 1830', '9px', '#B1B3B3')],
+            text: '没有分割、工具是导航时，换成影像卡：名字、网格、体素、显示窗。拿起笔刷（进 EDIT）笔卡就回来。和层卡“浏览时替代笔卡”是同一个规矩。' }),
+          card({ tag: 'B · 收起', head: 'INSPECTOR', lines: [L('X 3.56  Y 36.62  Z 2.04', '10px', '#D6D8D8'), L('VALUE 111', '10px', '#9B9D9D')],
+            text: '笔卡整块不显示，十字线卡上移。最安静，但检查器顶上少了“我在看什么”。' }),
+        ] },
+      { n: '02', title: 'DEPTH 读数行', when: '十字线卡里的 DEPTH 行总在：“分层未开启 · Y”。',
+        opts: [
+          card({ tag: 'NOW · 现在', head: 'CURSOR', lines: [L('VALUE   111', '10px', '#D6D8D8'), L('LABEL   —', '10px', '#9B9D9D'), L('DEPTH   分层未开启 · Y', '10px', '#9B9D9D')],
+            text: '没有分层的人每次都读到一行“没有”。' }),
+          rec({ tag: 'A · 分层打开才出现', head: 'CURSOR', lines: [L('VALUE   111', '10px', '#D6D8D8'), L('LABEL   —', '10px', '#9B9D9D')],
+            text: '只在分层打开后出现（第 n / N 层 · 深度 · 厚度）；开分层的入口仍在 CORTEX 页和 Y 键。' }),
+          card({ tag: 'B · 有 rim 才出现', head: 'CURSOR', lines: [L('VALUE   111', '10px', '#D6D8D8'), L('DEPTH   Y 开分层', '10px', '#9B9D9D')],
+            text: '载入的分割看起来是 rim（有 WM / CSF 边界与灰质）时才出现，并提示 Y。' }),
+        ] },
+      { n: '03', title: '导航器的 EDITING', when: '当前打开的那一行总写 EDITING，哪怕只是在看。',
+        opts: [
+          card({ tag: 'NOW · 现在', head: 'FILES', lines: [L('● T1w                EDITING ⋯', '10px', '#F4F4F4')],
+            text: '没改过也说“在编辑”。' }),
+          rec({ tag: 'A · OPEN / EDITED', head: 'FILES', lines: [L('● T1w                   OPEN ⋯', '10px', '#F4F4F4'), L('● T1w                 EDITED ⋯', '10px', '#F4F4F4')],
+            text: '打开写 OPEN；有未保存的修改才写 EDITED。保存后回到 OPEN。' }),
+          card({ tag: 'B · 不写字', head: 'FILES', lines: [L('● T1w                        ⋯', '10px', '#F4F4F4')],
+            text: '当前行只靠亮底表示；改没改由标题栏的 SAVE 说。' }),
+        ] },
+      { n: '04', title: '打开一个 slab', when: '前额叶 BOLD 是一薄片，在 2×2 里只有一条，很小。',
+        opts: [
+          card({ tag: 'NOW · 现在', head: 'AXIAL · 1×', lines: [L('▭ 一条窄窄的影像，四周大片黑', '10px', '#9B9D9D', S)],
+            text: '每格都是整个视野的比例尺，slab 只占中间一小块。' }),
+          rec({ tag: 'A · 缩放到数据 + 1+3', head: 'AXIAL · 2.4×', lines: [L('▭ 影像撑满宽度', '10px', '#D6D8D8', S), L('薄的那个方向的视图进 1+3 的小格', '10px', '#858787', S)],
+            text: '某一轴比别的短一半以上时，打开就缩放到数据范围，并用 1+3：长的两个方向的切面进大格。0 键仍回到全视野。' }),
+          card({ tag: 'B · 只缩放', head: 'AXIAL · 2.4×', lines: [L('▭ 影像撑满宽度', '10px', '#D6D8D8', S)],
+            text: '布局不变，只把每格缩放到数据范围。' }),
+        ] },
+      { n: '05', title: '计数类图层的名字', when: 'COVERAGE 的图层在层卡上写 STAT，但它是“几个 run 覆盖到”的计数。',
+        opts: [
+          card({ tag: 'NOW · 现在', head: 'LAYER 1 / 1 · STAT', lines: [L('coverage · 2 runs', '12px', '#F4F4F4', S), L('V ≥ 0.5', '12px', '#D6D8D8', D)],
+            text: '看起来像一张统计图，阈值 0.5 也读不懂。' }),
+          rec({ tag: 'A · COUNT', head: 'LAYER 1 / 1 · COUNT', lines: [L('coverage · 2 runs', '12px', '#F4F4F4', S), L('N ≥ 1', '12px', '#D6D8D8', D)],
+            text: '计数类图层写 COUNT，阈值写成整数 N ≥ 1，没有 p / q。' }),
+          card({ tag: 'B · MASK', head: 'LAYER 1 / 1 · MASK', lines: [L('coverage · 2 runs', '12px', '#F4F4F4', S)],
+            text: '和 ROI 掩模共用 MASK 这个词；简单，但掩模是 0/1，计数不是。' }),
+        ] },
+      { n: '06', title: 'ALIGN 的闪回键', when: '按住时暂时只看原图（分割轮廓消失），松开回来。空格已经是快捷环。',
+        opts: [
+          card({ tag: 'NOW · 现在', head: 'ALIGN', lines: [L('L 开关分割（要按两次）', '10px', '#9B9D9D', S)],
+            text: '现在只能按 L 关掉再按 L 打开，比较时手要来回。' }),
+          rec({ tag: 'A · ` 按住', head: 'ALIGN', lines: [L('` 按住 = 只看原图', '11px', '#F4F4F4'), L('松开 = 轮廓回来', '10px', '#858787', S)],
+            text: '反引号在左手边、离 L 和空格都近；按住超过 0.2 秒是闪回，单击仍是原来的作用。' }),
+          card({ tag: 'B · L 按住', head: 'ALIGN', lines: [L('L 按住 = 只看原图', '11px', '#F4F4F4'), L('L 单击 = 开关（不变）', '10px', '#858787', S)],
+            text: '不占新键：L 单击照旧开关，按住超过 0.2 秒就是闪回。（X 已用于切换表面标签。）' }),
+        ] },
+    ];
+    return { cases };
+  }
+}
+</script>
+</body>
+</html>

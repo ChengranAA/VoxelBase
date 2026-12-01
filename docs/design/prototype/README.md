@@ -36,3 +36,4 @@
 - 这里比画布新：Balanced、Fill、FourD、Start。
 - 2026-11-30 新增并已发布：Formats（文件格式与被试，第二版；规格见 `../formats.md`）。
 - 2026-11-30 新增并已发布：Browse、Layers、TimeDrawer、Layouts、ChartGrammar、ChartMotion、ChartSystem（ChartMotion 的影像在画布上换成了画布地址）。
+- 2026-12-01 新增并已发布：Walk（用真实数据走一遍后的六个决定）。画布上的 Browse 位置与 Forms 尺寸已合并回这里。
