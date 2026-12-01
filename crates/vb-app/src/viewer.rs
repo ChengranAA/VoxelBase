@@ -139,7 +139,12 @@ pub struct Viewer {
     pub meshes: Vec<crate::meshes::MeshLayer>,
     /// Bumped whenever the meshes or their colours change (3D cache).
     pub meshes_generation: u64,
+    /// Distance between montage slices, in slices of the plane.
+    pub montage_step: u32,
 }
+
+/// Montage grid (AFNI-style), columns × rows.
+pub const MONTAGE: (u32, u32) = (3, 3);
 
 /// A layer field computing on a worker thread.
 pub(crate) struct LayersJob {
@@ -214,6 +219,7 @@ impl Viewer {
             current_overlay: 0,
             meshes: Vec::new(),
             meshes_generation: 0,
+            montage_step: 2,
             seg: Replica::new(1, labels),
             image,
             cursor,
@@ -337,9 +343,86 @@ impl Viewer {
         *center = a.apply(c);
     }
 
+    /// The tiles of a montage pane: each tile's rect and the view of its
+    /// slice, `montage_step` slices apart around the crosshair.
+    pub fn montage_tiles(&self, plane: Plane, r: crate::Rect) -> Vec<(crate::Rect, View)> {
+        let (cols, rows) = MONTAGE;
+        let gap = 2;
+        let tw = r.w.saturating_sub(gap * (cols - 1)) / cols;
+        let th = r.h.saturating_sub(gap * (rows - 1)) / rows;
+        let n = self.plane_normal(plane);
+        let step = self.slice_step(plane) * self.montage_step as f64;
+        let mid = (cols * rows / 2) as f64;
+        (0..rows * cols)
+            .map(|k| {
+                let tile = crate::Rect {
+                    x: r.x + (k % cols) * (tw + gap),
+                    y: r.y + (k / cols) * (th + gap),
+                    w: tw.max(1),
+                    h: th.max(1),
+                };
+                let mut v = self.view(plane, tile);
+                let off = (k as f64 - mid) * step;
+                v.center = add(v.center, n, off);
+                // The crosshair shows on the middle tile only.
+                if k as f64 != mid {
+                    v.crosshair = None;
+                }
+                (tile, v)
+            })
+            .collect()
+    }
+
+    /// The paired image (Pair arrangement): the current layer's volume in
+    /// the same view as the current plane, in grey.
+    pub fn pair_image(&self, layout: &Layout) -> Option<Image> {
+        let r = layout.pair;
+        if r.w == 0 {
+            return None;
+        }
+        let plane = layout.pane_at(r.x as f64, r.y as f64)?.0;
+        let mut view = self.view(plane, r);
+        let blank = || Image {
+            width: r.w,
+            height: r.h,
+            rgba: crate::BACKGROUND.repeat((r.w * r.h) as usize),
+        };
+        let Some(layer) = self
+            .overlays
+            .get(self.current_overlay)
+            .filter(|l| !l.missing)
+        else {
+            return Some(blank());
+        };
+        let (lo, hi) = layer.range;
+        view.window = if lo < 0.0 {
+            (-hi.abs().max(lo.abs()), hi.abs().max(lo.abs()))
+        } else {
+            (lo, hi)
+        };
+        view.label_opacity = 0.0;
+        let empty = vb_render::Palette::default();
+        Some(vb_render::render_cpu_palette(
+            &*layer.volume,
+            None,
+            &view,
+            &empty,
+        ))
+    }
+
     /// World point under device pixel `(x, y)`, with the pane it is in.
     pub(crate) fn world_at(&self, layout: &Layout, x: f64, y: f64) -> Option<(Plane, [f64; 3])> {
         let (plane, r) = layout.pane_at(x, y)?;
+        if layout.montage == Some(plane) && r != layout.pair {
+            let (tile, view) = self
+                .montage_tiles(plane, r)
+                .into_iter()
+                .find(|(t, _)| t.contains(x, y))?;
+            return Some((
+                plane,
+                view.pixel_to_world((x - tile.x as f64).floor(), (y - tile.y as f64).floor()),
+            ));
+        }
         let view = self.view(plane, r);
         Some((
             plane,
@@ -392,7 +475,9 @@ impl Viewer {
         if button == Button::Secondary && mods.shift {
             return self.tilt_begin(layout, x, y);
         }
-        if button == Button::Secondary || self.edit.tool == Tool::Navigate {
+        // A montage is for looking: every tool points there.
+        let browse_only = layout.montage.is_some() || layout.pair.contains(x, y);
+        if button == Button::Secondary || self.edit.tool == Tool::Navigate || browse_only {
             return self.point(layout, x, y);
         }
         if self.edit.tool == Tool::Lasso {
@@ -421,7 +506,13 @@ impl Viewer {
             Some(Button::Primary) if self.stroke.is_some() => {
                 self.stroke_extend(layout, x, y) || hover_changed
             }
-            Some(Button::Primary) if self.edit.tool == Tool::Navigate => self.point(layout, x, y),
+            Some(Button::Primary)
+                if self.edit.tool == Tool::Navigate
+                    || layout.montage.is_some()
+                    || layout.pair.contains(x, y) =>
+            {
+                self.point(layout, x, y)
+            }
             Some(Button::Secondary) => self.point(layout, x, y),
             _ => hover_changed,
         }
@@ -933,7 +1024,16 @@ impl Viewer {
             .panes
             .iter()
             .filter(|(_, r)| r.w > 0 && r.h > 0)
-            .map(|&(plane, r)| self.view(plane, r))
+            .flat_map(|&(plane, r)| {
+                if layout.montage == Some(plane) {
+                    self.montage_tiles(plane, r)
+                        .into_iter()
+                        .map(|(_, v)| v)
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![self.view(plane, r)]
+                }
+            })
             .collect()
     }
 
@@ -954,6 +1054,10 @@ impl Viewer {
         let conflicts = self.conflict_groups();
         for (plane, r) in layout.panes {
             if r.w == 0 || r.h == 0 {
+                continue;
+            }
+            if layout.montage == Some(plane) {
+                out.push((plane, r, self.compose_montage(plane, r, &mut render)));
                 continue;
             }
             let view = self.view(plane, r);
@@ -979,7 +1083,72 @@ impl Viewer {
             self.draw_brush_outline(layout, plane, r, &mut img);
             out.push((plane, r, img));
         }
+        if let Some(img) = self.pair_image(layout) {
+            let plane = layout
+                .pane_at(layout.pair.x as f64, layout.pair.y as f64)
+                .map_or(Plane::Axial, |p| p.0);
+            out.push((plane, layout.pair, img));
+        }
         out
+    }
+
+    /// A montage pane: each tile rendered with its layers and meshes, on
+    /// the window ground.
+    fn compose_montage(
+        &self,
+        plane: Plane,
+        r: crate::Rect,
+        render: &mut impl FnMut(&View) -> Image,
+    ) -> Image {
+        let mut out = Image {
+            width: r.w,
+            height: r.h,
+            rgba: crate::BACKGROUND.repeat((r.w * r.h) as usize),
+        };
+        let shown: Vec<_> = self
+            .overlays
+            .iter()
+            .filter(|l| l.visible && !l.missing)
+            .map(|l| l.overlay())
+            .collect();
+        for (tile, view) in self.montage_tiles(plane, r) {
+            let mut img = render(&view);
+            if !shown.is_empty() {
+                vb_render::composite(&mut img, &view, &shown);
+            }
+            for m in &self.meshes {
+                if m.visible && m.in_slices && m.placed() {
+                    m.draw(&view, &mut img);
+                }
+            }
+            let (ox, oy) = (tile.x - r.x, tile.y - r.y);
+            for y in 0..img.height.min(r.h - oy) {
+                let src = (4 * y * img.width) as usize;
+                let dst = (4 * ((oy + y) * r.w + ox)) as usize;
+                let n = 4 * img.width.min(r.w - ox) as usize;
+                out.rgba[dst..dst + n].copy_from_slice(&img.rgba[src..src + n]);
+            }
+        }
+        out
+    }
+
+    /// Walk the crosshair one voxel across the current plane (arrow keys):
+    /// `dx` right, `dy` down on screen; `far` steps ten voxels.
+    pub fn walk(&mut self, dx: i32, dy: i32, far: bool) -> bool {
+        let (u, v, _) = self.pane_frame(self.active_plane);
+        let step = self
+            .image
+            .spacing()
+            .iter()
+            .cloned()
+            .fold(f64::INFINITY, f64::min)
+            * if far { 10.0 } else { 1.0 };
+        let moved =
+            [0, 1, 2].map(|a| self.cursor[a] + step * (dx as f64 * u[a] + dy as f64 * v[a]));
+        let next = self.clamp_to_volume(moved);
+        let changed = next != self.cursor;
+        self.cursor = next;
+        changed
     }
 
     /// The panes composited into one frame on the window background (scale 1).

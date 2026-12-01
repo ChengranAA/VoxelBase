@@ -84,6 +84,50 @@ pub struct Layout {
     pub width: u32,
     pub height: u32,
     pub scale: f64,
+    pub arrangement: Arrangement,
+    /// The slice pane drawn as a montage (Montage arrangement).
+    pub montage: Option<Plane>,
+    /// Image area of the paired image (Pair arrangement; else empty).
+    pub pair: Rect,
+}
+
+/// How the view area is divided (board Layouts; keys 1–5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Arrangement {
+    /// 2×2: three slices and 3D.
+    #[default]
+    Quad,
+    /// 1+3: the current view large, the others in a column (BrainVoyager,
+    /// Freeview).
+    Main,
+    /// The current view alone.
+    Single,
+    /// The current view as a grid of neighbouring slices (AFNI).
+    Montage,
+    /// Two images side by side: the image and the current layer, crosshair
+    /// and zoom linked.
+    Pair,
+}
+
+impl Arrangement {
+    pub const ALL: [Arrangement; 5] = [
+        Arrangement::Quad,
+        Arrangement::Main,
+        Arrangement::Single,
+        Arrangement::Montage,
+        Arrangement::Pair,
+    ];
+
+    /// Header tag.
+    pub fn name(self) -> &'static str {
+        match self {
+            Arrangement::Quad => "2×2",
+            Arrangement::Main => "1+3",
+            Arrangement::Single => "SINGLE",
+            Arrangement::Montage => "MONTAGE",
+            Arrangement::Pair => "PAIR",
+        }
+    }
 }
 
 /// Window ground behind the panels: ink #040404.
@@ -195,11 +239,101 @@ impl Layout {
             width,
             height,
             scale,
+            arrangement: Arrangement::Quad,
+            montage: None,
+            pair: Rect::default(),
         }
     }
 
+    /// The same layout with the view area divided by `arrangement` around
+    /// `main` (the current plane).
+    pub fn arranged(mut self, arrangement: Arrangement, main: Plane) -> Self {
+        self.arrangement = arrangement;
+        if arrangement == Arrangement::Quad {
+            return self;
+        }
+        let s = self.scale;
+        let g = (chrome::GAP * s).round();
+        let (x0, y0) = (self.frames[0].x as f64, self.frames[0].y as f64);
+        let x1 = (self.frames[1].x + self.frames[1].w) as f64;
+        let y1 = (self.frames[2].y + self.frames[2].h) as f64;
+        let r = |a: f64, b: f64, c: f64, d: f64| Rect::from_f(a, b, c, d);
+        let none = Rect {
+            x: x0 as u32,
+            y: y0 as u32,
+            w: 0,
+            h: 0,
+        };
+        let m = match main {
+            Plane::Axial => 0,
+            Plane::Coronal => 1,
+            Plane::Sagittal => 2,
+        };
+        let mut frames = [none; 4];
+        match arrangement {
+            Arrangement::Quad => {}
+            Arrangement::Main => {
+                let split = x0 + ((x1 - x0 - g) * 2.0 / 3.0).round();
+                frames[m] = r(x0, y0, split, y1);
+                let ch = ((y1 - y0 - 2.0 * g) / 3.0).max(0.0);
+                let others = (0..4).filter(|&i| i != m);
+                for (k, i) in others.enumerate() {
+                    let top = y0 + k as f64 * (ch + g);
+                    frames[i] = r(split + g, top, x1, top + ch);
+                }
+            }
+            Arrangement::Single | Arrangement::Montage => frames[m] = r(x0, y0, x1, y1),
+            Arrangement::Pair => {
+                let half = x0 + ((x1 - x0 - g) / 2.0).round();
+                frames[m] = r(x0, y0, half, y1);
+                frames[3] = r(half + g, y0, x1, y1);
+            }
+        }
+        let image = |f: Rect| {
+            if f.w == 0 {
+                return f;
+            }
+            let b = (chrome::PANE_BORDER * s).round() as u32;
+            let head = (chrome::PANE_HEAD * s).round() as u32;
+            Rect {
+                x: f.x + b,
+                y: f.y + head,
+                w: f.w.saturating_sub(2 * b),
+                h: f.h.saturating_sub(head + b),
+            }
+        };
+        for (i, (_, rect)) in self.panes.iter_mut().enumerate() {
+            *rect = image(frames[i]);
+        }
+        if arrangement == Arrangement::Pair {
+            self.pair = image(frames[3]);
+            self.surface = Rect { w: 0, h: 0, ..none };
+        } else {
+            self.surface = image(frames[3]);
+        }
+        self.montage = (arrangement == Arrangement::Montage).then_some(main);
+        self.frames = frames;
+        self
+    }
+
+    /// The slice pane under `(x, y)`. The paired image answers as the
+    /// current plane (its crosshair is linked).
     pub fn pane_at(&self, x: f64, y: f64) -> Option<(Plane, Rect)> {
-        self.panes.iter().copied().find(|(_, r)| r.contains(x, y))
+        self.panes
+            .iter()
+            .copied()
+            .filter(|(_, r)| r.w > 0)
+            .find(|(_, r)| r.contains(x, y))
+            .or_else(|| {
+                self.pair.contains(x, y).then(|| {
+                    let main = self
+                        .panes
+                        .iter()
+                        .find(|(_, r)| r.w > 0)
+                        .map_or(Plane::Axial, |(p, _)| *p);
+                    (main, self.pair)
+                })
+            })
     }
 }
 
@@ -245,6 +379,39 @@ mod tests {
             None,
             "3D cell"
         );
+    }
+
+    #[test]
+    fn arrangements_share_the_view_area() {
+        let q = Layout::new(1440, 900);
+        let area = |l: &Layout| {
+            l.frames
+                .iter()
+                .filter(|f| f.w > 0)
+                .map(|f| (f.w as u64) * (f.h as u64))
+                .sum::<u64>()
+        };
+        let main = q.arranged(Arrangement::Main, Plane::Coronal);
+        // The coronal view is the big one, at the left.
+        assert_eq!(main.frames[1].x, q.frames[0].x);
+        assert!(main.frames[1].w > 2 * main.frames[0].w);
+        assert_eq!(
+            main.frames[1].h,
+            q.frames[2].y + q.frames[2].h - q.frames[0].y
+        );
+        let single = q.arranged(Arrangement::Single, Plane::Sagittal);
+        assert_eq!(single.panes[0].1.w, 0);
+        assert!(single.panes[2].1.w > q.panes[2].1.w);
+        assert_eq!(single.pane_at(700.0, 400.0).unwrap().0, Plane::Sagittal);
+        let montage = q.arranged(Arrangement::Montage, Plane::Axial);
+        assert_eq!(montage.montage, Some(Plane::Axial));
+        let pair = q.arranged(Arrangement::Pair, Plane::Axial);
+        assert!(pair.pair.w > 0 && pair.surface.w == 0);
+        let (p, r) = pair
+            .pane_at(pair.pair.x as f64 + 3.0, pair.pair.y as f64 + 3.0)
+            .unwrap();
+        assert_eq!((p, r), (Plane::Axial, pair.pair));
+        assert!(area(&main) <= area(&q) + 10_000);
     }
 
     #[test]

@@ -45,7 +45,7 @@ pub mod wordmark;
 pub use conflicts::{CONFLICT_COLOR, ConflictGroup};
 pub use edit::{BrushKind, EditSettings, FILL_LIMIT_3D, Mods, Tool};
 pub use labels::label_table_path;
-pub use layout::{BACKGROUND, Layout, Rect, chrome};
+pub use layout::{Arrangement, BACKGROUND, Layout, Rect, chrome};
 pub use notes::{NOTE_DONE, NOTE_OPEN, ago, now_secs};
 pub use qc::{CURVATURE, Coloring, NO_VALUE, THICKNESS_MM, describe_issue};
 pub use session::{Link, Session, SessionOptions};

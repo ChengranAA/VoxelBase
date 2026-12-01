@@ -114,6 +114,17 @@ impl VoxelBase {
                 ShellCmd::Save => return self.save(cx),
                 ShellCmd::OpenFile => return self.open_file_prompt(cx),
                 ShellCmd::OpenFolder => return self.open_folder(cx),
+                ShellCmd::LayoutQuad => return self.set_arrangement(vb_app::Arrangement::Quad, cx),
+                ShellCmd::LayoutMain => return self.set_arrangement(vb_app::Arrangement::Main, cx),
+                ShellCmd::LayoutSingle => {
+                    return self.set_arrangement(vb_app::Arrangement::Single, cx);
+                }
+                ShellCmd::LayoutMontage => {
+                    return self.set_arrangement(vb_app::Arrangement::Montage, cx);
+                }
+                ShellCmd::LayoutPair => return self.set_arrangement(vb_app::Arrangement::Pair, cx),
+                ShellCmd::MontageWider => v.montage_step = (v.montage_step + 1).min(20),
+                ShellCmd::MontageCloser => v.montage_step = v.montage_step.saturating_sub(1).max(1),
                 ShellCmd::NextSubject => return self.switch_subject(1, true, cx),
                 ShellCmd::PrevSubject => return self.switch_subject(-1, true, cx),
                 ShellCmd::NextSubjectUnderlay => return self.switch_subject(1, false, cx),

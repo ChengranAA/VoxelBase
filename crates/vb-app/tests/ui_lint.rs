@@ -1579,6 +1579,20 @@ fn layers_and_clusters() {
             a.rest();
         });
         problems.extend(lint(&d, &format!("{ctx} · after layer keys")));
+        // The five arrangements (keys 1–5), back to 2×2.
+        for (key, name) in [
+            ("2", "1+3"),
+            ("3", "single"),
+            ("4", "montage"),
+            ("5", "pair"),
+            ("1", "2×2"),
+        ] {
+            let d = app.after(|a| {
+                a.key(key);
+                a.rest();
+            });
+            problems.extend(lint(&d, &format!("{ctx} · layout {name}")));
+        }
     }
     report(problems);
 }

@@ -390,6 +390,8 @@ struct VoxelBase {
     quick_path: PathBuf,
     menu: Option<vb_app::quick::OpenMenu>,
     menu_opened: clock::Instant,
+    /// How the view area is divided (keys 1–5, board Layouts).
+    arrangement: vb_app::Arrangement,
     /// Last pointer position, logical px.
     pointer: (f64, f64),
     toast_serial: u64,
@@ -564,6 +566,7 @@ impl VoxelBase {
                 self.top_inset,
                 timeline,
             )
+            .arranged(self.arrangement, self.viewer.active_plane)
         };
         match &self.fourd {
             // The timeline is as tall as its rows of dots need.
@@ -574,6 +577,24 @@ impl VoxelBase {
             Some(_) => at(fourd::TIMELINE_FOLDED_H),
             None => at(0.0),
         }
+    }
+
+    /// Divide the view area another way (keys 1–5).
+    pub(crate) fn set_arrangement(&mut self, a: vb_app::Arrangement, cx: &mut Context<Self>) {
+        if self.arrangement == a {
+            return;
+        }
+        self.arrangement = a;
+        if a == vb_app::Arrangement::Pair && self.viewer.overlays.is_empty() {
+            let t = self.tr(
+                "PAIR 把当前图层放在影像旁边：先加一个图层。",
+                "PAIR puts the current layer next to the image: add a layer first.",
+            );
+            self.show_toast(t.into(), false, cx);
+        }
+        self.dirty = true;
+        self.surface_dirty = true;
+        cx.notify();
     }
 
     /// Only the 3D camera moved (turn, zoom): the slices stay as they are.
@@ -850,6 +871,20 @@ impl VoxelBase {
             (_, _, "\\") => {
                 let p = v.active_plane;
                 v.reset_tilt(p);
+            }
+            (_, _, k @ ("1" | "2" | "3" | "4" | "5")) => {
+                let i = k.parse::<usize>().unwrap() - 1;
+                self.set_arrangement(vb_app::Arrangement::ALL[i], cx);
+                return true;
+            }
+            (_, shift, k @ ("left" | "right" | "up" | "down")) if !m.alt => {
+                let (dx, dy) = match k {
+                    "left" => (-1, 0),
+                    "right" => (1, 0),
+                    "up" => (0, -1),
+                    _ => (0, 1),
+                };
+                return v.walk(dx, dy, shift);
             }
             (_, _, k @ ("left" | "right" | "up" | "down")) if m.alt => {
                 let step = 5f64.to_radians();
@@ -4299,6 +4334,10 @@ impl VoxelBase {
         let lp = |v: u32| px(v as f32 / s);
         let mut out = Vec::new();
         for (i, f) in layout.frames.iter().enumerate() {
+            if f.w == 0 || f.h == 0 {
+                continue;
+            }
+            let pair = i == 3 && layout.pair.w > 0;
             let plane = [
                 Some(Plane::Axial),
                 Some(Plane::Coronal),
@@ -4310,10 +4349,16 @@ impl VoxelBase {
                 Some(Plane::Axial) => (self.tr("轴位", "Axial"), Some(("z", 2))),
                 Some(Plane::Coronal) => (self.tr("冠状", "Coronal"), Some(("y", 1))),
                 Some(Plane::Sagittal) => (self.tr("矢状", "Sagittal"), Some(("x", 0))),
+                None if pair => (self.tr("并排", "Pair"), None),
                 None => ("3D", None),
             };
             let pos = match axis {
                 Some((n, a)) => format!("{n} {:.2} mm", self.viewer.cursor[a]),
+                None if pair => self
+                    .viewer
+                    .overlays
+                    .get(self.viewer.current_overlay)
+                    .map_or_else(String::new, |l| l.name.clone()),
                 None if self.viewer.surface.shown => {
                     let t = self.viewer.surface.triangle_count();
                     let which = match self.viewer.surface.label_set() {
@@ -6073,6 +6118,7 @@ fn main() -> ExitCode {
                             quick_path: vb_app::quick::QuickMenu::default_path(),
                             menu: None,
                             menu_opened: clock::Instant::now(),
+                            arrangement: vb_app::Arrangement::Quad,
                             pointer: (0.0, 0.0),
                             toast_serial: 0,
                             streaming: 0,
