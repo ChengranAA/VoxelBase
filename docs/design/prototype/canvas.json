@@ -455,6 +455,27 @@
       "w": 1440,
       "h": 1900,
       "title": "InstaCorr · 两种情形、入口、种子与设置"
+    },
+    "SwapMotion.dc.html": {
+      "x": 18240,
+      "y": 18560,
+      "w": 1440,
+      "h": 1500,
+      "title": "SwapMotion · 拖标题条换格的动效（定稿：A 框滑过去，已实现）"
+    },
+    "Narrow.dc.html": {
+      "x": 19760,
+      "y": 18560,
+      "w": 1440,
+      "h": 1400,
+      "title": "Narrow · 半屏不进小屏、读数卡不断开（定稿：A 抽屉浮起、读数卡 B，已实现）"
+    },
+    "SwapColumn.dc.html": {
+      "x": 21280,
+      "y": 18560,
+      "w": 1440,
+      "h": 1060,
+      "title": "SwapColumn · 拖回侧列、单视图的视图点（定稿：01 + 02 B，已实现）"
     }
   },
   "createdOnFiles": {
@@ -608,7 +629,10 @@
     "LayoutGlyphs.dc.html",
     "MainView.dc.html",
     "Volume3D.dc.html",
-    "InstaCorr.dc.html"
+    "InstaCorr.dc.html",
+    "SwapMotion.dc.html",
+    "Narrow.dc.html",
+    "SwapColumn.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

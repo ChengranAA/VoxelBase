@@ -722,6 +722,14 @@ ON SURFACE：
 ### 14.23 拖标题条换大格，3D 也可以进大格（画板 MainView B，2026-12-01）
 
 - `big_frame()`：1+3 是 `main_plane`，2×2 在 3D 不占格时（1+2）也是；其余布局没有大格。
-- 有大格时，切面视图的标题条（`pane-head-{i}`）`on_drag(PaneDrag(plane))`，拖动时跟着指针的是 `PaneGhost`（视图名字的小框）。每个切面视图的外框 `on_drop` → `swap_views(dragged, onto)`：两者之一是大格才对调，`drag_over` 只在能对调时把外框提到 0.6。被拖的视图成为当前视图。
+- 有大格时，视图的标题条（`pane-head-{i}`）可以拖，拖放不用 GPUI 的 `on_drag`，全在 `voxelbase/swap.rs`（画板 SwapMotion A）：按下标题条 `strip_pressed` 记 `strip_held` + `strip_press` 并停止冒泡；根的 mouse_move 在 `strip_held` 时只交给 `strip_moved`，不进 viewer，所以十字线不动。移动超过 4 px 才算抓起（`StripDrag`，卡 `swap.lift`：原格透明度退到 0.45，名字框跟着指针，全窗 ClosedHand）；指着能对调的格（`swaps`：两者之一是大格）时卡 `swap.target`：外框 0.08→0.6 加一圈内缩的落点细线。松开（`strip_released`）有目标就 `swap_views`，否则名字框沿 LEAVE 滑回标题条（`StripReturn`，卡 `swap.return`）。对调时记下旧的四个外框，`glide_rect` 让外框沿 GLIDE 滑到新位置（卡 `swap.glide`）；影像不隐藏，`glide_image` 让每张已画好的图跟着自己的框走并缩放（GPUI img 默认 contain，不变形；放大时略模糊），途中不重画切片（`swap_views` 不置 dirty），到位那一帧才置 dirty 按新大小重画一次。被拖的视图成为当前视图。减少动效时不滑、不回放。
 - 大格是 `vb_app::MainView`（`Slice(Plane)` 或 `Surface`），`Layout::arranged(arrangement, main)` 收 `impl Into<MainView>`：1+3 围着 3D 时 3D 在左、三个切面一列；SINGLE 围着 3D 是只有 3D 的整页；MONTAGE / PAIR 给 3D 时用轴位。外壳 `main_view` + `main_drawn()`（没有可画的 3D 时退回当前切面）；`layout_main()` 在 SINGLE 里只有大格是 3D 时才用 3D，否则跟当前切面。3D 的标题条和外框也参与拖放（PAIR 的并排影像不参与）。`compact::fits` 把 3D 也算作视图。
 - 原来的 MAIN / BACK 小字、双击标题条、`promote`、`promoted_from` 已删。UI lint：`layers_and_clusters` 在 1+3 里把 CORONAL 的标题条拖到大格上，检查最大的影像变成 CORONAL（`App::drag`）。
+### 14.24 半屏：抽屉浮起；读数卡一条线；跟随形状（画板 Narrow，2026-12-01）
+
+- `Layout::with_reveal`：视图在抽屉旁的宽度不足 `chrome::VIEWS_BESIDE_DRAWER`（240 逻辑 px）时 `drawer_floats`：视图从 `dx0` 起、不让位；外壳把抽屉画在视图之后（阴影），下面一层 `drawer-dim`（INK 0.65 × 抽屉透明度）挡住视图，点它收起抽屉；在抽屉里选了文件也收起（`nav.rs`）。小屏判断看的是视图本身，所以半屏打开文件夹不再进小屏。
+- 读数卡（`cursor_card`）：顶上一条线；x y z、value（点阵 18）、label（文字、跨两列）同一个三列网格；depth 和图层行在下面。影像卡的 WINDOW 改成小字（槽高 16）。
+- `Shape::Follow`：临界阻尼弹簧 x(t) = to + (c1 + c2·t)·e^(−ωt)，ω = 9.24 / 卡长（从静止起在卡长内到 1/1000，不过冲）；换目标时用当时的位置和速度重算（`rows.rs` 的 `Spring`，解析求值，跟手动时钟一致）。`RowLens` 和 `Fold` 都用它。
+- 拖回侧列（画板 SwapColumn 01）：被拖的是大格时，落点只有一个——整列（`column_rect`：除大格外各框的外接矩形，`Drop::Column`），一圈外框 `column_ring`；松手 `drop_on_column` → 大格换成 `prev_main`（`glide_to` 每次换大格时记下原来的），不可画或就是它自己时用当前切面，再不行用第一个切面。小格拖到大格照旧（`Drop::View`）。
+- 单视图的视图点（02 B）：只在 SINGLE，`view_dots` 在标题条右端画轴 冠 矢（有 3D 再加 3D）四个 14 px 的点，`show_single` 换视图；名字写在点左边一个固定宽的空位里（`NAME_SLOT` 60 px，按最长的 SAGITTAL），指着时才有字；离开整排点才清，点与点之间不清——标题条上什么都不动、不被盖住（用户：点旁边的字会跳来跳去；UI lint 比对指着前后各点和 FIT 的位置）。
+

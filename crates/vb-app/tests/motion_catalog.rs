@@ -62,6 +62,7 @@ fn shape(s: &Spec) -> String {
     match s.shape {
         Shape::Curve(c) => curve_name(&c).to_string(),
         Shape::Fold(c) => format!("FOLD · {}", curve_name(&c)),
+        Shape::Follow => "FOLLOW".into(),
         Shape::Sequence => "SEQUENCE".into(),
         Shape::Motif(m) => format!("MOTIF {}", m.name()),
         Shape::Custom(how) => format!("CUSTOM: {how}"),

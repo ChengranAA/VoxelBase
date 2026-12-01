@@ -169,6 +169,10 @@
 | `crumb.leave` | Phrase | MOTIF LEAVE | 1 | 625 | Finish | End | old file name's letters in the header o 1>0 in a seeded order; then ARRIVE | another file replaces the open one |
 | `revert.flash` | Phrase | CUSTOM: undo: lit row goes out dot by dot; redo: in dot by dot, then out | 1 | 625 | Finish | End | a row of 2 px dots on the title strip of each pane whose slice changed | undo or redo |
 | `wordmark.idle` | Ambient | CUSTOM: the hover animation once, up to its resolve | 3.25 | 2031 | GiveWay | Off | header wordmark dots | 4 beats into the idle drift, then every 96 beats |
-| `card.rows` | Respond | FOLD · SETTLE | 0.5 | 312 | Reverse | End | image card: row under the pointer scale 1>1.28 from its left edge, neighbours 1>1.08; its detail o 0>1 | pointer over a row of the image card |
-| `layout.bar` | Respond | FOLD · SETTLE | 0.5 | 312 | Reverse | End | layout bar: the other layouts' glyphs open leftwards from the current one, width 0>26 px, o 0>1; the hairline frame o 0>0.12 | pointer over the layout glyph in the header |
+| `card.rows` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | image card: row under the pointer scale 1>1.28 from its left edge, neighbours 1>1.08; its detail o 0>1 | pointer over a row of the image card |
+| `layout.bar` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | layout bar: the other layouts' glyphs open leftwards from the current one, width 0>26 px, o 0>1; the hairline frame o 0>0.12 | pointer over the layout glyph in the header |
+| `swap.lift` | Respond | FOLLOW | 0.125 | 78 | Reverse | End | a view's strip picked up: its frame o 1>0.45; the name tag at the pointer o 0>1 | a view's title strip pressed and moved 4 px |
+| `swap.target` | Respond | FOLLOW | 0.125 | 78 | Reverse | End | the frame the strip would swap with: border 0.08>0.6, landing outline o 0>1 | a dragged strip over a frame it swaps with |
+| `swap.glide` | Move | GLIDE | 0.375 | 234 | Finish | End | the two frames slide to each other's place and size, each carrying the image it has, scaled (soft when enlarged, never dark); drawn sharp on landing | a strip dropped on a frame it swaps with |
+| `swap.return` | Exit | LEAVE | 0.25 | 156 | Finish | End | the name tag slides back to its strip, o 1>0; the frame o 0.45>1 | a strip dropped where it swaps with nothing |
 <!-- /catalog -->

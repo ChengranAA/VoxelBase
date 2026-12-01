@@ -31,6 +31,11 @@ pub mod chrome {
     pub const PANE_BORDER: f64 = 1.0;
     /// File navigator drawer, between the rail and the views.
     pub const DRAWER_W: f64 = 300.0;
+    /// Narrower than this beside the drawer, the views stay where they are
+    /// and the drawer floats over them (board Narrow A): a half-screen
+    /// window with a folder open keeps its views instead of folding into
+    /// the compact screen.
+    pub const VIEWS_BESIDE_DRAWER: f64 = 240.0;
 }
 
 /// Pixel rectangle in the frame.
@@ -76,6 +81,9 @@ pub struct Layout {
     pub rail: Rect,
     /// File navigator (zero width when closed).
     pub drawer: Rect,
+    /// The drawer floats over the views instead of pushing them aside
+    /// (too narrow for both side by side; board Narrow A).
+    pub drawer_floats: bool,
     /// 4D timeline under the views (zero height when none).
     pub timeline: Rect,
     pub inspector: Rect,
@@ -245,8 +253,13 @@ impl Layout {
         let dx0 = m + RAIL_W * s + g;
         let drawer_w = if drawer { DRAWER_W * s } else { 0.0 };
         let drawer = rect(dx0, top, dx0 + drawer_w, if drawer { bottom } else { top });
-        let vx0 = dx0 + (drawer_w + g) * reveal;
         let vx1 = w - m - INSPECTOR_W * s - g;
+        let drawer_floats = drawer_w > 0.0 && vx1 - (dx0 + drawer_w + g) < VIEWS_BESIDE_DRAWER * s;
+        let vx0 = if drawer_floats {
+            dx0
+        } else {
+            dx0 + (drawer_w + g) * reveal
+        };
         let tl = timeline * s;
         let timeline = if tl > 0.0 {
             rect(vx0, bottom - tl, vx1, bottom)
@@ -287,6 +300,7 @@ impl Layout {
             header,
             rail,
             drawer,
+            drawer_floats,
             timeline,
             inspector,
             footer,
@@ -566,6 +580,21 @@ mod tests {
             None,
             "3D cell"
         );
+    }
+
+    #[test]
+    fn a_half_screen_window_floats_the_drawer() {
+        // 756 × 942 logical (half a 1512 screen) at scale 2, folder open:
+        // side by side the views would get a few dozen px.
+        let l = Layout::with_drawer(1512, 1884, 2.0, true);
+        assert!(l.drawer_floats);
+        assert!(l.drawer.w > 0);
+        let views = l.frames[1].x + l.frames[1].w - l.frames[0].x;
+        assert!(views as f64 / 2.0 > 300.0, "{views}");
+        // Wide enough, the drawer still pushes the views aside.
+        let wide = Layout::with_drawer(2048, 1400, 2.0, true);
+        assert!(!wide.drawer_floats);
+        assert!(wide.frames[0].x >= wide.drawer.x + wide.drawer.w);
     }
 
     #[test]

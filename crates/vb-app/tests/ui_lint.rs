@@ -1745,14 +1745,112 @@ fn layers_and_clusters() {
                             a.rest();
                         });
                         problems.extend(lint(&after, &format!("{ctx} · views swapped")));
+                        // Dragging a strip never moves the crosshair: the
+                        // numbers in the cursor readout stay what they were.
+                        let numbers = |d: &Dump| {
+                            let Some(card) = d
+                                .of("Region")
+                                .find(|p| p.id == "cursor-readout")
+                                .map(|p| p.b)
+                            else {
+                                return Vec::new();
+                            };
+                            let mut v: Vec<(f32, f32, String)> = d
+                                .of("Text")
+                                .filter(|p| p.id.trim().parse::<f32>().is_ok())
+                                .filter(|p| {
+                                    let (x, y) = p.b.centre();
+                                    x >= card.x
+                                        && x <= card.x + card.w
+                                        && y >= card.y
+                                        && y <= card.y + card.h
+                                })
+                                .map(|p| (p.b.y, p.b.x, p.id.clone()))
+                                .collect();
+                            v.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap());
+                            v.into_iter().map(|(_, _, t)| t).collect::<Vec<_>>()
+                        };
+                        let (was, now) = (numbers(&d), numbers(&after));
+                        if was.len() < 3 {
+                            problems
+                                .push(format!("{ctx}: no crosshair numbers to compare: {was:?}"));
+                        } else if was != now {
+                            problems.push(format!(
+                                "{ctx}: dragging a strip moved the crosshair: {was:?} → {now:?}"
+                            ));
+                        }
                         match largest(&after) {
                             Some((id, _)) if id == "image-Coronal" => {}
                             other => problems.push(format!(
                                 "{ctx}: dragging CORONAL's strip onto {before} left {other:?} large"
                             )),
                         }
+                        // The large frame's strip dropped anywhere on the
+                        // column (SwapColumn 01): back in its place there,
+                        // the view it replaced large again.
+                        let big = frame(&after, "frame-1");
+                        let column = frame(&after, "frame-2");
+                        if let (Some(big), Some(col)) = (big, column) {
+                            let back = app.after(|a| {
+                                a.drag(
+                                    (big.x + 40.0, big.y + 12.0),
+                                    (col.x + col.w * 0.5, col.y + col.h - 6.0),
+                                );
+                                a.rest();
+                            });
+                            problems.extend(lint(&back, &format!("{ctx} · back to the column")));
+                            match largest(&back) {
+                                Some((id, _)) if id == before => {}
+                                other => problems.push(format!(
+                                    "{ctx}: CORONAL dropped on the column left {other:?} large, not {before}"
+                                )),
+                            }
+                        }
                     }
                     other => problems.push(format!("{ctx}: no views to swap in 1+3: {other:?}")),
+                }
+            }
+            // SINGLE: a dot per view on the strip (SwapColumn 02 B).
+            if name == "SINGLE" {
+                match d.button("view-dot-sagittal").map(|p| p.b) {
+                    Some(b) => {
+                        let (x, y) = b.centre();
+                        // Pointing at a dot writes its name beside the
+                        // dots; nothing on the strip moves.
+                        let dots = |d: &Dump| {
+                            d.of("Button")
+                                .filter(|p| p.id.starts_with("view-dot-") || p.id.starts_with("zf-"))
+                                .map(|p| (p.id.clone(), p.b.x.round() as i32))
+                                .collect::<Vec<_>>()
+                        };
+                        let still = dots(&d);
+                        let over = app.after(|a| a.move_to(x, y));
+                        if dots(&over) != still {
+                            problems.push(format!(
+                                "{ctx}: the strip moved under the pointer: {still:?} → {:?}",
+                                dots(&over)
+                            ));
+                        }
+                        let after = app.after(|a| {
+                            a.click(x, y);
+                            a.rest();
+                        });
+                        problems.extend(lint(&after, &format!("{ctx} · single sagittal")));
+                        if !after
+                            .of("Image")
+                            .any(|p| p.id == "image-Sagittal" && p.b.w > 0.0)
+                        {
+                            problems.push(format!("{ctx}: the sagittal dot did not show sagittal"));
+                        }
+                        if let Some(b) = after.button("view-dot-axial").map(|p| p.b) {
+                            let (x, y) = b.centre();
+                            app.after(|a| {
+                                a.click(x, y);
+                                a.rest();
+                            });
+                        }
+                    }
+                    None => problems.push(format!("{ctx}: no view dots on the single view")),
                 }
             }
             // The neighbour strip on and off again in this arrangement.
@@ -2522,6 +2620,101 @@ fn motion_traces() {
         } else {
             problems.push("layout.bar: no layout bar in the header".into());
         }
+    }
+    // A view's strip carried onto the large frame (SwapMotion A): picked
+    // up, over a target, put back on nothing, dropped (the frames glide).
+    // The clock stands still here: the layout bar opens only as frames
+    // are stepped.
+    let pick = |name: &str| {
+        let Some(bar) = t.app.settle().button("layout-bar").map(|p| p.b) else {
+            return false;
+        };
+        t.app.move_to(bar.x + bar.w - 12.0, bar.y + bar.h * 0.5);
+        t.app.settle();
+        t.run(48);
+        let Some(g) = t
+            .app
+            .settle()
+            .button(&format!("layout-{name}"))
+            .map(|p| p.b)
+        else {
+            return false;
+        };
+        let (gx, gy) = g.centre();
+        t.app.click(gx, gy);
+        t.app.settle();
+        t.run(48);
+        true
+    };
+    if pick("1+3") {
+        park(&t.app);
+        let d = t.app.settle();
+        let frame = |id: &str| d.of("Panel").find(|p| p.id == id).map(|p| p.b);
+        match (frame("frame-0"), frame("frame-1")) {
+            (Some(big), Some(small)) if big.w > small.w => {
+                let strip = (small.x + 40.0, small.y + 12.0);
+                let header = (700.0, 22.0);
+                // Put back: carried out over the header and let go.
+                t.app.move_to(strip.0, strip.1);
+                t.app.xdotool(&["mousedown", "1"]);
+                t.app.move_to(strip.0 + 12.0, strip.1 + 6.0);
+                t.app.settle();
+                t.run(16);
+                t.app.move_to(header.0, header.1);
+                t.app.settle();
+                t.run(4);
+                scene(
+                    "swap.return",
+                    &|a: &App| a.xdotool(&["mouseup", "1"]),
+                    &m::SWAP_RETURN,
+                    &[("swap-return", "p")],
+                    4,
+                );
+                t.app.move_to(strip.0, strip.1);
+                t.app.xdotool(&["mousedown", "1"]);
+                t.app.settle();
+                scene(
+                    "swap.lift",
+                    &|a: &App| a.move_to(strip.0 + 12.0, strip.1 + 6.0),
+                    &m::SWAP_LIFT,
+                    &[("swap-lift", "p")],
+                    4,
+                );
+                let (cx, cy) = big.centre();
+                scene(
+                    "swap.target",
+                    &|a: &App| a.move_to(cx, cy),
+                    &m::SWAP_TARGET,
+                    &[("swap-target", "p")],
+                    4,
+                );
+                scene(
+                    "swap.glide",
+                    &|a: &App| a.xdotool(&["mouseup", "1"]),
+                    &m::SWAP_GLIDE,
+                    &[("swap-glide", "p")],
+                    8,
+                );
+                // Back as it was: axial in the large frame.
+                let d = t.app.settle();
+                let back = d.of("Panel").find(|p| p.id == "frame-0").map(|p| p.b);
+                if let Some(b0) = back {
+                    t.app.drag((b0.x + 40.0, b0.y + 12.0), (cx, cy));
+                    t.run(48);
+                }
+            }
+            _ => problems.push("swap: 1+3 has no large frame".into()),
+        }
+        park(&t.app);
+        t.app.settle();
+        if !pick("2×2") {
+            problems.push("swap: no 2×2 in the layout bar".into());
+        }
+        park(&t.app);
+        t.app.settle();
+        t.run(48);
+    } else {
+        problems.push("swap: no 1+3 in the layout bar".into());
     }
     // Responses to the pointer: the brush scale's dots, the workspace
     // menu's dots, the reserve area's dots. The brush scale lives on the

@@ -38,6 +38,11 @@ pub enum Shape {
     /// on its own window of it with this curve (the standard form of a
     /// reversible animation; user 2026-11-30).
     Fold(Curve),
+    /// Follows its target as a critically damped spring that settles in
+    /// the card's length: turned round part-way it keeps its position and
+    /// speed (no jump, no hard stop), for feedback that the pointer can
+    /// interrupt often (user 2026-12-01: the row lens stuttered).
+    Follow,
     /// Several pieces, each on a standard curve, staggered.
     Sequence,
     /// A rhythm motif (`vb_app::rhythm`).
@@ -400,7 +405,7 @@ pub const WORDMARK_IDLE: Spec = Spec {
 pub const CARD_ROWS: Spec = Spec {
     id: "card.rows",
     role: Role::Respond,
-    shape: Shape::Fold(SETTLE),
+    shape: Shape::Follow,
     beats: SETTLE.beats,
     looping: false,
     props: "image card: row under the pointer scale 1>1.28 from its left edge, neighbours 1>1.08; its detail o 0>1",
@@ -412,13 +417,61 @@ pub const CARD_ROWS: Spec = Spec {
 pub const LAYOUT_BAR: Spec = Spec {
     id: "layout.bar",
     role: Role::Respond,
-    shape: Shape::Fold(SETTLE),
+    shape: Shape::Follow,
     beats: SETTLE.beats,
     looping: false,
     props: "layout bar: the other layouts' glyphs open leftwards from the current one, width 0>26 px, o 0>1; the hairline frame o 0>0.12",
     interrupt: Interrupt::Reverse,
     reduced: Reduced::End,
     trigger: "pointer over the layout glyph in the header",
+};
+
+pub const SWAP_LIFT: Spec = Spec {
+    id: "swap.lift",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: 2.0 * S,
+    looping: false,
+    props: "a view's strip picked up: its frame o 1>0.45; the name tag at the pointer o 0>1",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "a view's title strip pressed and moved 4 px",
+};
+
+pub const SWAP_TARGET: Spec = Spec {
+    id: "swap.target",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: 2.0 * S,
+    looping: false,
+    props: "the frame the strip would swap with: border 0.08>0.6, landing outline o 0>1",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "a dragged strip over a frame it swaps with",
+};
+
+pub const SWAP_GLIDE: Spec = Spec {
+    id: "swap.glide",
+    role: Role::Move,
+    shape: Shape::Curve(GLIDE),
+    beats: GLIDE.beats,
+    looping: false,
+    props: "the two frames slide to each other's place and size, each carrying the image it has, scaled (soft when enlarged, never dark); drawn sharp on landing",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a strip dropped on a frame it swaps with",
+};
+
+pub const SWAP_RETURN: Spec = Spec {
+    id: "swap.return",
+    role: Role::Exit,
+    shape: Shape::Curve(LEAVE),
+    beats: LEAVE.beats,
+    looping: false,
+    props: "the name tag slides back to its strip, o 1>0; the frame o 0.45>1",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a strip dropped where it swaps with nothing",
 };
 
 /// Every animation in the interface.
@@ -449,6 +502,10 @@ pub const CATALOG: &[Spec] = &[
     WORDMARK_IDLE,
     CARD_ROWS,
     LAYOUT_BAR,
+    SWAP_LIFT,
+    SWAP_TARGET,
+    SWAP_GLIDE,
+    SWAP_RETURN,
 ];
 
 /// The card with this id.

@@ -45,6 +45,8 @@ mod start;
 mod start_motion;
 #[path = "voxelbase/subjects_ui.rs"]
 mod subjects_ui;
+#[path = "voxelbase/swap.rs"]
+mod swap;
 #[path = "voxelbase/transition.rs"]
 mod transition;
 #[path = "voxelbase/ui.rs"]
@@ -420,6 +422,22 @@ struct VoxelBase {
     /// view makes it current, dragging its strip onto the large frame
     /// moves it here (board MainView B).
     main_view: vb_app::MainView,
+    /// The left button went down on a view's title strip: until it comes
+    /// up, the pointer drags that strip and leaves the crosshair alone.
+    strip_held: bool,
+    /// The view the large frame had before the last swap: it comes back
+    /// when the large frame's view is dropped on the column.
+    prev_main: Option<vb_app::MainView>,
+    /// The view dot under the pointer (SINGLE's strip).
+    view_dot_hover: Option<vb_app::MainView>,
+    /// The strip pressed (view, frame, where), until it is picked up.
+    strip_press: Option<(vb_app::MainView, usize, (f64, f64))>,
+    /// A strip picked up and following the pointer (board SwapMotion).
+    strip_drag: Option<swap::StripDrag>,
+    /// A name going back to its strip after a drop on nothing.
+    strip_return: Option<swap::StripReturn>,
+    /// Frames gliding to their places after a swap.
+    swap_glide: Option<swap::SwapGlide>,
     /// Whether the last frame gave 3D a frame (redraw when that changes).
     surface_framed: bool,
     /// Last pointer position, logical px.
@@ -551,31 +569,6 @@ impl Focusable for VoxelBase {
 }
 
 type Listener<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
-
-/// A view's title strip being dragged onto another view (board MainView B).
-#[derive(Clone, Copy)]
-struct PaneDrag(vb_app::MainView);
-
-/// What follows the pointer while a strip is dragged: the view's name in a
-/// small frame.
-struct PaneGhost(SharedString);
-
-impl Render for PaneGhost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .h(px(22.0))
-            .px(px(9.0))
-            .flex()
-            .items_center()
-            .rounded(px(4.0))
-            .border_1()
-            .border_color(ca(TEXT, 0.35))
-            .bg(c(SURFACE))
-            .text_size(px(11.0))
-            .text_color(c(TEXT))
-            .child(self.0.clone())
-    }
-}
 
 impl VoxelBase {
     fn warm_start_backend(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -928,29 +921,6 @@ impl VoxelBase {
             Quad if !self.surface_in_layout() => Some(self.main_drawn()),
             _ => None,
         }
-    }
-
-    /// A view's title strip dropped on another view (board MainView B):
-    /// the two change places when one of them is the large frame.
-    fn swap_views(
-        &mut self,
-        dragged: vb_app::MainView,
-        onto: vb_app::MainView,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(big) = self.big_frame() else {
-            return;
-        };
-        if dragged == onto || (dragged != big && onto != big) {
-            return;
-        }
-        self.main_view = if onto == big { dragged } else { onto };
-        if let Some(p) = dragged.plane() {
-            self.viewer.active_plane = p;
-        }
-        self.dirty = true;
-        self.surface_dirty = true;
-        cx.notify();
     }
 
     /// Divide the view area another way (the header's layout bar).
@@ -4368,35 +4338,45 @@ impl VoxelBase {
                     .right(px(16.0))
                     .h(px(1.0))
                     .bg(line(0.15)),
-            )
-            .child(
-                div()
-                    .grid()
-                    .grid_cols(3)
-                    .gap(px(8.0))
-                    .child(axis("x", w[0]))
-                    .child(axis("y", w[1]))
-                    .child(axis("z", w[2])),
-            )
-            .child(div().h(px(1.0)).bg(line(0.08)));
+            );
+        // One grid of readings under the one line (board Narrow, readout
+        // B): x y z, then the value in the same figures, the label beside
+        // it as words (names are long).
+        let mut grid = div()
+            .grid()
+            .grid_cols(3)
+            .gap_x(px(8.0))
+            .gap_y(px(12.0))
+            .child(axis("x", w[0]))
+            .child(axis("y", w[1]))
+            .child(axis("z", w[2]));
+        let cell = |k: &'static str, body: AnyElement| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .min_w_0()
+                .child(ui::mono(k, 9.0).text_color(c(TEXT_4)))
+                .child(body)
+        };
         match v.cursor_voxel() {
             Some(p) => {
                 let label = v.labels().label(p);
                 let value = v.image.value(p);
-                card = card.child(row(
+                grid = grid.child(cell(
                     "value",
-                    div()
-                        .font_family(ui::MONO)
-                        .text_color(c(TEXT))
-                        .child(if value.abs() >= 100.0 {
+                    ui::dots(
+                        if value.abs() >= 100.0 {
                             format!("{value:.0}")
                         } else {
                             format!("{value:.3}")
-                        })
-                        .into_any_element(),
+                        },
+                        18.0,
+                    )
+                    .text_color(c(TEXT))
+                    .into_any_element(),
                 ));
-                card = card.child(row(
-                    "label",
+                let name =
                     if label == 0 {
                         div().text_color(c(TEXT_4)).child("—").into_any_element()
                     } else {
@@ -4415,8 +4395,17 @@ impl VoxelBase {
                                 | b as u32)))
                             .child(format!("{label} · {}", v.label_name(label)))
                             .into_any_element()
-                    },
-                ));
+                    };
+                // As tall as the figures beside it.
+                let name = div()
+                    .h(px(18.0))
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.0))
+                    .child(name)
+                    .into_any_element();
+                grid = grid.child(cell("label", name).col_span(2));
+                card = card.child(grid);
                 // Only once layers are on: without them the row would
                 // only ever say "none" (board Walk 02).
                 if let Some(f) = v.layer_field() {
@@ -4441,7 +4430,7 @@ impl VoxelBase {
                 }
             }
             None => {
-                card = card.child(
+                card = card.child(grid).child(
                     div()
                         .text_size(px(12.0))
                         .text_color(c(TEXT_3))
@@ -4531,7 +4520,7 @@ impl VoxelBase {
         let reduced = self.motion.reduced;
         let lens = &self.image_rows;
         // Slot heights fit each row at its largest.
-        const SLOTS: [f32; 4] = [16.0, 22.0, 16.0, 30.0];
+        const SLOTS: [f32; 4] = [16.0, 22.0, 16.0, 16.0];
         let row = |i: usize, content: Div, cx: &mut Context<Self>| {
             let d = lens.detail(i, reduced);
             div()
@@ -4593,25 +4582,18 @@ impl VoxelBase {
                 .text_color(c(TEXT_2)),
             cx,
         );
+        // The window is a setting, not a reading: small text, so the
+        // crosshair's numbers below are the card's only large figures
+        // (board Narrow, readout B).
         let r3 = row(
             3,
             div()
                 .flex()
                 .flex_none()
-                .items_end()
+                .items_center()
                 .gap(px(8.0 * s(3)))
-                .child(
-                    ui::mono("window", 10.0 * s(3))
-                        .pb(px(4.0 * s(3)))
-                        .text_color(c(TEXT_4)),
-                )
-                .child(ui::dots(format!("{lo:.0}"), 20.0 * s(3)).text_color(c(TEXT)))
-                .child(
-                    ui::mono("…", 10.0 * s(3))
-                        .pb(px(4.0 * s(3)))
-                        .text_color(c(TEXT_4)),
-                )
-                .child(ui::dots(format!("{hi:.0}"), 20.0 * s(3)).text_color(c(TEXT))),
+                .child(ui::mono("window", 10.0 * s(3)).text_color(c(TEXT_4)))
+                .child(ui::mono(format!("{lo:.0} … {hi:.0}"), 10.0 * s(3)).text_color(c(TEXT_2))),
             cx,
         );
         let body = div()
@@ -5005,12 +4987,18 @@ impl VoxelBase {
 
     /// The four viewport frames: title strip + image (the 4th is the
     /// reserved 3D cell).
-    /// The views' images. They are never animated: shown, or (during a
-    /// scene change) painted invisibly so they stay alive in the atlas.
+    /// The views' images: shown, or (during a scene change) painted
+    /// invisibly so they stay alive in the atlas. After a swap each rides
+    /// with its frame as it glides (the image already drawn, scaled).
     fn images(&self, visible: bool) -> Vec<AnyElement> {
         let s = self.scale as f32;
         let lp = |v: u32| px(v as f32 / s);
-        let one = |r: &Rect, image: &Arc<RenderImage>| {
+        let layout = self.swap_gliding().then(|| self.layout());
+        let one = |i: usize, r: &Rect, image: &Arc<RenderImage>| {
+            let r = match &layout {
+                Some(l) => self.glide_image(i, l, *r),
+                None => *r,
+            };
             img(image.clone())
                 .absolute()
                 .left(lp(r.x))
@@ -5023,8 +5011,8 @@ impl VoxelBase {
         };
         self.surface
             .iter()
-            .map(|(r, i)| one(r, i))
-            .chain(self.panes.iter().map(|(_, r, i)| one(r, i)))
+            .map(|(r, i)| one(3, r, i))
+            .chain(self.panes.iter().map(|(p, r, i)| one(*p as usize, r, i)))
             .collect()
     }
 
@@ -5071,6 +5059,8 @@ impl VoxelBase {
             if f.w == 0 || f.h == 0 {
                 continue;
             }
+            // After a swap the frames glide from where they were.
+            let f = &self.glide_rect(i, *f);
             let pair = i == 3 && layout.pair.w > 0;
             let plane = [
                 Some(Plane::Axial),
@@ -5215,8 +5205,8 @@ impl VoxelBase {
                         .animate(),
                 )
             });
-            // With a large frame, a slice view's strip can be dragged onto
-            // another view to swap them (board MainView B).
+            // With a large frame, a view's strip can be dragged onto
+            // another view to swap them (boards MainView B, SwapMotion A).
             let big = self.big_frame();
             // Each frame's view (the paired image is none).
             let view = match plane {
@@ -5225,16 +5215,22 @@ impl VoxelBase {
                 None => Some(vb_app::MainView::Surface),
             };
             let drag = view.filter(|_| big.is_some());
-            let ghost_name = SharedString::from(zh.to_string());
             let head = div()
                 .id(SharedString::from(format!("pane-head-{i}")))
-                .when_some(drag, |d, p| {
-                    let name = ghost_name.clone();
-                    d.cursor(gpui::CursorStyle::OpenHand)
-                        .on_drag(PaneDrag(p), move |_, _, _, cx| {
-                            cx.new(|_| PaneGhost(name.clone()))
-                        })
-                })
+                // Pressing the strip is never a click on the image: the
+                // crosshair stays where it is while the strip is dragged.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        let at = (
+                            f64::from(f32::from(e.position.x)),
+                            f64::from(f32::from(e.position.y)),
+                        );
+                        this.strip_pressed(i, at);
+                        cx.stop_propagation();
+                    }),
+                )
+                .when(drag.is_some(), |d| d.cursor(gpui::CursorStyle::OpenHand))
                 .relative()
                 .h(px(25.0))
                 .px(px(10.0))
@@ -5299,6 +5295,7 @@ impl VoxelBase {
                 }))
                 .children(run)
                 .children(flash)
+                .children(self.view_dots(cx))
                 .when(busy, |d| {
                     // Computing: one row of dots breathing along the
                     // strip's bottom edge, no words.
@@ -5321,23 +5318,23 @@ impl VoxelBase {
                 .rounded(px(6.0))
                 .border_1()
                 .bg(c(SURFACE))
-                .child(head)
-                .when_some(view.zip(big), |d, (onto, big)| {
-                    d.drag_over::<PaneDrag>(move |s, dragged, _, _| {
-                        let p = dragged.0;
-                        if p != onto && (p == big || onto == big) {
-                            s.border_color(ca(TEXT, 0.6))
-                        } else {
-                            s
-                        }
-                    })
-                    .on_drop(cx.listener(
-                        move |this, dragged: &PaneDrag, _, cx| {
-                            this.swap_views(dragged.0, onto, cx);
-                        },
-                    ))
-                });
-            frame = if active {
+                .opacity(self.lifted(view))
+                .child(head);
+            // A drop target: its border lights, a landing outline inside.
+            let lit = self.target_lit(view);
+            frame = if lit > 0.0 {
+                frame.border_color(ca(TEXT, 0.08 + 0.52 * lit)).child(
+                    div()
+                        .absolute()
+                        .left(px(6.0))
+                        .right(px(6.0))
+                        .top(px(31.0))
+                        .bottom(px(6.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(line(0.28 * lit)),
+                )
+            } else if active {
                 frame.border_color(ca(TEXT, 0.4))
             } else {
                 frame.border_color(line(0.08))
@@ -5372,6 +5369,7 @@ impl VoxelBase {
             out.push(self.stage.frames.on(frame).into_any_element());
         }
         out.extend(self.images(self.stage.images));
+        out.extend(self.swap_overlay());
         if ui::probing() {
             let rects = self
                 .panes
@@ -5606,7 +5604,11 @@ impl Render for VoxelBase {
             self.dirty = true;
             self.surface_dirty = true;
         }
-        if (self.image_rows.moving() || self.layout_bar.moving()) && !self.motion.reduced {
+        let swapping = self.swap_tick();
+        self.swap_trace();
+        if (self.image_rows.moving() || self.layout_bar.moving() || swapping)
+            && !self.motion.reduced
+        {
             window.request_animation_frame();
         }
         let title = match &self.image_path {
@@ -6010,6 +6012,8 @@ impl Render for VoxelBase {
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     this.motion.input();
                     this.nav.arrived = None;
+                    this.strip_held = false;
+                    this.strip_press = None;
                     if this.workspace_modal() {
                         return;
                     }
@@ -6070,6 +6074,7 @@ impl Render for VoxelBase {
                     this.minimap_drag = false;
                     this.corr_drag = false;
                     this.brush_scale_drag = None;
+                    this.strip_released(cx);
                     // Also ends 3D drags and picks, which commit nothing.
                     this.viewer.pointer_up();
                     this.changed(cx);
@@ -6081,6 +6086,7 @@ impl Render for VoxelBase {
                     this.minimap_drag = false;
                     this.corr_drag = false;
                     this.brush_scale_drag = None;
+                    this.strip_released(cx);
                     // Also ends 3D drags and picks, which commit nothing.
                     this.viewer.pointer_up();
                     this.changed(cx);
@@ -6147,6 +6153,12 @@ impl Render for VoxelBase {
                     Some(MouseButton::Right) => Some(Button::Secondary),
                     _ => None,
                 };
+                if this.strip_held {
+                    if this.strip_moved() {
+                        cx.notify();
+                    }
+                    return;
+                }
                 if this.minimap_drag {
                     return;
                 }
@@ -6227,31 +6239,75 @@ impl Render for VoxelBase {
                 }
                 // Panels first: their drop shadows must never fall on images.
                 let st = self.stage;
+                // The file drawer; too narrow for it beside the views, it
+                // floats over them instead, the views dimmed under it
+                // (board Narrow A).
+                let floats = layout.drawer_floats;
+                let drawer = self.navigator_reserved().then(|| {
+                    let (opacity, elapsed) =
+                        self.nav.drawer_run.as_ref().map_or((1.0, None), |run| {
+                            let t = run.elapsed();
+                            (run.opacity_at(t), run.opening.then_some(t))
+                        });
+                    let panel = place(layout.drawer)
+                        .opacity(opacity)
+                        .top(px(layout.drawer.y as f32 / s + 6.0 * (1.0 - opacity)))
+                        .when(floats, |p| {
+                            p.rounded(px(6.0)).shadow(vec![gpui::BoxShadow {
+                                color: ca(INK, 0.6).into(),
+                                offset: gpui::point(px(0.0), px(12.0)),
+                                blur_radius: px(40.0),
+                                spread_radius: px(0.0),
+                            }])
+                        })
+                        .child(self.navigator(elapsed, cx))
+                        .when(!self.nav.open, |panel| {
+                            panel.child(div().absolute().inset_0().occlude())
+                        });
+                    (opacity, panel)
+                });
+                let (drawer_beside, drawer_over) = match drawer {
+                    Some((_, panel)) if !floats => (Some(panel), None),
+                    Some((opacity, panel)) => {
+                        // The views under it, dimmed to 0.35; a click there
+                        // puts the drawer away.
+                        let r = layout.drawer;
+                        let x1 = layout.inspector.x as f32 / s;
+                        let dim = div()
+                            .id("drawer-dim")
+                            .absolute()
+                            .left(px(r.x as f32 / s))
+                            .top(px(r.y as f32 / s))
+                            .w(px(x1 - r.x as f32 / s))
+                            .h(px(r.h as f32 / s))
+                            .bg(ca(INK, 0.65 * opacity))
+                            .occlude()
+                            .when(self.nav.open, |d| {
+                                d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    if this.nav.open {
+                                        this.toggle_navigator();
+                                        cx.notify();
+                                    }
+                                }))
+                            });
+                        (
+                            None,
+                            Some([dim.into_any_element(), panel.into_any_element()]),
+                        )
+                    }
+                    None => (None, None),
+                };
                 let root = root
                     .child(place(layout.header).child(st.header.on(self.header(cx))))
                     .child(place(layout.rail).child(st.rail.on(self.rail(cx))))
-                    .when(self.navigator_reserved(), |d| {
-                        let (opacity, elapsed) =
-                            self.nav.drawer_run.as_ref().map_or((1.0, None), |run| {
-                                let t = run.elapsed();
-                                (run.opacity_at(t), run.opening.then_some(t))
-                            });
-                        d.child(
-                            place(layout.drawer)
-                                .opacity(opacity)
-                                .top(px(layout.drawer.y as f32 / s + 6.0 * (1.0 - opacity)))
-                                .child(self.navigator(elapsed, cx))
-                                .when(!self.nav.open, |panel| {
-                                    panel.child(div().absolute().inset_0().occlude())
-                                }),
-                        )
-                    })
+                    .children(drawer_beside)
                     .child(place(layout.footer).child(st.footer.on(self.status_line())));
                 if self.start {
                     root.child(self.loading_panel(&layout))
                 } else {
                     root.child(place(layout.inspector).child(st.inspector.on(self.inspector(cx))))
                         .children(self.frames(&layout, cx))
+                        .children(drawer_over.into_iter().flatten())
                 }
             })
             // The 4D timeline belongs to the workspace: under every
@@ -7046,6 +7102,13 @@ fn main() -> ExitCode {
                             menu_opened: clock::Instant::now(),
                             arrangement: vb_app::Arrangement::Quad,
                             main_view: vb_app::MainView::Slice(Plane::Axial),
+                            strip_held: false,
+                            prev_main: None,
+                            view_dot_hover: None,
+                            strip_press: None,
+                            strip_drag: None,
+                            strip_return: None,
+                            swap_glide: None,
                             surface_framed: false,
                             pointer: (0.0, 0.0),
                             toast_serial: 0,

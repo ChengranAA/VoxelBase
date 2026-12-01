@@ -1586,6 +1586,12 @@ impl VoxelBase {
             if this.image_path.as_deref() != Some(path.as_path()) {
                 this.request_open(path.clone(), SegChoice::Default, cx);
             }
+            // Floating over the views (board Narrow A), the drawer goes
+            // once a file is chosen: the views come back.
+            if this.nav.open && this.layout().drawer_floats {
+                this.toggle_navigator();
+                cx.notify();
+            }
         }))
     }
 

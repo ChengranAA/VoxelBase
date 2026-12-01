@@ -2,77 +2,105 @@
 //! `card.rows`): the row under the pointer grows from its left edge, its
 //! neighbours a little, and a line of detail fades in at its end.
 //!
-//! Each row's progress runs at a steady pace towards its target, so a
-//! pointer that moves on part-way turns every row round from where it is
-//! (the standard form of a reversible animation); the drawn size is that
-//! progress through SETTLE.
+//! Each row follows its target as a critically damped spring: pointing
+//! somewhere else part-way bends every row round from where it is and as
+//! fast as it was going, with no jump in speed and no hard stop at the end
+//! (the stepped curve it replaced turned round in one frame and arrived at
+//! full speed on the way back, which read as a stutter). A run from rest
+//! settles within its card's length.
 
 use super::clock::Instant;
-use vb_app::ease::SETTLE;
 
 /// How much larger the row under the pointer is drawn.
 pub(super) const LIFT: f32 = 0.28;
 /// How much larger its neighbours are drawn.
 const NEAR: f32 = 0.08;
 
+/// `ω·t` at which a run from rest is within 1/1000 of its target:
+/// (1 + K)·e^(−K) = 0.001.
+const SETTLED: f64 = 9.24;
+
+/// One value following its target: x(t) = to + (c1 + c2·t)·e^(−ωt).
 #[derive(Clone, Copy)]
-struct Row {
-    /// Progress (0 at rest, 1 under the pointer) at `at`.
-    from: f32,
+struct Spring {
+    x0: f64,
+    v0: f64,
     at: Instant,
-    to: f32,
+    to: f64,
+}
+
+impl Spring {
+    fn rest(now: Instant) -> Self {
+        Self {
+            x0: 0.0,
+            v0: 0.0,
+            at: now,
+            to: 0.0,
+        }
+    }
+
+    /// Position and velocity at `now`, for stiffness `w` (1/s).
+    fn state(&self, now: Instant, w: f64) -> (f64, f64) {
+        let t = now.duration_since(self.at).as_secs_f64();
+        let c1 = self.x0 - self.to;
+        let c2 = self.v0 + w * c1;
+        let e = (-w * t).exp();
+        (self.to + (c1 + c2 * t) * e, (c2 - w * (c1 + c2 * t)) * e)
+    }
+
+    /// Head for `to` from wherever it is, keeping its speed.
+    fn retarget(&mut self, to: f64, now: Instant, w: f64) {
+        let (x, v) = self.state(now, w);
+        *self = Self {
+            x0: x,
+            v0: v,
+            at: now,
+            to,
+        };
+    }
+
+    fn value(&self, now: Instant, w: f64) -> f32 {
+        let (x, v) = self.state(now, w);
+        if (x - self.to).abs() < 1e-3 && v.abs() < 1e-2 {
+            self.to as f32
+        } else {
+            x as f32
+        }
+    }
+
+    fn moving(&self, now: Instant, w: f64) -> bool {
+        let (x, v) = self.state(now, w);
+        (x - self.to).abs() >= 1e-3 || v.abs() >= 1e-2
+    }
+}
+
+/// Stiffness for a spring that settles in `secs`.
+fn stiffness(secs: f64) -> f64 {
+    SETTLED / secs
 }
 
 pub(super) struct RowLens<const N: usize> {
     hover: Option<usize>,
-    rows: [Row; N],
+    rows: [Spring; N],
 }
 
 impl<const N: usize> Default for RowLens<N> {
     fn default() -> Self {
-        let now = Instant::now();
         Self {
             hover: None,
-            rows: [Row {
-                from: 0.0,
-                at: now,
-                to: 0.0,
-            }; N],
+            rows: [Spring::rest(Instant::now()); N],
         }
     }
 }
 
-fn secs() -> f64 {
-    vb_app::motion::CARD_ROWS.secs()
-}
-
-/// The progress at which SETTLE reaches `share` of the way.
-fn settle_inverse(share: f32) -> f32 {
-    let (mut lo, mut hi) = (0.0f64, 1.0f64);
-    for _ in 0..32 {
-        let mid = (lo + hi) / 2.0;
-        if (SETTLE.at(mid) as f32) < share {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    hi as f32
+fn w() -> f64 {
+    stiffness(vb_app::motion::CARD_ROWS.secs())
 }
 
 impl<const N: usize> RowLens<N> {
     #[cfg(test)]
     fn hovered(&self) -> Option<usize> {
         self.hover
-    }
-
-    fn progress_at(row: &Row, now: Instant) -> f32 {
-        let step = (now.duration_since(row.at).as_secs_f64() / secs()) as f32;
-        if row.to >= row.from {
-            (row.from + step).min(row.to)
-        } else {
-            (row.from - step).max(row.to)
-        }
     }
 
     /// Point at row `index` (or at none). Returns whether anything changed.
@@ -82,15 +110,14 @@ impl<const N: usize> RowLens<N> {
         }
         self.hover = index;
         let now = Instant::now();
-        let near = settle_inverse(NEAR / LIFT);
+        let near = f64::from(NEAR / LIFT);
         for (i, row) in self.rows.iter_mut().enumerate() {
-            let from = Self::progress_at(row, now);
             let to = match index {
                 Some(h) if h == i => 1.0,
                 Some(h) if h.abs_diff(i) == 1 => near,
                 _ => 0.0,
             };
-            *row = Row { from, at: now, to };
+            row.retarget(to, now, w());
         }
         true
     }
@@ -101,9 +128,9 @@ impl<const N: usize> RowLens<N> {
         self.hover == Some(index) && self.set(None)
     }
 
-    /// Row `index`'s progress, 0..1 (linear in time).
+    /// How far row `index` has come (0 at rest, 1 under the pointer).
     pub(super) fn progress(&self, index: usize) -> f32 {
-        Self::progress_at(&self.rows[index], Instant::now())
+        self.rows[index].value(Instant::now(), w())
     }
 
     /// How large row `index` is drawn: 1 at rest, 1 + LIFT under the
@@ -112,7 +139,7 @@ impl<const N: usize> RowLens<N> {
         if reduced {
             return 1.0;
         }
-        1.0 + LIFT * SETTLE.at(self.progress(index) as f64) as f32
+        1.0 + LIFT * self.progress(index).max(0.0)
     }
 
     /// Opacity of row `index`'s detail: only the row under the pointer
@@ -121,19 +148,15 @@ impl<const N: usize> RowLens<N> {
         if reduced {
             return if self.hover == Some(index) { 1.0 } else { 0.0 };
         }
-        let p = self.progress(index);
         // Neighbours stop part-way; their detail stays hidden.
-        let near = settle_inverse(NEAR / LIFT);
-        let q = ((p - near) / (1.0 - near)).clamp(0.0, 1.0);
-        SETTLE.at(q as f64) as f32
+        let near = NEAR / LIFT;
+        ((self.progress(index) - near) / (1.0 - near)).clamp(0.0, 1.0)
     }
 
     /// Whether any row is still on its way.
     pub(super) fn moving(&self) -> bool {
         let now = Instant::now();
-        self.rows
-            .iter()
-            .any(|r| (Self::progress_at(r, now) - r.to).abs() > 1e-4)
+        self.rows.iter().any(|r| r.moving(now, w()))
     }
 
     /// The furthest-from-rest progress of a row still moving (for traces).
@@ -149,66 +172,48 @@ impl<const N: usize> RowLens<N> {
     }
 }
 
-/// One thing opening and closing at a steady pace (0 shut, 1 open), so
-/// a pointer that leaves part-way turns it round from where it is; how long
-/// a full run takes comes from its motion card.
+/// One thing opening and closing (0 shut, 1 open) on the same spring, so a
+/// pointer that leaves part-way bends it round from where it is; how long
+/// a run from rest takes comes from its motion card.
 pub(super) struct Fold {
-    row: Row,
-    secs: f64,
+    spring: Spring,
+    w: f64,
 }
 
 impl Fold {
     pub(super) fn new(spec: &vb_app::motion::Spec) -> Self {
         Self {
-            row: Row {
-                from: 0.0,
-                at: Instant::now(),
-                to: 0.0,
-            },
-            secs: spec.secs(),
-        }
-    }
-
-    fn at(&self, now: Instant) -> f32 {
-        let step = (now.duration_since(self.row.at).as_secs_f64() / self.secs) as f32;
-        let r = &self.row;
-        if r.to >= r.from {
-            (r.from + step).min(r.to)
-        } else {
-            (r.from - step).max(r.to)
+            spring: Spring::rest(Instant::now()),
+            w: stiffness(spec.secs()),
         }
     }
 
     /// Open or shut. Returns whether anything changed.
     pub(super) fn set(&mut self, open: bool) -> bool {
         let to = if open { 1.0 } else { 0.0 };
-        if self.row.to == to {
+        if self.spring.to == to {
             return false;
         }
-        let now = Instant::now();
-        self.row = Row {
-            from: self.at(now),
-            at: now,
-            to,
-        };
+        self.spring.retarget(to, Instant::now(), self.w);
         true
     }
 
-    /// Progress drawn through SETTLE; with motion reduced it is there at once.
+    /// How open it is drawn; with motion reduced it is there at once.
     pub(super) fn eased(&self, reduced: bool) -> f32 {
         if reduced {
-            return self.row.to;
+            return self.spring.to as f32;
         }
-        SETTLE.at(self.at(Instant::now()) as f64) as f32
+        self.spring.value(Instant::now(), self.w).clamp(0.0, 1.0)
     }
 
     pub(super) fn moving(&self) -> bool {
-        (self.at(Instant::now()) - self.row.to).abs() > 1e-4
+        self.spring.moving(Instant::now(), self.w)
     }
 
-    /// Linear progress while moving (for traces).
+    /// Progress while moving (for traces).
     pub(super) fn trace(&self) -> Option<f32> {
-        self.moving().then(|| self.at(Instant::now()))
+        self.moving()
+            .then(|| self.spring.value(Instant::now(), self.w))
     }
 }
 
@@ -217,10 +222,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn neighbours_stop_at_their_share() {
-        let near = settle_inverse(NEAR / LIFT);
-        let drawn = 1.0 + LIFT * SETTLE.at(near as f64) as f32;
-        assert!((drawn - (1.0 + NEAR)).abs() < 1e-4, "{drawn}");
+    fn turning_round_keeps_the_speed() {
+        // Position and speed carry over a retarget: no jump, no kink.
+        let now = Instant::now();
+        let w = 30.0;
+        let mut s = Spring::rest(now);
+        s.retarget(1.0, now, w);
+        let later = now + std::time::Duration::from_millis(60);
+        let before = s.state(later, w);
+        s.retarget(0.0, later, w);
+        let after = s.state(later, w);
+        assert!((before.0 - after.0).abs() < 1e-9 && (before.1 - after.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_run_settles_within_its_card() {
+        let now = Instant::now();
+        let w = stiffness(0.3);
+        let mut s = Spring::rest(now);
+        s.retarget(1.0, now, w);
+        let end = now + std::time::Duration::from_millis(300);
+        assert!((s.state(end, w).0 - 1.0).abs() <= 1e-3);
+        // Never overshoots.
+        for ms in 0..300 {
+            let x = s.state(now + std::time::Duration::from_millis(ms), w).0;
+            assert!(x <= 1.0 + 1e-9, "{x}");
+        }
     }
 
     #[test]
