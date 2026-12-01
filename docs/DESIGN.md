@@ -699,3 +699,8 @@ ON SURFACE：
 - `overlays::Stat::Count`：`kind()` 给层卡与图层表的类型词（count / stat），`show_threshold()` 把计数阈值写成能通过它的最小整数；`step()` 为 1。COVERAGE 图层用它。
 - `fit_slab()`：打开时置 `fit_slab_pending`，下一帧（布局已知）判断 slab 并改 1+3、主平面、中心与缩放；只在当前是 2×2 时动，不覆盖用户选的布局。
 - ALIGN 闪回：`align_flash`；按下记下，重复键（按住）时关掉 `show_labels`，抬起时恢复；没进入闪回的单击在抬起时开关导航器。
+
+### 14.20 分割下拉与侧栏让位（画板 Picks 01、04，2026-12-01）
+
+- `nav.rs::seg_choices` 画一行 `seg-pick` 和下拉；`Nav.seg_menu` 开合，`seg_extra`（影像 → 从别处载入的分割）与 `seg_hidden`（× 去掉的候选）只在本次运行内。切换走 `pick_segmentation`：当前影像且没有未保存修改时原地换，否则经 `request_open`（会问未保存）。
+- `Layout::with_reveal(…, reveal, …)`：`with_options` 的 bool 等于 reveal 0 / 1。侧栏矩形保持全宽，视图左边 = 侧栏左边 + (侧栏宽 + 间距) × reveal。外壳 `navigator_reveal()` 取侧栏动画的 `opacity_at`，动画期间每帧置 `dirty`。

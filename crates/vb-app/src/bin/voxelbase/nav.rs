@@ -62,6 +62,12 @@ pub(crate) struct Nav {
     /// Layers of a subject switch, waiting for the underlay to open.
     pub pending_layers: Option<super::layers_ui::PendingLayers>,
     pub exporting: Option<super::file_menu::Exporting>,
+    /// The segmentation dropdown under the open image is down (Picks 01).
+    pub seg_menu: bool,
+    /// Segmentations loaded from elsewhere, per image: kept as candidates.
+    pub seg_extra: std::collections::BTreeMap<PathBuf, Vec<PathBuf>>,
+    /// Candidates taken off the list (× in the dropdown; files untouched).
+    pub seg_hidden: BTreeSet<PathBuf>,
 }
 
 /// The drawer keeps its final width throughout a run. Reversing starts
@@ -1579,25 +1585,16 @@ impl VoxelBase {
     }
 
     /// Under the open image: which segmentation is loaded, and the others.
+    /// The open image's segmentation (board Picks 01 A): one row with the
+    /// current one's name ("not loaded" when none), and under it, when
+    /// opened, the candidates (✓ current, × takes one off), then "load
+    /// another…" and "new blank".
     fn seg_choices(&self, e: &Entry, cx: &mut Context<Self>) -> Div {
-        let mut card = div()
-            .ml(px(18.0))
-            .mt(px(4.0))
-            .mb(px(6.0))
-            .p(px(8.0))
-            .flex()
-            .flex_none()
-            .flex_col()
-            .gap(px(2.0))
-            .rounded(px(4.0))
-            .border_1()
-            .border_color(line(0.10))
-            .child(ui::caption("segmentation").px(px(4.0)).pb(px(4.0)));
-        let mut options: Vec<(String, String, SegChoice, bool)> = e
+        // (name, source tag, path)
+        let mut options: Vec<(String, String, PathBuf)> = e
             .segmentations
             .iter()
             .map(|s| {
-                let on = self.labels_path.as_deref() == Some(s.path.as_path());
                 let name = if s.ours {
                     self.tr("voxelbase · 已编辑", "voxelbase · edited")
                         .to_string()
@@ -1607,78 +1604,268 @@ impl VoxelBase {
                 (
                     name,
                     if s.ours { "ours".into() } else { "dseg".into() },
-                    SegChoice::File(s.path.clone()),
-                    on,
+                    s.path.clone(),
                 )
             })
             .collect();
-        // The loaded segmentation even if nothing pairs it with the image
-        // (given with -l, or chosen from another folder).
-        if let Some(l) = &self.labels_path
-            && !e.segmentations.iter().any(|s| &s.path == l)
-        {
-            let name = l
-                .file_name()
+        let file_name = |l: &PathBuf| {
+            l.file_name()
                 .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            options.insert(0, (name, "file".into(), SegChoice::File(l.clone()), true));
+                .unwrap_or_default()
+        };
+        // Loaded from elsewhere (given with -l, or "load another…").
+        let extra = self.nav.seg_extra.get(&e.path).cloned().unwrap_or_default();
+        for l in extra.iter().chain(self.labels_path.iter()) {
+            if !options.iter().any(|o| &o.2 == l) {
+                options.push((file_name(l), "file".into(), l.clone()));
+            }
         }
-        options.push((
-            self.tr("不载入 · 只看影像", "None · image only").into(),
-            "new".into(),
-            SegChoice::Empty,
-            self.labels_path.is_none(),
-        ));
+        options.retain(|o| {
+            !self.nav.seg_hidden.contains(&o.2) || self.labels_path.as_ref() == Some(&o.2)
+        });
+        let current = self
+            .labels_path
+            .as_ref()
+            .and_then(|l| options.iter().find(|o| &o.2 == l));
+        let unsaved = self.unsaved();
+        let (shown, full, meta, lit) = match current {
+            Some((name, meta, _)) => (name.clone(), name.clone(), meta.clone(), true),
+            None if unsaved => {
+                let t = self.tr("新分割 · 未保存", "New · unsaved").to_string();
+                (t.clone(), t, "new".into(), true)
+            }
+            None => {
+                let t = self.tr("未载入", "Not loaded").to_string();
+                (t.clone(), t, String::new(), false)
+            }
+        };
+        let open = self.nav.seg_menu;
+        let head = ui::hit("seg-pick")
+            .h(px(30.0))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(line(if open { 0.24 } else { 0.12 }))
+            .cursor_pointer()
+            .hover(|s| s.bg(line(0.04)))
+            .child(
+                ui::mono("seg", 9.0)
+                    .w(px(30.0))
+                    .flex_none()
+                    .text_color(c(TEXT_4)),
+            )
+            .child(
+                div().flex_1().min_w_0().flex().child(
+                    ui::long_name("seg-current", &shown, full, 28)
+                        .text_size(px(12.0))
+                        .text_color(c(if lit { TEXT } else { TEXT_4 })),
+                ),
+            )
+            .child(ui::mono(meta, 9.0).flex_none().text_color(c(TEXT_4)))
+            .child(
+                ui::mono(if open { "▴" } else { "▾" }, 10.0)
+                    .flex_none()
+                    .text_color(c(TEXT_3)),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.nav.seg_menu = !this.nav.seg_menu;
+                cx.notify();
+            }));
+        let mut card = div()
+            .ml(px(18.0))
+            .mt(px(4.0))
+            .mb(px(6.0))
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap(px(4.0))
+            .child(head);
+        if !open {
+            return card;
+        }
         let path = e.path.clone();
-        for (k, (name, meta, choice, on)) in options.into_iter().enumerate() {
-            let path = path.clone();
-            card = card.child(
-                ui::hit(SharedId(format!("seg-{k}")))
-                    .min_h(px(28.0))
-                    .px(px(4.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .rounded(px(4.0))
-                    .cursor_pointer()
+        let row = |id: String| {
+            ui::hit(SharedId(id))
+                .min_h(px(28.0))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(line(0.06)))
+        };
+        let mut list = div()
+            .p(px(4.0))
+            .flex()
+            .flex_col()
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(line(0.16))
+            .bg(c(SURFACE));
+        for (k, (name, meta, seg)) in options.into_iter().enumerate() {
+            let on = self.labels_path.as_ref() == Some(&seg);
+            let (pick_path, pick_seg) = (path.clone(), seg.clone());
+            let (drop_path, drop_seg) = (path.clone(), seg.clone());
+            list = list.child(
+                row(format!("seg-{k}"))
                     .when(on, |d| d.bg(line(0.06)))
-                    .hover(|s| s.bg(line(0.06)))
                     .child(
-                        div()
-                            .size(px(10.0))
-                            .rounded(px(5.0))
-                            .border_1()
-                            .border_color(if on { c(TEXT) } else { line(0.35) })
+                        ui::mono(if on { "✓" } else { "" }, 10.0)
+                            .w(px(10.0))
+                            .flex_none()
+                            .text_color(c(TEXT)),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().flex().child(
+                            ui::long_name(format!("seg-name-{k}"), &name, name.clone(), 26)
+                                .text_size(px(12.0))
+                                .text_color(c(if on { TEXT } else { TEXT_2 })),
+                        ),
+                    )
+                    .child(ui::mono(meta, 9.0).flex_none().text_color(c(TEXT_4)))
+                    .child(
+                        ui::hit(SharedId(format!("seg-x-{k}")))
+                            .size(px(18.0))
                             .flex()
+                            .flex_none()
                             .items_center()
                             .justify_center()
-                            .child(ui::dot(if on { c(TEXT) } else { ca(TEXT, 0.0) }, 4.0)),
+                            .rounded(px(3.0))
+                            .text_size(px(12.0))
+                            .text_color(c(if on { TEXT_3 } else { TEXT_4 }))
+                            .hover(|s| s.bg(line(0.10)).text_color(c(TEXT)))
+                            .tooltip({
+                                let t: SharedString = if on {
+                                    self.tr("卸下（文件不动）", "Unload (the file stays)")
+                                } else {
+                                    self.tr(
+                                        "从列表去掉（文件不动）",
+                                        "Take off the list (the file stays)",
+                                    )
+                                }
+                                .into();
+                                move |_, cx| cx.new(|_| ui::Tip(t.clone(), "".into())).into()
+                            })
+                            .child("×")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                if on {
+                                    this.pick_segmentation(drop_path.clone(), SegChoice::Empty, cx);
+                                } else {
+                                    this.nav.seg_hidden.insert(drop_seg.clone());
+                                    if let Some(v) = this.nav.seg_extra.get_mut(&drop_path) {
+                                        v.retain(|p| p != &drop_seg);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if !on {
+                            this.pick_segmentation(
+                                pick_path.clone(),
+                                SegChoice::File(pick_seg.clone()),
+                                cx,
+                            );
+                        }
+                        this.nav.seg_menu = false;
+                        cx.notify();
+                    })),
+            );
+        }
+        let load_path = path.clone();
+        let new_path = path.clone();
+        list = list
+            .child(div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(line(0.08)))
+            .child(
+                row("seg-load".into())
+                    .child(
+                        ui::mono("+", 10.0)
+                            .w(px(10.0))
+                            .flex_none()
+                            .text_color(c(TEXT_3)),
                     )
                     .child(
                         div()
                             .flex_1()
-                            .overflow_hidden()
                             .text_size(px(12.0))
-                            .text_color(c(if on { TEXT } else { TEXT_2 }))
-                            .child(name),
+                            .text_color(c(TEXT_2))
+                            .child(self.tr("载入其他分割…", "Load another segmentation…")),
                     )
-                    .child(ui::mono(meta, 9.0).text_color(c(TEXT_4)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if on {
-                            return;
-                        }
-                        // The open image: swap in place, the view stays.
-                        let here = this.image_path.as_deref() == Some(path.as_path());
-                        if here && !this.unsaved() && this.session.is_none() {
-                            this.use_labels(choice.clone());
-                            cx.notify();
-                        } else {
-                            this.request_open(path.clone(), choice.clone(), cx);
-                        }
+                        this.nav.seg_menu = false;
+                        this.prompt_segmentation(load_path.clone(), cx);
+                    })),
+            )
+            .child(
+                row("seg-new".into())
+                    .child(
+                        ui::mono("+", 10.0)
+                            .w(px(10.0))
+                            .flex_none()
+                            .text_color(c(TEXT_3)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.0))
+                            .text_color(c(TEXT_2))
+                            .child(self.tr("新建空白分割", "New blank segmentation")),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.nav.seg_menu = false;
+                        this.pick_segmentation(new_path.clone(), SegChoice::Empty, cx);
+                        this.set_lens(vb_app::lens::Lens::Edit, cx);
+                        cx.notify();
                     })),
             );
-        }
+        card = card.child(list);
         card
+    }
+
+    /// Use `seg` with the image at `path`: in place when it is the open
+    /// image with nothing unsaved, else through opening (which asks about
+    /// unsaved edits).
+    fn pick_segmentation(&mut self, path: PathBuf, seg: SegChoice, cx: &mut Context<Self>) {
+        let here = self.image_path.as_deref() == Some(path.as_path());
+        if here && !self.unsaved() && self.session.is_none() {
+            self.use_labels(seg);
+            cx.notify();
+        } else {
+            self.request_open(path, seg, cx);
+        }
+    }
+
+    /// Ask for a segmentation file and use it with the image at `path`; it
+    /// stays a candidate for that image.
+    fn prompt_segmentation(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.tr("载入分割", "Load segmentation").into()),
+        });
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(seg) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                this.nav.seg_hidden.remove(&seg);
+                let list = this.nav.seg_extra.entry(path.clone()).or_default();
+                if !list.contains(&seg) {
+                    list.push(seg.clone());
+                }
+                this.pick_segmentation(path, SegChoice::File(seg), cx);
+            });
+        })
+        .detach();
     }
 
     fn nav_empty(&self, cx: &mut Context<Self>) -> Div {

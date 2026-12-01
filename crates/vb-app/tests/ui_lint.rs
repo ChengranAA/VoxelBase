@@ -1881,6 +1881,27 @@ fn a_bids_folder_and_a_4d_run() {
         } else {
             problems.push(format!("{ctx}: no ⋯ on any navigator row"));
         }
+        // The segmentation dropdown under the open image (Picks 01):
+        // candidates, LOAD and NEW; no "none" row.
+        if let Some(b) = app.settle().button("seg-pick").map(|p| p.b) {
+            let (x, y) = b.centre();
+            let m = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            problems.extend(lint(&m, &format!("{ctx} · segmentation dropdown")));
+            for id in ["seg-0", "seg-x-0", "seg-load", "seg-new"] {
+                if m.button(id).is_none() {
+                    problems.push(format!("{ctx}: no {id} in the segmentation dropdown"));
+                }
+            }
+            app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+        } else {
+            problems.push(format!("{ctx}: no segmentation row under the open image"));
+        }
         // Lenses: each one offered here, then back to LOOK.
         for lens in ["align", "coverage", "stats", "edit", "look"] {
             let id = format!("lens-{lens}");
@@ -2353,7 +2374,12 @@ fn motion_traces() {
         4,
     );
     // Responses to the pointer: the brush scale's dots, the workspace
-    // menu's dots, the reserve area's dots.
+    // menu's dots, the reserve area's dots. The brush scale lives on the
+    // pen card, which shows once a brush is picked up (Walk 01).
+    t.app.after(|a| {
+        a.key("b");
+        a.rest();
+    });
     park(&t.app);
     let d = t.app.settle();
     for (name, id, card, probe) in [

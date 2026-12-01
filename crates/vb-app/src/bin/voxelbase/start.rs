@@ -20,9 +20,6 @@ pub(crate) struct RecentInfo {
     /// (`12 SERIES`, `4 SURFACES`).
     pub count: Option<String>,
     pub when: u64,
-    /// Lenses the folder allows (board "Flows"), shown when more than
-    /// LOOK and EDIT.
-    pub lenses: Vec<vb_app::lens::Lens>,
 }
 
 fn info(r: &vb_app::recent::Recent) -> RecentInfo {
@@ -43,7 +40,6 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
                 if n == 1 { "surface" } else { "surfaces" }
             )),
             when: r.when,
-            lenses: Vec::new(),
         };
     }
     if r.path.is_dir() {
@@ -65,27 +61,7 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
         } else {
             ws.images.iter().map(st).collect()
         };
-        let offer = vb_app::lens::Offer {
-            segmentation: ws.images.iter().any(|e| !e.segmentations.is_empty()),
-            statistic: ws.images.iter().any(|e| {
-                e.class == vb_app::files::Class::Volume
-                    && vb_app::lens::is_statistic(&e.path.to_string_lossy())
-            }),
-            run: ws
-                .images
-                .iter()
-                .any(|e| e.class == vb_app::files::Class::Series4d),
-            anatomy: ws
-                .images
-                .iter()
-                .any(|e| e.class == vb_app::files::Class::Volume),
-        };
-        let lenses: Vec<_> = vb_app::lens::Lens::ALL
-            .into_iter()
-            .filter(|l| l.offered(&offer))
-            .collect();
         RecentInfo {
-            lenses: if lenses.len() > 2 { lenses } else { Vec::new() },
             path: r.path.clone(),
             kind: match ws.kind {
                 vb_app::files::Kind::Bids { .. } => "bids",
@@ -109,7 +85,6 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
             dots: Vec::new(),
             count: None,
             when: r.when,
-            lenses: Vec::new(),
         }
     }
 }
@@ -598,30 +573,6 @@ impl VoxelBase {
                             .child(div().flex_1())
                             .child(ui::mono(ago_short(r.when, now), 10.0).text_color(c(TEXT_3))),
                     )
-                    .children((!r.lenses.is_empty()).then(|| {
-                        // What the folder allows: open straight into one.
-                        let mut row = div().flex().items_center().gap(px(2.0)).ml(px(-6.0));
-                        for &lens in &r.lenses {
-                            let p = r.path.clone();
-                            row = row.child(
-                                ui::hit(SharedId(format!("recent-{k}-{}", lens.code())))
-                                    .h(px(22.0))
-                                    .px(px(6.0))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(4.0))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(line(0.08)))
-                                    .child(ui::mono(lens.name(), 9.0).text_color(c(TEXT_3)))
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        this.open_path(&p, cx);
-                                        this.pending_lens = Some(lens);
-                                    })),
-                            );
-                        }
-                        row
-                    }))
                     .on_click(
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.open_path(&p, cx)),
                     ),

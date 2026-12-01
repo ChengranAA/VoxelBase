@@ -161,7 +161,31 @@ impl Layout {
         top_inset: f64,
         timeline: f64,
     ) -> Self {
+        Self::with_reveal(
+            width,
+            height,
+            scale,
+            if drawer { 1.0 } else { 0.0 },
+            top_inset,
+            timeline,
+        )
+    }
+
+    /// [`Layout::with_options`] with the navigator `reveal` of the way open
+    /// (0 closed … 1 open): the drawer keeps its full width while the views
+    /// beside it make room by that fraction, so opening and closing ease
+    /// the views aside instead of jumping (board Picks 04).
+    pub fn with_reveal(
+        width: u32,
+        height: u32,
+        scale: f64,
+        reveal: f64,
+        top_inset: f64,
+        timeline: f64,
+    ) -> Self {
         use chrome::*;
+        let reveal = reveal.clamp(0.0, 1.0);
+        let drawer = reveal > 0.0;
         let s = scale;
         // Every edge on a whole logical pixel that is also a whole device
         // pixel: the toolkit rounds layout to logical pixels, and an image
@@ -189,11 +213,7 @@ impl Layout {
         let dx0 = m + RAIL_W * s + g;
         let drawer_w = if drawer { DRAWER_W * s } else { 0.0 };
         let drawer = rect(dx0, top, dx0 + drawer_w, if drawer { bottom } else { top });
-        let vx0 = if drawer_w > 0.0 {
-            dx0 + drawer_w + g
-        } else {
-            dx0
-        };
+        let vx0 = dx0 + (drawer_w + g) * reveal;
         let vx1 = w - m - INSPECTOR_W * s - g;
         let tl = timeline * s;
         let timeline = if tl > 0.0 {
@@ -579,5 +599,25 @@ mod tests {
             assert!((rb.x as i64 - 2 * ra.x as i64).abs() <= 1);
             assert!((rb.w as i64 - 2 * ra.w as i64).abs() <= 2);
         }
+    }
+
+    #[test]
+    fn the_views_ease_aside_with_the_navigator() {
+        let at = |t: f64| Layout::with_reveal(1440, 900, 1.0, t, 0.0, 0.0);
+        let (closed, half, open) = (at(0.0), at(0.5), at(1.0));
+        let x = |l: &Layout| l.frames[0].x;
+        assert!(x(&closed) < x(&half) && x(&half) < x(&open));
+        // The drawer keeps its full width while it opens.
+        assert_eq!(half.drawer.w, open.drawer.w);
+        assert_eq!(closed.drawer.w, 0);
+        // The ends are the bool layouts.
+        assert_eq!(
+            x(&open),
+            Layout::with_drawer(1440, 900, 1.0, true).frames[0].x
+        );
+        assert_eq!(
+            x(&closed),
+            Layout::with_drawer(1440, 900, 1.0, false).frames[0].x
+        );
     }
 }

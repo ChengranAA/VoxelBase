@@ -593,11 +593,11 @@ impl VoxelBase {
 
     fn layout_at(&self, width: u32, height: u32, scale: f64) -> Layout {
         let at = |timeline: f64| {
-            Layout::with_options(
+            Layout::with_reveal(
                 width,
                 height,
                 scale,
-                self.navigator_reserved(),
+                self.navigator_reveal(),
                 self.top_inset,
                 timeline,
             )
@@ -2500,6 +2500,16 @@ impl VoxelBase {
 
     fn navigator_reserved(&self) -> bool {
         self.nav.open || self.nav.drawer_run.is_some()
+    }
+
+    /// How far the views have made room for the navigator (0 … 1): they
+    /// follow the drawer's curve (SETTLE opening, LEAVE closing).
+    fn navigator_reveal(&self) -> f64 {
+        match &self.nav.drawer_run {
+            Some(run) => run.opacity_at(run.elapsed()) as f64,
+            None if self.nav.open => 1.0,
+            None => 0.0,
+        }
     }
 
     fn toggle_navigator(&mut self) {
@@ -5316,8 +5326,10 @@ impl Render for VoxelBase {
         if let Some(run) = &self.nav.drawer_run {
             if self.motion.reduced || run.done(run.elapsed()) {
                 self.nav.drawer_run = None;
-                self.dirty |= !self.nav.open;
+                self.dirty = true;
             } else {
+                // The views move with the drawer: redraw them every frame.
+                self.dirty = true;
                 window.request_animation_frame();
             }
         }
