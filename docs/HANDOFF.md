@@ -619,7 +619,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 **实现进度**（用户 2026-11-30 同意开始 P1，分段做，每段在 app 里看过再做下一段）：
 - 第一段 · 渲染层 —— **已完成**：`vb_render::overlay`（阈值、正负号、FADE / HARD、四种色图、跨网格重采样），见 DESIGN §14.11。界面未接。
 - 第二段 · 层卡与 01 LAYERS 页、02 CLUSTER 页 —— **已实现（2026-12-01）**：`vb_app::overlays`（阈值的 p 与 BH q、随阈值的聚类、十字线处取值）；`Viewer::overlays` 在 `compose_panes` 里合成；浏览姿态（NAVIGATE 工具且有图层）时检查器顶部是层卡，键位 `[ ] { } U O T ⇧T S A C`（另加 ⌫ 移除当前层）；其他时候这些键仍是工具键。`--overlay FILE`；次级菜单“加为图层”。检查器页签改为 4 列（多了 LAYERS、CLUSTER、FILE；原来的皮层分层页改名 CORTEX（4D 的剖面页叫 DEPTH））。
-- 第三段 · 布局与方向键 —— **已实现（2026-12-01）**：1 = 2×2，2 = 1+3，3 = 单视图，4 = 蒙太奇（当前方向 3×3 相邻层，层距在 ⌘K 调），5 = PAIR（当前图层与影像并排，十字线与缩放联动）。蒙太奇与 PAIR 里所有工具都只移动十字线。方向键按体素走十字线（⇧ 十步；4D 取样模式下左右仍是帧）。**没做**：K 邻层条（K 已是“保留其他标签”）；PAIR 目前只能和当前图层并排，不能并排两个独立文件。
+- 第三段 · 布局与方向键 —— **已实现（2026-12-01）**：1 = 2×2，2 = 1+3，3 = 单视图，4 = 蒙太奇（当前方向 3×3 相邻层，层距在 ⌘K 调），5 = PAIR（当前图层与影像并排，十字线与缩放联动）。蒙太奇与 PAIR 里所有工具都只移动十字线。方向键按体素走十字线（⇧ 十步；4D 取样模式下左右仍是帧）。K 邻层条：浏览姿态下 K 打开（−4…+4 层，标注在上方一行），画笔姿态下 K 仍是“保留其他标签”。文件 ⋯ 菜单“并排比较”让 PAIR 显示任意文件。
 
 **表面格式接口（`codex/surface-formats`）**：先提供 FreeSurfer 二进制三角表面、MGH/MGZ 参考几何，以及 OBJ、ASCII 与二进制 STL 的库读取接口。FreeSurfer 保留顶点编号与有效的内嵌重建几何。普通网格保留文件坐标，由上层显式指定和影像的空间关系。MESH 图层接线留待后续，测试复跑见 [README](../README.md#surface-and-mesh-readers)。
 
@@ -668,9 +668,10 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 实现：两个格式分支已合并（F0）。DICOM 导航与保存位置、08 FILE、次级菜单与导出（`.nii.gz` / `.nii.zst` / `+ JSON`）、被试视图（来源点、UNASSIGNED、`subjects.tsv`）、重扫与拖入分拣、mosaic 4D、FreeSurfer / OBJ / STL / GIfTI 的 MESH 层（切片交线与 3D、`ALIGN TO`、`OUTSIDE IMAGE`、`3D ONLY`）、表面图与标注、配方换被试（`MISSING`）、AFNI / NRRD / Analyze / MetaImage / MRtrix 读取。
 - 偏离与没做（要给用户看）：
   - 换被试是 ⌘⇧↑↓（⌥↑↓ 已是斜切）；“只换底图”在 ⌘K。配方默认自动套用（按本稿）。
-  - 时间抽屉（F12 的界面）属于 P2，表格已能读取和列出。
-  - BrainVoyager、MINC、PAR/REC、CIFTI 只识别并列出为 UNSUPPORTED。
+  - 运行的 events / confounds 显示在 4D 时间轴上；完整的时间抽屉（GRID、TRACE、CARPET）属于 P2。
+  - 只剩 MINC 2（HDF5）和分区 / 连接 CIFTI 列出为 UNSUPPORTED。PAR/REC 不施加层面倾斜（倾斜时 08 页写明）。BrainVoyager 的布局按开源 bvbabel（官方格式页已 404）。
   - 新读取器只用合成数据测过；FreeSurfer 表面用 MNE sample 被试做了解剖位置检查，没有 NiBabel 对照（本机没有，未擅自下载）。
+  - `vb-sync` 的 `edits_made_offline_reach_everyone_after_reconnect` 在全量并行测试时偶发失败（单独跑 3/3 通过），与这次改动无关。
 - 新动画卡 `row.arrive`（重扫发现的新行每 ¼ 拍落位，输入即结束）。
 
 ### 7.26 检查器页签（已实现，2026-11-30）

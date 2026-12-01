@@ -16,8 +16,9 @@
 |---|---|---|
 | 体积读取 | NIfTI-1/2（`.nii` `.nii.gz` `.nii.zst`，流式，含 4D）；DICOM 切片堆叠与增强多帧；Siemens mosaic（4D）；MGH/MGZ；NRRD、MetaImage、Analyze 与 NIfTI 双文件、AFNI、MRtrix | `vb-core/src/{nifti,mgh,volfmt}.rs`、`vb-app/src/{dicom,dicom/mosaic,volumes}.rs` |
 | 表面与网格 | FreeSurfer 表面（tkReg → scanner）、OBJ、STL、GIfTI；`curv`/`thickness`/`sulc`、`.annot`、GIfTI 表面图与标签 | `vb-mesh/src/{import,freesurfer,gifti}.rs`、`vb-app/src/meshes.rs` |
-| 识别但不读 | BrainVoyager、MINC、PAR/REC、CIFTI：列出并标 `UNSUPPORTED` | `vb-app/src/volumes.rs` |
-| 表格 | BIDS `events.tsv`、fMRIPrep confounds（FD）读取；进时间抽屉等 P2 | `vb-app/src/tables.rs` |
+| 更多格式 | MINC 1、PAR/REC、BrainVoyager VMR / VTC / VMP / SRF / SMP、稠密 CIFTI（dscalar、dtseries、dlabel → 表面图） | `vb-core/src/{minc,parrec,bv}.rs`、`vb-app/src/cifti.rs` |
+| 识别但不读 | MINC 2（HDF5）、分区 / 连接 CIFTI（pscalar、ptseries、dconn）：列出并标 `UNSUPPORTED` | `vb-app/src/volumes.rs` |
+| 表格 | BIDS `events.tsv`、fMRIPrep confounds：按帧显示在 4D 时间轴上（条件点行、FD 点行） | `vb-app/src/tables.rs` |
 | 工作区 | BIDS（含 derivatives 各流程、`sourcedata` 里的 DICOM、`derivatives/freesurfer`）、DICOM 文件夹、FreeSurfer 被试目录、普通文件夹；被试视图、自然顺序、重扫、拖入分拣 | `vb-app/src/{files,watch,recipe}.rs` |
 | 界面 | 导航器（来源点、问题行、`⋯`）、08 FILE、次级菜单与导出、图层（统计 / MESH）、配方换被试 | `bin/voxelbase/{nav,file_menu,layers_ui}.rs` |
 | 参考：ffs_viewer | `fastfuncstuff/viewer/catalog.py`、`io/freesurfer.py`、`ui/window.py` | github.com/dowdlelt/fastfuncstuff |
@@ -45,9 +46,9 @@
 | GIfTI `.surf.gii` `.func.gii` `.shape.gii` `.label.gii` | 表面 / 表面图 / 表面标签 | ✓ | — | 已实现 | P2 |
 | AFNI `+orig/+tlrc .HEAD/.BRIK(.gz)` | 体积 / 4D / 统计（子块标签） | ✓ | — | 已实现 | P2 |
 | NRRD `.nrrd` `.nhdr`、Analyze / NIfTI 双文件 `.hdr/.img` | 体积 | ✓ | — | 已实现 | P2 |
-| BrainVoyager `.vmr` `.vtc` `.vmp` `.srf` `.smp` | 体积 / 4D / 统计 / 表面 / 表面图 | 识别 | — | 列出为 UNSUPPORTED | P3 |
-| MINC `.mnc`、MRtrix `.mif`、MetaImage `.mha/.mhd`、Philips PAR/REC | 体积 / 4D | MRtrix、MetaImage ✓；MINC、PAR/REC 识别 | — | 部分已实现 | P3 |
-| CIFTI `.dscalar.nii` `.dtseries.nii` `.dlabel.nii` | 灰坐标图 | 识别 | — | 列出为 UNSUPPORTED | P3 |
+| BrainVoyager `.vmr` `.vtc` `.vmp` `.srf` `.smp` | 体积 / 4D / 统计 / 表面 / 表面图 | ✓ | — | 已实现（布局按 bvbabel；官方格式页已下线） | P3 |
+| MINC `.mnc`、MRtrix `.mif`、MetaImage `.mha/.mhd`、Philips PAR/REC | 体积 / 4D | ✓（MINC 2 / HDF5 除外；PAR/REC 不施加层面倾斜，倾斜时标明） | — | 已实现 | P3 |
+| CIFTI `.dscalar.nii` `.dtseries.nii` `.dlabel.nii` | 灰坐标图 | ✓ 表面部分（皮层下体积部分不显示） | — | 已实现 | P3 |
 
 **写**：VoxelBase 只写自己的分割（默认 `.nii.gz`）和用户主动导出的文件（§4E），从不改写原始数据。
 
@@ -207,7 +208,7 @@
 | F8 | ✓ | MESH 层：切片交线 + 3D；`3D ONLY`；真实 sample 被试 lh.white 落在 T1 的白质边界（未对照 NiBabel：本机没有，不擅自下载） |
 | F9 | ✓ | **偏离**：⌥↑↓ 已是斜切，换被试用 ⌘⇧↑↓（与 ⌘↑↓ 换影像一致）；“只换底图”在 ⌘K |
 | F10 | ✓ | `ALIGN TO`（CURRENT IMAGE / FILE COORDS）就地问；`OUTSIDE IMAGE` |
-| F11 | ✓ | curv / thickness / sulc、`.annot`、GIfTI；表面 `.label` 未做 |
-| F12 | 部分 | 读取与列出已做；时间抽屉本身是 P2，等设计确认 |
-| F13 | 部分 | AFNI、NRRD、Analyze、MetaImage、MRtrix 已读（合成数据测试，未对照真实文件）；BrainVoyager、MINC（需 HDF5）、PAR/REC、CIFTI 列出为 UNSUPPORTED |
+| F11 | ✓ | curv / thickness / sulc、`.annot`、GIfTI、CIFTI、SMP；FreeSurfer 表面 `.label` 未做 |
+| F12 | ✓ | 运行的 events 与 confounds 自动找到，按帧在 4D 时间轴上显示为条件点行和 FD 点行。完整的时间抽屉（GRID、TRACE、CARPET）属于 P2 |
+| F13 | ✓ | AFNI、NRRD、Analyze、MetaImage、MRtrix、MINC 1、PAR/REC、BrainVoyager 全套、稠密 CIFTI。都只用合成数据测过。MINC 2（HDF5）与分区 / 连接 CIFTI 列出为 UNSUPPORTED |
 
