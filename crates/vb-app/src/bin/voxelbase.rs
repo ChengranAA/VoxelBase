@@ -428,6 +428,8 @@ struct VoxelBase {
     depth_radius: f64,
     /// ON SURFACE: the current layer coloured onto the surfaces.
     on_surface: bool,
+    /// A slab just opened: fit it once the layout is known (Walk 04).
+    fit_slab_pending: bool,
     /// ON SURFACE: where between white (0) and pial (1) it is sampled.
     surface_depth: f32,
     /// What the surface colours were last made from.
@@ -435,6 +437,9 @@ struct VoxelBase {
     /// The lens on now, one asked for before its file opened, and the
     /// last lens of each folder (board "Flows").
     lens: vb_app::lens::Lens,
+    /// ` pressed in ALIGN: Some(false) until it is held, Some(true) while
+    /// the outlines are flashed off (Walk 06).
+    align_flash: Option<bool>,
     pending_lens: Option<vb_app::lens::Lens>,
     lens_memory: vb_app::lens::Memory,
     /// `--save` for the first file.
@@ -1043,8 +1048,22 @@ impl VoxelBase {
                 self.leave_file_filter();
                 return true;
             }
+            // In ALIGN, holding ` shows the image alone until it is let go;
+            // a tap still opens the navigator, on release.
+            (false, "`") if self.lens == vb_app::lens::Lens::Align => {
+                if !e.is_held {
+                    self.align_flash = Some(false);
+                } else if self.align_flash == Some(false) && self.viewer.show_labels {
+                    self.align_flash = Some(true);
+                    self.viewer.show_labels = false;
+                    self.changed(cx);
+                }
+                return true;
+            }
             (false, "`") => {
-                self.toggle_navigator();
+                if !e.is_held {
+                    self.toggle_navigator();
+                }
                 return true;
             }
             (true, "up") => {
@@ -4013,6 +4032,8 @@ impl VoxelBase {
             .gap(px(8.0))
             .child(if self.browsing_layers() {
                 self.layer_card(cx).into_any_element()
+            } else if self.only_looking() {
+                self.image_card(cx).into_any_element()
             } else {
                 self.pen_card(cx).into_any_element()
             })
@@ -4244,8 +4265,10 @@ impl VoxelBase {
                             .into_any_element()
                     },
                 ));
-                let depth = match v.layer_field() {
-                    Some(f) => match f.depth(p) {
+                // Only once layers are on: without them the row would
+                // only ever say "none" (board Walk 02).
+                if let Some(f) = v.layer_field() {
+                    let depth = match f.depth(p) {
                         Some(d) => {
                             if vb_app::i18n::english() {
                                 format!("Layer {} / {} · {:.2}", f.layer(p), f.params().layers, d)
@@ -4254,17 +4277,16 @@ impl VoxelBase {
                             }
                         }
                         None => self.tr("不在皮层内", "Outside the cortex").into(),
-                    },
-                    None => self.tr("分层未开启 · Y", "Layers off · Y").into(),
-                };
-                let depth = match v.thickness_at_cursor() {
-                    Some(t) => format!("{depth} · {t:.2} mm"),
-                    None => depth,
-                };
-                card = card.child(row(
-                    "depth",
-                    div().text_color(c(TEXT_2)).child(depth).into_any_element(),
-                ));
+                    };
+                    let depth = match v.thickness_at_cursor() {
+                        Some(t) => format!("{depth} · {t:.2} mm"),
+                        None => depth,
+                    };
+                    card = card.child(row(
+                        "depth",
+                        div().text_color(c(TEXT_2)).child(depth).into_any_element(),
+                    ));
+                }
             }
             None => {
                 card = card.child(
@@ -4280,6 +4302,115 @@ impl VoxelBase {
             card = card.child(div().h(px(1.0)).bg(line(0.08))).children(layers);
         }
         card
+    }
+
+    /// A slab (one world axis under half the longest: a partial-coverage
+    /// run) opens as 1+3 with the plane along its two long axes large, and
+    /// zoomed to the data. 0 still returns to the whole field (Walk 04).
+    fn fit_slab(&mut self) {
+        if !std::mem::take(&mut self.fit_slab_pending) || self.start {
+            return;
+        }
+        let (lo, hi) = self.viewer.world_bounds();
+        let size = [0, 1, 2].map(|a| (hi[a] - lo[a]).max(1e-3));
+        let thin = (0..3)
+            .min_by(|&a, &b| size[a].total_cmp(&size[b]))
+            .unwrap_or(2);
+        let long = size.iter().cloned().fold(0.0, f64::max);
+        if size[thin] * 2.0 >= long || self.arrangement != vb_app::Arrangement::Quad {
+            return;
+        }
+        let (plane, across, down) = match thin {
+            0 => (Plane::Sagittal, size[1], size[2]),
+            1 => (Plane::Coronal, size[0], size[2]),
+            _ => (Plane::Axial, size[0], size[1]),
+        };
+        self.arrangement = vb_app::Arrangement::Main;
+        self.viewer.active_plane = plane;
+        let centre = [0, 1, 2].map(|a| (lo[a] + hi[a]) / 2.0);
+        self.viewer.pan = centre;
+        self.viewer.cursor = centre;
+        let layout = self.layout();
+        if let Some((_, r)) = layout.panes.iter().find(|(p, _)| *p == plane) {
+            let (w, h) = (r.w.max(1) as f64, r.h.max(1) as f64);
+            // mm per pixel at zoom 1 is extent / min(w, h).
+            let fit = (w / across).min(h / down) * 0.92;
+            let zoom = fit * self.viewer.extent() / w.min(h);
+            self.viewer.zoom = zoom.clamp(1.0, 64.0);
+        }
+        self.dirty = true;
+    }
+
+    /// Only looking: navigating, no segmentation loaded or being drawn.
+    /// The pen card then gives its place to the image (board Walk 01).
+    fn only_looking(&self) -> bool {
+        self.viewer.edit.tool == Tool::Navigate
+            && self.labels_path.is_none()
+            && self.session.is_none()
+            && !self.unsaved()
+    }
+
+    /// IMAGE · KIND, the name, the grid and the display window. Opens the
+    /// FILE page.
+    fn image_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let v = &self.viewer;
+        let full = self
+            .image_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let kind = vb_app::files::Name::parse(&full)
+            .and_then(|n| n.suffix)
+            .unwrap_or_else(|| "nifti".into());
+        let grid = vb_app::fileinfo::grid(v.image.dims(), &v.image.affine(), 1);
+        let (lo, hi) = v.window;
+        let body = div()
+            .id("image-card")
+            .map(|d| ui::probe_button(d, "image-card"))
+            .rounded(px(6.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(line(0.035)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_color(c(TEXT_4))
+                    .child(ui::mono("image", 10.0))
+                    .child(ui::mono("·", 10.0))
+                    .child(ui::mono(kind, 10.0)),
+            )
+            .child(
+                div().flex().child(
+                    ui::long_name("image-card-name", ui::short_name(&full), full.clone(), 38)
+                        .text_size(px(14.0))
+                        .text_color(c(TEXT)),
+                ),
+            )
+            .child(ui::mono(grid, 10.0).text_color(c(TEXT_2)))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(8.0))
+                    .child(ui::mono("window", 10.0).pb(px(4.0)).text_color(c(TEXT_4)))
+                    .child(ui::dots(format!("{lo:.0}"), 20.0).text_color(c(TEXT)))
+                    .child(ui::mono("…", 10.0).pb(px(4.0)).text_color(c(TEXT_4)))
+                    .child(ui::dots(format!("{hi:.0}"), 20.0).text_color(c(TEXT))),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.open_section = if this.open_section == 8 { 0 } else { 8 };
+                cx.notify();
+            }));
+        ui::probe(div(), ui::Probe::Region, "image-readout")
+            .flex_none()
+            .p(px(16.0))
+            .pb(px(10.0))
+            .child(body)
     }
 
     /// The pen readout opens the tool page. Its scale adjusts the radius directly.
@@ -5424,6 +5555,7 @@ impl Render for VoxelBase {
         // A tool picked up: EDIT, and with no segmentation, the image's own.
         self.follow_tool_into_edit();
         self.sync_on_surface();
+        self.fit_slab();
         self.bring_labels();
         if self.motion.reverting().is_some() {
             window.request_animation_frame();
@@ -5628,6 +5760,19 @@ impl Render for VoxelBase {
                 }),
             )
             .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
+                if e.keystroke.key == "`" {
+                    match this.align_flash.take() {
+                        Some(true) => {
+                            this.viewer.show_labels = true;
+                            this.changed(cx);
+                        }
+                        Some(false) => {
+                            this.toggle_navigator();
+                            cx.notify();
+                        }
+                        None => {}
+                    }
+                }
                 // Hold space, point at a slot, release: pick it.
                 if e.keystroke.key == "space"
                     && this.menu_opened.elapsed() > Duration::from_millis(300)
@@ -6569,9 +6714,11 @@ fn main() -> ExitCode {
                             labels_offered: false,
                             depth_radius: 5.0,
                             on_surface: false,
+                            fit_slab_pending: true,
                             surface_depth: 0.5,
                             surface_key: None,
                             lens: Default::default(),
+                            align_flash: None,
                             pending_lens: None,
                             lens_memory: vb_app::lens::Memory::load(
                                 &vb_app::lens::Memory::default_path(),

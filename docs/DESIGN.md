@@ -692,3 +692,10 @@ ON SURFACE：
 - `MeshLayer.projection` 是每个顶点的颜色（None = 阈值下）。`vertex_color` 的优先级：投影 > 注释 > 顶点图 > 灰。
 - `meshes::white_pial` 按 `lh.` / `rh.` 前缀、white / pial 和顶点数配对。`sample_points` 在两者之间按深度线性取样。
 - 外壳 `sync_on_surface` 每帧比较一个键：图层体积指针、样式、深度、表面列表。键变了才重算，并递增 `meshes_generation`。
+
+### 14.19 用真实数据走一遍后的六件（画板 Walk，2026-12-01）
+
+- 影像卡 `image_card`：`only_looking()`（导航工具、无 `labels_path`、无协作会话、无未保存修改）且没有图层时替代笔卡；网格行复用 `fileinfo::grid`。
+- `overlays::Stat::Count`：`kind()` 给层卡与图层表的类型词（count / stat），`show_threshold()` 把计数阈值写成能通过它的最小整数；`step()` 为 1。COVERAGE 图层用它。
+- `fit_slab()`：打开时置 `fit_slab_pending`，下一帧（布局已知）判断 slab 并改 1+3、主平面、中心与缩放；只在当前是 2×2 时动，不覆盖用户选的布局。
+- ALIGN 闪回：`align_flash`；按下记下，重复键（按住）时关掉 `show_labels`，抬起时恢复；没进入闪回的单击在抬起时开关导航器。

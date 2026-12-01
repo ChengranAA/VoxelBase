@@ -462,6 +462,7 @@ impl VoxelBase {
         }
         self.image_path = o.image;
         self.labels_path = o.labels;
+        self.fit_slab_pending = !start;
         self.labels_offered = false;
         // Around the new image (never on it), the interface plays ARRIVE.
         if let Some(p) = &self.image_path {
@@ -1445,7 +1446,9 @@ impl VoxelBase {
                     .flex_none()
                     .text_color(c(TEXT_3))
                     .into_any_element(),
-                None if current => ui::mono("editing", 9.0)
+                // OPEN while only looking; EDITED once there are unsaved
+                // changes (board Walk 03).
+                None if current => ui::mono(if self.unsaved() { "edited" } else { "open" }, 9.0)
                     .text_color(ca(INK, 0.6))
                     .into_any_element(),
                 // Size and OPEN > only on hover.

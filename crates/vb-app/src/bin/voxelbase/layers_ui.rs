@@ -431,11 +431,7 @@ impl VoxelBase {
             let positive = l.style.sign != Sign::Negative;
             ui::dot(c(rgb(l.style.map.color(positive, t))), 8.0)
         });
-        let threshold = if l.stat == Stat::R {
-            format!("{:.2}", l.style.threshold)
-        } else {
-            format!("{:.1}", l.style.threshold)
-        };
+        let threshold = l.stat.show_threshold(l.style.threshold);
         let pq = match (l.p(), l.q()) {
             (Some(p), Some(q)) => format!("p {} · q {}", fmt_p(p), fmt_p(q)),
             _ => String::new(),
@@ -457,7 +453,7 @@ impl VoxelBase {
                     .text_color(c(TEXT_4))
                     .child(ui::mono(format!("layer {} / {}", i + 1, n), 10.0))
                     .child(ui::mono("·", 10.0))
-                    .child(ui::mono("stat", 10.0))
+                    .child(ui::mono(l.stat.kind(), 10.0))
                     .child(div().flex_1())
                     .child(ui::mono(if l.visible { "file" } else { "hidden" }, 10.0)),
             )
@@ -624,7 +620,7 @@ impl VoxelBase {
                 row(
                     format!("layer-{k}"),
                     l.name.clone(),
-                    if l.missing { "missing" } else { "stat" },
+                    if l.missing { "missing" } else { l.stat.kind() },
                     div().bg(gpui::linear_gradient(
                         90.0,
                         gpui::linear_color_stop(c(lo), 0.0),

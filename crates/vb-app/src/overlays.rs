@@ -21,6 +21,8 @@ pub enum Stat {
     R,
     /// Any other values.
     Plain,
+    /// Whole-number counts (how many runs cover a voxel): `N ≥ 1`, no p.
+    Count,
 }
 
 impl Stat {
@@ -47,6 +49,25 @@ impl Stat {
             Stat::T => "T",
             Stat::R => "|R|",
             Stat::Plain => "V",
+            Stat::Count => "N",
+        }
+    }
+
+    /// The kind word on the layer card and the layer table.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Stat::Count => "count",
+            _ => "stat",
+        }
+    }
+
+    /// The threshold as shown: counts as the smallest whole number that
+    /// passes it.
+    pub fn show_threshold(self, t: f32) -> String {
+        match self {
+            Stat::R => format!("{t:.2}"),
+            Stat::Count => format!("{}", (t.ceil().max(0.0)) as i64),
+            _ => format!("{t:.1}"),
         }
     }
 
@@ -54,6 +75,7 @@ impl Stat {
     pub fn step(self) -> f32 {
         match self {
             Stat::R => 0.05,
+            Stat::Count => 1.0,
             _ => 0.1,
         }
     }
@@ -108,6 +130,7 @@ impl Layer {
         let (threshold, max) = match stat {
             Stat::R => (0.3f32.min(peak * 0.5), 1.0f32.min(peak)),
             Stat::Plain => (peak * 0.25, peak),
+            Stat::Count => (0.5, peak),
             Stat::Z | Stat::T => (3.1f32.min(peak * 0.5), peak.max(3.2)),
         };
         let style = OverlayStyle {
@@ -383,5 +406,16 @@ mod tests {
         assert!((erfc(0.0) - 1.0).abs() < 1e-7);
         assert!((erfc(1.0) - 0.157_299_207).abs() < 1e-6);
         assert!((erfc(-1.0) - 1.842_700_793).abs() < 1e-6);
+    }
+
+    #[test]
+    fn counts_read_as_whole_numbers() {
+        assert_eq!(Stat::Count.kind(), "count");
+        assert_eq!(Stat::Z.kind(), "stat");
+        assert_eq!(Stat::Count.symbol(), "N");
+        assert_eq!(Stat::Count.show_threshold(0.5), "1");
+        assert_eq!(Stat::Count.show_threshold(2.0), "2");
+        assert_eq!(Stat::R.show_threshold(0.3), "0.30");
+        assert_eq!(Stat::Z.show_threshold(3.1), "3.1");
     }
 }

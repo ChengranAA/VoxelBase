@@ -178,6 +178,7 @@ impl VoxelBase {
         let n = runs.len();
         let name = format!("coverage · {n} run{}", if n == 1 { "" } else { "s" }); // i18n: data
         let mut layer = vb_app::overlays::Layer::new(name, None, count);
+        layer.stat = vb_app::overlays::Stat::Count;
         layer.style.threshold = 0.5;
         layer.style.max = n as f32;
         layer.style.map = vb_render::OverlayMap::Viridis;

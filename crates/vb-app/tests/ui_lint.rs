@@ -1437,6 +1437,7 @@ fn buttons_answer_and_toggles_come_back() {
             || id.starts_with("zf-")
             || (id.starts_with("t-") && id != "t-ring")
             || id == "pen"
+            || id == "image-card"
             || id == "glyph"
     };
     let ids: Vec<String> = d0
@@ -1521,7 +1522,13 @@ fn buttons_answer_and_toggles_come_back() {
     // Toggles: twice is the same screen.
     let toggles: Vec<String> = ids
         .iter()
-        .filter(|id| id.starts_with("page-") || *id == "t-files" || *id == "pen" || *id == "glyph")
+        .filter(|id| {
+            id.starts_with("page-")
+                || *id == "t-files"
+                || *id == "pen"
+                || *id == "image-card"
+                || *id == "glyph"
+        })
         .cloned()
         .collect();
     for id in toggles {
@@ -3058,6 +3065,30 @@ fn real_variants() {
             }
         }
     }
+    // A prefrontal slab run opens as 1+3, zoomed to the data (Walk 04).
+    let bold =
+        root.join("sub-01/ses-2/func/sub-01_ses-2_task-rest_acq-prefrontal_run-1_bold.nii.gz");
+    for lang in LANGS {
+        let run = scratch_lang("variant-slab-run", lang);
+        let app = App::launch(size, &[bold.to_str().unwrap()], &run);
+        let d = app.settle();
+        // 1+3: three of the pane zoom readouts share one column.
+        let mut xs: Vec<i64> = d
+            .texts()
+            .iter()
+            .filter_map(|t| {
+                let (word, at) = t.rsplit_once(" @")?;
+                word.strip_suffix('×')?.parse::<f64>().ok()?;
+                at.split(',').next()?.parse().ok()
+            })
+            .collect();
+        xs.sort();
+        let column = xs.windows(3).any(|w| w[0] == w[2]);
+        if !column {
+            problems.push(format!("slab run {lang}: did not open as 1+3: {xs:?}"));
+        }
+        problems.extend(lint(&d, &format!("slab run {lang} · rest")));
+    }
     report(problems);
 }
 
@@ -3227,6 +3258,15 @@ fn depth_profile_on_the_cortex_page() {
             a.click(x, y);
             a.rest();
         });
+        // Under load the layers may still be computing: wait for the
+        // block to come.
+        let mut d = d;
+        for _ in 0..30 {
+            if d.of("Region").any(|p| p.id == "depth-plot") || d.button("depth-r5").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
         problems.extend(lint(&d, &format!("{ctx} · cortex page")));
         let plotted = d.of("Region").any(|p| p.id == "depth-plot");
         let empty_note = d.button("depth-r5").is_some();
