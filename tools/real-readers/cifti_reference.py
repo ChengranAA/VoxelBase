@@ -1,7 +1,8 @@
 """CIFTI-2 files written by NiBabel, with what they hold, for the
 real-reader tests (CIFTI is read here; NiBabel is an independent writer).
 
-    python cifti_reference.py OUT
+    python cifti_reference.py OUT            # files written by NiBabel
+    python cifti_reference.py OUT FILE ...   # existing files, described
 
 Writes OUT/cifti-{dscalar,dtseries,dlabel}.{d*.nii,cifref}: per surface
 structure its vertex count and the first map's value at every vertex
@@ -27,6 +28,26 @@ def models():
     return left + right + thal
 
 
+def describe(name, path, img, labels=None):
+    data = np.asanyarray(img.get_fdata(dtype=np.float32))
+    bm = img.header.get_axis(1)
+    lines = [f"path {path}"]
+    first = data[0]
+    for _, slc, part in bm.iter_structures():
+        for struct, nv in part.nvertices.items():
+            vals = np.full(nv, np.nan, np.float32)
+            vals[part.vertex[part.surface_mask]] = first[slc][part.surface_mask]
+            lines.append(f"surface {struct} {nv}")
+            lines.append("values " + " ".join("nan" if np.isnan(v) else repr(float(v)) for v in vals))
+    rows = img.header.get_axis(0)
+    if isinstance(rows, ci.LabelAxis):
+        labels = [(k, [round(255 * c) for c in v[1][:3]]) for k, v in sorted(rows.label[0].items())]
+    for key, rgb in (labels or []):
+        lines.append(f"label {key} {rgb[0]} {rgb[1]} {rgb[2]}")
+    open(f"{out}/cifti-{name}.cifref", "w").write("\n".join(lines) + "\n")
+    print(name, path)
+
+
 def write(kind, row_axis, data, labels=None):
     bm = models()
     img = ci.Cifti2Image(data.astype(np.float32), header=(row_axis, bm))
@@ -50,6 +71,12 @@ def write(kind, row_axis, data, labels=None):
     print(kind, path)
 
 
+if len(sys.argv) > 2:
+    import os
+    for path in sys.argv[2:]:
+        name = "real-" + os.path.basename(path).replace(".nii", "").replace(".", "-")
+        describe(name, path, nib.load(path))
+    sys.exit()
 n = len(models())
 write("dscalar", ci.ScalarAxis(["thickness", "myelin"]), rng.normal(size=(2, n)))
 write("dtseries", ci.SeriesAxis(start=0, step=0.72, size=5), rng.normal(size=(5, n)))

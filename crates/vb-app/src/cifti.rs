@@ -121,8 +121,17 @@ pub fn read(path: &Path) -> Result<Cifti, String> {
         }
         surfaces.push(SurfaceValues { structure, values });
     }
+    // The first map's label table (each map of a dlabel has its own; the
+    // values shown are the first map's).
+    let table = xml
+        .find("<LabelTable")
+        .map(|at| {
+            let rest = &xml[at..];
+            &rest[..rest.find("</LabelTable>").unwrap_or(rest.len())]
+        })
+        .unwrap_or("");
     let mut labels = Vec::new();
-    for part in xml.split("<Label ").skip(1) {
+    for part in table.split("<Label ").skip(1) {
         let key = attr(part, "Key").and_then(|k| k.parse().ok());
         let ch = |n| {
             attr(part, n)
@@ -150,10 +159,11 @@ pub fn kind(path: &Path) -> Option<crate::files::Class> {
 }
 
 /// A small dense CIFTI-2 file for tests: left cortex with 4 vertices,
-/// columns for vertices 0, 2 and 3; one map of `values`; a label table.
+/// columns for vertices 0, 2 and 3; one map of `values`; a label table
+/// (and a second map's table, which is not the first map's).
 #[doc(hidden)]
 pub fn write_test(path: &Path, values: [f32; 3]) {
-    let xml = r#"<?xml version="1.0"?><CIFTI Version="2"><Matrix><MatrixIndicesMap AppliesToMatrixDimension="0" IndicesMapToDataType="CIFTI_INDEX_TYPE_LABELS"><NamedMap><MapName>m</MapName><LabelTable><Label Key="0" Red="0" Green="0" Blue="0" Alpha="0">???</Label><Label Key="2" Red="1" Green="0" Blue="0" Alpha="1">motor</Label></LabelTable></NamedMap></MatrixIndicesMap><MatrixIndicesMap AppliesToMatrixDimension="1" IndicesMapToDataType="CIFTI_INDEX_TYPE_BRAIN_MODELS"><BrainModel IndexOffset="0" IndexCount="3" ModelType="CIFTI_MODEL_TYPE_SURFACE" BrainStructure="CIFTI_STRUCTURE_CORTEX_LEFT" SurfaceNumberOfVertices="4"><VertexIndices>0 2 3</VertexIndices></BrainModel></MatrixIndicesMap></Matrix></CIFTI>"#;
+    let xml = r#"<?xml version="1.0"?><CIFTI Version="2"><Matrix><MatrixIndicesMap AppliesToMatrixDimension="0" IndicesMapToDataType="CIFTI_INDEX_TYPE_LABELS"><NamedMap><MapName>m</MapName><LabelTable><Label Key="0" Red="0" Green="0" Blue="0" Alpha="0">???</Label><Label Key="2" Red="1" Green="0" Blue="0" Alpha="1">motor</Label></LabelTable></NamedMap><NamedMap><MapName>n</MapName><LabelTable><Label Key="9" Red="0" Green="1" Blue="0" Alpha="1">other map</Label></LabelTable></NamedMap></MatrixIndicesMap><MatrixIndicesMap AppliesToMatrixDimension="1" IndicesMapToDataType="CIFTI_INDEX_TYPE_BRAIN_MODELS"><BrainModel IndexOffset="0" IndexCount="3" ModelType="CIFTI_MODEL_TYPE_SURFACE" BrainStructure="CIFTI_STRUCTURE_CORTEX_LEFT" SurfaceNumberOfVertices="4"><VertexIndices>0 2 3</VertexIndices></BrainModel></MatrixIndicesMap></Matrix></CIFTI>"#;
     let mut ext = xml.as_bytes().to_vec();
     while !(ext.len() + 8).is_multiple_of(16) {
         ext.push(0);
@@ -197,6 +207,8 @@ mod tests {
         assert_eq!((v[0], v[2], v[3]), (1.5, 2.0, -1.0));
         assert!(v[1].is_nan());
         assert_eq!(c.labels[1], (2, [255, 0, 0]));
+        // Only the first map's table.
+        assert_eq!(c.labels.len(), 2);
         assert_eq!(kind(&p), Some(crate::files::Class::SurfaceMap));
         std::fs::remove_dir_all(&dir).ok();
     }

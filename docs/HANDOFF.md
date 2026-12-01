@@ -660,7 +660,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
   - 查出的不合规列在 motion.md §5，登记在测试的已知清单里，**等用户逐条决定**改动画还是改规则。两条画面跳变已修（用户 2026-11-30 同意）：进入工作区时起始页三块同时离场（原来 Recent 和底栏晚半个 1/16 拍，在约 58% 不透明度时被剪掉，Transitions 画板同步改）；视图边框进来时和标题栏一起淡入。M3 / M6 / 拍长几条仍待用户决定。
 - 第 3 步 · 驱动管道与轨迹 —— **已完成（2026-12-01）**：全部场景，见 motion.md §3 与 DESIGN §14.15。`VOXELBASE_FREEZE_TRANSITION` 还没并入时钟（截图测试仍用它）。
 - 第 4 步 · 胶片工具 —— **已完成**：`motion-sheet`。
-- 补全轨迹（2026-12-01）：原先说“全部场景”不准确，`CATALOG` 21 张卡里有 9 张没有轨迹。现在全部都有（`motif.notice` 由 `a_note_for_me_plays_notice` 起进程内服务器、另一个客户端发便签来测）。查出并修了一处跳变：小窗口等待动态安静后第一帧直接全亮。**等用户决定**：起始页波纹一圈 3.88 拍、卡片写 4 拍（motion.md §5 第 8 条，两种改法）。
+- 补全轨迹（2026-12-01）：原先说“全部场景”不准确，`CATALOG` 21 张卡里有 9 张没有轨迹。现在全部都有（`motif.notice` 由 `a_note_for_me_plays_notice` 起进程内服务器、另一个客户端发便签来测）。查出并修了一处跳变：小窗口等待动态安静后第一帧直接全亮。起始页波纹一圈原为 3.88 拍，用户选改成正好 4 拍（motion.md §5 第 8 条，已修）。
 
 ### 7.26 文件格式（已实现，2026-12-01）
 
@@ -672,7 +672,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
   - 换被试是 ⌘⇧↑↓（⌥↑↓ 已是斜切）；“只换底图”在 ⌘K。配方默认自动套用（按本稿）。
   - 运行的 events / confounds 显示在 4D 时间轴上，并进入时间抽屉（TRACE 的条件色带、CARPET 的 FD 行）。
   - 只剩 MINC 2（HDF5）和分区 / 连接 CIFTI 列出为 UNSUPPORTED。BrainVoyager 的布局按开源 bvbabel（官方格式页已 404），方向按真实文件校正。
-  - 真实数据验证（2026-12-01，没有下载任何东西）：本机已有 NiBabel 测试数据（presurfer 工具环境里）、AFNI 模板、BrainVoyager 自带模板与示例被试，以及 ANTs / MRtrix / FreeSurfer / AFNI 转换工具。`tests/real_readers.rs` 五个可选测试全过，修了五个真实错误（formats.md §8 F13 一行列出）。其中 **BrainVoyager 左右反了**：以前打开的 VMR / VTC / VMP / SRF 都是镜像的。BrainVoyager 三种体积格式另与本机的 bvbabel 逐值对照（VTC 由 bvbabel 用真实 BOLD 写出）。CIFTI 只有 NiBabel 写出的文件，没有扫描仪产出的。
+  - 真实数据验证（2026-12-01，没有下载任何东西）：本机已有 NiBabel 测试数据（presurfer 工具环境里）、AFNI 模板、BrainVoyager 自带模板与示例被试，以及 ANTs / MRtrix / FreeSurfer / AFNI 转换工具。`tests/real_readers.rs` 五个可选测试全过，修了五个真实错误（formats.md §8 F13 一行列出）。其中 **BrainVoyager 左右反了**：以前打开的 VMR / VTC / VMP / SRF 都是镜像的。BrainVoyager 三种体积格式另与本机的 bvbabel 逐值对照（VTC 由 bvbabel 用真实 BOLD 写出）。CIFTI 另用 Connectome Workbench 的真实文件对照（用户同意下载 nitest-cifti2，约 4 MB），修了 dlabel 多张标签表被合并的问题。
   - 已修：`vb-sync` 的 `edits_made_offline_reach_everyone_after_reconnect` 偶发失败。原因是客户端先改确认序号、后发事件，测试在两者之间读到不一致的状态；现在两者在同一把锁里一起改（并发 120 次全过，修前 30 次失败 15 次）。
 - 新动画卡 `row.arrive`（重扫发现的新行每 ¼ 拍落位，输入即结束）。
 

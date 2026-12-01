@@ -2068,7 +2068,7 @@ fn trace_rules(name: &str, frames: &[Frame], beats: f64, watch: &[(&str, &str)])
 }
 
 /// Trace problems known and reported (motion.md §5), by their start.
-const KNOWN_TRACE: &[&str] = &["start.waves: one cycle takes 3.8"];
+const KNOWN_TRACE: &[&str] = &[];
 
 /// M2 for a loop: the time between two wraps of `id`'s phase matches its
 /// card (within `tol` beats beyond the 1/64-beat step).

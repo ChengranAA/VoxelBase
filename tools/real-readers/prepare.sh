@@ -72,6 +72,10 @@ for f in ascii base64bin gzipbase64 label rh.aparc.annot rh.shape.curv task.func
 done
 [ ${#gii[@]} -gt 0 ] && "$py" -I "$here/gifti_reference.py" "$out" "${gii[@]}"
 "$py" -I "$here/cifti_reference.py" "$out"
+# Connectome Workbench CIFTI files, if downloaded (CIFTI_REAL; see README).
+if [ -d "${CIFTI_REAL:-}" ]; then
+    "$py" -I "$here/cifti_reference.py" "$out" "$CIFTI_REAL"/*.nii
+fi
 # BrainVoyager through bvbabel (BVBABEL_DIR: the folder holding the
 # bvbabel package): a real VMR and VMP (BV_VMR, BV_VMP) and a VTC it writes
 # from a real BOLD run (BOLD).

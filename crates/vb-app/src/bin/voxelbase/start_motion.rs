@@ -12,8 +12,9 @@ use vb_render::Image;
 use super::{VoxelBase, to_render_image};
 
 const WAVE_RATE: f64 = 0.58;
-/// Ripples start once every this many wave units (÷ `WAVE_RATE` = beats).
-const WAVE_INTERVAL: f64 = 2.25;
+/// Ripples start once every this many wave units: four beats (its card,
+/// `start.waves`; the user chose the beat over the old 2.25, 2026-12-01).
+const WAVE_INTERVAL: f64 = 4.0 * WAVE_RATE;
 const WAVE_LIFE: f32 = 3.1;
 const GLASS_STEP: u32 = 4;
 const FRAME: Duration = Duration::from_millis(42);

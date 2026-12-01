@@ -504,9 +504,11 @@ fn gifti_agrees_with_nibabel() {
     );
 }
 
-/// CIFTI-2 written by NiBabel (`tools/real-readers/cifti_reference.py`
-/// into `VOXELBASE_REAL_READERS`): every surface structure's first map,
-/// vertex by vertex (gaps included), and the label table.
+/// CIFTI-2 against NiBabel (`tools/real-readers/cifti_reference.py` into
+/// `VOXELBASE_REAL_READERS`): files NiBabel wrote, and Connectome
+/// Workbench files (Conte69 32k_fs_LR from NiBabel's nitest-cifti2 data)
+/// described by it: every surface structure's first map, vertex by vertex
+/// (the medial wall's gaps included), and the label table.
 #[test]
 #[ignore = "requires fixtures from tools/real-readers/cifti_reference.py"]
 fn cifti_agrees_with_nibabels_writer() {
@@ -514,7 +516,20 @@ fn cifti_agrees_with_nibabels_writer() {
         PathBuf::from(std::env::var_os("VOXELBASE_REAL_READERS").expect("VOXELBASE_REAL_READERS"));
     let mut problems = Vec::new();
     let mut seen = 0;
-    for kind in ["dscalar", "dtseries", "dlabel"] {
+    let mut kinds: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_str()?.to_string();
+            Some(
+                n.strip_prefix("cifti-")?
+                    .strip_suffix(".cifref")?
+                    .to_string(),
+            )
+        })
+        .collect();
+    kinds.sort();
+    for kind in &kinds {
         let Ok(text) = std::fs::read_to_string(dir.join(format!("cifti-{kind}.cifref"))) else {
             continue;
         };

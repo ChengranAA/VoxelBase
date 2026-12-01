@@ -141,6 +141,19 @@ AFNI's Colin27 (and fit worse mirrored), a subject's VMP, SRF and SMP
 must fit its VMR, and a real VMR and VMP, and a VTC written from a real
 BOLD run, must match [bvbabel](https://github.com/ofgulban/bvbabel) value
 for value in RAS order (set `BVBABEL_DIR`, `BV_VMR`, `BV_VMP`, `BOLD`).
+Connectome Workbench CIFTI files come from NiBabel's
+[nitest-cifti2](https://github.com/demianw/nibabel-nitest-cifti2) data
+(about 4 MB; set `CIFTI_REAL` to their folder):
+
+```sh
+mkdir -p target/cifti-real
+base=https://raw.githubusercontent.com/demianw/nibabel-nitest-cifti2/master
+for f in ones.dscalar.nii Conte69.MyelinAndCorrThickness.32k_fs_LR.dscalar.nii \
+         Conte69.MyelinAndCorrThickness.32k_fs_LR.dtseries.nii \
+         Conte69.parcellations_VGD11b.32k_fs_LR.dlabel.nii; do
+    curl -fsSL "$base/$f" -o "target/cifti-real/$f"
+done
+```
 
 ```sh
 FS_LICENSE=~/freesurfer/license.txt NIBABEL_PYTHON=/path/to/python-with-nibabel \
