@@ -1382,6 +1382,10 @@ pub(crate) mod tests {
                         row.iter().all(|&n| n == k),
                         "{plane:?} at {zoom}× row {y}: runs {row:?}, want {k}"
                     );
+                    // Rows wholly outside the volume (black) have no edges.
+                    if (0..img.width).all(|x| at(x, y)[..3] == [0, 0, 0]) {
+                        continue;
+                    }
                     // Straight edges: every row changes colour at the same x.
                     let e: Vec<usize> = (1..img.width)
                         .filter(|&x| at(x, y) != at(x - 1, y))

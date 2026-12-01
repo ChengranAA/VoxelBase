@@ -7,7 +7,7 @@
 //! ```text
 //! ┌──────────────────── header 44 ─────────────────────┐   margin 8 all round,
 //! ├rail 48┬──── viewports (2×2, gap 8) ───┬─ inspector ┤   gap 8 between blocks
-//! │       │ ┌ title 26 ┐ ┌ title 26 ┐     │    280     │
+//! │       │ ┌ title 26 ┐ ┌ title 26 ┐     │    328     │
 //! │       │ │  image   │ │  image   │     │            │
 //! │       │ └──────────┘ └──────────┘     │            │
 //! │       │ ┌ title 26 ┐ ┌ 3D        ┐    │            │
@@ -24,7 +24,7 @@ pub mod chrome {
     pub const GAP: f64 = 8.0;
     pub const HEADER_H: f64 = 44.0;
     pub const RAIL_W: f64 = 48.0;
-    pub const INSPECTOR_W: f64 = 280.0;
+    pub const INSPECTOR_W: f64 = 328.0;
     pub const PANE_HEAD: f64 = 26.0;
     /// The status line: text on the ground, no panel.
     pub const FOOTER_H: f64 = 24.0;
@@ -347,11 +347,11 @@ mod tests {
         let r = |x, y, w, h| Rect { x, y, w, h };
         assert_eq!(l.header, r(8, 8, 1424, 44));
         assert_eq!(l.rail, r(8, 60, 48, 800));
-        assert_eq!(l.inspector, r(1152, 60, 280, 800));
+        assert_eq!(l.inspector, r(1104, 60, 328, 800));
         assert_eq!(l.footer, r(8, 868, 1424, 24));
         // Viewports between rail and inspector, 2×2 with 8 px gaps.
         assert_eq!(l.frames[0].x, 64);
-        assert_eq!(l.frames[1].x + l.frames[1].w, 1144);
+        assert_eq!(l.frames[1].x + l.frames[1].w, 1096);
         // The views end a gap above the status line.
         assert_eq!(l.frames[2].y + l.frames[2].h, 860);
         assert_eq!(l.frames[1].x - (l.frames[0].x + l.frames[0].w), 8);
@@ -363,7 +363,7 @@ mod tests {
         let d = Layout::with_drawer(1440, 900, 1.0, true);
         assert_eq!(d.drawer, r(64, 60, 300, 800));
         assert_eq!(d.frames[0].x, 372);
-        assert_eq!(d.frames[1].x + d.frames[1].w, 1144);
+        assert_eq!(d.frames[1].x + d.frames[1].w, 1096);
         assert_eq!(ax.w, l.frames[0].w - 2);
         assert_eq!(
             l.pane_at(ax.x as f64 + 5.0, ax.y as f64 + 5.0).unwrap().0,
