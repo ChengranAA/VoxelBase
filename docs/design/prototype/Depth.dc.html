@@ -13,7 +13,7 @@
 body{margin:0;background:#040404}
 </style>
 </helmet>
-<div style="width: 1440px; height: 1080px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+<div style="width: 1440px; height: 1180px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
 
   <header style="display: flex; gap: 48px; align-items: flex-end">
     <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
@@ -64,7 +64,7 @@ body{margin:0;background:#040404}
   </section>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1180}}'>
 class Component extends DCLogic {
   renderVals() {
     // A cortex-like band with warm overlay blobs on it, grey elsewhere.
@@ -79,17 +79,18 @@ class Component extends DCLogic {
       { name: 'ON SURFACE', tier: 'T2 · 图层卡一行', goal: '把当前统计图贴到 3D 皮层表面上。',
         art: surface, size: 'auto', rep: 'no-repeat', capL: 'LH · PIAL', capR: 'ZSTAT1 ≥ 3.1',
         rows: [
-          { k: 'SAMPLE', v: '每个顶点沿 white → pial 取 6 个点求平均（不是只取顶点处），所以 7T 薄皮层不会只看到一层。' },
+          { k: 'DEPTH', v: '在选定的深度取样：0 = white，1 = pial，按等体积分层走（默认 0.5）。一键逐层上下走，看同一张图在不同深度的样子；“全层平均”只是选项之一——分层研究要看的正是层间差异，默认不抹平。' },
           { k: 'COLOUR', v: '与切片同一色图、同一阈值；阈值以下露出曲率灰度。阈值一拖，切片与表面在同一帧更新。' },
           { k: 'WHERE', v: '层卡多一行 SURFACE（只在有表面图层时出现）：选哪个表面、开或关。' },
           { k: 'NOT', v: '不做重采样到 fsaverage、不做表面平滑：那是分析，不是浏览。' },
         ] },
-      { name: 'DEPTH', tier: 'T2 · CORTEX 页', goal: '十字线附近一片皮层里，统计值随深度怎样变化。',
+      { name: 'DEPTH', tier: 'T2 · CORTEX 页', goal: '一块皮层里，信号随深度怎样变化（层剖面）。',
         art: prof, size: 'auto', rep: 'no-repeat', capL: 'WM  0', capR: '1  CSF',
         rows: [
-          { k: 'REGION', v: '十字线周围半径 r 内的灰质体素（r = 3 / 5 / 10 mm，默认 5）；也可以用当前标签。' },
-          { k: 'BINS', v: '按等体积分层的深度分 N 段（跟 CORTEX 页的层数，默认 12）；每段一个白点 = 平均值，上下灰点 = ±1 SE。' },
-          { k: 'LIVE', v: '十字线移动、阈值或图层改变时重算（后台线程，等的时候是 BREATH 点阵波）。' },
+          { k: 'REGION', v: '十字线落在某个标签（ROI）里时就用这个 ROI——分层研究一般先画好 ROI 再看剖面。没有 ROI 时用十字线所在的“一片皮层”：沿皮层柱方向、半径 r 内的灰质（r = 3 / 5 / 10 mm），而不是一个球（球会跨过沟回取到对岸）。' },
+          { k: 'BINS', v: '按等体积分层分 N 段（跟 CORTEX 页的层数）；每段一个白点 = 平均值，上下灰点 = ±1 SE，右侧小字每层体素数。单位跟着图层：信号变化 %、β 或 z。' },
+          { k: 'COMPARE', v: '多个图层同时在剖面上（例如 BOLD 与 VASO、两个条件）：每层一种数据色，图例即层卡里的名字。表层偏高（引流静脉）是常见形状，不加校正，只如实画。' },
+          { k: 'LIVE', v: '十字线或 ROI 改变时重算（后台线程，等的时候是 BREATH 点阵波）。剖面用阈值前的值，不受显示阈值影响。' },
           { k: 'EXPORT', v: '次级菜单“导出剖面 CSV”：depth, mean, se, n。' },
         ] },
       { name: 'COMPONENTS', tier: 'T2 · 图层模式', goal: '一个成分一个成分地看 ICA（MELODIC）结果，并标信号或噪声。',
@@ -102,9 +103,9 @@ class Component extends DCLogic {
         ] },
     ];
     const questions = [
-      { n: '1', t: 'ON SURFACE 的取样：沿 white → pial 平均（推荐），还是只取 mid-thickness 一层？' },
-      { n: '2', t: 'DEPTH 的区域：默认十字线周围 5 mm 球（推荐），还是默认当前标签？' },
-      { n: '3', t: 'COMPONENTS 翻页的键：⌥[ ⌥]（推荐），还是 < >（与 4D 逐帧 , . 相邻，容易按错）？' },
+      { n: '1', t: '（第二版）ON SURFACE 改为“选深度取样”、默认不平均；DEPTH 优先用 ROI，没有 ROI 时用沿皮层柱的一片皮层，剖面用阈值前的值，可多图层对比。这样可以吗？' },
+      { n: '2', t: 'COMPONENTS 翻页的键：⌥[ ⌥]（推荐），还是 < >（与 4D 逐帧 , . 相邻，容易按错）？' },
+      { n: '3', t: 'COMPONENTS 在分层研究里不常用（多用于预处理时的去噪），可以排在最后，或先不做。' },
     ];
     return { parts, questions };
   }
