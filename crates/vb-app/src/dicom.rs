@@ -130,6 +130,7 @@ impl Series {
 }
 
 /// Headers of one file, as much as the navigator needs.
+#[derive(Clone)]
 struct Header {
     uid: String,
     number: Option<i32>,
@@ -184,6 +185,38 @@ fn header(obj: &InMemDicomObject) -> Option<Header> {
     })
 }
 
+/// Headers read so far, by path, with the size and modification time they
+/// were read at: a rescan re-reads only files that changed.
+type HeaderCache = std::collections::HashMap<PathBuf, (u64, Option<std::time::SystemTime>, Option<Header>)>;
+static HEADERS: std::sync::LazyLock<std::sync::Mutex<HeaderCache>> =
+    std::sync::LazyLock::new(Default::default);
+/// Files whose headers were actually read (for tests).
+pub static HEADER_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The header of an image file (None: not an image), from the cache when
+/// the file has not changed.
+fn cached_header(path: &Path, bytes: u64) -> Option<Header> {
+    let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    if let Some((len, time, h)) = HEADERS.lock().unwrap().get(path)
+        && *len == bytes
+        && *time == mtime
+    {
+        return h.clone();
+    }
+    HEADER_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let h = OpenFileOptions::new()
+        .read_until(tags::PIXEL_DATA)
+        .open_file(path)
+        .ok()
+        .filter(|obj| obj.element(tags::ROWS).is_ok() && obj.element(tags::COLUMNS).is_ok())
+        .and_then(|obj| header(&obj));
+    HEADERS
+        .lock()
+        .unwrap()
+        .insert(path.to_path_buf(), (bytes, mtime, h.clone()));
+    h
+}
+
 /// Group DICOM files into series from their headers alone. Returns the
 /// series (one per echo) and how many files were skipped because they hold
 /// no image (reports, raw data, unreadable files).
@@ -201,18 +234,7 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
     let mut groups: BTreeMap<(String, Option<i32>), Group> = BTreeMap::new();
     let mut skipped = 0;
     for (path, bytes) in files {
-        let Ok(obj) = OpenFileOptions::new()
-            .read_until(tags::PIXEL_DATA)
-            .open_file(&path)
-        else {
-            skipped += 1;
-            continue;
-        };
-        if obj.element(tags::ROWS).is_err() || obj.element(tags::COLUMNS).is_err() {
-            skipped += 1;
-            continue;
-        }
-        let Some(h) = header(&obj) else {
+        let Some(h) = cached_header(&path, bytes) else {
             skipped += 1;
             continue;
         };
@@ -221,7 +243,7 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
             first: Header {
                 orientation: None,
                 position: None,
-                ..h.clone_meta()
+                ..h.clone()
             },
             files: Vec::new(),
             bytes: 0,
@@ -301,25 +323,6 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
     (series, skipped)
 }
 
-impl Header {
-    fn clone_meta(&self) -> Header {
-        Header {
-            uid: self.uid.clone(),
-            number: self.number,
-            description: self.description.clone(),
-            echo: self.echo,
-            study: self.study.clone(),
-            modality: self.modality.clone(),
-            frames: self.frames,
-            thickness: self.thickness,
-            tr: self.tr,
-            mosaic: self.mosaic,
-            scalar: self.scalar,
-            orientation: self.orientation,
-            position: self.position,
-        }
-    }
-}
 
 /// Cheap discovery hint. DICOM-rs decides whether the file really is DICOM.
 pub(crate) fn looks_like_dicom(path: &Path) -> bool {

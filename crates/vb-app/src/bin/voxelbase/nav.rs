@@ -54,6 +54,10 @@ pub(crate) struct Nav {
     pub(super) guard: Option<Guard>,
     /// The secondary menu of a row (formats.md §4E).
     pub file_menu: Option<super::file_menu::FileMenu>,
+    /// The folder watch of the open workspace: its root and a stop flag.
+    pub watch: Option<(PathBuf, Arc<std::sync::atomic::AtomicBool>)>,
+    /// Rows found by the last rescan, arriving a quarter beat apart.
+    pub arrived: Option<(super::clock::Instant, Vec<PathBuf>)>,
     /// Layers of a subject switch, waiting for the underlay to open.
     pub pending_layers: Option<super::layers_ui::PendingLayers>,
     pub exporting: Option<super::file_menu::Exporting>,
@@ -522,6 +526,13 @@ impl VoxelBase {
                 self.show_toast(warnings.join(" · "), false, cx);
             }
         }
+        if start {
+            if let Some((_, stop)) = self.nav.watch.take() {
+                stop.store(true, Ordering::Relaxed);
+            }
+        } else {
+            self.ensure_watch(cx);
+        }
         cx.notify();
     }
 
@@ -587,6 +598,106 @@ impl VoxelBase {
             }
             (None, None) => PathBuf::from("labels_edited.nii.gz"),
         }
+    }
+
+    /// How far a newly found row has arrived (0..1), if it is new.
+    fn row_arrival(&self, path: &Path) -> Option<f32> {
+        let (since, rows) = self.nav.arrived.as_ref()?;
+        let k = rows.iter().position(|p| p == path)?;
+        // Input finishes it (rule M6).
+        if !self.motion.transitions() {
+            return None;
+        }
+        let beat = vb_app::rhythm::TEMPO.beat();
+        let t = since.elapsed().as_secs_f64() - k as f64 * beat / 4.0;
+        let d = vb_app::motion::ROW_ARRIVE.beats * beat;
+        Some(vb_app::ease::SETTLE.at((t / d).clamp(0.0, 1.0)) as f32)
+    }
+
+    /// Watch the open workspace's folder; a change rescans it once the
+    /// folder has been quiet for two beats.
+    pub(crate) fn ensure_watch(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.nav.ws.as_ref().map(|ws| ws.root.clone()) else {
+            return;
+        };
+        if self.nav.watch.as_ref().is_some_and(|(r, _)| *r == root) {
+            return;
+        }
+        if let Some((_, stop)) = self.nav.watch.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.nav.watch = Some((root.clone(), stop.clone()));
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let watching = stop.clone();
+        std::thread::spawn(move || {
+            let mut w = vb_app::watch::Watch::default();
+            let start = std::time::Instant::now(); // clock: real
+            while !watching.load(Ordering::Relaxed) {
+                if w.observe(vb_app::watch::snapshot(&root), start.elapsed().as_secs_f64())
+                    && tx.send(()).is_err()
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs_f64(vb_app::watch::POLL));
+            }
+        });
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs_f64(vb_app::watch::POLL))
+                    .await;
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let due = rx.try_recv().is_ok();
+                let alive = this.update(cx, |this: &mut VoxelBase, cx| {
+                    if due {
+                        this.rescan_arriving(cx);
+                    }
+                    // Keep drawing while rows arrive.
+                    if this.nav.arrived.as_ref().is_some_and(|(t, rows)| {
+                        let beat = vb_app::rhythm::TEMPO.beat();
+                        t.elapsed().as_secs_f64()
+                            < (rows.len() as f64 / 4.0 + vb_app::motion::ROW_ARRIVE.beats) * beat
+                    }) {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Rescan; rows that are new arrive in data order.
+    pub(crate) fn rescan_arriving(&mut self, cx: &mut Context<Self>) {
+        let before: BTreeSet<PathBuf> = self
+            .nav
+            .ws
+            .as_ref()
+            .map(|ws| ws.images.iter().map(|e| e.path.clone()).collect())
+            .unwrap_or_default();
+        self.rescan();
+        let new: Vec<PathBuf> = self
+            .nav
+            .ws
+            .as_ref()
+            .map(|ws| {
+                ws.images
+                    .iter()
+                    .map(|e| e.path.clone())
+                    .filter(|p| !before.contains(p))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !new.is_empty() {
+            self.nav.arrived = Some((super::clock::Instant::now(), new));
+        }
+        self.dirty = true;
+        cx.notify();
     }
 
     /// Re-read the workspace (after a save, or on request).
@@ -1291,6 +1402,12 @@ impl VoxelBase {
                 );
             }),
         );
+        // A row a rescan found: arrives (row.arrive), a quarter beat after
+        // the one before it.
+        let row = match self.row_arrival(&e.path) {
+            Some(p) if p < 1.0 => row.opacity(p).mt(px(6.0 * (1.0 - p))),
+            _ => row,
+        };
         let opens = e.class.opens();
         row.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             if !opens {

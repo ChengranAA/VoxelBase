@@ -134,34 +134,52 @@ impl VoxelBase {
     /// (NIfTI, MGZ, a DICOM series) as an image layer, a surface or mesh as
     /// a MESH layer, a per-vertex map or annotation onto its surface.
     pub(crate) fn add_layer(&mut self, i: usize, cx: &mut Context<Self>) {
-        use vb_app::files::Class;
-        let Some(e) = self
-            .nav
-            .ws
-            .as_ref()
-            .and_then(|ws| ws.images.get(i))
-            .cloned()
-        else {
+        let Some(e) = self.nav.ws.as_ref().and_then(|ws| ws.images.get(i)).cloned() else {
             return;
         };
-        let annot = e.path.extension().is_some_and(|x| x == "annot")
-            || e.path
-                .to_string_lossy()
-                .to_ascii_lowercase()
-                .ends_with(".label.gii");
-        let result: Result<String, String> = match e.class {
-            Class::Surface | Class::Mesh => self.add_mesh(&e.path),
-            Class::SurfaceMap => self.attach_to_surface(&e.path, false),
-            Class::Label if annot => self.attach_to_surface(&e.path, true),
+        match &e.dicom {
+            Some(series) => {
+                let layer = vb_app::dicom::read(series, |_| {})
+                    .map(|v| Layer::new(series.title.clone(), None, v));
+                let result = layer.map(|layer| {
+                    let name = layer.name.clone();
+                    self.viewer.overlays.push(layer);
+                    self.viewer.current_overlay = self.viewer.overlays.len() - 1;
+                    name
+                });
+                self.layer_added(result, cx);
+            }
+            None => {
+                self.add_layer_file(&e.path, e.class, cx);
+            }
+        }
+    }
+
+    /// Add a file as a layer by its class; returns whether it was added.
+    pub(crate) fn add_layer_file(
+        &mut self,
+        path: &std::path::Path,
+        class: vb_app::files::Class,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use vb_app::files::Class;
+        let lower = path.to_string_lossy().to_ascii_lowercase();
+        let annot = lower.ends_with(".annot") || lower.ends_with(".label.gii");
+        let result: Result<String, String> = match class {
+            Class::Surface | Class::Mesh => self.add_mesh(path),
+            Class::SurfaceMap => self.attach_to_surface(path, false),
+            Class::Label if annot => self.attach_to_surface(path, true),
             _ => {
-                let mgh = e.path.extension().is_some_and(|x| x == "mgz" || x == "mgh");
-                let layer = match &e.dicom {
-                    Some(series) => vb_app::dicom::read(series, |_| {})
-                        .map(|v| Layer::new(series.title.clone(), None, v)),
-                    None if mgh => vb_core::mgh::read_frame(&e.path, 0)
+                let mgh = lower.ends_with(".mgz") || lower.ends_with(".mgh");
+                let layer = if mgh {
+                    let name = path
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+                    vb_core::mgh::read_frame(path, 0)
                         .map_err(|err| err.to_string())
-                        .map(|v| Layer::new(e.name.stem.clone(), Some(e.path.clone()), v)),
-                    None => Layer::open(&e.path),
+                        .map(|v| Layer::new(name, Some(path.to_path_buf()), v))
+                } else {
+                    Layer::open(path)
                 };
                 layer.map(|layer| {
                     let name = layer.name.clone();
@@ -171,15 +189,21 @@ impl VoxelBase {
                 })
             }
         };
+        self.layer_added(result, cx)
+    }
+
+    fn layer_added(&mut self, result: Result<String, String>, cx: &mut Context<Self>) -> bool {
         match result {
             Ok(name) => {
                 let prefix = self.tr("已加为图层", "Added as a layer");
                 self.show_toast(format!("{prefix} · {name}"), true, cx);
                 self.changed(cx);
+                true
             }
             Err(err) => {
                 let prefix = self.tr("无法加为图层：", "Could not add the layer: ");
                 self.show_toast(format!("{prefix}{err}"), false, cx);
+                false
             }
         }
     }

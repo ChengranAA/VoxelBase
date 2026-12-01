@@ -725,6 +725,8 @@ impl VoxelBase {
     }
 
     fn key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        // Input finishes arriving rows (row.arrive, rule M6).
+        self.nav.arrived = None;
         if self.workspace_modal() {
             if e.keystroke.key == "escape" {
                 self.workspace_menu_open = false;
@@ -5095,6 +5097,7 @@ impl Render for VoxelBase {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     this.motion.input();
+                    this.nav.arrived = None;
                     if this.workspace_modal() {
                         return;
                     }

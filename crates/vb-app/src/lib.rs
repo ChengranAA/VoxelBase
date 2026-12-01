@@ -37,6 +37,7 @@ mod surface;
 pub mod testkit;
 mod tools;
 mod viewer;
+pub mod watch;
 pub mod wordmark;
 
 pub use conflicts::{CONFLICT_COLOR, ConflictGroup};

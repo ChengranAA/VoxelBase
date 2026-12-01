@@ -208,14 +208,34 @@ impl VoxelBase {
 
     /// Files or folders dropped on the window.
     pub(crate) fn open_dropped(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        let Some(p) = paths
-            .iter()
-            .find(|p| p.is_dir() || vb_app::files::is_image_file(p))
+        // Sorted first (ffs_viewer's sort_dropped): a folder becomes the
+        // workspace; with an image open, files and meshes are added to it
+        // as layers.
+        let d = vb_app::watch::sort_dropped(paths);
+        let open_doc = !self.start && self.image_path.is_some();
+        if open_doc && d.subjects.is_empty() && d.dirs.is_empty() {
+            let mut added = 0;
+            for p in &d.images {
+                added += self.add_layer_file(p, vb_app::files::Class::Volume, cx) as usize;
+            }
+            for (p, class) in &d.layers {
+                added += self.add_layer_file(p, *class, cx) as usize;
+            }
+            if added > 0 {
+                return;
+            }
+        }
+        let Some(p) = d
+            .subjects
+            .first()
+            .or(d.dirs.first())
+            .or(d.images.first())
+            .cloned()
         else {
             self.show_toast(
                 self.tr(
-                    "请选择 NIfTI、DICOM 文件或文件夹",
-                    "Choose a NIfTI or DICOM file, or a folder.",
+                    "请选择影像、表面或文件夹",
+                    "Choose an image, a surface or a folder.",
                 )
                 .into(),
                 false,
@@ -223,7 +243,7 @@ impl VoxelBase {
             );
             return;
         };
-        self.open_path(p, cx);
+        self.open_path(&p, cx);
     }
 
     /// The start screen (nothing open, no folder).

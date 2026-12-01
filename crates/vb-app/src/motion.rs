@@ -153,6 +153,18 @@ pub const TAB_GLIDE: Spec = Spec {
     trigger: "open another inspector page",
 };
 
+pub const ROW_ARRIVE: Spec = Spec {
+    id: "row.arrive",
+    role: Role::Enter,
+    shape: Shape::Curve(SETTLE),
+    beats: SETTLE.beats,
+    looping: false,
+    props: "new navigator row o 0>1, dy 6>0 px; rows a quarter beat apart",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a rescan finds new files",
+};
+
 pub const PAGE_RISE: Spec = Spec {
     id: "page.rise",
     role: Role::Enter,
@@ -355,6 +367,7 @@ pub const CATALOG: &[Spec] = &[
     MARK_GLIDE,
     TAB_GLIDE,
     PAGE_RISE,
+    ROW_ARRIVE,
     FILES_OPEN,
     FILES_CLOSE,
     FOLD,

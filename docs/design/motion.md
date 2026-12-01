@@ -143,6 +143,7 @@
 | `mark.glide` | Move | GLIDE | 0.625 | 391 | Runs | End | wordmark place and size, start screen <> header | scene.enter / scene.leave |
 | `tab.glide` | Move | GLIDE | 0.375 | 234 | Restart | End | page tab highlight x, old tab > new tab; both labels' colour | open another inspector page |
 | `page.rise` | Enter | SETTLE | 0.5 | 312 | Runs | End | page content o 0>1, dy 6>0 px | open an inspector page |
+| `row.arrive` | Enter | SETTLE | 0.5 | 312 | Finish | End | new navigator row o 0>1, dy 6>0 px; rows a quarter beat apart | a rescan finds new files |
 | `files.open` | Enter | SETTLE | 1 | 625 | Reverse | End | files panel o 0>1, dy 6>0 px; group dots brighten and fall back | toggle the files panel |
 | `files.close` | Exit | LEAVE | 0.25 | 156 | Reverse | End | files panel o 1>0, dy 0>6 px | toggle the files panel |
 | `fold.compact` | Scene | FOLD · GLIDE | 0.48 | 300 | Reverse | End | workspace chrome o 1>0 to its side; images cut at 0.35; compact screen from 0.5 | window crosses the workspace's minimum size |
