@@ -21,10 +21,10 @@ mod drawer;
 mod file_menu;
 #[path = "voxelbase/fourd.rs"]
 mod fourd;
+#[path = "voxelbase/laid_ui.rs"]
+mod laid_ui;
 #[path = "voxelbase/layers_ui.rs"]
 mod layers_ui;
-#[path = "voxelbase/lens_ui.rs"]
-mod lens_ui;
 #[path = "voxelbase/motion.rs"]
 mod motion;
 #[path = "voxelbase/nav.rs"]
@@ -434,14 +434,12 @@ struct VoxelBase {
     surface_depth: f32,
     /// What the surface colours were last made from.
     surface_key: Option<String>,
-    /// The lens on now, one asked for before its file opened, and the
-    /// last lens of each folder (board "Flows").
-    lens: vb_app::lens::Lens,
-    /// ` pressed in ALIGN: Some(false) until it is held, Some(true) while
-    /// the outlines are flashed off (Walk 06).
+    /// ` pressed over a drawn segmentation: Some(false) until it is held,
+    /// Some(true) while it is flashed off (Walk 06).
     align_flash: Option<bool>,
-    pending_lens: Option<vb_app::lens::Lens>,
-    lens_memory: vb_app::lens::Memory,
+    laid_memory: vb_app::laid::Memory,
+    laid_root: Option<PathBuf>,
+    seg_before_brush: Option<vb_app::laid::SegShow>,
     /// `--save` for the first file.
     save_override: Option<PathBuf>,
     cache: Option<PathBuf>,
@@ -1048,9 +1046,19 @@ impl VoxelBase {
                 self.leave_file_filter();
                 return true;
             }
-            // In ALIGN, holding ` shows the image alone until it is let go;
-            // a tap still opens the navigator, on release.
-            (false, "`") if self.lens == vb_app::lens::Lens::Align => {
+            // L: the segmentation filled → outlined → hidden (board
+            // "Implicit"); with none loaded, the image's own, filled.
+            (false, "l") if !m.shift && !m.alt && !self.start => {
+                self.cycle_seg_show(cx);
+                return true;
+            }
+            // With a segmentation drawn, holding ` shows the image alone
+            // until it is let go; a tap still opens the navigator, on
+            // release.
+            (false, "`")
+                if self.has_labels()
+                    && (self.viewer.show_labels || self.align_flash == Some(true)) =>
+            {
                 if !e.is_held {
                     self.align_flash = Some(false);
                 } else if self.align_flash == Some(false) && self.viewer.show_labels {
@@ -1171,7 +1179,6 @@ impl VoxelBase {
                 let p = v.active_plane;
                 v.tilt_pane(p, yaw, pitch);
             }
-            (_, _, "l") => v.show_labels = !v.show_labels,
             (_, _, "c") => {
                 v.colormap = match v.colormap {
                     Colormap::Gray => Colormap::Hot,
@@ -3232,11 +3239,6 @@ impl VoxelBase {
                         .whitespace_nowrap(),
                 )
             })
-            .children(
-                self.lens_strip(cx)
-                    .filter(|_| !narrow)
-                    .map(|strip| ui::probe(strip, ui::Probe::Clip, "lenses")),
-            )
             .child(div().flex_1())
             .child(
                 ui::hit("glyph")
@@ -5564,8 +5566,10 @@ impl Render for VoxelBase {
         // An undo or redo: flash the title strips of the panes it changed.
         let (count, panes, redo) = self.viewer.reverted;
         self.motion.reverted(count, panes, redo);
-        // A tool picked up: EDIT, and with no segmentation, the image's own.
-        self.follow_tool_into_edit();
+        // A brush picked up fills the segmentation (with none, the
+        // image's own comes); put down, the display comes back.
+        self.follow_tool();
+        self.remember_laid();
         self.sync_on_surface();
         self.fit_slab();
         self.bring_labels();
@@ -6729,12 +6733,12 @@ fn main() -> ExitCode {
                             fit_slab_pending: true,
                             surface_depth: 0.5,
                             surface_key: None,
-                            lens: Default::default(),
                             align_flash: None,
-                            pending_lens: None,
-                            lens_memory: vb_app::lens::Memory::load(
-                                &vb_app::lens::Memory::default_path(),
+                            laid_memory: vb_app::laid::Memory::load(
+                                &vb_app::laid::Memory::default_path(),
                             ),
+                            laid_root: None,
+                            seg_before_brush: None,
                             save_override,
                             cache,
                             session_opts,

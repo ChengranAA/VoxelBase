@@ -1784,7 +1784,7 @@ fn a_bids_folder_and_a_4d_run() {
     .unwrap();
     let (img, lab) = vb_core::synthetic::mp2rage_phantom();
     vb_core::nifti::write_volume(anat.join("sub-01_ses-1_T1w.nii.gz"), &img).unwrap();
-    // A segmentation and a statistic map: the ALIGN and STATS lenses.
+    // A segmentation and a statistic map, to lay on.
     vb_core::nifti::write_volume(anat.join("sub-01_ses-1_desc-aseg_dseg.nii.gz"), &lab).unwrap();
     vb_core::nifti::write_volume(anat.join("sub-01_ses-1_desc-motor_zstat1.nii.gz"), &img).unwrap();
     let dims = Dims([40, 30, 20]);
@@ -1902,10 +1902,10 @@ fn a_bids_folder_and_a_4d_run() {
         } else {
             problems.push(format!("{ctx}: no segmentation row under the open image"));
         }
-        // Lenses: each one offered here, then back to LOOK.
-        for lens in ["align", "coverage", "stats", "edit", "look"] {
-            let id = format!("lens-{lens}");
-            let Some(b) = app.settle().button(&id).map(|p| p.b) else {
+        // What is laid on (board "Implicit"): the segmentation outlined,
+        // hidden, filled; the runs' coverage on, then off.
+        for id in LAID {
+            let Some(b) = app.settle().button(id).map(|p| p.b) else {
                 problems.push(format!("{ctx}: no {id}"));
                 continue;
             };
@@ -1914,7 +1914,7 @@ fn a_bids_folder_and_a_4d_run() {
                 a.click(x, y);
                 a.rest();
             });
-            problems.extend(lint(&d, &format!("{ctx} · lens {lens}")));
+            problems.extend(lint(&d, &format!("{ctx} · {id}")));
         }
         drop(app);
 
@@ -3011,9 +3011,19 @@ fn gallery() {
     }
 }
 
+/// The navigator's switches for what is laid on (board "Implicit"), in
+/// the order a test clicks them.
+const LAID: [&str; 5] = [
+    "seg-line",
+    "seg-off",
+    "seg-fill",
+    "laid-coverage",
+    "laid-coverage",
+];
+
 /// Real data stored many ways (`target/real-variants`, made by the vb-core
 /// example `real_variants` and mounted by run.sh): the BIDS folder and the
-/// lenses it offers, then each oddly stored file on its own, the anatomy
+/// what it lets lay on, then each oddly stored file on its own, the anatomy
 /// with a long-named z map as a layer.
 #[test]
 fn real_variants() {
@@ -3041,9 +3051,9 @@ fn real_variants() {
             a.rest();
         });
         problems.extend(lint(&d, &format!("{ctx} · navigator")));
-        for lens in ["align", "coverage", "stats", "time", "edit", "look"] {
-            // Which lenses show depends on the image the folder opened.
-            let Some(b) = app.settle().button(&format!("lens-{lens}")).map(|p| p.b) else {
+        for id in LAID {
+            // What can be laid on depends on the image the folder opened.
+            let Some(b) = app.settle().button(id).map(|p| p.b) else {
                 continue;
             };
             let (x, y) = b.centre();
@@ -3051,7 +3061,7 @@ fn real_variants() {
                 a.click(x, y);
                 a.rest();
             });
-            problems.extend(lint(&d, &format!("{ctx} · lens {lens}")));
+            problems.extend(lint(&d, &format!("{ctx} · {id}")));
         }
     }
     let zstat = root.join(
@@ -3121,7 +3131,7 @@ fn real_variants() {
 /// A researcher's first minutes with real data, one screenshot per step
 /// (`VB_GALLERY` and `VB_REAL_VARIANTS`; not a check): the folder, the
 /// navigator, a z map added as a layer from the file menu, the layer
-/// table, the layer taken off, a run opened, COVERAGE.
+/// table, the layer taken off, a run opened, its coverage laid on.
 #[test]
 fn walkthrough() {
     let (Some(out), Some(root)) = (
@@ -3191,7 +3201,7 @@ fn walkthrough() {
                 save(&app, "layer-removed");
             }
         }
-        // A run, then the anatomy of the same session with COVERAGE.
+        // A run, then the anatomy of the same session with its coverage.
         let d = app.settle();
         if let Some(r) = row_with(&d, "ses-1_task-rest_acq-prefrontal_bold", false) {
             click(&app, r);
@@ -3206,7 +3216,7 @@ fn walkthrough() {
             click(&app, r);
             app.after(|a| a.rest());
             save(&app, "anatomy-opened");
-            if let Some(b) = app.settle().button("lens-coverage").map(|p| p.b) {
+            if let Some(b) = app.settle().button("laid-coverage").map(|p| p.b) {
                 click(&app, b);
                 save(&app, "coverage");
             }

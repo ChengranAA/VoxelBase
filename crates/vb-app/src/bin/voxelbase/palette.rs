@@ -101,7 +101,9 @@ impl VoxelBase {
             Cmd::Quick(a) => a.is_on(&self.viewer),
             Cmd::Shell(ShellCmd::ToggleIntensity) => self.viewer.edit.intensity.is_some(),
             Cmd::Shell(ShellCmd::ToggleFiles) => self.nav.open,
-            Cmd::Shell(ShellCmd::Lens(lens)) => self.lens == lens,
+            Cmd::Shell(ShellCmd::SegShow(show)) => self.has_labels() && self.seg_show() == show,
+            Cmd::Shell(ShellCmd::Coverage) => self.coverage_laid(),
+            Cmd::Shell(ShellCmd::Statistic) => self.statistic_laid(),
             _ => false,
         }
     }
@@ -185,7 +187,9 @@ impl VoxelBase {
                     v.set_layer_params(p);
                 }
                 ShellCmd::ToggleVoxelGrid => v.voxel_grid = !v.voxel_grid,
-                ShellCmd::Lens(lens) => return self.set_lens(lens, cx),
+                ShellCmd::SegShow(show) => return self.set_seg_show(show, cx),
+                ShellCmd::Coverage => return self.toggle_coverage(cx),
+                ShellCmd::Statistic => return self.toggle_statistic(cx),
                 ShellCmd::ZoomIn => v.zoom_by(1.25),
                 ShellCmd::ZoomOut => v.zoom_by(0.8),
                 ShellCmd::About => {
@@ -306,9 +310,9 @@ impl VoxelBase {
             let sel = k == p.sel;
             let on = self.cmd_on(cm.cmd);
             let pinned = self.pins.contains(&cm.cmd);
-            // A lens the files do not allow says what it needs.
+            // What the files do not allow says what it needs.
             let needs = match cm.cmd {
-                Cmd::Shell(ShellCmd::Lens(l)) if !l.offered(&self.lens_offer()) => Some(l.needs()),
+                Cmd::Shell(c) => self.cmd_needs(c),
                 _ => None,
             };
             let fg = if sel {

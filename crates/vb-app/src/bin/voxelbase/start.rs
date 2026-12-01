@@ -584,7 +584,12 @@ impl VoxelBase {
     /// Where the views go, while the first image of a folder opens.
     pub(crate) fn loading_panel(&self, layout: &Layout) -> Div {
         let s = self.scale as f32;
-        let (f0, f3) = (layout.frames[0], layout.frames[3]);
+        // The box around every pane that has room (a pane can be empty:
+        // the 3D one when there is nothing to draw), out to the inspector.
+        let panes = layout.frames.iter().filter(|f| f.w > 0 && f.h > 0);
+        let x0 = panes.clone().map(|f| f.x).min().unwrap_or(0);
+        let y0 = panes.clone().map(|f| f.y).min().unwrap_or(0);
+        let y1 = panes.map(|f| f.y + f.h).max().unwrap_or(0);
         let x1 = layout.inspector.x + layout.inspector.w;
         let (p, name) = match &self.nav.opening {
             Some(o) => (
@@ -599,11 +604,11 @@ impl VoxelBase {
         let n = 32;
         div()
             .absolute()
-            .left(px(f0.x as f32 / s))
-            .top(px(f0.y as f32 / s))
+            .left(px(x0 as f32 / s))
+            .top(px(y0 as f32 / s))
             // Saturating: the first frame has a 0×0 window.
-            .w(px(x1.saturating_sub(f0.x) as f32 / s))
-            .h(px((f3.y + f3.h).saturating_sub(f0.y) as f32 / s))
+            .w(px(x1.saturating_sub(x0) as f32 / s))
+            .h(px(y1.saturating_sub(y0) as f32 / s))
             .rounded(px(8.0))
             .border_1()
             .border_color(line(0.10))

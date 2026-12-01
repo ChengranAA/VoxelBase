@@ -637,11 +637,13 @@ StrokeOp {
 - 外壳：`fourd::FourD.drawer: Drawer`。`drawer_update` 在 `fourd_update` 之后调用：GRID / TRACE 按十字线与帧缓存（键是体素和 N），CARPET 与 InstaCorr 在后台线程算，`poll_drawer_jobs` 收结果。InstaCorr 结果是一个 STAT 图层（名字 “InstaCorr · x y z”，`Stat::R`，COOLWARM），在图层表里和别的层一样可调阈值。
 - 布局：`layout_at` 的时间轴高度在抽屉打开时为 `DRAWER_H.min(((高 − 160) × 0.45).max(140))`，保证 1024×700 时三视图不掉进点阵屏。抽屉是 id 为 `drawer` 的面板探针；UI lint 新规则：抽屉里的按钮必须在这个面板内。
 
-## 14.17 动线与看法（2026-12-01，`vb_app::lens`、外壳 `lens_ui.rs`）
+## 14.17 动线与“叠了什么”（2026-12-01，`vb_app::laid`、外壳 `laid_ui.rs`）
 
 - 打开只带影像。分割在拿起画笔类工具时原地载入：`open::load_labels_into` 查网格（尺寸与仿射 1e-3 内一致），`Viewer::replace_labels` 换掉 `seg`（新的 Replica、标签表、调色板），`Surface::rebuild` 重新网格化，`display_generation` 加一让 GPU 整体重传；十字线、缩放、平移、图层不动，撤销历史从零开始。
 - 保存的保险：没有载入分割（`labels_path` 为空）且没有 `--save` 时，`files::fresh_beside` 给出不存在的名字（`stem-2.nii.gz` …）。
-- 看法是预设：`Lens::offered(&Offer)` 只看文件（分割、统计图名字、4D run），`Memory` 按工作区根目录记住上次（LOOK 是默认，不写）。每帧 `follow_tool_into_edit`：工具不是导航就算 EDIT。
+- 没有看法/模式（画板 Implicit，取代 Flows 的 `Lens`）：叠在影像上的东西各自独立、可以同时开。`SegShow`（填色 / 轮廓 / 隐藏）就是 `viewer.show_labels` 与 `label_outline` 两个开关；导航器 SEG 行下三个开关 `seg-fill / seg-line / seg-off`，L 键循环，没载入分割时先载入这张影像自己的。统计图、覆盖都只是图层（`statistic_laid` / `coverage_laid` 按图层名判断），覆盖在 SEG 行下的 `laid-coverage` 行一点叠上、再点拿掉，不动布局。⌘K 是动作：分割 › 填色 / 轮廓 / 隐藏、叠上 / 拿掉覆盖、叠上 / 拿掉统计图，文件不够时行尾写缺什么（`cmd_needs`）。
+- 笔刷：每帧 `follow_tool`：拿起非导航工具时记下 `seg_before_brush`（没有分割时记成填色）并填色；放回导航时还原。拿着笔刷时改 SEG 开关只改“放下后的样子”。
+- 记住：`laid::Memory`（`$VOXELBASE_CONFIG/laid.txt`，每行 `<根目录>\t<词>…`，词为 fill / outline / stats / coverage / drawer）。每帧 `remember_laid` 只在 `laid_root` 等于当前工作区根目录且不在打开中时写（变化才写），`laid_root` 由打开后 `restore_laid` 设置，所以绝不会把别的文件夹的状态写进来。恢复：分割显示（需要时载入自己的分割）、统计图、覆盖（只在解剖像上）、时间抽屉（只在打开的就是 4D 时），从不为此去开另一个文件。按住 ` 闪回时的隐藏不算数。
 - 覆盖：`coverage::count` 把解剖体素坐标经“解剖仿射 → 各 run 仿射的逆”换到 run 体素坐标，落在 [−½, n−½) 内即计一次（rayon 按层并行）；`missed` 在掩模内数零。
 - 轮廓：`View::label_outline` 放进 `Params.size[3]`；有标签的像素只在上下左右邻像素（按像素→体素矩阵走一步）有不同标签或出界时画，且用全不透明，否则不画。`shade.rs` 与 `slice.wgsl` 逐行同构，`tests/visual.rs` 的 `axial_outlines`、`oblique_outlines` 比对 GPU 与 CPU 并存 golden。
 

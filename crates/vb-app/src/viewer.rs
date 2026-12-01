@@ -72,7 +72,7 @@ pub struct Viewer {
     pub colormap: Colormap,
     pub label_opacity: f32,
     pub show_labels: bool,
-    /// Labels as 1px outlines (the ALIGN lens) instead of filled.
+    /// Labels as 1px outlines instead of filled (L cycles fill, outline, off).
     pub label_outline: bool,
     /// Dark lines between voxels when zoomed far in. Off by default: they
     /// change the pixels of the image.

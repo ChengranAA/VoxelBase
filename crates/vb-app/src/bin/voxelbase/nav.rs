@@ -522,7 +522,7 @@ impl VoxelBase {
             self.nav.expanded.insert(key);
         }
         self.dirty = true;
-        self.restore_lens(cx);
+        self.restore_laid(cx);
         if !start {
             if warnings.is_empty() {
                 let prefix = self.tr("已打开", "Opened");
@@ -1683,8 +1683,9 @@ impl VoxelBase {
             .flex_col()
             .gap(px(4.0))
             .child(head);
+        let laid = self.laid_rows(!options.is_empty(), cx);
         if !open {
-            return card;
+            return card.children(laid);
         }
         let path = e.path.clone();
         let row = |id: String| {
@@ -1819,12 +1820,94 @@ impl VoxelBase {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.nav.seg_menu = false;
                         this.pick_segmentation(new_path.clone(), SegChoice::Empty, cx);
-                        this.set_lens(vb_app::lens::Lens::Edit, cx);
+                        this.viewer.edit.tool = vb_app::Tool::Paint(vb_app::BrushKind::Sphere);
                         cx.notify();
                     })),
             );
         card = card.child(list);
-        card
+        card.children(laid)
+    }
+
+    /// Under the SEG row (board "Implicit"): how it is drawn, three
+    /// switches (L cycles them); and the runs' coverage, a layer laid on
+    /// with a click. Each stands alone and they combine.
+    fn laid_rows(&self, candidates: bool, cx: &mut Context<Self>) -> Vec<Div> {
+        use vb_app::laid::SegShow;
+        let mut rows = Vec::new();
+        if self.has_labels() || candidates {
+            let now = self.seg_show();
+            let mut row = div().flex().items_center().gap(px(2.0)).pl(px(38.0));
+            for show in SegShow::ALL {
+                let (id, name) = match show {
+                    SegShow::Fill => ("seg-fill", self.tr("填色", "fill")),
+                    SegShow::Outline => ("seg-line", self.tr("轮廓", "line")),
+                    SegShow::Off => ("seg-off", self.tr("隐藏", "off")),
+                };
+                let on = self.has_labels() && now == show;
+                row = row.child(
+                    ui::hit(id)
+                        .h(px(22.0))
+                        .px(px(6.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(line(0.08)))
+                        .hover(|s| s.bg(line(0.06)))
+                        .child(ui::mono(name, 9.0).text_color(c(if on { TEXT } else { TEXT_4 })))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.set_seg_show(show, cx);
+                        })),
+                );
+            }
+            rows.push(
+                row.child(div().flex_1())
+                    .child(ui::mono("L", 9.0).text_color(c(TEXT_4)).pr(px(8.0))),
+            );
+        }
+        if self.coverage_offered() || self.coverage_laid() {
+            let on = self.coverage_laid();
+            let n = self.run_count();
+            let name = format!("coverage · {n} run{}", if n == 1 { "" } else { "s" }); // i18n: data
+            rows.push(
+                div().child(
+                    ui::hit("laid-coverage")
+                        .h(px(30.0))
+                        .px(px(8.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(line(if on { 0.24 } else { 0.08 }))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(line(0.04)))
+                        .child(
+                            ui::mono("cov", 9.0)
+                                .w(px(30.0))
+                                .flex_none()
+                                .text_color(c(TEXT_4)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.0))
+                                .text_color(c(if on { TEXT } else { TEXT_4 }))
+                                .child(name),
+                        )
+                        .child(
+                            ui::mono(if on { "×" } else { "+" }, 10.0)
+                                .flex_none()
+                                .text_color(c(TEXT_3)),
+                        )
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.toggle_coverage(cx);
+                        })),
+                ),
+            );
+        }
+        rows
     }
 
     /// Use `seg` with the image at `path`: in place when it is the open

@@ -112,7 +112,7 @@ fn the_folder_reads_as_subjects_sessions_runs_and_derivatives() {
     assert!(
         ws.images
             .iter()
-            .any(|e| vb_app::lens::is_statistic(&e.path.to_string_lossy())),
+            .any(|e| vb_app::laid::is_statistic(&e.path.to_string_lossy())),
         "the z map reads as a statistic: {names:#?}"
     );
     let t1 = ws

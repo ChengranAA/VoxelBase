@@ -51,8 +51,13 @@ pub enum ShellCmd {
     Gestures,
     /// Lines between voxels when zoomed far in.
     ToggleVoxelGrid,
-    /// Put on a lens (board "Flows").
-    Lens(crate::lens::Lens),
+    /// Draw the segmentation filled, outlined or not at all (board
+    /// "Implicit").
+    SegShow(crate::laid::SegShow),
+    /// Lay the runs' coverage on the anatomy, or take it off.
+    Coverage,
+    /// Lay the subject's statistic map on as a layer, or take it off.
+    Statistic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,7 +284,7 @@ pub fn all() -> Vec<Command> {
             "显示 / 隐藏标签",
             "Show / hide labels",
             "labels overlay show hide",
-            "L",
+            "",
         ),
         c(
             s(S::CycleColormap),
@@ -300,51 +305,43 @@ pub fn all() -> Vec<Command> {
             "",
         ),
         c(
-            s(S::Lens(crate::lens::Lens::Look)),
-            "LENS",
-            "看法 › LOOK · 只看影像",
-            "Lens › LOOK · the image only",
-            "lens look image only browse",
+            s(S::SegShow(crate::laid::SegShow::Fill)),
+            "VIEW",
+            "分割 › 填色",
+            "Segmentation › filled",
+            "segmentation labels fill show edit",
+            "L",
+        ),
+        c(
+            s(S::SegShow(crate::laid::SegShow::Outline)),
+            "VIEW",
+            "分割 › 轮廓",
+            "Segmentation › outlines",
+            "segmentation labels outline align alignment check registration",
+            "L",
+        ),
+        c(
+            s(S::SegShow(crate::laid::SegShow::Off)),
+            "VIEW",
+            "分割 › 隐藏",
+            "Segmentation › hidden",
+            "segmentation labels hide off image only",
+            "L",
+        ),
+        c(
+            s(S::Coverage),
+            "LAYERS",
+            "叠上 / 拿掉功能像覆盖",
+            "Lay on / take off functional coverage",
+            "coverage field of view fov slab bold run",
             "",
         ),
         c(
-            s(S::Lens(crate::lens::Lens::Align)),
-            "LENS",
-            "看法 › ALIGN · 分割轮廓对解剖",
-            "Lens › ALIGN · outlines on the anatomy",
-            "lens align alignment outline check segmentation registration",
-            "",
-        ),
-        c(
-            s(S::Lens(crate::lens::Lens::Coverage)),
-            "LENS",
-            "看法 › COVERAGE · 功能像覆盖",
-            "Lens › COVERAGE · functional coverage",
-            "lens coverage field of view fov slab bold run",
-            "",
-        ),
-        c(
-            s(S::Lens(crate::lens::Lens::Stats)),
-            "LENS",
-            "看法 › STATS · 统计图",
-            "Lens › STATS · statistic map",
-            "lens stats statistic zstat threshold cluster activation",
-            "",
-        ),
-        c(
-            s(S::Lens(crate::lens::Lens::Time)),
-            "LENS",
-            "看法 › TIME · 时间序列",
-            "Lens › TIME · time series",
-            "lens time series bold run 4d trace carpet",
-            "",
-        ),
-        c(
-            s(S::Lens(crate::lens::Lens::Edit)),
-            "LENS",
-            "看法 › EDIT · 修改分割",
-            "Lens › EDIT · edit the segmentation",
-            "lens edit paint segmentation brush",
+            s(S::Statistic),
+            "LAYERS",
+            "叠上 / 拿掉统计图",
+            "Lay on / take off the statistic map",
+            "stats statistic zstat threshold cluster activation",
             "",
         ),
         c(

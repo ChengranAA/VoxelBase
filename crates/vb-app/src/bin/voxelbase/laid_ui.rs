@@ -1,0 +1,339 @@
+//! What is laid on the image (design board "Implicit"): no modes, only
+//! interactions where each thing lives, combining freely, and remembered
+//! per folder.
+
+use super::*;
+use vb_app::commands::ShellCmd;
+use vb_app::files::Class;
+use vb_app::laid::{Laid, SegShow, is_statistic};
+
+impl VoxelBase {
+    /// Images of the open image's subject (the whole folder outside BIDS).
+    fn subject_images(&self) -> Vec<usize> {
+        let Some(ws) = &self.nav.ws else {
+            return Vec::new();
+        };
+        let subject = self
+            .current_entry()
+            .map(|i| ws.images[i].subject.clone())
+            .unwrap_or_default();
+        (0..ws.images.len())
+            .filter(|&i| subject.is_empty() || ws.images[i].subject == subject)
+            .collect()
+    }
+
+    fn statistic_image(&self) -> Option<usize> {
+        let ws = self.nav.ws.as_ref()?;
+        self.subject_images().into_iter().find(|&i| {
+            let e = &ws.images[i];
+            e.class == Class::Volume && is_statistic(&e.path.to_string_lossy())
+        })
+    }
+
+    /// The 4D runs of the open image's session (another session put the
+    /// head somewhere else in the scanner).
+    fn session_runs(&self) -> Vec<usize> {
+        let Some(ws) = self.nav.ws.as_ref() else {
+            return Vec::new();
+        };
+        let session = self
+            .current_entry()
+            .map(|i| ws.images[i].session.clone())
+            .unwrap_or_default();
+        self.subject_images()
+            .into_iter()
+            .filter(|&i| ws.images[i].class == Class::Series4d)
+            .filter(|&i| session.is_empty() || ws.images[i].session == session)
+            .collect()
+    }
+
+    pub(crate) fn run_count(&self) -> usize {
+        self.session_runs().len()
+    }
+
+    /// A segmentation is under the image (loaded, or drawn and unsaved).
+    pub(crate) fn has_labels(&self) -> bool {
+        self.labels_path.is_some() || self.unsaved()
+    }
+
+    /// How the segmentation is drawn now (what it was before the brush,
+    /// while one is in hand).
+    pub(crate) fn seg_show(&self) -> SegShow {
+        if !self.has_labels() {
+            return SegShow::Off;
+        }
+        // Held ` hides it only for a moment.
+        let shown = self.viewer.show_labels || self.align_flash == Some(true);
+        self.seg_before_brush
+            .unwrap_or_else(|| SegShow::of(shown, self.viewer.label_outline))
+    }
+
+    /// Fill, outline or hide the segmentation; showing one when none is
+    /// loaded brings the image's own.
+    pub(crate) fn set_seg_show(&mut self, show: SegShow, cx: &mut Context<Self>) {
+        if show != SegShow::Off && !self.has_labels() {
+            self.load_default_labels();
+            if !self.has_labels() {
+                let t = self.tr("这张影像没有分割", "This image has no segmentation");
+                self.show_toast(t.into(), false, cx);
+                return;
+            }
+        }
+        // With a brush in hand the fill stays; the choice is what comes
+        // back when it is put down.
+        if self.seg_before_brush.is_some() {
+            self.seg_before_brush = Some(show);
+        } else {
+            (self.viewer.show_labels, self.viewer.label_outline) = show.switches();
+        }
+        self.dirty = true;
+        cx.notify();
+    }
+
+    /// L: fill → outline → off.
+    pub(crate) fn cycle_seg_show(&mut self, cx: &mut Context<Self>) {
+        let next = if self.has_labels() {
+            self.seg_show().next()
+        } else {
+            SegShow::Fill
+        };
+        self.set_seg_show(next, cx);
+    }
+
+    /// The runs can be laid on: the open image is anatomy and the subject
+    /// has runs.
+    pub(crate) fn coverage_offered(&self) -> bool {
+        self.fourd.is_none() && self.run_count() > 0
+    }
+
+    pub(crate) fn coverage_laid(&self) -> bool {
+        self.viewer
+            .overlays
+            .iter()
+            .any(|l| l.name.starts_with("coverage · "))
+    }
+
+    pub(crate) fn toggle_coverage(&mut self, cx: &mut Context<Self>) {
+        if self.coverage_laid() {
+            self.take_off(|n| n.starts_with("coverage · "));
+        } else if self.coverage_offered() {
+            self.show_coverage(cx);
+        }
+        self.dirty = true;
+        cx.notify();
+    }
+
+    pub(crate) fn statistic_laid(&self) -> bool {
+        self.viewer.overlays.iter().any(|l| is_statistic(&l.name))
+    }
+
+    pub(crate) fn toggle_statistic(&mut self, cx: &mut Context<Self>) {
+        if self.statistic_laid() {
+            self.take_off(is_statistic);
+        } else if let Some(i) = self.statistic_image() {
+            self.add_layer(i, cx);
+        }
+        self.dirty = true;
+        cx.notify();
+    }
+
+    fn take_off(&mut self, which: impl Fn(&str) -> bool) {
+        self.viewer.overlays.retain(|l| !which(&l.name));
+        self.viewer.current_overlay = self
+            .viewer
+            .current_overlay
+            .min(self.viewer.overlays.len().saturating_sub(1));
+    }
+
+    /// What a command needs that the files do not have.
+    pub(crate) fn cmd_needs(&self, cmd: ShellCmd) -> Option<&'static str> {
+        let seg = self.has_labels()
+            || self
+                .current_entry()
+                .zip(self.nav.ws.as_ref())
+                .is_some_and(|(i, ws)| !ws.images[i].segmentations.is_empty());
+        match cmd {
+            ShellCmd::SegShow(s) if s != SegShow::Off && !seg => {
+                Some(vb_app::i18n::tr("需要分割", "Needs a segmentation"))
+            }
+            ShellCmd::Coverage if !self.coverage_offered() && !self.coverage_laid() => {
+                Some(vb_app::i18n::tr(
+                    "需要功能像和一张解剖像",
+                    "Needs a functional run and an anatomical image",
+                ))
+            }
+            ShellCmd::Statistic if self.statistic_image().is_none() && !self.statistic_laid() => {
+                Some(vb_app::i18n::tr("需要统计图", "Needs a statistic map"))
+            }
+            _ => None,
+        }
+    }
+
+    /// Every run of the subject laid on the anatomy: a layer counting the
+    /// runs that reach each voxel (its faint edge is each field of view),
+    /// and a line saying how much of the head none of them reaches.
+    pub(crate) fn show_coverage(&mut self, cx: &mut Context<Self>) {
+        let Some(ws) = &self.nav.ws else {
+            return;
+        };
+        let runs: Vec<vb_app::coverage::Fov> = self
+            .session_runs()
+            .into_iter()
+            .filter_map(|i| vb_core::nifti::read_header(&ws.images[i].path).ok())
+            .map(|h| vb_app::coverage::Fov {
+                dims: h.dims,
+                affine: h.affine,
+            })
+            .collect();
+        if runs.is_empty() {
+            let t = self.tr(
+                "没有读得到视野的功能像",
+                "No functional run with a readable field of view",
+            );
+            self.show_toast(t.into(), false, cx);
+            return;
+        }
+        let image = self.viewer.image.clone();
+        let count = vb_app::coverage::count(image.dims(), image.affine(), &runs);
+        // The head: brighter than a tenth of the display window's top.
+        let floor = self.viewer.window.1 * 0.1;
+        let [nx, ny, _] = image.dims().0;
+        // The crosshair goes to the middle of what the runs reach, so the
+        // slices show it at once.
+        let centre = {
+            let (mut n, mut acc) = (0.0f64, [0.0f64; 3]);
+            for (i, &v) in count.data.iter().enumerate() {
+                if v > 0.0 {
+                    let (x, y, z) = (i as u32 % nx, (i as u32 / nx) % ny, i as u32 / (nx * ny));
+                    let p = count.affine.apply([x as f64, y as f64, z as f64]);
+                    (0..3).for_each(|k| acc[k] += p[k]);
+                    n += 1.0;
+                }
+            }
+            (n > 0.0).then(|| acc.map(|a| a / n))
+        };
+        let missed = vb_app::coverage::missed(&count, |i| {
+            let (x, y, z) = (i as u32 % nx, (i as u32 / nx) % ny, i as u32 / (nx * ny));
+            image.value([x, y, z]) > floor
+        });
+        let n = runs.len();
+        let name = format!("coverage · {n} run{}", if n == 1 { "" } else { "s" }); // i18n: data
+        let mut layer = vb_app::overlays::Layer::new(name, None, count);
+        layer.stat = vb_app::overlays::Stat::Count;
+        layer.style.threshold = 0.5;
+        layer.style.max = n as f32;
+        layer.style.map = vb_render::OverlayMap::Viridis;
+        layer.style.edge = vb_render::Edge::Fade;
+        if let Some(at) = centre {
+            self.viewer.cursor = at;
+            self.viewer.pan = at;
+        }
+        self.viewer
+            .overlays
+            .retain(|l| !l.name.starts_with("coverage · "));
+        self.viewer.overlays.push(layer);
+        self.viewer.current_overlay = self.viewer.overlays.len() - 1;
+        let pct = (missed * 100.0).round();
+        let text = if vb_app::i18n::english() {
+            format!("{n} runs · {pct}% of the head not covered")
+        } else {
+            format!("{n} 个功能像 · 头部 {pct}% 没有覆盖")
+        };
+        self.show_toast(text, true, cx);
+    }
+
+    /// Our edits, else the first segmentation, under the image in place.
+    fn load_default_labels(&mut self) {
+        if self.labels_path.is_some() || self.session.is_some() {
+            return;
+        }
+        let path = self
+            .current_entry()
+            .zip(self.nav.ws.as_ref())
+            .and_then(|(i, ws)| ws.images[i].default_segmentation())
+            .map(|s| s.path.clone());
+        if let Some(p) = path {
+            self.use_labels(nav::SegChoice::File(p));
+        }
+    }
+
+    /// What is laid on now.
+    fn laid(&self) -> Laid {
+        Laid {
+            seg: self.seg_show(),
+            stats: self.statistic_laid(),
+            coverage: self.coverage_laid(),
+            drawer: self.fourd.as_ref().is_some_and(|f| f.drawer.page.is_some()),
+        }
+    }
+
+    /// Every frame: write down what the folder has laid on, once it is
+    /// the folder that was restored (never another folder's state).
+    pub(crate) fn remember_laid(&mut self) {
+        let Some(root) = self.nav.ws.as_ref().map(|ws| ws.root.clone()) else {
+            return;
+        };
+        if self.laid_root.as_ref() != Some(&root) || self.nav.opening.is_some() {
+            return;
+        }
+        let laid = self.laid();
+        let file = vb_app::laid::Memory::default_path();
+        if let Err(e) = self.laid_memory.set(&file, &root, &laid) {
+            log::warn!("laid: {e}");
+        }
+    }
+
+    /// After an image is in: lay on again what its folder had, never by
+    /// opening another file.
+    pub(crate) fn restore_laid(&mut self, cx: &mut Context<Self>) {
+        self.seg_before_brush = None;
+        let Some(root) = self.nav.ws.as_ref().map(|ws| ws.root.clone()) else {
+            self.laid_root = None;
+            return;
+        };
+        let want = self.laid_memory.get(&root);
+        if want.seg != SegShow::Off {
+            self.load_default_labels();
+            if self.has_labels() {
+                (self.viewer.show_labels, self.viewer.label_outline) = want.seg.switches();
+            }
+        }
+        if want.stats
+            && !self.statistic_laid()
+            && let Some(i) = self.statistic_image()
+        {
+            self.add_layer(i, cx);
+        }
+        if want.coverage && !self.coverage_laid() && self.coverage_offered() {
+            self.show_coverage(cx);
+        }
+        if want.drawer && self.fourd.as_ref().is_some_and(|f| f.drawer.page.is_none()) {
+            self.set_drawer(Some(super::drawer::Page::Trace), cx);
+        }
+        self.laid_root = Some(root);
+    }
+
+    /// A brush in hand fills the segmentation (and brings the image's own
+    /// when none is loaded); putting it down gives the display back.
+    pub(crate) fn follow_tool(&mut self) {
+        let painting = self.viewer.edit.tool != vb_app::Tool::Navigate;
+        match (painting, self.seg_before_brush) {
+            (true, None) => {
+                // Nothing loaded yet: what gets painted stays filled.
+                self.seg_before_brush = Some(if self.has_labels() {
+                    SegShow::of(self.viewer.show_labels, self.viewer.label_outline)
+                } else {
+                    SegShow::Fill
+                });
+                self.viewer.show_labels = true;
+                self.viewer.label_outline = false;
+            }
+            (false, Some(before)) => {
+                self.seg_before_brush = None;
+                (self.viewer.show_labels, self.viewer.label_outline) = before.switches();
+                self.dirty = true;
+            }
+            _ => {}
+        }
+    }
+}

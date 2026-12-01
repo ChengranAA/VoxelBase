@@ -1,4 +1,4 @@
-//! Functional coverage (the COVERAGE lens, board "Flows"): how many runs'
+//! Functional coverage (laid on as a layer, board "Implicit"): how many runs'
 //! fields of view reach each voxel of the anatomy.
 
 use rayon::prelude::*;
