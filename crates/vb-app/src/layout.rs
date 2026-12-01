@@ -89,6 +89,8 @@ pub struct Layout {
     pub montage: Option<Plane>,
     /// Image area of the paired image (Pair arrangement; else empty).
     pub pair: Rect,
+    /// The neighbour strip under the views (K; else empty).
+    pub strip: Rect,
 }
 
 /// How the view area is divided (board Layouts; keys 1–5).
@@ -242,7 +244,71 @@ impl Layout {
             arrangement: Arrangement::Quad,
             montage: None,
             pair: Rect::default(),
+            strip: Rect::default(),
         }
+    }
+
+    /// Room for the neighbour strip (logical px) under the views.
+    pub const STRIP_H: f64 = 92.0;
+
+    /// The same layout with the neighbour strip along the bottom of the
+    /// view area; the views keep their arrangement in the rest.
+    pub fn with_strip(mut self, on: bool) -> Self {
+        if !on {
+            return self;
+        }
+        let s = self.scale;
+        let g = (chrome::GAP * s).round();
+        let visible: Vec<Rect> = self.frames.iter().copied().filter(|f| f.w > 0).collect();
+        let Some(x0) = visible.iter().map(|f| f.x).min() else {
+            return self;
+        };
+        let x1 = visible.iter().map(|f| f.x + f.w).max().unwrap();
+        let y0 = visible.iter().map(|f| f.y).min().unwrap() as f64;
+        let y1 = visible.iter().map(|f| f.y + f.h).max().unwrap() as f64;
+        let sh = (Self::STRIP_H * s).round();
+        if y1 - y0 < 3.0 * sh {
+            return self;
+        }
+        let k = (y1 - y0 - sh - g) / (y1 - y0);
+        let squeeze = |r: &mut Rect| {
+            if r.w == 0 {
+                return;
+            }
+            let top = y0 + (r.y as f64 - y0) * k;
+            let bottom = y0 + ((r.y + r.h) as f64 - y0) * k;
+            r.y = top.round() as u32;
+            r.h = (bottom.round() - top.round()).max(0.0) as u32;
+        };
+        for f in &mut self.frames {
+            squeeze(f);
+        }
+        // Image areas keep their title strip: re-derive from the frames.
+        let b = (chrome::PANE_BORDER * s).round() as u32;
+        let head = (chrome::PANE_HEAD * s).round() as u32;
+        let image = |f: Rect| Rect {
+            x: f.x + b,
+            y: f.y + head,
+            w: f.w.saturating_sub(2 * b),
+            h: f.h.saturating_sub(head + b),
+        };
+        for (i, (_, r)) in self.panes.iter_mut().enumerate() {
+            if r.w > 0 {
+                *r = image(self.frames[i]);
+            }
+        }
+        if self.pair.w > 0 {
+            self.pair = image(self.frames[3]);
+        } else if self.surface.w > 0 {
+            self.surface = image(self.frames[3]);
+        }
+        self.strip = Rect {
+            x: x0,
+            y: (y1 - sh) as u32,
+            w: x1 - x0,
+            h: sh as u32,
+        };
+        self
     }
 
     /// The same layout with the view area divided by `arrangement` around
@@ -325,13 +391,20 @@ impl Layout {
             .filter(|(_, r)| r.w > 0)
             .find(|(_, r)| r.contains(x, y))
             .or_else(|| {
-                self.pair.contains(x, y).then(|| {
+                (self.pair.contains(x, y) || self.strip.contains(x, y)).then(|| {
                     let main = self
                         .panes
                         .iter()
                         .find(|(_, r)| r.w > 0)
                         .map_or(Plane::Axial, |(p, _)| *p);
-                    (main, self.pair)
+                    (
+                        main,
+                        if self.pair.contains(x, y) {
+                            self.pair
+                        } else {
+                            self.strip
+                        },
+                    )
                 })
             })
     }

@@ -1605,6 +1605,13 @@ fn layers_and_clusters() {
             if d.of("Region").any(|p| p.id == "compact-screen") || d.of("Image").next().is_none() {
                 problems.push(format!("{ctx}: layout {name} left the workspace"));
             }
+            // The neighbour strip on and off again in this arrangement.
+            let d = app.after(|a| {
+                a.key("k");
+                a.rest();
+            });
+            problems.extend(lint(&d, &format!("{ctx} · layout {name} with strip")));
+            app.after(|a| a.key("k"));
         }
     }
     report(problems);
@@ -2332,6 +2339,7 @@ fn gallery() {
         ("4", "montage"),
         ("5", "pair"),
         ("1", "quad"),
+        ("k", "strip"),
     ] {
         app.after(|a| {
             a.key(k);

@@ -123,6 +123,7 @@ impl VoxelBase {
                     return self.set_arrangement(vb_app::Arrangement::Montage, cx);
                 }
                 ShellCmd::LayoutPair => return self.set_arrangement(vb_app::Arrangement::Pair, cx),
+                ShellCmd::ToggleStrip => v.strip = !v.strip,
                 ShellCmd::MontageWider => v.montage_step = (v.montage_step + 1).min(20),
                 ShellCmd::MontageCloser => v.montage_step = v.montage_step.saturating_sub(1).max(1),
                 ShellCmd::NextSubject => return self.switch_subject(1, true, cx),

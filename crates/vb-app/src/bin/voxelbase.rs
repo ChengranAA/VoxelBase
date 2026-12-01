@@ -569,6 +569,7 @@ impl VoxelBase {
                 timeline,
             )
             .arranged(self.arrangement, self.viewer.active_plane)
+            .with_strip(self.viewer.strip)
         };
         match &self.fourd {
             // The timeline is as tall as its rows of dots need.
@@ -724,10 +725,13 @@ impl VoxelBase {
             return;
         }
         self.arrangement = a;
-        if a == vb_app::Arrangement::Pair && self.viewer.overlays.is_empty() {
+        if a == vb_app::Arrangement::Pair
+            && self.viewer.overlays.is_empty()
+            && self.viewer.pair.is_none()
+        {
             let t = self.tr(
-                "PAIR 把当前图层放在影像旁边：先加一个图层。",
-                "PAIR puts the current layer next to the image: add a layer first.",
+                "PAIR 把当前图层或一个文件放在影像旁边：先加一个图层，或在文件的 ⋯ 里选“并排比较”。",
+                "PAIR shows the current layer or a file beside the image: add a layer, or choose Compare side by side in a file's ⋯ menu.",
             );
             self.show_toast(t.into(), false, cx);
         }
@@ -1055,6 +1059,11 @@ impl VoxelBase {
             (_, _, "z") => return v.interpolate_label().is_some() || v.notice.is_some(),
             (_, _, "e") => v.edit.erase = !v.edit.erase,
             (_, _, "d") => v.edit.three_d = !v.edit.three_d,
+            // Browsing: K shows the neighbour strip; painting: keep others.
+            (_, _, "k") if v.edit.tool == Tool::Navigate => {
+                v.strip = !v.strip;
+                self.surface_dirty = true;
+            }
             (_, _, "k") => v.edit.overwrite = !v.edit.overwrite,
             (_, _, "[") => v.edit.radius_mm = (v.edit.radius_mm / 1.25).max(BRUSH_RADIUS_MIN),
             (_, _, "]") => v.edit.radius_mm = (v.edit.radius_mm * 1.25).min(BRUSH_RADIUS_MAX),
@@ -4488,6 +4497,28 @@ impl VoxelBase {
         let s = self.scale as f32;
         let lp = |v: u32| px(v as f32 / s);
         let mut out = Vec::new();
+        // The neighbour strip: each tile's offset in slices, HERE lit.
+        for (tile, _, off) in self.viewer.strip_tiles(layout) {
+            let here = off == 0;
+            out.push(
+                div()
+                    .absolute()
+                    .left(lp(tile.x))
+                    .top(lp(tile.y) - px(15.0))
+                    .child(
+                        ui::mono(
+                            if here {
+                                "here".to_string()
+                            } else {
+                                format!("{off:+}")
+                            },
+                            9.0,
+                        )
+                        .text_color(if here { c(TEXT) } else { c(TEXT_3) }),
+                    )
+                    .into_any_element(),
+            );
+        }
         for (i, f) in layout.frames.iter().enumerate() {
             if f.w == 0 || f.h == 0 {
                 continue;
@@ -4509,11 +4540,14 @@ impl VoxelBase {
             };
             let pos = match axis {
                 Some((n, a)) => format!("{n} {:.2} mm", self.viewer.cursor[a]),
-                None if pair => self
-                    .viewer
-                    .overlays
-                    .get(self.viewer.current_overlay)
-                    .map_or_else(String::new, |l| l.name.clone()),
+                None if pair => match &self.viewer.pair {
+                    Some((name, _)) => name.clone(),
+                    None => self
+                        .viewer
+                        .overlays
+                        .get(self.viewer.current_overlay)
+                        .map_or_else(String::new, |l| l.name.clone()),
+                },
                 None if self.viewer.surface.shown => {
                     let t = self.viewer.surface.triangle_count();
                     let which = match self.viewer.surface.label_set() {

@@ -19,6 +19,8 @@ pub enum ShellCmd {
     LayoutSingle,
     LayoutMontage,
     LayoutPair,
+    /// The neighbour strip under the views.
+    ToggleStrip,
     /// Montage slices further apart / closer.
     MontageWider,
     MontageCloser,
@@ -447,6 +449,14 @@ pub fn all() -> Vec<Command> {
             "Pair images",
             "layout pair side by side compare",
             "5",
+        ),
+        c(
+            s(S::ToggleStrip),
+            "VIEW",
+            "邻层条",
+            "Neighbour strip",
+            "neighbour strip adjacent slices",
+            "K",
         ),
         c(
             s(S::MontageWider),

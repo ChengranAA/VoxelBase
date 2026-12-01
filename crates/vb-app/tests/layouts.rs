@@ -78,3 +78,63 @@ fn arrows_walk_the_crosshair_one_voxel() {
     assert!(v.walk(0, -1, true));
     assert!(dist(v.cursor, before) >= 9.0 * s);
 }
+
+#[test]
+fn the_neighbour_strip_shows_and_points_at_nearby_slices() {
+    let mut v = viewer();
+    v.strip = true;
+    let plain = Layout::new(1440, 900);
+    let l = Layout::new(1440, 900).with_strip(true);
+    assert!(l.strip.w > 0 && l.strip.h > 0);
+    // The views give it room and stay above it.
+    assert!(l.frames[2].y + l.frames[2].h <= l.strip.y);
+    assert!(l.frames[2].h < plain.frames[2].h);
+    let tiles = v.strip_tiles(&l);
+    assert_eq!(tiles.len(), 9);
+    assert_eq!(tiles[4].2, 0);
+    let panes = v.compose_panes(&l, |view| {
+        vb_render::render_cpu_palette(&*v.image, None, view, &v.palette)
+    });
+    assert!(
+        panes
+            .iter()
+            .any(|(_, r, _)| r.w == l.strip.w && r.y > l.strip.y)
+    );
+    let z0 = v.cursor;
+    let (t, view, off) = &tiles[8];
+    assert_eq!(*off, 4);
+    v.pointer_down(
+        &l,
+        (t.x + t.w / 2) as f64,
+        (t.y + t.h / 2) as f64,
+        Button::Primary,
+    );
+    v.pointer_up();
+    let n = v.plane_normal(v.active_plane);
+    let along = |p: [f64; 3]| (0..3).map(|k| p[k] * n[k]).sum::<f64>();
+    assert!((along(v.cursor) - along(view.center)).abs() < 0.5 * v.slice_step(v.active_plane));
+    assert!(along(v.cursor) != along(z0));
+}
+
+#[test]
+fn pair_shows_a_second_file_when_one_is_chosen() {
+    let mut v = viewer();
+    v.overlays.clear();
+    let l = Layout::new(1440, 900).arranged(Arrangement::Pair, Plane::Axial);
+    let blank = v.pair_image(&l).unwrap();
+    assert!(
+        blank
+            .rgba
+            .chunks(4)
+            .all(|p| p[..3] == vb_app::BACKGROUND[..3])
+    );
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    v.pair = Some(("other".into(), std::sync::Arc::new(img)));
+    let shown = v.pair_image(&l).unwrap();
+    assert!(
+        shown
+            .rgba
+            .chunks(4)
+            .any(|p| p[..3] != vb_app::BACKGROUND[..3])
+    );
+}

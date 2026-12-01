@@ -141,6 +141,26 @@ pub struct Viewer {
     pub meshes_generation: u64,
     /// Distance between montage slices, in slices of the plane.
     pub montage_step: u32,
+    /// The neighbour strip under the views (K).
+    pub strip: bool,
+    /// A second image shown beside the first in PAIR (else the current
+    /// layer), with its name.
+    pub pair: Option<(String, Arc<vb_core::Volume<f32>>)>,
+}
+
+/// The image row of the neighbour strip: the strip minus a caption row on
+/// top for the tiles' offsets (nothing is ever drawn over an image).
+pub fn strip_images(layout: &Layout) -> crate::Rect {
+    let r = layout.strip;
+    let cap = (16.0 * layout.scale).round() as u32;
+    if r.w == 0 || r.h <= cap {
+        return crate::Rect { w: 0, h: 0, ..r };
+    }
+    crate::Rect {
+        y: r.y + cap,
+        h: r.h - cap,
+        ..r
+    }
 }
 
 /// Montage grid (AFNI-style), columns × rows.
@@ -220,6 +240,8 @@ impl Viewer {
             meshes: Vec::new(),
             meshes_generation: 0,
             montage_step: 2,
+            strip: false,
+            pair: None,
             seg: Replica::new(1, labels),
             image,
             cursor,
@@ -375,6 +397,38 @@ impl Viewer {
 
     /// The paired image (Pair arrangement): the current layer's volume in
     /// the same view as the current plane, in grey.
+    /// Neighbour strip tiles: slices −4…+4 of the current plane (step
+    /// `montage_step`), each with its rect, view and offset.
+    pub fn strip_tiles(&self, layout: &Layout) -> Vec<(crate::Rect, View, i32)> {
+        let r = strip_images(layout);
+        if r.w == 0 {
+            return Vec::new();
+        }
+        let plane = self.active_plane;
+        let n = 9u32;
+        let gap = 4;
+        let tw = r.w.saturating_sub(gap * (n - 1)) / n;
+        let normal = self.plane_normal(plane);
+        let step = self.slice_step(plane) * self.montage_step as f64;
+        (0..n)
+            .map(|k| {
+                let tile = crate::Rect {
+                    x: r.x + k * (tw + gap),
+                    y: r.y,
+                    w: tw.max(1),
+                    h: r.h.max(1),
+                };
+                let off = k as i32 - 4;
+                let mut v = self.view(plane, tile);
+                v.center = add(v.center, normal, off as f64 * step);
+                if off != 0 {
+                    v.crosshair = None;
+                }
+                (tile, v, off)
+            })
+            .collect()
+    }
+
     pub fn pair_image(&self, layout: &Layout) -> Option<Image> {
         let r = layout.pair;
         if r.w == 0 {
@@ -387,14 +441,16 @@ impl Viewer {
             height: r.h,
             rgba: crate::BACKGROUND.repeat((r.w * r.h) as usize),
         };
-        let Some(layer) = self
+        let current = self
             .overlays
             .get(self.current_overlay)
-            .filter(|l| !l.missing)
-        else {
-            return Some(blank());
+            .filter(|l| !l.missing);
+        let source: Arc<vb_core::Volume<f32>> = match (&self.pair, current) {
+            (Some((_, v)), _) => v.clone(),
+            (None, Some(l)) => l.volume.clone(),
+            (None, None) => return Some(blank()),
         };
-        let (lo, hi) = layer.range;
+        let (lo, hi) = source.range();
         view.window = if lo < 0.0 {
             (-hi.abs().max(lo.abs()), hi.abs().max(lo.abs()))
         } else {
@@ -402,17 +458,23 @@ impl Viewer {
         };
         view.label_opacity = 0.0;
         let empty = vb_render::Palette::default();
-        Some(vb_render::render_cpu_palette(
-            &*layer.volume,
-            None,
-            &view,
-            &empty,
-        ))
+        Some(vb_render::render_cpu_palette(&*source, None, &view, &empty))
     }
 
     /// World point under device pixel `(x, y)`, with the pane it is in.
     pub(crate) fn world_at(&self, layout: &Layout, x: f64, y: f64) -> Option<(Plane, [f64; 3])> {
         let (plane, r) = layout.pane_at(x, y)?;
+        if r == layout.strip && r.w > 0 {
+            // (The caption row is part of the strip but holds no image.)
+            let (tile, view, _) = self
+                .strip_tiles(layout)
+                .into_iter()
+                .find(|(t, _, _)| t.contains(x, y))?;
+            return Some((
+                plane,
+                view.pixel_to_world((x - tile.x as f64).floor(), (y - tile.y as f64).floor()),
+            ));
+        }
         if layout.montage == Some(plane) && r != layout.pair {
             let (tile, view) = self
                 .montage_tiles(plane, r)
@@ -476,7 +538,8 @@ impl Viewer {
             return self.tilt_begin(layout, x, y);
         }
         // A montage is for looking: every tool points there.
-        let browse_only = layout.montage.is_some() || layout.pair.contains(x, y);
+        let browse_only =
+            layout.montage.is_some() || layout.pair.contains(x, y) || layout.strip.contains(x, y);
         if button == Button::Secondary || self.edit.tool == Tool::Navigate || browse_only {
             return self.point(layout, x, y);
         }
@@ -509,7 +572,8 @@ impl Viewer {
             Some(Button::Primary)
                 if self.edit.tool == Tool::Navigate
                     || layout.montage.is_some()
-                    || layout.pair.contains(x, y) =>
+                    || layout.pair.contains(x, y)
+                    || layout.strip.contains(x, y) =>
             {
                 self.point(layout, x, y)
             }
@@ -1034,6 +1098,7 @@ impl Viewer {
                     vec![self.view(plane, r)]
                 }
             })
+            .chain(self.strip_tiles(layout).into_iter().map(|(_, v, _)| v))
             .collect()
     }
 
@@ -1082,6 +1147,25 @@ impl Viewer {
             self.draw_peer_cursors(plane, &view, &mut img);
             self.draw_brush_outline(layout, plane, r, &mut img);
             out.push((plane, r, img));
+        }
+        if layout.strip.w > 0 {
+            let r = strip_images(layout);
+            let mut img = Image {
+                width: r.w,
+                height: r.h,
+                rgba: crate::BACKGROUND.repeat((r.w * r.h) as usize),
+            };
+            for (tile, view, _) in self.strip_tiles(layout) {
+                let t = render(&view);
+                let (ox, oy) = (tile.x - r.x, tile.y - r.y);
+                for y in 0..t.height.min(r.h - oy) {
+                    let src = (4 * y * t.width) as usize;
+                    let dst = (4 * ((oy + y) * r.w + ox)) as usize;
+                    let n = 4 * t.width.min(r.w - ox) as usize;
+                    img.rgba[dst..dst + n].copy_from_slice(&t.rgba[src..src + n]);
+                }
+            }
+            out.push((self.active_plane, r, img));
         }
         if let Some(img) = self.pair_image(layout) {
             let plane = layout

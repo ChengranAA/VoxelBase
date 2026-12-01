@@ -167,6 +167,18 @@ impl VoxelBase {
                 this.add_layer(i, cx);
             }))
         });
+        let pairable = !current && self.image_path.is_some() && vb_app::export::can_export(e);
+        let compare = item(
+            "fm-pair".into(),
+            self.tr("并排比较", "Compare side by side"),
+            pairable,
+        )
+        .when(pairable, |d| {
+            d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.close_file_menu();
+                this.pair_with(i, cx);
+            }))
+        });
         let export = item(
             "fm-export".into(),
             self.tr("导出为 …", "Export as …"),
@@ -236,6 +248,7 @@ impl VoxelBase {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(open)
             .child(add_layer)
+            .child(compare)
             .child(export)
             .children(assign)
             .child(div().h(px(1.0)).mx(px(6.0)).my(px(2.0)).bg(line(0.10)))
@@ -392,6 +405,36 @@ impl VoxelBase {
                         .children(subjects),
                 ),
         )
+    }
+
+    /// Show entry `i` beside the open image (PAIR), crosshair and zoom
+    /// linked.
+    pub(crate) fn pair_with(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(e) = self
+            .nav
+            .ws
+            .as_ref()
+            .and_then(|ws| ws.images.get(i))
+            .cloned()
+        else {
+            return;
+        };
+        let volume = match &e.dicom {
+            Some(series) => vb_app::dicom::read(series, |_| {}),
+            None => vb_app::volumes::read_frame(&e.path, 0),
+        };
+        match volume {
+            Ok(v) => {
+                self.viewer.pair = Some((e.name.stem.clone(), std::sync::Arc::new(v)));
+                self.set_arrangement(vb_app::Arrangement::Pair, cx);
+                self.dirty = true;
+                cx.notify();
+            }
+            Err(err) => {
+                let prefix = self.tr("无法并排：", "Could not compare: ");
+                self.show_toast(format!("{prefix}{err}"), false, cx);
+            }
+        }
     }
 
     /// Progress of an export, for the status line.
