@@ -780,7 +780,10 @@ impl Workspace {
                 class,
             });
         }
-        // Pair segmentations with images.
+        // Pair segmentations with images. One in a folder with no image at
+        // all (a folder that holds only `rim_auto.nii.gz`) is listed as an
+        // image of its own; beside other images an unpaired one stays out.
+        let mut orphans = Vec::new();
         for (path, name, pipeline, ours) in segs {
             let label = if pipeline.is_empty() {
                 name.stem.clone()
@@ -828,6 +831,13 @@ impl Workspace {
             } else {
                 folder_owners(&images, &path, &name)
             };
+            if owners.is_empty()
+                && pipeline.is_empty()
+                && !images.iter().any(|e| e.path.parent() == path.parent())
+            {
+                orphans.push((path, name));
+                continue;
+            }
             for i in owners {
                 let score = entities + (images[i].group == folder) as u32;
                 images[i].segmentations.push(Segmentation {
@@ -835,6 +845,42 @@ impl Workspace {
                     ..seg.clone()
                 });
             }
+        }
+        for (path, name) in orphans {
+            let rel = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
+            let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+            let (subject, session, group) = if bids {
+                (
+                    name.get("sub").unwrap_or("").to_string(),
+                    name.get("ses").unwrap_or("").to_string(),
+                    rel.parent()
+                        .and_then(|p| p.file_name())
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                )
+            } else {
+                let dir = rel
+                    .parent()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                (String::new(), String::new(), dir)
+            };
+            let class = nifti_class(&path, &name, bids);
+            let unreadable = crate::volumes::unsupported(&path);
+            images.push(Entry {
+                path,
+                rel,
+                name,
+                subject,
+                session,
+                group,
+                bytes,
+                dicom: None,
+                segmentations: Vec::new(),
+                source: if bids { Source::Raw } else { Source::Loose },
+                unreadable,
+                class,
+            });
         }
         for e in &mut images {
             e.segmentations.sort_by(|a, b| {
@@ -1076,6 +1122,18 @@ impl Workspace {
         };
         let target = match entry {
             Some(entry) => entry.path.clone(),
+            None if directory
+                && ws
+                    .images
+                    .iter()
+                    .any(|e| matches!(e.class, Class::SurfaceMap | Class::Label)) =>
+            {
+                return Err(crate::i18n::tr(
+                    "这个文件夹里只有画在表面上的数据（CIFTI / GIfTI），没有能单独打开的图像或表面。先打开一个表面，再把它们加上去。",
+                    "This folder holds only data drawn on a surface (CIFTI / GIfTI), with no image or surface to open on its own. Open a surface first, then add these to it.",
+                )
+                .to_owned());
+            }
             None if directory => {
                 return Err(crate::i18n::tr(
                     "这个文件夹里没有 NIfTI 图像或 DICOM 序列。",
@@ -1998,6 +2056,17 @@ mod tests {
             .find(|e| e.name.suffix.as_deref() == Some("T1w"))
             .unwrap();
         assert_eq!(t1.segmentations.len(), 1);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_segmentation_no_image_owns_is_an_image_of_its_own() {
+        let root = tmp("orphan");
+        touch(&root.join("rim_auto.nii.gz"));
+        let ws = Workspace::scan(&root);
+        assert_eq!(ws.images.len(), 1);
+        assert_eq!(ws.images[0].rel, Path::new("rim_auto.nii.gz"));
+        assert!(ws.images[0].segmentations.is_empty());
         std::fs::remove_dir_all(&root).ok();
     }
 
