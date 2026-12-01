@@ -434,6 +434,8 @@ struct VoxelBase {
     tab_run: Option<transition::TabRun>,
     /// The inspector page shown at the last frame.
     shown_section: u8,
+    /// When the shown page last changed (page.rise, on the shell clock).
+    page_since: clock::Instant,
     recents: Vec<start::RecentInfo>,
     /// `--save`, for the first file opened.
     initial_save: Option<PathBuf>,
@@ -579,6 +581,15 @@ impl VoxelBase {
         }
     }
 
+    /// How far the shown page has risen into place (page.rise), 0..1.
+    fn page_rise(&self) -> f32 {
+        if !self.motion.transitions() {
+            return 1.0;
+        }
+        let k = self.page_since.elapsed().as_secs_f64() / vb_app::motion::PAGE_RISE.secs();
+        vb_app::ease::SETTLE.at(k.clamp(0.0, 1.0)) as f32
+    }
+
     /// Trace tests (motion.md §2.3): the animated values of this frame,
     /// as seen: an element not on the screen shown has opacity 0, and its
     /// offset counts only as much as it is visible (DESIGN §14.13).
@@ -586,7 +597,17 @@ impl VoxelBase {
         if !ui::probing() {
             return;
         }
-        let st = self.stage;
+        let mut st = self.stage;
+        // Which screen is shown, decided as `render` decides it.
+        let on_start = self.start && self.nav.ws.is_none() && self.nav.opening.is_none();
+        st.start = match self.scene {
+            Some(_) => st.start,
+            None => on_start,
+        };
+        if self.scene.is_none() && st.start {
+            // The wordmark rests in its place on the start screen.
+            st.mark = 0.0;
+        }
         let compact = self.compact.active && !self.fold.moving() && !st.start;
         let workspace = !st.start && !compact;
         for (id, l, shown) in [
@@ -628,6 +649,25 @@ impl VoxelBase {
         ui::probe_anim("files", &[("o", drawer), ("run", run)]);
         let tab = self.tab_run.map_or(1.0, |r| r.progress());
         ui::probe_anim("tab", &[("p", tab), ("open", self.open_section as f32)]);
+        ui::probe_anim("page", &[("rise", self.page_rise())]);
+        // Phrases: the phase of the save cadence; the idle drift.
+        let cadence = motion::Motion::playing(&self.motion.cadence).map_or(1.0, |(_, p)| p as f32);
+        ui::probe_anim("cadence", &[("p", cadence)]);
+        ui::probe_anim(
+            "breath",
+            &[("phase", motion::breath_phase(ui::clock()).fract() as f32)],
+        );
+        let drift = self.motion.drifting().map_or(0.0, |d| d as f32);
+        ui::probe_anim("drift", &[("secs", drift)]);
+        if st.start {
+            let s = self.scale as f32;
+            let l =
+                start::StartLayout::new(self.frame_size.0 as f32 / s, self.frame_size.1 as f32 / s);
+            ui::probe_anim(
+                "start-size",
+                &[("reveal", l.reveal), ("recent", l.recent_reveal)],
+            );
+        }
     }
 
     /// Trace tests: follow the step file, advancing the manual clock by
@@ -3775,21 +3815,13 @@ impl VoxelBase {
                     // A page arrives within one beat (ARRIVE, short form).
                     // A new page's content rises into place (SETTLE).
                     .children(card.map(|card| {
-                        let settle = vb_app::ease::SETTLE;
-                        if !self.motion.transitions() {
-                            return div().child(card).into_any_element();
-                        }
+                        // On the shell clock (rule M1), so traces see it.
+                        let t = self.page_rise();
                         div()
                             .relative()
                             .child(card)
-                            .with_animation(
-                                gpui::ElementId::NamedInteger("page".into(), open as u64),
-                                Animation::new(Duration::from_secs_f64(
-                                    vb_app::motion::PAGE_RISE.secs(),
-                                ))
-                                .with_easing(move |t| settle.at(t as f64) as f32),
-                                |el, t| el.opacity(t).top(px(6.0 * (1.0 - t))),
-                            )
+                            .opacity(t)
+                            .top(px(6.0 * (1.0 - t)))
                             .into_any_element()
                     }))
                     // Whatever room is left: the reserve area, never a hole.
@@ -5118,6 +5150,23 @@ impl Render for VoxelBase {
         self.update_ring_backdrop(&layout);
         // DRIFT: a slow redraw while idle, and a wake-up when idleness
         // will begin (nothing else would redraw a still window).
+        // Back to start: the hand-over happens on the shell clock, when the
+        // chrome has left (rule M1; a real-time timer would drift from the
+        // animation).
+        if self.leaving
+            && let Some(run) = self.scene
+        {
+            let held = transition::frozen().is_some_and(|t| t < transition::leave_swap());
+            if run.secs() >= transition::leave_swap() && !held {
+                self.leaving = false;
+                self.return_to_start(cx);
+                if !self.start {
+                    self.scene = None;
+                }
+            } else {
+                window.request_animation_frame();
+            }
+        }
         let on_start = self.start && self.nav.ws.is_none() && self.nav.opening.is_none();
         // Start ⇄ workspace: the scene change (curves: vb_app::ease).
         if self.was_on_start && !on_start && self.motion.transitions() {
@@ -5156,6 +5205,10 @@ impl Render for VoxelBase {
                 _ => None,
             };
             self.shown_section = self.open_section;
+            self.page_since = clock::Instant::now();
+        }
+        if self.page_rise() < 1.0 {
+            window.request_animation_frame();
         }
         if self.tab_run.is_some_and(|r| r.done()) {
             self.tab_run = None;
@@ -6275,6 +6328,7 @@ fn main() -> ExitCode {
                             leaving: false,
                             tab_run: None,
                             shown_section: 0,
+                            page_since: clock::Instant::now(),
                             recents: Vec::new(),
                             initial_save,
                             palette: None,

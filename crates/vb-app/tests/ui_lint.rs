@@ -2068,9 +2068,13 @@ fn motion_traces() {
         d.button("page-6").map(|p| p.b),
     ) {
         let (x, y) = a.centre();
-        t.app.click(x, y);
-        t.app.settle();
-        t.run(16);
+        scene(
+            "page",
+            &|app: &App| app.click(x, y),
+            &m::PAGE_RISE,
+            &[("page", "rise")],
+            4,
+        );
         let (x, y) = b.centre();
         scene(
             "tab",
@@ -2117,6 +2121,103 @@ fn motion_traces() {
         }
     }
     problems.extend(golden_trace("fold.turn", &trace_text(&turn)));
+    t.app.settle();
+    // Save: the cadence plays once (3 beats).
+    t.app.key("ctrl+s");
+    t.app.settle();
+    let cadence = t.run((m::CADENCE.beats * 16.0) as usize + 4);
+    problems.extend(trace_rules(
+        "cadence",
+        &cadence,
+        m::CADENCE.beats,
+        &[("cadence", "p")],
+    ));
+    problems.extend(golden_trace("cadence", &trace_text(&cadence)));
+    // The waiting wave passes once every two beats.
+    let breath = t.run(64);
+    let phase = |f: &Frame| {
+        f.get("breath")
+            .and_then(|e| e.get("phase"))
+            .copied()
+            .unwrap_or(0.0)
+    };
+    let wraps = breath
+        .windows(2)
+        .filter(|w| phase(&w[1]) < phase(&w[0]) - 0.5)
+        .count();
+    if wraps != 2 {
+        problems.push(format!(
+            "breath: {wraps} periods in 4 beats, its card says one per 2 beats"
+        ));
+    }
+    // Idle: after 30 s without input the background starts to drift.
+    t.step(31.0);
+    let drift = t.run(16);
+    let secs = |f: &Frame| {
+        f.get("drift")
+            .and_then(|e| e.get("secs"))
+            .copied()
+            .unwrap_or(0.0)
+    };
+    if !(secs(&drift[0]) > 0.0 && secs(drift.last().unwrap()) > secs(&drift[0])) {
+        problems.push("drift: the idle drift did not start after 30 s".into());
+    }
+    // Back to the start screen from the workspace menu.
+    let d = t.app.settle();
+    if let Some(b) = d.button("workspace-menu").map(|p| p.b) {
+        let (x, y) = b.centre();
+        t.app.click(x, y);
+        t.app.settle();
+        let d = t.app.settle();
+        if let Some(b) = d.button("wm-start").map(|p| p.b) {
+            let (x, y) = b.centre();
+            t.app.click(x, y);
+            t.app.settle();
+            let leave = t.run((m::SCENE_LEAVE.beats * 16.0).round() as usize + 4);
+            problems.extend(trace_rules(
+                "leave",
+                &leave,
+                m::SCENE_LEAVE.beats,
+                &[
+                    ("header", "o"),
+                    ("rail", "o"),
+                    ("inspector", "o"),
+                    ("start-left", "o"),
+                    ("start-recent", "o"),
+                    ("start-footer", "o"),
+                    ("start-footer", "dy"),
+                    ("start-recent", "dx"),
+                    ("stage", "mark"),
+                ],
+            ));
+            problems.extend(golden_trace("leave", &trace_text(&leave)));
+        } else {
+            problems.push("no Return to Start in the workspace menu".into());
+        }
+    } else {
+        problems.push("no workspace menu".into());
+    }
+    // The start screen fades with the window size, reversibly and
+    // monotonically (no time involved).
+    let mut sizes = String::new();
+    let mut last = (f32::INFINITY, f32::INFINITY);
+    for w in (680..=900).rev().step_by(20) {
+        t.app.resize(w, 900);
+        let f = t.step(0.0);
+        let r = f.get("start-size").cloned().unwrap_or_default();
+        let (a, b) = (
+            r.get("reveal").copied().unwrap_or(-1.0),
+            r.get("recent").copied().unwrap_or(-1.0),
+        );
+        sizes.push_str(&format!("{w} reveal={a:.2} recent={b:.2}\n"));
+        if a > last.0 + 1e-3 || b > last.1 + 1e-3 {
+            problems.push(format!(
+                "start size: reveal grows while the window shrinks at {w} px"
+            ));
+        }
+        last = (a, b);
+    }
+    problems.extend(golden_trace("start.size", &sizes));
     problems.extend(found.into_inner());
     report(problems);
 }

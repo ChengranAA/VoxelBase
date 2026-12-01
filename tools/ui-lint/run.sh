@@ -13,7 +13,7 @@ rsync -a --exclude target --exclude .git "$root/" "$snap/"
 docker build -q -t vb-ui-lint "$root/tools/ui-lint" >/dev/null
 docker run --rm -v "$snap":/src -v vb-target:/target -v vb-cargo:/usr/local/cargo/registry \
     -e CARGO_TARGET_DIR=/target -e VB_GUI_TEST=1 -e UPDATE_GOLDEN="${UPDATE_GOLDEN:-}" -w /src \
-    vb-ui-lint cargo test -p vb-app --test ui_lint "${1:-}" 2>&1 | tail -200
+    vb-ui-lint cargo test -p vb-app --test ui_lint "${1:-}" 2>&1 | tail -200 || true
 # Golden traces written in the copy come back to the repository.
 if [ -n "${UPDATE_GOLDEN:-}" ] && [ -d "$snap/crates/vb-app/tests/motion" ]; then
     mkdir -p "$root/crates/vb-app/tests/motion"

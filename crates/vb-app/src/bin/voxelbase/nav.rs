@@ -223,29 +223,12 @@ impl VoxelBase {
             scene: super::transition::Scene::Leave,
             since: super::clock::Instant::now(),
         });
-        let wait = std::time::Duration::from_secs_f64(super::transition::leave_swap());
-        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
-            cx.background_executor().timer(wait).await;
-            let _ = this.update(cx, |this: &mut VoxelBase, cx| {
-                // (Held before the hand-over for a screenshot: stay.)
-                let held = super::transition::frozen()
-                    .is_some_and(|t| t < super::transition::leave_swap());
-                if this.leaving && !held {
-                    this.leaving = false;
-                    this.return_to_start(cx);
-                    // Could not open the start document: no start screen to
-                    // arrive at.
-                    if !this.start {
-                        this.scene = None;
-                    }
-                }
-            });
-        })
-        .detach();
+        // The hand-over to the start screen happens in `render`, on the
+        // shell clock, once the chrome has left.
         cx.notify();
     }
 
-    fn return_to_start(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn return_to_start(&mut self, cx: &mut Context<Self>) {
         let opened = match vb_app::open::open(None, None, None, |_| {}) {
             Ok(opened) => opened,
             Err(error) => {
