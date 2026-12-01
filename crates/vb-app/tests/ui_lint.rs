@@ -2517,6 +2517,94 @@ fn motion_traces() {
 
 /// Screenshots of the new states for a person to look at
 /// (`VB_GALLERY=<dir>`; not a check).
+/// motif.notice: a collaborator's note addressed to me plays the red dot
+/// once (2 beats). A server runs in-process; a second client writes the
+/// note. The network runs on real time while the shell clock stands still.
+#[test]
+fn a_note_for_me_plays_notice() {
+    if !enabled() {
+        return;
+    }
+    use vb_app::motion as m;
+    let fixture = scratch("notice-image");
+    let image = fixture.join("fixture.nii.gz");
+    let (volume, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &volume).unwrap();
+    let logs = fixture.join("server");
+    let server = vb_sync::ServerHandle::spawn("127.0.0.1:0", Some(logs.clone())).unwrap();
+    let url = server.url();
+    let dir = scratch("notice");
+    let t = Traced::launch(
+        (1440, 900),
+        &[
+            image.to_str().unwrap(),
+            "--join",
+            &url,
+            "--name",
+            "me",
+            "--journal",
+            dir.join("journal").to_str().unwrap(),
+        ],
+        &dir,
+    );
+    t.step(0.0);
+    // The app's room, from the server's log of it.
+    let t0 = Instant::now();
+    let room = loop {
+        let found = std::fs::read_dir(&logs).ok().and_then(|d| {
+            d.flatten().find_map(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                n.split(".v").next().filter(|_| n.ends_with(".log")).map(str::to_string)
+            })
+        });
+        if let Some(r) = found {
+            break r;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(20), "the app never joined the server");
+        sleep(Duration::from_millis(100));
+    };
+    let ben = vb_sync::SyncClient::start(
+        vb_sync::ClientOptions::new(&url, &room, "ben", 77),
+        std::iter::empty(),
+        Vec::new(),
+    );
+    let id = vb_seg::OpId { lamport: 1, author: 77 };
+    ben.send_note(&vb_seg::NoteDef {
+        id,
+        stamp: id,
+        note: Some(vb_seg::Note {
+            at: [0.0; 3],
+            text: "look here".into(),
+            author_name: "ben".into(),
+            created: 0,
+            to: Some("me".into()),
+            resolved: false,
+            resolved_by: None,
+        }),
+    });
+    let t0 = Instant::now();
+    let mut seen = false;
+    while t0.elapsed() < Duration::from_secs(20) {
+        if t.step(0.0).contains_key("notice") {
+            seen = true;
+            break;
+        }
+        sleep(Duration::from_millis(100));
+    }
+    let mut problems = Vec::new();
+    if seen {
+        let frames = t.run((m::NOTICE.beats * 16.0) as usize + 4);
+        problems.extend(trace_rules("notice", &frames, m::NOTICE.beats, &[("notice", "p")]));
+        problems.extend(golden_trace("notice", &trace_text(&frames)));
+    } else {
+        problems.push("notice: a note addressed to me never played NOTICE".into());
+    }
+    drop(ben);
+    drop(t);
+    drop(server);
+    report(problems);
+}
+
 #[test]
 fn gallery() {
     let Some(out) = std::env::var_os("VB_GALLERY").map(PathBuf::from) else {
