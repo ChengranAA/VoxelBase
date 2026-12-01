@@ -73,9 +73,9 @@ pub fn system_to_ras() -> Affine {
 /// `start + i·res … start + (i+1)·res − 1`.
 fn grid_affine(start: [f64; 3], res: f64) -> Affine {
     let mut s = Affine::IDENTITY;
-    for a in 0..3 {
+    for (a, st) in start.iter().enumerate() {
         s.0[a][a] = res;
-        s.0[a][3] = start[a] + (res - 1.0) / 2.0;
+        s.0[a][3] = st + (res - 1.0) / 2.0;
     }
     system_to_ras().compose(s)
 }
