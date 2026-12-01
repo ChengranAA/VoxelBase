@@ -11,6 +11,8 @@ mod chrome;
 mod clock;
 #[path = "voxelbase/compact.rs"]
 mod compact;
+#[path = "voxelbase/depth_ui.rs"]
+mod depth_ui;
 #[path = "voxelbase/dot_preview.rs"]
 mod dot_preview;
 #[path = "voxelbase/drawer.rs"]
@@ -416,6 +418,8 @@ struct VoxelBase {
     /// Whether picking up a tool already tried to bring this image's
     /// segmentation in (once per image; Flows A).
     labels_offered: bool,
+    /// DEPTH: the patch radius around the crosshair, mm (3, 5 or 10).
+    depth_radius: f64,
     /// The lens on now, one asked for before its file opened, and the
     /// last lens of each folder (board "Flows").
     lens: vb_app::lens::Lens,
@@ -3682,7 +3686,8 @@ impl VoxelBase {
                             .child(self.tr("WM 侧 · 第 1 层", "WM side · Layer 1"))
                             .child(self.tr("CSF 侧", "CSF side")),
                     ),
-            );
+            )
+            .children(self.depth_section(cx));
         let layers = ui::card()
             .child(ui::section_head("layers", live))
             .child(layers_body);
@@ -6537,6 +6542,7 @@ fn main() -> ExitCode {
                             file_info: None,
                             labels_path,
                             labels_offered: false,
+                            depth_radius: 5.0,
                             lens: Default::default(),
                             pending_lens: None,
                             lens_memory: vb_app::lens::Memory::load(

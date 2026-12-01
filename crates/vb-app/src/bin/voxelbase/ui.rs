@@ -947,6 +947,12 @@ impl Dots {
         self
     }
 
+    /// Different gaps across and down (a plot wider than it is tall).
+    pub fn gaps(mut self, across: f32, down: f32) -> Self {
+        self.gap = (across, down);
+        self
+    }
+
     /// Centre-to-centre distance (sets the gap from the dot size).
     pub fn pitch(mut self, p: f32) -> Self {
         self.gap = (p - self.dot, p - self.dot);

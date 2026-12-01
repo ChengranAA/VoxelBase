@@ -1,0 +1,328 @@
+//! DEPTH on the CORTEX page (board "Depth", P3): the depth profile of the
+//! layers at the crosshair, by equi-volume layer, WM on the left.
+
+use super::*;
+use std::path::Path;
+use vb_app::depth::{self, Bin, Region};
+use vb_app::dots::{DotField, Ink};
+use vb_core::Voxel;
+
+/// Data colours for the series after the first (which is paper white).
+const SERIES: [u32; 3] = [0xFF8A3D, 0x4DA3FF, 0x7BD88F];
+/// Named profiles, one per map.
+type Series = Vec<(String, Vec<Bin>)>;
+
+/// Rows of the dot plot.
+const ROWS: usize = 13;
+
+impl VoxelBase {
+    /// Where the profile is taken: the ROI under the crosshair (a mask
+    /// layer that is non-zero there), else the grey-matter patch.
+    fn depth_region(&self) -> (Region, Option<usize>) {
+        let v = &self.viewer;
+        for (k, l) in v.overlays.iter().enumerate() {
+            if l.missing || !depth::is_mask(&l.volume) {
+                continue;
+            }
+            if let Some(x) = l.value_at(v.cursor).filter(|x| *x != 0.0) {
+                return (
+                    Region::Roi {
+                        name: l.name.clone(),
+                        value: x,
+                    },
+                    Some(k),
+                );
+            }
+        }
+        (
+            Region::Patch {
+                radius_mm: self.depth_radius,
+            },
+            None,
+        )
+    }
+
+    /// Each map's profile: the layers that are not masks, else the image.
+    pub(crate) fn depth_profiles(&self) -> Option<(Region, Series)> {
+        let v = &self.viewer;
+        let field = v.layer_field()?;
+        let affine = v.image.affine();
+        let (region, roi) = self.depth_region();
+        let voxels = depth::region_voxels(
+            field,
+            &affine,
+            v.cursor,
+            &region,
+            roi.map(|k| v.overlays[k].volume.as_ref()),
+        );
+        let world = |p: Voxel| affine.apply(p.map(|c| c as f64));
+        let mut series: Series = v
+            .overlays
+            .iter()
+            .enumerate()
+            .filter(|(k, l)| Some(*k) != roi && !l.missing && !depth::is_mask(&l.volume))
+            .map(|(_, l)| {
+                (
+                    l.name.clone(),
+                    depth::profile(&voxels, |p| l.value_at(world(p))),
+                )
+            })
+            .collect();
+        if series.is_empty() {
+            let name = self
+                .image_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map_or_else(|| "image".to_string(), |n| n.to_string_lossy().to_string());
+            let image = v.image.clone();
+            series.push((name, depth::profile(&voxels, |p| Some(image.value(p)))));
+        }
+        Some((region, series))
+    }
+
+    /// The DEPTH block of the CORTEX page, when layers are on.
+    pub(crate) fn depth_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.viewer.layers_shown() || self.layers_progress().is_some() {
+            return None;
+        }
+        let (region, series) = self.depth_profiles()?;
+        let any = series.iter().any(|(_, b)| b.iter().any(|b| b.n > 0));
+        let note = |t: &str| {
+            div()
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(c(TEXT_3))
+                .child(ui::prose(t))
+        };
+        let where_ = match &region {
+            Region::Roi { name, value } => {
+                format!(
+                    "roi · {} = {value}",
+                    ui::elide_middle(&ui::short_name(name), 22)
+                )
+            }
+            Region::Patch { radius_mm } => format!("patch · r {radius_mm:.0} mm"),
+        };
+        let mut body = div().flex().flex_col().gap(px(10.0)).child(
+            div()
+                .flex()
+                .items_center()
+                .child(ui::caption("depth"))
+                .child(div().flex_1())
+                .child(ui::mono(where_, 10.0).text_color(c(TEXT_3))),
+        );
+        if any {
+            body = body.child(plot(&series)).child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3))
+                    .child(self.tr("WM 0", "WM 0"))
+                    .child(n_line(&series))
+                    .child(self.tr("1 CSF", "1 CSF")),
+            );
+            for (k, (name, bins)) in series.iter().enumerate() {
+                let ink = if k == 0 {
+                    c(TEXT)
+                } else {
+                    c(SERIES[(k - 1) % SERIES.len()])
+                };
+                let range = bins.iter().filter(|b| b.n > 0).map(|b| b.mean);
+                let (lo, hi) = range.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+                body = body.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_size(px(12.0))
+                        .child(ui::dot(ink, 6.0))
+                        .child(
+                            ui::long_name(
+                                format!("depth-series-{k}"),
+                                ui::short_name(name),
+                                name.clone(),
+                                28,
+                            )
+                            .text_color(c(TEXT_2)),
+                        )
+                        .child(
+                            ui::mono(format!("{lo:+.2} … {hi:+.2}"), 10.0)
+                                .flex_none()
+                                .text_color(c(TEXT_3)),
+                        ),
+                );
+            }
+        } else {
+            body = body.child(note(match region {
+                Region::Roi { .. } => self.tr(
+                    "这个 ROI 里没有分好层的灰质。",
+                    "No layered grey matter in this ROI.",
+                ),
+                Region::Patch { .. } => self.tr(
+                    "十字线附近没有分好层的灰质：把十字线移到皮层上，或加大半径。",
+                    "No layered grey matter near the crosshair: move it onto the cortex or widen the radius.",
+                ),
+            }));
+        }
+        let radius = self.depth_radius;
+        let tab = |id: &'static str, label: &'static str, mm: f64| {
+            ui::segment(id, label, (radius - mm).abs() < 1e-9).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.depth_radius = mm;
+                    cx.notify();
+                },
+            ))
+        };
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    ui::segmented()
+                        .flex_1()
+                        .h(px(30.0))
+                        .child(tab("depth-r3", "3 MM", 3.0))
+                        .child(tab("depth-r5", "5 MM", 5.0))
+                        .child(tab("depth-r10", "10 MM", 10.0)),
+                )
+                .when(any, |d| {
+                    d.child(
+                        ui::raised("depth-csv", 4.0)
+                            .h(px(30.0))
+                            .px(px(10.0))
+                            .flex()
+                            .items_center()
+                            .child(ui::mono("csv", 10.0))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.export_depth_csv(cx);
+                            })),
+                    )
+                }),
+        );
+        Some(body)
+    }
+
+    /// The profile as CSV beside where edits are saved; never overwrites.
+    fn export_depth_csv(&mut self, cx: &mut Context<Self>) {
+        let Some((_, series)) = self.depth_profiles() else {
+            return;
+        };
+        let dir = self
+            .save_path
+            .parent()
+            .map(Path::to_path_buf)
+            .filter(|p| !p.as_os_str().is_empty())
+            .or_else(|| {
+                self.image_path
+                    .as_ref()
+                    .and_then(|p| p.parent().map(Path::to_path_buf))
+            })
+            .unwrap_or_else(|| PathBuf::from("."));
+        let stem = self
+            .image_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .map(|n| vb_core::nifti::file_stem(&n).unwrap_or(&n).to_string())
+            .unwrap_or_else(|| "phantom".into());
+        let mut path = dir.join(format!("{stem}_depth-profile.csv"));
+        let mut k = 2;
+        while path.exists() {
+            path = dir.join(format!("{stem}_depth-profile-{k}.csv"));
+            k += 1;
+        }
+        let result =
+            std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, depth::csv(&series)));
+        match result {
+            Ok(()) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let prefix = self.tr("已导出剖面", "Profile exported");
+                self.show_toast(format!("{prefix} · {name}"), true, cx);
+            }
+            Err(e) => {
+                let prefix = self.tr("无法导出剖面：", "Could not export the profile: ");
+                self.show_toast(format!("{prefix}{e}"), false, cx);
+            }
+        }
+    }
+}
+
+/// Per layer a column: the mean lit, ±1 SE dim; series side by side.
+fn plot(series: &[(String, Vec<Bin>)]) -> impl IntoElement {
+    let n = series.iter().map(|(_, b)| b.len()).max().unwrap_or(0);
+    let s = series.len().max(1);
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+    for (_, bins) in series {
+        for b in bins.iter().filter(|b| b.n > 0) {
+            lo = lo.min(b.mean - b.se);
+            hi = hi.max(b.mean + b.se);
+        }
+    }
+    if hi - lo < 1e-9 {
+        lo -= 1.0;
+        hi += 1.0;
+    }
+    let row = |y: f64| {
+        (((hi - y) / (hi - lo)) * (ROWS - 1) as f64)
+            .round()
+            .clamp(0.0, (ROWS - 1) as f64) as usize
+    };
+    let cols = n * (s + 1) - 1;
+    let mut f = DotField::new(cols.max(1), ROWS);
+    // A faint baseline at zero when zero is in range.
+    if lo < 0.0 && hi > 0.0 {
+        let r0 = row(0.0);
+        for col in 0..f.cols {
+            f.ink[r0 * f.cols + col] = Ink::Faint(0.25);
+        }
+    }
+    for (k, (_, bins)) in series.iter().enumerate() {
+        let lit = if k == 0 {
+            Ink::Paper(1.0)
+        } else {
+            Ink::Data(SERIES[(k - 1) % SERIES.len()])
+        };
+        let dim = if k == 0 {
+            Ink::Paper(0.35)
+        } else {
+            Ink::Tint(SERIES[(k - 1) % SERIES.len()], 0.4)
+        };
+        for (b, bin) in bins.iter().enumerate().filter(|(_, b)| b.n > 0) {
+            let col = b * (s + 1) + k;
+            let (top, mid, bottom) = (
+                row(bin.mean + bin.se),
+                row(bin.mean),
+                row(bin.mean - bin.se),
+            );
+            for r in top..=bottom {
+                f.ink[r * f.cols + col] = dim;
+            }
+            f.ink[mid * f.cols + col] = lit;
+        }
+    }
+    // About 290 px across the card: many layers × series get smaller dots.
+    let pitch = (290.0 / f.cols.max(1) as f32).min(26.0);
+    let dot = (pitch * 0.62).clamp(2.0, 5.0);
+    ui::probe(div(), ui::Probe::Region, "depth-plot")
+        .child(ui::field(f).dot(dot).gaps(pitch - dot, 3.0))
+}
+
+/// The voxels per layer, as a range.
+fn n_line(series: &[(String, Vec<Bin>)]) -> String {
+    let ns: Vec<usize> = series
+        .first()
+        .map(|(_, b)| b.iter().map(|b| b.n).collect())
+        .unwrap_or_default();
+    let lo = ns.iter().min().copied().unwrap_or(0);
+    let hi = ns.iter().max().copied().unwrap_or(0);
+    if lo == hi {
+        format!("n {lo}")
+    } else {
+        format!("n {lo}–{hi}")
+    }
+}

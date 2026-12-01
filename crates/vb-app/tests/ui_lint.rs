@@ -786,6 +786,13 @@ impl App {
         self.xdotool(&["click", "1"]);
     }
 
+    /// `n` wheel steps down over (x, y).
+    fn wheel_down(&self, x: f32, y: f32, n: u32) {
+        self.move_to(x, y);
+        let n = n.to_string();
+        self.xdotool(&["click", "--repeat", &n, "--delay", "20", "5"]);
+    }
+
     fn read(&self) -> String {
         std::fs::read_to_string(&self.probe).unwrap_or_default()
     }
@@ -3149,4 +3156,113 @@ fn walkthrough() {
         }
         drop(app);
     }
+}
+
+/// DEPTH (board "Depth"): layers on the phantom's rim, a z map over it,
+/// the CORTEX page shows the depth profile and its radius choices.
+#[test]
+fn depth_profile_on_the_cortex_page() {
+    if !enabled() {
+        return;
+    }
+    let dir = scratch("depth");
+    let image = dir.join("sub-01_T1w.nii.gz");
+    let rim = dir.join("sub-01_desc-rim_dseg.nii.gz");
+    let (img, lab) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &img).unwrap();
+    vb_core::nifti::write_volume(&rim, &lab).unwrap();
+    // A map rising across the volume, so the profile has a shape.
+    let mut z = img.clone();
+    let nx = img.dims.0[0];
+    for (i, v) in z.data.iter_mut().enumerate() {
+        *v = (i as u32 % nx) as f32 / nx as f32 * 4.0;
+    }
+    let stat = dir.join("sub-01_task-motor_zstat1.nii.gz");
+    vb_core::nifti::write_volume(&stat, &z).unwrap();
+    let gallery = std::env::var_os("VB_GALLERY").map(PathBuf::from);
+    let mut problems = Vec::new();
+    for (size, lang) in sizes([(1440, 900), (1024, 700)])
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let run = scratch_lang(&format!("depth-{}x{}", size.0, size.1), lang);
+        let ctx = format!("depth {}x{} {lang}", size.0, size.1);
+        let app = App::launch(
+            size,
+            &[
+                image.to_str().unwrap(),
+                "--labels",
+                rim.to_str().unwrap(),
+                "--overlay",
+                stat.to_str().unwrap(),
+            ],
+            &run,
+        );
+        app.settle();
+        // Layers on (Y), then wait for them.
+        app.after(|a| a.key("y"));
+        for _ in 0..30 {
+            app.after(|a| a.rest());
+        }
+        // The crosshair onto the phantom's cortex (the ring left of the
+        // centre in the axial pane).
+        if let Some(f) = app
+            .settle()
+            .of("Panel")
+            .find(|p| p.id == "frame-0")
+            .map(|p| p.b)
+        {
+            let (cx_, cy_) = f.centre();
+            app.after(|a| {
+                a.click(cx_ - 0.215 * f.w, cy_);
+                a.rest();
+            });
+        }
+        let Some(b) = app.settle().button("page-3").map(|p| p.b) else {
+            problems.push(format!("{ctx}: no CORTEX tab"));
+            continue;
+        };
+        let (x, y) = b.centre();
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        problems.extend(lint(&d, &format!("{ctx} · cortex page")));
+        let plotted = d.of("Region").any(|p| p.id == "depth-plot");
+        let empty_note = d.button("depth-r5").is_some();
+        if !plotted && !empty_note {
+            problems.push(format!("{ctx}: no DEPTH block on the CORTEX page"));
+        }
+        // Down to the DEPTH block.
+        let (wx, wy) = b.centre();
+        let d = app.after(|a| {
+            a.wheel_down(wx, wy + 160.0, 12);
+            a.rest();
+        });
+        // (Scrolled, the cards above are cut by design: only the plot is
+        // checked here.)
+        if !d.of("Region").any(|p| p.id == "depth-plot") {
+            problems.push(format!(
+                "{ctx}: no depth plot with the crosshair on the cortex"
+            ));
+        }
+        if let Some(out) = &gallery {
+            std::fs::create_dir_all(out).unwrap();
+            app.capture()
+                .save_png(out.join(format!("depth-{}x{}-{lang}.png", size.0, size.1)))
+                .unwrap();
+        }
+        let d = app.settle();
+        if let Some(b) = d.button("depth-r10").map(|p| p.b) {
+            let (x, y) = b.centre();
+            let d = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            if !d.of("Region").any(|p| p.id == "depth-plot") {
+                problems.push(format!("{ctx}: the plot went at r 10 mm"));
+            }
+        }
+    }
+    report(problems);
 }

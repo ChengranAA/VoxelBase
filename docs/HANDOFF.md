@@ -199,7 +199,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | Formats · 文件格式与被试 | 第二版：被试视图（同一被试的 BIDS / FreeSurfer / fMRIPrep / DICOM / 我们的分割归在一起）、配方换被试、DICOM / FS / 文件夹三种打开方式、08 FILE 页、次级菜单与导出、保存位置（§7.26） | 方向已定，细节待确认 |
 | Flows · 动线与看法 | 打开只带影像，其余“在旁边”；六种看法 LOOK / ALIGN / COVERAGE / STATS / TIME / EDIT；在哪里换看法（§7.27） | 已认可（A、A）；已实现（ALIGN 闪回键待定） |
 | Empty · 三处空白 | 3D 关闭、导航器只有一个文件、04 页没有协作者（§7.6） | 已实现：01 B、02 A；03 维持现状 |
-| Depth · P3 表面与分层 | ON SURFACE（统计图贴到皮层表面，沿 white→pial 取样）、DEPTH（十字线附近皮层的深度剖面，CORTEX 页）、COMPONENTS（MELODIC 成分翻页与 S/N 标注）；三个待决问题；建议顺序 DEPTH → ON SURFACE → COMPONENTS（§7.21）；第二版按分层研究的做法改：选深度取样、ROI 优先、沿皮层柱、阈值前的值 | 第二版已认可（2026-12-01）；COMPONENTS 先不做，以后再议 |
+| Depth · P3 表面与分层 | ON SURFACE（统计图贴到皮层表面，沿 white→pial 取样）、DEPTH（十字线附近皮层的深度剖面，CORTEX 页）、COMPONENTS（MELODIC 成分翻页与 S/N 标注）；三个待决问题；建议顺序 DEPTH → ON SURFACE → COMPONENTS（§7.21）；第二版按分层研究的做法改：选深度取样、ROI 优先、沿皮层柱、阈值前的值 | 第二版已认可（2026-12-01）；DEPTH 已实现，ON SURFACE 待做；COMPONENTS 先不做，以后再议 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -645,6 +645,15 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 3. 统计图叠加需要的 vb-render 支持（多层合成、色图 LUT、阈值）先于界面实现。
 
 - P3 · 设计稿 `Depth`（2026-12-01，第二版用户已认可：取样方式可以；COMPONENTS 先不做，以后再说）。第二版按分层 fMRI 的做法改：ON SURFACE 在选定深度取样（默认 0.5，可逐层走），全层平均只是选项；DEPTH 先用十字线所在的 ROI，没有时用沿皮层柱、半径 r 的一片皮层（不是球），按等体积分层出均值 ±SE 与体素数，用阈值前的值，可多图层对比（BOLD 与 VASO），导出 CSV；COMPONENTS 排最后或先不做。表面轮廓与 3D 按 thickness/curv/annot 着色已在 MESH 图层里实现；P3 只补 ON SURFACE、DEPTH、COMPONENTS 三件。
+- P3 · DEPTH **已实现（2026-12-01）**：CORTEX 页在分层开启后多一块 DEPTH。
+  - 区域：十字线落在某个掩模图层（整数值、种类少，即 ROI）的非零处时，取这个 ROI；否则取十字线周围半径 r（3 / 5 / 10 mm，默认 5）内、只经过已分层灰质长出来的一片皮层，不会越过脑沟取到对岸（`vb_app::depth::region_voxels`）。
+  - 剖面：每层一列，亮点为均值，暗点为 ±1 SE，下面写每层体素数的范围。用阈值前的值。每个非掩模图层一种数据色；没有图层时画影像本身。
+  - 导出：CSV 按钮写出 `series,layer,depth,mean,se,n` 到保存目录，不覆盖已有文件。
+  - 和画板的差别：
+    - 在界面线程上同步算。区域最多约 6 万体素，几毫秒，所以没上后台线程。
+    - ROI 只认掩模图层，不认分割里的标签：分割里的 ROI 标签会盖掉灰质，那里没有深度。
+    - 导出是卡片上的按钮，不是次级菜单。
+  - 测试：`vb_app::depth` 单元测试（两岸的平板皮层：剖面随深度单调、不跨岸、ROI 只取掩模内）；`ui_lint::depth_profile_on_the_cortex_page`。
 
 ### 7.22 数据可视化（设计待确认）
 
