@@ -173,6 +173,8 @@
 | `layout.bar` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | layout bar: the other layouts' glyphs open leftwards from the current one, width 0>26 px, o 0>1; the hairline frame o 0>0.12 | pointer over the layout glyph in the header |
 | `swap.lift` | Respond | FOLLOW | 0.125 | 78 | Reverse | End | a view's strip picked up: its frame o 1>0.45; the name tag at the pointer o 0>1 | a view's title strip pressed and moved 4 px |
 | `swap.target` | Respond | FOLLOW | 0.125 | 78 | Reverse | End | the frame the strip would swap with: border 0.08>0.6, landing outline o 0>1 | a dragged strip over a frame it swaps with |
-| `swap.glide` | Move | GLIDE | 0.375 | 234 | Finish | End | the two frames slide to each other's place and size, each carrying the image it has, scaled (soft when enlarged, never dark); drawn sharp on landing | a strip dropped on a frame it swaps with |
+| `swap.glide` | Move | GLIDE | 0.375 | 234 | Finish | End | the two frames slide to each other's place and size, each carrying the image it has, scaled (soft when enlarged, never dark); drawn sharp on landing | a strip dropped on a frame it swaps with; 3D turned on or off (its frame grows from the bottom, the others make room) |
 | `swap.return` | Exit | LEAVE | 0.25 | 156 | Finish | End | the name tag slides back to its strip, o 1>0; the frame o 0.45>1 | a strip dropped where it swaps with nothing |
+| `d3.fold` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | 3D card: its height between the closed line and the options; the line o 1>0; the options o 0>1, dy 6>0 px, one after another; closing on a stiffer spring | 3D turned on or off (S, or the switch on the 3D card) |
+| `readout.glow` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | cursor readout: the figure under the pointer brightens to white and a soft halo of its dots o 0>1; its key 0.4>0.7 | pointer over a reading of the cursor card (x, y, z, value, label) |
 <!-- /catalog -->

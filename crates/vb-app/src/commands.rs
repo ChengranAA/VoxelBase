@@ -11,6 +11,10 @@ pub enum ShellCmd {
     Save,
     OpenFile,
     OpenFolder,
+    /// Another folder beside the open ones (board Folders 01 A).
+    AddFolder,
+    /// Take the folder of the open image off the sidebar (Folders 05).
+    UnloadFolder,
     /// The open file as NIfTI (`.nii.gz`), where edits are saved.
     ExportNifti,
     /// View arrangements (also the header's layout bar; no keys).
@@ -578,6 +582,22 @@ pub fn all() -> Vec<Command> {
             "Open folder",
             "open folder bids dataset",
             "⌘⇧O",
+        ),
+        c(
+            s(S::AddFolder),
+            "FILE",
+            "加一个文件夹到侧栏…",
+            "Add a folder to the sidebar…",
+            "add folder another second several sidebar",
+            "",
+        ),
+        c(
+            s(S::UnloadFolder),
+            "FILE",
+            "拿掉当前文件夹",
+            "Unload this folder",
+            "unload remove close folder sidebar",
+            "",
         ),
         c(
             s(S::LayoutQuad),

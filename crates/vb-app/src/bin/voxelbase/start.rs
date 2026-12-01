@@ -508,6 +508,9 @@ impl VoxelBase {
         cx: &mut Context<Self>,
     ) -> Div {
         let now = vb_app::now_secs();
+        // Where the glass is painted, for the list's edge fades.
+        let panel = std::rc::Rc::new(std::cell::Cell::new(None));
+        let (glass_under, panel_at) = (glass.clone(), panel.clone());
         let mut recent = ui::probe(div(), ui::Probe::Panel, "start-recent")
             .relative()
             .rounded(px(8.0))
@@ -522,6 +525,7 @@ impl VoxelBase {
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, window, _| {
+                        panel_at.set(Some(bounds));
                         let _ = window.paint_image(bounds, px(8.0).into(), glass, 0, false);
                     },
                 )
@@ -548,9 +552,9 @@ impl VoxelBase {
         let mut list = ui::probe(div(), ui::Probe::Scroll, "start-recent-list")
             .id("start-recent-list")
             .relative()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.start_scroll)
             .flex()
             .flex_col()
             .gap(px(8.0));
@@ -628,6 +632,21 @@ impl VoxelBase {
             );
         }
         if !self.recents.is_empty() {
+            // Both edges fade wherever there is more beyond.
+            let list = div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list)
+                .children(ui::scroll_edges(
+                    &self.start_scroll,
+                    "start-recent-list",
+                    ui::Under::Image {
+                        image: glass_under,
+                        panel,
+                        radius: 8.0,
+                    },
+                ));
             recent = recent.child(list);
         }
         recent

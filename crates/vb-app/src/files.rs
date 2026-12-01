@@ -937,7 +937,7 @@ impl Workspace {
         let mut images: Vec<_> = series
             .into_iter()
             .map(|series| {
-                let path = series.files[0].clone();
+                let path = series.entry_path();
                 let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
                 let legacy = series.legacy_save_path();
                 let saved = if series.save.is_file() {
@@ -954,6 +954,15 @@ impl Workspace {
                     })
                     .into_iter()
                     .collect();
+                // The folder the series lies in (board Folders 03 A: a
+                // study follows its folder).
+                let group = series
+                    .files
+                    .first()
+                    .and_then(|f| f.parent())
+                    .and_then(|d| d.strip_prefix(root).ok())
+                    .map(|d| d.to_string_lossy().to_string())
+                    .unwrap_or_default();
                 Entry {
                     path,
                     rel,
@@ -963,7 +972,7 @@ impl Workspace {
                     },
                     subject: String::new(),
                     session: String::new(),
-                    group: series.study.label(),
+                    group,
                     bytes: series.bytes,
                     class: if series.mosaic {
                         Class::Series4d
@@ -981,11 +990,14 @@ impl Workspace {
             let key = |e: &Entry| {
                 let s = e.dicom.as_ref().unwrap();
                 (
+                    e.group.clone(),
                     s.study.date.clone(),
                     s.study.uid.clone(),
                     s.number.unwrap_or(i32::MAX),
+                    s.folder.clone(),
                     s.echo,
                     e.name.stem.clone(),
+                    s.part,
                 )
             };
             key(a).cmp(&key(b))
@@ -1153,6 +1165,66 @@ impl Workspace {
             }
         }
         out
+    }
+
+    /// Whether the rows are a tree of folders (02 A): a plain folder or a
+    /// DICOM folder, not BIDS (subjects) or a FreeSurfer subject.
+    pub fn is_tree(&self) -> bool {
+        matches!(self.kind, Kind::Folder | Kind::Dicom)
+    }
+
+    /// The folders that hold images, as a tree under the root (key "").
+    pub fn folder_tree(&self) -> FolderNode {
+        #[derive(Default)]
+        struct Trie {
+            images: Vec<usize>,
+            kids: BTreeMap<String, Trie>,
+        }
+        let mut root = Trie::default();
+        for (i, e) in self.images.iter().enumerate() {
+            let mut t = &mut root;
+            for part in e.group.split('/').filter(|p| !p.is_empty()) {
+                t = t.kids.entry(part.to_string()).or_default();
+            }
+            t.images.push(i);
+        }
+        fn total(t: &Trie) -> usize {
+            t.images.len() + t.kids.values().map(total).sum::<usize>()
+        }
+        fn build(name: &str, key: String, t: &Trie) -> FolderNode {
+            // Down a chain of single subfolders with nothing of their own.
+            let (mut label, mut key, mut t) = (name.to_string(), key, t);
+            while t.images.is_empty() && t.kids.len() == 1 {
+                let (n, k) = t.kids.iter().next().unwrap();
+                label = format!("{label} / {n}");
+                key = format!("{key}/{n}");
+                t = k;
+            }
+            let mut kids: Vec<_> = t.kids.iter().collect();
+            kids.sort_by(|a, b| natural_cmp(a.0, b.0));
+            FolderNode {
+                total: total(t),
+                images: t.images.clone(),
+                children: kids
+                    .into_iter()
+                    .map(|(n, k)| build(n, format!("{key}/{n}"), k))
+                    .collect(),
+                label,
+                key,
+            }
+        }
+        let mut kids: Vec<_> = root.kids.iter().collect();
+        kids.sort_by(|a, b| natural_cmp(a.0, b.0));
+        FolderNode {
+            label: String::new(),
+            key: String::new(),
+            total: total(&root),
+            images: root.images.clone(),
+            children: kids
+                .into_iter()
+                .map(|(n, k)| build(n, n.to_string(), k))
+                .collect(),
+        }
     }
 
     /// The source dots of a subject row, in their fixed order: RAW,
@@ -1445,12 +1517,60 @@ fn fs_group_rank(e: &Entry) -> usize {
 }
 
 /// Subject, session, source, group, then natural name order.
+/// A file lying in the opened folder itself (not in a subfolder, not a
+/// DICOM series, not a subject's).
+pub fn at_root(e: &Entry) -> bool {
+    e.group.is_empty() && e.subject.is_empty() && e.source != Source::FreeSurfer
+}
+
+/// A folder in the file tree (board Folders 02 A): only folders that hold
+/// images, a chain of folders with one subfolder each and nothing of their
+/// own drawn as one row (`ax / axasc35`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FolderNode {
+    /// What the row says: the chain's names joined by ` / `.
+    pub label: String,
+    /// Its path relative to the workspace root (`dicom/ax/axasc35`).
+    pub key: String,
+    /// Images directly in it, in workspace order.
+    pub images: Vec<usize>,
+    /// Images in it and below it.
+    pub total: usize,
+    pub children: Vec<FolderNode>,
+}
+
+impl FolderNode {
+    /// Every folder key on the way down to `key` (itself included).
+    pub fn path_to(&self, key: &str) -> Vec<String> {
+        fn walk(n: &FolderNode, key: &str, out: &mut Vec<String>) -> bool {
+            if n.key == key {
+                out.push(n.key.clone());
+                return true;
+            }
+            for c in &n.children {
+                if walk(c, key, out) {
+                    out.push(n.key.clone());
+                    return true;
+                }
+            }
+            false
+        }
+        let mut out = Vec::new();
+        walk(self, key, &mut out);
+        out.reverse();
+        out
+    }
+}
+
 fn sort_entries(images: &mut [Entry]) {
     images.sort_by(|a, b| {
         // UNASSIGNED (no subject) after the subjects.
         (a.subject.is_empty().cmp(&b.subject.is_empty()))
             .then(natural_cmp(&a.subject, &b.subject))
             .then(natural_cmp(&a.session, &b.session))
+            // Files in the opened folder itself come first, without a
+            // group title (board FolderRows 01 A).
+            .then(at_root(b).cmp(&at_root(a)))
             .then(a.source.cmp(&b.source))
             .then(fs_group_rank(a).cmp(&fs_group_rank(b)))
             .then(natural_cmp(&a.group, &b.group))
@@ -1649,6 +1769,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn folders_form_a_tree_with_single_chains_drawn_as_one_row() {
+        let d = tmp("tree");
+        for f in [
+            "a.nii.gz",
+            "dicom/ax/axasc35/s.nii.gz",
+            "dicom/cor/c.nii.gz",
+            "compression/raw/r.nii.gz",
+            "compression/rle/r.nii.gz",
+        ] {
+            touch(&d.join(f));
+        }
+        let ws = Workspace::scan(&d);
+        assert!(ws.is_tree());
+        let t = ws.folder_tree();
+        assert_eq!(t.total, 5);
+        assert_eq!(t.images.len(), 1, "a.nii.gz lies in the root");
+        let names: Vec<_> = t.children.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(names, ["compression", "dicom"]);
+        let dicom = &t.children[1];
+        assert_eq!(dicom.total, 2);
+        let kids: Vec<_> = dicom
+            .children
+            .iter()
+            .map(|c| (c.label.as_str(), c.key.as_str()))
+            .collect();
+        assert_eq!(
+            kids,
+            [("ax / axasc35", "dicom/ax/axasc35"), ("cor", "dicom/cor")]
+        );
+        assert_eq!(
+            t.path_to("dicom/ax/axasc35"),
+            ["", "dicom", "dicom/ax/axasc35"]
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -1893,6 +2050,55 @@ mod tests {
     }
 
     #[test]
+    fn a_series_copied_into_two_folders_is_one_row_per_folder() {
+        use crate::dicom::testdata::stack;
+        let root = tmp("dicom-copies");
+        // The same images (same instance UIDs) twice, as a raw and an RLE
+        // copy would be.
+        stack(&root.join("raw"), "1.2.3.40", 4, "ct");
+        stack(&root.join("rle"), "1.2.3.40", 4, "ct");
+        let ws = Workspace::scan_dicom(&root);
+        assert_eq!(ws.images.len(), 2);
+        for (e, folder) in ws.images.iter().zip(["raw", "rle"]) {
+            let s = e.dicom.as_ref().unwrap();
+            assert_eq!(s.folder.as_deref(), Some(folder));
+            assert_eq!(s.files.len(), 3);
+            assert!(e.issue().is_none());
+            assert_eq!(crate::dicom::read(s, |_| {}).unwrap().dims.0, [4, 4, 3]);
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn an_image_with_no_place_in_space_opens_on_a_grid() {
+        use crate::dicom::testdata::{Slice, write};
+        let root = tmp("dicom-unplaced");
+        std::fs::create_dir_all(&root).unwrap();
+        for i in 0..3 {
+            write(
+                &root.join(format!("{i}.dcm")),
+                &Slice {
+                    series: "1.2.3.41",
+                    instance: 3 - i,
+                    placed: false,
+                    ..Slice::default()
+                },
+            );
+        }
+        let ws = Workspace::scan_dicom(&root);
+        let e = &ws.images[0];
+        let s = e.dicom.as_ref().unwrap();
+        assert!(s.unplaced && e.issue().is_none());
+        let v = crate::dicom::read(s, |_| {}).unwrap();
+        assert_eq!(v.dims.0, [4, 4, 3]);
+        // In instance order: the first slice is instance 1 (pixels 100…).
+        assert_eq!(v.data[0], 100.0);
+        let o = crate::open::open_entry(&e.path, Some(e), None, false, None, |_| {}).unwrap();
+        assert_eq!(o.warnings.len(), 1);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn dicom_folders_list_series_by_study_and_save_beside_the_folder() {
         use crate::dicom::testdata::{Slice, stack, write};
         let base = tmp("dicom");
@@ -1969,21 +2175,23 @@ mod tests {
         let titles: Vec<&str> = ws.images.iter().map(|e| e.name.stem.as_str()).collect();
         assert_eq!(
             titles,
+            // By folder (board Folders 03 A): the root's, then a/, then b/.
             [
                 "1 localizer",
-                "2 t1_mprage_sag",
                 "5 gre_me · E1",
                 "5 gre_me · E2",
                 "7 two_volumes",
                 "9 screenshot",
-                "10 bold_run"
+                "10 bold_run",
+                "2 t1_mprage_sag"
             ]
         );
-        assert!(
-            ws.images
-                .iter()
-                .all(|e| e.group == "STUDY · 2024-03-18 · Brain")
-        );
+        // The group is the folder; the study stays on the series.
+        let groups: Vec<&str> = ws.images.iter().map(|e| e.group.as_str()).collect();
+        assert_eq!(groups, ["", "", "", "", "", "a", "b"]);
+        assert!(ws.images.iter().all(|e| {
+            e.dicom.as_ref().unwrap().study.label() == "STUDY · 2024-03-18 · Brain"
+        }));
         let issue = |t: &str| {
             ws.images
                 .iter()

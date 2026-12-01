@@ -255,6 +255,16 @@ impl VoxelBase {
         cx.notify();
     }
 
+    /// Frames glide from `from` to the current layout (3D came or went).
+    pub(crate) fn glide_from(&mut self, from: [Rect; 4]) {
+        if !self.motion.reduced {
+            self.swap_glide = Some(SwapGlide {
+                at: Instant::now(),
+                from,
+            });
+        }
+    }
+
     /// Drop finished animations; whether any is still running.
     pub(crate) fn swap_tick(&mut self) -> bool {
         let landed = self
@@ -290,9 +300,19 @@ impl VoxelBase {
         };
         let t = (g.at.elapsed().as_secs_f64() / glide_secs()).min(1.0);
         let p = GLIDE.at(t);
-        let a = g.from[i];
-        if a.w == 0 || to.w == 0 {
+        let mut a = g.from[i];
+        if to.w == 0 {
             return to;
+        }
+        if a.w == 0 || a.h == 0 {
+            // A frame that was not there (3D turned on) grows from its
+            // bottom edge.
+            a = Rect {
+                x: to.x,
+                y: to.y + to.h,
+                w: to.w,
+                h: 0,
+            };
         }
         let x0 = lerp(a.x as f64, to.x as f64, p).round();
         let y0 = lerp(a.y as f64, to.y as f64, p).round();

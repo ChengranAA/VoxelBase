@@ -459,7 +459,7 @@ pub const SWAP_GLIDE: Spec = Spec {
     props: "the two frames slide to each other's place and size, each carrying the image it has, scaled (soft when enlarged, never dark); drawn sharp on landing",
     interrupt: Interrupt::Finish,
     reduced: Reduced::End,
-    trigger: "a strip dropped on a frame it swaps with",
+    trigger: "a strip dropped on a frame it swaps with; 3D turned on or off (its frame grows from the bottom, the others make room)",
 };
 
 pub const SWAP_RETURN: Spec = Spec {
@@ -472,6 +472,30 @@ pub const SWAP_RETURN: Spec = Spec {
     interrupt: Interrupt::Finish,
     reduced: Reduced::End,
     trigger: "a strip dropped where it swaps with nothing",
+};
+
+pub const D3_FOLD: Spec = Spec {
+    id: "d3.fold",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: SETTLE.beats,
+    looping: false,
+    props: "3D card: its height between the closed line and the options; the line o 1>0; the options o 0>1, dy 6>0 px, one after another; closing on a stiffer spring",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "3D turned on or off (S, or the switch on the 3D card)",
+};
+
+pub const READOUT_GLOW: Spec = Spec {
+    id: "readout.glow",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: SETTLE.beats,
+    looping: false,
+    props: "cursor readout: the figure under the pointer brightens to white and a soft halo of its dots o 0>1; its key 0.4>0.7",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "pointer over a reading of the cursor card (x, y, z, value, label)",
 };
 
 /// Every animation in the interface.
@@ -506,6 +530,8 @@ pub const CATALOG: &[Spec] = &[
     SWAP_TARGET,
     SWAP_GLIDE,
     SWAP_RETURN,
+    D3_FOLD,
+    READOUT_GLOW,
 ];
 
 /// The card with this id.

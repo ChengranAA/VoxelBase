@@ -179,20 +179,18 @@ mod tests {
 
     #[test]
     fn unchanged_dicom_headers_are_not_read_again() {
-        use std::sync::atomic::Ordering;
         let root = std::env::temp_dir().join(format!("vb-watch-dicom-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         crate::dicom::testdata::stack(&root, "1.2.3.2", 2, "t1");
         let ws = crate::files::Workspace::scan_dicom(&root);
         assert_eq!(ws.images.len(), 1);
-        let before = crate::dicom::HEADER_READS.load(Ordering::Relaxed);
+        let before = crate::dicom::HEADER_READS.with(|n| n.get());
         crate::dicom::testdata::stack(&root.join("more"), "1.2.3.3", 3, "t2");
         let again = ws.rescan();
         assert_eq!(again.images.len(), 2);
-        // Only the three new files were read (other tests may read too, so
-        // at least three and well under six).
-        let read = crate::dicom::HEADER_READS.load(Ordering::Relaxed) - before;
-        assert!((3..6).contains(&read), "{read}");
+        // Only the three new files were read.
+        let read = crate::dicom::HEADER_READS.with(|n| n.get()) - before;
+        assert_eq!(read, 3);
         std::fs::remove_dir_all(&root).ok();
     }
 

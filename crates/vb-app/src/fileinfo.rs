@@ -194,8 +194,11 @@ pub fn describe(
             .unwrap_or_default();
         fields.push(field(
             "FROM",
+            // The opened folder itself by its name, not `./`.
             if dir.is_empty() {
-                "./".into()
+                ws.root
+                    .file_name()
+                    .map_or_else(|| "./".into(), |n| format!("{}/", n.to_string_lossy()))
             } else {
                 format!("{dir}/")
             },

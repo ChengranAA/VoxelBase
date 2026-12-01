@@ -483,6 +483,28 @@
       "w": 1440,
       "h": 1060,
       "title": "SwapColumn · 拖回侧列、单视图的视图点（定稿：01 + 02 B，已实现）"
+    },
+    "FolderRows.dc.html": {
+      "x": 22800,
+      "y": 18560,
+      "w": 1440,
+      "h": 2240,
+      "title": "FolderRows · 本层文件、长名字、一个文件几个体积（定稿：01 A、02 B、03、04 A，已实现）"
+    },
+    "Folders.dc.html": {
+      "x": 24320,
+      "y": 18560,
+      "w": 1440,
+      "h": 3240,
+      "title": "Folders · 几个文件夹、多层子文件夹、拿掉文件夹"
+    },
+    "D3Reveal.dc.html": {
+      "x": 25840,
+      "y": 18560,
+      "w": 1440,
+      "h": 1680,
+      "title": "D3Reveal · 3D 开关的过渡（定稿：01 A、03 A，已实现）",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -640,7 +662,10 @@
     "SwapMotion.dc.html",
     "Narrow.dc.html",
     "SwapColumn.dc.html",
-    "MeshAlone.dc.html"
+    "MeshAlone.dc.html",
+    "FolderRows.dc.html",
+    "Folders.dc.html",
+    "D3Reveal.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

@@ -121,6 +121,12 @@ impl VoxelBase {
                 ShellCmd::Save => return self.save(cx),
                 ShellCmd::OpenFile => return self.open_file_prompt(cx),
                 ShellCmd::OpenFolder => return self.open_folder(cx),
+                ShellCmd::AddFolder => return self.add_folder(cx),
+                ShellCmd::UnloadFolder => {
+                    if let Some(root) = self.nav.ws.as_ref().map(|w| w.root.clone()) {
+                        return self.unload_folder(root, cx);
+                    }
+                }
                 ShellCmd::LayoutQuad => return self.set_arrangement(vb_app::Arrangement::Quad, cx),
                 ShellCmd::LayoutMain => return self.set_arrangement(vb_app::Arrangement::Main, cx),
                 ShellCmd::LayoutSingle => {
@@ -521,6 +527,19 @@ impl VoxelBase {
     /// An open inspector page: its card, with the header as the close
     /// target (click the title to fold it back to the page dots).
     pub(crate) fn page(&self, n: u8, card: Div, cx: &mut Context<Self>) -> AnyElement {
+        self.page_with(n, card, None, cx)
+    }
+
+    /// A page whose head holds a control of its own (`right`): drawn over
+    /// the fold strip at the head's right end, so a click on it is not
+    /// also a click that folds the page.
+    pub(crate) fn page_with(
+        &self,
+        n: u8,
+        card: Div,
+        right: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         card.child(
             ui::hit(SharedId(format!("fold-{n}")))
                 .absolute()
@@ -534,6 +553,14 @@ impl VoxelBase {
                     cx.notify();
                 })),
         )
+        .children(right.map(|r| {
+            div()
+                .absolute()
+                .top(px(7.0))
+                .right(px(14.0))
+                .occlude()
+                .child(r)
+        }))
         .into_any_element()
     }
 }

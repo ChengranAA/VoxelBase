@@ -430,7 +430,50 @@ pub fn tracked(text: impl AsRef<str>, family: &'static str, size_px: f32, em: f3
 /// same colour).
 pub fn dots(text: impl Into<SharedString>, size_px: f32) -> Div {
     let text: SharedString = text.into();
-    let base = probe(div(), Probe::Text, text.to_string())
+    dots_in(probe(div(), Probe::Text, text.to_string()), text, size_px)
+}
+
+/// Dot figures that glow (`glow` 0..1, motion card `readout.glow`): the
+/// figures brighten to white over a soft halo of copies of their own dots,
+/// one and two pixels round (GPUI draws no text shadow).
+pub fn dots_glow(text: impl Into<SharedString>, size_px: f32, colour: u32, glow: f32) -> Div {
+    let text: SharedString = text.into();
+    let g = glow.clamp(0.0, 1.0);
+    let mix = |a: u32, b: u32, t: f32| {
+        let ch = |s: u32| {
+            let (x, y) = (((a >> s) & 0xFF) as f32, ((b >> s) & 0xFF) as f32);
+            ((x + (y - x) * t).round() as u32) << s
+        };
+        ch(16) | ch(8) | ch(0)
+    };
+    let main = dots(text.clone(), size_px).text_color(c(mix(colour, 0xFFFFFF, g)));
+    if g <= 0.0 {
+        return main;
+    }
+    let mut out = div().relative().flex_none();
+    for (dx, dy, a) in [
+        (-1.0, 0.0, 0.22),
+        (1.0, 0.0, 0.22),
+        (0.0, -1.0, 0.22),
+        (0.0, 1.0, 0.22),
+        (-2.0, -2.0, 0.08),
+        (2.0, -2.0, 0.08),
+        (-2.0, 2.0, 0.08),
+        (2.0, 2.0, 0.08),
+    ] {
+        out = out.child(
+            dots_in(div(), text.clone(), size_px)
+                .absolute()
+                .top(px(dy))
+                .left(px(dx))
+                .text_color(ca(0xFFFFFF, a * g)),
+        );
+    }
+    out.child(main.relative())
+}
+
+fn dots_in(base: Div, text: SharedString, size_px: f32) -> Div {
+    let base = base
         .font_family(DOT)
         .font_weight(FontWeight::BOLD)
         .text_size(px(size_px))
@@ -1455,5 +1498,145 @@ mod name_tests {
         assert_eq!(s("zstat1.nii.gz"), "zstat1");
         assert_eq!(s("sub-01.nii.gz"), "sub-01");
         assert_eq!(s("coverage · 2 runs"), "coverage · 2 runs");
+    }
+}
+
+// --- Scroll edges -------------------------------------------------------------
+
+/// How tall the fade at a scroll edge is.
+pub const EDGE_FADE: f32 = 20.0;
+
+/// What lies under a scroll area, for its edge fades to fade into.
+#[derive(Clone)]
+pub enum Under {
+    /// A flat colour (the ink ground, a frosted panel).
+    Flat(u32),
+    /// A frosted image painted over the panel's bounds (the start page's
+    /// recent list), its bounds recorded while it paints.
+    Image {
+        image: std::sync::Arc<gpui::RenderImage>,
+        panel: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+        radius: f32,
+    },
+}
+
+/// Every scroll area fades at both edges wherever there is more beyond:
+/// the top while scrolled down, the bottom while more lies below. Place
+/// the two in a `relative` parent sized like the scroll area. A fade that
+/// shows is probed as an overlay, so the lint reads what is under it as
+/// covered, not as crammed.
+pub fn scroll_edges(handle: &gpui::ScrollHandle, id: &str, under: Under) -> [AnyElement; 2] {
+    let above = f32::from(-handle.offset().y).max(0.0);
+    let below = f32::from(handle.max_offset().height + handle.offset().y).max(0.0);
+    [
+        edge(
+            handle.clone(),
+            format!("{id}-fade-top"),
+            true,
+            above,
+            under.clone(),
+        ),
+        edge(handle.clone(), format!("{id}-fade"), false, below, under),
+    ]
+}
+
+fn edge(
+    handle: gpui::ScrollHandle,
+    id: String,
+    top: bool,
+    beyond: f32,
+    under: Under,
+) -> AnyElement {
+    let place = |d: Div| {
+        let d = d.absolute().left_0().right_0().h(px(EDGE_FADE));
+        if top { d.top_0() } else { d.bottom_0() }
+    };
+    let strength_now = move || {
+        // The scroll element has laid out its contents this frame,
+        // including after a resize or a page change.
+        let beyond = if top {
+            -f32::from(handle.offset().y)
+        } else {
+            f32::from(handle.max_offset().height + handle.offset().y)
+        };
+        (beyond / EDGE_FADE).clamp(0.0, 1.0)
+    };
+    let fade: AnyElement = match under {
+        Under::Flat(hex) => canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let s = strength_now();
+                if s > 0.0 {
+                    let (from, to) = if top { (s, 0.0) } else { (0.0, s) };
+                    let gradient = gpui::linear_gradient(
+                        180.0,
+                        gpui::linear_color_stop(ca(hex, from), 0.0),
+                        gpui::linear_color_stop(ca(hex, to), 1.0),
+                    );
+                    window.paint_quad(gpui::fill(bounds, gradient));
+                }
+            },
+        )
+        .size_full()
+        .into_any_element(),
+        Under::Image {
+            image,
+            panel,
+            radius,
+        } => {
+            // Images take no gradient: thin bands of the same image, each
+            // more opaque towards the edge, clipped to its band.
+            const BANDS: usize = 10;
+            let strength = (beyond / EDGE_FADE).clamp(0.0, 1.0);
+            let band = EDGE_FADE / BANDS as f32;
+            let mut stack = div().size_full().relative();
+            for i in 0..BANDS {
+                // 0 at the inner end, 1 at the edge.
+                let k = (i as f32 + 0.5) / BANDS as f32;
+                let a = if top { 1.0 - k } else { k } * strength;
+                if a <= 0.0 {
+                    continue;
+                }
+                let (image, panel) = (image.clone(), panel.clone());
+                stack = stack.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(i as f32 * band))
+                        .h(px(band))
+                        .opacity(a)
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, _, window, _| {
+                                    let Some(panel) = panel.get() else { return };
+                                    window.with_content_mask(
+                                        Some(gpui::ContentMask { bounds }),
+                                        |window| {
+                                            let _ = window.paint_image(
+                                                panel,
+                                                px(radius).into(),
+                                                image,
+                                                0,
+                                                false,
+                                            );
+                                        },
+                                    );
+                                },
+                            )
+                            .size_full(),
+                        ),
+                );
+            }
+            stack.into_any_element()
+        }
+    };
+    if beyond > 0.5 {
+        place(probe(div(), Probe::Overlay, id))
+            .child(fade)
+            .into_any_element()
+    } else {
+        place(div()).child(fade).into_any_element()
     }
 }

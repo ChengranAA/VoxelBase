@@ -66,6 +66,17 @@ pub struct Series {
     pub issue: Option<crate::files::Issue>,
     /// Where edits of this series are saved (set by the workspace scan).
     pub save: PathBuf,
+    /// One kind of image out of an enhanced file holding several
+    /// (`MAG`, `PHASE`, `REAL`, `IMAG`): the row's word.
+    pub part: Option<&'static str>,
+    /// Frames to read from a file, when the file holds several volumes
+    /// (absent: every frame).
+    pub picks: BTreeMap<PathBuf, Vec<u32>>,
+    /// The folder this copy is in, when the same series lies in several.
+    pub folder: Option<String>,
+    /// No orientation or position at all: read on a 1 mm grid that lines
+    /// up with nothing else.
+    pub unplaced: bool,
 }
 
 impl Series {
@@ -109,7 +120,32 @@ impl Series {
         if let Some(e) = self.echo {
             stem.push_str(&format!("_echo-{e}"));
         }
+        if let Some(part) = self.part {
+            stem.push_str(&format!("_part-{}", part.to_ascii_lowercase()));
+        }
         stem
+    }
+
+    /// What the navigator opens this series by: the first file, plus
+    /// `#PHASE` (or `#E2-MAG` …) for one of several volumes in one file.
+    pub fn entry_path(&self) -> PathBuf {
+        let first = self.files[0].clone();
+        if self.picks.is_empty() {
+            return first;
+        }
+        let mut tag = String::new();
+        if let Some(e) = self.echo {
+            tag.push_str(&format!("E{e}"));
+        }
+        if let Some(p) = self.part {
+            if !tag.is_empty() {
+                tag.push('-');
+            }
+            tag.push_str(p);
+        }
+        let mut name = first.into_os_string();
+        name.push(format!("#{tag}"));
+        PathBuf::from(name)
     }
 
     /// Geometry for the row: `176 SL · 1.0` (slices, thickness in mm), or
@@ -145,6 +181,104 @@ struct Header {
     scalar: bool,
     orientation: Option<[i64; 6]>,
     position: Option<[i64; 3]>,
+    /// SOP instance UID: the same image found twice is a copy.
+    instance: String,
+    /// Orientation or position anywhere (top level or functional groups).
+    placed: bool,
+    /// An enhanced file holding several volumes (kinds of image, echoes):
+    /// one entry each. Empty: the file is one volume.
+    parts: Vec<Part>,
+}
+
+/// One volume out of an enhanced multiframe file.
+#[derive(Clone)]
+struct Part {
+    echo: Option<i32>,
+    kind: Option<&'static str>,
+    frames: Vec<u32>,
+    /// Two frames at one position: still several volumes (time points).
+    overlapping: bool,
+}
+
+/// The fourth value of the frame type: `M` → `MAG`, `P` → `PHASE` …
+fn frame_kind(group: &InMemDicomObject) -> Option<&'static str> {
+    let item = [
+        tags::MR_IMAGE_FRAME_TYPE_SEQUENCE,
+        tags::CT_IMAGE_FRAME_TYPE_SEQUENCE,
+    ]
+    .into_iter()
+    .find_map(|seq| items(group, seq)?.first())?;
+    let value = string(item, tags::FRAME_TYPE)?;
+    match value.split('\\').nth(3)?.trim() {
+        "M" | "MAGNITUDE" => Some("MAG"),
+        "P" | "PHASE" => Some("PHASE"),
+        "R" | "REAL" => Some("REAL"),
+        "I" | "IMAGINARY" => Some("IMAG"),
+        _ => None,
+    }
+}
+
+/// A frame's kind of image, echo time (µs) and position (0.01 mm).
+type FrameKey = (Option<&'static str>, Option<i64>, Option<[i64; 3]>);
+/// A volume's echo number and kind of image.
+type PartKey = (Option<i32>, Option<&'static str>);
+
+/// Split an enhanced multiframe file into its volumes: by kind of image
+/// (magnitude, phase …) and by echo time, each only when it varies.
+fn parts(obj: &InMemDicomObject) -> Vec<Part> {
+    let Some(per_frame) = items(obj, tags::PER_FRAME_FUNCTIONAL_GROUPS_SEQUENCE) else {
+        return Vec::new();
+    };
+    let shared = items(obj, tags::SHARED_FUNCTIONAL_GROUPS_SEQUENCE).and_then(|i| i.first());
+    let echo_time = |g: &InMemDicomObject| {
+        numbers::<1>(
+            items(g, tags::MR_ECHO_SEQUENCE)?.first()?,
+            tags::EFFECTIVE_ECHO_TIME,
+        )
+        .map(|[te]| (te * 1e3).round() as i64)
+    };
+    let frames: Vec<FrameKey> = per_frame
+        .iter()
+        .map(|g| {
+            let kind = frame_kind(g).or_else(|| shared.and_then(frame_kind));
+            let te = echo_time(g).or_else(|| shared.and_then(echo_time));
+            let pos = numbers::<3>(
+                items(g, tags::PLANE_POSITION_SEQUENCE)
+                    .and_then(|i| i.first())
+                    .unwrap_or(g),
+                tags::IMAGE_POSITION_PATIENT,
+            )
+            .map(|p| p.map(|v| (v * 1e2).round() as i64));
+            (kind, te, pos)
+        })
+        .collect();
+    let kinds: std::collections::BTreeSet<_> = frames.iter().map(|f| f.0).collect();
+    let times: std::collections::BTreeSet<_> = frames.iter().filter_map(|f| f.1).collect();
+    if kinds.len() < 2 && times.len() < 2 {
+        return Vec::new();
+    }
+    let mut out: BTreeMap<PartKey, Part> = BTreeMap::new();
+    let mut seen: BTreeMap<PartKey, std::collections::BTreeSet<[i64; 3]>> = BTreeMap::new();
+    for (i, (kind, te, pos)) in frames.into_iter().enumerate() {
+        let echo = te
+            .filter(|_| times.len() > 1)
+            .and_then(|te| times.iter().position(|&t| t == te))
+            .map(|n| n as i32 + 1);
+        let kind = kind.filter(|_| kinds.len() > 1);
+        let part = out.entry((echo, kind)).or_insert_with(|| Part {
+            echo,
+            kind,
+            frames: Vec::new(),
+            overlapping: false,
+        });
+        part.frames.push(i as u32);
+        if let Some(p) = pos
+            && !seen.entry((echo, kind)).or_default().insert(p)
+        {
+            part.overlapping = true;
+        }
+    }
+    out.into_values().collect()
 }
 
 fn header(obj: &InMemDicomObject) -> Option<Header> {
@@ -182,6 +316,22 @@ fn header(obj: &InMemDicomObject) -> Option<Header> {
         orientation: numbers::<6>(obj, tags::IMAGE_ORIENTATION_PATIENT)
             .map(|o| o.map(|v| round(v, 1e3))),
         position: numbers::<3>(obj, tags::IMAGE_POSITION_PATIENT).map(|p| p.map(|v| round(v, 1e2))),
+        instance: string(obj, tags::SOP_INSTANCE_UID).unwrap_or_default(),
+        placed: spatial::<6>(
+            obj,
+            0,
+            tags::PLANE_ORIENTATION_SEQUENCE,
+            tags::IMAGE_ORIENTATION_PATIENT,
+        )
+        .is_some()
+            || spatial::<3>(
+                obj,
+                0,
+                tags::PLANE_POSITION_SEQUENCE,
+                tags::IMAGE_POSITION_PATIENT,
+            )
+            .is_some(),
+        parts: if frames > 1 { parts(obj) } else { Vec::new() },
     })
 }
 
@@ -191,8 +341,11 @@ type HeaderCache =
     std::collections::HashMap<PathBuf, (u64, Option<std::time::SystemTime>, Option<Header>)>;
 static HEADERS: std::sync::LazyLock<std::sync::Mutex<HeaderCache>> =
     std::sync::LazyLock::new(Default::default);
-/// Files whose headers were actually read (for tests).
-pub static HEADER_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// Files whose headers were actually read on this thread (for tests:
+    /// per thread, so tests running side by side do not count each other).
+    pub static HEADER_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The header of an image file (None: not an image), from the cache when
 /// the file has not changed.
@@ -204,7 +357,7 @@ fn cached_header(path: &Path, bytes: u64) -> Option<Header> {
     {
         return h.clone();
     }
-    HEADER_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    HEADER_READS.with(|n| n.set(n.get() + 1));
     let h = OpenFileOptions::new()
         .read_until(tags::PIXEL_DATA)
         .open_file(path)
@@ -219,73 +372,147 @@ fn cached_header(path: &Path, bytes: u64) -> Option<Header> {
 }
 
 /// Group DICOM files into series from their headers alone. Returns the
-/// series (one per echo) and how many files were skipped because they hold
-/// no image (reports, raw data, unreadable files).
+/// series (one per echo, and per kind of image when an enhanced file holds
+/// several) and how many files were skipped because they hold no image
+/// (reports, raw data, unreadable files). The same series copied into
+/// several folders (the same images twice) is one series per folder.
 pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
     struct Group {
         first: Header,
+        echo: Option<i32>,
+        part: Option<&'static str>,
+        folder: Option<String>,
         files: Vec<PathBuf>,
+        picks: BTreeMap<PathBuf, Vec<u32>>,
         bytes: u64,
         frames: usize,
         scalar: bool,
+        overlapping: bool,
+        placed: usize,
         orientations: std::collections::BTreeSet<[i64; 6]>,
         positions: std::collections::BTreeSet<[i64; 3]>,
         located: usize,
     }
-    let mut groups: BTreeMap<(String, Option<i32>), Group> = BTreeMap::new();
+    let mut read = Vec::new();
     let mut skipped = 0;
     for (path, bytes) in files {
-        let Some(h) = cached_header(&path, bytes) else {
-            skipped += 1;
-            continue;
-        };
-        let key = (h.uid.clone(), h.echo);
-        let g = groups.entry(key).or_insert_with(|| Group {
-            first: Header {
-                orientation: None,
-                position: None,
-                ..h.clone()
-            },
-            files: Vec::new(),
-            bytes: 0,
-            frames: 0,
-            scalar: true,
-            orientations: Default::default(),
-            positions: Default::default(),
-            located: 0,
+        match cached_header(&path, bytes) {
+            Some(h) => read.push((path, bytes, h)),
+            None => skipped += 1,
+        }
+    }
+    // A series whose images turn up twice, in more than one folder, is
+    // split by folder: each copy opens on its own.
+    let mut copies: BTreeMap<
+        &str,
+        (
+            std::collections::BTreeSet<&str>,
+            std::collections::BTreeSet<&Path>,
+            bool,
+        ),
+    > = BTreeMap::new();
+    for (path, _, h) in &read {
+        let c = copies.entry(h.uid.as_str()).or_default();
+        if !h.instance.is_empty() && !c.0.insert(h.instance.as_str()) {
+            c.2 = true;
+        }
+        if let Some(dir) = path.parent() {
+            c.1.insert(dir);
+        }
+    }
+    let split: std::collections::BTreeSet<String> = copies
+        .into_iter()
+        .filter(|(_, (_, dirs, twice))| *twice && dirs.len() > 1)
+        .map(|(uid, _)| uid.to_string())
+        .collect();
+    type Key = (String, Option<i32>, Option<&'static str>, Option<String>);
+    let mut groups: BTreeMap<Key, Group> = BTreeMap::new();
+    for (path, bytes, h) in read {
+        let folder = split.contains(&h.uid).then(|| {
+            path.parent()
+                .and_then(|d| d.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
         });
-        g.files.push(path);
-        g.bytes = g.bytes.saturating_add(bytes);
-        g.frames += h.frames;
-        g.scalar &= h.scalar;
-        if h.frames == 1 {
-            if let Some(o) = h.orientation {
-                g.orientations.insert(o);
+        let parts = if h.parts.is_empty() {
+            vec![Part {
+                echo: h.echo,
+                kind: None,
+                frames: Vec::new(),
+                overlapping: false,
+            }]
+        } else {
+            h.parts.clone()
+        };
+        for part in parts {
+            let key = (h.uid.clone(), part.echo, part.kind, folder.clone());
+            let g = groups.entry(key).or_insert_with(|| Group {
+                first: Header {
+                    orientation: None,
+                    position: None,
+                    parts: Vec::new(),
+                    ..h.clone()
+                },
+                echo: part.echo,
+                part: part.kind,
+                folder: folder.clone(),
+                files: Vec::new(),
+                picks: BTreeMap::new(),
+                bytes: 0,
+                frames: 0,
+                scalar: true,
+                overlapping: false,
+                placed: 0,
+                orientations: Default::default(),
+                positions: Default::default(),
+                located: 0,
+            });
+            g.files.push(path.clone());
+            g.scalar &= h.scalar;
+            g.overlapping |= part.overlapping;
+            g.placed += usize::from(h.placed);
+            if part.frames.is_empty() {
+                g.bytes = g.bytes.saturating_add(bytes);
+                g.frames += h.frames;
+            } else {
+                g.bytes = g
+                    .bytes
+                    .saturating_add(bytes * part.frames.len() as u64 / h.frames.max(1) as u64);
+                g.frames += part.frames.len();
+                g.picks.insert(path.clone(), part.frames);
             }
-            if let Some(p) = h.position {
-                g.positions.insert(p);
-                g.located += 1;
+            if h.frames == 1 {
+                if let Some(o) = h.orientation {
+                    g.orientations.insert(o);
+                }
+                if let Some(p) = h.position {
+                    g.positions.insert(p);
+                    g.located += 1;
+                }
             }
         }
     }
-    // Echoes become separate rows only when a series has several.
-    let mut echoes: BTreeMap<String, usize> = BTreeMap::new();
-    for (uid, _) in groups.keys() {
-        *echoes.entry(uid.clone()).or_default() += 1;
+    // Echoes are named (E1, E2) only when a series has several.
+    let mut echoes: BTreeMap<String, std::collections::BTreeSet<Option<i32>>> = BTreeMap::new();
+    for (uid, echo, _, _) in groups.keys() {
+        echoes.entry(uid.clone()).or_default().insert(*echo);
     }
     let series = groups
         .into_values()
         .map(|g| {
             let h = g.first;
-            let multi = echoes.get(&h.uid).copied().unwrap_or(1) > 1;
-            let echo = h.echo.filter(|_| multi);
+            let multi = echoes.get(&h.uid).is_some_and(|e| e.len() > 1);
+            let echo = g.echo.filter(|_| multi);
             let single = g.frames == g.files.len();
+            let unplaced = g.placed == 0 && !h.mosaic;
             let issue = if !g.scalar {
                 Some(crate::files::Issue::unsupported_color())
-            } else if h.mosaic {
+            } else if h.mosaic || unplaced {
                 None
             } else if g.orientations.len() > 1 {
                 Some(crate::files::Issue::mixed_planes())
+            } else if g.overlapping {
+                Some(crate::files::Issue::overlapping())
             } else if single && g.located < g.files.len() {
                 Some(crate::files::Issue::no_geometry())
             } else if single && g.positions.len() < g.located {
@@ -318,6 +545,10 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
                 mosaic: h.mosaic,
                 issue,
                 save: PathBuf::new(),
+                part: g.part,
+                picks: g.picks,
+                folder: g.folder,
+                unplaced,
             }
         })
         .collect();
@@ -478,6 +709,26 @@ impl Plane {
         })
     }
 
+    /// A plane for an image that says nothing about where it is: axial,
+    /// at the origin, its pixel spacing if it has one (else 1 mm). `order`
+    /// only sorts the frames (kept in `origin[2]` until the stack is built).
+    fn unplaced(obj: &InMemDicomObject, order: f64) -> Self {
+        let spacing = spatial(obj, 0, tags::PIXEL_MEASURES_SEQUENCE, tags::PIXEL_SPACING)
+            .filter(|s: &[f64; 2]| s.iter().all(|&v| v > 0.0))
+            .unwrap_or([1.0, 1.0]);
+        let thickness = spatial::<1>(obj, 0, tags::PIXEL_MEASURES_SEQUENCE, tags::SLICE_THICKNESS)
+            .map(|[v]| v.abs())
+            .filter(|&v| v > 0.0)
+            .unwrap_or(1.0);
+        Self {
+            origin: [0.0, 0.0, order],
+            row: [1.0, 0.0, 0.0],
+            col: [0.0, 1.0, 0.0],
+            spacing,
+            thickness,
+        }
+    }
+
     fn normal(self) -> Vec3 {
         let (a, b) = (self.row, self.col);
         std::array::from_fn(|i| a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3])
@@ -557,8 +808,25 @@ pub fn read(series: &Series, mut progress: impl FnMut(f64)) -> Result<Volume<f32
                     "DICOM image is too large",
                 ))
             })?;
-        for index in 0..pixels.number_of_frames() {
-            let plane = Plane::read(&obj, index as usize).map_err(|e| error(&e))?;
+        let all: Vec<u32> = (0..pixels.number_of_frames()).collect();
+        let picked = series.picks.get(path).unwrap_or(&all);
+        let instance = string(&obj, tags::INSTANCE_NUMBER)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(i as f64);
+        for &index in picked {
+            if index >= pixels.number_of_frames() {
+                return Err(error(&crate::i18n::tr(
+                    "帧数和文件头不符",
+                    "fewer frames than the header lists",
+                )));
+            }
+            // Nothing says where the image is: a 1 mm grid in reading
+            // order (instance number, then frame).
+            let plane = if series.unplaced {
+                Plane::unplaced(&obj, instance * 1e5 + index as f64)
+            } else {
+                Plane::read(&obj, index as usize).map_err(|e| error(&e))?
+            };
             let values: Vec<f32> = pixels.to_vec_frame(index).map_err(|e| error(&e))?;
             if values.len() != slice_len {
                 return Err(error(&crate::i18n::tr(
@@ -577,7 +845,17 @@ pub fn read(series: &Series, mut progress: impl FnMut(f64)) -> Result<Volume<f32
         "没有找到 DICOM 图像帧",
         "no DICOM image frames found",
     ))?;
-    let affine = sort_stack(&mut frames)?;
+    let affine = if series.unplaced {
+        frames.sort_by(|a, b| a.plane.origin[2].total_cmp(&b.plane.origin[2]));
+        let first = frames[0].plane;
+        Plane {
+            origin: [0.0; 3],
+            ..first
+        }
+        .affine([0.0, 0.0, first.thickness])
+    } else {
+        sort_stack(&mut frames)?
+    };
     let depth = u32::try_from(frames.len()).map_err(|_| "too many DICOM slices")?;
     Ok(Volume {
         dims: Dims([width, height, depth]),
@@ -649,6 +927,8 @@ pub mod testdata {
         pub instance: i32,
         pub color: bool,
         pub image: bool,
+        /// Orientation and position written (false: nothing says where).
+        pub placed: bool,
     }
 
     impl Default for Slice<'_> {
@@ -663,6 +943,7 @@ pub mod testdata {
                 instance: 1,
                 color: false,
                 image: true,
+                placed: true,
             }
         }
     }
@@ -705,16 +986,18 @@ pub mod testdata {
         }
         put(tags::SLICE_THICKNESS, VR::DS, "1.0".into());
         put(tags::REPETITION_TIME, VR::DS, "2300".into());
-        put(
-            tags::IMAGE_ORIENTATION_PATIENT,
-            VR::DS,
-            s.orientation.into(),
-        );
-        put(
-            tags::IMAGE_POSITION_PATIENT,
-            VR::DS,
-            format!("0\\0\\{}", s.z).as_str().into(),
-        );
+        if s.placed {
+            put(
+                tags::IMAGE_ORIENTATION_PATIENT,
+                VR::DS,
+                s.orientation.into(),
+            );
+            put(
+                tags::IMAGE_POSITION_PATIENT,
+                VR::DS,
+                format!("0\\0\\{}", s.z).as_str().into(),
+            );
+        }
         put(tags::PIXEL_SPACING, VR::DS, "1\\1".into());
         if !s.image {
             let file = obj

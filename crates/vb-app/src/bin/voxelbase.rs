@@ -21,6 +21,8 @@ mod dot_preview;
 mod drawer;
 #[path = "voxelbase/file_menu.rs"]
 mod file_menu;
+#[path = "voxelbase/folders.rs"]
+mod folders;
 #[path = "voxelbase/fourd.rs"]
 mod fourd;
 #[path = "voxelbase/laid_ui.rs"]
@@ -88,12 +90,13 @@ use vb_render::{
 };
 
 const USAGE: &str = "\
-usage: voxelbase [IMAGE.nii[.gz|.zst] | DICOM_FILE | FOLDER] [options]
+usage: voxelbase [IMAGE.nii[.gz|.zst] | DICOM_FILE | FOLDER] [FOLDER…] [options]
 
 With no IMAGE the start screen is shown. A FOLDER (or a
 BIDS dataset) opens the file navigator on it (` toggles it, ctrl/cmd+up/down
 = previous / next image, ctrl/cmd+o = open another folder); edits of BIDS
-images are saved to derivatives/voxelbase/.
+images are saved to derivatives/voxelbase/. More FOLDERs join the
+sidebar beside the first.
 
 options:
   -l, --labels FILE      label / rim image on the same grid
@@ -172,6 +175,8 @@ struct Args {
     author: Option<u32>,
     label_table: Option<PathBuf>,
     size: (u32, u32),
+    /// More folders, beside the first in the sidebar (board Folders).
+    folders: Vec<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -193,6 +198,7 @@ fn parse_args() -> Result<Args, String> {
         label_table: None,
         name: std::env::var("USER").unwrap_or_else(|_| "anonymous".into()),
         size: (1200, 900),
+        folders: Vec::new(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -235,6 +241,7 @@ fn parse_args() -> Result<Args, String> {
             }
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
             s if a.image.is_none() => a.image = Some(s.into()),
+            s if std::path::Path::new(s).is_dir() => a.folders.push(s.into()),
             s => return Err(format!("unexpected argument {s}")),
         }
     }
@@ -442,6 +449,14 @@ struct VoxelBase {
     swap_glide: Option<swap::SwapGlide>,
     /// Whether the last frame gave 3D a frame (redraw when that changes).
     surface_framed: bool,
+    /// The frames as last drawn: where they glide from when 3D comes or
+    /// goes (board D3Reveal 03 A).
+    last_frames: [Rect; 4],
+    /// The 3D card's options opening and closing (D3Reveal 01 A).
+    d3_fold: rows::Fold,
+    /// The 3D card's closed line and options as last laid out, logical
+    /// px: the heights the card moves between.
+    d3_heights: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     /// Last pointer position, logical px.
     pointer: (f64, f64),
     toast_serial: u64,
@@ -522,6 +537,10 @@ struct VoxelBase {
     /// The inspector section that is open (0 = none).
     open_section: u8,
     inspector_scroll: gpui::ScrollHandle,
+    /// The navigator's tree and the start page's recent list (their edge
+    /// fades read where they are scrolled to).
+    nav_scroll: gpui::ScrollHandle,
+    start_scroll: gpui::ScrollHandle,
     /// The tool card shows its "more options".
     tool_more: bool,
     preferences: workspace_menu::Preferences,
@@ -530,6 +549,9 @@ struct VoxelBase {
     brush_scale_hover: ui::DotHover,
     /// The image card's rows under the pointer (Views 01 A).
     image_rows: rows::RowLens<4>,
+    /// The cursor card's readings glowing under the pointer: x, y, z,
+    /// value, label (motion card `readout.glow`).
+    readout_glow: [rows::Fold; 5],
     /// The header's layout bar opening under the pointer.
     layout_bar: rows::Fold,
     /// The image card's row details, for the open image (read once).
@@ -786,6 +808,17 @@ impl VoxelBase {
         }
         if let Some(p) = self.layout_bar.trace() {
             ui::probe_anim("layout-bar", &[("p", p)]);
+        }
+        if let Some(p) = self.d3_fold.trace() {
+            ui::probe_anim("d3-fold", &[("p", p)]);
+        }
+        if let Some(p) = self
+            .readout_glow
+            .iter()
+            .filter_map(|g| g.trace())
+            .reduce(f32::max)
+        {
+            ui::probe_anim("readout-glow", &[("p", p)]);
         }
         if let Some((_, since)) = self.workspace_menu_hover {
             let p = since.elapsed().as_secs_f64() / vb_app::motion::MENU_DOTS.secs();
@@ -2815,36 +2848,153 @@ impl VoxelBase {
             .child(rows)
     }
 
-    fn qc_card(&self, cx: &mut Context<Self>) -> Div {
-        use vb_app::Coloring;
+    /// The 3D page's card, and its on / off switch: the switch goes over
+    /// the page's fold strip (`page_with`), which would otherwise take its
+    /// clicks and fold the page away.
+    fn qc_card(&self, cx: &mut Context<Self>) -> (Div, AnyElement) {
         let v = &self.viewer;
-        let mode = v.surface_coloring();
-        let rows3d = self.view3d_rows(cx);
-        if v.draw_3d() != vb_app::volume3d::Draw::Seg {
-            // Drawn from the image: no label colouring, no topology.
-            return ui::card()
-                .child(ui::section_head("3d", None))
-                .child(div().px(px(14.0)).pb(px(12.0)).child(rows3d));
+        // 3D is off by default: the switch is in the head, and while off
+        // the card holds only a way to turn it on.
+        let shown = v.surface.shown;
+        let switch = ui::hit("d3-show")
+            .px(px(10.0))
+            .h(px(28.0))
+            .flex()
+            .items_center()
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(line(0.16))
+            .cursor_pointer()
+            .hover(|s| s.bg(line(0.08)))
+            .child(
+                ui::mono(
+                    if shown {
+                        self.tr("关闭 · S", "OFF · S")
+                    } else {
+                        self.tr("打开 · S", "ON · S")
+                    },
+                    10.0,
+                )
+                .text_color(c(TEXT)),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.viewer.surface.shown = !this.viewer.surface.shown;
+                this.dirty = true;
+                cx.notify();
+            }))
+            .into_any_element();
+        let card = self.qc_card_body(cx);
+        (card, switch)
+    }
+
+    fn qc_card_body(&self, cx: &mut Context<Self>) -> Div {
+        let v = &self.viewer;
+        // The card's options open and close on a spring (D3Reveal 01 A).
+        let seg_drawn = v.draw_3d() == vb_app::volume3d::Draw::Seg;
+        let head = ui::section_head(if seg_drawn { "surface qc" } else { "3d" }, None);
+        let reduced = self.motion.reduced;
+        let p = self.d3_fold.eased(reduced);
+        let moving = !reduced && self.d3_fold.moving();
+        let closed_line = div()
+            .px(px(14.0))
+            .pb(px(14.0))
+            .text_size(px(12.0))
+            .line_height(px(17.0))
+            .text_color(c(TEXT_3))
+            .child(ui::prose(self.tr(
+                "3D 没有打开。打开后，有分割时画分割的表面，没有时画影像。",
+                "3D is off. Turned on, it draws the segmentation's surface, or the image when there is none.",
+            )));
+        if !moving && p < 0.5 {
+            return ui::card().child(head).child(closed_line);
         }
-        let mut seg = |id: &'static str, label: &'static str, m: Coloring| {
-            ui::segment(id, label, mode == m)
-                .on_click(Self::act(cx, move |v| v.set_surface_coloring(m)))
-        };
-        let mut body = div()
+        let mut items: Vec<AnyElement> = vec![self.view3d_rows(cx).into_any_element()];
+        if seg_drawn {
+            self.surface_qc_items(cx, &mut items);
+        }
+        let options = div()
             .px(px(14.0))
             .pb(px(12.0))
             .flex()
             .flex_col()
-            .gap(px(12.0))
-            .child(rows3d)
-            .child({
-                let (a, b, d) = (
-                    seg("col-lab", "LABELS", Coloring::Labels),
-                    seg("col-thick", "THICKNESS", Coloring::Thickness),
-                    seg("col-curv", "CURVATURE", Coloring::Curvature),
-                );
-                ui::segmented().child(a).child(b).child(d)
-            });
+            .gap(px(12.0));
+        if !moving {
+            return ui::card().child(head).child(options.children(items));
+        }
+        ui::card()
+            .child(head)
+            .child(self.d3_folding(p, closed_line, options, items))
+    }
+
+    /// The 3D card on its way open or shut: its height between the closed
+    /// line and the options, the line fading, the options rising one after
+    /// another (going shut, the last first). Heights come from the last
+    /// frame's layout.
+    fn d3_folding(&self, p: f32, line: Div, options: Div, items: Vec<AnyElement>) -> Div {
+        let (shut, open) = self.d3_heights.get();
+        let shut = if shut > 0.0 { shut } else { 46.0 };
+        let open = if open > 0.0 { open } else { 240.0 };
+        let h = shut + (open - shut) * (p / 0.7).min(1.0);
+        let n = items.len();
+        let step = 0.3 / (n.max(2) - 1) as f32;
+        let items = items.into_iter().enumerate().map(|(i, e)| {
+            let a = ((p - 0.4 - step * i as f32) / 0.3).clamp(0.0, 1.0);
+            div()
+                .relative()
+                .top(px(6.0 * (1.0 - a)))
+                .opacity(a)
+                .child(e)
+        });
+        let heights = self.d3_heights.clone();
+        div()
+            .relative()
+            .h(px(h))
+            .overflow_hidden()
+            .on_children_prepainted(move |b, _, _| {
+                if let [l, o] = b.as_slice() {
+                    heights.set((f32::from(l.size.height), f32::from(o.size.height)));
+                }
+            })
+            .child(
+                line.absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .opacity((1.0 - p / 0.25).clamp(0.0, 1.0)),
+            )
+            .child(
+                options
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .children(items),
+            )
+    }
+
+    /// SURFACE QC below the 3D rows when the segmentation is drawn: the
+    /// colouring, its scale, the topology check and its issues, the labels
+    /// shown in 3D.
+    fn surface_qc_items(&self, cx: &mut Context<Self>, items: &mut Vec<AnyElement>) {
+        use vb_app::Coloring;
+        let v = &self.viewer;
+        let mode = v.surface_coloring();
+        let mut seg = |id: &'static str, label: &'static str, m: Coloring| {
+            ui::segment(id, label, mode == m)
+                .on_click(Self::act(cx, move |v| v.set_surface_coloring(m)))
+        };
+        items.push({
+            let (a, b, d) = (
+                seg("col-lab", "LABELS", Coloring::Labels),
+                seg("col-thick", "THICKNESS", Coloring::Thickness),
+                seg("col-curv", "CURVATURE", Coloring::Curvature),
+            );
+            ui::segmented()
+                .child(a)
+                .child(b)
+                .child(d)
+                .into_any_element()
+        });
         if let Some((lo, hi, unit)) = mode.range() {
             let rgb = |t: f32| {
                 let [r, g, b] = mode.scale(t);
@@ -2871,7 +3021,7 @@ impl VoxelBase {
                 }),
                 _ => None,
             };
-            body = body.child(
+            items.push(
                 div()
                     .flex()
                     .flex_col()
@@ -2888,7 +3038,8 @@ impl VoxelBase {
                             .child(left)
                             .children(here.map(|h| div().text_color(c(TEXT_2)).child(h)))
                             .child(right),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
         // Topology.
@@ -2916,7 +3067,7 @@ impl VoxelBase {
                 stats
             },
         );
-        body = body.child(
+        items.push(
             ui::probe(div(), ui::Probe::Region, "qc-topology")
                 .flex()
                 .flex_col()
@@ -2967,7 +3118,8 @@ impl VoxelBase {
                         .gap_y(px(4.0))
                         .text_color(c(if stale { TEXT } else { TEXT_2 }))
                         .children(stats.into_iter().map(|stat| ui::mono(stat, 10.0))),
-                ),
+                )
+                .into_any_element(),
         );
         let focus = v.focused_issue();
         let n = issues.len();
@@ -3016,10 +3168,8 @@ impl VoxelBase {
                     }),
             );
         }
-        let shown = self.surface_labels(cx);
-        ui::card()
-            .child(ui::section_head("surface qc", None))
-            .child(body.child(list).child(shown))
+        items.push(list.into_any_element());
+        items.push(self.surface_labels(cx).into_any_element());
     }
 
     /// IN 3D: which labels the 3D view shows (Surface3D2 board, option B).
@@ -4012,7 +4162,10 @@ impl VoxelBase {
         let card: Option<AnyElement> = match open {
             2 => Some(self.page(2, tool, cx)),
             3 => Some(self.page(3, layers, cx)),
-            5 => Some(self.page(5, self.qc_card(cx), cx)),
+            5 => {
+                let (card, switch) = self.qc_card(cx);
+                Some(self.page_with(5, card, Some(switch), cx))
+            }
             6 => Some(self.page(6, self.notes_card(cx), cx)),
             4 => Some(self.page(4, collab, cx)),
             8 => Some(self.page(8, self.file_card(cx), cx)),
@@ -4095,7 +4248,6 @@ impl VoxelBase {
                         cx.notify();
                     }))
             }));
-        let scroll = self.inspector_scroll.clone();
         div()
             .size_full()
             .relative()
@@ -4125,48 +4277,12 @@ impl VoxelBase {
                     // Whatever room is left: the reserve area, never a hole.
                     .child(self.reserve(cx)),
             )
-            .child({
-                // While there is more below, the fade lies over whatever
-                // is at the bottom: probed as an overlay so the lint reads
-                // what is under it as covered, not as crammed.
-                let more = f32::from(
-                    self.inspector_scroll.max_offset().height + self.inspector_scroll.offset().y,
-                ) > 0.5;
-                let fade = canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        // The scroll element has already laid out its contents
-                        // this frame, including after a resize or page change.
-                        let remaining = f32::from(scroll.max_offset().height + scroll.offset().y);
-                        let strength = (remaining / 20.0).clamp(0.0, 1.0);
-                        if strength > 0.0 {
-                            let gradient = gpui::linear_gradient(
-                                180.0,
-                                gpui::linear_color_stop(ca(INK, 0.0), 0.0),
-                                gpui::linear_color_stop(ca(INK, strength), 1.0),
-                            );
-                            window.paint_quad(gpui::fill(bounds, gradient));
-                        }
-                    },
-                )
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .h(px(20.0));
-                if more {
-                    ui::probe(div(), ui::Probe::Overlay, "inspector-fade")
-                        .absolute()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(20.0))
-                        .child(fade.size_full())
-                        .into_any_element()
-                } else {
-                    fade.into_any_element()
-                }
-            })
+            // Both edges fade wherever there is more beyond.
+            .children(ui::scroll_edges(
+                &self.inspector_scroll,
+                "inspector",
+                ui::Under::Flat(INK),
+            ))
     }
 
     fn inspector_readouts(&self, cx: &mut Context<Self>) -> Div {
@@ -4185,7 +4301,7 @@ impl VoxelBase {
             } else {
                 self.pen_card(cx).into_any_element()
             })
-            .child(self.cursor_card())
+            .child(self.cursor_card(cx))
             .child(
                 div()
                     .absolute()
@@ -4322,16 +4438,42 @@ impl VoxelBase {
 
     /// Where the crosshair is and what is under it, always in view:
     /// x y z, the value, the label and the cortical depth.
-    fn cursor_card(&self) -> Div {
+    fn cursor_card(&self, cx: &mut Context<Self>) -> Div {
         let v = &self.viewer;
         let w = v.cursor;
-        let axis = |k: &'static str, x: f64| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(ui::mono(k, 9.0).text_color(c(TEXT_4)))
-                .child(ui::dots(format!("{x:.2}"), 18.0).text_color(c(TEXT)))
+        let reduced = self.motion.reduced;
+        let glow = |i: usize| self.readout_glow[i].eased(reduced);
+        // A reading under the pointer glows (readout.glow): its figures
+        // brighten over a soft halo, its key comes up a step.
+        let hover = |i: usize, cell: Div| {
+            let key = [
+                "readout-x",
+                "readout-y",
+                "readout-z",
+                "readout-value",
+                "readout-label",
+            ][i];
+            ui::probe(cell, ui::Probe::Region, key)
+                .id(key)
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    if this.readout_glow[i].set(*over) {
+                        cx.notify();
+                    }
+                }))
+                .into_any_element()
+        };
+        let key =
+            |k: &'static str, g: f32| ui::mono(k, 9.0).text_color(ca(0xFFFFFF, 0.4 + 0.3 * g));
+        let axis = |i: usize, k: &'static str, x: f64| {
+            hover(
+                i,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(key(k, glow(i)))
+                    .child(ui::dots_glow(format!("{x:.2}"), 18.0, TEXT, glow(i))),
+            )
         };
         let row = |k: &'static str, body: AnyElement| {
             div()
@@ -4373,9 +4515,9 @@ impl VoxelBase {
             .grid_cols(3)
             .gap_x(px(8.0))
             .gap_y(px(12.0))
-            .child(axis("x", w[0]))
-            .child(axis("y", w[1]))
-            .child(axis("z", w[2]));
+            .child(axis(0, "x", w[0]))
+            .child(axis(1, "y", w[1]))
+            .child(axis(2, "z", w[2]));
         let cell = |k: &'static str, body: AnyElement| {
             div()
                 .flex()
@@ -4383,6 +4525,15 @@ impl VoxelBase {
                 .gap(px(2.0))
                 .min_w_0()
                 .child(ui::mono(k, 9.0).text_color(c(TEXT_4)))
+                .child(body)
+        };
+        let lit = |i: usize, k: &'static str, body: AnyElement| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .min_w_0()
+                .child(key(k, glow(i)))
                 .child(body)
         };
         match v.cursor_voxel() {
@@ -4403,22 +4554,30 @@ impl VoxelBase {
             Some(p) => {
                 let label = v.labels().label(p);
                 let value = v.image.value(p);
-                grid = grid.child(cell(
-                    "value",
-                    ui::dots(
-                        if value.abs() >= 100.0 {
-                            format!("{value:.0}")
-                        } else {
-                            format!("{value:.3}")
-                        },
-                        18.0,
-                    )
-                    .text_color(c(TEXT))
-                    .into_any_element(),
+                grid = grid.child(hover(
+                    3,
+                    lit(
+                        3,
+                        "value",
+                        ui::dots_glow(
+                            if value.abs() >= 100.0 {
+                                format!("{value:.0}")
+                            } else {
+                                format!("{value:.3}")
+                            },
+                            18.0,
+                            TEXT,
+                            glow(3),
+                        )
+                        .into_any_element(),
+                    ),
                 ));
                 let name =
                     if label == 0 {
-                        div().text_color(c(TEXT_4)).child("—").into_any_element()
+                        div()
+                            .text_color(ca(0xFFFFFF, 0.3 + 0.5 * glow(4)))
+                            .child("—")
+                            .into_any_element()
                     } else {
                         let [r, g, b] = v.palette.get(label).0;
                         ui::probe(div(), ui::Probe::Clip, "cursor-label")
@@ -4433,6 +4592,7 @@ impl VoxelBase {
                                 << 16)
                                 | ((g as u32) << 8)
                                 | b as u32)))
+                            .text_color(ca(0xFFFFFF, 0.85 + 0.15 * glow(4)))
                             .child(format!("{label} · {}", v.label_name(label)))
                             .into_any_element()
                     };
@@ -4444,7 +4604,7 @@ impl VoxelBase {
                     .text_size(px(12.0))
                     .child(name)
                     .into_any_element();
-                grid = grid.child(cell("label", name).col_span(2));
+                grid = grid.child(hover(4, lit(4, "label", name).col_span(2)));
                 card = card.child(grid);
                 // Only once layers are on: without them the row would
                 // only ever say "none" (board Walk 02).
@@ -5644,14 +5804,30 @@ impl Render for VoxelBase {
             window.drop_image(img).ok();
         }
         let framed = self.surface_in_layout();
+        let on_screen = !self.start && !self.panes.is_empty();
         if framed != self.surface_framed {
             self.surface_framed = framed;
             self.dirty = true;
             self.surface_dirty = true;
+            // 3D came or went: the frames glide to their new places
+            // (D3Reveal 03 A), each image drawn once at its new size and
+            // carried along.
+            if on_screen && self.last_frames.iter().any(|f| f.w > 0) {
+                self.glide_from(self.last_frames);
+            }
+        }
+        if on_screen {
+            self.d3_fold.set(self.viewer.surface.shown);
+        } else {
+            self.d3_fold.snap(self.viewer.surface.shown);
         }
         let swapping = self.swap_tick();
         self.swap_trace();
-        if (self.image_rows.moving() || self.layout_bar.moving() || swapping)
+        if (self.image_rows.moving()
+            || self.layout_bar.moving()
+            || self.d3_fold.moving()
+            || self.readout_glow.iter().any(|g| g.moving())
+            || swapping)
             && !self.motion.reduced
         {
             window.request_animation_frame();
@@ -5852,6 +6028,7 @@ impl Render for VoxelBase {
             self.raw_serial += 1;
         }
         let layout = self.layout();
+        self.last_frames = layout.frames;
         self.update_ring_backdrop(&layout);
         // DRIFT: a slow redraw while idle, and a wake-up when idleness
         // will begin (nothing else would redraw a still window).
@@ -6969,10 +7146,9 @@ fn main() -> ExitCode {
     }
     let (image_path, labels_path) = (opened.image, opened.labels);
     // Meshes alone: the 3D page (board MeshAlone 01 A).
+    // Otherwise 3D is off until asked for.
     let mesh_only = viewer.mesh_only;
-    if mesh_only {
-        viewer.surface.shown = true;
-    }
+    viewer.surface.shown = mesh_only;
     // Never block the UI on whole-volume computations.
     viewer.compute_in_background = true;
     // Never waits for the network: the session connects in the background.
@@ -7064,6 +7240,7 @@ fn main() -> ExitCode {
     let (w, h) = args.size;
     let save_override = None;
     let initial_save = args.save.clone();
+    let folders = args.folders.clone();
     let cache = args.cache.clone();
     let force_cpu = args.cpu;
     let nav = Nav {
@@ -7172,6 +7349,9 @@ fn main() -> ExitCode {
                             strip_return: None,
                             swap_glide: None,
                             surface_framed: false,
+                            last_frames: [Rect::default(); 4],
+                            d3_fold: rows::Fold::new(&vb_app::motion::D3_FOLD).closing_faster(0.6),
+                            d3_heights: Default::default(),
                             pointer: (0.0, 0.0),
                             toast_serial: 0,
                             streaming: 0,
@@ -7220,12 +7400,17 @@ fn main() -> ExitCode {
                             pins: palette::load_pins(),
                             open_section: 0,
                             inspector_scroll: gpui::ScrollHandle::new(),
+                            nav_scroll: gpui::ScrollHandle::new(),
+                            start_scroll: gpui::ScrollHandle::new(),
                             tool_more: false,
                             preferences: workspace_menu::Preferences::load(),
                             workspace_menu_open: false,
                             workspace_menu_hover: None,
                             brush_scale_hover: ui::DotHover::default(),
                             image_rows: rows::RowLens::default(),
+                            readout_glow: std::array::from_fn(|_| {
+                                rows::Fold::new(&vb_app::motion::READOUT_GLOW)
+                            }),
                             layout_bar: rows::Fold::new(&vb_app::motion::LAYOUT_BAR),
                             image_detail: Default::default(),
                             brush_scale_drag: None,
@@ -7288,6 +7473,7 @@ fn main() -> ExitCode {
                             let seg = labels.clone().map(SegChoice::File);
                             app.open_path_with(p, seg, cx);
                         }
+                        app.nav.joining = folders.clone();
                         app
                     })
                 },

@@ -1366,6 +1366,17 @@ fn topology_statistics_stay_inside_the_qc_panel() {
         );
         let (x, y) = app.settle().button("page-5").expect("QC tab").b.centre();
         let d = app.after(|a| a.click(x, y));
+        // 3D is off by default; the switch in the card's head turns it on
+        // without folding the page away (it sits over the fold strip).
+        let (x, y) = d.button("d3-show").expect("3D switch").b.centre();
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        assert!(
+            d.button("d3-show").is_some(),
+            "{lang}: the 3D switch folded the page away"
+        );
         let (x, y) = d.button("topo-run").expect("topology check").b.centre();
         let d = app.after(|a| {
             a.click(x, y);
@@ -1410,7 +1421,8 @@ fn macos_half_tile_size_keeps_the_workspace() {
     assert!(narrow.of("Region").any(|p| p.id == "compact-screen"));
     let tiled = app.after(|a| a.resize(756, 882));
     assert!(!tiled.of("Region").any(|p| p.id == "compact-screen"));
-    assert_eq!(tiled.of("Image").count(), 4);
+    // 1+2: 3D is off until asked for.
+    assert_eq!(tiled.of("Image").count(), 3);
     report(lint(&tiled, "macOS half-tile dimensions"));
 }
 
@@ -1433,7 +1445,8 @@ fn a_fold_turns_round_cleanly() {
         a.resize(1200, 800);
     });
     problems.extend(lint(&back, "turned round"));
-    if back.of("Region").any(|p| p.id == "compact-screen") || back.of("Image").count() != 4 {
+    // Three views: 3D is off until asked for.
+    if back.of("Region").any(|p| p.id == "compact-screen") || back.of("Image").count() != 3 {
         problems.push("a fold turned round must end on the workspace".into());
     }
     let small = app.after(|a| a.resize(660, 560));
@@ -1443,8 +1456,8 @@ fn a_fold_turns_round_cleanly() {
     }
     let big = app.after(|a| a.resize(1200, 800));
     problems.extend(lint(&big, "unfolded"));
-    if big.of("Image").count() != 4 {
-        problems.push("the workspace must come back with its four views".into());
+    if big.of("Image").count() != 3 {
+        problems.push("the workspace must come back with its three views".into());
     }
     report(problems);
 }
@@ -2630,6 +2643,48 @@ fn motion_traces() {
             problems.push("layout.bar: no layout bar in the header".into());
         }
     }
+    // 3D turned on and off (D3Reveal 01 A): the 3D card's options open on
+    // their spring, shut on a stiffer one; the frames make room (03 A).
+    scene(
+        "d3.fold",
+        &|a: &App| a.key("s"),
+        &m::D3_FOLD,
+        &[("d3-fold", "p")],
+        4,
+    );
+    t.run(16);
+    // Shutting runs on a spring settling in 0.6 of the card's length.
+    let shut = m::Spec {
+        beats: m::D3_FOLD.beats * 0.6,
+        ..m::D3_FOLD
+    };
+    scene(
+        "d3.unfold",
+        &|a: &App| a.key("s"),
+        &shut,
+        &[("d3-fold", "p")],
+        4,
+    );
+    t.run(16);
+    // A reading of the cursor card glows under the pointer (readout.glow).
+    {
+        let d = t.app.settle();
+        if let Some(b) = d.of("Region").find(|p| p.id == "readout-x").map(|p| p.b) {
+            let (x, y) = b.centre();
+            scene(
+                "readout.glow",
+                &|a: &App| a.move_to(x, y),
+                &m::READOUT_GLOW,
+                &[("readout-glow", "p")],
+                4,
+            );
+            park(&t.app);
+            t.app.settle();
+            t.run(48);
+        } else {
+            problems.push("readout.glow: no x reading on the cursor card".into());
+        }
+    }
     // A view's strip carried onto the large frame (SwapMotion A): picked
     // up, over a target, put back on nothing, dropped (the frames glide).
     // The clock stands still here: the layout bar opens only as frames
@@ -3812,6 +3867,26 @@ fn a_map_on_the_surface() {
         // 3D into the large frame (board MainView B): 1+3, drag its strip
         // onto the large view; then SINGLE is a page of 3D alone.
         let area = |p: &Probe| p.b.w * p.b.h;
+        // 3D is off until asked for: its switch on the 3D page (S here
+        // belongs to the stat layer's card, which flips its sign).
+        let d = app.after(|a| a.rest());
+        if !d.of("Image").any(|p| p.id == "image-3d") {
+            match d.button("page-5").map(|p| p.b.centre()) {
+                Some((x, y)) => {
+                    let d = app.after(|a| a.click(x, y));
+                    match d.button("d3-show").map(|p| p.b.centre()) {
+                        Some((x, y)) => {
+                            app.after(|a| {
+                                a.click(x, y);
+                                a.rest();
+                            });
+                        }
+                        None => problems.push(format!("{ctx}: no 3D switch on the QC page")),
+                    }
+                }
+                None => problems.push(format!("{ctx}: no QC page")),
+            }
+        }
         if !app.pick_layout("1+3") {
             problems.push(format!("{ctx}: no 1+3 in the layout bar"));
             continue;
@@ -4141,4 +4216,81 @@ fn meshes_alone() {
         }
     }
     report(problems);
+}
+
+/// Screenshots of several folders in the sidebar (board Folders), for a
+/// person (`VB_GALLERY=<dir>`; not a check): two folders, a tree of
+/// subfolders with DICOM studies, a folded section, one unloaded.
+#[test]
+fn folders_gallery() {
+    let Some(out) = std::env::var_os("VB_GALLERY").map(PathBuf::from) else {
+        return;
+    };
+    if !enabled() {
+        return;
+    }
+    std::fs::create_dir_all(&out).unwrap();
+    use vb_app::dicom::testdata::stack;
+    let dir = scratch("gallery-folders");
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    // A plain folder: a file at its root, nested subfolders, DICOM in two.
+    let qa = dir.join("format-qa");
+    for f in [
+        "T1w.nii.gz",
+        "compression/raw/raw_t1.nii.gz",
+        "compression/rle/rle_t1.nii.gz",
+        "reference/ax/axasc35/ax_t1.nii.gz",
+    ] {
+        let p = qa.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        vb_core::nifti::write_volume(&p, &img).unwrap();
+    }
+    stack(&qa.join("dicom/ax/axasc35"), "1.2.3.2", 2, "ax_asc_35");
+    stack(&qa.join("dicom/cor/corasc35"), "1.2.3.3", 3, "cor_asc_35");
+    // A second folder with two images.
+    let other = dir.join("study-b");
+    for f in ["sub-02_T1w.nii.gz", "sub-02_T2w.nii.gz"] {
+        let p = other.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        vb_core::nifti::write_volume(&p, &img).unwrap();
+    }
+    for lang in ["zh", "en"] {
+        let run = scratch_lang(&format!("gallery-folders-run-{lang}"), lang);
+        let app = App::launch(
+            (1440, 900),
+            &[qa.to_str().unwrap(), other.to_str().unwrap()],
+            &run,
+        );
+        let save = |app: &App, name: &str| {
+            app.settle();
+            app.capture()
+                .save_png(out.join(format!("{name}-{lang}.png")))
+                .unwrap();
+        };
+        // The second folder joins once the first is open.
+        for _ in 0..20 {
+            if app.settle().button("folder-1").is_some() {
+                break;
+            }
+            if app.settle().button("nav-add-folder").is_none() {
+                app.after(|a| a.key("grave"));
+            }
+        }
+        save(&app, "folders-two");
+        let open = |app: &App, id: &str| {
+            let d = app.settle();
+            if let Some(b) = d.button(id).map(|p| p.b) {
+                let (x, y) = b.centre();
+                app.after(|a| a.click(x, y));
+            }
+        };
+        open(&app, "grp-dicom");
+        open(&app, "grp-compression");
+        save(&app, "folders-tree");
+        open(&app, "folder-1");
+        save(&app, "folders-folded");
+        open(&app, "folder-unload-1");
+        save(&app, "folders-unloaded");
+        drop(app);
+    }
 }

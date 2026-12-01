@@ -83,6 +83,18 @@ pub fn open_entry(
             .map(|s| s.path.as_path());
         let labels = labels.or(default.filter(|_| auto_labels));
         let mut warnings = Vec::new();
+        if entry
+            .and_then(|e| e.dicom.as_ref())
+            .is_some_and(|s| s.unplaced)
+        {
+            warnings.push(
+                crate::i18n::tr(
+                    "这个影像没有空间信息：按 1 mm 方格摆放，和别的影像对不齐。",
+                    "This image has no position in space: it is laid on a 1 mm grid and does not line up with other images.",
+                )
+                .to_owned(),
+            );
+        }
         let mut used = None;
         let segmentation = labels.and_then(|p| match vb_core::nifti::read_labels(p) {
             Ok(label)

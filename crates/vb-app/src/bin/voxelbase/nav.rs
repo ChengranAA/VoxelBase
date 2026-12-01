@@ -40,7 +40,22 @@ struct OpenedWorkspace {
 
 #[derive(Default)]
 pub(crate) struct Nav {
+    /// The folder of the open image (board Folders: several folders sit
+    /// in the sidebar; the one holding the open image is this one).
     pub ws: Option<Workspace>,
+    /// The other open folders.
+    pub more: Vec<Workspace>,
+    /// Every open folder's root, in sidebar order.
+    pub order: Vec<PathBuf>,
+    /// Folders whose section is folded.
+    pub folded: BTreeSet<PathBuf>,
+    /// The folder being unloaded, once the image that replaces its own
+    /// is open.
+    pub unloading: Option<PathBuf>,
+    /// Folders from the command line, joining once the first is open.
+    pub joining: Vec<PathBuf>,
+    /// The image last open in each folder.
+    pub last: std::collections::BTreeMap<PathBuf, PathBuf>,
     pub open: bool,
     pub drawer_run: Option<DrawerRun>,
     /// Expanded groups (subjects / folders).
@@ -157,6 +172,10 @@ fn status_ink(s: u8) -> vb_app::dots::Ink {
 /// Per-subject (or per-image) progress dots per row in the navigator head:
 /// as many 7 px dots, 5 px apart, as fit the drawer's content width.
 const HEAD_CELLS: usize = 22;
+/// Characters of a group title, and of a study's description under it,
+/// that fit beside the status dots in the 300 px drawer.
+pub(crate) const GROUP_CHARS: usize = 22;
+pub(crate) const STUDY_CHARS: usize = 28;
 
 impl VoxelBase {
     /// The open image's index in the workspace.
@@ -167,9 +186,14 @@ impl VoxelBase {
 
     /// Indices of images that pass the filter, in tree order.
     fn visible(&self) -> Vec<usize> {
-        let Some(ws) = &self.nav.ws else {
-            return Vec::new();
-        };
+        match &self.nav.ws {
+            Some(ws) => self.visible_in(ws),
+            None => Vec::new(),
+        }
+    }
+
+    /// Indices of a folder's images that pass the filter.
+    pub(crate) fn visible_in(&self, ws: &Workspace) -> Vec<usize> {
         let terms: Vec<String> = self
             .nav
             .query
@@ -276,11 +300,13 @@ impl VoxelBase {
     }
 
     fn start_open(&mut self, path: PathBuf, seg: SegChoice, cx: &mut Context<Self>) {
+        // In any open folder (board Folders).
         let entry = self
             .nav
             .ws
-            .as_ref()
-            .and_then(|ws| ws.find(&path).map(|i| ws.images[i].clone()));
+            .iter()
+            .chain(&self.nav.more)
+            .find_map(|ws| ws.find(&path).map(|i| ws.images[i].clone()));
         let progress = Arc::new(AtomicU32::new(0));
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, cache, prog) = (path.clone(), self.cache.clone(), progress.clone());
@@ -377,17 +403,16 @@ impl VoxelBase {
                 if let Some(ws) = workspace
                     && (document.is_ok() || self.start)
                 {
-                    if self
-                        .nav
-                        .ws
-                        .as_ref()
-                        .is_none_or(|current| current.root != ws.root || current.kind != ws.kind)
-                    {
-                        self.nav.query.clear();
-                        self.nav.filter = 0;
-                        self.nav.expanded.clear();
+                    self.take_workspace(ws);
+                }
+                if document.is_ok() {
+                    self.follow_image(&requested);
+                    let joining = std::mem::take(&mut self.nav.joining);
+                    if !joining.is_empty() {
+                        self.join_folders(joining, cx);
                     }
-                    self.nav.ws = Some(ws);
+                } else {
+                    self.nav.unloading = None;
                 }
                 match document {
                     Ok((viewer, backend)) => {
@@ -426,6 +451,12 @@ impl VoxelBase {
         self.warm_start_slices = None;
         let mut viewer = o.viewer;
         viewer.compute_in_background = true;
+        // 3D is off until asked for (S, or the 3D card's switch), opening
+        // a segmentation included; once turned on it stays on for the next
+        // image. Meshes alone are the 3D page.
+        let had_image = self.image_path.is_some() && !self.viewer.mesh_only;
+        viewer.surface.shown =
+            viewer.mesh_only || (!start && had_image && self.viewer.surface.shown);
         // From meshes alone to an image under them (board MeshAlone 02 A):
         // the 3D camera stays, and the layout comes back to 1+3.
         let from_meshes = self.viewer.mesh_only && !viewer.mesh_only && !start;
@@ -557,10 +588,7 @@ impl VoxelBase {
         self.composing = None;
         self.menu = None;
         self.ask = None;
-        if let Some(i) = self.current_entry() {
-            let key = self.group_key(i);
-            self.nav.expanded.insert(key);
-        }
+        self.expand_to_current();
         self.dirty = true;
         self.restore_laid(cx);
         if !start {
@@ -579,16 +607,6 @@ impl VoxelBase {
             self.ensure_watch(cx);
         }
         cx.notify();
-    }
-
-    fn group_key(&self, i: usize) -> String {
-        let ws = self.nav.ws.as_ref().unwrap();
-        let e = &ws.images[i];
-        if ws.is_bids() {
-            e.subject.clone()
-        } else {
-            e.group.clone()
-        }
     }
 
     /// The 08 FILE page for the open image.
@@ -875,9 +893,29 @@ impl VoxelBase {
         let Some(ws) = &self.nav.ws else {
             return panel.child(self.nav_empty(cx));
         };
+        // Folders dropped on the sidebar join it (board Folders 04); files
+        // open as anywhere else.
+        let panel = panel.on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+            let dirs: Vec<PathBuf> = paths
+                .paths()
+                .iter()
+                .filter(|p| p.is_dir())
+                .cloned()
+                .collect();
+            if !dirs.is_empty() && dirs.len() == paths.paths().len() {
+                cx.stop_propagation();
+                this.join_folders(dirs, cx);
+            }
+        }));
         let current = self.current_entry();
-        let bids = ws.is_bids();
-        let (n, labelled, edited) = ws.progress();
+        // Several folders (board Folders 01 A): the head counts them all.
+        let open: Vec<&Workspace> = self.folders().into_iter().map(|(_, w, _)| w).collect();
+        let several = open.len() > 1;
+        let bids = ws.is_bids() && !several;
+        let (n, labelled, edited) = open
+            .iter()
+            .map(|w| w.progress())
+            .fold((0, 0, 0), |a, p| (a.0 + p.0, a.1 + p.1, a.2 + p.2));
         let groups = ws.groups();
 
         // Head: kind, name, path, counts, progress dots, filter.
@@ -902,7 +940,10 @@ impl VoxelBase {
                 })
                 .collect()
         } else {
-            ws.images.iter().map(|e| status_ink(status(e))).collect()
+            open.iter()
+                .flat_map(|w| &w.images)
+                .map(|e| status_ink(status(e)))
+                .collect()
         };
         let filter_field = ui::probe_button(div(), "nav-filter")
             .id("nav-filter")
@@ -978,7 +1019,11 @@ impl VoxelBase {
                     cx.notify();
                 }))
         });
-        let todo = ws.images.iter().filter(|e| status(e) < 2).count();
+        let todo = open
+            .iter()
+            .flat_map(|w| &w.images)
+            .filter(|e| status(e) < 2)
+            .count();
         let tab = |id: &'static str, label: String, k: u8| {
             ui::segment(id, &label, self.nav.filter == k).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
@@ -1005,6 +1050,13 @@ impl VoxelBase {
                     .child(ui::mono("files", 11.0))
                     .child(div().flex_1())
                     .child(match &ws.kind {
+                        _ if several => ui::mono("folders", 9.0)
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(3.0))
+                            .border_1()
+                            .border_color(line(0.24))
+                            .text_color(c(TEXT)),
                         Kind::Bids { .. } => ui::mono("bids", 9.0)
                             .px(px(6.0))
                             .py(px(2.0))
@@ -1034,7 +1086,11 @@ impl VoxelBase {
                     .text_color(c(TEXT))
                     .max_h(px(38.0))
                     .overflow_hidden()
-                    .child(ws.title()),
+                    .child(if several {
+                        format!("{} {}", open.len(), self.tr("个文件夹", "folders"))
+                    } else {
+                        ws.title()
+                    }),
             )
             .child(
                 div()
@@ -1042,7 +1098,14 @@ impl VoxelBase {
                     .text_size(px(10.0))
                     .text_color(c(TEXT_4))
                     .overflow_hidden()
-                    .child(short_path(&ws.root)),
+                    .child(if several {
+                        open.iter()
+                            .map(|w| w.title())
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    } else {
+                        short_path(&ws.root)
+                    }),
             )
             .child(
                 div()
@@ -1083,14 +1146,207 @@ impl VoxelBase {
         let filtered = self.nav.filter != 0 || !self.nav.query.is_empty();
         let mut tree = ui::probe(div(), ui::Probe::Scroll, "nav-tree")
             .id("nav-tree")
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.nav_scroll)
             .px(px(8.0))
             .py(px(6.0))
             .flex()
             .flex_col()
             .gap(px(2.0));
+        let folders = self.folders();
+        let several = folders.len() > 1;
+        for (slot, fws, active) in folders {
+            let vis: BTreeSet<usize> = if active {
+                visible.clone()
+            } else {
+                self.visible_in(fws).into_iter().collect()
+            };
+            if several {
+                if vis.is_empty() && filtered {
+                    continue;
+                }
+                tree = tree.child(self.folder_head(fws, slot, active, cx));
+                if self.nav.folded.contains(&fws.root) && !filtered {
+                    continue;
+                }
+            }
+            let cur = if active { current } else { None };
+            tree = tree.child(if fws.is_tree() {
+                self.tree_rows(fws, slot, active, &vis, filtered, cur, cx)
+            } else {
+                self.flat_rows(fws, slot, active, &vis, filtered, cur, elapsed, cx)
+            });
+        }
+        tree = tree.child(self.add_folder_row(cx));
+
+        // Foot.
+        // Inside the workspace: relative; beside it (DICOM → P0142-voxelbase):
+        // `../P0142-voxelbase`; elsewhere (the config folder) the short path.
+        let save_rel = self
+            .save_path
+            .parent()
+            .map(|p| {
+                if let Ok(r) = p.strip_prefix(&ws.root) {
+                    r.display().to_string()
+                } else if let Some(r) = ws.root.parent().and_then(|up| p.strip_prefix(up).ok()) {
+                    format!("../{}", r.display())
+                } else {
+                    short_path(p)
+                }
+            })
+            .unwrap_or_default();
+        // The opened folder itself by its name, not `./`.
+        let save_rel = if save_rel.is_empty() {
+            ws.root
+                .file_name()
+                .map_or_else(|| ".".into(), |n| n.to_string_lossy().to_string())
+        } else {
+            save_rel
+        };
+        let foot_btn = |id: &'static str, label: &'static str| {
+            ui::raised(id, 4.0)
+                .h(px(28.0))
+                .px(px(10.0))
+                .flex()
+                .items_center()
+                .text_color(c(TEXT))
+                .child(ui::mono(label, 10.0))
+        };
+        let foot =
+            div()
+                .flex_none()
+                .px(px(14.0))
+                .py(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .border_t_1()
+                .border_color(line(0.08))
+                .child(
+                    div()
+                        .id("nav-saves")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(ui::mono("saves to", 10.0).flex_none().text_color(c(TEXT_4)))
+                        // A long path ends in an ellipsis, on purpose.
+                        .child(
+                            ui::probe(div(), ui::Probe::Clip, "nav-saves-path")
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .font_family(ui::MONO)
+                                .text_size(px(10.0))
+                                .text_color(c(TEXT_2))
+                                .child(format!("{save_rel}/")),
+                        )
+                        .when(ws.skipped > 0, |d| {
+                            d.child(
+                                ui::mono(format!("{} skipped", ws.skipped), 10.0)
+                                    .flex_none()
+                                    .text_color(c(TEXT_4)),
+                            )
+                        })
+                        // One folder, no section head: its × lives here
+                        // (board Folders 05).
+                        .when(!several, |d| {
+                            let root = ws.root.clone();
+                            d.child(super::folders::unload_button("nav-unload".into()).on_click(
+                                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.unload_folder(root.clone(), cx);
+                                }),
+                            ))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(foot_btn("nav-open", "open folder").on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.open_folder(cx)),
+                        ))
+                        .child(foot_btn("nav-rescan", "rescan").on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.rescan();
+                                cx.notify();
+                            },
+                        )))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(4.0))
+                                .child(ui::mono("⌘↑↓", 10.0).text_color(c(TEXT)))
+                                .child(ui::mono("prev/next", 10.0).text_color(c(TEXT_4))),
+                        ),
+                );
+        // A single file (board Empty, 02 A): say why, and fill the rest
+        // Both edges fade wherever there is more beyond.
+        let tree = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(tree)
+            .children(ui::scroll_edges(
+                &self.nav_scroll,
+                "nav-tree",
+                ui::Under::Flat(ui::FROSTED),
+            ));
+        // with the reserve's dots instead of leaving a blank column.
+        if ws.images.len() == 1 && !filtered && !several {
+            let note = div()
+                .flex_none()
+                .px(px(16.0))
+                .pb(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(c(TEXT_3))
+                        .child(ui::prose(self.tr(
+                            "同一文件夹里没有其他影像。",
+                            "No other images in this folder.",
+                        ))),
+                )
+                .child(ui::mono("⇧⌘O  open folder", 10.0).text_color(c(TEXT_4)));
+            return panel
+                .child(head)
+                .child(tree.flex_none())
+                .child(note)
+                .child(self.reserve_field("nav-reserve", cx))
+                .child(foot);
+        }
+        panel.child(head).child(tree).child(foot)
+    }
+
+    /// A folder's rows as groups: BIDS subjects, FreeSurfer parts.
+    #[allow(clippy::too_many_arguments)]
+    fn flat_rows(
+        &self,
+        ws: &Workspace,
+        slot: usize,
+        active: bool,
+        visible: &BTreeSet<usize>,
+        filtered: bool,
+        current: Option<usize>,
+        elapsed: Option<f64>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let bids = ws.is_bids();
+        let groups = ws.groups();
+        let parked = (!active).then_some(slot);
+        let tag = if active {
+            String::new()
+        } else {
+            format!("f{slot}-")
+        };
+        let mut tree = div().flex_none().flex().flex_col().gap(px(2.0));
         let animation = elapsed.map(|t| {
             let fade = vb_app::ease::LEAVE;
             let beat = vb_app::rhythm::TEMPO.beat();
@@ -1111,18 +1367,42 @@ impl VoxelBase {
             if shown.is_empty() {
                 continue;
             }
-            let expanded = filtered || self.nav.expanded.contains(key) || groups.len() == 1;
-            let k2 = key.clone();
-            let title = if bids && key.is_empty() {
-                "unassigned".to_string()
+            // Files in the opened folder itself: at the top, no title
+            // (board FolderRows 01 A).
+            let fkey = super::folders::fold_key(&ws.root, key);
+            let at_root = !bids && idx.iter().all(|&i| vb_app::files::at_root(&ws.images[i]));
+            let expanded =
+                at_root || filtered || self.nav.expanded.contains(&fkey) || groups.len() == 1;
+            let k2 = fkey.clone();
+            // A study: `STUDY · date` on the line, its description under it
+            // in grey (board FolderRows 02 B). Both cut to fit, never
+            // past the drawer's edge.
+            let study = idx
+                .iter()
+                .all(|&i| ws.images[i].dicom.is_some())
+                .then(|| ws.images[idx[0]].dicom.as_ref().map(|s| s.study.clone()))
+                .flatten();
+            let (title, subtitle) = if bids && key.is_empty() {
+                ("unassigned".to_string(), None)
             } else if bids {
-                format!("sub-{key}")
-            } else if idx.iter().all(|&i| ws.images[i].dicom.is_some()) {
-                key.clone()
-            } else if key.is_empty() {
-                "./".to_string()
+                (format!("sub-{key}"), None)
+            } else if let Some(study) = &study {
+                let date = vb_app::dicom::Study {
+                    description: String::new(),
+                    ..study.clone()
+                }
+                .label();
+                (
+                    date,
+                    Some(study.description.clone()).filter(|d| !d.is_empty()),
+                )
             } else {
-                format!("{key}/")
+                (format!("{key}/"), None)
+            };
+            let title = ui::elide_middle(&title, GROUP_CHARS);
+            let full = match &subtitle {
+                Some(d) => format!("{title} · {d}"),
+                None => title.clone(),
             };
             let sessions: BTreeSet<&str> =
                 idx.iter().map(|&i| ws.images[i].session.as_str()).collect();
@@ -1163,42 +1443,68 @@ impl VoxelBase {
                 marks.form = Some(forms);
             }
             group_row += 1;
-            tree = tree.child(
-                ui::hit(SharedId(format!("grp-{key}")))
-                    .h(px(30.0))
-                    .px(px(6.0))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.0))
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(line(0.05)))
-                    .child(ui::icon_rotated(
-                        "chev",
-                        10.0,
-                        c(TEXT_3),
-                        if expanded {
-                            std::f32::consts::FRAC_PI_2
-                        } else {
-                            0.0
-                        },
-                    ))
-                    .child(ui::mono(title, 11.0).text_color(c(TEXT)))
-                    .when(bids && sessions.len() > 1, |d| {
-                        d.child(
-                            ui::mono(format!("{} ses", sessions.len()), 10.0).text_color(c(TEXT_4)),
+            if at_root {
+                // Rows only.
+            } else {
+                tree = tree.child(
+                    ui::hit(SharedId(format!("grp-{tag}{key}")))
+                        .min_h(px(30.0))
+                        .py(px(4.0))
+                        .px(px(6.0))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(8.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(line(0.05)))
+                        .child(ui::icon_rotated(
+                            "chev",
+                            10.0,
+                            c(TEXT_3),
+                            if expanded {
+                                std::f32::consts::FRAC_PI_2
+                            } else {
+                                0.0
+                            },
+                        ))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("grp-title-{tag}{key}")))
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(ui::mono(title, 11.0).text_color(c(TEXT)))
+                                .when_some(subtitle, |d, sub| {
+                                    d.child(
+                                        ui::mono(ui::elide_middle(&sub, STUDY_CHARS), 9.0)
+                                            .text_color(c(TEXT_3)),
+                                    )
+                                })
+                                .tooltip(move |_, cx| {
+                                    cx.new(|_| ui::Tip(full.clone().into(), "".into())).into()
+                                }),
                         )
-                    })
-                    .child(div().flex_1())
-                    .child(ui::field(marks).gap(3.0))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if !this.nav.expanded.remove(&k2) {
-                            this.nav.expanded.insert(k2.clone());
-                        }
-                        cx.notify();
-                    })),
-            );
+                        .when(bids && sessions.len() > 1, |d| {
+                            d.child(
+                                ui::mono(format!("{} ses", sessions.len()), 10.0)
+                                    .text_color(c(TEXT_4)),
+                            )
+                        })
+                        // The title is the only thing that grows (a spacer
+                        // here took half its room).
+                        .child(ui::field(marks).gap(3.0))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if !this.nav.expanded.remove(&k2) {
+                                this.nav.expanded.insert(k2.clone());
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
             if !expanded {
                 continue;
             }
@@ -1248,126 +1554,14 @@ impl VoxelBase {
                     );
                     last_sub = Some(sub);
                 }
-                tree = tree.child(self.file_row(i, e, current == Some(i), cx));
+                tree = tree.child(self.file_row(i, e, current == Some(i), parked, cx));
                 if current == Some(i) {
                     tree = tree.child(self.seg_choices(e, cx));
                 }
             }
         }
 
-        // Foot.
-        // Inside the workspace: relative; beside it (DICOM → P0142-voxelbase):
-        // `../P0142-voxelbase`; elsewhere (the config folder) the short path.
-        let save_rel = self
-            .save_path
-            .parent()
-            .map(|p| {
-                if let Ok(r) = p.strip_prefix(&ws.root) {
-                    r.display().to_string()
-                } else if let Some(r) = ws.root.parent().and_then(|up| p.strip_prefix(up).ok()) {
-                    format!("../{}", r.display())
-                } else {
-                    short_path(p)
-                }
-            })
-            .unwrap_or_default();
-        let save_rel = if save_rel.is_empty() {
-            ".".to_string()
-        } else {
-            save_rel
-        };
-        let foot_btn = |id: &'static str, label: &'static str| {
-            ui::raised(id, 4.0)
-                .h(px(28.0))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .text_color(c(TEXT))
-                .child(ui::mono(label, 10.0))
-        };
-        let foot =
-            div()
-                .flex_none()
-                .px(px(14.0))
-                .py(px(10.0))
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .border_t_1()
-                .border_color(line(0.08))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(6.0))
-                        .overflow_hidden()
-                        .child(ui::mono("saves to", 10.0).text_color(c(TEXT_4)))
-                        .child(
-                            div()
-                                .font_family(ui::MONO)
-                                .text_size(px(10.0))
-                                .text_color(c(TEXT_2))
-                                .child(format!("{save_rel}/")),
-                        )
-                        .when(ws.skipped > 0, |d| {
-                            d.child(div().flex_1()).child(
-                                ui::mono(format!("{} skipped", ws.skipped), 10.0)
-                                    .flex_none()
-                                    .text_color(c(TEXT_4)),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(foot_btn("nav-open", "open folder").on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.open_folder(cx)),
-                        ))
-                        .child(foot_btn("nav-rescan", "rescan").on_click(cx.listener(
-                            |this, _: &ClickEvent, _, cx| {
-                                this.rescan();
-                                cx.notify();
-                            },
-                        )))
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(4.0))
-                                .child(ui::mono("⌘↑↓", 10.0).text_color(c(TEXT)))
-                                .child(ui::mono("prev/next", 10.0).text_color(c(TEXT_4))),
-                        ),
-                );
-        // A single file (board Empty, 02 A): say why, and fill the rest
-        // with the reserve's dots instead of leaving a blank column.
-        if ws.images.len() == 1 && !filtered {
-            let note = div()
-                .flex_none()
-                .px(px(16.0))
-                .pb(px(10.0))
-                .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(17.0))
-                        .text_color(c(TEXT_3))
-                        .child(ui::prose(self.tr(
-                            "同一文件夹里没有其他影像。",
-                            "No other images in this folder.",
-                        ))),
-                )
-                .child(ui::mono("⇧⌘O  open folder", 10.0).text_color(c(TEXT_4)));
-            return panel
-                .child(head)
-                .child(tree.flex_none())
-                .child(note)
-                .child(self.reserve_field("nav-reserve", cx))
-                .child(foot);
-        }
-        panel.child(head).child(tree).child(foot)
+        tree
     }
 
     /// A BIDS row's entities, those shared by every sibling (same subject,
@@ -1400,13 +1594,20 @@ impl VoxelBase {
         if telling.is_empty() { all } else { telling }
     }
 
-    fn file_row(
+    /// A file's row; `parked`: the slot of the folder it is in, when that
+    /// is not the open image's folder (it only opens; no menu).
+    pub(crate) fn file_row(
         &self,
         i: usize,
         e: &Entry,
         current: bool,
+        parked: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let tag = match parked {
+            Some(slot) => format!("f{slot}-{i}"),
+            None => i.to_string(),
+        };
         let opening = self
             .nav
             .opening
@@ -1430,8 +1631,8 @@ impl VoxelBase {
         // end; the sentence is in the tooltip (and on the 08 FILE page).
         let issue = e.issue().cloned();
         let path = e.path.clone();
-        let mut row = ui::hit(SharedId(format!("file-{i}")))
-            .group(SharedString::from(format!("file-{i}")))
+        let mut row = ui::hit(SharedId(format!("file-{tag}")))
+            .group(SharedString::from(format!("file-{tag}")))
             .ml(px(18.0))
             .min_h(px(32.0))
             .px(px(10.0))
@@ -1464,15 +1665,38 @@ impl VoxelBase {
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
-                        .whitespace_nowrap()
+                        .line_clamp(1)
                         .text_ellipsis()
                         .text_size(px(13.0))
                         .child(title.clone()),
                 )
+                // A copy of a series that lies in several folders: which
+                // folder, in grey (board FolderRows 03).
+                .when_some(e.dicom.as_ref().and_then(|s| s.folder.clone()), |d, f| {
+                    d.child(
+                        ui::mono(ui::elide_middle(&f, 14), 9.0)
+                            .flex_none()
+                            .text_color(if current { ca(INK, 0.45) } else { c(TEXT_4) }),
+                    )
+                })
                 .child(
                     ui::mono(detail.clone(), 10.0)
                         .flex_none()
                         .text_color(if current { ca(INK, 0.6) } else { c(TEXT_3) }),
+                )
+                // One volume of several in a file (MAG, PHASE), or an image
+                // with no place in space (board FolderRows 03, 04 A).
+                .when_some(
+                    e.dicom
+                        .as_ref()
+                        .and_then(|s| s.part.or(s.unplaced.then_some("NO SPACE"))),
+                    |d, word| {
+                        d.child(ui::mono(word, 9.0).flex_none().text_color(if current {
+                            ca(INK, 0.6)
+                        } else {
+                            c(TEXT_3)
+                        }))
+                    },
                 )
             })
             .when(!dicom_row, |d| {
@@ -1514,30 +1738,40 @@ impl VoxelBase {
                 .flex_none()
                 .text_color(c(TEXT))
                 .opacity(0.0)
-                .group_hover(SharedString::from(format!("file-{i}")), |s| s.opacity(1.0))
+                .group_hover(SharedString::from(format!("file-{tag}")), |s| {
+                    s.opacity(1.0)
+                })
                 .into_any_element(),
             })
             // The secondary menu: ⋯ on hover (and on the open row).
-            .child(
-                ui::hit(SharedId(format!("file-more-{i}")))
-                    .flex_none()
-                    .w(px(20.0))
-                    .h(px(20.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(3.0))
-                    .cursor_pointer()
-                    .opacity(if current { 0.7 } else { 0.0 })
-                    .group_hover(SharedString::from(format!("file-{i}")), |s| s.opacity(1.0))
-                    .hover(|s| s.bg(line(0.12)))
-                    .child(ui::mono("⋯", 12.0))
-                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        let p = ev.position();
-                        this.open_file_menu(i, (f32::from(p.x) + 6.0, f32::from(p.y) - 8.0), cx);
-                    })),
-            );
+            .when(parked.is_none(), |d| {
+                d.child(
+                    ui::hit(SharedId(format!("file-more-{i}")))
+                        .flex_none()
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(3.0))
+                        .cursor_pointer()
+                        .opacity(if current { 0.7 } else { 0.0 })
+                        .group_hover(SharedString::from(format!("file-{tag}")), |s| {
+                            s.opacity(1.0)
+                        })
+                        .hover(|s| s.bg(line(0.12)))
+                        .child(ui::mono("⋯", 12.0))
+                        .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            let p = ev.position();
+                            this.open_file_menu(
+                                i,
+                                (f32::from(p.x) + 6.0, f32::from(p.y) - 8.0),
+                                cx,
+                            );
+                        })),
+                )
+            });
         row = row.child(line1);
         if let Some(p) = opening {
             // Dot progress bar while converting into the brick cache.
@@ -1555,7 +1789,9 @@ impl VoxelBase {
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     // The whole sentence on the 08 FILE page.
-                    if let Some(ws) = &this.nav.ws {
+                    if parked.is_none()
+                        && let Some(ws) = &this.nav.ws
+                    {
                         let e = &ws.images[i];
                         this.file_info =
                             Some(vb_app::fileinfo::describe(Some(ws), Some(e), &e.path, None));
@@ -1588,6 +1824,9 @@ impl VoxelBase {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    if parked.is_some() {
+                        return;
+                    }
                     this.open_file_menu(
                         i,
                         (
@@ -1607,6 +1846,14 @@ impl VoxelBase {
         let opens = e.class.opens();
         let table = e.class == vb_app::files::Class::Table;
         row.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            // In another open folder: it opens, and that folder becomes
+            // the image's own (board Folders).
+            if parked.is_some() {
+                if opens {
+                    this.request_open(path.clone(), SegChoice::Default, cx);
+                }
+                return;
+            }
             // ⌘-click: the file joins the side-by-side grid or leaves it
             // (board Volume3D 03 C).
             if ev.modifiers().platform && opens && this.subjects_pick(i, cx) {
@@ -1641,7 +1888,7 @@ impl VoxelBase {
     /// current one's name ("not loaded" when none), and under it, when
     /// opened, the candidates (✓ current, × takes one off), then "load
     /// another…" and "new blank".
-    fn seg_choices(&self, e: &Entry, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn seg_choices(&self, e: &Entry, cx: &mut Context<Self>) -> Div {
         // (name, source tag, path)
         let mut options: Vec<(String, String, PathBuf)> = e
             .segmentations
@@ -2183,6 +2430,7 @@ impl VoxelBase {
                                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                             this.nav.guard = None;
                                             this.nav.pending_layers = None;
+                                            this.nav.unloading = None;
                                             cx.notify();
                                         })),
                                 ),

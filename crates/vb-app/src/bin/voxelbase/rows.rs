@@ -178,13 +178,33 @@ impl<const N: usize> RowLens<N> {
 pub(super) struct Fold {
     spring: Spring,
     w: f64,
+    /// Stiffness on the way shut (the same as `w` unless set).
+    close_w: f64,
 }
 
 impl Fold {
     pub(super) fn new(spec: &vb_app::motion::Spec) -> Self {
+        let w = stiffness(spec.secs());
         Self {
             spring: Spring::rest(Instant::now()),
-            w: stiffness(spec.secs()),
+            w,
+            close_w: w,
+        }
+    }
+
+    /// Shut faster than it opens: a run from open settles in `fraction`
+    /// of the card's length. Turning round keeps position and speed.
+    pub(super) fn closing_faster(mut self, fraction: f64) -> Self {
+        self.close_w = self.w / fraction;
+        self
+    }
+
+    /// The stiffness of the run under way.
+    fn w(&self) -> f64 {
+        if self.spring.to == 0.0 {
+            self.close_w
+        } else {
+            self.w
         }
     }
 
@@ -194,8 +214,20 @@ impl Fold {
         if self.spring.to == to {
             return false;
         }
-        self.spring.retarget(to, Instant::now(), self.w);
+        // Where it is and how fast, on the spring it was on.
+        self.spring.retarget(to, Instant::now(), self.w());
         true
+    }
+
+    /// Open or shut at once, with no run (nothing on screen to move).
+    pub(super) fn snap(&mut self, open: bool) {
+        let to = if open { 1.0 } else { 0.0 };
+        self.spring = Spring {
+            x0: to,
+            v0: 0.0,
+            at: Instant::now(),
+            to,
+        };
     }
 
     /// How open it is drawn; with motion reduced it is there at once.
@@ -203,17 +235,17 @@ impl Fold {
         if reduced {
             return self.spring.to as f32;
         }
-        self.spring.value(Instant::now(), self.w).clamp(0.0, 1.0)
+        self.spring.value(Instant::now(), self.w()).clamp(0.0, 1.0)
     }
 
     pub(super) fn moving(&self) -> bool {
-        self.spring.moving(Instant::now(), self.w)
+        self.spring.moving(Instant::now(), self.w())
     }
 
     /// Progress while moving (for traces).
     pub(super) fn trace(&self) -> Option<f32> {
         self.moving()
-            .then(|| self.spring.value(Instant::now(), self.w))
+            .then(|| self.spring.value(Instant::now(), self.w()))
     }
 }
 
@@ -248,6 +280,23 @@ mod tests {
             let x = s.state(now + std::time::Duration::from_millis(ms), w).0;
             assert!(x <= 1.0 + 1e-9, "{x}");
         }
+    }
+
+    #[test]
+    fn a_fold_closing_faster_shuts_in_its_share_of_the_card() {
+        let spec = vb_app::motion::D3_FOLD;
+        let mut f = Fold::new(&spec).closing_faster(0.6);
+        f.snap(true);
+        f.set(false);
+        let at = f.spring.at;
+        let shut = at + std::time::Duration::from_secs_f64(spec.secs() * 0.6);
+        assert!(f.spring.state(shut, f.w()).0.abs() <= 1e-3);
+        // Opened again, it takes the whole card.
+        f.snap(false);
+        f.set(true);
+        let at = f.spring.at;
+        let early = at + std::time::Duration::from_secs_f64(spec.secs() * 0.6);
+        assert!(f.spring.state(early, f.w()).0 < 0.999);
     }
 
     #[test]

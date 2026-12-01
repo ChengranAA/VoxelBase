@@ -76,6 +76,33 @@ fn real_dicom_enhanced_ct() {
     );
 }
 
+#[test]
+#[ignore = "requires the format QA folder (Philips enhanced, pydicom emri, compressed copies)"]
+fn real_dicom_enhanced_files_with_several_volumes() {
+    // One row per volume in a file (magnitude / phase, echoes), one per
+    // folder for copies of the same series, and nothing that cannot open.
+    let (workspace, _) = Workspace::for_input(&fixtures()).unwrap();
+    let rows = |dir: &str| {
+        workspace
+            .images
+            .iter()
+            .filter(|e| e.rel.starts_with(dir))
+            .collect::<Vec<_>>()
+    };
+    let t1 = rows("philips-t1");
+    let parts: Vec<_> = t1.iter().map(|e| e.dicom.as_ref().unwrap().part).collect();
+    assert_eq!(parts, [Some("MAG"), Some("PHASE")]);
+    assert_eq!(rows("compression/raw").len(), 4);
+    assert_eq!(rows("enhanced-ct-rle").len(), 1);
+    assert!(rows("emri/raw")[0].dicom.as_ref().unwrap().unplaced);
+    for e in &workspace.images {
+        let doc = open::open_entry(&e.path, Some(e), None, false, None, |_| {});
+        assert!(doc.is_ok(), "{}: {:?}", e.rel.display(), doc.err());
+    }
+    let volume = dicom::read(t1[0].dicom.as_ref().unwrap(), |_| {}).unwrap();
+    assert_eq!(volume.dims, Dims([256, 256, 32]));
+}
+
 fn voxel_digest(voxels: &[f32]) -> String {
     let mut sum = Sha256::new();
     for voxel in voxels {
