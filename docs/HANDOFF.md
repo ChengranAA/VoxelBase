@@ -9,7 +9,7 @@
 
 ## 0. 接手清单
 
-2026-12-01 · 文件格式 F0–F13、浏览平台 P1 第二、三段已实现（§7.21、§7.26）。格式现状一览见 [`design/formats.md`](design/formats.md) §1、§8；真实数据测试的复跑命令见 [README](../README.md#tests-with-real-images)。
+2026-12-01 · 文件格式 F0–F13、浏览平台 P1 第二、三段与 P2 时间抽屉（GRID / TRACE / CARPET、InstaCorr）已实现（§7.21、§7.26）。格式现状一览见 [`design/formats.md`](design/formats.md) §1、§8；真实数据测试的复跑命令见 [README](../README.md#tests-with-real-images)。
 
 1. 读完本文件的 §1（工作方式）和 §2（设计原则）。这两节比代码重要：所有界面决定都由它们来判断。
 2. 当前要做的事在 §7。§7.1 是已经确定的下一步，可以直接开始。
@@ -603,7 +603,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 修复 macOS 报错 "scene too large … retrying with larger instance buffer"：带 spread 的点原来用 25–81 个平移副本模拟模糊，预备区侵蚀边缘和字标高光在大窗口里一帧可达两万个方块。屏幕上改为：圆点 = 实心核心 + 两圈渐淡光晕（3 个方块），其他形状 3×3 副本；离线截图仍用精细版本（`ui::dot_samples`）。
   - 修复：点阵屏期间记录了窗口尺寸，放大后视图没有重画，显示小窗口时的旧图像。UI lint 新规则"图像必须铺满视图框"，新测试 `a_fold_turns_round_cleanly`（缩小后立刻放大、缩小、放大）。
 
-### 7.21 浏览平台（方向已认可；P1 进行中）
+### 7.21 浏览平台（方向已认可；P1 与 P2 时间抽屉已实现）
 
 用户 2026-11-30 提出新目标：做大而全的核磁浏览平台（以后可加分析工具），现在先完善浏览。画布新增第七行 "Browse — a complete MRI viewer, in our own language"，四张画板：
 
@@ -620,6 +620,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 第一段 · 渲染层 —— **已完成**：`vb_render::overlay`（阈值、正负号、FADE / HARD、四种色图、跨网格重采样），见 DESIGN §14.11。界面未接。
 - 第二段 · 层卡与 01 LAYERS 页、02 CLUSTER 页 —— **已实现（2026-12-01）**：`vb_app::overlays`（阈值的 p 与 BH q、随阈值的聚类、十字线处取值）；`Viewer::overlays` 在 `compose_panes` 里合成；浏览姿态（NAVIGATE 工具且有图层）时检查器顶部是层卡，键位 `[ ] { } U O T ⇧T S A C`（另加 ⌫ 移除当前层）；其他时候这些键仍是工具键。`--overlay FILE`；次级菜单“加为图层”。检查器页签改为 4 列（多了 LAYERS、CLUSTER、FILE；原来的皮层分层页改名 CORTEX（4D 的剖面页叫 DEPTH））。
 - 第三段 · 布局与方向键 —— **已实现（2026-12-01）**：1 = 2×2，2 = 1+3，3 = 单视图，4 = 蒙太奇（当前方向 3×3 相邻层，层距在 ⌘K 调），5 = PAIR（当前图层与影像并排，十字线与缩放联动）。蒙太奇与 PAIR 里所有工具都只移动十字线。方向键按体素走十字线（⇧ 十步；4D 取样模式下左右仍是帧）。K 邻层条：浏览姿态下 K 打开（−4…+4 层，标注在上方一行），画笔姿态下 K 仍是“保留其他标签”。文件 ⋯ 菜单“并排比较”让 PAIR 显示任意文件。
+- P2 · 时间抽屉与 InstaCorr —— **已实现（2026-12-01）**：4D 时间轴上的 “抽屉 ▴” 打开抽屉（高 360，最多占窗口 45%；关闭键 ▾，切到 SEGMENT 也会收起）。GRID：十字线周围 1×1 / 3×3 / 5×5 体素的时间曲线（点画，中心格加框）。TRACE：当前体素 + 拟合点 + 条件色带，标题行写 β、R²（SPM 双 Gamma HRF，最小二乘）。CARPET：按平均强度分四组（HIGH … LOW，暂代组织分割）的 z 分数灰度图，红线是当前帧，下面 FD（有 confounds 时）与 DVARS 点行。INSTA：以十字线为种子算全脑相关，作为 STAT 图层（COOLWARM，|r| ≥ 0.30）放进图层表；十字线移动后重新计算。CARPET 与 InstaCorr 在后台线程算。键位：`,` `.` 逐帧，⇧C 打开 CARPET。抽屉窄于 620 时标题行分两行。计算在 `vb_app::timecourse`，界面在外壳 `drawer.rs`；UI lint 在 4D 测试里打开四个页面（两种语言、两种尺寸）。没做：按真实组织分割排序（现在按平均强度），GRID 的 N 自由输入。
 
 **表面格式接口（`codex/surface-formats`）**：先提供 FreeSurfer 二进制三角表面、MGH/MGZ 参考几何，以及 OBJ、ASCII 与二进制 STL 的库读取接口。FreeSurfer 保留顶点编号与有效的内嵌重建几何。普通网格保留文件坐标，由上层显式指定和影像的空间关系。MESH 图层接线留待后续，测试复跑见 [README](../README.md#surface-and-mesh-readers)。
 
@@ -668,10 +669,10 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 实现：两个格式分支已合并（F0）。DICOM 导航与保存位置、08 FILE、次级菜单与导出（`.nii.gz` / `.nii.zst` / `+ JSON`）、被试视图（来源点、UNASSIGNED、`subjects.tsv`）、重扫与拖入分拣、mosaic 4D、FreeSurfer / OBJ / STL / GIfTI 的 MESH 层（切片交线与 3D、`ALIGN TO`、`OUTSIDE IMAGE`、`3D ONLY`）、表面图与标注、配方换被试（`MISSING`）、AFNI / NRRD / Analyze / MetaImage / MRtrix 读取。
 - 偏离与没做（要给用户看）：
   - 换被试是 ⌘⇧↑↓（⌥↑↓ 已是斜切）；“只换底图”在 ⌘K。配方默认自动套用（按本稿）。
-  - 运行的 events / confounds 显示在 4D 时间轴上；完整的时间抽屉（GRID、TRACE、CARPET）属于 P2。
+  - 运行的 events / confounds 显示在 4D 时间轴上，并进入时间抽屉（TRACE 的条件色带、CARPET 的 FD 行）。
   - 只剩 MINC 2（HDF5）和分区 / 连接 CIFTI 列出为 UNSUPPORTED。PAR/REC 不施加层面倾斜（倾斜时 08 页写明）。BrainVoyager 的布局按开源 bvbabel（官方格式页已 404）。
   - 新读取器只用合成数据测过；FreeSurfer 表面用 MNE sample 被试做了解剖位置检查，没有 NiBabel 对照（本机没有，未擅自下载）。
-  - `vb-sync` 的 `edits_made_offline_reach_everyone_after_reconnect` 在全量并行测试时偶发失败（单独跑 3/3 通过），与这次改动无关。
+  - 已修：`vb-sync` 的 `edits_made_offline_reach_everyone_after_reconnect` 偶发失败。原因是客户端先改确认序号、后发事件，测试在两者之间读到不一致的状态；现在两者在同一把锁里一起改（并发 120 次全过，修前 30 次失败 15 次）。
 - 新动画卡 `row.arrive`（重扫发现的新行每 ¼ 拍落位，输入即结束）。
 
 ### 7.26 检查器页签（已实现，2026-11-30）
@@ -683,7 +684,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 ### 7.19 之后（路线图，未设计）
 
 - 协作 QC；
-- instacorr；
+- ~~instacorr~~（已在时间抽屉里实现，§7.21）；
 - WASM 插件；
 - AI 笔刷；
 - 更好的自动 rim。

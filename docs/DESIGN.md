@@ -631,6 +631,12 @@ StrokeOp {
 - 胶片：`cargo run -p vb-app --bin motion-sheet -- <场景>` 把轨迹画成点阵 PNG（每个值一行、每 1/16 拍一列，上一帧的位置淡显，跳变标红点）。只给人看，不参与判定。
 - macOS 上用 `tools/ui-lint/run.sh` 在 Docker 里跑 Xvfb 套件。
 
+## 14.16 时间抽屉（2026-12-01，`vb_app::timecourse`、外壳 `drawer.rs`）
+
+- `timecourse`（无界面）：`grid_voxels`（平面内 N×N 邻域，出界为 None）；`hrf`（SPM 双 Gamma，32 s，和为 1）；`regressors`（每个条件的方波卷积 HRF，条件来自 `tables::RunTables` 的逐帧条件号）；`fit`（截距 + 回归量的最小二乘，正规方程 + 主元消去，返回 β、R²、拟合值）；`carpet` / `groups_by_mean`（按平均强度四分位分组、每组按比例抽行、逐行 z 分数）；`instacorr`（一次遍历所有帧累加 Σx、Σx²、Σx·s，得到每个体素与种子的 r）。
+- 外壳：`fourd::FourD.drawer: Drawer`。`drawer_update` 在 `fourd_update` 之后调用：GRID / TRACE 按十字线与帧缓存（键是体素和 N），CARPET 与 InstaCorr 在后台线程算，`poll_drawer_jobs` 收结果。InstaCorr 结果是一个 STAT 图层（名字 “InstaCorr · x y z”，`Stat::R`，COOLWARM），在图层表里和别的层一样可调阈值。
+- 布局：`layout_at` 的时间轴高度在抽屉打开时为 `DRAWER_H.min(((高 − 160) × 0.45).max(140))`，保证 1024×700 时三视图不掉进点阵屏。抽屉是 id 为 `drawer` 的面板探针；UI lint 新规则：抽屉里的按钮必须在这个面板内。
+
 ## 15. 界面（已落地 GPUI）
 
 - 设计语言：`docs/design/language.md`（总纲；起点是对 Nothing 的研究 `docs/design/nothing-study.md`），变量见 `docs/design/tokens.json`，画板见 `docs/design/prototype/`
@@ -661,4 +667,4 @@ StrokeOp {
 | 3 | 3D QC：增量 Surface Nets、2D/3D 联动（**已完成**）；厚度/曲率着色、拓扑检查 | 部分完成 |
 | 4 | 协作：同步服务器、多人光标、离线优先 + 权威版本、冲突检测与解决（**已完成**）；协作 QC | 进行中 |
 | 5 | 实时分层预览（**已完成**）；4D/instacorr、WASM 插件、AI 笔刷 | 部分完成 |
-| 6 | 浏览平台（HANDOFF §7.21）：P1 浏览核心（图层、阈值、色图、读数、跳转、布局）；P2 时间与统计（时间抽屉、InstaCorr、聚类、多影像同步）；P3 表面与分层 | 进行中：叠加渲染已完成（§14.11） |
+| 6 | 浏览平台（HANDOFF §7.21）：P1 浏览核心（图层、阈值、色图、读数、跳转、布局）；P2 时间与统计（时间抽屉、InstaCorr、聚类、多影像同步）；P3 表面与分层 | 进行中：P1 已实现；P2 时间抽屉与 InstaCorr 已实现（§14.16） |

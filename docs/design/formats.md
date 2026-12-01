@@ -41,7 +41,7 @@
 | FreeSurfer 表面 `lh.white` `lh.pial` … | 表面 | ✓ | — | 已实现 | P1 |
 | OBJ / STL | 网格 | ✓ | — | 已实现 | P1 |
 | BIDS JSON 旁注 | 元数据（TR、相位编码…） | — | 导出时写 | 已实现 | P1 |
-| BIDS `events.tsv`、fMRIPrep `confounds.tsv` | 表格（进时间抽屉） | ✓ | — | 读取已实现；抽屉等 P2 | P1 |
+| BIDS `events.tsv`、fMRIPrep `confounds.tsv` | 表格（进时间抽屉） | ✓ | — | 读取已实现；进时间抽屉 | P1 |
 | FreeSurfer `curv` `thickness` `sulc`、`.annot`、`.label`、`FreeSurferColorLUT.txt` | 表面图 / 表面标签 / 色表 | ✓（`.label` 待做；色表已有导入） | — | 大部分已实现 | P2 |
 | GIfTI `.surf.gii` `.func.gii` `.shape.gii` `.label.gii` | 表面 / 表面图 / 表面标签 | ✓ | — | 已实现 | P2 |
 | AFNI `+orig/+tlrc .HEAD/.BRIK(.gz)` | 体积 / 4D / 统计（子块标签） | ✓ | — | 已实现 | P2 |
@@ -209,6 +209,6 @@
 | F9 | ✓ | **偏离**：⌥↑↓ 已是斜切，换被试用 ⌘⇧↑↓（与 ⌘↑↓ 换影像一致）；“只换底图”在 ⌘K |
 | F10 | ✓ | `ALIGN TO`（CURRENT IMAGE / FILE COORDS）就地问；`OUTSIDE IMAGE` |
 | F11 | ✓ | curv / thickness / sulc、`.annot`、GIfTI、CIFTI、SMP；FreeSurfer 表面 `.label` 未做 |
-| F12 | ✓ | 运行的 events 与 confounds 自动找到，按帧在 4D 时间轴上显示为条件点行和 FD 点行。完整的时间抽屉（GRID、TRACE、CARPET）属于 P2 |
+| F12 | ✓ | 运行的 events 与 confounds 自动找到，按帧在 4D 时间轴上显示为条件点行和 FD 点行；时间抽屉里 TRACE 画条件色带，CARPET 画 FD 行（HANDOFF §7.21） |
 | F13 | ✓ | AFNI、NRRD、Analyze、MetaImage、MRtrix、MINC 1、PAR/REC、BrainVoyager 全套、稠密 CIFTI。都只用合成数据测过。MINC 2（HDF5）与分区 / 连接 CIFTI 列出为 UNSUPPORTED |
 
