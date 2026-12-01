@@ -254,8 +254,13 @@ impl VoxelBase {
             .and_then(|_| vb_app::cifti::read(path).ok())
             .map(|c| c.surfaces.iter().map(|s| s.values.len()).collect())
             .unwrap_or_default();
+        let smp = lower_name(path).ends_with(".smp");
         let count = if !cifti_counts.is_empty() {
             None
+        } else if smp {
+            vb_core::bv::read_smp(path)
+                .ok()
+                .and_then(|m| m.first().map(|(_, v)| v.len()))
         } else if gifti {
             vb_mesh::gifti::read_gifti(path)
                 .ok()
@@ -951,4 +956,8 @@ impl VoxelBase {
                 ),
         )
     }
+}
+
+fn lower_name(path: &std::path::Path) -> String {
+    path.to_string_lossy().to_ascii_lowercase()
 }

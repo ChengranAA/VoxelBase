@@ -183,6 +183,18 @@ impl MeshLayer {
                 Some(Affine::IDENTITY),
             ));
         }
+        if ext == "srf" {
+            let (positions, tris) = vb_core::bv::read_srf(path).map_err(err)?;
+            let indices = tris.iter().flatten().copied().collect();
+            // Already in scanner RAS (from the BV system).
+            return Ok(Self::build(
+                name,
+                path,
+                positions,
+                indices,
+                Some(Affine::IDENTITY),
+            ));
+        }
         match ext.as_str() {
             "obj" | "stl" => {
                 let mesh = if ext == "obj" {
@@ -332,7 +344,17 @@ impl MeshLayer {
     /// Attach a per-vertex map (`lh.thickness`…) read from `path`.
     pub fn load_map(&mut self, path: &Path) -> Result<(), String> {
         let n = self.chunk.positions.len();
-        let values = if crate::cifti::kind(path).is_some() {
+        let values = if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("smp"))
+        {
+            vb_core::bv::read_smp(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .into_iter()
+                .next()
+                .map(|(_, v)| v)
+                .unwrap_or_default()
+        } else if crate::cifti::kind(path).is_some() {
             // The CIFTI surface structure with as many vertices as this.
             crate::cifti::read(path)?
                 .surfaces

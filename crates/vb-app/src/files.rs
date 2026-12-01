@@ -323,6 +323,12 @@ pub fn mesh_class(path: &Path) -> Option<Class> {
     if crate::tables::is_run_table(path) {
         return Some(Class::Table);
     }
+    if name.ends_with(".srf") {
+        return Some(Class::Mesh);
+    }
+    if name.ends_with(".smp") {
+        return Some(Class::SurfaceMap);
+    }
     if name.ends_with(".obj") || name.ends_with(".stl") || name.ends_with(".surf.gii") {
         Some(Class::Mesh)
     } else if name.ends_with(".func.gii") || name.ends_with(".shape.gii") {
@@ -2075,7 +2081,7 @@ mod tests {
         }
         vmr.extend(0u8..12);
         std::fs::write(root.join("anat.vmr"), vmr).unwrap();
-        touch(&root.join("func.vtc"));
+        touch(&root.join("conn.dconn.nii"));
         crate::cifti::write_test(&root.join("sub.dscalar.nii"), [1.0, 2.0, 3.0]);
         let ws = Workspace::scan(&root);
         let find = |stem: &str| ws.images.iter().find(|e| e.name.stem == stem).unwrap();
@@ -2089,7 +2095,10 @@ mod tests {
         assert!(find("T1").issue().is_none());
         assert_eq!(find("stats+orig").class, Class::Series4d);
         assert!(find("anat").issue().is_none());
-        assert_eq!(find("func").issue().map(|i| i.word), Some("UNSUPPORTED"));
+        assert_eq!(
+            find("conn.dconn").issue().map(|i| i.word),
+            Some("UNSUPPORTED")
+        );
         assert_eq!(find("sub.dscalar").class, Class::SurfaceMap);
         // Opening: NRRD as a volume; the unsupported file says why.
         let t1 = find("T1");
@@ -2098,7 +2107,7 @@ mod tests {
         let vmr = find("anat");
         let doc = crate::open::open_entry(&vmr.path, Some(vmr), None, false, None, |_| {}).unwrap();
         assert_eq!(doc.viewer.image.dims(), vb_core::Dims([3, 2, 2]));
-        let vtc = find("func");
+        let vtc = find("conn.dconn");
         assert!(crate::open::open_entry(&vtc.path, Some(vtc), None, false, None, |_| {}).is_err());
         // The AFNI statistic sub-brick becomes the layer.
         let layer = crate::overlays::Layer::open(&root.join("stats+orig.HEAD")).unwrap();

@@ -26,6 +26,8 @@ enum Own {
     Minc,
     ParRec,
     Vmr,
+    Vtc,
+    Vmp,
 }
 
 fn own(path: &Path) -> Option<Own> {
@@ -36,6 +38,10 @@ fn own(path: &Path) -> Option<Own> {
         Some(Own::ParRec)
     } else if n.ends_with(".vmr") {
         Some(Own::Vmr)
+    } else if n.ends_with(".vtc") {
+        Some(Own::Vtc)
+    } else if n.ends_with(".vmp") {
+        Some(Own::Vmp)
     } else {
         None
     }
@@ -61,6 +67,12 @@ pub fn frames(path: &Path) -> Option<usize> {
         Some(Own::Minc) => return vb_core::minc::read(path, 0).ok().map(|(n, _)| n),
         Some(Own::ParRec) => return vb_core::parrec::read_header(path).ok().map(|h| h.frames),
         Some(Own::Vmr) => return Some(1),
+        Some(Own::Vtc) => return vb_core::bv::read_vtc_header(path).ok().map(|h| h.frames),
+        Some(Own::Vmp) => {
+            return vb_core::bv::read_vmp_header(path)
+                .ok()
+                .map(|h| h.names.len());
+        }
         None => {}
     }
     if vb_core::volfmt::detect(path).is_some() {
@@ -85,6 +97,8 @@ pub fn read_frame(path: &Path, k: usize) -> Result<Volume<f32>, String> {
         }
         Some(Own::ParRec) => return vb_core::parrec::read_frame(path, k).map_err(|e| err(&e)),
         Some(Own::Vmr) => return vb_core::bv::read_vmr(path).map_err(|e| err(&e)),
+        Some(Own::Vtc) => return vb_core::bv::read_vtc_frame(path, k).map_err(|e| err(&e)),
+        Some(Own::Vmp) => return vb_core::bv::read_vmp_map(path, k).map_err(|e| err(&e)),
         None => {}
     }
     if vb_core::volfmt::detect(path).is_some() {
@@ -116,6 +130,8 @@ pub fn format_name(path: &Path) -> Option<String> {
             });
         }
         Some(Own::Vmr) => return Some("BRAINVOYAGER VMR".into()),
+        Some(Own::Vtc) => return Some("BRAINVOYAGER VTC".into()),
+        Some(Own::Vmp) => return Some("BRAINVOYAGER VMP".into()),
         None => {}
     }
     let f = vb_core::volfmt::detect(path)?;
@@ -143,7 +159,7 @@ pub fn stat_frame(path: &Path) -> usize {
 
 /// The space a format's grid is in, when it is not scanner RAS.
 pub fn space_name(path: &Path) -> Option<&'static str> {
-    (own(path) == Some(Own::Vmr)).then_some("BV SYSTEM")
+    matches!(own(path), Some(Own::Vmr | Own::Vtc | Own::Vmp)).then_some("BV SYSTEM")
 }
 
 /// Formats recognised by name but not read yet: listed, never opened.
@@ -153,11 +169,6 @@ pub fn unsupported(path: &Path) -> Option<Issue> {
     const CIFTI: [&str; 3] = [".pscalar.nii", ".ptseries.nii", ".dconn.nii"];
     if CIFTI.iter().any(|e| n.ends_with(e)) {
         return Some(Issue::not_yet("CIFTI"));
-    }
-    for ext in [".vtc", ".vmp", ".srf", ".smp"] {
-        if n.ends_with(ext) {
-            return Some(Issue::not_yet("BRAINVOYAGER"));
-        }
     }
     if (n.ends_with(".mnc") || n.ends_with(".mnc.gz")) && hdf5(path) {
         return Some(Issue::not_yet("MINC 2"));
