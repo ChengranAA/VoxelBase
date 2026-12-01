@@ -187,12 +187,25 @@ pub fn read_vtc_frame(path: impl AsRef<Path>, k: usize) -> io::Result<Volume<f32
 }
 
 /// A VMP's header: its maps' names and where the data is.
+///
+/// A cross-correlation map (map type 3) packs two numbers into each value:
+/// the lag in the integer part, the correlation in the fraction. It is
+/// read as two maps, its lag and its correlation (as bvbabel does).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Vmp {
     pub dims: Dims,
     pub affine: Affine,
     pub names: Vec<String>,
+    /// For each of `names`: the map in the file, and which part of it.
+    parts: Vec<(usize, Part)>,
     data_at: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Part {
+    Whole,
+    Lag,
+    Correlation,
 }
 
 fn vmp_header(b: &[u8]) -> io::Result<Vmp> {
@@ -221,11 +234,21 @@ fn vmp_header(b: &[u8]) -> io::Result<Vmp> {
         c.string()?;
     }
     let mut names = Vec::with_capacity(maps);
-    for _ in 0..maps {
+    let mut parts = Vec::with_capacity(maps);
+    for m in 0..maps {
         let kind = c.i32()?;
         c.f32()?;
         c.f32()?;
-        names.push(c.string()?);
+        let name = c.string()?;
+        if kind == 3 {
+            names.push(format!("{name} · lag"));
+            parts.push((m, Part::Lag));
+            names.push(format!("{name} · r"));
+            parts.push((m, Part::Correlation));
+        } else {
+            names.push(name);
+            parts.push((m, Part::Whole));
+        }
         c.take(12)?; // four RGB colours
         c.u8()?;
         c.string()?;
@@ -261,6 +284,7 @@ fn vmp_header(b: &[u8]) -> io::Result<Vmp> {
         dims,
         affine: grid_affine([se[0], se[2], se[4]], res),
         names,
+        parts,
         data_at: c.at,
     })
 }
@@ -274,11 +298,11 @@ pub fn read_vmp_header(path: impl AsRef<Path>) -> io::Result<Vmp> {
 pub fn read_vmp_map(path: impl AsRef<Path>, k: usize) -> io::Result<Volume<f32>> {
     let b = std::fs::read(path)?;
     let h = vmp_header(&b)?;
-    if k >= h.names.len() {
+    let Some(&(m, part)) = h.parts.get(k) else {
         return Err(bad("map index out of range"));
-    }
+    };
     let n = h.dims.len();
-    let o = h.data_at + k * n * 4;
+    let o = h.data_at + m * n * 4;
     let raw = b
         .get(o..o + n * 4)
         .ok_or_else(|| bad("VMP data too short"))?;
@@ -289,7 +313,14 @@ pub fn read_vmp_map(path: impl AsRef<Path>, k: usize) -> io::Result<Volume<f32>>
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|c| f32::from_le_bytes(*c))
+            .map(|c| {
+                let v = f32::from_le_bytes(*c);
+                match part {
+                    Part::Whole => v,
+                    Part::Lag => v.floor(),
+                    Part::Correlation => v - v.floor(),
+                }
+            })
             .collect(),
     })
 }
@@ -569,6 +600,49 @@ mod tests {
         assert_eq!(h.names, ["tstat", "beta"]);
         assert_eq!(h.dims, Dims([2, 1, 1]));
         assert_eq!(read_vmp_map(dir.join("a.vmp"), 1).unwrap().data, [3.0, 4.0]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_cross_correlation_map_reads_as_its_lag_and_its_correlation() {
+        let dir = tmp("vmp-lag");
+        let mut b = Vec::new();
+        let i32s = |b: &mut Vec<u8>, v: &[i32]| v.iter().for_each(|x| b.extend(x.to_le_bytes()));
+        i32s(&mut b, &[0x5652_4D50]);
+        put16(&mut b, 6);
+        put16(&mut b, 1);
+        i32s(&mut b, &[1, 0, 0, 0, 0, 0, 0]);
+        i32s(&mut b, &[100, 102, 110, 111, 120, 121, 1, 2, 1, 1]);
+        b.extend(b"a.vtc\0\0\0");
+        i32s(&mut b, &[3]);
+        b.extend(0.2f32.to_le_bytes());
+        b.extend(0.8f32.to_le_bytes());
+        b.extend(b"<CROSS-CORRELATION>\0");
+        b.extend([0u8; 12]);
+        b.push(1);
+        b.extend(b"<default>\0");
+        b.extend(1f32.to_le_bytes());
+        i32s(&mut b, &[17, 0, 16, 0]); // lags, shown range, correlation or lag
+        i32s(&mut b, &[0]);
+        b.push(0);
+        i32s(&mut b, &[0, 0, 0]);
+        b.push(3);
+        i32s(&mut b, &[2, 0, 0]);
+        for v in [3.25f32, 0.0] {
+            b.extend(v.to_le_bytes());
+        }
+        std::fs::write(dir.join("a.vmp"), &b).unwrap();
+        let h = read_vmp_header(dir.join("a.vmp")).unwrap();
+        assert_eq!(
+            h.names,
+            ["<CROSS-CORRELATION> · lag", "<CROSS-CORRELATION> · r"]
+        );
+        assert_eq!(read_vmp_map(dir.join("a.vmp"), 0).unwrap().data, [3.0, 0.0]);
+        assert_eq!(
+            read_vmp_map(dir.join("a.vmp"), 1).unwrap().data,
+            [0.25, 0.0]
+        );
+        assert!(read_vmp_map(dir.join("a.vmp"), 2).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

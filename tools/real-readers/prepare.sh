@@ -82,3 +82,9 @@ fi
 if [ -n "${BVBABEL_DIR:-}" ] && [ -f "${BV_VMR:-}" ] && [ -f "${BV_VMP:-}" ] && [ -f "${BOLD:-}" ]; then
     "$py" -I "$here/bv_reference.py" "$out" "$BVBABEL_DIR" "$BV_VMR" "$BV_VMP" "$BOLD"
 fi
+# bvbabel's own test data (a bvbabel checkout: BVBABEL_DIR/test_data):
+# VMR versions 2 and 4, a VTC, a partial-box VMP and a lag / correlation
+# VMP, SRFs and an SMP, unpacked into OUT/bvbabel.
+if [ -d "${BVBABEL_DIR:-}/test_data" ]; then
+    "$py" -I "$here/bvbabel_testdata.py" "$out" "$BVBABEL_DIR"
+fi

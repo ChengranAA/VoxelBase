@@ -724,6 +724,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
   - 运行的 events / confounds 显示在 4D 时间轴上，并进入时间抽屉（TRACE 的条件色带、CARPET 的 FD 行）。
   - 只剩 MINC 2（HDF5）和分区 / 连接 CIFTI 列出为 UNSUPPORTED。BrainVoyager 的布局按开源 bvbabel（官方格式页已 404），方向按真实文件校正。
   - 真实数据验证（2026-12-01，没有下载任何东西）：本机已有 NiBabel 测试数据（presurfer 工具环境里）、AFNI 模板、BrainVoyager 自带模板与示例被试，以及 ANTs / MRtrix / FreeSurfer / AFNI 转换工具。`tests/real_readers.rs` 五个可选测试全过，修了五个真实错误（formats.md §8 F13 一行列出）。其中 **BrainVoyager 左右反了**：以前打开的 VMR / VTC / VMP / SRF 都是镜像的。BrainVoyager 三种体积格式另与本机的 bvbabel 逐值对照（VTC 由 bvbabel 用真实 BOLD 写出）。CIFTI 另用 Connectome Workbench 的真实文件对照（用户同意下载 nitest-cifti2，约 4 MB），修了 dlabel 多张标签表被合并的问题。
+  - bvbabel 自带测试数据（用户提议，本机 bvbabel 仓库的 `test_data`，不用下载）：`tools/real-readers/bvbabel_testdata.py` 解压并由 bvbabel 读出参照，`brainvoyager_agrees_with_bvbabel`（所有 `bv-*.bvref`，首帧和末帧）与新的 `brainvoyager_surfaces_agree_with_bvbabel`（SRF 顶点与三角形、SMP 名字与数值）全过。查出一处：互相关 VMP（图类型 3，整数部分是滞后、小数部分是相关系数）原来原样显示，现在拆成“· lag”“· r”两张图。
   - 已修：`vb-sync` 的 `edits_made_offline_reach_everyone_after_reconnect` 偶发失败。原因是客户端先改确认序号、后发事件，测试在两者之间读到不一致的状态；现在两者在同一把锁里一起改（并发 120 次全过，修前 30 次失败 15 次）。
 - 新动画卡 `row.arrive`（重扫发现的新行每 ¼ 拍落位，输入即结束）。
 

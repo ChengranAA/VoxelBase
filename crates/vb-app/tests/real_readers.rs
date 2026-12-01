@@ -611,7 +611,8 @@ fn cifti_agrees_with_nibabels_writer() {
 /// BrainVoyager against bvbabel, an independent reader and writer
 /// (`tools/real-readers/bv_reference.py` into `VOXELBASE_REAL_READERS`): a
 /// real VMR and VMP read by bvbabel, and a VTC bvbabel wrote from a real
-/// BOLD run, in RAS order. Ours, put in RAS order by our own axis
+/// BOLD run, in RAS order; and every volume in bvbabel's own test data
+/// (`bvbabel_testdata.py`), first and last frame. Ours, put in RAS order by our own axis
 /// directions, must hold exactly the same values: this checks the data and
 /// which way every axis points (left-right included).
 #[test]
@@ -621,10 +622,16 @@ fn brainvoyager_agrees_with_bvbabel() {
         PathBuf::from(std::env::var_os("VOXELBASE_REAL_READERS").expect("VOXELBASE_REAL_READERS"));
     let mut problems = Vec::new();
     let mut seen = 0;
-    for name in ["vmr", "vmp", "vtc"] {
-        let Ok(text) = std::fs::read_to_string(dir.join(format!("bv-{name}.bvref"))) else {
-            continue;
-        };
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| {
+            let n = e.ok()?.file_name().into_string().ok()?;
+            Some(n.strip_prefix("bv-")?.strip_suffix(".bvref")?.to_string())
+        })
+        .collect();
+    names.sort();
+    for name in names {
+        let text = std::fs::read_to_string(dir.join(format!("bv-{name}.bvref"))).unwrap();
         seen += 1;
         let kv: HashMap<&str, &str> = text.lines().filter_map(|l| l.split_once(' ')).collect();
         let path = Path::new(kv["path"]);
@@ -691,6 +698,108 @@ fn brainvoyager_agrees_with_bvbabel() {
         println!("{name}: checked ({shape:?}, frame {frame} of {frames})");
     }
     assert!(seen > 0, "no BrainVoyager fixtures in {}", dir.display());
+    assert!(
+        problems.is_empty(),
+        "{} problems:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+/// Surfaces and surface maps from bvbabel's own test data
+/// (`tools/real-readers/bvbabel_testdata.py` into `VOXELBASE_REAL_READERS`):
+/// every SRF must have bvbabel's vertices (taken from the BV system to RAS
+/// the way ours does) and triangles, every SMP its maps, names and values.
+#[test]
+#[ignore = "requires fixtures from tools/real-readers/bvbabel_testdata.py"]
+fn brainvoyager_surfaces_agree_with_bvbabel() {
+    let dir =
+        PathBuf::from(std::env::var_os("VOXELBASE_REAL_READERS").expect("VOXELBASE_REAL_READERS"));
+    let f32s = |p: PathBuf| -> Vec<f32> {
+        std::fs::read(p)
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect()
+    };
+    let mut problems = Vec::new();
+    let mut seen = 0;
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".meshref") || n.ends_with(".smpref"))
+        .collect();
+    files.sort();
+    for file in files {
+        seen += 1;
+        let text = std::fs::read_to_string(dir.join(&file)).unwrap();
+        let kv: HashMap<&str, &str> = text.lines().filter_map(|l| l.split_once(' ')).collect();
+        let path = Path::new(kv["path"]);
+        let stem = file.rsplit_once('.').unwrap().0;
+        let count = |k: &str| kv[k].parse::<usize>().unwrap();
+        if file.ends_with(".meshref") {
+            let (verts, tris) = vb_core::bv::read_srf(path).unwrap();
+            if verts.len() != count("vertices") || tris.len() != count("triangles") {
+                problems.push(format!(
+                    "{stem}: {} vertices, {} triangles here; bvbabel {} and {}",
+                    verts.len(),
+                    tris.len(),
+                    count("vertices"),
+                    count("triangles")
+                ));
+                continue;
+            }
+            let m = vb_core::bv::system_to_ras();
+            let xyz = f32s(dir.join(format!("{stem}.xyz.f32")));
+            let worst = verts
+                .iter()
+                .zip(xyz.as_chunks::<3>().0)
+                .map(|(mine, t)| {
+                    let r = m.apply(t.map(f64::from));
+                    (0..3)
+                        .map(|a| (mine[a] as f64 - r[a]).abs())
+                        .fold(0.0, f64::max)
+                })
+                .fold(0.0, f64::max);
+            if worst > 1e-3 {
+                problems.push(format!("{stem}: vertices off by up to {worst} mm"));
+            }
+            let theirs: Vec<u32> = std::fs::read(dir.join(format!("{stem}.tri.u32")))
+                .unwrap()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
+                .collect();
+            if tris.as_flattened() != theirs.as_slice() {
+                problems.push(format!("{stem}: triangles differ"));
+            }
+            println!("{stem}: checked ({} vertices)", verts.len());
+        } else {
+            let maps = vb_core::bv::read_smp(path).unwrap();
+            let names: Vec<&str> = kv["names"].split('\t').collect();
+            let mine: Vec<&str> = maps.iter().map(|(n, _)| n.as_str()).collect();
+            if mine != names {
+                problems.push(format!("{stem}: maps {mine:?}, bvbabel {names:?}"));
+                continue;
+            }
+            let theirs = f32s(dir.join(format!("{stem}.f32")));
+            let nv = count("vertices");
+            for (k, (name, values)) in maps.iter().enumerate() {
+                if values.as_slice() != &theirs[k * nv..(k + 1) * nv] {
+                    problems.push(format!("{stem}: map {k} ({name}) values differ"));
+                }
+            }
+            println!("{stem}: checked ({} maps)", maps.len());
+        }
+    }
+    assert!(
+        seen > 0,
+        "no BrainVoyager surface fixtures in {}",
+        dir.display()
+    );
     assert!(
         problems.is_empty(),
         "{} problems:\n{}",
