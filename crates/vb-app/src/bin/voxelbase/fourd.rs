@@ -46,6 +46,8 @@ pub(crate) struct FourD {
     pub show_menu: bool,
     /// The run's events and confounds, per frame (F12).
     pub tables: vb_app::tables::RunTables,
+    /// The time drawer (GRID / TRACE / CARPET), when open.
+    pub drawer: super::drawer::Drawer,
 }
 
 /// The folded timeline of a 4D image while segmenting.
@@ -103,6 +105,7 @@ impl FourD {
             hover: ui::DotHover::default(),
             show_menu: false,
             tables: Default::default(),
+            drawer: Default::default(),
         }
     }
 
@@ -272,6 +275,13 @@ impl VoxelBase {
             "left" => self.fourd_set_frame(t.saturating_sub(1)),
             "right" => self.fourd_set_frame(t + 1),
             "enter" => self.fourd_play(cx),
+            // Board TimeDrawer: , . step frames, ⇧C opens CARPET.
+            "," => self.fourd_set_frame(t.saturating_sub(1)),
+            "." => self.fourd_set_frame(t + 1),
+            "c" if e.keystroke.modifiers.shift => {
+                self.set_drawer(Some(super::drawer::Page::Carpet), cx)
+            }
+            "C" => self.set_drawer(Some(super::drawer::Page::Carpet), cx),
             "s" => self.fourd_toggle_sample(t, None),
             _ => return false,
         }
@@ -300,6 +310,9 @@ impl VoxelBase {
     /// SEGMENT folds it into one line; SAMPLE › unfolds it.
     pub(crate) fn timeline(&self, layout: &Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
         let f = self.fourd.as_ref()?;
+        if f.drawer.page.is_some() {
+            return self.drawer_view(layout, cx);
+        }
         let s = self.scale as f32;
         let r = layout.timeline;
         let n = f.series.frames;
@@ -571,10 +584,16 @@ impl VoxelBase {
                         }),
                 )
             })
+            .child(chip("drawer-open", "drawer ▴").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.set_drawer(Some(super::drawer::Page::Grid), cx);
+                },
+            )))
             .child(chip("to-segment", "segment").on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     if let Some(f) = &mut this.fourd {
                         f.sample_mode = false;
+                        f.drawer.page = None;
                         f.show_menu = false;
                         f.hover.set(None);
                     }

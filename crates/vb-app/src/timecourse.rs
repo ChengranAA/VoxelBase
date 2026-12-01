@@ -1,0 +1,299 @@
+//! What the time drawer shows (HANDOFF §7.21 P2, board TimeDrawer),
+//! UI-free: the time courses of the voxels around the crosshair (GRID),
+//! one voxel against a model of the task with β and R² (TRACE), a carpet of
+//! voxels sorted by tissue (CARPET), and InstaCorr (a correlation map from
+//! a seed, shown as a layer).
+
+use vb_core::{Volume, Voxel};
+
+use crate::series::Series;
+
+/// The voxels of an `n`×`n` square around `center` in a plane, row by row
+/// (`axes` are the two voxel axes of the plane). Outside the grid: None.
+pub fn grid_voxels(center: Voxel, axes: (usize, usize), n: usize, dims: [u32; 3]) -> Vec<Option<Voxel>> {
+    let half = (n as i64 - 1) / 2;
+    let mut out = Vec::with_capacity(n * n);
+    for j in -half..=half {
+        for i in -half..=half {
+            let mut v = center.map(|x| x as i64);
+            v[axes.0] += i;
+            v[axes.1] += j;
+            out.push(
+                (0..3)
+                    .all(|a| v[a] >= 0 && v[a] < dims[a] as i64)
+                    .then(|| v.map(|x| x as u32)),
+            );
+        }
+    }
+    out
+}
+
+/// SPM's canonical double-gamma haemodynamic response sampled every `tr`
+/// seconds for 32 s, summing to 1.
+pub fn hrf(tr: f64) -> Vec<f64> {
+    fn gamma_pdf(t: f64, k: f64) -> f64 {
+        if t <= 0.0 {
+            return 0.0;
+        }
+        // Γ(6) = 120, Γ(16) = 15!.
+        let g = if k == 6.0 { 120.0 } else { 1_307_674_368_000.0 };
+        t.powf(k - 1.0) * (-t).exp() / g
+    }
+    let n = (32.0 / tr).ceil() as usize + 1;
+    let h: Vec<f64> = (0..n)
+        .map(|i| {
+            let t = i as f64 * tr;
+            gamma_pdf(t, 6.0) - gamma_pdf(t, 16.0) / 6.0
+        })
+        .collect();
+    let s: f64 = h.iter().sum();
+    h.iter().map(|v| v / s.max(1e-12)).collect()
+}
+
+/// One regressor per condition: its boxcar (from the per-frame condition
+/// index, 1-based; 0 = none) convolved with the HRF.
+pub fn regressors(events: &[u8], conditions: usize, tr: f64) -> Vec<Vec<f64>> {
+    let h = hrf(tr);
+    (1..=conditions)
+        .map(|c| {
+            let boxcar: Vec<f64> = events.iter().map(|&e| (e as usize == c) as u8 as f64).collect();
+            (0..boxcar.len())
+                .map(|t| {
+                    (0..h.len().min(t + 1))
+                        .map(|k| h[k] * boxcar[t - k])
+                        .sum()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// A least-squares fit of `y` on an intercept and `xs`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fit {
+    /// One β per regressor (the intercept left out).
+    pub betas: Vec<f64>,
+    pub r2: f64,
+    pub fitted: Vec<f64>,
+}
+
+/// Ordinary least squares by the normal equations (a handful of columns).
+pub fn fit(y: &[f32], xs: &[Vec<f64>]) -> Option<Fit> {
+    let n = y.len();
+    if n < 3 || xs.iter().any(|x| x.len() != n) {
+        return None;
+    }
+    let p = xs.len() + 1;
+    let col = |j: usize, t: usize| if j == 0 { 1.0 } else { xs[j - 1][t] };
+    let mut a = vec![vec![0.0; p + 1]; p];
+    for (r, row) in a.iter_mut().enumerate() {
+        for (c, cell) in row.iter_mut().enumerate().take(p) {
+            *cell = (0..n).map(|t| col(r, t) * col(c, t)).sum();
+        }
+        row[p] = (0..n).map(|t| col(r, t) * y[t] as f64).sum();
+    }
+    // Gaussian elimination with partial pivoting.
+    for k in 0..p {
+        let piv = (k..p).max_by(|&i, &j| a[i][k].abs().total_cmp(&a[j][k].abs()))?;
+        if a[piv][k].abs() < 1e-12 {
+            return None;
+        }
+        a.swap(k, piv);
+        for i in 0..p {
+            if i != k {
+                let f = a[i][k] / a[k][k];
+                let pivot = a[k].clone();
+                for (cell, pv) in a[i].iter_mut().zip(&pivot).skip(k) {
+                    *cell -= f * pv;
+                }
+            }
+        }
+    }
+    let b: Vec<f64> = (0..p).map(|k| a[k][p] / a[k][k]).collect();
+    let fitted: Vec<f64> = (0..n).map(|t| (0..p).map(|j| b[j] * col(j, t)).sum()).collect();
+    let mean = y.iter().map(|&v| v as f64).sum::<f64>() / n as f64;
+    let sst: f64 = y.iter().map(|&v| (v as f64 - mean).powi(2)).sum();
+    let ssr: f64 = y.iter().zip(&fitted).map(|(&v, f)| (v as f64 - f).powi(2)).sum();
+    Some(Fit {
+        betas: b[1..].to_vec(),
+        r2: if sst > 0.0 { 1.0 - ssr / sst } else { 0.0 },
+        fitted,
+    })
+}
+
+/// A carpet: rows of z-scored time courses, grouped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Carpet {
+    /// Group name and its number of rows, top to bottom.
+    pub groups: Vec<(String, usize)>,
+    pub rows: Vec<Vec<f32>>,
+}
+
+/// Up to `rows` voxels of the run, sampled evenly from each group.
+/// `groups` pairs a name with its voxels (by tissue from a segmentation,
+/// or by mean intensity when there is none).
+pub fn carpet(series: &Series, groups: &[(String, Vec<Voxel>)], rows: usize) -> Carpet {
+    let total: usize = groups.iter().map(|(_, v)| v.len()).sum::<usize>().max(1);
+    let mut out = Carpet {
+        groups: Vec::new(),
+        rows: Vec::new(),
+    };
+    for (name, voxels) in groups {
+        let k = ((voxels.len() * rows) as f64 / total as f64).round().max(1.0) as usize;
+        let k = k.min(voxels.len());
+        if k == 0 {
+            continue;
+        }
+        let step = voxels.len() as f64 / k as f64;
+        let mut n = 0;
+        for i in 0..k {
+            let v = voxels[(i as f64 * step) as usize];
+            if let Ok(tc) = series.time_course(v) {
+                let m = tc.iter().sum::<f32>() / tc.len().max(1) as f32;
+                let sd = (tc.iter().map(|x| (x - m).powi(2)).sum::<f32>() / tc.len().max(1) as f32)
+                    .sqrt()
+                    .max(1e-6);
+                out.rows.push(tc.iter().map(|x| (x - m) / sd).collect());
+                n += 1;
+            }
+        }
+        out.groups.push((name.clone(), n));
+    }
+    out
+}
+
+/// Voxels of the run in four groups by mean intensity (a stand-in for
+/// tissue when no segmentation is open): HIGH, MID-HIGH, MID-LOW, LOW
+/// (inside the brain: above a tenth of the brightest).
+pub fn groups_by_mean(series: &Series) -> Vec<(String, Vec<Voxel>)> {
+    let m = &series.mean;
+    let [w, h, d] = m.dims.0;
+    let hi = m.data.iter().cloned().fold(0.0f32, f32::max);
+    let mut inside: Vec<(f32, Voxel)> = Vec::new();
+    for z in 0..d {
+        for y in 0..h {
+            for x in 0..w {
+                let v = m.get([x, y, z]);
+                if v > 0.1 * hi {
+                    inside.push((v, [x, y, z]));
+                }
+            }
+        }
+    }
+    inside.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let q = inside.len().div_ceil(4).max(1);
+    ["HIGH", "MID-HIGH", "MID-LOW", "LOW"]
+        .iter()
+        .enumerate()
+        .map(|(k, name)| {
+            (
+                name.to_string(),
+                inside.iter().skip(k * q).take(q).map(|(_, v)| *v).collect(),
+            )
+        })
+        .collect()
+}
+
+/// InstaCorr: the correlation of every voxel's time course with the
+/// seed's, one pass over the frames.
+pub fn instacorr(series: &Series, seed: Voxel, mut progress: impl FnMut(f64)) -> std::io::Result<Volume<f32>> {
+    let s = series.time_course(seed)?;
+    let n = series.frames;
+    let sm = s.iter().map(|&v| v as f64).sum::<f64>() / n as f64;
+    let sc: Vec<f64> = s.iter().map(|&v| v as f64 - sm).collect();
+    let ss = sc.iter().map(|v| v * v).sum::<f64>().sqrt().max(1e-12);
+    let len = series.dims.len();
+    let (mut sx, mut sxx, mut sxs) = (vec![0f64; len], vec![0f64; len], vec![0f64; len]);
+    for (t, &st) in sc.iter().enumerate() {
+        let f = series.frame(t)?;
+        for (i, &x) in f.data.iter().enumerate() {
+            let x = x as f64;
+            sx[i] += x;
+            sxx[i] += x * x;
+            sxs[i] += x * st;
+        }
+        progress((t + 1) as f64 / n as f64);
+    }
+    let nf = n as f64;
+    let data = (0..len)
+        .map(|i| {
+            let var = sxx[i] - sx[i] * sx[i] / nf;
+            if var <= 1e-12 {
+                0.0
+            } else {
+                (sxs[i] / (var.sqrt() * ss)) as f32
+            }
+        })
+        .collect();
+    Ok(Volume {
+        dims: series.dims,
+        affine: series.affine,
+        data,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hrf_peaks_near_five_seconds_and_sums_to_one() {
+        let h = hrf(1.0);
+        let peak = (0..h.len()).max_by(|&a, &b| h[a].total_cmp(&h[b])).unwrap();
+        assert!((4..=6).contains(&peak), "{peak}");
+        assert!((h.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+        // The undershoot.
+        assert!(h[15] < 0.0);
+    }
+
+    #[test]
+    fn a_fit_recovers_a_known_effect() {
+        let events: Vec<u8> = (0..120).map(|t| ((t / 10) % 2) as u8).collect();
+        let x = regressors(&events, 1, 2.0);
+        let y: Vec<f32> = x[0]
+            .iter()
+            .enumerate()
+            .map(|(t, v)| (100.0 + 3.0 * v + 0.01 * ((t * 7919) % 13) as f64) as f32)
+            .collect();
+        let f = fit(&y, &x).unwrap();
+        assert!((f.betas[0] - 3.0).abs() < 0.05, "{:?}", f.betas);
+        assert!(f.r2 > 0.95);
+    }
+
+    #[test]
+    fn grid_voxels_stay_inside() {
+        let g = grid_voxels([0, 5, 5], (0, 1), 3, [10, 10, 10]);
+        assert_eq!(g.len(), 9);
+        assert_eq!(g[0], None); // x = −1
+        assert_eq!(g[4], Some([0, 5, 5]));
+        assert_eq!(g[8], Some([1, 6, 5]));
+    }
+
+    #[test]
+    fn instacorr_finds_the_voxels_that_move_with_the_seed() {
+        use vb_core::{Affine, Dims};
+        let dir = std::env::temp_dir().join(format!("vb-insta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dims = Dims([4, 1, 1]);
+        let frames: Vec<Volume<f32>> = (0..40)
+            .map(|t| {
+                let s = ((t as f32) * 0.7).sin();
+                Volume {
+                    dims,
+                    affine: Affine::IDENTITY,
+                    // Same as the seed, its opposite, unrelated, the seed.
+                    data: vec![100.0 + s, 100.0 - s, 100.0 + ((t * 31 % 7) as f32), 100.0 + 2.0 * s],
+                }
+            })
+            .collect();
+        let p = dir.join("bold.nii");
+        vb_core::nifti::write_series(&p, &frames, 2.0).unwrap();
+        let series = Series::open(&p, Some(&dir.join("cache")), |_| {}).unwrap();
+        let r = instacorr(&series, [3, 0, 0], |_| {}).unwrap();
+        assert!((r.data[0] - 1.0).abs() < 1e-4);
+        assert!((r.data[1] + 1.0).abs() < 1e-4);
+        assert!(r.data[2].abs() < 0.5);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

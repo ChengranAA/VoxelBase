@@ -13,6 +13,8 @@ mod clock;
 mod compact;
 #[path = "voxelbase/dot_preview.rs"]
 mod dot_preview;
+#[path = "voxelbase/drawer.rs"]
+mod drawer;
 #[path = "voxelbase/file_menu.rs"]
 mod file_menu;
 #[path = "voxelbase/fourd.rs"]
@@ -572,6 +574,13 @@ impl VoxelBase {
             .with_strip(self.viewer.strip)
         };
         match &self.fourd {
+            // The open time drawer.
+            // The open time drawer: at most 45 % of the height, so the
+            // views keep their room.
+            Some(f) if f.drawer.page.is_some() => {
+                let logical = height as f64 / scale;
+                at(drawer::DRAWER_H.min(((logical - 160.0) * 0.45).max(140.0)))
+            }
             // The timeline is as tall as its rows of dots need.
             Some(f) if f.sample_mode => {
                 let w = at(fourd::TIMELINE_FOLDED_H).timeline.w as f64 / scale;
@@ -5090,6 +5099,7 @@ impl Render for VoxelBase {
             return self.compact_screen(window, cx);
         }
         self.fourd_update(cx);
+        self.drawer_update(cx);
         let entering_workspace = self.motion.transitions()
             && (self.was_on_start
                 || self

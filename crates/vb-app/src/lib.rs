@@ -37,6 +37,7 @@ mod session;
 mod surface;
 pub mod tables;
 pub mod testkit;
+pub mod timecourse;
 mod tools;
 mod viewer;
 pub mod volumes;

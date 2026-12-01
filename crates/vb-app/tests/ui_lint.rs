@@ -277,6 +277,13 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
     }
     // Timeline controls have a known owner, even when they have escaped it
     // entirely. The generic text check cannot infer their owner in that case.
+    if let Some(panel) = d.of("Panel").find(|p| p.id == "drawer") {
+        for id in ["drawer-play", "drawer-grid", "drawer-trace", "drawer-carpet", "drawer-insta", "drawer-close"] {
+            if !d.button(id).is_some_and(|p| panel.b.contains(&p.b, TOL)) {
+                out.push(format!("{ctx}: drawer button {id:?} is missing or outside its panel"));
+            }
+        }
+    }
     if let Some(panel) = d.of("Panel").find(|p| p.id == "timeline") {
         let track = d.of("Region").find(|p| p.id == "timeline-dots");
         let buttons: &[&str] = if track.is_some() {
@@ -1802,6 +1809,38 @@ fn a_bids_folder_and_a_4d_run() {
         } else {
             problems.push(format!("{ctx}: no display menu button on the timeline"));
         }
+        // The time drawer: GRID, TRACE, CARPET, InstaCorr.
+        if let Some(b) = app.settle().button("drawer-open").map(|p| p.b) {
+            let (x, y) = b.centre();
+            let g = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            problems.extend(lint(&g, &format!("{ctx} · drawer grid")));
+            for (id, name) in [("drawer-trace", "trace"), ("drawer-carpet", "carpet"), ("drawer-insta", "insta")] {
+                let Some(b) = app.settle().button(id).map(|p| p.b) else {
+                    problems.push(format!("{ctx}: no {id} in the drawer"));
+                    continue;
+                };
+                let (x, y) = b.centre();
+                app.after(|a| a.click(x, y));
+                // The carpet and InstaCorr compute in the background.
+                std::thread::sleep(Duration::from_millis(800));
+                let d = app.after(|a| a.rest());
+                problems.extend(lint(&d, &format!("{ctx} · drawer {name}")));
+            }
+            if let Some(b) = app.settle().button("drawer-insta").map(|p| p.b) {
+                let (x, y) = b.centre();
+                app.after(|a| a.click(x, y));
+            }
+            if let Some(b) = app.settle().button("drawer-close").map(|p| p.b) {
+                let (x, y) = b.centre();
+                app.after(|a| a.click(x, y));
+            }
+        } else {
+            problems.push(format!("{ctx}: no drawer chip on the timeline"));
+        }
+        let d = app.settle();
         if let Some(b) = d.button("to-segment").map(|p| p.b) {
             let (x, y) = b.centre();
             let folded = app.after(|a| {
@@ -2383,5 +2422,55 @@ fn gallery() {
             a.rest();
         });
         save(&app, &format!("layout-{name}"));
+    }
+    drop(app);
+    // The time drawer on a run whose blob follows the task.
+    use vb_core::{Affine, Dims, Volume};
+    let dir = scratch("gallery-4d");
+    let func = dir.join("sub-01/func");
+    std::fs::create_dir_all(&func).unwrap();
+    std::fs::write(dir.join("dataset_description.json"), r#"{"Name": "g"}"#).unwrap();
+    let dims = Dims([40, 40, 20]);
+    let frames: Vec<Volume<f32>> = (0..120)
+        .map(|t| {
+            let on = (t / 10) % 2 == 1;
+            let data = (0..dims.len())
+                .map(|i| {
+                    let (x, y) = ((i % 40) as f32, ((i / 40) % 40) as f32);
+                    let r2 = (x - 20.0).powi(2) + (y - 20.0).powi(2);
+                    let blob = if r2 < 30.0 && on { 30.0 } else { 0.0 };
+                    let brain = if r2 < 300.0 { 800.0 } else { 50.0 };
+                    brain + blob + ((i * 7 + t * 13) % 11) as f32
+                })
+                .collect();
+            Volume { dims, affine: Affine::from_spacing([3.0; 3]), data }
+        })
+        .collect();
+    let bold = func.join("sub-01_task-motor_bold.nii.gz");
+    vb_core::nifti::write_series(&bold, &frames, 2.0).unwrap();
+    let ev: String = (0..6).map(|k| format!("{}\t20\ttap\n", 20 + k * 40)).collect();
+    std::fs::write(func.join("sub-01_task-motor_events.tsv"), format!("onset\tduration\ttrial_type\n{ev}")).unwrap();
+    let run = scratch_lang("gallery-4d-run", "zh");
+    let app = App::launch((1440, 900), &[bold.to_str().unwrap()], &run);
+    let mut d = app.settle();
+    for _ in 0..30 {
+        if d.button("drawer-open").is_some() {
+            break;
+        }
+        d = app.after(|a| a.rest());
+    }
+    if let Some(b) = d.button("drawer-open").map(|p| p.b) {
+        let (x, y) = b.centre();
+        app.after(|a| a.click(x, y));
+        save(&app, "drawer-grid");
+        for (id, name) in [("drawer-trace", "trace"), ("drawer-carpet", "carpet"), ("drawer-insta", "insta")] {
+            if let Some(b) = app.settle().button(id).map(|p| p.b) {
+                let (x, y) = b.centre();
+                app.after(|a| a.click(x, y));
+                std::thread::sleep(Duration::from_millis(1500));
+                app.after(|a| a.rest());
+                save(&app, &format!("drawer-{name}"));
+            }
+        }
     }
 }
