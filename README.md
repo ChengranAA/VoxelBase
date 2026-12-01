@@ -137,8 +137,10 @@ as ANTs (NRRD, MetaImage), MRtrix (`.mif`, `.mif.gz`), FreeSurfer (MGZ,
 MINC) and AFNI (Analyze) convert it; CIFTI-2 written by NiBabel. NiBabel's
 reading is the reference, compared voxel by voxel in world coordinates.
 BrainVoyager is checked on its own files: its Colin27 VMR must land on
-AFNI's Colin27 (and fit worse mirrored), and a subject's VMP, SRF and SMP
-must fit its VMR.
+AFNI's Colin27 (and fit worse mirrored), a subject's VMP, SRF and SMP
+must fit its VMR, and a real VMR and VMP, and a VTC written from a real
+BOLD run, must match [bvbabel](https://github.com/ofgulban/bvbabel) value
+for value in RAS order (set `BVBABEL_DIR`, `BV_VMR`, `BV_VMP`, `BOLD`).
 
 ```sh
 FS_LICENSE=~/freesurfer/license.txt NIBABEL_PYTHON=/path/to/python-with-nibabel \

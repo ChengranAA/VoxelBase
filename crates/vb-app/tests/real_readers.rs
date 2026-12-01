@@ -592,3 +592,94 @@ fn cifti_agrees_with_nibabels_writer() {
         problems.join("\n")
     );
 }
+
+/// BrainVoyager against bvbabel, an independent reader and writer
+/// (`tools/real-readers/bv_reference.py` into `VOXELBASE_REAL_READERS`): a
+/// real VMR and VMP read by bvbabel, and a VTC bvbabel wrote from a real
+/// BOLD run, in RAS order. Ours, put in RAS order by our own axis
+/// directions, must hold exactly the same values: this checks the data and
+/// which way every axis points (left-right included).
+#[test]
+#[ignore = "requires fixtures from tools/real-readers/bv_reference.py"]
+fn brainvoyager_agrees_with_bvbabel() {
+    let dir =
+        PathBuf::from(std::env::var_os("VOXELBASE_REAL_READERS").expect("VOXELBASE_REAL_READERS"));
+    let mut problems = Vec::new();
+    let mut seen = 0;
+    for name in ["vmr", "vmp", "vtc"] {
+        let Ok(text) = std::fs::read_to_string(dir.join(format!("bv-{name}.bvref"))) else {
+            continue;
+        };
+        seen += 1;
+        let kv: HashMap<&str, &str> = text.lines().filter_map(|l| l.split_once(' ')).collect();
+        let path = Path::new(kv["path"]);
+        let shape: Vec<usize> = kv["shape"]
+            .split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let frames: usize = kv["frames"].parse().unwrap();
+        let frame: usize = kv["frame"].parse().unwrap();
+        let theirs: Vec<f32> = std::fs::read(dir.join(format!("bv-{name}.f32")))
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
+        if vb_app::volumes::frames(path) != Some(frames) {
+            problems.push(format!(
+                "{name}: {:?} frames, bvbabel {frames}",
+                vb_app::volumes::frames(path)
+            ));
+        }
+        let v = vb_app::volumes::read_frame(path, frame).unwrap();
+        let d = v.dims.0.map(|x| x as usize);
+        // For each RAS axis: the grid axis that runs along it, and whether
+        // it runs forwards.
+        let along: [(usize, bool); 3] = std::array::from_fn(|a| {
+            let g = (0..3)
+                .max_by(|&i, &j| v.affine.0[a][i].abs().total_cmp(&v.affine.0[a][j].abs()))
+                .unwrap();
+            (g, v.affine.0[a][g] > 0.0)
+        });
+        let ras_shape: Vec<usize> = (0..3).map(|a| d[along[a].0]).collect();
+        if ras_shape != shape {
+            problems.push(format!(
+                "{name}: in RAS order {ras_shape:?}, bvbabel {shape:?}"
+            ));
+            continue;
+        }
+        let mut bad = None;
+        'all: for z in 0..shape[2] {
+            for y in 0..shape[1] {
+                for x in 0..shape[0] {
+                    let r = [x, y, z];
+                    let mut c = [0; 3];
+                    for a in 0..3 {
+                        let (g, fwd) = along[a];
+                        c[g] = if fwd { r[a] } else { d[g] - 1 - r[a] };
+                    }
+                    let mine = v.data[c[0] + d[0] * (c[1] + d[1] * c[2])];
+                    let t = theirs[x + shape[0] * (y + shape[1] * z)];
+                    if (mine - t).abs() > 1e-4 * t.abs().max(1.0) {
+                        bad = Some((r, mine, t));
+                        break 'all;
+                    }
+                }
+            }
+        }
+        if let Some((r, mine, t)) = bad {
+            problems.push(format!(
+                "{name}: RAS voxel {r:?} is {mine} here, {t} in bvbabel"
+            ));
+        }
+        println!("{name}: checked ({shape:?}, frame {frame} of {frames})");
+    }
+    assert!(seen > 0, "no BrainVoyager fixtures in {}", dir.display());
+    assert!(
+        problems.is_empty(),
+        "{} problems:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}

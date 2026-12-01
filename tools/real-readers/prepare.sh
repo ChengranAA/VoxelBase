@@ -72,3 +72,9 @@ for f in ascii base64bin gzipbase64 label rh.aparc.annot rh.shape.curv task.func
 done
 [ ${#gii[@]} -gt 0 ] && "$py" -I "$here/gifti_reference.py" "$out" "${gii[@]}"
 "$py" -I "$here/cifti_reference.py" "$out"
+# BrainVoyager through bvbabel (BVBABEL_DIR: the folder holding the
+# bvbabel package): a real VMR and VMP (BV_VMR, BV_VMP) and a VTC it writes
+# from a real BOLD run (BOLD).
+if [ -n "${BVBABEL_DIR:-}" ] && [ -f "${BV_VMR:-}" ] && [ -f "${BV_VMP:-}" ] && [ -f "${BOLD:-}" ]; then
+    "$py" -I "$here/bv_reference.py" "$out" "$BVBABEL_DIR" "$BV_VMR" "$BV_VMP" "$BOLD"
+fi
