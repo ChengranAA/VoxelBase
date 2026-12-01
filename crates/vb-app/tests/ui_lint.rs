@@ -195,20 +195,20 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
         })
         .collect();
     // Clipped (or scrolled out of sight) on purpose: inside a Clip region.
-    // (The visible area comes from that region: it is the clipping box.)
+    // (The visible area comes from that region: it is the clipping box, as
+    // far as it is itself visible, e.g. a row half scrolled out.)
     let on_purpose = |p: &Probe| {
-        clips
-            .iter()
-            .any(|c| c.b.contains(&p.m, 1.0) && p.m.contains(&c.b.intersect(&win), 1.0))
-            || scrolls.iter().any(|c| {
-                // Scrolled out at the top or bottom of the scroll area
-                // (sideways is never on purpose).
-                let view = c.b.intersect(&win);
-                c.b.contains(&p.m, 1.0)
-                    && ((p.m.y - view.y).abs() < 1.0 || (p.m.bottom() - view.bottom()).abs() < 1.0)
-                    && p.b.x >= p.m.x - TOL
-                    && p.b.right() <= p.m.right() + TOL
-            })
+        clips.iter().any(|c| {
+            c.b.contains(&p.m, 1.0) && p.m.contains(&c.b.intersect(&c.m).intersect(&win), 1.0)
+        }) || scrolls.iter().any(|c| {
+            // Scrolled out at the top or bottom of the scroll area
+            // (sideways is never on purpose).
+            let view = c.b.intersect(&win);
+            c.b.contains(&p.m, 1.0)
+                && ((p.m.y - view.y).abs() < 1.0 || (p.m.bottom() - view.bottom()).abs() < 1.0)
+                && p.b.x >= p.m.x - TOL
+                && p.b.right() <= p.m.right() + TOL
+        })
     };
     for t in &texts {
         if on_purpose(t) {
@@ -992,6 +992,9 @@ fn lint_rules_catch_what_they_should() {
         Scroll\tlist\t0\t50\t100\t20\t0\t50\t100\t20\n\
         Text\tbelow\t5\t75\t40\t10\t0\t50\t100\t20\n\
         Text\twide\t5\t55\t140\t10\t0\t50\t100\t20\n\
+        Scroll\trows\t110\t20\t80\t20\t110\t20\t80\t20\n\
+        Clip\tentities\t115\t35\t40\t12\t115\t35\t40\t5\n\
+        Text\thalf path\t115\t35\t70\t12\t115\t35\t40\t5\n\
         Overlay\ttoast\t0\t80\t50\t20\t0\t0\t200\t100\n\
         Image\timage-axial\t40\t70\t50\t30\t0\t0\t200\t100\n\
         click\ttight\t2\n";
@@ -1005,6 +1008,10 @@ fn lint_rules_catch_what_they_should() {
     assert!(has("too tight around \"SAVE\""), "{p:?}");
     assert!(has("\"toast\" covers \"image-axial\""), "{p:?}");
     assert!(!has("\"below\""), "scrolled out of view is fine: {p:?}");
+    assert!(
+        !has("half path"),
+        "a clipped row half scrolled out is fine: {p:?}"
+    );
     assert!(
         has("\"wide\" cut off"),
         "cut at the side of a scroll area: {p:?}"
