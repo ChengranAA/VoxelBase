@@ -48,6 +48,7 @@ impl VoxelBase {
             statistic: self.statistic_image().is_some()
                 || self.viewer.overlays.iter().any(|l| is_statistic(&l.name)),
             run: self.fourd.is_some() || self.run_image().is_some(),
+            anatomy: self.fourd.is_none(),
         }
     }
 
@@ -76,6 +77,13 @@ impl VoxelBase {
                 self.viewer.label_outline = true;
                 self.viewer.edit.tool = vb_app::Tool::Navigate;
                 self.set_arrangement(vb_app::Arrangement::Quad, cx);
+            }
+            Lens::Coverage => {
+                self.viewer.show_labels = false;
+                self.viewer.label_outline = false;
+                self.viewer.edit.tool = vb_app::Tool::Navigate;
+                self.show_coverage(cx);
+                self.set_arrangement(vb_app::Arrangement::Main, cx);
             }
             Lens::Stats => {
                 self.viewer.show_labels = false;
@@ -112,6 +120,61 @@ impl VoxelBase {
         cx.notify();
     }
 
+    /// Every run of the subject laid on the anatomy: a layer counting the
+    /// runs that reach each voxel (its faint edge is each field of view),
+    /// and a line saying how much of the head none of them reaches.
+    fn show_coverage(&mut self, cx: &mut Context<Self>) {
+        let Some(ws) = &self.nav.ws else {
+            return;
+        };
+        let runs: Vec<vb_app::coverage::Fov> = self
+            .subject_images()
+            .into_iter()
+            .filter(|&i| ws.images[i].class == Class::Series4d)
+            .filter_map(|i| vb_core::nifti::read_header(&ws.images[i].path).ok())
+            .map(|h| vb_app::coverage::Fov {
+                dims: h.dims,
+                affine: h.affine,
+            })
+            .collect();
+        if runs.is_empty() {
+            let t = self.tr(
+                "没有读得到视野的功能像",
+                "No functional run with a readable field of view",
+            );
+            self.show_toast(t.into(), false, cx);
+            return;
+        }
+        let image = self.viewer.image.clone();
+        let count = vb_app::coverage::count(image.dims(), image.affine(), &runs);
+        // The head: brighter than a tenth of the display window's top.
+        let floor = self.viewer.window.1 * 0.1;
+        let [nx, ny, _] = image.dims().0;
+        let missed = vb_app::coverage::missed(&count, |i| {
+            let (x, y, z) = (i as u32 % nx, (i as u32 / nx) % ny, i as u32 / (nx * ny));
+            image.value([x, y, z]) > floor
+        });
+        let n = runs.len();
+        let name = format!("coverage · {n} run{}", if n == 1 { "" } else { "s" }); // i18n: data
+        let mut layer = vb_app::overlays::Layer::new(name, None, count);
+        layer.style.threshold = 0.5;
+        layer.style.max = n as f32;
+        layer.style.map = vb_render::OverlayMap::Viridis;
+        layer.style.edge = vb_render::Edge::Fade;
+        self.viewer
+            .overlays
+            .retain(|l| !l.name.starts_with("coverage · "));
+        self.viewer.overlays.push(layer);
+        self.viewer.current_overlay = self.viewer.overlays.len() - 1;
+        let pct = (missed * 100.0).round();
+        let text = if vb_app::i18n::english() {
+            format!("{n} runs · {pct}% of the head not covered")
+        } else {
+            format!("{n} 个功能像 · 头部 {pct}% 没有覆盖")
+        };
+        self.show_toast(text, true, cx);
+    }
+
     /// Our edits, else the first segmentation, under the image in place.
     fn load_default_labels(&mut self) {
         if self.labels_path.is_some() || self.session.is_some() {
@@ -141,10 +204,20 @@ impl VoxelBase {
     /// folder's last one (never one that would open another file).
     pub(crate) fn restore_lens(&mut self, cx: &mut Context<Self>) {
         self.lens = Lens::Look;
-        let want = self.pending_lens.take().or_else(|| {
-            let root = self.nav.ws.as_ref()?.root.clone();
-            Some(self.lens_memory.get(&root))
-        });
+        // Asked for by name (the start screen): put it on, even if that
+        // opens the run.
+        if let Some(lens) = self.pending_lens.take() {
+            if lens != Lens::Look && lens.offered(&self.lens_offer()) {
+                self.set_lens(lens, cx);
+            }
+            return;
+        }
+        let want = self
+            .nav
+            .ws
+            .as_ref()
+            .map(|ws| ws.root.clone())
+            .map(|root| self.lens_memory.get(&root));
         let Some(lens) = want.filter(|&l| l != Lens::Look) else {
             return;
         };

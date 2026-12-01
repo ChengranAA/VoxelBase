@@ -4726,10 +4726,14 @@ impl VoxelBase {
             if let Some(t) = &tilt {
                 room -= 8.0 + 9.0 * t.chars().count() as f32;
             }
-            let label = (plane.is_some() || three_d).then(|| self.zoom_label(three_d));
             if show_all {
                 room -= 8.0 + 58.0;
             }
+            // The zoom number goes when the name leaves it no room (a
+            // narrow side pane).
+            let label = (plane.is_some() || three_d)
+                .then(|| self.zoom_label(three_d))
+                .filter(|_| room >= 8.0 + ZOOM_SLOT);
             if label.is_some() {
                 room -= 8.0 + ZOOM_SLOT;
             }

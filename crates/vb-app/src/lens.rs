@@ -18,6 +18,8 @@ pub enum Lens {
     Look,
     /// The segmentation as 1px outlines over the anatomy.
     Align,
+    /// Where the functional runs' fields of view reach on the anatomy.
+    Coverage,
     /// A statistic map as a layer: threshold, clusters, peaks.
     Stats,
     /// A 4D run: the mean as the image, the time drawer open.
@@ -35,16 +37,26 @@ pub struct Offer {
     pub statistic: bool,
     /// The open image is a 4D run, or the subject has one.
     pub run: bool,
+    /// The open image is 3D (anatomy), so runs can be laid on it.
+    pub anatomy: bool,
 }
 
 impl Lens {
-    pub const ALL: [Lens; 5] = [Lens::Look, Lens::Align, Lens::Stats, Lens::Time, Lens::Edit];
+    pub const ALL: [Lens; 6] = [
+        Lens::Look,
+        Lens::Align,
+        Lens::Coverage,
+        Lens::Stats,
+        Lens::Time,
+        Lens::Edit,
+    ];
 
     /// Dot-matrix name, the same in both languages.
     pub fn name(self) -> &'static str {
         match self {
             Lens::Look => "LOOK",
             Lens::Align => "ALIGN",
+            Lens::Coverage => "COVERAGE",
             Lens::Stats => "STATS",
             Lens::Time => "TIME",
             Lens::Edit => "EDIT",
@@ -62,6 +74,10 @@ impl Lens {
                 "分割画成轮廓，检查和解剖对不对得上",
                 "The segmentation as outlines, to check it against the anatomy",
             ),
+            Lens::Coverage => tr(
+                "功能像的视野落在解剖像的哪里、漏了哪里",
+                "Where the functional runs reach on the anatomy, and what they miss",
+            ),
             Lens::Stats => tr(
                 "统计图作图层：阈值、聚类、峰值",
                 "A statistic map as a layer: threshold, clusters, peaks",
@@ -75,6 +91,10 @@ impl Lens {
     pub fn needs(self) -> &'static str {
         match self {
             Lens::Align => tr("需要分割", "Needs a segmentation"),
+            Lens::Coverage => tr(
+                "需要功能像和一张解剖像",
+                "Needs a functional run and an anatomical image",
+            ),
             Lens::Stats => tr("需要统计图", "Needs a statistic map"),
             Lens::Time => tr("需要功能像", "Needs a functional run"),
             Lens::Look | Lens::Edit => "",
@@ -86,6 +106,7 @@ impl Lens {
         match self {
             Lens::Look | Lens::Edit => true,
             Lens::Align => o.segmentation,
+            Lens::Coverage => o.run && o.anatomy,
             Lens::Stats => o.statistic,
             Lens::Time => o.run,
         }
@@ -95,6 +116,7 @@ impl Lens {
         match self {
             Lens::Look => "look",
             Lens::Align => "align",
+            Lens::Coverage => "coverage",
             Lens::Stats => "stats",
             Lens::Time => "time",
             Lens::Edit => "edit",
@@ -180,6 +202,7 @@ mod tests {
             segmentation: true,
             statistic: true,
             run: true,
+            anatomy: true,
         };
         assert!(Lens::ALL.iter().all(|l| l.offered(&all)));
         for l in Lens::ALL {

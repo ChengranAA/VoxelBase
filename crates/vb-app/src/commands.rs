@@ -316,6 +316,14 @@ pub fn all() -> Vec<Command> {
             "",
         ),
         c(
+            s(S::Lens(crate::lens::Lens::Coverage)),
+            "LENS",
+            "看法 › COVERAGE · 功能像覆盖",
+            "Lens › COVERAGE · functional coverage",
+            "lens coverage field of view fov slab bold run",
+            "",
+        ),
+        c(
             s(S::Lens(crate::lens::Lens::Stats)),
             "LENS",
             "看法 › STATS · 统计图",

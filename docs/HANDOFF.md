@@ -197,7 +197,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | ChartMotion · 图表动效与交互 | ARRIVE 显影、MORPH 换形、LINK 与影像联动、UPDATE 滑动与等待 | 待确认 |
 | ChartSystem · 图表规范 | 经过校验的图表色板、图元、所在层级、数字格式、可读性 | 待确认 |
 | Formats · 文件格式与被试 | 第二版：被试视图（同一被试的 BIDS / FreeSurfer / fMRIPrep / DICOM / 我们的分割归在一起）、配方换被试、DICOM / FS / 文件夹三种打开方式、08 FILE 页、次级菜单与导出、保存位置（§7.26） | 方向已定，细节待确认 |
-| Flows · 动线与看法 | 打开只带影像，其余“在旁边”；六种看法 LOOK / ALIGN / COVERAGE / STATS / TIME / EDIT；在哪里换看法（§7.27） | 已认可（A、A）；第一版已实现（COVERAGE、开始页入口待做） |
+| Flows · 动线与看法 | 打开只带影像，其余“在旁边”；六种看法 LOOK / ALIGN / COVERAGE / STATS / TIME / EDIT；在哪里换看法（§7.27） | 已认可（A、A）；已实现（ALIGN 闪回键待定） |
 | Empty · 三处空白 | 3D 关闭、导航器只有一个文件、04 页没有协作者（§7.6） | 已实现：01 B、02 A；03 维持现状 |
 | Depth · P3 表面与分层 | ON SURFACE（统计图贴到皮层表面，沿 white→pial 取样）、DEPTH（十字线附近皮层的深度剖面，CORTEX 页）、COMPONENTS（MELODIC 成分翻页与 S/N 标注）；三个待决问题；建议顺序 DEPTH → ON SURFACE → COMPONENTS（§7.21）；第二版按分层研究的做法改：选深度取样、ROI 优先、沿皮层柱、阈值前的值 | 第二版待用户确认 |
 
@@ -698,11 +698,16 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 打开只带影像（`SegChoice::Default` 不再自动载入）。拿起任何画笔类工具 = 进入 EDIT：没有分割时把这张影像自己的分割（先“我们的编辑”，再第一个）原地载入（`Viewer::replace_labels` / `open::load_labels_into`），十字线、缩放、图层都不动；每张影像只试一次，协作房间里不做。
 - 导航器里打开影像下面的分割卡就是“在旁边”：对当前影像点一行 = 原地换分割（有未保存的编辑时仍走“先保存吗”的老路）。“空白 · 新建分割”改名“不载入 · 只看影像”。
 - 防覆盖：没有载入分割时保存，若目标已存在就存到旁边的新名字（`files::fresh_beside`，`…-2.nii.gz`），绝不覆盖以前的编辑。
-- 看法 `vb_app::lens`：LOOK / ALIGN / STATS / TIME / EDIT，只给做得到的（ALIGN 要分割、STATS 要统计图、TIME 要 4D）。ALIGN = 分割画 1px 轮廓（新的 `View::label_outline`，CPU 与 GPU 同一规则，有 golden）+ 2×2；STATS = 统计图作图层、分割隐藏；TIME = 打开 run 并开时间抽屉 TRACE；EDIT = 分割填色 + 球形笔刷。
+- 看法 `vb_app::lens`：LOOK / ALIGN / COVERAGE / STATS / TIME / EDIT，只给做得到的（ALIGN 要分割、STATS 要统计图、TIME 要 4D）。ALIGN = 分割画 1px 轮廓（新的 `View::label_outline`，CPU 与 GPU 同一规则，有 golden）+ 2×2；STATS = 统计图作图层、分割隐藏；TIME = 打开 run 并开时间抽屉 TRACE；EDIT = 分割填色 + 球形笔刷。
 - 入口：标题条文件名后一排看法名（当前亮，其余暗，点击切换；只有 LOOK/EDIT 可用且在 LOOK 时不出现）；⌘K “看法 ›” 五条。
 - 每个文件夹记住上次的看法（`$VOXELBASE_CONFIG/lenses.txt`）；打开时恢复，但不会因此去开另一个文件（TIME 只在打开的就是 4D 时恢复）。
 
-还没做：COVERAGE（各 run 视野换到解剖空间画框、覆盖次数）；开始页被试卡下的看法小字；ALIGN 的闪回键；⌘K 里不可用的看法写明缺什么（现在点了会提示缺什么）。
+第二批（同日）：
+- COVERAGE（`vb_app::coverage`）：被试的每个 4D run 读头文件得视野，换到解剖网格上数每个体素落在几个 run 里，作为图层“coverage · N runs”（Viridis，阈值 0.5，淡边即视野边界），布局 1+3；提示“N 个功能像 · 头部 X% 没有覆盖”（头部 = 亮度高于显示窗上限一成）。只在打开的是解剖像、且有功能像时提供。目前在界面线程上算（7T 全脑约一秒），3D slab 视图与 FILE 页的逐 run 列表未做。
+- 开始页：最近文件夹卡片下多一行看法名（该文件夹做得到、且多于 LOOK/EDIT 时），点哪个就带着它打开（TIME 会接着打开 run）；点卡片本身 = 上次的看法。
+- ⌘K：不可用的看法变暗，行尾写明缺什么。
+
+还没做：ALIGN 的闪回键（等用户定，空格已是快捷环）。
 
 ### 7.26 检查器页签（已实现，2026-11-30）
 

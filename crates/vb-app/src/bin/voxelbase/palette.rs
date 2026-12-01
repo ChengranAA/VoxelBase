@@ -306,7 +306,18 @@ impl VoxelBase {
             let sel = k == p.sel;
             let on = self.cmd_on(cm.cmd);
             let pinned = self.pins.contains(&cm.cmd);
-            let fg = if sel { c(INK) } else { c(TEXT) };
+            // A lens the files do not allow says what it needs.
+            let needs = match cm.cmd {
+                Cmd::Shell(ShellCmd::Lens(l)) if !l.offered(&self.lens_offer()) => Some(l.needs()),
+                _ => None,
+            };
+            let fg = if sel {
+                c(INK)
+            } else if needs.is_some() {
+                c(TEXT_3)
+            } else {
+                c(TEXT)
+            };
             let sub = if sel { ca(INK, 0.6) } else { c(TEXT_4) };
             list = list.child(
                 ui::hit(SharedId(format!("cmd-{i}")))
@@ -327,6 +338,7 @@ impl VoxelBase {
                             .child(self.tr(cm.name, cm.english)),
                     )
                     .child(div().flex_1())
+                    .children(needs.map(|n| ui::prose(n).text_size(px(11.0)).text_color(sub)))
                     .when(pinned, |d| d.child(ui::mono("pinned", 9.0).text_color(sub)))
                     .when(on, |d| {
                         d.child(ui::dot(if sel { c(INK) } else { c(TEXT) }, 6.0))

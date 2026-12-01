@@ -642,6 +642,7 @@ StrokeOp {
 - 打开只带影像。分割在拿起画笔类工具时原地载入：`open::load_labels_into` 查网格（尺寸与仿射 1e-3 内一致），`Viewer::replace_labels` 换掉 `seg`（新的 Replica、标签表、调色板），`Surface::rebuild` 重新网格化，`display_generation` 加一让 GPU 整体重传；十字线、缩放、平移、图层不动，撤销历史从零开始。
 - 保存的保险：没有载入分割（`labels_path` 为空）且没有 `--save` 时，`files::fresh_beside` 给出不存在的名字（`stem-2.nii.gz` …）。
 - 看法是预设：`Lens::offered(&Offer)` 只看文件（分割、统计图名字、4D run），`Memory` 按工作区根目录记住上次（LOOK 是默认，不写）。每帧 `follow_tool_into_edit`：工具不是导航就算 EDIT。
+- 覆盖：`coverage::count` 把解剖体素坐标经“解剖仿射 → 各 run 仿射的逆”换到 run 体素坐标，落在 [−½, n−½) 内即计一次（rayon 按层并行）；`missed` 在掩模内数零。
 - 轮廓：`View::label_outline` 放进 `Params.size[3]`；有标签的像素只在上下左右邻像素（按像素→体素矩阵走一步）有不同标签或出界时画，且用全不透明，否则不画。`shade.rs` 与 `slice.wgsl` 逐行同构，`tests/visual.rs` 的 `axial_outlines`、`oblique_outlines` 比对 GPU 与 CPU 并存 golden。
 
 ## 15. 界面（已落地 GPUI）

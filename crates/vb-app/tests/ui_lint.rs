@@ -1797,7 +1797,7 @@ fn a_bids_folder_and_a_4d_run() {
         });
         problems.extend(lint(&d, &format!("{ctx} · navigator")));
         // Lenses: each one offered here, then back to LOOK.
-        for lens in ["align", "stats", "edit", "look"] {
+        for lens in ["align", "coverage", "stats", "edit", "look"] {
             let id = format!("lens-{lens}");
             let Some(b) = app.settle().button(&id).map(|p| p.b) else {
                 problems.push(format!("{ctx}: no {id}"));
