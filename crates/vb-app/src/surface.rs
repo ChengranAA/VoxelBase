@@ -167,6 +167,12 @@ impl Surface {
         self.camera = self.home;
     }
 
+    /// The label data changed wholesale: mesh it again from scratch.
+    pub fn rebuild(&mut self) {
+        self.built = false;
+        self.building = None;
+    }
+
     /// Which labels the surface encloses.
     pub fn set_labels(&mut self, set: LabelSet) {
         if self.mesher.set != set {

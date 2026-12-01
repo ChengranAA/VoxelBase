@@ -1578,8 +1578,47 @@ pub fn ensure_derivative_description(save: &Path) -> std::io::Result<()> {
     )
 }
 
+/// `path` if nothing is there yet, else the first free `…-2`, `…-3` beside
+/// it (before a `.nii.gz` / `.nii` / other extension).
+pub fn fresh_beside(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let cut = [".nii.gz", ".nii", ".mgz", ".mgh"]
+        .iter()
+        .find_map(|e| {
+            name.to_ascii_lowercase()
+                .ends_with(e)
+                .then(|| name.len() - e.len())
+        })
+        .or_else(|| name.rfind('.').filter(|&i| i > 0))
+        .unwrap_or(name.len());
+    let (stem, ext) = name.split_at(cut);
+    (2..)
+        .map(|n| path.with_file_name(format!("{stem}-{n}{ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_fresh_name_never_lands_on_a_file() {
+        let dir = std::env::temp_dir().join(format!("vb-fresh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("sub-01_desc-rim_dseg.nii.gz");
+        assert_eq!(fresh_beside(&p), p);
+        std::fs::write(&p, b"x").unwrap();
+        assert_eq!(fresh_beside(&p), dir.join("sub-01_desc-rim_dseg-2.nii.gz"));
+        std::fs::write(dir.join("sub-01_desc-rim_dseg-2.nii.gz"), b"x").unwrap();
+        assert_eq!(fresh_beside(&p), dir.join("sub-01_desc-rim_dseg-3.nii.gz"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use super::*;
 
     fn touch(p: &Path) {

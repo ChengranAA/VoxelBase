@@ -197,9 +197,9 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | ChartMotion · 图表动效与交互 | ARRIVE 显影、MORPH 换形、LINK 与影像联动、UPDATE 滑动与等待 | 待确认 |
 | ChartSystem · 图表规范 | 经过校验的图表色板、图元、所在层级、数字格式、可读性 | 待确认 |
 | Formats · 文件格式与被试 | 第二版：被试视图（同一被试的 BIDS / FreeSurfer / fMRIPrep / DICOM / 我们的分割归在一起）、配方换被试、DICOM / FS / 文件夹三种打开方式、08 FILE 页、次级菜单与导出、保存位置（§7.26） | 方向已定，细节待确认 |
-| Flows · 动线与看法 | 打开只带影像，其余“在旁边”；六种看法 LOOK / ALIGN / COVERAGE / STATS / TIME / EDIT；在哪里换看法（§7.27） | 已认可（A、A），实现中 |
-| Empty · 三处空白 | 3D 关闭、导航器只有一个文件、04 页没有协作者（§7.6） | 已选：01 B、02 A、03 维持现状 |
-| Depth · P3 表面与分层 | ON SURFACE（统计图贴到皮层表面，沿 white→pial 取样）、DEPTH（十字线附近皮层的深度剖面，CORTEX 页）、COMPONENTS（MELODIC 成分翻页与 S/N 标注）；三个待决问题；建议顺序 DEPTH → ON SURFACE → COMPONENTS（§7.21） | 待用户确认 |
+| Flows · 动线与看法 | 打开只带影像，其余“在旁边”；六种看法 LOOK / ALIGN / COVERAGE / STATS / TIME / EDIT；在哪里换看法（§7.27） | 已认可（A、A）；第一版已实现（COVERAGE、开始页入口待做） |
+| Empty · 三处空白 | 3D 关闭、导航器只有一个文件、04 页没有协作者（§7.6） | 已实现：01 B、02 A；03 维持现状 |
+| Depth · P3 表面与分层 | ON SURFACE（统计图贴到皮层表面，沿 white→pial 取样）、DEPTH（十字线附近皮层的深度剖面，CORTEX 页）、COMPONENTS（MELODIC 成分翻页与 S/N 标注）；三个待决问题；建议顺序 DEPTH → ON SURFACE → COMPONENTS（§7.21）；第二版按分层研究的做法改：选深度取样、ROI 优先、沿皮层柱、阈值前的值 | 第二版待用户确认 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -453,7 +453,9 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 **版本号**
 - 显示在底部状态线最右端，用最暗的灰：`v0.1.0`。
 
-**还没做**
+**已实现（2026-12-01）**：01 B 关掉 3D（S）时 2×2 / 1+3 变成 1+2，当前视图占左边 2/3，另两个上下叠在右边（`Layout::without_surface`）；02 A 导航器只有一个文件时，文件行下一句“同一文件夹里没有其他影像。”加 ⇧⌘O，下面是预备区同一种点阵底纹；03 维持空表。
+
+**设计记录**
 - 另外三处会出现空白的地方：3D 视图关闭时、导航器只有一个文件时、没有协作者时的 04 页。设计稿 `Empty`（2026-12-01；用户选择：01 B 关 3D 时布局让给影像，02 A 预备区底纹 + 一句说明，03 维持空表）：每处一个现状 + A/B。推荐 01 A 点阵剪影（分割沿视线投影成点阵）、02 A 预备区底纹 + 一句说明、03 A 点阵字 SOLO + 开始协作/加入房间入口；备选 01 B 关 3D 时布局变 1+2、02 B 文件卡、03 B 自己的编辑节奏。
 
 ### 7.7 点的形状与大小（Forms 画板）—— **模块已完成，用法等用户挑选**
@@ -635,7 +637,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 2. P1 的范围和先后。
 3. 统计图叠加需要的 vb-render 支持（多层合成、色图 LUT、阈值）先于界面实现。
 
-- P3 · 设计稿 `Depth`（2026-12-01，已发布到画布，待用户确认）：表面轮廓与 3D 按 thickness/curv/annot 着色已在 MESH 图层里实现；P3 只补 ON SURFACE、DEPTH、COMPONENTS 三件。
+- P3 · 设计稿 `Depth`（2026-12-01，第二版已发布到画布，待用户确认）。第二版按分层 fMRI 的做法改：ON SURFACE 在选定深度取样（默认 0.5，可逐层走），全层平均只是选项；DEPTH 先用十字线所在的 ROI，没有时用沿皮层柱、半径 r 的一片皮层（不是球），按等体积分层出均值 ±SE 与体素数，用阈值前的值，可多图层对比（BOLD 与 VASO），导出 CSV；COMPONENTS 排最后或先不做。表面轮廓与 3D 按 thickness/curv/annot 着色已在 MESH 图层里实现；P3 只补 ON SURFACE、DEPTH、COMPONENTS 三件。
 
 ### 7.22 数据可视化（设计待确认）
 
@@ -682,7 +684,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
   - 已修：`vb-sync` 的 `edits_made_offline_reach_everyone_after_reconnect` 偶发失败。原因是客户端先改确认序号、后发事件，测试在两者之间读到不一致的状态；现在两者在同一把锁里一起改（并发 120 次全过，修前 30 次失败 15 次）。
 - 新动画卡 `row.arrive`（重扫发现的新行每 ¼ 拍落位，输入即结束）。
 
-### 7.27 动线与看法（设计待确认，2026-12-01）
+### 7.27 动线与看法（第一版已实现，2026-12-01）
 
 用户 2026-12-01：要想动线。浏览时可能不需要显示分割，保存的分割不需要自动载入；人们打开软件有不同用法（查看分割对齐、查看功能覆盖……），目的是用更好的交互给人一个漂亮好用的工具。
 
@@ -691,6 +693,16 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 看法（LENS）是预设不是模式：LOOK（默认）、ALIGN（分割画成轮廓，闪回原图，PAIR 比两版）、COVERAGE（功能 run 视野换到解剖空间画框，叠出覆盖次数，3D 看 slab）、STATS、TIME、EDIT。只提供当前被试做得到的。
 - 入口：开始页被试卡、层卡“在旁边”行末、⌘K“看法 ›”；当前看法写在标题条。每个文件夹记住上次的看法。
 - 用户 2026-12-01 认可推荐方案：① 打开一律 LOOK，界面按文件给出可用的看法；② 去掉自动载入分割，靠每个文件夹“记住上次的看法”代替。ALIGN 的闪回键待定（空格已是快捷环）。
+
+已实现（第一版）：
+- 打开只带影像（`SegChoice::Default` 不再自动载入）。拿起任何画笔类工具 = 进入 EDIT：没有分割时把这张影像自己的分割（先“我们的编辑”，再第一个）原地载入（`Viewer::replace_labels` / `open::load_labels_into`），十字线、缩放、图层都不动；每张影像只试一次，协作房间里不做。
+- 导航器里打开影像下面的分割卡就是“在旁边”：对当前影像点一行 = 原地换分割（有未保存的编辑时仍走“先保存吗”的老路）。“空白 · 新建分割”改名“不载入 · 只看影像”。
+- 防覆盖：没有载入分割时保存，若目标已存在就存到旁边的新名字（`files::fresh_beside`，`…-2.nii.gz`），绝不覆盖以前的编辑。
+- 看法 `vb_app::lens`：LOOK / ALIGN / STATS / TIME / EDIT，只给做得到的（ALIGN 要分割、STATS 要统计图、TIME 要 4D）。ALIGN = 分割画 1px 轮廓（新的 `View::label_outline`，CPU 与 GPU 同一规则，有 golden）+ 2×2；STATS = 统计图作图层、分割隐藏；TIME = 打开 run 并开时间抽屉 TRACE；EDIT = 分割填色 + 球形笔刷。
+- 入口：标题条文件名后一排看法名（当前亮，其余暗，点击切换；只有 LOOK/EDIT 可用且在 LOOK 时不出现）；⌘K “看法 ›” 五条。
+- 每个文件夹记住上次的看法（`$VOXELBASE_CONFIG/lenses.txt`）；打开时恢复，但不会因此去开另一个文件（TIME 只在打开的就是 4D 时恢复）。
+
+还没做：COVERAGE（各 run 视野换到解剖空间画框、覆盖次数）；开始页被试卡下的看法小字；ALIGN 的闪回键；⌘K 里不可用的看法写明缺什么（现在点了会提示缺什么）。
 
 ### 7.26 检查器页签（已实现，2026-11-30）
 

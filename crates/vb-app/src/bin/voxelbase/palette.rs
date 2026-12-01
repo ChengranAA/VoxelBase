@@ -101,6 +101,7 @@ impl VoxelBase {
             Cmd::Quick(a) => a.is_on(&self.viewer),
             Cmd::Shell(ShellCmd::ToggleIntensity) => self.viewer.edit.intensity.is_some(),
             Cmd::Shell(ShellCmd::ToggleFiles) => self.nav.open,
+            Cmd::Shell(ShellCmd::Lens(lens)) => self.lens == lens,
             _ => false,
         }
     }
@@ -184,6 +185,7 @@ impl VoxelBase {
                     v.set_layer_params(p);
                 }
                 ShellCmd::ToggleVoxelGrid => v.voxel_grid = !v.voxel_grid,
+                ShellCmd::Lens(lens) => return self.set_lens(lens, cx),
                 ShellCmd::ZoomIn => v.zoom_by(1.25),
                 ShellCmd::ZoomOut => v.zoom_by(0.8),
                 ShellCmd::About => {

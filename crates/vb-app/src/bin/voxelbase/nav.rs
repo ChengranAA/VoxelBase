@@ -12,7 +12,8 @@ use vb_app::open::Opened;
 /// Which segmentation to open an image with.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SegChoice {
-    /// Our edits, else the first one found.
+    /// The image only (Flows A); a painting tool brings our edits, else
+    /// the first segmentation found, in place.
     Default,
     File(PathBuf),
     /// No segmentation: start a new one.
@@ -295,7 +296,7 @@ impl VoxelBase {
                         SegChoice::File(p) => Some(p.as_path()),
                         _ => None,
                     },
-                    seg == SegChoice::Default,
+                    false, // Flows A: the image only; a brush brings labels in
                     cache.as_deref(),
                     |f| prog.store((f * 1000.0) as u32, Ordering::Relaxed),
                 )
@@ -461,6 +462,7 @@ impl VoxelBase {
         }
         self.image_path = o.image;
         self.labels_path = o.labels;
+        self.labels_offered = false;
         // Around the new image (never on it), the interface plays ARRIVE.
         if let Some(p) = &self.image_path {
             self.motion
@@ -513,6 +515,7 @@ impl VoxelBase {
             self.nav.expanded.insert(key);
         }
         self.dirty = true;
+        self.restore_lens(cx);
         if !start {
             if warnings.is_empty() {
                 let prefix = self.tr("已打开", "Opened");
@@ -558,6 +561,74 @@ impl VoxelBase {
 
     /// Where Save writes: our derivative (BIDS) or next to the image; a
     /// `--save` path given at start wins for the first file.
+    /// Flows A: opening shows the image only. Picking up a painting tool
+    /// with no segmentation loaded brings the image's own in place (our
+    /// edits first), so the view stays and saving never writes an empty
+    /// volume over earlier edits. Once per image; never in a shared room.
+    pub(crate) fn bring_labels(&mut self) {
+        if self.labels_offered
+            || self.labels_path.is_some()
+            || self.session.is_some()
+            || self.viewer.edit.tool == vb_app::Tool::Navigate
+        {
+            return;
+        }
+        self.labels_offered = true;
+        let Some(path) = self
+            .nav
+            .ws
+            .as_ref()
+            .zip(self.image_path.as_ref())
+            .and_then(|(ws, img)| ws.find(img).map(|i| &ws.images[i]))
+            .and_then(|e| e.default_segmentation())
+            .map(|s| s.path.clone())
+        else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.viewer.notice = Some(
+            match vb_app::open::load_labels_into(&mut self.viewer, &path) {
+                Ok(warnings) => {
+                    self.labels_path = Some(path);
+                    self.save_path = self.compute_save_path();
+                    warnings.into_iter().next().unwrap_or_else(|| {
+                        format!(
+                            "{}{name}",
+                            vb_app::i18n::tr("已载入分割 · ", "Segmentation loaded · ")
+                        )
+                    })
+                }
+                Err(e) => e,
+            },
+        );
+    }
+
+    /// Load a segmentation under the open image in place, or none (then a
+    /// brush starts a new one rather than bringing the saved one in).
+    pub(crate) fn use_labels(&mut self, choice: SegChoice) {
+        self.labels_offered = true;
+        match choice {
+            SegChoice::File(path) => {
+                match vb_app::open::load_labels_into(&mut self.viewer, &path) {
+                    Ok(warnings) => {
+                        self.labels_path = Some(path);
+                        self.viewer.notice = warnings.into_iter().next();
+                    }
+                    Err(e) => self.viewer.notice = Some(e),
+                }
+            }
+            SegChoice::Default | SegChoice::Empty => {
+                if self.viewer.replace_labels(None).is_ok() {
+                    self.labels_path = None;
+                }
+            }
+        }
+        self.save_path = self.compute_save_path();
+    }
+
     pub(crate) fn compute_save_path(&self) -> PathBuf {
         if let Some(p) = &self.save_override {
             return p.clone();
@@ -1220,6 +1291,34 @@ impl VoxelBase {
                                 .child(ui::mono("prev/next", 10.0).text_color(c(TEXT_4))),
                         ),
                 );
+        // A single file (board Empty, 02 A): say why, and fill the rest
+        // with the reserve's dots instead of leaving a blank column.
+        if ws.images.len() == 1 && !filtered {
+            let note = div()
+                .flex_none()
+                .px(px(16.0))
+                .pb(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(c(TEXT_3))
+                        .child(ui::prose(self.tr(
+                            "同一文件夹里没有其他影像。",
+                            "No other images in this folder.",
+                        ))),
+                )
+                .child(ui::mono("⇧⌘O  open folder", 10.0).text_color(c(TEXT_4)));
+            return panel
+                .child(head)
+                .child(tree.flex_none())
+                .child(note)
+                .child(self.reserve_field("nav-reserve", cx))
+                .child(foot);
+        }
         panel.child(head).child(tree).child(foot)
     }
 
@@ -1479,8 +1578,7 @@ impl VoxelBase {
             options.insert(0, (name, "file".into(), SegChoice::File(l.clone()), true));
         }
         options.push((
-            self.tr("空白 · 新建分割", "Empty · new segmentation")
-                .into(),
+            self.tr("不载入 · 只看影像", "None · image only").into(),
             "new".into(),
             SegChoice::Empty,
             self.labels_path.is_none(),
@@ -1520,7 +1618,15 @@ impl VoxelBase {
                     )
                     .child(ui::mono(meta, 9.0).text_color(c(TEXT_4)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if !on {
+                        if on {
+                            return;
+                        }
+                        // The open image: swap in place, the view stays.
+                        let here = this.image_path.as_deref() == Some(path.as_path());
+                        if here && !this.unsaved() && this.session.is_none() {
+                            this.use_labels(choice.clone());
+                            cx.notify();
+                        } else {
                             this.request_open(path.clone(), choice.clone(), cx);
                         }
                     })),

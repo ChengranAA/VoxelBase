@@ -11,7 +11,7 @@ struct Params {
     m1: vec4<f32>,
     m2: vec4<f32>,
     dims: vec4<u32>,   // level-0 nx, ny, nz, has_labels
-    size: vec4<u32>,   // width, height, colormap, _
+    size: vec4<u32>,   // width, height, colormap, label outlines
     window: vec4<f32>, // lo, hi, label_opacity, _
     cross: vec4<i32>,  // column, row, _, _
     grid: vec4<u32>,   // label bricks along x, y, z, _
@@ -56,6 +56,15 @@ fn label_at(v: vec3<u32>) -> u32 {
     let local = o.x + BRICK * (o.y + BRICK * o.z);
     let word = lab[(entry - 1u) * BRICK_WORDS + local / 2u];
     return (word >> ((local & 1u) * 16u)) & 0xffffu;
+}
+
+// Whether the voxel nearest `c` is inside and carries label `l`.
+fn same_label(c: vec3<f32>, l: u32) -> bool {
+    let q = floor(c + ROUND);
+    if any(q < vec3(0.0)) || any(q >= vec3<f32>(p.dims.xyz)) {
+        return false;
+    }
+    return label_at(vec3<u32>(q)) == l;
 }
 
 const SEQUENTIAL_BASE: u32 = 32768u;
@@ -112,12 +121,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         c = colormap(p.size.z, t);
         if p.dims.w != 0u {
             let l = label_at(v);
+            // Outlines: only where a neighbouring pixel is another label.
+            var opacity = p.window.z;
+            if p.size.w != 0u && l != 0u {
+                let edge = !(same_label(cont + p.m0.xyz, l) && same_label(cont - p.m0.xyz, l)
+                    && same_label(cont + p.m1.xyz, l) && same_label(cont - p.m1.xyz, l));
+                opacity = select(0.0, 1.0, edge);
+            }
             if l >= SEQUENTIAL_BASE {
-                c = mix(c, sequential_color(l - SEQUENTIAL_BASE, p.window.w), p.window.z);
+                c = mix(c, sequential_color(l - SEQUENTIAL_BASE, p.window.w), opacity);
             } else if l != 0u {
                 let e = unpack4x8unorm(palette[l]);
                 if e.w > 0.0 {
-                    c = mix(c, e.xyz, p.window.z * e.w);
+                    c = mix(c, e.xyz, opacity * e.w);
                 }
             }
         }

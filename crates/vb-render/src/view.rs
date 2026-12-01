@@ -44,6 +44,8 @@ pub struct View {
     /// Steps of the sequential label palette (labels at
     /// `SEQUENTIAL_LABEL_BASE + 1..=n`, e.g. cortical layers).
     pub label_steps: u32,
+    /// Labels drawn as 1px outlines (checking alignment) instead of filled.
+    pub label_outline: bool,
     /// Opacity (0..1) of lines between voxels, drawn when zoomed in far
     /// enough to see single voxels.
     pub voxel_grid: f32,
@@ -100,6 +102,7 @@ impl View {
             window: (0.0, 1.0),
             colormap: Colormap::Gray,
             label_opacity: 0.5,
+            label_outline: false,
             label_steps: 0,
             voxel_grid: 0.0,
             crosshair: None,

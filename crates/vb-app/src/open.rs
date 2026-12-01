@@ -211,6 +211,29 @@ fn load_label_table(viewer: &mut Viewer, used: Option<&Path>, warnings: &mut Vec
     }
 }
 
+/// Put the segmentation at `path` under an open image in place (Flows A:
+/// opening shows the image only; picking up a brush brings the labels in
+/// without moving the view). Its label table comes along when there is one.
+pub fn load_labels_into(viewer: &mut Viewer, path: &Path) -> Result<Vec<String>, String> {
+    let labels =
+        vb_core::nifti::read_labels(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (dims, affine) = (viewer.image.dims(), viewer.image.affine());
+    let same = labels
+        .affine
+        .0
+        .iter()
+        .flatten()
+        .zip(affine.0.iter().flatten())
+        .all(|(a, b)| (a - b).abs() < 1e-3);
+    if labels.dims != dims || !same {
+        return Err(grid_mismatch(labels.dims.0, dims.0));
+    }
+    viewer.replace_labels(Some(labels))?;
+    let mut warnings = Vec::new();
+    load_label_table(viewer, Some(path), &mut warnings);
+    Ok(warnings)
+}
+
 /// The first of `candidates` on `image`'s grid (headers only), so a
 /// segmentation of another acquisition of the session is skipped.
 pub fn first_fitting(image: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {

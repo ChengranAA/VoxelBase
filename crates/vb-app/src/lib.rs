@@ -21,6 +21,7 @@ pub mod files;
 pub mod i18n;
 mod labels;
 mod layout;
+pub mod lens;
 pub mod meshes;
 pub mod motion;
 mod notes;

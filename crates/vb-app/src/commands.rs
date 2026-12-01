@@ -51,6 +51,8 @@ pub enum ShellCmd {
     Gestures,
     /// Lines between voxels when zoomed far in.
     ToggleVoxelGrid,
+    /// Put on a lens (board "Flows").
+    Lens(crate::lens::Lens),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +297,46 @@ pub fn all() -> Vec<Command> {
             "体素网格线",
             "Voxel grid lines",
             "voxel grid lines edges",
+            "",
+        ),
+        c(
+            s(S::Lens(crate::lens::Lens::Look)),
+            "LENS",
+            "看法 › LOOK · 只看影像",
+            "Lens › LOOK · the image only",
+            "lens look image only browse",
+            "",
+        ),
+        c(
+            s(S::Lens(crate::lens::Lens::Align)),
+            "LENS",
+            "看法 › ALIGN · 分割轮廓对解剖",
+            "Lens › ALIGN · outlines on the anatomy",
+            "lens align alignment outline check segmentation registration",
+            "",
+        ),
+        c(
+            s(S::Lens(crate::lens::Lens::Stats)),
+            "LENS",
+            "看法 › STATS · 统计图",
+            "Lens › STATS · statistic map",
+            "lens stats statistic zstat threshold cluster activation",
+            "",
+        ),
+        c(
+            s(S::Lens(crate::lens::Lens::Time)),
+            "LENS",
+            "看法 › TIME · 时间序列",
+            "Lens › TIME · time series",
+            "lens time series bold run 4d trace carpet",
+            "",
+        ),
+        c(
+            s(S::Lens(crate::lens::Lens::Edit)),
+            "LENS",
+            "看法 › EDIT · 修改分割",
+            "Lens › EDIT · edit the segmentation",
+            "lens edit paint segmentation brush",
             "",
         ),
         c(

@@ -870,6 +870,13 @@ fn sweep(app: &App, ctx: &str, problems: &mut Vec<String>) {
         app.after(|a| a.key(key));
         problems.extend(app.check(&format!("{ctx} · tool {tool}")));
     }
+    // 3D off: its room goes to the images (Empty 01 B).
+    app.after(|a| {
+        a.key("s");
+        a.rest();
+    });
+    problems.extend(app.check(&format!("{ctx} · 3D off")));
+    app.after(|a| a.key("s"));
     for page in pages(&d) {
         let Some(b) = d.button(&page).map(|p| p.b) else {
             continue;
@@ -1726,8 +1733,11 @@ fn a_bids_folder_and_a_4d_run() {
         r#"{"Name": "A long dataset name to see how the header copes with it", "BIDSVersion": "1.8.0"}"#,
     )
     .unwrap();
-    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    let (img, lab) = vb_core::synthetic::mp2rage_phantom();
     vb_core::nifti::write_volume(anat.join("sub-01_ses-1_T1w.nii.gz"), &img).unwrap();
+    // A segmentation and a statistic map: the ALIGN and STATS lenses.
+    vb_core::nifti::write_volume(anat.join("sub-01_ses-1_desc-aseg_dseg.nii.gz"), &lab).unwrap();
+    vb_core::nifti::write_volume(anat.join("sub-01_ses-1_desc-motor_zstat1.nii.gz"), &img).unwrap();
     let dims = Dims([40, 30, 20]);
     let frames: Vec<Volume<f32>> = (0..150)
         .map(|t| {
@@ -1786,6 +1796,20 @@ fn a_bids_folder_and_a_4d_run() {
             a.rest();
         });
         problems.extend(lint(&d, &format!("{ctx} · navigator")));
+        // Lenses: each one offered here, then back to LOOK.
+        for lens in ["align", "stats", "edit", "look"] {
+            let id = format!("lens-{lens}");
+            let Some(b) = app.settle().button(&id).map(|p| p.b) else {
+                problems.push(format!("{ctx}: no {id}"));
+                continue;
+            };
+            let (x, y) = b.centre();
+            let d = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            problems.extend(lint(&d, &format!("{ctx} · lens {lens}")));
+        }
         drop(app);
 
         let app = App::launch(size, &[bold.to_str().unwrap()], &run);

@@ -72,6 +72,8 @@ pub struct Viewer {
     pub colormap: Colormap,
     pub label_opacity: f32,
     pub show_labels: bool,
+    /// Labels as 1px outlines (the ALIGN lens) instead of filled.
+    pub label_outline: bool,
     /// Dark lines between voxels when zoomed far in. Off by default: they
     /// change the pixels of the image.
     pub voxel_grid: bool,
@@ -256,6 +258,7 @@ impl Viewer {
             colormap: Colormap::Gray,
             label_opacity: 0.45,
             show_labels: true,
+            label_outline: false,
             voxel_grid: false,
             edit: EditSettings::default(),
             hover: None,
@@ -291,6 +294,42 @@ impl Viewer {
         v
     }
 
+    /// Put a segmentation under the image in place (or clear it), keeping
+    /// the cursor, zoom and layers: picking up a brush loads the saved
+    /// labels without reopening the image (Flows A).
+    pub fn replace_labels(&mut self, labels: Option<Volume<u16>>) -> Result<(), String> {
+        let dims = self.image.dims();
+        if let Some(l) = &labels
+            && l.dims != dims
+        {
+            return Err(format!("{:?} ≠ {:?}", l.dims.0, dims.0)); // i18n: data
+        }
+        self.cancel_stroke();
+        let mut table = vb_seg::LabelTable::rim();
+        if let Some(l) = &labels {
+            let mut seen = vec![false; vb_seg::MAX_LABEL as usize + 1];
+            for &x in &l.data {
+                if let Some(s) = seen.get_mut(x as usize) {
+                    *s = true;
+                }
+            }
+            table.ensure((1..=vb_seg::MAX_LABEL).filter(|&i| seen[i as usize]));
+        }
+        let volume = match &labels {
+            Some(l) => LabelVolume::from_dense(l),
+            None => LabelVolume::new(dims, self.image.affine()),
+        };
+        self.seg = Replica::new(1, volume);
+        self.seg.table = table;
+        self.rebuild_palette();
+        self.surface.rebuild();
+        self.collect_dirty();
+        self.edit_dirty.clear();
+        self.label_dirty.clear();
+        self.display_generation += 1;
+        Ok(())
+    }
+
     /// The view shown in `rect` for `plane`.
     pub fn view(&self, plane: Plane, rect: crate::Rect) -> View {
         let (u, vv, n) = self.pane_frame(plane);
@@ -311,6 +350,7 @@ impl Viewer {
             0.0
         };
         v.label_steps = self.layer_params.layers as u32;
+        v.label_outline = self.label_outline;
         // Voxel grid from 8 screen pixels per voxel, fully in by 12.
         let px_per_voxel = self
             .image
@@ -1352,6 +1392,26 @@ pub(crate) mod tests {
     pub(crate) fn viewer() -> Viewer {
         let (img, lab) = mp2rage_phantom();
         Viewer::new(img, Some(lab))
+    }
+
+    #[test]
+    fn labels_come_in_place_without_moving_the_view() {
+        let (img, lab) = mp2rage_phantom();
+        let mut v = Viewer::new(img, None);
+        assert!(!v.seg.labels.to_dense().data.iter().any(|&x| x != 0));
+        v.zoom = 2.5;
+        v.cursor[0] += 3.0;
+        let (cursor, generation) = (v.cursor, v.display_generation);
+        v.replace_labels(Some(lab.clone())).unwrap();
+        assert_eq!(v.seg.labels.to_dense().data, lab.data);
+        assert_eq!((v.cursor, v.zoom), (cursor, 2.5), "the view stays");
+        assert!(v.display_generation > generation, "renderers re-upload");
+        assert_eq!(v.seg.undo_depth(), 0, "a fresh history");
+        let mut small = lab;
+        small.dims.0[0] -= 1;
+        assert!(v.replace_labels(Some(small)).is_err());
+        v.replace_labels(None).unwrap();
+        assert!(!v.seg.labels.to_dense().data.iter().any(|&x| x != 0));
     }
 
     #[test]

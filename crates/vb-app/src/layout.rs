@@ -382,6 +382,64 @@ impl Layout {
         self
     }
 
+    /// With the 3D view off (`off`), its room goes to the images (board
+    /// Empty, 01 B): 2×2 and 1+3 become 1+2, `main` large on the left and
+    /// the other two slices stacked on the right. Other arrangements have
+    /// no 3D view and stay as they are.
+    pub fn without_surface(mut self, off: bool, main: Plane) -> Self {
+        if !off || !matches!(self.arrangement, Arrangement::Quad | Arrangement::Main) {
+            return self;
+        }
+        let s = self.scale;
+        let g = (chrome::GAP * s).round();
+        let shown: Vec<Rect> = self.frames.iter().copied().filter(|f| f.w > 0).collect();
+        let (Some(x0), Some(y0)) = (
+            shown.iter().map(|f| f.x).min(),
+            shown.iter().map(|f| f.y).min(),
+        ) else {
+            return self;
+        };
+        let x1 = shown.iter().map(|f| f.x + f.w).max().unwrap_or(x0) as f64;
+        let y1 = shown.iter().map(|f| f.y + f.h).max().unwrap_or(y0) as f64;
+        let (x0, y0) = (x0 as f64, y0 as f64);
+        let m = match main {
+            Plane::Axial => 0,
+            Plane::Coronal => 1,
+            Plane::Sagittal => 2,
+        };
+        let split = x0 + ((x1 - x0 - g) * 2.0 / 3.0).round();
+        let ch = ((y1 - y0 - g) / 2.0).max(0.0);
+        let mut frames = [Rect {
+            x: x0 as u32,
+            y: y0 as u32,
+            w: 0,
+            h: 0,
+        }; 4];
+        frames[m] = Rect::from_f(x0, y0, split, y1);
+        for (k, i) in (0..3).filter(|&i| i != m).enumerate() {
+            let top = y0 + k as f64 * (ch + g);
+            frames[i] = Rect::from_f(split + g, top, x1, top + ch);
+        }
+        let b = (chrome::PANE_BORDER * s).round() as u32;
+        let head = (chrome::PANE_HEAD * s).round() as u32;
+        for (i, (_, rect)) in self.panes.iter_mut().enumerate() {
+            let f = frames[i];
+            *rect = Rect {
+                x: f.x + b,
+                y: f.y + head,
+                w: f.w.saturating_sub(2 * b),
+                h: f.h.saturating_sub(head + b),
+            };
+        }
+        self.surface = Rect {
+            w: 0,
+            h: 0,
+            ..frames[3]
+        };
+        self.frames = frames;
+        self
+    }
+
     /// The slice pane under `(x, y)`. The paired image answers as the
     /// current plane (its crosshair is linked).
     pub fn pane_at(&self, x: f64, y: f64) -> Option<(Plane, Rect)> {
@@ -472,6 +530,31 @@ mod tests {
             main.frames[1].h,
             q.frames[2].y + q.frames[2].h - q.frames[0].y
         );
+        // 3D off: its room goes to the images (1+2), the main view large.
+        for base in [q, q.arranged(Arrangement::Main, Plane::Coronal)] {
+            let off = base.without_surface(true, Plane::Coronal);
+            assert_eq!(off.surface.w, 0);
+            assert_eq!(off.frames[3].w, 0);
+            let (a, c, sg) = (off.panes[0].1, off.panes[1].1, off.panes[2].1);
+            assert!(c.w > a.w && c.h > a.h, "coronal is the large one");
+            assert_eq!(a.w, sg.w);
+            assert!(a.y < sg.y, "axial above sagittal");
+            assert!(
+                a.h + 1 >= q.panes[0].1.h,
+                "the small views keep their height"
+            );
+            assert!(
+                c.w > q.panes[1].1.w && c.h > q.panes[1].1.h,
+                "the main one grows"
+            );
+        }
+        assert_eq!(
+            q.arranged(Arrangement::Single, Plane::Axial)
+                .without_surface(true, Plane::Axial)
+                .panes,
+            q.arranged(Arrangement::Single, Plane::Axial).panes
+        );
+        assert_eq!(q.without_surface(false, Plane::Axial).frames, q.frames);
         let single = q.arranged(Arrangement::Single, Plane::Sagittal);
         assert_eq!(single.panes[0].1.w, 0);
         assert!(single.panes[2].1.w > q.panes[2].1.w);

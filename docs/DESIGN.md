@@ -637,6 +637,13 @@ StrokeOp {
 - 外壳：`fourd::FourD.drawer: Drawer`。`drawer_update` 在 `fourd_update` 之后调用：GRID / TRACE 按十字线与帧缓存（键是体素和 N），CARPET 与 InstaCorr 在后台线程算，`poll_drawer_jobs` 收结果。InstaCorr 结果是一个 STAT 图层（名字 “InstaCorr · x y z”，`Stat::R`，COOLWARM），在图层表里和别的层一样可调阈值。
 - 布局：`layout_at` 的时间轴高度在抽屉打开时为 `DRAWER_H.min(((高 − 160) × 0.45).max(140))`，保证 1024×700 时三视图不掉进点阵屏。抽屉是 id 为 `drawer` 的面板探针；UI lint 新规则：抽屉里的按钮必须在这个面板内。
 
+## 14.17 动线与看法（2026-12-01，`vb_app::lens`、外壳 `lens_ui.rs`）
+
+- 打开只带影像。分割在拿起画笔类工具时原地载入：`open::load_labels_into` 查网格（尺寸与仿射 1e-3 内一致），`Viewer::replace_labels` 换掉 `seg`（新的 Replica、标签表、调色板），`Surface::rebuild` 重新网格化，`display_generation` 加一让 GPU 整体重传；十字线、缩放、平移、图层不动，撤销历史从零开始。
+- 保存的保险：没有载入分割（`labels_path` 为空）且没有 `--save` 时，`files::fresh_beside` 给出不存在的名字（`stem-2.nii.gz` …）。
+- 看法是预设：`Lens::offered(&Offer)` 只看文件（分割、统计图名字、4D run），`Memory` 按工作区根目录记住上次（LOOK 是默认，不写）。每帧 `follow_tool_into_edit`：工具不是导航就算 EDIT。
+- 轮廓：`View::label_outline` 放进 `Params.size[3]`；有标签的像素只在上下左右邻像素（按像素→体素矩阵走一步）有不同标签或出界时画，且用全不透明，否则不画。`shade.rs` 与 `slice.wgsl` 逐行同构，`tests/visual.rs` 的 `axial_outlines`、`oblique_outlines` 比对 GPU 与 CPU 并存 golden。
+
 ## 15. 界面（已落地 GPUI）
 
 - 设计语言：`docs/design/language.md`（总纲；起点是对 Nothing 的研究 `docs/design/nothing-study.md`），变量见 `docs/design/tokens.json`，画板见 `docs/design/prototype/`

@@ -21,6 +21,8 @@ mod file_menu;
 mod fourd;
 #[path = "voxelbase/layers_ui.rs"]
 mod layers_ui;
+#[path = "voxelbase/lens_ui.rs"]
+mod lens_ui;
 #[path = "voxelbase/motion.rs"]
 mod motion;
 #[path = "voxelbase/nav.rs"]
@@ -411,6 +413,14 @@ struct VoxelBase {
     /// The 08 FILE page for the open image (formats.md §4C).
     file_info: Option<vb_app::fileinfo::FileInfo>,
     labels_path: Option<PathBuf>,
+    /// Whether picking up a tool already tried to bring this image's
+    /// segmentation in (once per image; Flows A).
+    labels_offered: bool,
+    /// The lens on now, one asked for before its file opened, and the
+    /// last lens of each folder (board "Flows").
+    lens: vb_app::lens::Lens,
+    pending_lens: Option<vb_app::lens::Lens>,
+    lens_memory: vb_app::lens::Memory,
     /// `--save` for the first file.
     save_override: Option<PathBuf>,
     cache: Option<PathBuf>,
@@ -571,6 +581,7 @@ impl VoxelBase {
                 timeline,
             )
             .arranged(self.arrangement, self.viewer.active_plane)
+            .without_surface(!self.viewer.surface.shown, self.viewer.active_plane)
             .with_strip(self.viewer.strip)
         };
         match &self.fourd {
@@ -874,6 +885,11 @@ impl VoxelBase {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
+        // A new segmentation never lands on an earlier one: with nothing
+        // loaded, an existing target gets a fresh name beside it.
+        if self.labels_path.is_none() && self.save_override.is_none() {
+            self.save_path = vb_app::files::fresh_beside(&self.save_path);
+        }
         // Labels, and the table next to them (rim.nii.gz → rim.labels.txt).
         // BIDS: derivatives/voxelbase/… with its dataset_description.json.
         let table = vb_app::label_table_path(&self.save_path);
@@ -3171,6 +3187,11 @@ impl VoxelBase {
                         .whitespace_nowrap(),
                 )
             })
+            .children(
+                self.lens_strip(cx)
+                    .filter(|_| !narrow)
+                    .map(|strip| ui::probe(strip, ui::Probe::Clip, "lenses")),
+            )
             .child(div().flex_1())
             .child(
                 ui::hit("glyph")
@@ -3995,6 +4016,12 @@ impl VoxelBase {
     /// it slightly; it breathes when idle. Pure decoration, it gives way to
     /// pages.
     fn reserve(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        self.reserve_field("reserve", cx)
+    }
+
+    /// The reserve's dot ground (board Fill, A) in any empty place: the
+    /// inspector's reserve, a navigator with a single file (board Empty).
+    pub(crate) fn reserve_field(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         let life = motion::touch_life();
         let touches: Vec<(f32, f32, f64)> = self
             .fill_touches
@@ -4005,8 +4032,8 @@ impl VoxelBase {
         let drift = self.motion.drifting();
         let moving = !touches.is_empty();
         let clock = ui::clock();
-        ui::probe(div(), ui::Probe::Region, "reserve")
-            .id("reserve")
+        ui::probe(div(), ui::Probe::Region, id)
+            .id(id)
             .flex_1()
             .min_h(px(0.0))
             .bg(c(INK))
@@ -5373,6 +5400,9 @@ impl Render for VoxelBase {
         // An undo or redo: flash the title strips of the panes it changed.
         let (count, panes, redo) = self.viewer.reverted;
         self.motion.reverted(count, panes, redo);
+        // A tool picked up: EDIT, and with no segmentation, the image's own.
+        self.follow_tool_into_edit();
+        self.bring_labels();
         if self.motion.reverting().is_some() {
             window.request_animation_frame();
         }
@@ -6501,6 +6531,12 @@ fn main() -> ExitCode {
                             image_path,
                             file_info: None,
                             labels_path,
+                            labels_offered: false,
+                            lens: Default::default(),
+                            pending_lens: None,
+                            lens_memory: vb_app::lens::Memory::load(
+                                &vb_app::lens::Memory::default_path(),
+                            ),
                             save_override,
                             cache,
                             session_opts,

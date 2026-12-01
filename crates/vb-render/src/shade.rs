@@ -31,7 +31,7 @@ pub(crate) struct Params {
     pub m: [[f32; 4]; 3],
     /// nx, ny, nz, has_labels
     pub dims: [u32; 4],
-    /// width, height, colormap, unused
+    /// width, height, colormap, labels as 1px outlines (1) or filled (0)
     pub size: [u32; 4],
     /// lo, hi, label_opacity, sequential label steps
     pub window: [f32; 4],
@@ -62,7 +62,12 @@ impl Params {
         Self {
             m: view.pixel_to_voxel(affine),
             dims: [dims[0], dims[1], dims[2], has_labels as u32],
-            size: [view.width, view.height, view.colormap.code(), 0],
+            size: [
+                view.width,
+                view.height,
+                view.colormap.code(),
+                view.label_outline as u32,
+            ],
             window: [
                 view.window.0,
                 view.window.1,
@@ -211,15 +216,26 @@ pub(crate) fn shade(
         c = colormap(p.size[2], t);
         if p.dims[3] != 0 {
             let l = label(vox);
+            // Outlines: only where a pixel's neighbour (left, right, up,
+            // down) is another label, and there at full strength.
+            let mut opacity = p.window[2];
+            if p.size[3] != 0 && l != 0 {
+                let same = |d: usize, s: f32| {
+                    p.inside([0, 1, 2].map(|a| cont[a] + s * p.m[d][a]))
+                        .is_some_and(|n| label(n) == l)
+                };
+                let edge = !(same(0, 1.0) && same(0, -1.0) && same(1, 1.0) && same(1, -1.0));
+                opacity = if edge { 1.0 } else { 0.0 };
+            }
             if l >= vb_core::SEQUENTIAL_LABEL_BASE as u32 {
-                c = mix(c, sequential_label_color(l, p.window[3]), p.window[2]);
+                c = mix(c, sequential_label_color(l, p.window[3]), opacity);
             } else if l != 0 {
                 // unpack4x8unorm, as in the shader.
                 let e = palette[l as usize];
                 let u = |s: u32| ((e >> s) & 0xff) as f32 / 255.0;
                 let a = u(24);
                 if a > 0.0 {
-                    c = mix(c, [u(0), u(8), u(16)], p.window[2] * a);
+                    c = mix(c, [u(0), u(8), u(16)], opacity * a);
                 }
             }
         }

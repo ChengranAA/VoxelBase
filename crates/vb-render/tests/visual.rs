@@ -95,6 +95,23 @@ fn cases(img: &Volume<f32>) -> Vec<Case> {
             view: oblique,
             with_labels: true,
         },
+        // Labels as 1px outlines (the ALIGN lens).
+        Case {
+            name: "axial_outlines",
+            view: View {
+                label_outline: true,
+                ..base(Plane::Axial)
+            },
+            with_labels: true,
+        },
+        Case {
+            name: "oblique_outlines",
+            view: View {
+                label_outline: true,
+                ..oblique
+            },
+            with_labels: true,
+        },
     ]
 }
 
