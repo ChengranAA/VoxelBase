@@ -1216,10 +1216,20 @@ fn topology_statistics_stay_inside_the_qc_panel() {
             }
         }
     }
+    // One large component away from the grid, so the 1331 small ones are
+    // islands (QC lists them as issues).
+    for z in 4..20 {
+        for y in 76..92 {
+            for x in 76..92 {
+                mask.set([x, y, z], 1);
+            }
+        }
+    }
     if !enabled() {
         let mut viewer = vb_app::Viewer::new(volume, Some(mask));
         let topology = viewer.check_topology();
-        assert_eq!(topology.components.len(), 1331);
+        assert_eq!(topology.components.len(), 1332);
+        assert!(!topology.issues.is_empty());
         assert_eq!(topology.bad_edges, 0);
         assert_eq!(
             topology
@@ -1259,9 +1269,9 @@ fn topology_statistics_stay_inside_the_qc_panel() {
             "expected a populated QC result"
         );
         let stats = if lang == "en" {
-            ["COMPONENTS 1331", "GENUS 0", "BAD EDGES 0"]
+            ["COMPONENTS 1332", "GENUS 0", "BAD EDGES 0"]
         } else {
-            ["组件 1331", "亏格 0", "坏边 0"]
+            ["组件 1332", "亏格 0", "坏边 0"]
         };
         let region = d.of("Region").find(|p| p.id == "qc-topology").unwrap();
         for id in stats {

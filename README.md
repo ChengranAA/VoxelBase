@@ -102,8 +102,10 @@ Behaviour lives in `vb_app::Viewer`; the look lives in
 ### Image formats
 
 - NIfTI opens from files and workspaces, including 4D `.nii.zst` and Zstandard-compressed label maps. Use `--save labels.nii.zst` to write compressed labels.
-- DICOM loads directly with [DICOM-rs](https://github.com/Enet4/dicom-rs), with OpenJPEG for JPEG 2000. Open a DICOM folder to browse series, or open any file from a series to select that series from its parent folder. The viewer assembles regular MONOCHROME2 3D grids from classic slice stacks and enhanced multiframe images. The viewer currently excludes Siemens mosaics, color, JPEG-LS, and series containing multiple overlapping volumes.
-- The DICOM volume is decoded in memory and original files are read-only. VoxelBase saves segmentations by series UID under `$VOXELBASE_CONFIG/dicom-labels` (default `~/.config/voxelbase/dicom-labels`). Provide `--save FILE` to choose another output.
+- DICOM loads directly with [DICOM-rs](https://github.com/Enet4/dicom-rs), with OpenJPEG for JPEG 2000. Open a DICOM folder to browse its series by study, or any file of a series. Classic slice stacks and enhanced multiframe images become 3D volumes; Siemens mosaics open as 4D runs. Series that cannot form one volume are listed with the reason. Patient information is never shown or exported.
+- DICOM originals are read-only. Segmentations and exports go beside the folder (`P0142/` → `P0142-voxelbase/`), or into `derivatives/voxelbase/sub-XX/` for DICOM under a BIDS `sourcedata/sub-XX/`; when that is not writable, into `$VOXELBASE_CONFIG/dicom-labels`.
+- Also read: MGH/MGZ, NRRD, MetaImage, Analyze and two-file NIfTI, AFNI `.HEAD/.BRIK`, MRtrix `.mif`; FreeSurfer surfaces, OBJ, STL and GIfTI as mesh layers with curvature, thickness, annotations and GIfTI maps. BrainVoyager, MINC, PAR/REC and CIFTI are recognised but not read yet. See [`docs/design/formats.md`](docs/design/formats.md).
+- Export from a file's ⋯ menu: NIfTI `.nii.gz` (default), `.nii.zst`, or NIfTI with a BIDS-style JSON sidecar.
 
 ### Tests with real images
 
