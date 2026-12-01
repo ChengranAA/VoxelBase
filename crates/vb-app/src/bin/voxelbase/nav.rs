@@ -442,6 +442,9 @@ impl VoxelBase {
         }
         let frames = 1;
         self.fourd = o.series.map(fourd::FourD::new);
+        if let (Some(f), Some(p)) = (&mut self.fourd, &o.image) {
+            f.tables = vb_app::tables::for_run(p, f.series.frames, f.series.tr);
+        }
         self.saved_at = (viewer.seg.undo_depth(), viewer.seg.redo_depth());
         self.saved_tip = viewer.seg.undo_tip();
         self.saved_table = viewer.seg.table.clone();
@@ -1306,26 +1309,19 @@ impl VoxelBase {
                     .text_color(ca(INK, 0.6))
                     .into_any_element(),
                 // Size and OPEN > only on hover.
+                // DICOM rows show their geometry there instead.
+                None if dicom_row => div().into_any_element(),
                 None => ui::mono(
                     if e.class == vb_app::files::Class::Table {
                         "time drawer >".to_string()
                     } else if !e.class.opens() {
                         format!("{} · + layer", e.class.tag())
-                    } else if dicom_row {
-                        "open >".to_string()
                     } else {
                         format!("{} · open >", mb(e.bytes))
                     },
                     10.0,
                 )
                 .flex_none()
-                // Over the right end of the row: hidden, it takes no room
-                // from the name.
-                .absolute()
-                .right(px(28.0))
-                .px(px(6.0))
-                .rounded(px(3.0))
-                .bg(c(SURFACE))
                 .text_color(c(TEXT))
                 .opacity(0.0)
                 .group_hover(SharedString::from(format!("file-{i}")), |s| s.opacity(1.0))

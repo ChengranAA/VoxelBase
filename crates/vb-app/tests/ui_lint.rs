@@ -181,6 +181,11 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
     let texts: Vec<&Probe> = d
         .of("Text")
         .filter(|p| p.b.w > 0.5)
+        // Entirely masked (scrolled out of sight): not drawn at all.
+        .filter(|p| {
+            let v = p.b.intersect(&p.m);
+            v.w > 0.5 && v.h > 0.5
+        })
         .filter(|p| !under(p))
         .filter(|p| {
             let (x, y) = p.b.centre();
@@ -248,6 +253,11 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
                 "{ctx}: button {:?} cut off: {:?} visible {:?}",
                 b.id, b.b, b.m
             ));
+        }
+        // A button under a floating panel (the palette, a menu) is hidden
+        // where they overlap: the panel's text is not in it.
+        if under(b) {
+            continue;
         }
         for t in &texts {
             let (cx, cy) = t.b.centre();
@@ -1717,6 +1727,33 @@ fn a_bids_folder_and_a_4d_run() {
         .collect();
     let bold = func.join("sub-01_ses-1_task-rest_acq-prefrontalverylongname_bold.nii.gz");
     vb_core::nifti::write_series(&bold, &frames, 2.0).unwrap();
+    // The run's events and fMRIPrep confounds: two more dot rows.
+    std::fs::write(
+        func.join("sub-01_ses-1_task-rest_acq-prefrontalverylongname_events.tsv"),
+        "onset\tduration\ttrial_type\n10\t20\tfinger_tapping_left\n60\t20\tfinger_tapping_right\n",
+    )
+    .unwrap();
+    let prep = root.join("derivatives/fmriprep/sub-01/ses-1/func");
+    std::fs::create_dir_all(&prep).unwrap();
+    let fd: String = (0..150)
+        .map(|t| {
+            format!(
+                "{}\n",
+                if t == 0 {
+                    "n/a".into()
+                } else {
+                    format!("{:.2}", (t % 37) as f32 / 40.0)
+                }
+            )
+        })
+        .collect();
+    std::fs::write(
+        prep.join(
+            "sub-01_ses-1_task-rest_acq-prefrontalverylongname_desc-confounds_timeseries.tsv",
+        ),
+        format!("framewise_displacement\n{fd}"),
+    )
+    .unwrap();
 
     let mut problems = Vec::new();
     for (size, lang) in [(1440, 900), (1024, 700)]

@@ -575,7 +575,7 @@ impl VoxelBase {
             // The timeline is as tall as its rows of dots need.
             Some(f) if f.sample_mode => {
                 let w = at(fourd::TIMELINE_FOLDED_H).timeline.w as f64 / scale;
-                at(fourd::timeline_height(w, f.series.frames))
+                at(fourd::timeline_height(w, f.series.frames, f.table_rows()))
             }
             Some(_) => at(fourd::TIMELINE_FOLDED_H),
             None => at(0.0),
@@ -4497,7 +4497,20 @@ impl VoxelBase {
         let s = self.scale as f32;
         let lp = |v: u32| px(v as f32 / s);
         let mut out = Vec::new();
-        // The neighbour strip: each tile's offset in slices, HERE lit.
+        // The neighbour strip: a view region of its own, each tile's offset
+        // in slices above it, HERE lit.
+        if layout.strip.w > 0 {
+            let r = layout.strip;
+            out.push(
+                ui::probe(div(), ui::Probe::Panel, "frame-strip")
+                    .absolute()
+                    .left(lp(r.x))
+                    .top(lp(r.y))
+                    .w(lp(r.w))
+                    .h(lp(r.h))
+                    .into_any_element(),
+            );
+        }
         for (tile, _, off) in self.viewer.strip_tiles(layout) {
             let here = off == 0;
             out.push(

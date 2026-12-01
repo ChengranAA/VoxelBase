@@ -44,6 +44,8 @@ pub(crate) struct FourD {
     hover: ui::DotHover,
     /// The FRAME / MEAN / TSNR / SAMPLE MEAN menu is open.
     pub show_menu: bool,
+    /// The run's events and confounds, per frame (F12).
+    pub tables: vb_app::tables::RunTables,
 }
 
 /// The folded timeline of a 4D image while segmenting.
@@ -66,13 +68,18 @@ fn controls_height(width: f32) -> f32 {
 
 /// Height of the sample-mode timeline `width` logical px wide: padding,
 /// the first row, and as many rows of dots as `frames` need.
-pub(crate) fn timeline_height(width: f64, frames: usize) -> f64 {
+pub(crate) fn timeline_height(width: f64, frames: usize, tables: usize) -> f64 {
     let per_row = ((width - 2.0 * PAD_X as f64) / PITCH as f64)
         .floor()
         .max(1.0) as usize;
     let rows = frames.div_ceil(per_row).max(1);
-    (2.0 * PAD_Y + controls_height(width as f32) + ROW_GAP) as f64 + rows as f64 * PITCH as f64
+    // Each table row repeats the frames' rows, a row gap apart.
+    let extra = tables as f64 * (rows as f64 * PITCH as f64 + ROW_GAP as f64);
+    (2.0 * PAD_Y + controls_height(width as f32) + ROW_GAP) as f64
+        + rows as f64 * PITCH as f64
+        + extra
 }
+
 const DOT: f32 = 5.0;
 const PITCH: f32 = 7.0;
 
@@ -95,7 +102,13 @@ impl FourD {
             drag: None,
             hover: ui::DotHover::default(),
             show_menu: false,
+            tables: Default::default(),
         }
+    }
+
+    /// Dot rows the run's tables add under the frames (events, FD).
+    pub fn table_rows(&self) -> usize {
+        self.tables.events.is_some() as usize + self.tables.fd.is_some() as usize
     }
 
     fn sampled(&self) -> Vec<usize> {
@@ -363,6 +376,47 @@ impl VoxelBase {
             .dot(DOT)
             .pitch(PITCH)
             .size(per_row as f32 * PITCH, n.div_ceil(per_row) as f32 * PITCH);
+        // The run's tables, one dot row each under the frames: task
+        // conditions in the chart colours, framewise displacement as
+        // brightness (red above 0.5 mm).
+        let rows_n = n.div_ceil(per_row) as f32;
+        let table_field = |ink: Vec<vb_app::dots::Ink>, id: &'static str| {
+            ui::probe(div(), ui::Probe::Region, id).flex_none().child(
+                ui::field(vb_app::dots::DotField::cells(ink, per_row))
+                    .dot(DOT)
+                    .pitch(PITCH)
+                    .size(per_row as f32 * PITCH, rows_n * PITCH),
+            )
+        };
+        let events_row = f.tables.events.as_ref().map(|ev| {
+            table_field(
+                ev.iter()
+                    .take(n)
+                    .map(|&c| match c {
+                        0 => vb_app::dots::OFF,
+                        c => vb_app::dots::Ink::Data(
+                            vb_app::tables::CONDITION_COLORS[(c as usize - 1).min(3)],
+                        ),
+                    })
+                    .collect(),
+                "timeline-events",
+            )
+        });
+        let fd_row = f.tables.fd.as_ref().map(|fd| {
+            table_field(
+                fd.iter()
+                    .take(n)
+                    .map(|&v| {
+                        if v > 0.5 {
+                            vb_app::dots::Ink::Live
+                        } else {
+                            vb_app::dots::Ink::Paper(0.2 + 0.8 * (v / 0.5).clamp(0.0, 1.0))
+                        }
+                    })
+                    .collect(),
+                "timeline-fd",
+            )
+        });
         let show_name = |sh: Show| match sh {
             Show::Frame => "frame",
             Show::Mean => "mean",
@@ -494,7 +548,25 @@ impl VoxelBase {
                                 .child(ui::dot(c(LIVE), 5.0))
                                 .child(ui::mono(format!("spike {}", f.series.spikes.len()), 10.0)),
                         )
-                        .when(width >= 870.0, |legend| {
+                        .children(
+                            f.tables
+                                .conditions
+                                .iter()
+                                .take(if width >= 1000.0 { 4 } else { 0 })
+                                .enumerate()
+                                .map(|(k, name)| {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(ui::dot(c(vb_app::tables::CONDITION_COLORS[k]), 5.0))
+                                        .child(ui::mono(vb_app::i18n::clip(name, 12), 10.0))
+                                }),
+                        )
+                        .when(f.tables.fd.is_some() && width >= 700.0, |legend| {
+                            legend.child(ui::mono("fd", 10.0))
+                        })
+                        .when(width >= 870.0 && f.tables.conditions.is_empty(), |legend| {
                             legend.child(hover(ui::mono("⇧drag add", 10.0)))
                         }),
                 )
@@ -591,6 +663,8 @@ impl VoxelBase {
                             }
                         })),
                 )
+                .children(events_row)
+                .children(fd_row)
                 .children(menu)
                 .into_any_element(),
         )

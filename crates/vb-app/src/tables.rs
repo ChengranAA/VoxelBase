@@ -76,6 +76,115 @@ impl Table {
     }
 }
 
+/// The chart's categorical colours, in their fixed order (tokens.json
+/// `color.chart.categorical`); conditions beyond four share the last.
+pub const CONDITION_COLORS: [u32; 4] = [0x4492F6, 0xEE5C3B, 0x17AC77, 0xB46AEA];
+
+/// What the timeline shows of a run's tables, per frame.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RunTables {
+    /// Condition names in order of first onset.
+    pub conditions: Vec<String>,
+    /// Per frame: 0 outside any event, else 1 + condition index.
+    pub events: Option<Vec<u8>>,
+    /// Per frame: framewise displacement, mm.
+    pub fd: Option<Vec<f32>>,
+}
+
+/// The BIDS entities of a run file name, without its suffix and
+/// extension (`sub-01_task-motor_run-1`).
+fn run_key(file: &str) -> Option<String> {
+    let stem = file.split('.').next()?;
+    let parts: Vec<&str> = stem.split('_').filter(|p| p.contains('-')).collect();
+    let keep: Vec<&str> = parts
+        .into_iter()
+        .filter(|p| {
+            let k = p.split('-').next().unwrap_or("");
+            matches!(
+                k,
+                "sub" | "ses" | "task" | "acq" | "ce" | "dir" | "rec" | "run" | "echo"
+            )
+        })
+        .collect();
+    (!keep.is_empty()).then(|| keep.join("_"))
+}
+
+/// Find the events beside a 4D run and the fMRIPrep confounds of the same
+/// run (in `derivatives/*/`), sampled per frame of `frames` at `tr`
+/// seconds.
+pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
+    let mut out = RunTables::default();
+    let Some(file) = image.file_name().map(|n| n.to_string_lossy().to_string()) else {
+        return out;
+    };
+    let Some(key) = run_key(&file) else {
+        return out;
+    };
+    let same = |p: &Path| {
+        p.file_name()
+            .and_then(|n| run_key(&n.to_string_lossy()))
+            .is_some_and(|k| k == key || k.replace("_echo-1", "") == key)
+    };
+    let list = |dir: &Path| -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(dir)
+            .map(|rd| rd.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default()
+    };
+    if let Some(dir) = image.parent()
+        && let Some(ev) = list(dir)
+            .into_iter()
+            .find(|p| p.to_string_lossy().ends_with("_events.tsv") && same(p))
+            .and_then(|p| Table::read(&p).ok())
+            .and_then(|t| t.events())
+    {
+        let mut conditions: Vec<String> = Vec::new();
+        for (_, _, c) in &ev {
+            if !conditions.contains(c) {
+                conditions.push(c.clone());
+            }
+        }
+        let per = (0..frames)
+            .map(|k| {
+                let t = (k as f64 + 0.5) * tr;
+                ev.iter()
+                    .find(|(on, dur, _)| t >= *on as f64 && t < (*on + dur.max(0.0)) as f64)
+                    .map_or(0, |(_, _, c)| {
+                        1 + conditions.iter().position(|x| x == c).unwrap_or(0) as u8
+                    })
+            })
+            .collect();
+        out.conditions = conditions;
+        out.events = Some(per);
+    }
+    // fMRIPrep: <dataset>/derivatives/<pipeline>/sub-XX/[ses-YY/]func/.
+    let root = image
+        .ancestors()
+        .find(|a| a.join("dataset_description.json").is_file());
+    if let Some(root) = root {
+        let rel = image.parent().and_then(|p| p.strip_prefix(root).ok());
+        for pipe in list(&root.join("derivatives")) {
+            let dir = rel.map_or(pipe.clone(), |r| pipe.join(r));
+            if let Some(fd) = list(&dir)
+                .into_iter()
+                .find(|p| {
+                    let n = p.to_string_lossy();
+                    n.contains("confounds") && n.ends_with(".tsv") && same(p)
+                })
+                .and_then(|p| Table::read(&p).ok())
+                .and_then(|t| t.framewise_displacement())
+            {
+                out.fd = Some(
+                    (0..frames)
+                        .map(|k| fd.get(k).copied().unwrap_or(0.0))
+                        .collect(),
+                );
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// A TSV the time drawer will take: BIDS events or confounds.
 pub fn is_run_table(path: &Path) -> bool {
     let n = path
@@ -115,5 +224,39 @@ mod tests {
         assert!(is_run_table(&ev) && is_run_table(&cf));
         assert!(!is_run_table(&dir.join("participants.tsv")));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_runs_events_and_confounds_are_found_per_frame() {
+        let root = std::env::temp_dir().join(format!("vb-run-tables-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let func = root.join("sub-01/func");
+        let prep = root.join("derivatives/fmriprep/sub-01/func");
+        std::fs::create_dir_all(&func).unwrap();
+        std::fs::create_dir_all(&prep).unwrap();
+        std::fs::write(root.join("dataset_description.json"), "{}").unwrap();
+        let bold = func.join("sub-01_task-motor_run-1_bold.nii.gz");
+        std::fs::write(&bold, b"x").unwrap();
+        std::fs::write(
+            func.join("sub-01_task-motor_run-1_events.tsv"),
+            "onset\tduration\ttrial_type\n2\t4\tleft\n8\t2\tright\n",
+        )
+        .unwrap();
+        std::fs::write(
+            func.join("sub-01_task-motor_run-2_events.tsv"),
+            "onset\tduration\ttrial_type\n0\t20\tother\n",
+        )
+        .unwrap();
+        std::fs::write(
+            prep.join("sub-01_task-motor_run-1_desc-confounds_timeseries.tsv"),
+            "framewise_displacement\nn/a\n0.1\n0.7\n0.2\n0.3\n",
+        )
+        .unwrap();
+        let t = for_run(&bold, 6, 2.0);
+        assert_eq!(t.conditions, ["left", "right"]);
+        // Frame centres at 1, 3, 5, 7, 9, 11 s.
+        assert_eq!(t.events.unwrap(), [0, 1, 1, 0, 2, 0]);
+        assert_eq!(t.fd.unwrap(), [0.0, 0.1, 0.7, 0.2, 0.3, 0.0]);
+        std::fs::remove_dir_all(&root).ok();
     }
 }
