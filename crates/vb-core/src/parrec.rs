@@ -2,10 +2,11 @@
 //! header gives a slice table; the REC file holds the slices in its own
 //! order. Values are display values (pixel × rescale slope + intercept).
 //!
-//! Geometry follows NiBabel's axis conventions: acquisition axes go to
-//! PSL (posterior, superior, left) by the slice orientation, then PSL to
-//! RAS; the volume is centred on the off-centre point. Slice angulation is
-//! **not** applied: an angulated scan says so (`Header::warning`).
+//! Geometry follows NiBabel (`PARRECHeader.get_affine`, checked against it
+//! on Philips' own files, `tests/real_readers.rs`): acquisition axes go to
+//! PSL (posterior, superior, left) by the slice orientation, the
+//! midslice angulation (ap, fh, rl) rotates them as Rz(rl)·Rx(ap)·Ry(fh),
+//! the volume is centred on the midslice off-centre, then PSL to RAS.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -39,8 +40,6 @@ pub struct Header {
     pub dims: Dims,
     pub frames: usize,
     pub affine: Affine,
-    /// Set when the geometry is approximate (angulated slices).
-    pub warning: Option<&'static str>,
     slices: Vec<Slice>,
     rec: PathBuf,
 }
@@ -48,9 +47,28 @@ pub struct Header {
 fn parse(path: &Path) -> io::Result<Header> {
     let text = std::fs::read_to_string(path)?;
     let mut slices = Vec::new();
+    // General information: the midslice angulation and off-centre.
+    let mut mid_angulation = None;
+    let mut mid_offcentre = None;
     for line in text.lines() {
         let l = line.trim();
-        if l.is_empty() || l.starts_with('#') || l.starts_with('.') {
+        if let Some(rest) = l.strip_prefix('.') {
+            let (key, value) = rest.split_once(':').unwrap_or((rest, ""));
+            let v: Vec<f64> = value
+                .split_whitespace()
+                .filter_map(|t| t.parse().ok())
+                .collect();
+            if v.len() == 3 {
+                let key = key.to_ascii_lowercase();
+                if key.contains("angulation midslice") {
+                    mid_angulation = Some([v[0], v[1], v[2]]);
+                } else if key.contains("off centre midslice") {
+                    mid_offcentre = Some([v[0], v[1], v[2]]);
+                }
+            }
+            continue;
+        }
+        if l.is_empty() || l.starts_with('#') {
             continue;
         }
         let v: Vec<f64> = l
@@ -98,29 +116,42 @@ fn parse(path: &Path) -> io::Result<Header> {
         first.spacing[1],
         first.thickness + first.gap,
     ];
-    let mut m = [[0.0; 3]; 3];
-    for r in 0..3 {
-        for c in 0..3 {
-            m[r][c] = (0..3)
-                .map(|k| psl_to_ras[r][k] * acq_to_psl[k][c])
-                .sum::<f64>()
-                * zooms[c];
-        }
-    }
-    // Off-centre (ap, fh, rl) is a PSL point.
-    let oc = first.offcentre;
-    let centre_ras = [-oc[2], -oc[0], oc[1]];
+    // Rotations about the PSL axes (NiBabel's order: Rz(rl)·Rx(ap)·Ry(fh)).
+    let [ap, fh, rl] = mid_angulation
+        .unwrap_or(first.angulation)
+        .map(f64::to_radians);
+    let rx = [
+        [1.0, 0.0, 0.0],
+        [0.0, ap.cos(), -ap.sin()],
+        [0.0, ap.sin(), ap.cos()],
+    ];
+    let ry = [
+        [fh.cos(), 0.0, fh.sin()],
+        [0.0, 1.0, 0.0],
+        [-fh.sin(), 0.0, fh.cos()],
+    ];
+    let rz = [
+        [rl.cos(), -rl.sin(), 0.0],
+        [rl.sin(), rl.cos(), 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    let mul = |a: [[f64; 3]; 3], b: [[f64; 3]; 3]| -> [[f64; 3]; 3] {
+        std::array::from_fn(|r| std::array::from_fn(|c| (0..3).map(|k| a[r][k] * b[k][c]).sum()))
+    };
+    let rot = mul(rz, mul(rx, ry));
+    let to_ras = mul(psl_to_ras, mul(rot, acq_to_psl));
+    let m: [[f64; 3]; 3] =
+        std::array::from_fn(|r| std::array::from_fn(|c| to_ras[r][c] * zooms[c]));
+    // The off-centre (ap, fh, rl) is a PSL point at the volume's centre.
+    let oc = mid_offcentre.unwrap_or(first.offcentre);
+    let centre_ras: [f64; 3] =
+        std::array::from_fn(|r| (0..3).map(|k| psl_to_ras[r][k] * oc[k]).sum());
     let mid = dims.0.map(|d| (d as f64 - 1.0) / 2.0);
     let mut a = Affine::IDENTITY;
     for r in 0..3 {
         a.0[r][..3].copy_from_slice(&m[r]);
         a.0[r][3] = centre_ras[r] - (0..3).map(|c| m[r][c] * mid[c]).sum::<f64>();
     }
-    let warning = first
-        .angulation
-        .iter()
-        .any(|v| v.abs() > 1e-3)
-        .then_some("ANGULATION IGNORED");
     let stem = path.to_string_lossy().to_string();
     let stem = &stem[..stem.len() - 4];
     let rec = [".REC", ".rec"]
@@ -132,7 +163,6 @@ fn parse(path: &Path) -> io::Result<Header> {
         dims,
         frames,
         affine: a,
-        warning,
         slices,
         rec,
     })
@@ -200,7 +230,6 @@ mod tests {
         std::fs::write(dir.join("a.REC"), rec).unwrap();
         let h = read_header(dir.join("a.PAR")).unwrap();
         assert_eq!((h.dims, h.frames), (Dims([3, 2, 2]), 2));
-        assert!(h.warning.is_none());
         let v = read_frame(dir.join("a.PAR"), 0).unwrap();
         // Dynamic 1 is REC slices 2 and 3; value = pixel × 2 + 1.
         assert_eq!(v.data[0], 41.0);

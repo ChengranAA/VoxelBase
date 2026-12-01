@@ -1,6 +1,7 @@
 //! GIfTI (`.surf.gii`, `.func.gii`, `.shape.gii`, `.label.gii`): surfaces,
 //! per-vertex maps and labels. A small reader for the parts we use — data
-//! arrays in ASCII, Base64 or GZip-Base64 encoding, little or big endian,
+//! arrays in ASCII, Base64, GZip-Base64 or an external binary file, little
+//! or big endian,
 //! FLOAT32 / INT32 / UINT8 — without an XML dependency.
 
 use std::io::{self, Read};
@@ -55,7 +56,11 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 
 /// Text between `<name>` and `</name>` (CDATA unwrapped).
 fn inner<'a>(block: &'a str, name: &str) -> Option<&'a str> {
-    let open = block.find(&format!("<{name}"))?;
+    // `<Data` must not match `<DataSpace>` (in a coordinate transform).
+    let open = [format!("<{name}>"), format!("<{name} ")]
+        .iter()
+        .filter_map(|t| block.find(t.as_str()))
+        .min()?;
     let start = open + block[open..].find('>')? + 1;
     let end = start + block[start..].find(&format!("</{name}>"))?;
     let text = block[start..end].trim();
@@ -66,7 +71,7 @@ fn inner<'a>(block: &'a str, name: &str) -> Option<&'a str> {
     )
 }
 
-fn decode(tag: &str, data: &str) -> io::Result<Vec<f64>> {
+fn decode(tag: &str, data: &str, dir: &Path) -> io::Result<Vec<f64>> {
     let encoding = attr(tag, "Encoding").unwrap_or("ASCII");
     let datatype = attr(tag, "DataType").unwrap_or("NIFTI_TYPE_FLOAT32");
     if encoding == "ASCII" {
@@ -75,10 +80,38 @@ fn decode(tag: &str, data: &str) -> io::Result<Vec<f64>> {
             .map(|v| v.parse::<f64>().map_err(|_| invalid("bad ASCII value")))
             .collect();
     }
-    let clean: String = data.chars().filter(|c| !c.is_whitespace()).collect();
-    let mut bytes = base64::engine::general_purpose::STANDARD
-        .decode(clean)
-        .map_err(|_| invalid("bad Base64 data"))?;
+    let width = match datatype {
+        "NIFTI_TYPE_UINT8" => 1,
+        "NIFTI_TYPE_INT32" | "NIFTI_TYPE_FLOAT32" => 4,
+        other => return Err(invalid(format!("unsupported GIfTI data type {other}"))),
+    };
+    let mut bytes = if encoding == "ExternalFileBinary" {
+        // Raw values in another file, next to this one.
+        let name = attr(tag, "ExternalFileName").unwrap_or("");
+        let offset: u64 = attr(tag, "ExternalFileOffset")
+            .and_then(|o| o.trim().parse().ok())
+            .unwrap_or(0);
+        let rank: usize = attr(tag, "Dimensionality")
+            .and_then(|d| d.parse().ok())
+            .unwrap_or(1);
+        let count: usize = (0..rank)
+            .map(|k| {
+                attr(tag, &format!("Dim{k}"))
+                    .and_then(|d| d.parse::<usize>().ok())
+                    .unwrap_or(1)
+            })
+            .product();
+        let mut f = std::fs::File::open(dir.join(name))?;
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(offset))?;
+        let mut b = vec![0u8; count * width];
+        f.read_exact(&mut b)?;
+        b
+    } else {
+        let clean: String = data.chars().filter(|c| !c.is_whitespace()).collect();
+        base64::engine::general_purpose::STANDARD
+            .decode(clean)
+            .map_err(|_| invalid("bad Base64 data"))?
+    };
     if encoding == "GZipBase64Binary" {
         let mut out = Vec::new();
         if flate2::read::ZlibDecoder::new(&bytes[..])
@@ -91,11 +124,6 @@ fn decode(tag: &str, data: &str) -> io::Result<Vec<f64>> {
         bytes = out;
     }
     let big = attr(tag, "Endian") == Some("BigEndian");
-    let width = match datatype {
-        "NIFTI_TYPE_UINT8" => 1,
-        "NIFTI_TYPE_INT32" | "NIFTI_TYPE_FLOAT32" => 4,
-        other => return Err(invalid(format!("unsupported GIfTI data type {other}"))),
-    };
     Ok(bytes
         .chunks_exact(width)
         .map(|b| match (datatype, big) {
@@ -110,6 +138,8 @@ fn decode(tag: &str, data: &str) -> io::Result<Vec<f64>> {
 
 /// Read a GIfTI file.
 pub fn read_gifti(path: impl AsRef<Path>) -> io::Result<Gifti> {
+    let path = path.as_ref();
+    let dir = path.parent().unwrap_or(Path::new("."));
     let text = std::fs::read_to_string(path)?;
     if !text.contains("<GIFTI") {
         return Err(invalid("not a GIfTI file"));
@@ -117,7 +147,10 @@ pub fn read_gifti(path: impl AsRef<Path>) -> io::Result<Gifti> {
     let mut g = Gifti::default();
     if let Some(table) = inner(&text, "LabelTable") {
         for part in table.split("<Label").skip(1) {
-            let key = attr(part, "Key").and_then(|k| k.parse::<i32>().ok());
+            // `Index` in files from before GIfTI 1.0.
+            let key = attr(part, "Key")
+                .or_else(|| attr(part, "Index"))
+                .and_then(|k| k.parse::<i32>().ok());
             let channel = |n| {
                 attr(part, n)
                     .and_then(|v| v.parse::<f64>().ok())
@@ -135,7 +168,7 @@ pub fn read_gifti(path: impl AsRef<Path>) -> io::Result<Gifti> {
         let tag = &block[..block.find('>').unwrap_or(0)];
         let block = &block[..block.find("</DataArray>").unwrap_or(block.len())];
         let data = inner(block, "Data").unwrap_or("");
-        let values = decode(tag, data)?;
+        let values = decode(tag, data, dir)?;
         match attr(tag, "Intent").unwrap_or("") {
             "NIFTI_INTENT_POINTSET" => {
                 // Column-major arrays are rare; RowMajorOrder is the norm.
@@ -236,6 +269,24 @@ mod tests {
             g.label_colors().unwrap(),
             [[255, 128, 0], [0x80, 0x80, 0x80], [255, 128, 0]]
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_coordinate_transform_and_old_label_indices_are_not_data() {
+        // `<DataSpace>` comes before `<Data>`; labels by `Index` (pre-1.0).
+        let g = r#"<GIFTI><LabelTable><Label Index="0"><![CDATA[???]]></Label><Label Index="2"><![CDATA[x]]></Label></LabelTable>
+<DataArray Intent="NIFTI_INTENT_POINTSET" DataType="NIFTI_TYPE_FLOAT32" Encoding="ASCII">
+<CoordinateSystemTransformMatrix><DataSpace><![CDATA[NIFTI_XFORM_TALAIRACH]]></DataSpace><TransformedSpace><![CDATA[NIFTI_XFORM_TALAIRACH]]></TransformedSpace><MatrixData>1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</MatrixData></CoordinateSystemTransformMatrix>
+<Data>0 0 0 1 0 0 0 1 0</Data></DataArray>
+<DataArray Intent="NIFTI_INTENT_TRIANGLE" DataType="NIFTI_TYPE_INT32" Encoding="ASCII"><Data>0 1 2</Data></DataArray></GIFTI>"#;
+        let dir = std::env::temp_dir().join(format!("vb-gifti-ds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("a.surf.gii");
+        std::fs::write(&p, g).unwrap();
+        let r = read_gifti(&p).unwrap();
+        assert_eq!(r.mesh.unwrap().positions[1], [1.0, 0.0, 0.0]);
+        assert_eq!(r.labels.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 2]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

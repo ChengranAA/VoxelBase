@@ -104,7 +104,7 @@ Behaviour lives in `vb_app::Viewer`; the look lives in
 - NIfTI opens from files and workspaces, including 4D `.nii.zst` and Zstandard-compressed label maps. Use `--save labels.nii.zst` to write compressed labels.
 - DICOM loads directly with [DICOM-rs](https://github.com/Enet4/dicom-rs), with OpenJPEG for JPEG 2000. Open a DICOM folder to browse its series by study, or any file of a series. Classic slice stacks and enhanced multiframe images become 3D volumes; Siemens mosaics open as 4D runs. Series that cannot form one volume are listed with the reason. Patient information is never shown or exported.
 - DICOM originals are read-only. Segmentations and exports go beside the folder (`P0142/` → `P0142-voxelbase/`), or into `derivatives/voxelbase/sub-XX/` for DICOM under a BIDS `sourcedata/sub-XX/`; when that is not writable, into `$VOXELBASE_CONFIG/dicom-labels`.
-- Also read: MGH/MGZ, NRRD, MetaImage, Analyze and two-file NIfTI, AFNI `.HEAD/.BRIK`, MRtrix `.mif`; FreeSurfer surfaces, OBJ, STL and GIfTI as mesh layers with curvature, thickness, annotations and GIfTI maps. BrainVoyager, MINC, PAR/REC and CIFTI are recognised but not read yet. See [`docs/design/formats.md`](docs/design/formats.md).
+- Also read: MGH/MGZ, NRRD, MetaImage, Analyze and two-file NIfTI, AFNI `.HEAD/.BRIK`, MRtrix `.mif`/`.mif.gz`, MINC 1, Philips PAR/REC, BrainVoyager VMR/VTC/VMP/SRF/SMP; FreeSurfer surfaces, OBJ, STL and GIfTI as mesh layers with curvature, thickness, annotations and GIfTI maps; dense CIFTI-2 as surface maps. MINC 2 (HDF5) and parcellated CIFTI are listed but not read. See [`docs/design/formats.md`](docs/design/formats.md).
 - Export from a file's ⋯ menu: NIfTI `.nii.gz` (default), `.nii.zst`, or NIfTI with a BIDS-style JSON sidecar.
 
 ### Tests with real images
@@ -126,6 +126,28 @@ for file in "$session/anat/sub-01_ses-1_T1w.nii.gz" "$session/func/sub-01_ses-1_
 done
 VOXELBASE_FORMAT_QA="$qa" VOXELBASE_FORMAT_BIDS=target/real-bids \
     cargo test -p vb-app --test real_formats -- --ignored
+```
+
+#### Readers against other software
+
+The opt-in `real_readers` tests check every reader on real files against
+independent software, with nothing downloaded: Philips PAR/REC, MINC 1 and
+GIfTI from NiBabel's test data; AFNI's TT_N27 template as AFNI wrote it and
+as ANTs (NRRD, MetaImage), MRtrix (`.mif`, `.mif.gz`), FreeSurfer (MGZ,
+MINC) and AFNI (Analyze) convert it; CIFTI-2 written by NiBabel. NiBabel's
+reading is the reference, compared voxel by voxel in world coordinates.
+BrainVoyager is checked on its own files: its Colin27 VMR must land on
+AFNI's Colin27 (and fit worse mirrored), and a subject's VMP, SRF and SMP
+must fit its VMR.
+
+```sh
+FS_LICENSE=~/freesurfer/license.txt NIBABEL_PYTHON=/path/to/python-with-nibabel \
+    tools/real-readers/prepare.sh target/real-readers
+VOXELBASE_REAL_READERS=$PWD/target/real-readers \
+VOXELBASE_REAL_MNI=$PWD/target/real-readers/MNI_caez_N27+tlrc.HEAD \
+VOXELBASE_REAL_BV_MNI_VMR=~/Documents/BrainVoyager/MNITemplates/MNI_Colin27_T1_BRAIN.vmr \
+VOXELBASE_REAL_BV_SUBJECT=~/Documents/BrainVoyager/SampleData/NB_GSGData \
+    cargo test -p vb-app --test real_readers -- --ignored
 ```
 
 #### Siemens mosaic library API

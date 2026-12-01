@@ -120,15 +120,7 @@ pub fn format_name(path: &Path) -> Option<String> {
     }
     match own(path) {
         Some(Own::Minc) => return Some("MINC 1".into()),
-        Some(Own::ParRec) => {
-            let w = vb_core::parrec::read_header(path)
-                .ok()
-                .and_then(|h| h.warning);
-            return Some(match w {
-                Some(w) => format!("PAR/REC · {w}"),
-                None => "PAR/REC".into(),
-            });
-        }
+        Some(Own::ParRec) => return Some("PAR/REC".into()),
         Some(Own::Vmr) => return Some("BRAINVOYAGER VMR".into()),
         Some(Own::Vtc) => return Some("BRAINVOYAGER VTC".into()),
         Some(Own::Vmp) => return Some("BRAINVOYAGER VMP".into()),

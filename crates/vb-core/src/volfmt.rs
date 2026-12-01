@@ -112,6 +112,9 @@ impl Type {
 struct Layout {
     data: PathBuf,
     offset: u64,
+    /// Bytes to skip inside the decompressed stream (a `.mif.gz` is one
+    /// gzip stream of header and data; `offset` then counts from its start).
+    inner: u64,
     gzip: bool,
     zlib: bool,
     ty: Type,
@@ -206,7 +209,10 @@ pub fn read_frame(path: impl AsRef<Path>, k: usize) -> io::Result<Volume<f32>> {
         } else {
             Box::new(flate2::read::ZlibDecoder::new(io::BufReader::new(file)))
         };
-        io::copy(&mut (&mut r).take((k * bytes) as u64), &mut io::sink())?;
+        io::copy(
+            &mut (&mut r).take(l.inner + (k * bytes) as u64),
+            &mut io::sink(),
+        )?;
         r.read_exact(&mut raw)?;
     } else {
         file.seek(SeekFrom::Start(start))?;
@@ -359,6 +365,7 @@ fn nrrd(path: &Path) -> io::Result<Layout> {
     Ok(Layout {
         data,
         offset,
+        inner: 0,
         gzip: matches!(encoding.as_str(), "gzip" | "gz"),
         zlib: false,
         ty,
@@ -449,6 +456,7 @@ fn metaimage(path: &Path) -> io::Result<Layout> {
     Ok(Layout {
         data,
         offset,
+        inner: 0,
         gzip: false,
         zlib: get("CompressedData").is_some_and(|v| v.eq_ignore_ascii_case("true")),
         ty,
@@ -605,6 +613,7 @@ fn analyze(path: &Path) -> io::Result<Layout> {
         gzip: data.to_string_lossy().ends_with(".gz"),
         data,
         offset,
+        inner: 0,
         zlib: false,
         ty,
         big,
@@ -714,6 +723,7 @@ fn afni(path: &Path) -> io::Result<Layout> {
         gzip: data.to_string_lossy().ends_with(".gz"),
         data,
         offset: 0,
+        inner: 0,
         zlib: false,
         ty,
         big,
@@ -840,10 +850,12 @@ fn mrtrix(path: &Path) -> io::Result<Layout> {
         .map(|s| numbers(&s))
         .filter(|v| v.len() == 2)
         .map_or((0.0, 1.0), |v| (v[0] as f32, v[1] as f32));
+    let whole = gz && name == ".";
     Ok(Layout {
-        gzip: gz && name == ".",
+        gzip: whole,
         data,
-        offset,
+        offset: if whole { 0 } else { offset },
+        inner: if whole { offset } else { 0 },
         zlib: false,
         ty,
         big,
@@ -995,8 +1007,15 @@ mod tests {
             }
         }
         let p = d.join("a.mif");
-        std::fs::write(&p, bytes).unwrap();
+        std::fs::write(&p, &bytes).unwrap();
         check(&read_frame(&p, 0).unwrap());
+        // .mif.gz is one gzip stream of the whole file: the data offset
+        // counts from the start of the decompressed stream.
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut gz, &bytes).unwrap();
+        let pz = d.join("a.mif.gz");
+        std::fs::write(&pz, gz.finish().unwrap()).unwrap();
+        check(&read_frame(&pz, 0).unwrap());
         std::fs::remove_dir_all(&d).ok();
     }
 }

@@ -47,7 +47,7 @@
 | AFNI `+orig/+tlrc .HEAD/.BRIK(.gz)` | 体积 / 4D / 统计（子块标签） | ✓ | — | 已实现 | P2 |
 | NRRD `.nrrd` `.nhdr`、Analyze / NIfTI 双文件 `.hdr/.img` | 体积 | ✓ | — | 已实现 | P2 |
 | BrainVoyager `.vmr` `.vtc` `.vmp` `.srf` `.smp` | 体积 / 4D / 统计 / 表面 / 表面图 | ✓ | — | 已实现（布局按 bvbabel；官方格式页已下线） | P3 |
-| MINC `.mnc`、MRtrix `.mif`、MetaImage `.mha/.mhd`、Philips PAR/REC | 体积 / 4D | ✓（MINC 2 / HDF5 除外；PAR/REC 不施加层面倾斜，倾斜时标明） | — | 已实现 | P3 |
+| MINC `.mnc`、MRtrix `.mif`、MetaImage `.mha/.mhd`、Philips PAR/REC | 体积 / 4D | ✓（MINC 2 / HDF5 除外） | — | 已实现 | P3 |
 | CIFTI `.dscalar.nii` `.dtseries.nii` `.dlabel.nii` | 灰坐标图 | ✓ 表面部分（皮层下体积部分不显示） | — | 已实现 | P3 |
 
 **写**：VoxelBase 只写自己的分割（默认 `.nii.gz`）和用户主动导出的文件（§4E），从不改写原始数据。
@@ -210,5 +210,5 @@
 | F10 | ✓ | `ALIGN TO`（CURRENT IMAGE / FILE COORDS）就地问；`OUTSIDE IMAGE` |
 | F11 | ✓ | curv / thickness / sulc、`.annot`、GIfTI、CIFTI、SMP；FreeSurfer 表面 `.label` 未做 |
 | F12 | ✓ | 运行的 events 与 confounds 自动找到，按帧在 4D 时间轴上显示为条件点行和 FD 点行；时间抽屉里 TRACE 画条件色带，CARPET 画 FD 行（HANDOFF §7.21） |
-| F13 | ✓ | AFNI、NRRD、Analyze、MetaImage、MRtrix、MINC 1、PAR/REC、BrainVoyager 全套、稠密 CIFTI。都只用合成数据测过。MINC 2（HDF5）与分区 / 连接 CIFTI 列出为 UNSUPPORTED |
+| F13 | ✓ | AFNI、NRRD、Analyze、MetaImage、MRtrix、MINC 1、PAR/REC、BrainVoyager 全套、稠密 CIFTI。2026-12-01 用真实文件对照其他软件验证（`tests/real_readers.rs`，README “Readers against other software”），查出并修了五处：BrainVoyager 左右反了（Z 轴是右→左）；真实 VMP 打不开（头部末尾三个数是解剖像尺寸，不是图的尺寸）；`.mif.gz` 打不开（偏移量按解压后的流算）；PAR/REC 没施加倾斜、位置取了第一层而不是中间层（现按 NiBabel）；GIfTI 带坐标变换的文件读错（`<DataSpace>` 被当成 `<Data>`），另补了旧式 `Index` 标签和外部数据文件。VTC 没有真实样例，只用合成数据；CIFTI 由 NiBabel 写出，不是扫描仪数据；VMP 位置只粗略验证（±10 mm 量级）。MINC 2（HDF5）与分区 / 连接 CIFTI 列出为 UNSUPPORTED |
 

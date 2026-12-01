@@ -3,9 +3,11 @@
 //! open-source bvbabel readers (the official format pages were not
 //! reachable): little-endian, strings null-terminated, colours 3 bytes.
 //!
-//! BrainVoyager's system axes: X runs front → back, Y top → bottom, Z left
-//! → right, in a framing cube centred at 128 (1 mm). Scanner RAS here is
-//! R = Z − 128, A = 128 − X, S = 128 − Y; the 08 FILE page says
+//! BrainVoyager's system axes: X runs front → back, Y top → bottom, Z right
+//! → left (radiological), in a framing cube centred at 128 (1 mm). Scanner
+//! RAS here is R = 128 − Z, A = 128 − X, S = 128 − Y (checked on
+//! BrainVoyager's own Colin27 and ICBM152 VMRs against AFNI's templates,
+//! `tests/real_readers.rs`); the 08 FILE page says
 //! `BV SYSTEM`, since a scan's true scanner position lives in
 //! BrainVoyager's transformation files, not in these.
 
@@ -62,7 +64,7 @@ impl Cursor<'_> {
 /// Voxel (x, y, z) of the BV system → scanner RAS (mm).
 pub fn system_to_ras() -> Affine {
     Affine([
-        [0.0, 0.0, 1.0, -128.0],
+        [0.0, 0.0, -1.0, 128.0],
         [-1.0, 0.0, 0.0, 128.0],
         [0.0, -1.0, 0.0, 128.0],
         [0.0, 0.0, 0.0, 1.0],
@@ -212,7 +214,9 @@ fn vmp_header(b: &[u8]) -> io::Result<Vmp> {
         *v = c.i32()? as f64;
     }
     let res = c.i32()?.max(1) as f64;
-    let (dx, dy, dz) = (c.i32()?, c.i32()?, c.i32()?);
+    // The anatomy's dimensions (the VMR the maps were made on, e.g. 256³),
+    // not the map grid's: that comes from the ranges above.
+    let _anatomy = (c.i32()?, c.i32()?, c.i32()?);
     for _ in 0..3 {
         c.string()?;
     }
@@ -249,8 +253,9 @@ fn vmp_header(b: &[u8]) -> io::Result<Vmp> {
     }
     let d = |a: f64, b: f64| ((b - a) / res).max(0.0) as u32;
     let dims = Dims([d(se[0], se[1]), d(se[2], se[3]), d(se[4], se[5])]);
-    if dims.0 != [dx as u32, dy as u32, dz as u32] && dx > 0 {
-        return Err(bad("VMP dimensions disagree"));
+    let want = maps * dims.len() * 4;
+    if b.len() < c.at + want {
+        return Err(bad("VMP shorter than its maps"));
     }
     Ok(Vmp {
         dims,
@@ -413,7 +418,7 @@ mod tests {
         v4.extend([0u8; 40]);
         std::fs::write(dir.join("b.vmr"), &v4).unwrap();
         assert_eq!(read_vmr(dir.join("b.vmr")).unwrap().data, a.data);
-        // X front → back, Y top → bottom, Z left → right.
+        // X front → back, Y top → bottom, Z right → left.
         let m = system_to_ras();
         let step = |v: [f64; 3]| {
             let (p, q) = (m.apply([0.0; 3]), m.apply(v));
@@ -421,7 +426,7 @@ mod tests {
         };
         assert_eq!(step([1.0, 0.0, 0.0]), [0.0, -1.0, 0.0]);
         assert_eq!(step([0.0, 1.0, 0.0]), [0.0, 0.0, -1.0]);
-        assert_eq!(step([0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]);
+        assert_eq!(step([0.0, 0.0, 1.0]), [-1.0, 0.0, 0.0]);
         assert_eq!(m.apply([128.0; 3]), [0.0; 3]);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -464,7 +469,7 @@ mod tests {
         );
         // Voxel 0 is the middle of system voxels 100..102 → x = 101.
         let p = h.affine.apply([0.0, 0.0, 0.0]);
-        assert_eq!(p, [121.0 - 128.0, 128.0 - 101.0, 128.0 - 111.0]);
+        assert_eq!(p, [128.0 - 121.0, 128.0 - 101.0, 128.0 - 111.0]);
         std::fs::remove_dir_all(&dir).ok();
     }
 
