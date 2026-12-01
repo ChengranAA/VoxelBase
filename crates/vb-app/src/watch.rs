@@ -114,6 +114,16 @@ fn freesurfer_magic(path: &Path) -> Option<Class> {
     }
 }
 
+/// A mesh or surface that can be opened on its own (board MeshAlone):
+/// OBJ, STL, `.surf.gii`, BrainVoyager `.srf`, a FreeSurfer surface.
+pub fn is_mesh_file(path: &Path) -> bool {
+    path.is_file()
+        && match crate::files::mesh_class(path) {
+            Some(c) => c == Class::Mesh,
+            None => freesurfer_magic(path) == Some(Class::Surface),
+        }
+}
+
 /// Sort dropped paths (ffs_viewer's `sort_dropped`).
 pub fn sort_dropped(paths: &[PathBuf]) -> Dropped {
     let mut d = Dropped::default();

@@ -76,6 +76,10 @@ fn image_key(image: &Arc<dyn IntensitySource>) -> usize {
 impl Viewer {
     /// What the 3D view draws now.
     pub fn draw_3d(&self) -> Draw {
+        // Meshes alone: only they are there to draw.
+        if self.mesh_only {
+            return Draw::Seg;
+        }
         self.surface.vol.draw.unwrap_or(
             if self.seg.labels.allocated_bricks() > 0 || !self.meshes.is_empty() {
                 Draw::Seg

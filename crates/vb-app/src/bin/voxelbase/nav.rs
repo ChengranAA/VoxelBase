@@ -61,6 +61,8 @@ pub(crate) struct Nav {
     pub arrived: Option<(super::clock::Instant, Vec<PathBuf>)>,
     /// Layers of a subject switch, waiting for the underlay to open.
     pub pending_layers: Option<super::layers_ui::PendingLayers>,
+    /// More meshes dropped with the one being opened (board MeshAlone 03 A).
+    pub pending_meshes: Vec<PathBuf>,
     pub exporting: Option<super::file_menu::Exporting>,
     /// The segmentation dropdown under the open image is down (Picks 01).
     pub seg_menu: bool,
@@ -283,8 +285,27 @@ impl VoxelBase {
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, cache, prog) = (path.clone(), self.cache.clone(), progress.clone());
         let force_cpu = self.force_cpu;
+        // A mesh opens on its own (board MeshAlone), with any others
+        // dropped beside it.
+        let meshes = vb_app::watch::is_mesh_file(&path).then(|| {
+            let mut all = vec![path.clone()];
+            all.append(&mut self.nav.pending_meshes);
+            all
+        });
+        self.nav.pending_meshes.clear();
         std::thread::spawn(move || {
             let result = (|| {
+                if let Some(paths) = meshes {
+                    let workspace = Workspace::for_input(&p).ok().map(|(ws, _)| ws);
+                    let document = vb_app::open::open_meshes(&paths).map(|document| {
+                        let backend = Backend::new(document.source.clone(), &document.viewer, true);
+                        (document, backend)
+                    });
+                    return Ok(OpenedWorkspace {
+                        document,
+                        workspace,
+                    });
+                }
                 let (workspace, target) = if let Some(e) = &entry {
                     (None, e.path.clone())
                 } else {
@@ -394,7 +415,7 @@ impl VoxelBase {
     }
 
     /// Swap in a freshly opened image: new viewer, renderer and session.
-    fn install_document(
+    pub(crate) fn install_document(
         &mut self,
         o: Opened,
         backend: Option<Backend>,
@@ -405,9 +426,17 @@ impl VoxelBase {
         self.warm_start_slices = None;
         let mut viewer = o.viewer;
         viewer.compute_in_background = true;
+        // From meshes alone to an image under them (board MeshAlone 02 A):
+        // the 3D camera stays, and the layout comes back to 1+3.
+        let from_meshes = self.viewer.mesh_only && !viewer.mesh_only && !start;
+        if from_meshes {
+            viewer.surface.camera = self.viewer.surface.camera;
+        }
         // Layers stay over whatever image opens next (not on the start
-        // screen).
-        if !start && let Some(p) = self.nav.pending_layers.take() {
+        // screen); meshes alone bring their own.
+        if viewer.mesh_only && !viewer.meshes.is_empty() {
+            self.nav.pending_layers = None;
+        } else if !start && let Some(p) = self.nav.pending_layers.take() {
             viewer.overlays = p.overlays;
             viewer.meshes = p.meshes;
             viewer.meshes_generation = self.viewer.meshes_generation + 1;
@@ -468,6 +497,16 @@ impl VoxelBase {
         }
         self.image_path = o.image;
         self.labels_path = o.labels;
+        if self.viewer.mesh_only {
+            // Meshes alone: the 3D page, slices when asked (board MeshAlone 01 A).
+            self.viewer.surface.shown = true;
+            self.arrangement = vb_app::Arrangement::Single;
+            self.main_view = vb_app::MainView::Surface;
+            self.viewer.edit.tool = vb_app::Tool::Navigate;
+        } else if from_meshes {
+            self.arrangement = vb_app::Arrangement::Main;
+            self.main_view = vb_app::MainView::Slice(self.viewer.active_plane);
+        }
         self.fit_slab_pending = !start;
         self.labels_offered = false;
         // Around the new image (never on it), the interface plays ARRIVE.
@@ -480,13 +519,14 @@ impl VoxelBase {
         self.start = start;
         self.workspace_menu_open = false;
         self.workspace_menu_hover = None;
-        if let Some(p) = self
-            .nav
-            .ws
-            .as_ref()
-            .map(|ws| ws.root.clone())
-            .or(self.image_path.clone())
-        {
+        // Meshes alone are remembered by the mesh, not its folder (whose
+        // first image would open instead).
+        let remembered = if self.viewer.mesh_only {
+            self.image_path.clone()
+        } else {
+            self.nav.ws.as_ref().map(|ws| ws.root.clone())
+        };
+        if let Some(p) = remembered.or(self.image_path.clone()) {
             self.remember(&p)
         }
         let (title, geometry) = describe(&self.viewer, self.image_path.as_deref());
@@ -554,7 +594,8 @@ impl VoxelBase {
     /// The 08 FILE page for the open image.
     pub(crate) fn refresh_file_info(&mut self) {
         let frames = self.fourd.as_ref().map_or(1, |f| f.series.frames);
-        self.file_info = self.image_path.as_ref().map(|p| {
+        let mesh_only = self.viewer.mesh_only;
+        self.file_info = self.image_path.as_ref().filter(|_| !mesh_only).map(|p| {
             let ws = self.nav.ws.as_ref();
             let entry = ws.and_then(|ws| self.current_entry().map(|i| &ws.images[i]));
             vb_app::fileinfo::describe(
@@ -2167,6 +2208,19 @@ pub(crate) fn describe(viewer: &Viewer, image: Option<&Path>) -> (String, String
         || vb_app::i18n::tr("合成 MP2RAGE 体模", "Synthetic MP2RAGE phantom").to_string(),
         |n| n.to_string_lossy().to_string(),
     );
+    if viewer.mesh_only {
+        let n: usize = viewer.meshes.iter().map(|m| m.vertices()).sum();
+        let what = if vb_app::i18n::english() {
+            "vertices"
+        } else {
+            "个顶点"
+        };
+        let geometry = match viewer.meshes.len() {
+            1 => format!("{} {what}", super::mesh_alone::grouped(n)),
+            k => format!("{k} · {} {what}", super::mesh_alone::grouped(n)),
+        };
+        return (title, geometry);
+    }
     let sp = viewer.image.spacing();
     let d = viewer.image.dims().0;
     let geometry = format!(

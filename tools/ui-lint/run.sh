@@ -3,23 +3,63 @@
 # macOS or anywhere with Docker. The sources are copied first, so editing
 # while it runs does not change what is tested.
 #
-#   tools/ui-lint/run.sh                 # whole ui_lint suite (~6 min)
-#   tools/ui-lint/run.sh --quick         # smallest size only, both languages,
-#                                        # no motion traces (~2 min); day to day
+#   tools/ui-lint/run.sh                 # day to day: only the tests the
+#                                        # change touches (tools/ui-lint/pick.py),
+#                                        # smallest size, both languages
+#   tools/ui-lint/run.sh --all           # whole suite, every size (~6 min);
+#                                        # what the pre-push hook runs
+#   tools/ui-lint/run.sh --quick         # every test, smallest size only, no
+#                                        # motion traces (~2 min)
 #   tools/ui-lint/run.sh --quick a_bids  # quick, one test
-#   tools/ui-lint/run.sh motion_traces   # one test
+#   tools/ui-lint/run.sh motion_traces   # one test, every size
 #   UPDATE_GOLDEN=1 tools/ui-lint/run.sh motion_traces
+#   VB_LINT_REV=<commit> tools/ui-lint/run.sh --all   # that commit, not the
+#                                        # working tree
+#
+# Exits non-zero when a test fails.
 set -euo pipefail
-quick=""
-skip=()
-if [ "${1:-}" = "--quick" ]; then
-    quick=1
-    skip=(-- --skip motion_traces --skip transitions_hold_their_shape)
-    shift
-fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
+quick=""
+filters=()
+skip=()
+case "${1:-}" in
+    "")
+        picked=$(python3 "$root/tools/ui-lint/pick.py")
+        if [ -z "$picked" ]; then
+            echo "ui-lint: the change touches no UI test (tools/ui-lint/run.sh --all runs them all)"
+            exit 0
+        fi
+        quick=1
+        if [ "$picked" = "ALL" ]; then
+            echo "ui-lint: shared ground changed: every test, smallest size"
+            skip=(--skip motion_traces --skip transitions_hold_their_shape)
+        else
+            echo "ui-lint: the change touches:" $picked
+            # shellcheck disable=SC2206
+            filters=($picked --exact)
+        fi
+        ;;
+    --all)
+        ;;
+    --quick)
+        quick=1
+        skip=(--skip motion_traces --skip transitions_hold_their_shape)
+        if [ -n "${2:-}" ]; then
+            filters=("$2")
+        fi
+        ;;
+    *)
+        filters=("$1")
+        ;;
+esac
 snap=$(mktemp -d "${TMPDIR:-/tmp}/vb-ui-lint.XXXXXX")
-rsync -a --exclude target --exclude .git "$root/" "$snap/"
+if [ -n "${VB_LINT_REV:-}" ]; then
+    # A commit exactly as committed (the pre-push hook: what is pushed, not
+    # the working tree).
+    git -C "$root" archive "$VB_LINT_REV" | tar -x -C "$snap"
+else
+    rsync -a --exclude target --exclude .git "$root/" "$snap/"
+fi
 # Varied real data (crates/vb-core/examples/real_variants.rs), when made.
 real=()
 if [ -d "$root/target/real-variants" ]; then
@@ -32,9 +72,10 @@ if [ -n "${VB_GALLERY:-}" ]; then
     shots=(-e VB_GALLERY=/src/gallery-out)
 fi
 docker build -q -t vb-ui-lint "$root/tools/ui-lint" >/dev/null
+status=0
 docker run --rm -v "$snap":/src -v vb-target:/target -v vb-cargo:/usr/local/cargo/registry \
     -e CARGO_TARGET_DIR=/target -e VB_GUI_TEST=1 -e UPDATE_GOLDEN="${UPDATE_GOLDEN:-}" -e VB_LINT_QUICK="$quick" ${real[@]+"${real[@]}"} ${shots[@]+"${shots[@]}"} -w /src \
-    vb-ui-lint cargo test -p vb-app --test ui_lint "${1:-}" ${skip[@]+"${skip[@]}"} 2>&1 | tail -${VB_LINT_TAIL:-200} || true
+    vb-ui-lint cargo test -p vb-app --test ui_lint -- ${filters[@]+"${filters[@]}"} ${skip[@]+"${skip[@]}"} 2>&1 | tail -${VB_LINT_TAIL:-200} || status=$?
 # Golden traces written in the copy come back to the repository.
 if [ -n "${UPDATE_GOLDEN:-}" ] && [ -d "$snap/crates/vb-app/tests/motion" ]; then
     mkdir -p "$root/crates/vb-app/tests/motion"
@@ -45,3 +86,5 @@ if [ -n "${VB_GALLERY:-}" ] && [ -d "$snap/gallery-out" ]; then
     mkdir -p "$VB_GALLERY"
     cp "$snap"/gallery-out/*.png "$VB_GALLERY/" 2>/dev/null || true
 fi
+rm -rf "$snap"
+exit "$status"

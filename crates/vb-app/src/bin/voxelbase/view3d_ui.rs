@@ -44,11 +44,12 @@ impl VoxelBase {
                 .on_click(Self::act(cx, move |v| v.set_cut_3d(k))),
             );
         }
+        // Meshes alone: nothing else to draw (board MeshAlone).
         let mut body = div()
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(row("DRAW").child(draws));
+            .when(!v.mesh_only, |d| d.child(row("DRAW").child(draws)));
         if matches!(draw, Draw::Surface | Draw::Glass) {
             let mut nudge = |id: &'static str, t: &'static str, steps: i32| {
                 ui::raised(id, 4.0)
@@ -102,7 +103,18 @@ impl VoxelBase {
     pub(crate) fn view3d_head(&self) -> String {
         let v = &self.viewer;
         let draw = v.draw_3d();
-        let mut out = draw.word().to_lowercase();
+        // Meshes alone: how much there is (board MeshAlone).
+        let mut out = if v.mesh_only {
+            let n: usize = v
+                .meshes
+                .iter()
+                .filter(|m| m.visible)
+                .map(|m| m.vertices())
+                .sum();
+            format!("{} vertices", super::mesh_alone::grouped(n))
+        } else {
+            draw.word().to_lowercase()
+        };
         if matches!(draw, Draw::Surface | Draw::Glass)
             && let Some(l) = v.level_3d()
         {

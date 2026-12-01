@@ -73,6 +73,9 @@ pub enum ShellCmd {
     Subjects,
     /// Close that grid and unload it.
     SubjectsClose,
+    /// An image under the meshes, or another one in its place (board
+    /// MeshAlone 04 T3).
+    ImageUnder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -365,6 +368,14 @@ pub fn all() -> Vec<Command> {
             "在所有被试里并排",
             "Side by side in every subject",
             "subjects compare grid group all side by side",
+            "",
+        ),
+        c(
+            s(S::ImageUnder),
+            "LAYERS",
+            "在网格下面垫一张影像…",
+            "Put an image under the meshes…",
+            "mesh surface underlay image under background anatomy",
             "",
         ),
         c(

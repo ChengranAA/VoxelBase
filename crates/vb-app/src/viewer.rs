@@ -141,6 +141,9 @@ pub struct Viewer {
     pub meshes: Vec<crate::meshes::MeshLayer>,
     /// Bumped whenever the meshes or their colours change (3D cache).
     pub meshes_generation: u64,
+    /// No image: an empty grid around the meshes stands in for one
+    /// (board MeshAlone). Brushes, window and frames do not apply.
+    pub mesh_only: bool,
     /// Distance between montage slices, in slices of the plane.
     pub montage_step: u32,
     /// The neighbour strip under the views (K).
@@ -249,6 +252,7 @@ impl Viewer {
             current_overlay: 0,
             meshes: Vec::new(),
             meshes_generation: 0,
+            mesh_only: false,
             reverted: (0, [false; 3], false),
             montage_step: 2,
             strip: false,

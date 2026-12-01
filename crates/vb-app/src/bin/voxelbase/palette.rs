@@ -180,6 +180,7 @@ impl VoxelBase {
                     }
                 }
                 ShellCmd::SubjectsClose => return self.subjects_close(cx),
+                ShellCmd::ImageUnder => return self.open_file_prompt(cx),
                 ShellCmd::MergeBlob => {
                     v.merge_label_at_cursor(true);
                 }

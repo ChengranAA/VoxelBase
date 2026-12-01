@@ -203,7 +203,7 @@ impl VoxelBase {
             || lower.ends_with(".label.gii")
             || lower.ends_with(".dlabel.nii");
         let result: Result<String, String> = match class {
-            Class::Surface | Class::Mesh => self.add_mesh(path),
+            Class::Surface | Class::Mesh => self.add_mesh(path).inspect(|_| self.mesh_joined(cx)),
             Class::SurfaceMap => self.attach_to_surface(path, false),
             Class::Label if annot => self.attach_to_surface(path, true),
             _ => {
@@ -256,7 +256,8 @@ impl VoxelBase {
         ];
         m.color = colors[self.viewer.meshes.len() % colors.len()];
         let name = m.name.clone();
-        let ask = m.needs_align;
+        // Meshes alone take a new mesh as millimetres (no image to align to).
+        let ask = m.needs_align && !self.viewer.mesh_only;
         self.viewer.meshes.push(m);
         self.viewer.meshes_generation += 1;
         // A mesh without geometry asks ALIGN TO on the layers page.
@@ -571,25 +572,68 @@ impl VoxelBase {
                 )
                 .child(ui::mono(kind, 9.0).flex_none().opacity(0.7))
         };
-        let under = self
-            .image_path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map_or_else(
-                || self.tr("体模", "Phantom").to_string(),
-                |n| n.to_string_lossy().to_string(),
-            );
-        table = table.child(row(
-            "layer-under".into(),
-            under,
-            "under",
-            div().bg(gpui::linear_gradient(
-                90.0,
-                gpui::linear_color_stop(c(0x111111), 0.0),
-                gpui::linear_color_stop(c(0xEEEEEE), 1.0),
-            )),
-            false,
-        ));
+        let under = if v.mesh_only {
+            self.tr("没有影像", "No image").to_string()
+        } else {
+            self.image_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map_or_else(
+                    || self.tr("体模", "Phantom").to_string(),
+                    |n| n.to_string_lossy().to_string(),
+                )
+        };
+        // Under meshes the image can be put there, another put in its
+        // place, or taken away (board MeshAlone 02 A).
+        let swap = !v.meshes.is_empty();
+        table = table.child(
+            row(
+                "layer-under".into(),
+                under,
+                "under",
+                div().bg(gpui::linear_gradient(
+                    90.0,
+                    gpui::linear_color_stop(c(0x111111), 0.0),
+                    gpui::linear_color_stop(c(0xEEEEEE), 1.0),
+                )),
+                false,
+            )
+            .when(swap, |d| {
+                let label = if v.mesh_only {
+                    self.tr("垫一张影像", "Put an image under")
+                } else {
+                    self.tr("换一张影像", "Another image")
+                };
+                d.child(
+                    ui::hit("layer-under-swap")
+                        .h(px(20.0))
+                        .px(px(6.0))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .rounded(px(3.0))
+                        .cursor_pointer()
+                        .text_color(c(TEXT_3))
+                        .hover(|s| s.bg(line(0.10)).text_color(c(TEXT)))
+                        .child(ui::mono(if v.mesh_only { "+" } else { "⇄" }, 11.0))
+                        .tooltip(move |_, cx| cx.new(|_| ui::Tip(label.into(), "".into())).into())
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_file_prompt(cx);
+                        })),
+                )
+            })
+            .when(swap && !v.mesh_only, |d| {
+                d.child(
+                    remove_button("layer-under-remove".into(), false).on_click(cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.take_image_away(cx);
+                        },
+                    )),
+                )
+            }),
+        );
         for (k, l) in v.overlays.iter().enumerate() {
             let on = k == v.current_overlay;
             let lo = rgb(l.style.map.color(true, 0.3));
@@ -707,6 +751,7 @@ impl VoxelBase {
                                 this.viewer.meshes_generation += 1;
                             }
                             this.changed(cx);
+                            this.mesh_removed(cx);
                         },
                     )),
                 ),

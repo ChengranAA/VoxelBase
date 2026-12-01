@@ -1,0 +1,39 @@
+#!/bin/bash
+# Before a push: the whole UI lint, every test at every size
+# (tools/ui-lint/run.sh --all). Day to day only the tests a change touches
+# run (tools/ui-lint/run.sh). Installed with
+#   git config core.hooksPath tools/hooks
+# Skipped when the pushed commits touch no code; VB_SKIP_UI_LINT=1 skips it.
+set -euo pipefail
+if [ -n "${VB_SKIP_UI_LINT:-}" ]; then
+    exit 0
+fi
+root=$(git rev-parse --show-toplevel)
+zero=0000000000000000000000000000000000000000
+need=""
+rev=""
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+    [ "$local_sha" = "$zero" ] && continue # deleting a branch
+    # A new branch on the remote: always.
+    if [ "$remote_sha" = "$zero" ] \
+        || git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null \
+            | grep -qE '^(crates/|tools/ui-lint/|vendor/|Cargo\.)'; then
+        need=1
+        rev="$local_sha"
+    fi
+done
+if [ -z "$need" ]; then
+    exit 0
+fi
+if ! docker info >/dev/null 2>&1; then
+    echo "pre-push: Docker is not running, so the full UI lint cannot run." >&2
+    echo "pre-push: start Docker, or push with VB_SKIP_UI_LINT=1 to skip it." >&2
+    exit 1
+fi
+echo "pre-push: full UI lint (tools/ui-lint/run.sh --all) …" >&2
+# What is pushed, exactly as committed (not the working tree).
+if ! VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" --all; then
+    echo "pre-push: the UI lint failed; nothing was pushed." >&2
+    echo "pre-push: VB_SKIP_UI_LINT=1 git push pushes anyway." >&2
+    exit 1
+fi

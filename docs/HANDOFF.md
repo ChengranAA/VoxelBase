@@ -210,6 +210,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | SwapColumn · 拖回侧列、单视图的视图点 | **01 从大格拖出时整列是一个落点（选定）**：整列一圈亮，松手按固定顺序排，大格换回上一次的视图；02 换视图：A 名字 / **B 四个点（选定，只在 SINGLE）** / C ‹ ›（§7.28） | 已实现 01 + 02 B |
 | Volume3D · 更多 3D | 01 没有分割的 3D（A 等值面 + MIP / B 只等值面 / C 再加 GLASS 体渲染）；02 切开（A 十字线就是刀：CORNER / HALF / C 厚板 SLAB；B 自由切面）；03 多被试对比（A 每个被试的同一个文件排成网格、世界坐标联动 / B 叠在模板上 / C ⌘-点击自己挑）；04 放在 05 · 3D 卡的 DRAW / LEVEL / CUT 三行与 SUBJECTS 布局（§7.30） | 用户定：01 A + C、02 A、03 A + C（2026-12-01）；已实现 |
 | InstaCorr · 两种情形 | 01 FUNC（底图 MEAN / FRAME / SBREF）与 ANAT（run 当结构像的图层，按世界坐标重采样）都支持；02 入口（A 跟着 run 出现：导航器“在旁边”一行 CORR，抽屉 INSTA 保留 / B 只在 ⌘K / C 层卡 + CORR）；03 种子（A ⌘ 点击放种子、和十字线分开 / B 种子就是十字线）；04 层卡只多 SEED 一行，RUN、SEED R、CLEAN、ALIGN 在 LAYERS 页（§7.31） | 全按推荐（2026-12-01）；已实现 |
+| MeshAlone · 单独打开网格 | 01 打开后看见什么（A 3D 整页、切片按需只画交线 / B 照常 1+3 / C 先问一张影像）；02 之后来了影像（A 拖进来垫在下面、网格成为图层 / B 旁边有影像时一行提示 / C 换文档）；03 多个网格（A 一份文档装多个 / B 一个一份 / C 自动带上另一半球）；04 入口与读数（打开对话框、拖入、最近 MESH、导航器、命令行；读数写顶点编号、RAS、图的值） | 用户定（2026-12-01）：01 A、02 A（另加：LAYERS 页里能换掉或拿走垫着的影像）、03 A；已实现（§7.32） |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -324,8 +325,11 @@ cargo test --workspace                          # 全部测试
 cargo test -p vb-app --test headless            # 无界面行为测试；VB_SCENARIOS=400 跑更多种子
 VB_GUI_TEST=1 cargo test -p vb-app --test gui     # GUI 端到端（需要 Xvfb、xdotool、ImageMagick）
 VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint # 界面 lint：截断、拥挤、跳动、遮挡、点不到、Esc 回不去（DESIGN §14.8）
-tools/ui-lint/run.sh [测试名]                     # macOS：在 Docker 的 Linux 容器里跑上一行（源码先复制一份），全套约 6 分钟
-tools/ui-lint/run.sh --quick [测试名]             # 日常用：只测最小窗口、两种语言都测、跳过动效轨迹，约 2 分钟；提交前、改布局后再跑全套
+tools/ui-lint/run.sh                             # 日常用：只跑这次改动碰到的测试（tools/ui-lint/pick.py 按改动挑），最小窗口、两种语言
+tools/ui-lint/run.sh --all                       # 全套、所有尺寸，约 6 分钟；push 前由 tools/hooks/pre-push 自动跑
+tools/ui-lint/run.sh --quick [测试名]             # 全部（或一个）测试、只测最小窗口、跳过动效轨迹，约 2 分钟
+tools/ui-lint/run.sh 测试名                       # 一个测试、所有尺寸（在 Docker 的 Linux 容器里跑，源码先复制一份）
+git config core.hooksPath tools/hooks            # 新的克隆装一次：push 前跑全套 UI lint（只在推送的提交改了代码时；VB_SKIP_UI_LINT=1 跳过）
 VB_GALLERY=<目录> tools/ui-lint/run.sh walkthrough # 真实数据的使用流程截图（每步一张，需先生成 real-variants）
 VB_GUI_TEST=1 cargo test -p vb-app --test pixels  # 渲染可信：1/1.5/2 倍屏下屏幕逐像素等于渲染（DESIGN §14.9）
 cargo clippy --workspace --all-targets
@@ -858,6 +862,20 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - 卸载：CORR 行的 ×、⌘K“InstaCorr · 以这里为种子 / 拿掉”、在 LAYERS 页或层卡上移除这一层，都会丢掉 run 和缓存；换文件也会。laid.txt 记住 run、种子、半径、清理（`corr=` 一个词），回到文件夹时原样叠回。
   - 和画板的差别：▾ 是“换下一个 run”而不是下拉列表；ALIGN 只读；种子行显示的是功能像体素坐标。
   - 测试：`corr` 单元测试（与定义一致、带通去掉共享的快波动、全脑信号回归、种子球、补空间基）；`tables` 测试；UI lint `a_bids_folder_and_a_4d_run` 在结构像上叠 CORR、打开 LAYERS 页的设置、× 卸载（两种语言）。
+
+### 7.32 单独打开网格（画板 MeshAlone，2026-12-01；用户定 01 A、02 A + LAYERS 里可换、03 A，已实现）
+
+用户：“支持可以单独单开 mesh 文件。”定稿：01 A（3D 整页，切片按需）、02 A（影像垫在下面，“但是可以在 layer 里变换”）、03 A（一份文档装多个网格）。
+
+- **已实现（2026-12-01）**：
+  - 文档可以没有影像：`vb_app::open::open_meshes` / `mesh_document` 在网格外面造一张空的网格当“影像”（四周留 8% + 2 mm，最长边不超过 192 格、不细于 1 mm），`Viewer::mesh_only` 标记这种文档；十字线从网格中心开始。没有几何信息的 OBJ / STL 按毫米放（不问 ALIGN TO）。
+  - 入口：拖进窗口（没有打开的文档时，一次拖几个就是一份文档）、打开对话框（标题“打开影像或表面”）、最近列表（记住网格本身，标签 MESH）、命令行 `voxelbase lh.pial`（也支持 `--screenshot`）、⌘K“在网格下面垫一张影像…”。识别规则 `watch::is_mesh_file`：OBJ、STL、`.surf.gii`、`.srf`、FreeSurfer 表面（魔数）。
+  - 01 A：打开是只有 3D 的 SINGLE；布局条换 1+3 时切片是黑底，只有网格的交线。3D 只画网格（`draw_3d` 固定为 SEG，DRAW 行不显示），标题写“N vertices”，CUT 照常。
+  - 检查器：图像卡换成网格卡（MESH · N VERTICES、文件名、“在下面垫一张影像…”）；读数卡写 x y z 和 2 mm 内最近的顶点（编号、所在网格，有表面图时一行 MAP 值）；页签只有 LAYERS 与 3D；左栏只剩导航工具，没有 SAVE，⌘S 不写。
+  - 02 A：网格文档里拖进影像、或用打开对话框 / 导航器打开影像，影像垫在下面，网格成为它的 MESH 图层（原有的“图层跟着下一张影像走”），3D 相机不动，布局回到 1+3。LAYERS 页的 UNDER 行：没有影像时写“没有影像”和 +；有影像且有网格时有 ⇄（换一张影像）和 ×（拿走影像，网格留下成为网格文档；有未保存的分割修改时先提示）。
+  - 03 A：之后拖进的网格加进来；超出网格范围时重建网格（相机和十字线不动）；最后一个网格 × 掉回到起始页。
+  - 测试：`open` 单元测试（两个网格开在一份文档、网格外扩、最近顶点）；`mesh_alone::grouped`；UI lint `meshes_alone`（两种语言、两种尺寸：单独打开、页签、LAYERS 的 +、1+3；影像 + 两个网格时 × 拿走影像、两个网格都留下）。
+  - 没做：顶点读数只在没有影像时显示；B（旁边有影像时一行提示）未做。
 
 ### 7.19 之后（路线图，未设计）
 

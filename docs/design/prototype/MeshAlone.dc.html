@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MeshAlone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1860px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+<style>
+  .cap { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; }
+  .tag { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; }
+  .card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; background: #0A0A0A; border: 1px solid rgba(255,255,255,0.10); }
+  .card.rec { border-color: rgba(255,255,255,0.35); }
+  .note { font-size: 12px; line-height: 1.55; color: #B1B3B3; }
+  .stage { position: relative; border-radius: 6px; background: #000; border: 1px solid rgba(255,255,255,0.08); height: 220px; overflow: hidden; box-sizing: border-box; }
+  .row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #D6D8D8; height: 26px; padding: 0 8px; }
+  .mono { font-family: 'Geist Mono', monospace; }
+  .lab { position: absolute; left: 8px; bottom: 6px; }
+  .seg { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.08em; color: #858787; padding: 2px 6px; border-radius: 3px; }
+  .seg.on { background: #F4F4F4; color: #040404; }
+  .hemi { position: absolute; border-radius: 52% 48% 44% 56% / 58% 54% 46% 42%; background: radial-gradient(ellipse at 36% 30%, #d8d8d8, #8a8a8a 45%, #3a3a3a 82%); }
+  .gyri { position: absolute; inset: 0; border-radius: inherit; background: repeating-radial-gradient(ellipse at 40% 45%, rgba(0,0,0,0) 0 7px, rgba(0,0,0,0.22) 7px 9px); }
+  .frame { position: absolute; border-radius: 3px; background: #050505; border: 1px solid rgba(255,255,255,0.08); }
+  .contour { position: absolute; border: 1px solid #F4F4F4; border-radius: 50% 46% 42% 54% / 56% 52% 48% 44%; }
+  .chip { position: absolute; font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.08em; color: #9B9D9D; }
+  b { color: #F4F4F4; font-weight: 500; }
+</style>
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="cap">MESH ALONE · 不带影像，单独打开一个网格</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 920px">网格自己就是一份文档：打开 lh.pial、brain.obj 或 .surf.gii，不需要先有影像；之后再拖进影像，网格就成了它的图层。</span>
+    </div>
+    <div style="width: 420px" class="note">来自用户 2026-12-01：“支持可以单独单开 mesh 文件。”现在网格只能作为 MESH 图层加在已打开的影像上；没有影像时拖进网格，提示“请选择影像、表面或文件夹”；打开对话框和导航器也只认影像。</div>
+  </header>
+
+  <!-- 01 WHAT OPENS -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">01</span>
+      <span style="font-size: 15px">打开以后看见什么</span>
+      <span class="note" style="color:#9B9D9D">没有影像，就没有体素、窗宽窗位和切片的底图。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 3D 整页，切片按需</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage">
+        <div class="hemi" style="left:24%;top:14%;width:52%;height:66%"><div class="gyri"></div></div>
+        <div style="position:absolute;left:47%;top:40%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#C8102E"></div>
+        <span class="chip" style="left:8px;top:6px">LH.PIAL · 3D</span>
+        <div class="lab" style="display:flex;gap:4px;align-items:center"><span class="seg on">3D</span><span class="seg">1+3</span><span class="cap" style="margin-left:6px">163 842 VERTICES</span></div>
+      </div>
+      <span class="note">打开就是只有 3D 的整页（等于布局条的“1”放 3D），转动、缩放、点击拾取照常。布局条仍在：换到 1+3 时，三个切片是黑底，只画网格与平面的<b>交线</b>，十字线照样走（就是 B）。默认最安静，切片要的时候再拿。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 照常 1+3，切片里只有交线</span></div>
+      <div class="stage">
+        <div class="frame" style="left:8px;top:8px;width:58%;bottom:8px"><div class="hemi" style="left:18%;top:14%;width:64%;height:70%"><div class="gyri"></div></div></div>
+        <div class="frame" style="right:8px;top:8px;width:36%;height:30%"><div class="contour" style="left:24%;top:18%;width:52%;height:66%"></div><div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(200,16,46,0.5)"></div></div>
+        <div class="frame" style="right:8px;top:37%;width:36%;height:30%"><div class="contour" style="left:20%;top:16%;width:58%;height:64%"></div><div style="position:absolute;top:50%;left:0;right:0;height:1px;background:rgba(200,16,46,0.5)"></div></div>
+        <div class="frame" style="right:8px;bottom:8px;width:36%;height:28%"><div class="contour" style="left:26%;top:14%;width:48%;height:70%"></div></div>
+      </div>
+      <span class="note">和打开影像时一样的四格，切片里只有白色交线。熟悉、可以马上对位置；但三块黑格子占了大半屏，单看一个皮层表面时多数是空的。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">C · 先问一张影像</span></div>
+      <div class="stage" style="padding:14px;display:flex;flex-direction:column;gap:2px">
+        <span class="cap" style="padding:0 8px 6px">LH.PIAL 放在哪张影像上？</span>
+        <div class="row" style="background:#F4F4F4;color:#040404;border-radius:4px"><span class="mono" style="font-size:10px">●</span>mri/T1.mgz<span class="cap" style="margin-left:auto;color:#585A5A">同一个被试</span></div>
+        <div class="row"><span class="mono" style="font-size:10px;color:#585A5A">○</span>mri/brain.mgz</div>
+        <div class="row"><span class="mono" style="font-size:10px;color:#585A5A">○</span>orig/001.mgz</div>
+        <div class="row"><span class="mono" style="font-size:10px;color:#9B9D9D">○</span>不要影像，只看网格</div>
+      </div>
+      <span class="note">FreeSurfer 的 surf/ 旁边几乎总有 mri/T1.mgz，先问一句就回到熟悉的样子。但每次都多一步，OBJ / STL 往往根本没有影像。可以作为 A 的一个提示（见 02）。</span>
+    </div>
+  </section>
+
+  <!-- 02 THEN AN IMAGE -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">02</span>
+      <span style="font-size: 15px">之后来了一张影像</span>
+      <span class="note" style="color:#9B9D9D">网格先开，影像后到。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 拖进来就垫在下面</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage">
+        <div class="frame" style="left:8px;top:8px;width:58%;bottom:8px;background:radial-gradient(ellipse at 50% 48%,#5a5a5a,#1e1e1e 62%,#050505)"><div class="contour" style="left:20%;top:16%;width:60%;height:66%;border-color:#F4F4F4"></div></div>
+        <div class="frame" style="right:8px;top:8px;width:36%;height:44%"><div class="hemi" style="left:16%;top:12%;width:68%;height:72%"><div class="gyri"></div></div></div>
+        <div style="position:absolute;right:8px;bottom:8px;width:36%;height:42%;border-radius:4px;border:1px dashed rgba(255,255,255,0.25);display:flex;align-items:center;justify-content:center"><span class="cap">T1.MGZ ↓</span></div>
+      </div>
+      <span class="note">和现在的拖入规则一样：有文档时拖进影像、网格、表面图都是“加进来”。网格文档拖进影像时，影像垫在下面成为底图，网格变成它的 MESH 图层（不认识空间的问一次 ALIGN TO），3D 相机不动，布局回到 1+3。用“打开”或最近列表打开影像仍是换一份文档。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 旁边的影像，一行提示</span></div>
+      <div class="stage">
+        <div class="hemi" style="left:24%;top:12%;width:52%;height:60%"><div class="gyri"></div></div>
+        <div style="position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;padding:6px 10px;border-radius:6px;background:rgba(20,20,20,0.85);border:1px solid rgba(255,255,255,0.12)">
+          <span style="font-size:11px;color:#B1B3B3">mri/T1.mgz 在旁边</span><span class="seg on">垫在下面</span>
+        </div>
+      </div>
+      <span class="note">FreeSurfer 被试打开表面时，在任务浮条位置说一句“mri/T1.mgz 在旁边”，点一下就是 A。几秒后自己淡出，不打扰。只在找得到影像时出现（就是 01 C 去掉了必选）。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">C · 影像永远换文档</span></div>
+      <div class="stage">
+        <div class="hemi" style="left:10%;top:18%;width:34%;height:56%;opacity:0.35"><div class="gyri"></div></div>
+        <span class="mono" style="position:absolute;left:47%;top:44%;font-size:16px;color:#585A5A">→</span>
+        <div class="frame" style="left:56%;top:18%;width:34%;height:56%;background:radial-gradient(ellipse at 50% 48%,#5a5a5a,#1e1e1e 62%,#050505)"></div>
+      </div>
+      <span class="note">最简单：网格文档里来了影像就关掉网格、打开影像。可网格没了，要再从 LAYERS 页加回来，常常正是不想要的。</span>
+    </div>
+  </section>
+
+  <!-- 03 MANY -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">03</span>
+      <span style="font-size: 15px">几个网格、表面上的图</span>
+      <span class="note" style="color:#9B9D9D">lh 和 rh、pial 和 white、thickness / curv / annot。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 一份文档装多个网格</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage">
+        <div class="hemi" style="left:12%;top:16%;width:36%;height:62%"><div class="gyri"></div></div>
+        <div class="hemi" style="left:52%;top:16%;width:36%;height:62%;background:radial-gradient(ellipse at 36% 30%,#c9c37a,#8a7d2c 45%,#3a3416 82%)"><div class="gyri"></div></div>
+        <div class="lab" style="display:flex;gap:4px"><span class="seg on">LH.PIAL</span><span class="seg on">RH.PIAL</span><span class="seg">+ LH.THICKNESS</span></div>
+      </div>
+      <span class="note">同时拖进或选中几个网格，一起开在一份文档里；之后拖进的网格加进来，表面图（thickness、curv、annot、.func.gii）照现在的规则贴到顶点数相同的那个半球。都在 LAYERS 页的 MESH 行里，有眼睛、有 ×，可以关、可以卸。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 一个网格一份文档</span></div>
+      <div class="stage">
+        <div class="hemi" style="left:28%;top:16%;width:44%;height:62%"><div class="gyri"></div></div>
+        <div class="lab"><span class="cap">再拖 RH.PIAL → 换文档</span></div>
+      </div>
+      <span class="note">规则最少，但两个半球不能同时看，pial 和 white 的深度取样（ON SURFACE）也用不了。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">C · 打开一个，自动带上一对</span></div>
+      <div class="stage">
+        <div class="hemi" style="left:12%;top:16%;width:36%;height:62%"><div class="gyri"></div></div>
+        <div class="hemi" style="left:52%;top:16%;width:36%;height:62%;opacity:0.4"><div class="gyri"></div></div>
+        <div class="lab"><span class="cap">LH.PIAL + RH.PIAL（自动）</span></div>
+      </div>
+      <span class="note">打开 lh.pial 时自动把 rh.pial 也带上。方便，但多读了没要的文件，也和“打开什么就是什么”不符。不推荐。</span>
+    </div>
+  </section>
+
+  <section style="display:grid;grid-template-columns:220px 1fr;gap:16px">
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <span style="font-family:'Doto',monospace;font-weight:700;font-size:20px">04</span>
+      <span style="font-size:15px">放在哪里</span>
+      <span class="note" style="color:#9B9D9D">按 T0–T3：不加新的面板，网格用影像的位置。</span>
+    </div>
+    <div class="card" style="flex-direction:row;gap:24px">
+      <div style="width:330px;display:flex;flex-direction:column;gap:12px">
+        <div style="border-radius:6px;background:#131313;border:1px solid rgba(255,255,255,0.10);padding:10px 4px;display:flex;flex-direction:column">
+          <div class="row"><span class="cap" style="color:#9B9D9D">十字线 · 顶点</span></div>
+          <div class="row"><span class="mono" style="font-size:10px;color:#858787;width:62px">VERTEX</span><span style="font-family:'Doto',monospace;font-weight:700;font-size:13px">81 204</span></div>
+          <div class="row"><span class="mono" style="font-size:10px;color:#858787;width:62px">RAS</span><span class="mono" style="font-size:11px">−34.2  −18.0  52.6</span></div>
+          <div class="row"><span class="mono" style="font-size:10px;color:#858787;width:62px">THICK</span><span class="mono" style="font-size:11px">2.71 mm</span></div>
+        </div>
+        <div style="border-radius:6px;background:#131313;border:1px solid rgba(255,255,255,0.10);padding:10px 4px;display:flex;flex-direction:column">
+          <div class="row"><span class="cap" style="color:#9B9D9D">最近</span></div>
+          <div class="row"><span class="seg" style="border:1px solid rgba(255,255,255,0.16)">MESH</span>lh.pial<span class="cap" style="margin-left:auto">sub-01/surf</span></div>
+          <div class="row"><span class="seg" style="border:1px solid rgba(255,255,255,0.16)">VOL</span>T1.mgz<span class="cap" style="margin-left:auto">sub-01/mri</span></div>
+        </div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:8px" class="note">
+        <span><b>T0</b>：打开网格就是 01 的样子，标题写文件名和“163 842 vertices”。没有窗宽窗位、没有帧，这些行在检查器里不出现。</span>
+        <span><b>T1</b>：入口和影像相同：打开对话框（标题改成“打开影像或表面”）、拖进窗口、起始页的最近列表（MESH 标签）、导航器里点网格行（没有打开的影像时）、命令行 <span class="mono">voxelbase lh.pial</span>。</span>
+        <span><b>T2</b>：读数卡写点到的顶点：编号、RAS 坐标、贴着的图的值和分区名。检查器的 05 · 3D 卡照旧（颜色：单色 / 曲率 / 厚度 / 分区 / 图），LAYERS 页列出 MESH 行；没有影像时笔刷、分割、窗宽窗位这些页不显示。</span>
+        <span><b>T3</b>：⌘K“在下面垫一张影像…”（打开对话框，结果同 02 A）。不加键位。</span>
+        <span style="color:#9B9D9D">实现上：文档先有一个“没有影像”的状态（网格的包围盒当作世界的范围，十字线落在顶点上），布局默认 SINGLE + 3D。切片的交线和 3D 的着色已经有了（MESH 图层），主要是把“必须有影像”的地方拆开。</span>
+      </div>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1860}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

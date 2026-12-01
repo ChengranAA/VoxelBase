@@ -29,6 +29,8 @@ mod laid_ui;
 mod layers_ui;
 #[path = "voxelbase/layout_bar.rs"]
 mod layout_bar;
+#[path = "voxelbase/mesh_alone.rs"]
+mod mesh_alone;
 #[path = "voxelbase/motion.rs"]
 mod motion;
 #[path = "voxelbase/nav.rs"]
@@ -1008,6 +1010,10 @@ impl VoxelBase {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
+        // Meshes alone: no segmentation to write (board MeshAlone).
+        if self.viewer.mesh_only {
+            return;
+        }
         // A new segmentation never lands on an earlier one: with nothing
         // loaded, an existing target gets a fresh name beside it.
         if self.labels_path.is_none() && self.save_override.is_none() {
@@ -3377,33 +3383,39 @@ impl VoxelBase {
                         cx.notify();
                     })),
             )
-            .child(
-                ui::primary("save")
-                    .h(px(30.0))
-                    .pl(px(12.0))
-                    .pr(px(if unsaved > 0 { 8.0 } else { 12.0 }))
-                    .gap(px(8.0))
-                    .text_size(px(11.0))
-                    .child("SAVE")
-                    .when(unsaved > 0, |d| {
-                        d.child(
-                            div()
-                                .min_w(px(16.0))
-                                .h(px(16.0))
-                                .px(px(4.0))
-                                .rounded(px(8.0))
-                                .bg(c(INK))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    ui::dots(unsaved.to_string(), 10.0).text_color(c(ui::SIGNAL)),
-                                ),
-                        )
-                    })
-                    .tooltip(|_, cx| cx.new(|_| ui::Tip("save".into(), "⌘S".into())).into())
-                    .on_click(cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| this.save(cx))),
-            )
+            // Meshes alone have nothing to save (board MeshAlone).
+            .when(!self.viewer.mesh_only, |d| {
+                d.child(
+                    ui::primary("save")
+                        .h(px(30.0))
+                        .pl(px(12.0))
+                        .pr(px(if unsaved > 0 { 8.0 } else { 12.0 }))
+                        .gap(px(8.0))
+                        .text_size(px(11.0))
+                        .child("SAVE")
+                        .when(unsaved > 0, |d| {
+                            d.child(
+                                div()
+                                    .min_w(px(16.0))
+                                    .h(px(16.0))
+                                    .px(px(4.0))
+                                    .rounded(px(8.0))
+                                    .bg(c(INK))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        ui::dots(unsaved.to_string(), 10.0)
+                                            .text_color(c(ui::SIGNAL)),
+                                    ),
+                            )
+                        })
+                        .tooltip(|_, cx| cx.new(|_| ui::Tip("save".into(), "⌘S".into())).into())
+                        .on_click(
+                            cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| this.save(cx)),
+                        ),
+                )
+            })
     }
 
     fn rail(&self, cx: &mut Context<Self>) -> Div {
@@ -3438,7 +3450,12 @@ impl VoxelBase {
                         cx.notify();
                     })),
             );
+        // Meshes alone: nothing to paint on, only the navigate tool.
+        let paints = !self.viewer.mesh_only;
         for (i, (id, icon, key, tool)) in tools.into_iter().enumerate() {
+            if !paints && i > 0 {
+                break;
+            }
             // Hairlines between files · view · edit.
             if i < 2 {
                 rail = rail.child(div().w(px(20.0)).h(px(1.0)).my(px(4.0)).bg(line(0.12)));
@@ -3453,16 +3470,18 @@ impl VoxelBase {
         let erasing = e.erase && matches!(e.tool, Tool::Paint(_));
         let ring_tip = self.tr("快捷环", "Quick ring");
         let ring_open = self.menu.is_some();
-        rail.child(
-            ui::tool("t-erase", "erase", erasing)
-                .tooltip(tip(self.tr("擦除", "Erase"), "E"))
-                .on_click(Self::act(cx, |v| {
-                    v.edit.erase = !v.edit.erase;
-                    if !matches!(v.edit.tool, Tool::Paint(_)) {
-                        v.edit.tool = Tool::Paint(BrushKind::Sphere);
-                    }
-                })),
-        )
+        rail.when(paints, |r| {
+            r.child(
+                ui::tool("t-erase", "erase", erasing)
+                    .tooltip(tip(self.tr("擦除", "Erase"), "E"))
+                    .on_click(Self::act(cx, |v| {
+                        v.edit.erase = !v.edit.erase;
+                        if !matches!(v.edit.tool, Tool::Paint(_)) {
+                            v.edit.tool = Tool::Paint(BrushKind::Sphere);
+                        }
+                    })),
+            )
+        })
         .child(div().flex_1())
         .child(
             // Quick ring: opens over the centre of the active view.
@@ -3972,14 +3991,19 @@ impl VoxelBase {
         if !self.viewer.overlays.is_empty() {
             pages.push((12, "cluster", false));
         }
-        pages.extend([
-            (2, "tool", false),
-            (3, "cortex", false),
-            (5, "qc", qc_alert),
-            (6, "notes", notes_alert),
-            (4, "collab", collab_alert),
-            (8, "file", false),
-        ]);
+        // Meshes alone: their layers and 3D only (board MeshAlone 04 T2).
+        if self.viewer.mesh_only {
+            pages.push((5, "3d", false));
+        } else {
+            pages.extend([
+                (2, "tool", false),
+                (3, "cortex", false),
+                (5, "qc", qc_alert),
+                (6, "notes", notes_alert),
+                (4, "collab", collab_alert),
+                (8, "file", false),
+            ]);
+        }
         if sample {
             pages.push((9, "course", false));
             pages.push((10, "depth", false));
@@ -4154,6 +4178,8 @@ impl VoxelBase {
             .gap(px(8.0))
             .child(if self.browsing_layers() {
                 self.layer_card(cx).into_any_element()
+            } else if self.viewer.mesh_only {
+                self.mesh_card(cx).into_any_element()
             } else if self.only_looking() {
                 self.image_card(cx).into_any_element()
             } else {
@@ -4360,6 +4386,20 @@ impl VoxelBase {
                 .child(body)
         };
         match v.cursor_voxel() {
+            // Meshes alone: the vertex under the crosshair (board MeshAlone 04 T2).
+            Some(_) if v.mesh_only => {
+                let (index, mesh, map) = self.vertex_cells();
+                grid = grid
+                    .child(cell("vertex", index))
+                    .child(cell("mesh", mesh).col_span(2));
+                card = card.child(grid);
+                if let Some(map) = map {
+                    card = card.child(row(
+                        "map",
+                        div().text_color(c(TEXT_2)).child(map).into_any_element(),
+                    ));
+                }
+            }
             Some(p) => {
                 let label = v.labels().label(p);
                 let value = v.image.value(p);
@@ -5087,7 +5127,8 @@ impl VoxelBase {
                         .map_or_else(String::new, |l| l.name.clone()),
                 },
                 None if self.viewer.surface.shown
-                    && self.viewer.draw_3d() != vb_app::volume3d::Draw::Seg =>
+                    && (self.viewer.mesh_only
+                        || self.viewer.draw_3d() != vb_app::volume3d::Draw::Seg) =>
                 {
                     self.view3d_head()
                 }
@@ -5590,6 +5631,10 @@ impl From<SharedId> for gpui::ElementId {
 impl Render for VoxelBase {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.start_step_pipe(cx);
+        // Meshes alone have nothing to paint on (board MeshAlone 04 T2).
+        if self.viewer.mesh_only {
+            self.viewer.edit.tool = Tool::Navigate;
+        }
         let now = std::time::Instant::now(); // clock: real
         let (old, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stale)
             .into_iter()
@@ -6870,6 +6915,10 @@ fn main() -> ExitCode {
         }
     };
     let opened = match &target {
+        // A mesh opens on its own (board MeshAlone).
+        Some(target) if vb_app::watch::is_mesh_file(target) => {
+            vb_app::open::open_meshes(std::slice::from_ref(target))
+        }
         Some(target) => {
             let entry = workspace
                 .as_ref()
@@ -6919,6 +6968,11 @@ fn main() -> ExitCode {
         }
     }
     let (image_path, labels_path) = (opened.image, opened.labels);
+    // Meshes alone: the 3D page (board MeshAlone 01 A).
+    let mesh_only = viewer.mesh_only;
+    if mesh_only {
+        viewer.surface.shown = true;
+    }
     // Never block the UI on whole-volume computations.
     viewer.compute_in_background = true;
     // Never waits for the network: the session connects in the background.
@@ -7100,8 +7154,16 @@ fn main() -> ExitCode {
                             quick_path: vb_app::quick::QuickMenu::default_path(),
                             menu: None,
                             menu_opened: clock::Instant::now(),
-                            arrangement: vb_app::Arrangement::Quad,
-                            main_view: vb_app::MainView::Slice(Plane::Axial),
+                            arrangement: if mesh_only {
+                                vb_app::Arrangement::Single
+                            } else {
+                                vb_app::Arrangement::Quad
+                            },
+                            main_view: if mesh_only {
+                                vb_app::MainView::Surface
+                            } else {
+                                vb_app::MainView::Slice(Plane::Axial)
+                            },
                             strip_held: false,
                             prev_main: None,
                             view_dot_hover: None,

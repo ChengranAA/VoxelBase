@@ -1819,7 +1819,9 @@ fn layers_and_clusters() {
                         // dots; nothing on the strip moves.
                         let dots = |d: &Dump| {
                             d.of("Button")
-                                .filter(|p| p.id.starts_with("view-dot-") || p.id.starts_with("zf-"))
+                                .filter(|p| {
+                                    p.id.starts_with("view-dot-") || p.id.starts_with("zf-")
+                                })
                                 .map(|p| (p.id.clone(), p.b.x.round() as i32))
                                 .collect::<Vec<_>>()
                         };
@@ -4000,6 +4002,135 @@ fn the_same_file_in_every_subject() {
             }
         } else {
             problems.push(format!("{ctx}: no × over the grid"));
+        }
+    }
+    report(problems);
+}
+
+/// Meshes on their own (board MeshAlone): a mesh opens without an image on
+/// the 3D page with the mesh card and only the LAYERS and 3D pages; 1+3
+/// shows the slices; the LAYERS page's underlay row offers an image. With
+/// an image under two meshes, its × takes the image away and both meshes
+/// stay.
+#[test]
+fn meshes_alone() {
+    if !enabled() {
+        return;
+    }
+    let dir = scratch("mesh-alone");
+    let image = dir.join("sub-01_T1w.nii.gz");
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &img).unwrap();
+    let d = img.dims.0.map(|n| (n as f64 - 1.0) / 2.0);
+    let centre = img.affine.apply(d);
+    let lh = dir.join("lh.pial.obj");
+    let rh = dir.join("rh.pial.obj");
+    write_sphere(&lh, [centre[0] - 14.0, centre[1], centre[2]], 12.0);
+    write_sphere(&rh, [centre[0] + 14.0, centre[1], centre[2]], 12.0);
+    let gallery = std::env::var_os("VB_GALLERY").map(PathBuf::from);
+    let has = |d: &Dump, id: &str| d.probes.iter().any(|p| p.id == id);
+    let click = |app: &App, d: &Dump, id: &str| -> Option<Dump> {
+        let (x, y) = d.button(id)?.b.centre();
+        Some(app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        }))
+    };
+    let mut problems = Vec::new();
+    for (size, lang) in sizes([(1440, 900), (1024, 700)])
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let ctx = format!("mesh alone {}x{} {lang}", size.0, size.1);
+        let run = scratch_lang(&format!("mesh-alone-{}x{}", size.0, size.1), lang);
+        let app = App::launch(size, &[lh.to_str().unwrap()], &run);
+        let mut d = app.settle();
+        for _ in 0..20 {
+            if has(&d, "mesh-card") {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        if !has(&d, "mesh-card") {
+            problems.push(format!("{ctx}: the mesh did not open on its own"));
+            continue;
+        }
+        problems.extend(lint(&d, &format!("{ctx} · alone")));
+        if d.button("page-2").is_some() {
+            problems.push(format!("{ctx}: a brush page with no image"));
+        }
+        if d.button("page-5").is_none() {
+            problems.push(format!("{ctx}: no 3D page"));
+        }
+        if let Some(out) = &gallery {
+            std::fs::create_dir_all(out).unwrap();
+            app.capture()
+                .save_png(out.join(format!("mesh-alone-{}x{}-{lang}.png", size.0, size.1)))
+                .unwrap();
+        }
+        match click(&app, &d, "page-11") {
+            Some(d) => {
+                problems.extend(lint(&d, &format!("{ctx} · layers")));
+                if d.button("layer-under-swap").is_none() {
+                    problems.push(format!("{ctx}: no way to put an image under"));
+                }
+            }
+            None => problems.push(format!("{ctx}: no LAYERS page")),
+        }
+        if app.pick_layout("1+3") {
+            let d = app.after(|a| a.rest());
+            problems.extend(lint(&d, &format!("{ctx} · 1+3")));
+            if let Some(out) = &gallery {
+                app.capture()
+                    .save_png(out.join(format!("mesh-alone-13-{}x{}-{lang}.png", size.0, size.1)))
+                    .unwrap();
+            }
+        } else {
+            problems.push(format!("{ctx}: no 1+3 in the layout bar"));
+        }
+        drop(app);
+
+        // An image under two meshes, then taken away.
+        let ctx = format!("{ctx} · image under");
+        let run = scratch_lang(&format!("mesh-under-{}x{}", size.0, size.1), lang);
+        let app = App::launch(
+            size,
+            &[
+                image.to_str().unwrap(),
+                "--mesh",
+                lh.to_str().unwrap(),
+                "--mesh",
+                rh.to_str().unwrap(),
+            ],
+            &run,
+        );
+        let d = app.settle();
+        let Some(d) = click(&app, &d, "page-11") else {
+            problems.push(format!("{ctx}: no LAYERS page"));
+            continue;
+        };
+        problems.extend(lint(&d, &format!("{ctx} · layers")));
+        let Some(mut d) = click(&app, &d, "layer-under-remove") else {
+            problems.push(format!("{ctx}: no × on the image under the meshes"));
+            continue;
+        };
+        for _ in 0..20 {
+            if has(&d, "mesh-card") {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        problems.extend(lint(&d, &format!("{ctx} · taken away")));
+        if !has(&d, "mesh-card") {
+            problems.push(format!("{ctx}: the meshes did not stay alone"));
+        }
+        if !(has(&d, "mesh-0") && has(&d, "mesh-1")) && has(&d, "layer-under") {
+            problems.push(format!("{ctx}: a mesh went with the image"));
+        }
+        if let Some(out) = &gallery {
+            app.capture()
+                .save_png(out.join(format!("mesh-taken-away-{}x{}-{lang}.png", size.0, size.1)))
+                .unwrap();
         }
     }
     report(problems);

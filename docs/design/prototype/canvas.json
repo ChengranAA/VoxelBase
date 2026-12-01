@@ -442,6 +442,13 @@
       "h": 1300,
       "title": "MainView · 换主视图（定稿：B 拖标题条，已实现）"
     },
+    "MeshAlone.dc.html": {
+      "x": 3040,
+      "y": 20640,
+      "w": 1440,
+      "h": 1860,
+      "title": "MeshAlone · 不带影像单独打开网格"
+    },
     "Volume3D.dc.html": {
       "x": 15200,
       "y": 18560,
@@ -632,7 +639,8 @@
     "InstaCorr.dc.html",
     "SwapMotion.dc.html",
     "Narrow.dc.html",
-    "SwapColumn.dc.html"
+    "SwapColumn.dc.html",
+    "MeshAlone.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

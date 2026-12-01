@@ -234,6 +234,93 @@ pub fn load_labels_into(viewer: &mut Viewer, path: &Path) -> Result<Vec<String>,
     Ok(warnings)
 }
 
+/// Meshes opened on their own (board MeshAlone 01 A, 03 A): an empty
+/// grid around them stands in for the image, so the slices show only where
+/// they cut and the crosshair has somewhere to be. A mesh without
+/// geometry is taken as millimetres. The first path names the document.
+pub fn open_meshes(paths: &[PathBuf]) -> Result<Opened, String> {
+    let mut meshes = Vec::new();
+    for p in paths {
+        let mut m = crate::meshes::MeshLayer::open(p)?;
+        if !m.placed() {
+            m.set_align(crate::meshes::Align::File, &vb_core::Affine::IDENTITY);
+        }
+        m.color = crate::meshes::color_for(meshes.len());
+        meshes.push(m);
+    }
+    let first = paths
+        .first()
+        .ok_or_else(|| crate::i18n::tr("没有网格。", "No mesh.").to_owned())?;
+    Ok(mesh_document(meshes, first.clone()))
+}
+
+/// A document of `meshes` alone (also when the image under them is taken
+/// away, or a mesh beyond the grid joins), named after `name`.
+pub fn mesh_document(meshes: Vec<crate::meshes::MeshLayer>, name: PathBuf) -> Opened {
+    let volume = mesh_grid(&meshes);
+    let source = Arc::new(MemoryPyramid::from_volume(volume));
+    let mut viewer = Viewer::with_source(source.clone(), (0.0, 1.0), None);
+    viewer.mesh_only = true;
+    viewer.meshes = meshes;
+    viewer.meshes_generation = 1;
+    // The crosshair starts at the middle of the meshes.
+    if let Some(c) = mesh_centre(&viewer.meshes) {
+        viewer.cursor = c;
+        viewer.pan = c;
+    }
+    Opened {
+        source,
+        viewer,
+        image: Some(name),
+        labels: None,
+        warnings: Vec::new(),
+        series: None,
+    }
+}
+
+/// Whether the meshes all lie inside the grid of `viewer` (else a grid
+/// around them is built again).
+pub fn meshes_fit(viewer: &Viewer) -> bool {
+    let (lo, hi) = viewer.world_bounds();
+    mesh_box(&viewer.meshes)
+        .is_none_or(|(a, b)| (0..3).all(|k| a[k] >= lo[k] - 1e-3 && b[k] <= hi[k] + 1e-3))
+}
+
+/// The meshes' box, mm (None: no vertices).
+fn mesh_box(meshes: &[crate::meshes::MeshLayer]) -> Option<([f64; 3], [f64; 3])> {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for m in meshes.iter().filter(|m| !m.chunk.positions.is_empty()) {
+        let (a, b) = m.bounds();
+        for k in 0..3 {
+            lo[k] = lo[k].min(f64::from(a[k]));
+            hi[k] = hi[k].max(f64::from(b[k]));
+        }
+    }
+    lo[0].is_finite().then_some((lo, hi))
+}
+
+fn mesh_centre(meshes: &[crate::meshes::MeshLayer]) -> Option<[f64; 3]> {
+    mesh_box(meshes).map(|(lo, hi)| [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0))
+}
+
+/// An empty grid around the meshes with a margin, at most 192 voxels
+/// along the longest side and no finer than 1 mm.
+pub fn mesh_grid(meshes: &[crate::meshes::MeshLayer]) -> vb_core::Volume<f32> {
+    let (lo, hi) = mesh_box(meshes).unwrap_or(([-50.0; 3], [50.0; 3]));
+    let extent = (0..3).map(|k| hi[k] - lo[k]).fold(1.0, f64::max);
+    let margin = 0.08 * extent + 2.0;
+    let spacing = ((extent + 2.0 * margin) / 191.0).max(1.0);
+    let dims = [0, 1, 2]
+        .map(|k| (((hi[k] - lo[k] + 2.0 * margin) / spacing).ceil() as u32 + 1).clamp(2, 256));
+    let mut affine = vb_core::Affine::IDENTITY;
+    for (k, low) in lo.iter().enumerate() {
+        affine.0[k][k] = spacing;
+        affine.0[k][3] = low - margin;
+    }
+    vb_core::Volume::filled(vb_core::Dims(dims), affine, 0f32)
+}
+
 /// The first of `candidates` on `image`'s grid (headers only), so a
 /// segmentation of another acquisition of the session is skipped.
 pub fn first_fitting(image: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
@@ -348,6 +435,93 @@ mod tests {
         let o = open(Some(&ip), Some(&good), Some(&cache), |_| {}).unwrap();
         assert_eq!(o.labels.as_deref(), Some(good.as_path()));
         assert!(o.warnings.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn write_box(path: &Path, lo: [f32; 3], hi: [f32; 3]) {
+        let mut s = String::new();
+        for c in 0..8 {
+            let v: Vec<f32> = (0..3)
+                .map(|k| if c >> k & 1 == 1 { hi[k] } else { lo[k] })
+                .collect();
+            s.push_str(&format!("v {} {} {}\n", v[0], v[1], v[2]));
+        }
+        for f in [
+            [1, 3, 4],
+            [1, 4, 2],
+            [5, 6, 8],
+            [5, 8, 7],
+            [1, 2, 6],
+            [1, 6, 5],
+            [3, 7, 8],
+            [3, 8, 4],
+            [1, 5, 7],
+            [1, 7, 3],
+            [2, 4, 8],
+            [2, 8, 6],
+        ] {
+            s.push_str(&format!("f {} {} {}\n", f[0], f[1], f[2]));
+        }
+        std::fs::write(path, s).unwrap();
+    }
+
+    #[test]
+    fn meshes_open_alone_on_a_grid_around_them() {
+        let dir = std::env::temp_dir().join(format!("vb-mesh-alone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.obj"), dir.join("b.obj"));
+        write_box(&a, [-60.0, -20.0, 0.0], [-10.0, 30.0, 40.0]);
+        write_box(&b, [10.0, -20.0, 0.0], [70.0, 30.0, 40.0]);
+        let o = open_meshes(&[a.clone(), b.clone()]).unwrap();
+        let v = &o.viewer;
+        assert!(v.mesh_only);
+        assert_eq!(v.meshes.len(), 2);
+        assert_eq!(o.image.as_deref(), Some(a.as_path()));
+        // Both meshes inside the grid, the crosshair at their middle.
+        assert!(meshes_fit(v));
+        assert!((v.cursor[0] - 5.0).abs() < 1e-6);
+        assert!((v.cursor[1] - 5.0).abs() < 1e-6);
+        assert!((v.cursor[2] - 20.0).abs() < 1e-6);
+        // Different contour colours.
+        assert_ne!(v.meshes[0].color, v.meshes[1].color);
+        // At most 256 voxels a side, no finer than 1 mm.
+        let dims = v.image.dims().0;
+        assert!(dims.iter().all(|&n| (2..=256).contains(&n)));
+        assert!(v.image.spacing().iter().all(|&s| s >= 1.0 - 1e-9));
+        assert_eq!(v.draw_3d(), crate::volume3d::Draw::Seg);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_mesh_beyond_the_grid_does_not_fit() {
+        let dir = std::env::temp_dir().join(format!("vb-mesh-grow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, far) = (dir.join("a.obj"), dir.join("far.obj"));
+        write_box(&a, [0.0; 3], [20.0; 3]);
+        write_box(&far, [300.0; 3], [320.0; 3]);
+        let mut o = open_meshes(std::slice::from_ref(&a)).unwrap();
+        assert!(meshes_fit(&o.viewer));
+        o.viewer
+            .meshes
+            .push(crate::meshes::MeshLayer::open(&far).unwrap());
+        assert!(!meshes_fit(&o.viewer));
+        let meshes = std::mem::take(&mut o.viewer.meshes);
+        let grown = mesh_document(meshes, a.clone());
+        assert!(meshes_fit(&grown.viewer));
+        assert_eq!(grown.viewer.meshes.len(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_nearest_vertex_is_found() {
+        let dir = std::env::temp_dir().join(format!("vb-mesh-vertex-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.obj");
+        write_box(&a, [0.0; 3], [10.0; 3]);
+        let m = crate::meshes::MeshLayer::open(&a).unwrap();
+        let (i, d) = m.nearest_vertex([9.0, 0.5, 0.0]).unwrap();
+        assert_eq!(m.chunk.positions[i], [10.0, 0.0, 0.0]);
+        assert!((d - (1.0f64 + 0.25).sqrt()).abs() < 1e-6);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

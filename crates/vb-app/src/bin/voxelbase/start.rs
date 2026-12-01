@@ -80,7 +80,11 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
     } else {
         RecentInfo {
             path: r.path.clone(),
-            kind: "file",
+            kind: if vb_app::watch::is_mesh_file(&r.path) {
+                "mesh"
+            } else {
+                "file"
+            },
             name,
             dots: Vec::new(),
             count: None,
@@ -193,7 +197,10 @@ impl VoxelBase {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(self.tr("打开图像", "Open an image").into()),
+            prompt: Some(
+                self.tr("打开影像或表面", "Open an image or a surface")
+                    .into(),
+            ),
         });
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
             let Ok(Ok(Some(paths))) = rx.await else {
@@ -213,6 +220,34 @@ impl VoxelBase {
         // as layers.
         let d = vb_app::watch::sort_dropped(paths);
         let open_doc = !self.start && self.image_path.is_some();
+        let meshes: Vec<PathBuf> = d
+            .layers
+            .iter()
+            .map(|(p, _)| p.clone())
+            .filter(|p| vb_app::watch::is_mesh_file(p))
+            .collect();
+        // Meshes alone: an image goes under them, it does not join as a
+        // layer (board MeshAlone 02 A); the meshes come along.
+        if open_doc
+            && self.viewer.mesh_only
+            && d.subjects.is_empty()
+            && d.dirs.is_empty()
+            && let Some(image) = d.images.first()
+        {
+            self.nav.pending_meshes.clear();
+            self.open_path(image, cx);
+            return;
+        }
+        // Nothing open: dropped meshes open on their own (01 A, 03 A).
+        if !open_doc
+            && !meshes.is_empty()
+            && d.subjects.is_empty()
+            && d.dirs.is_empty()
+            && d.images.is_empty()
+        {
+            self.open_meshes(&meshes, cx);
+            return;
+        }
         if open_doc && d.subjects.is_empty() && d.dirs.is_empty() {
             let mut added = 0;
             for p in &d.images {

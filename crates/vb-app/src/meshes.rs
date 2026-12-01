@@ -73,6 +73,11 @@ const COLORS: [[u8; 3]; 4] = [
     [0x7F, 0xB2, 0xFF],
 ];
 
+/// The contour colour of the `n`th mesh.
+pub fn color_for(n: usize) -> [u8; 3] {
+    COLORS[n % COLORS.len()]
+}
+
 fn compute_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
     let mut n = vec![[0f32; 3]; positions.len()];
     for t in indices.as_chunks::<3>().0 {
@@ -256,6 +261,20 @@ impl MeshLayer {
             }
         }
         (lo, hi)
+    }
+
+    /// The vertex nearest to `p` (mm) and its distance.
+    pub fn nearest_vertex(&self, p: [f64; 3]) -> Option<(usize, f64)> {
+        let mut best: Option<(usize, f64)> = None;
+        for (i, q) in self.chunk.positions.iter().enumerate() {
+            let d = (0..3)
+                .map(|k| (f64::from(q[k]) - p[k]).powi(2))
+                .sum::<f64>();
+            if best.is_none_or(|(_, b)| d < b) {
+                best = Some((i, d));
+            }
+        }
+        best.map(|(i, d)| (i, d.sqrt()))
     }
 
     /// The mesh does not meet the image's box (`OUTSIDE IMAGE`).
