@@ -146,6 +146,10 @@ pub struct Viewer {
     /// A second image shown beside the first in PAIR (else the current
     /// layer), with its name.
     pub pair: Option<(String, Arc<vb_core::Volume<f32>>)>,
+    /// The last undo or redo: a count that grows with each, the panes
+    /// (axial, coronal, sagittal) whose slice it changed, and whether it
+    /// was a redo. The shell flashes those panes' title strips.
+    pub reverted: (u64, [bool; 3], bool),
 }
 
 /// The image row of the neighbour strip: the strip minus a caption row on
@@ -239,6 +243,7 @@ impl Viewer {
             current_overlay: 0,
             meshes: Vec::new(),
             meshes_generation: 0,
+            reverted: (0, [false; 3], false),
             montage_step: 2,
             strip: false,
             pair: None,

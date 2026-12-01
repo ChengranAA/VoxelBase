@@ -287,6 +287,7 @@ impl Viewer {
         self.cancel_stroke();
         match self.seg.undo() {
             Some(op) => {
+                self.note_revert(&op, false);
                 self.outbox.push(op);
                 true
             }
@@ -298,11 +299,28 @@ impl Viewer {
         self.cancel_stroke();
         match self.seg.redo() {
             Some(op) => {
+                self.note_revert(&op, true);
                 self.outbox.push(op);
                 true
             }
             None => false,
         }
+    }
+
+    /// Record which panes an undo or redo changed: those whose current
+    /// slice (through the crosshair) holds one of its voxels.
+    fn note_revert(&mut self, op: &StrokeOp, redo: bool) {
+        let mut panes = [false; 3];
+        if let Some(c) = self.cursor_voxel() {
+            for (k, plane) in [Plane::Axial, Plane::Coronal, Plane::Sagittal]
+                .into_iter()
+                .enumerate()
+            {
+                let a = self.slice_axis(plane);
+                panes[k] = op.writes.iter().any(|(v, _)| v[a] == c[a]);
+            }
+        }
+        self.reverted = (self.reverted.0 + 1, panes, redo);
     }
 
     /// The voxel axis most perpendicular to `plane` (2D fills stay on that
@@ -562,9 +580,15 @@ mod tests {
         let ks: std::collections::BTreeSet<u32> = painted(&v, 7).iter().map(|p| p[2]).collect();
         assert_eq!(ks.len(), 1, "{ks:?}");
 
+        // The crosshair on a painted voxel: the axial pane shows the change.
+        v.cursor = v.image.affine().apply(c.map(f64::from));
         assert!(v.undo());
         assert!(painted(&v, 7).is_empty());
+        assert_eq!(v.reverted.0, 1);
+        assert!(v.reverted.1[0] && !v.reverted.2, "{:?}", v.reverted);
         assert!(v.redo());
+        assert_eq!(v.reverted.0, 2);
+        assert!(v.reverted.2);
         assert_eq!(v.seg.labels.get(c), 7);
         assert_eq!(v.take_outbox().len(), 2, "undo and redo are broadcast too");
     }

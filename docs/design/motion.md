@@ -81,7 +81,7 @@
 
 场景（中英文各一遍）：进入工作区、返回起始页、切换页签、文件侧栏开合、工作区 ⇄ 小窗口折叠（含中途反向三次）、起始页随尺寸渐隐、检查器页展开、⌘K、保存的 CADENCE、等待 BREATH。
 
-实际覆盖（2026-12-01 核对 `CATALOG` 的 21 张卡）：每张卡都有轨迹检查。`motif.notice` 在单独的 `ui_lint::a_note_for_me_plays_notice` 里：测试在进程内起一个 `vb-sync` 服务器，应用 `--join` 进房间，另一个客户端写一条给我的便签。⌘K 打开没有动画。
+实际覆盖（2026-12-01 核对 `CATALOG` 的 24 张卡）：每张卡都有轨迹检查。新加的三张：`crumb.leave`（⌘↓ 换到下一个文件，并检查 ARRIVE 在它结束后一个十六分拍内接上）、`revert.flash`（第一个视图上点一笔再 ⌘Z）、`wordmark.idle`（漂移开始 4 拍后）。`motif.notice` 在单独的 `ui_lint::a_note_for_me_plays_notice` 里：测试在进程内起一个 `vb-sync` 服务器，应用 `--join` 进房间，另一个客户端写一条给我的便签。⌘K 打开没有动画。
 
 ### 2.4 第四层：给人看的胶片（不参与判定）
 
@@ -166,4 +166,7 @@
 | `motif.notice` | Phrase | MOTIF NOTICE | 2 | 1250 | Finish | End | one red dot grows once and falls back | @mention, conflict, error |
 | `motif.breath` | Phrase | MOTIF BREATH | 2 (loop) | 1250 | Runs | End | a slow wave along a strip; the front is the progress when known | waiting for a computation |
 | `motif.drift` | Ambient | MOTIF DRIFT | 8 (loop) | 5000 | GiveWay | Off | background dots drift by 5-20 % | 30 s without input |
+| `crumb.leave` | Phrase | MOTIF LEAVE | 1 | 625 | Finish | End | old file name's letters in the header o 1>0 in a seeded order; then ARRIVE | another file replaces the open one |
+| `revert.flash` | Phrase | CUSTOM: undo: lit row goes out dot by dot; redo: in dot by dot, then out | 1 | 625 | Finish | End | a row of 2 px dots on the title strip of each pane whose slice changed | undo or redo |
+| `wordmark.idle` | Ambient | CUSTOM: the hover animation once, up to its resolve | 3.25 | 2031 | GiveWay | Off | header wordmark dots | 4 beats into the idle drift, then every 96 beats |
 <!-- /catalog -->

@@ -677,6 +677,16 @@ impl VoxelBase {
         if let Some((_, p)) = motion::Motion::playing(&self.motion.notice) {
             ui::probe_anim("notice", &[("p", p as f32)]);
         }
+        if let Some((_, p, _)) = self.motion.leaving() {
+            ui::probe_anim("crumb-leave", &[("p", p as f32)]);
+        }
+        let idle_len = vb_app::motion::WORDMARK_IDLE.secs();
+        if let Some((_, t)) = self.motion.idle_mark(idle_len) {
+            ui::probe_anim("wordmark-idle", &[("p", (t / idle_len) as f32)]);
+        }
+        if let Some((_, p, _, _)) = self.motion.reverting() {
+            ui::probe_anim("revert", &[("p", p as f32)]);
+        }
         for (id, h) in [
             ("dots-hover", Some(&self.brush_scale_hover)),
             ("dots-hover-timeline", self.fourd.as_ref().map(|f| &f.hover)),
@@ -3126,12 +3136,18 @@ impl VoxelBase {
             let colour = c(if k + 1 == n { TEXT } else { TEXT_4 });
             let start = at;
             at += p.chars().count();
-            crumbs = crumbs.child(match arrive {
-                Some((ph, prog)) => {
+            let leaving = self.motion.leaving().filter(|_| k + 1 == n);
+            crumbs = crumbs.child(match (leaving, arrive) {
+                // The old file name going out, dot by dot.
+                (Some((ph, prog, old)), _) => {
+                    ui::mono_settling(old.to_owned(), 11.0, move |i| motion::dissolve(ph, prog, i))
+                        .text_color(colour)
+                }
+                (None, Some((ph, prog))) => {
                     ui::mono_settling(p, 11.0, move |i| motion::settle(ph, prog, start + i))
                         .text_color(colour)
                 }
-                None => ui::mono(p, 11.0).text_color(colour),
+                (None, None) => ui::mono(p, 11.0).text_color(colour),
             });
         }
         // (The title strips' runs keep redrawing while this settles.)
@@ -4707,6 +4723,25 @@ impl VoxelBase {
                 let g = group.clone();
                 d.opacity(0.0).group_hover(g, |s| s.opacity(1.0))
             };
+            // Undo / redo changed this pane's slice: one row flashes.
+            let pane_k = match plane {
+                Some(vb_render::Plane::Axial) => Some(0),
+                Some(vb_render::Plane::Coronal) => Some(1),
+                Some(vb_render::Plane::Sagittal) => Some(2),
+                None => None,
+            };
+            let flash = self
+                .motion
+                .reverting()
+                .filter(|(_, _, panes, _)| pane_k.is_some_and(|k| panes[k]))
+                .map(|(ph, p, _, redo)| {
+                    let n = ((fw - 20.0) / 5.0).max(1.0) as usize;
+                    div().absolute().left(px(10.0)).bottom(px(1.0)).child(
+                        ui::field(motion::revert_row(ph, p, n, redo))
+                            .dot(2.0)
+                            .gap(3.0),
+                    )
+                });
             // ARRIVE: a run of dots along the strip's lower edge (never on
             // the image), seeded per pane.
             let run = motion::Motion::playing(&self.motion.arrive).map(|(ph, p)| {
@@ -4786,6 +4821,7 @@ impl VoxelBase {
                         .child(ui::dots(l, 12.0).text_color(c(if zoomed { TEXT } else { TEXT_4 })))
                 }))
                 .children(run)
+                .children(flash)
                 .when(busy, |d| {
                     // Computing: one row of dots breathing along the
                     // strip's bottom edge, no words.
@@ -5334,6 +5370,24 @@ impl Render for VoxelBase {
         if self.scene.is_some() || self.tab_run.is_some() {
             window.request_animation_frame();
         }
+        // An undo or redo: flash the title strips of the panes it changed.
+        let (count, panes, redo) = self.viewer.reverted;
+        self.motion.reverted(count, panes, redo);
+        if self.motion.reverting().is_some() {
+            window.request_animation_frame();
+        }
+        // LEAVE in the header, and the ARRIVE waiting for its beat.
+        let arrive_later = self
+            .motion
+            .arrive
+            .as_ref()
+            .is_some_and(|(t0, _)| *t0 > clock::Instant::now());
+        if self.motion.leaving().is_some() || arrive_later {
+            window.request_animation_frame();
+        }
+        if !on_start {
+            self.motion.idle_tick();
+        }
         if !on_start && !self.motion.drift_scheduled && self.motion.ambient {
             let idle = self.motion.last_input.elapsed().as_secs_f64();
             let wait = if idle >= motion::IDLE_DRIFT {
@@ -5844,11 +5898,24 @@ impl VoxelBase {
                         progress.clamp(0.0, 1.0) as f32,
                     )
                 }
-                None => (
-                    wm::letters().into_iter().map(|a| a as u8 as f32).collect(),
-                    false,
-                    1.0,
-                ),
+                // Idle in the workspace: now and then it rearranges itself
+                // once, as on hover (Rhythm, DRIFT).
+                None => match self
+                    .motion
+                    .idle_mark(vb_app::motion::WORDMARK_IDLE.secs())
+                    .filter(|_| id == "wordmark")
+                {
+                    Some((seed, t)) => (
+                        wm::hover_frame(seed, t),
+                        true,
+                        settle(t).clamp(0.0, 1.0) as f32,
+                    ),
+                    None => (
+                        wm::letters().into_iter().map(|a| a as u8 as f32).collect(),
+                        false,
+                        1.0,
+                    ),
+                },
             }
         };
         let field = vb_app::dots::DotField::levels(wm::COLS, wm::ROWS, &levels);

@@ -2407,6 +2407,25 @@ fn motion_traces() {
     }
     problems.extend(golden_trace("fold.turn", &trace_text(&turn)));
     t.app.settle();
+    // Undo: the title strip of the pane that changed flashes a row of
+    // dots (revert.flash). Paint one dab on the first pane, undo it.
+    let d = t.app.settle();
+    if let Some(b) = d.of("Panel").find(|p| p.id == "frame-0").map(|p| p.b) {
+        t.app.key("b");
+        t.app.click(b.x + b.w * 0.5, b.y + b.h * 0.55);
+        t.app.settle();
+        park(&t.app);
+        scene(
+            "revert.flash",
+            &|a: &App| a.key("ctrl+z"),
+            &m::REVERT,
+            &[("revert", "p")],
+            4,
+        );
+        t.app.key("v");
+    } else {
+        problems.push("revert.flash: no first pane to paint on".into());
+    }
     // Save: the cadence plays once (3 beats).
     t.app.key("ctrl+s");
     t.app.settle();
@@ -2418,6 +2437,41 @@ fn motion_traces() {
         &[("cadence", "p")],
     ));
     problems.extend(golden_trace("cadence", &trace_text(&cadence)));
+    // The next file: the old name leaves the header, then the new one
+    // arrives on the beat after (crumb.leave, then ARRIVE). Opening runs
+    // on real time; the shell clock stands still while it reads.
+    t.app.key("ctrl+Down");
+    let t0 = Instant::now();
+    let mut left = false;
+    while t0.elapsed() < Duration::from_secs(8) {
+        if t.step(0.0).contains_key("crumb-leave") {
+            left = true;
+            break;
+        }
+        sleep(Duration::from_millis(100));
+    }
+    if left {
+        let frames = t.run((m::CRUMB_LEAVE.beats * 16.0) as usize + 4);
+        problems.extend(trace_rules(
+            "crumb.leave",
+            &frames,
+            m::CRUMB_LEAVE.beats,
+            &[("crumb-leave", "p")],
+        ));
+        // No silent beat: ARRIVE takes over within a sixteenth.
+        let end = frames.iter().rposition(|f| f.contains_key("crumb-leave"));
+        let next = frames.iter().position(|f| f.contains_key("arrive"));
+        match (end, next) {
+            (Some(e), Some(a)) if a > e && a - e <= 4 => {}
+            _ => problems.push(format!(
+                "crumb.leave: ARRIVE does not follow it on the beat (leave ends {end:?}, arrive starts {next:?})"
+            )),
+        }
+        problems.extend(golden_trace("crumb.leave", &trace_text(&frames)));
+        t.run((m::ARRIVE.beats * 16.0) as usize);
+    } else {
+        problems.push("crumb.leave: ⌘↓ to the next file never played LEAVE".into());
+    }
     // The waiting wave passes once every two beats.
     let breath = t.run(64);
     let phase = |f: &Frame| {
@@ -2435,7 +2489,12 @@ fn motion_traces() {
             "breath: {wraps} periods in 4 beats, its card says one per 2 beats"
         ));
     }
-    // Idle: after 30 s without input the background starts to drift.
+    // Idle: after 30 s without input the background starts to drift. A
+    // pointer move restarts the idle time first, so the wordmark's idle
+    // turn (4 beats into the drift) is still ahead after 31 s.
+    t.app.move_to(700.0, 30.0);
+    park(&t.app);
+    t.app.settle();
     t.step(31.0);
     let drift = t.run(16);
     let secs = |f: &Frame| {
@@ -2446,6 +2505,22 @@ fn motion_traces() {
     };
     if !(secs(&drift[0]) > 0.0 && secs(drift.last().unwrap()) > secs(&drift[0])) {
         problems.push("drift: the idle drift did not start after 30 s".into());
+    }
+    // Four beats into the drift the header's wordmark rearranges itself
+    // once (wordmark.idle).
+    let idle = t.run(((3.0 + m::WORDMARK_IDLE.beats) * 16.0) as usize + 8);
+    match idle.iter().position(|f| f.contains_key("wordmark-idle")) {
+        Some(0) => problems.push("wordmark.idle: began before the trace (test timing)".into()),
+        Some(a) => {
+            problems.extend(trace_rules(
+                "wordmark.idle",
+                &idle[a..],
+                m::WORDMARK_IDLE.beats,
+                &[("wordmark-idle", "p")],
+            ));
+            problems.extend(golden_trace("wordmark.idle", &trace_text(&idle[a..])));
+        }
+        None => problems.push("wordmark.idle: the wordmark never rearranged itself".into()),
     }
     // Back to the start screen from the workspace menu.
     let d = t.app.settle();

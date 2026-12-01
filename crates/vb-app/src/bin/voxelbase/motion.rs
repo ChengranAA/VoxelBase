@@ -8,9 +8,17 @@
 //!   runs along every view's title strip and the file name in the header
 //!   settles letter by letter, in an order seeded by the path (each file
 //!   has its own melody).
+//! - LEAVE: when another file replaces it, the old file name in the
+//!   header goes out letter by letter in a seeded order within one beat;
+//!   the new name's ARRIVE starts as it ends (no silent beat).
+//! - Undo / redo: the title strip of each view whose slice changed
+//!   flashes one row of dots, within a beat: going out in a seeded order
+//!   on undo (LEAVE), coming in and fading on redo (ARRIVE).
 //! - CADENCE: after saving, one ripple runs along the header from Save.
 //! - NOTICE: a note addressed to me swells the Glyph's red dots once.
 //! - DRIFT: after 30 s without input the background grid drifts faintly.
+//!   Now and then while drifting (first after four beats, then every 96)
+//!   the header's wordmark rearranges itself once, as on hover.
 //! - Waiting (BREATH) is the dot wave of pane strips and the job chip,
 //!   on the same tempo.
 //!
@@ -25,6 +33,11 @@ use vb_app::rhythm::{Motif, Phrase, TEMPO};
 
 /// Seconds without input before the background starts to drift.
 pub(crate) const IDLE_DRIFT: f64 = 30.0;
+/// Beats into the drift before the wordmark first rearranges itself, and
+/// between later times.
+const IDLE_MARK_FIRST: f64 = 4.0;
+const IDLE_MARK_EVERY: f64 = 96.0;
+
 /// Redraw interval while drifting (slow motion needs few frames).
 pub(crate) const DRIFT_FRAME: Duration = Duration::from_millis(160);
 
@@ -32,6 +45,16 @@ pub(crate) struct Motion {
     pub arrive: Option<(Instant, Phrase)>,
     /// An ARRIVE waiting for the image's first frame (its seed).
     pub arrive_queued: Option<u64>,
+    /// The old file name leaving the header.
+    pub leave: Option<(Instant, Phrase, String)>,
+    /// An undo or redo flashing the title strips of the panes it changed.
+    pub revert: Option<(Instant, Phrase, [bool; 3], bool)>,
+    /// The last undo or redo seen (`Viewer::reverted`'s count).
+    pub revert_seen: u64,
+    /// The wordmark rearranging itself while idle: when, and its seed.
+    pub idle_mark: Option<(Instant, u64)>,
+    /// How many times it has during this idle spell.
+    idle_marks: u64,
     pub cadence: Option<(Instant, Phrase)>,
     pub notice: Option<(Instant, Phrase)>,
     pub last_input: Instant,
@@ -46,6 +69,11 @@ impl Motion {
         Motion {
             arrive: None,
             arrive_queued: None,
+            leave: None,
+            revert: None,
+            revert_seen: 0,
+            idle_mark: None,
+            idle_marks: 0,
             cadence: None,
             notice: None,
             last_input: Instant::now(),
@@ -92,17 +120,87 @@ impl Motion {
         }
     }
 
-    /// The first frame of a new image is being drawn now.
+    /// The first frame of a new image is being drawn now. Its ARRIVE
+    /// follows a LEAVE still playing, on the beat after it.
     pub fn shown(&mut self) {
         if let Some(seed) = self.arrive_queued.take() {
             self.play(Motif::Arrive, seed);
+            if let (Some((t0, _)), Some((left, ph, _))) = (&mut self.arrive, &self.leave) {
+                let end = *left + Duration::from_secs_f64(TEMPO.beat() * ph.motif.beats());
+                *t0 = (*t0).max(end);
+            }
         }
+    }
+
+    /// Another file replaces `name`: it leaves the header (seeded by the
+    /// new file, so each change has its own order).
+    pub fn leave(&mut self, name: String, seed: u64) {
+        if !self.reduced && !name.is_empty() {
+            self.leave = Some((Instant::now(), Motif::Leave.seeded(seed), name));
+        }
+    }
+
+    /// An undo (`redo` false) or redo changed what `panes` show: flash
+    /// their title strips. Called with every count the viewer reports;
+    /// a new count starts the flash.
+    pub fn reverted(&mut self, count: u64, panes: [bool; 3], redo: bool) {
+        if count == self.revert_seen {
+            return;
+        }
+        self.revert_seen = count;
+        if !self.reduced && panes.iter().any(|p| *p) {
+            let motif = if redo { Motif::Arrive } else { Motif::Leave };
+            self.revert = Some((Instant::now(), motif.seeded(count), panes, redo));
+        }
+    }
+
+    /// The undo/redo flash: phrase, phase, panes, whether a redo.
+    pub fn reverting(&self) -> Option<(Phrase, f64, [bool; 3], bool)> {
+        let (t0, ph, panes, redo) = self.revert.as_ref()?;
+        // One beat either way: a direct response (rule 1).
+        let p = t0.elapsed().as_secs_f64() / TEMPO.beat();
+        (p < 1.0).then_some((*ph, p, *panes, *redo))
+    }
+
+    /// While drifting, now and then start the wordmark rearranging itself.
+    pub fn idle_tick(&mut self) {
+        let Some(d) = self.drifting() else {
+            self.idle_marks = 0;
+            return;
+        };
+        let beats = TEMPO.beats(d);
+        if beats < IDLE_MARK_FIRST {
+            return;
+        }
+        let n = ((beats - IDLE_MARK_FIRST) / IDLE_MARK_EVERY) as u64 + 1;
+        if n > self.idle_marks {
+            self.idle_marks = n;
+            self.idle_mark = Some((Instant::now(), 0x1d1e_0000 + n));
+        }
+    }
+
+    /// The idle wordmark animation: its seed and seconds in, while it plays
+    /// (`len` seconds, the hover animation up to its resolve).
+    pub fn idle_mark(&self, len: f64) -> Option<(u64, f64)> {
+        let (t0, seed) = self.idle_mark?;
+        let t = t0.elapsed().as_secs_f64();
+        (t < len).then_some((seed, t))
+    }
+
+    /// The leaving name and its phase, while it plays.
+    pub fn leaving(&self) -> Option<(Phrase, f64, &str)> {
+        let (t0, ph, name) = self.leave.as_ref()?;
+        let secs = t0.elapsed().as_secs_f64();
+        (!ph.done(secs)).then(|| (*ph, ph.phase(secs), name.as_str()))
     }
 
     /// A key or click: every phrase jumps to its end.
     pub fn input(&mut self) {
         self.arrive = None;
         self.arrive_queued = None;
+        self.leave = None;
+        self.idle_mark = None;
+        self.idle_marks = 0;
         self.cadence = None;
         self.notice = None;
         self.last_input = Instant::now();
@@ -114,8 +212,12 @@ impl Motion {
     }
 
     /// The phrase in `slot` and its phase, while it is still playing.
+    /// A phrase set to start later (ARRIVE after a LEAVE) is not yet playing.
     pub fn playing(slot: &Option<(Instant, Phrase)>) -> Option<(Phrase, f64)> {
         let (t0, ph) = slot.as_ref()?;
+        if *t0 > Instant::now() {
+            return None;
+        }
         let secs = t0.elapsed().as_secs_f64();
         (!ph.done(secs)).then(|| (*ph, ph.phase(secs)))
     }
@@ -158,6 +260,32 @@ pub(crate) fn strip_run(ph: Phrase, p: f64, n: usize) -> DotField {
             Ink::Clear
         } else {
             Ink::Paper((1.0 - behind * 4.0).clamp(0.0, 1.0) as f32)
+        }
+    }))
+}
+
+/// LEAVE for a line of text: the opacity of character `i`, which goes out
+/// at its own seeded moment (dots dissolving in a random order).
+pub(crate) fn dissolve(ph: Phrase, p: f64, i: usize) -> f32 {
+    let at = vb_app::dots::rand(ph.seed, i, 23) * 0.8;
+    (1.0 - (p - at) / 0.2).clamp(0.0, 1.0) as f32
+}
+
+/// The undo/redo flash along a title strip of `n` dots: on undo the row
+/// is lit and goes out dot by dot; on redo it comes in dot by dot, then
+/// fades as one.
+pub(crate) fn revert_row(ph: Phrase, p: f64, n: usize, redo: bool) -> DotField {
+    DotField::row((0..n).map(|k| {
+        let a = if redo {
+            let at = vb_app::dots::rand(ph.seed, k, 24) * 0.4;
+            ((p - at) / 0.15).clamp(0.0, 1.0) * ((1.0 - p) / 0.35).clamp(0.0, 1.0)
+        } else {
+            f64::from(dissolve(ph, p, k))
+        };
+        if a <= 0.0 {
+            Ink::Clear
+        } else {
+            Ink::Paper(a as f32)
         }
     }))
 }
@@ -330,6 +458,73 @@ mod tests {
         assert!(Motion::playing(&m.arrive).is_some());
         m.input();
         assert!(m.arrive.is_none());
+    }
+
+    #[test]
+    fn the_old_name_leaves_before_the_new_one_arrives() {
+        let ph = Motif::Leave.seeded(9);
+        assert!((0..12).all(|i| dissolve(ph, 0.0, i) == 1.0));
+        assert!((0..12).all(|i| dissolve(ph, 1.0, i) == 0.0));
+        // Letters go out one by one, not all at once.
+        let half: Vec<f32> = (0..12).map(|i| dissolve(ph, 0.5, i)).collect();
+        assert!(half.contains(&0.0) && half.contains(&1.0));
+        let mut m = Motion::new();
+        m.reduced = false;
+        m.leave("T1W".into(), 9);
+        assert!(m.leaving().is_some());
+        m.queue_arrive(1);
+        m.shown();
+        // ARRIVE waits for the beat after LEAVE.
+        assert!(m.arrive.is_some() && Motion::playing(&m.arrive).is_none());
+        m.input();
+        assert!(m.leaving().is_none());
+    }
+
+    #[test]
+    fn the_wordmark_rearranges_itself_now_and_then_while_idle() {
+        let mut m = Motion::new();
+        m.reduced = false;
+        m.ambient = true;
+        m.idle_tick();
+        assert!(m.idle_mark.is_none(), "someone is working");
+        let idle = |beats: f64| {
+            Instant::now() - Duration::from_secs_f64(IDLE_DRIFT + TEMPO.beat() * beats)
+        };
+        m.last_input = idle(2.0);
+        m.idle_tick();
+        assert!(m.idle_mark.is_none(), "not in the first beats of the drift");
+        m.last_input = idle(5.0);
+        m.idle_tick();
+        let first = m.idle_mark.expect("once");
+        m.idle_tick();
+        assert_eq!(m.idle_mark, Some(first), "only once per period");
+        m.last_input = idle(IDLE_MARK_FIRST + IDLE_MARK_EVERY + 1.0);
+        m.idle_tick();
+        assert_ne!(m.idle_mark, Some(first), "and again a period later");
+        m.input();
+        assert!(m.idle_mark.is_none());
+    }
+
+    #[test]
+    fn undo_flashes_only_the_panes_it_changed() {
+        let mut m = Motion::new();
+        m.reduced = false;
+        m.reverted(0, [true; 3], false);
+        assert!(m.reverting().is_none(), "nothing new");
+        m.reverted(1, [false, true, false], false);
+        let (ph, _, panes, redo) = m.reverting().unwrap();
+        assert_eq!(panes, [false, true, false]);
+        assert!(!redo);
+        // Undo: lit, then out; redo: in, then out.
+        assert_eq!(revert_row(ph, 0.0, 30, false).lit(), 30);
+        assert_eq!(revert_row(ph, 1.0, 30, false).lit(), 0);
+        assert_eq!(revert_row(ph, 0.0, 30, true).lit(), 0);
+        assert!(revert_row(ph, 0.6, 30, true).lit() > 20);
+        assert_eq!(revert_row(ph, 1.0, 30, true).lit(), 0);
+        // A change on no shown slice: no flash.
+        m.revert = None;
+        m.reverted(2, [false; 3], true);
+        assert!(m.reverting().is_none());
     }
 
     #[test]

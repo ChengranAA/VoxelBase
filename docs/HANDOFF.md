@@ -360,7 +360,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 未做："静止时 32–48 个可读元素"的自动检查（GPUI 没有元素树查询接口，需要另想办法，例如截图里数文字块）。
 - 4D 时间曲线卡里的连续曲线仍是自己画的（未换成 `DotField::plot`）。
 
-### 7.3 第三步：律动动机（Rhythm 画板）—— **大部分已完成**
+### 7.3 第三步：律动动机（Rhythm 画板）—— **已完成（2026-12-01）**
 
 外壳里的播放器是 `src/bin/voxelbase/motion.rs`（`Motion`）。它调用 `vb_app::rhythm` 的纯函数，各动机都在同一个 `TEMPO` 上：
 
@@ -377,11 +377,12 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 - 任何按键或点击都清掉所有动机（`Motion::input`）；鼠标移动只重置空闲计时。
 - 设置 `VOXELBASE_REDUCED_MOTION=1` 时不播放任何动机，也不会漂移。macOS 也通过 AppKit 读取系统的"减少动态效果"设置。
 
-**还没做**
-- 换文件时旧文件名的 LEAVE（逐点熄灭）。
-- 撤销/重做时，被改动那一视图的标题条闪一行点（不画在影像上）。
-- 空闲时字标偶尔自行重排一次。
-- 时间曲线卡改用 `DotField::plot`。
+**2026-12-01 补齐**
+- LEAVE（`crumb.leave`，1 拍）：换文件时顶栏旧文件名按种子顺序逐字熄灭；新文件名的 ARRIVE 排在它结束的那一拍开始，不留空白拍（`Motion::leave`、`motion::dissolve`）。
+- 撤销/重做（`revert.flash`，1 拍）：`Viewer::reverted` 记下改动落在哪几个视图的当前层上；这些视图的标题条底边闪一行 2px 点。撤销是一行亮点逐点熄灭（LEAVE），重做是逐点亮起再一起淡出（ARRIVE）。影像上不画任何东西。
+- 空闲字标（`wordmark.idle`，3.25 拍）：漂移开始 4 拍后，顶栏字标按悬停动画自行重排一次，之后每 96 拍（60 秒）一次；任何输入立刻停下。
+- 09 时间曲线卡改用 `DotField::plot`：每列一帧（或一组帧），DVARS 尖峰为红点，当前帧是大一号的点。
+- 三张新动画卡进了 `vb_app::motion::CATALOG`，motion_traces 加了三个场景和金样（crumb.leave、revert.flash、wordmark.idle）。
 
 ### 7.4 适中信息密度（Density + Balanced 画板）—— **已完成**
 

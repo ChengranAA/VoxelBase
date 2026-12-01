@@ -450,6 +450,15 @@ impl VoxelBase {
         self.saved_table = viewer.seg.table.clone();
         self.viewer = viewer;
         self.session = session;
+        // The old file name leaves the header as the new one comes (LEAVE).
+        if !start && self.image_path.is_some() && self.image_path != o.image {
+            let name = self.breadcrumb_parts().pop().unwrap_or_default();
+            let seed = o
+                .image
+                .as_ref()
+                .map_or(0, |p| vb_app::dots::seed_of(&p.to_string_lossy()));
+            self.motion.leave(name, seed);
+        }
         self.image_path = o.image;
         self.labels_path = o.labels;
         // Around the new image (never on it), the interface plays ARRIVE.

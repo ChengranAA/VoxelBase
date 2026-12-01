@@ -694,9 +694,6 @@ impl VoxelBase {
         let f = self.fourd.as_ref()?;
         let (v, tc) = f.course.as_ref()?;
         let n = tc.len();
-        let lo = tc.iter().cloned().fold(f32::INFINITY, f32::min);
-        let hi = tc.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let span = (hi - lo).max(1e-6);
         let mean = f.series.mean.get(*v);
         let tsnr = f.series.tsnr.get(*v);
         let now = tc[f.frame.min(n - 1)];
@@ -705,45 +702,25 @@ impl VoxelBase {
         } else {
             0.0
         };
-        let (frame, spikes, tc2) = (f.frame, f.series.spikes.clone(), tc.clone());
-        let plot = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let w = f32::from(bounds.size.width);
-                let h = f32::from(bounds.size.height);
-                let cols = (w / 3.0).floor().max(1.0) as usize;
-                for k in 0..cols.min(n) {
-                    let t = k * n / cols.min(n);
-                    let y = (1.0 - (tc2[t] - lo) / span) * (h - 3.0);
-                    let col = if spikes.contains(&t) {
-                        c(LIVE)
-                    } else {
-                        c(TEXT)
-                    };
-                    let x = k as f32 * w / cols.min(n) as f32;
-                    window.paint_quad(
-                        gpui::fill(
-                            gpui::Bounds::new(
-                                bounds.origin + gpui::point(px(x), px(y)),
-                                gpui::size(px(2.5), px(2.5)),
-                            ),
-                            col,
-                        )
-                        .corner_radii(px(1.25)),
-                    );
-                }
-                let x = frame as f32 / n.max(1) as f32 * w;
-                window.paint_quad(gpui::fill(
-                    gpui::Bounds::new(
-                        bounds.origin + gpui::point(px(x), px(0.0)),
-                        gpui::size(px(1.0), px(h)),
-                    ),
-                    c(LIVE),
-                ));
-            },
-        )
-        .w_full()
-        .h(px(88.0));
+        // A dot sparkline (DotField::plot): one column per frame or group of
+        // frames, DVARS spikes red, the current frame a larger dot.
+        let (pitch, rows) = (4.0, 22);
+        let cols = n.min(((vb_app::chrome::INSPECTOR_W as f32 - 28.0) / pitch) as usize);
+        let spikes = &f.series.spikes;
+        let mut field = vb_app::dots::DotField::plot(tc, cols, rows, |t| {
+            if spikes.contains(&t) {
+                vb_app::dots::Ink::Live
+            } else {
+                vb_app::dots::Ink::Paper(1.0)
+            }
+        });
+        let now_col = (f.frame * cols / n.max(1)).min(cols.saturating_sub(1));
+        let knob = (0..rows)
+            .map(|r| r * cols + now_col)
+            .find(|&k| field.ink[k].visible());
+        field = field.with_knob(knob);
+        let plot = ui::probe(div(), ui::Probe::Region, "course-plot")
+            .child(ui::field(field).dot(2.5).pitch(pitch).knob(5.0));
         let stat = |k: &'static str, val: String| {
             div()
                 .flex()

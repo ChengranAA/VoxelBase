@@ -360,6 +360,43 @@ pub const DRIFT: Spec = Spec {
     trigger: "30 s without input",
 };
 
+pub const CRUMB_LEAVE: Spec = Spec {
+    id: "crumb.leave",
+    role: Role::Phrase,
+    shape: Shape::Motif(Motif::Leave),
+    beats: 1.0,
+    looping: false,
+    props: "old file name's letters in the header o 1>0 in a seeded order; then ARRIVE",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "another file replaces the open one",
+};
+
+pub const REVERT: Spec = Spec {
+    id: "revert.flash",
+    role: Role::Phrase,
+    shape: Shape::Custom("undo: lit row goes out dot by dot; redo: in dot by dot, then out"),
+    beats: 1.0,
+    looping: false,
+    props: "a row of 2 px dots on the title strip of each pane whose slice changed",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "undo or redo",
+};
+
+pub const WORDMARK_IDLE: Spec = Spec {
+    id: "wordmark.idle",
+    role: Role::Ambient,
+    shape: Shape::Custom("the hover animation once, up to its resolve"),
+    // The hover animation resolves at 3.2 beats; on the sixteenth after.
+    beats: 3.25,
+    looping: false,
+    props: "header wordmark dots",
+    interrupt: Interrupt::GiveWay,
+    reduced: Reduced::Off,
+    trigger: "4 beats into the idle drift, then every 96 beats",
+};
+
 /// Every animation in the interface.
 pub const CATALOG: &[Spec] = &[
     SCENE_ENTER,
@@ -383,6 +420,9 @@ pub const CATALOG: &[Spec] = &[
     NOTICE,
     BREATH,
     DRIFT,
+    CRUMB_LEAVE,
+    REVERT,
+    WORDMARK_IDLE,
 ];
 
 /// The card with this id.
