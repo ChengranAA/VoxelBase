@@ -281,15 +281,20 @@ pub fn read_vmp_map(path: impl AsRef<Path>, k: usize) -> io::Result<Volume<f32>>
         dims: h.dims,
         affine: h.affine,
         data: raw
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
             .collect(),
     })
 }
 
 /// An SRF surface: positions in scanner RAS (from the BV system) and
 /// triangles.
-pub fn read_srf(path: impl AsRef<Path>) -> io::Result<(Vec<[f32; 3]>, Vec<[u32; 3]>)> {
+/// Positions and triangles of a surface.
+pub type Mesh = (Vec<[f32; 3]>, Vec<[u32; 3]>);
+
+pub fn read_srf(path: impl AsRef<Path>) -> io::Result<Mesh> {
     let b = std::fs::read(path)?;
     let mut c = Cursor { b: &b, at: 0 };
     let version = c.f32()?;
