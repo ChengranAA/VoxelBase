@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Picks and LEDs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2060px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+<style>
+  .cap { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; }
+  .tag { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; }
+  .card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; background: #0A0A0A; border: 1px solid rgba(255,255,255,0.10); }
+  .card.rec { border-color: rgba(255,255,255,0.35); }
+  .note { font-size: 12px; line-height: 1.55; color: #B1B3B3; }
+  .stage { position: relative; border-radius: 6px; background: #000; border: 1px solid rgba(255,255,255,0.08); padding: 14px; min-height: 200px; box-sizing: border-box; }
+  .row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #D6D8D8; min-height: 28px; padding: 0 8px; border-radius: 4px; }
+  .mono { font-family: 'Geist Mono', monospace; }
+  .led { position: absolute; inset: 0; border-radius: 8px; pointer-events: none;
+         background-image: radial-gradient(circle, #F4F4F4 1.1px, transparent 1.4px); background-size: 6px 6px;
+         -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; padding: 3px; }
+  .led.dim { background-image: radial-gradient(circle, rgba(244,244,244,0.22) 1.1px, transparent 1.4px); }
+  .tile { position: relative; height: 54px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.08em; color: #9B9D9D; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 8px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.10); background: #111; }
+  .seg { position: relative; flex: 1; height: 26px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-family: 'Geist Mono', monospace; font-size: 10px; color: #9B9D9D; }
+</style>
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="cap">PICKS · 分割的选择、LED 边框、文件侧栏的开合</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">选中的东西亮一圈灯；没载入就是没载入，不用一个“无”来占位。</span>
+    </div>
+    <div style="width: 420px" class="note">来自用户 2026-12-01：分割做成下拉，能加新的、能去掉旧的，去掉 “None · image only”；页签选中时边缘亮一圈 LED 点，仪表盘和选项也用同一种语言；文件侧栏开合时中间的视图现在是闪过去的。</div>
+  </header>
+
+  <!-- 01 segmentation -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">01</span>
+      <span style="font-size: 15px">分割：下拉</span>
+      <span class="note" style="color:#9B9D9D">导航器里当前影像下面那张卡。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">NOW · 现在</span></div>
+      <div class="stage">
+        <div class="cap" style="padding: 0 8px 6px">SEGMENTATION</div>
+        <div class="row"><span style="width:10px;height:10px;border-radius:5px;border:1px solid rgba(255,255,255,0.35)"></span><span style="flex:1">autorim / sub-01_ses-1_desc-rim_dseg</span><span class="cap">DSEG</span></div>
+        <div class="row" style="background:rgba(255,255,255,0.06)"><span style="width:10px;height:10px;border-radius:5px;border:1px solid #F4F4F4;display:flex;align-items:center;justify-content:center"><span style="width:4px;height:4px;border-radius:2px;background:#F4F4F4"></span></span><span style="flex:1;color:#F4F4F4">None · image only</span><span class="cap">NEW</span></div>
+      </div>
+      <span class="note">每个候选一行单选，最后一行“不载入”。不能加别处的文件，也不能把某个去掉。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 一行 + 下拉</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage">
+        <div class="row" style="border:1px solid rgba(255,255,255,0.14);height:30px"><span class="cap" style="width:42px">SEG</span><span style="flex:1;color:#F4F4F4">rim_dseg</span><span class="cap">autorim</span><span class="mono" style="color:#9B9D9D">▾</span></div>
+        <div style="margin-top:6px;border-radius:6px;border:1px solid rgba(255,255,255,0.16);background:#0D0D0D;padding:4px">
+          <div class="row" style="background:rgba(255,255,255,0.06)"><span class="mono" style="width:10px">✓</span><span style="flex:1;color:#F4F4F4">rim_dseg</span><span class="cap">AUTORIM</span><span class="mono" style="color:#858787">×</span></div>
+          <div class="row"><span style="width:10px"></span><span style="flex:1">aseg_dseg</span><span class="cap">FREESURFER</span><span class="mono" style="color:#585A5A">×</span></div>
+          <div class="row"><span style="width:10px"></span><span style="flex:1">voxelbase · 已编辑</span><span class="cap">OURS</span><span class="mono" style="color:#585A5A">×</span></div>
+          <div style="height:1px;background:rgba(255,255,255,0.08);margin:4px 6px"></div>
+          <div class="row"><span class="mono" style="width:10px">+</span><span style="flex:1">载入其他分割…</span><span class="cap">⌘L</span></div>
+          <div class="row"><span class="mono" style="width:10px">+</span><span style="flex:1">新建空白分割</span></div>
+        </div>
+      </div>
+      <span class="note">平时只占一行：当前分割的名字；没载入时这一行写“未载入”，变暗。点开是下拉：候选（✓ 是当前的），× 把它从这张影像上卸下（文件不动；当前那个卸下就回到只看影像）；分隔线下面是“载入其他分割…”（选文件，之后记在候选里）和“新建空白分割”。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 平铺的小片</span></div>
+      <div class="stage">
+        <div class="cap" style="padding: 0 0 8px">SEGMENTATION</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          <span class="row" style="border:1px solid #F4F4F4;color:#F4F4F4">rim_dseg <span class="mono" style="color:#858787">×</span></span>
+          <span class="row" style="border:1px solid rgba(255,255,255,0.14)">aseg_dseg</span>
+          <span class="row" style="border:1px solid rgba(255,255,255,0.14)">已编辑</span>
+          <span class="row" style="border:1px dashed rgba(255,255,255,0.25);color:#9B9D9D">+ 载入</span>
+        </div>
+      </div>
+      <span class="note">所有候选平铺成小片，点哪个用哪个，选中的带 ×。一眼看全，但候选多时占地方，名字也常被截断。</span>
+    </div>
+  </section>
+
+  <!-- 02 LED tabs -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">02</span>
+      <span style="font-size: 15px">页签：LED 边</span>
+      <span class="note" style="color:#9B9D9D">检查器的七格页签。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">NOW · 现在</span>
+      <div class="stage">
+        <div class="grid4">
+          <div class="tile">LAYERS</div><div class="tile">TOOL</div><div class="tile">CORTEX</div><div class="tile">QC</div>
+          <div class="tile">NOTES</div><div class="tile">COLLAB</div><div class="tile" style="background:#0A0A0A;border:1px solid rgba(255,255,255,0.16);color:#F4F4F4">FILE</div><div></div>
+        </div>
+      </div>
+      <span class="note">选中是一块下沉的深色格子加细边，和旁边差别小。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 一整圈灯</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage">
+        <div class="grid4">
+          <div class="tile">LAYERS</div><div class="tile">TOOL</div><div class="tile">CORTEX</div><div class="tile">QC</div>
+          <div class="tile">NOTES</div><div class="tile">COLLAB</div><div class="tile" style="background:#0A0A0A;color:#F4F4F4"><span class="led"></span>FILE</div><div></div>
+        </div>
+      </div>
+      <span class="note">选中的格子边缘一圈 2 px 的点（间距 6），全亮；没有实线框。悬停的格子同一圈点只亮到 22 %。切页时点从旧格熄、新格沿边从左上角顺时针亮起（一拍，GLIDE）。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">B · 只亮下沿</span>
+      <div class="stage">
+        <div class="grid4">
+          <div class="tile">LAYERS</div><div class="tile">TOOL</div><div class="tile">CORTEX</div><div class="tile">QC</div>
+          <div class="tile">NOTES</div><div class="tile">COLLAB</div><div class="tile" style="color:#F4F4F4">FILE<span style="position:absolute;left:14px;right:14px;bottom:6px;height:2px;background-image:radial-gradient(circle,#F4F4F4 1.1px,transparent 1.4px);background-size:6px 2px"></span></div><div></div>
+        </div>
+      </div>
+      <span class="note">只在名字下面一排点，像下划线。更安静，但一排点在七格里不如一圈好找。</span>
+    </div>
+  </section>
+
+  <!-- 03 dashboard & options -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">03</span>
+      <span style="font-size: 15px">仪表盘与选项</span>
+      <span class="note" style="color:#9B9D9D">同一种灯，用在检查器顶上的读数卡和各页的分段选项（半径、SIGN、MAP、布局…）。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">NOW · 现在</span>
+      <div class="stage">
+        <div style="position:relative;border-radius:8px;border:1px solid rgba(255,255,255,0.16);padding:14px">
+          <div class="cap">IMAGE · T1W</div>
+          <div style="font-size:14px;margin:6px 0">sub-01 · ses-1 · T1w</div>
+          <div class="cap" style="color:#B1B3B3">240×320×320 · 0.70 MM</div>
+        </div>
+        <div style="display:flex;gap:4px;margin-top:14px">
+          <div class="seg">3 MM</div><div class="seg" style="background:#1A1A1A;color:#F4F4F4;border:1px solid rgba(255,255,255,0.16)">5 MM</div><div class="seg">10 MM</div>
+        </div>
+      </div>
+      <span class="note">读数卡是一圈细实线；分段选项选中是凸起的灰块。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 外框暗灯，选中亮灯</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage">
+        <div style="position:relative;border-radius:8px;padding:14px"><span class="led dim"></span>
+          <div class="cap">IMAGE · T1W</div>
+          <div style="font-size:14px;margin:6px 0">sub-01 · ses-1 · T1w</div>
+          <div class="cap" style="color:#B1B3B3">240×320×320 · 0.70 MM</div>
+        </div>
+        <div style="display:flex;gap:4px;margin-top:14px">
+          <div class="seg">3 MM</div><div class="seg" style="color:#F4F4F4"><span class="led" style="border-radius:6px;padding:2px;background-size:5px 5px"></span>5 MM</div><div class="seg">10 MM</div>
+        </div>
+      </div>
+      <span class="note">仪表盘（读数卡）的外框换成一圈暗点（22 %），像熄着的灯带；它在变（计算中、播放中）时点沿边走一圈。所有分段选项：选中的一格亮一圈点，其余无框。规则只有一条：亮一圈 = 选中，暗一圈 = 容器。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">B · 只用在选项</span>
+      <div class="stage">
+        <div style="position:relative;border-radius:8px;border:1px solid rgba(255,255,255,0.16);padding:14px">
+          <div class="cap">IMAGE · T1W</div>
+          <div style="font-size:14px;margin:6px 0">sub-01 · ses-1 · T1w</div>
+          <div class="cap" style="color:#B1B3B3">240×320×320 · 0.70 MM</div>
+        </div>
+        <div style="display:flex;gap:4px;margin-top:14px">
+          <div class="seg">3 MM</div><div class="seg" style="color:#F4F4F4"><span class="led" style="border-radius:6px;padding:2px;background-size:5px 5px"></span>5 MM</div><div class="seg">10 MM</div>
+        </div>
+      </div>
+      <span class="note">读数卡保持细实线，只有页签和分段选项用亮灯。改动小；但卡片和选项是两种语言。</span>
+    </div>
+  </section>
+
+  <!-- 04 file motion -->
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">04</span>
+      <span style="font-size: 15px">文件侧栏开合</span>
+      <span class="note" style="color:#9B9D9D">` 或 FILES 打开 / 关上导航器时，中间的视图。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">NOW · 现在</span>
+      <div class="stage" style="display:flex;flex-direction:column;gap:8px">
+        <div class="cap">T = 0</div>
+        <div style="display:flex;gap:4px;height:46px"><div style="width:0"></div><div style="flex:1;border:1px solid rgba(255,255,255,0.14);border-radius:4px"></div></div>
+        <div class="cap">T = 1 帧</div>
+        <div style="display:flex;gap:4px;height:46px"><div style="width:30%;border:1px dashed rgba(255,255,255,0.2);border-radius:4px"></div><div style="flex:1;border:1px solid rgba(255,255,255,0.14);border-radius:4px"></div></div>
+      </div>
+      <span class="note">侧栏淡入要一拍多，但它的宽度在第一帧就让出来了：视图一下子跳窄（关的时候在最后一帧跳宽）。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 视图跟着让</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage" style="display:flex;flex-direction:column;gap:8px">
+        <div class="cap">T = 0 → ½ → 1（SETTLE）</div>
+        <div style="display:flex;gap:4px;height:28px"><div style="width:0"></div><div style="flex:1;border:1px solid rgba(255,255,255,0.14);border-radius:4px"></div></div>
+        <div style="display:flex;gap:4px;height:28px"><div style="width:18%;border:1px solid rgba(255,255,255,0.08);border-radius:4px;opacity:.5"></div><div style="flex:1;border:1px solid rgba(255,255,255,0.14);border-radius:4px"></div></div>
+        <div style="display:flex;gap:4px;height:28px"><div style="width:30%;border:1px solid rgba(255,255,255,0.14);border-radius:4px"></div><div style="flex:1;border:1px solid rgba(255,255,255,0.14);border-radius:4px"></div></div>
+      </div>
+      <span class="note">让出的宽度按 SETTLE 曲线从 0 长到侧栏宽（关时按 LEAVE 缩回），视图每帧跟着变窄、切片保持居中和比例尺，像被轻轻推开；侧栏内容随后淡入。减少动效时直接到位。</span>
+    </div>
+    <div class="card">
+      <span class="tag" style="color:#9B9D9D">B · 先盖住，再让开</span>
+      <div class="stage" style="display:flex;flex-direction:column;gap:8px">
+        <div class="cap">T = 0 → 1</div>
+        <div style="position:relative;height:46px;border:1px solid rgba(255,255,255,0.14);border-radius:4px"><div style="position:absolute;left:0;top:0;bottom:0;width:30%;background:#111;border-right:1px solid rgba(255,255,255,0.14)"></div></div>
+        <div class="cap">停下后</div>
+        <div style="display:flex;gap:4px;height:46px"><div style="width:30%;border:1px solid rgba(255,255,255,0.14);border-radius:4px"></div><div style="flex:1;border:1px solid rgba(255,255,255,0.14);border-radius:4px"></div></div>
+      </div>
+      <span class="note">侧栏先浮在视图上滑进来，停稳后视图再一次让开（交叉淡化）。视图只变一次，但最后仍有一次跳动。</span>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2060}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -397,6 +397,13 @@
       "w": 1440,
       "h": 1700,
       "title": "Walk · 用真实数据走一遍"
+    },
+    "Picks.dc.html": {
+      "x": 6080,
+      "y": 18560,
+      "w": 1440,
+      "h": 2060,
+      "title": "Picks · 分割下拉、LED 边、侧栏开合"
     }
   },
   "createdOnFiles": {
@@ -542,7 +549,8 @@
     "Flows.dc.html",
     "Empty.dc.html",
     "Depth.dc.html",
-    "Walk.dc.html"
+    "Walk.dc.html",
+    "Picks.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"
