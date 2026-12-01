@@ -1,0 +1,589 @@
+//! MESH layers (formats.md §4B, F8/F10/F11): FreeSurfer surfaces, OBJ and
+//! STL meshes over the image. A mesh is drawn where it cuts each slice (a
+//! one-pixel contour) and in the 3D view. Everything is in scanner RAS:
+//! FreeSurfer surfaces go from tkReg to scanner with their embedded
+//! geometry (or the subject's `mri/orig.mgz`); a mesh without geometry is
+//! asked once where it belongs (`ALIGN TO`: the current image's voxel
+//! grid, or its file coordinates as millimetres).
+//!
+//! Per-vertex maps (`thickness`, `curv`, `sulc`) and annotations
+//! (`.annot`) colour a surface in 3D (F11).
+
+use std::path::{Path, PathBuf};
+
+use vb_core::Affine;
+use vb_render::{Image, View};
+
+/// Where a mesh without geometry belongs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    /// Its coordinates are voxel indices of the current image.
+    Image,
+    /// Its coordinates are already millimetres in scanner space.
+    File,
+}
+
+/// A per-vertex map on a surface.
+#[derive(Debug, Clone)]
+pub struct VertexMap {
+    pub name: String,
+    pub values: Vec<f32>,
+    /// Robust range (2nd..98th percentile).
+    pub range: (f32, f32),
+}
+
+/// A per-vertex annotation: a colour per vertex.
+#[derive(Debug, Clone)]
+pub struct Annotation {
+    pub name: String,
+    pub colors: Vec<[u8; 3]>,
+}
+
+/// One MESH layer.
+pub struct MeshLayer {
+    pub name: String,
+    pub path: PathBuf,
+    /// Positions as read from the file.
+    raw: Vec<[f32; 3]>,
+    /// Ready for drawing: positions in scanner mm, normals, triangles.
+    pub chunk: vb_mesh::Chunk,
+    /// Cuts the slices (white, pial); inflated and spherical surfaces are
+    /// not in image space: 3D only.
+    pub in_slices: bool,
+    pub visible: bool,
+    /// Missing for the current subject (a recipe layer): not drawn.
+    pub missing: bool,
+    pub color: [u8; 3],
+    /// No geometry of its own: waits for `ALIGN TO`.
+    pub needs_align: bool,
+    pub align: Option<Align>,
+    pub map: Option<VertexMap>,
+    pub annotation: Option<Annotation>,
+}
+
+/// Contour colours: paper white for the first mesh, then quieter greys,
+/// so contours read as lines, not data.
+const COLORS: [[u8; 3]; 4] = [
+    [0xF4, 0xF4, 0xF4],
+    [0xB1, 0xB3, 0xB3],
+    [0xE5, 0xD3, 0x3A],
+    [0x7F, 0xB2, 0xFF],
+];
+
+fn compute_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
+    let mut n = vec![[0f32; 3]; positions.len()];
+    for t in indices.as_chunks::<3>().0 {
+        let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
+        let (pa, pb, pc) = (positions[a], positions[b], positions[c]);
+        let u = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+        let v = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+        let f = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        for i in [a, b, c] {
+            for k in 0..3 {
+                n[i][k] += f[k];
+            }
+        }
+    }
+    for v in &mut n {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if l > 0.0 {
+            *v = v.map(|x| x / l);
+        }
+    }
+    n
+}
+
+fn transform(raw: &[[f32; 3]], a: &Affine) -> Vec<[f32; 3]> {
+    raw.iter()
+        .map(|p| a.apply(p.map(f64::from)).map(|v| v as f32))
+        .collect()
+}
+
+/// tkReg → scanner from the reconstruction volume next to the surface
+/// (`../mri/orig.mgz`, `T1.mgz`, `brain.mgz`).
+fn subject_tkr_to_scanner(surface: &Path) -> Option<Affine> {
+    let subject = surface.parent()?.parent()?;
+    ["orig", "T1", "brain", "brainmask", "norm"]
+        .iter()
+        .flat_map(|v| ["mgz", "mgh"].map(|e| subject.join(format!("mri/{v}.{e}"))))
+        .find(|p| p.is_file())
+        .and_then(|p| vb_core::mgh::read_header(p).ok())
+        .and_then(|h| h.geometry.tkr_to_scanner())
+}
+
+impl MeshLayer {
+    fn build(
+        name: String,
+        path: &Path,
+        raw: Vec<[f32; 3]>,
+        indices: Vec<u32>,
+        world: Option<Affine>,
+    ) -> MeshLayer {
+        let positions = match &world {
+            Some(a) => transform(&raw, a),
+            None => raw.clone(),
+        };
+        let lower = name.to_ascii_lowercase();
+        let in_slices = !(lower.contains("inflated") || lower.contains("sphere"));
+        let n = positions.len();
+        MeshLayer {
+            chunk: vb_mesh::Chunk {
+                normals: compute_normals(&positions, &indices),
+                labels: vec![0; n],
+                curvature: vec![0.0; n],
+                cells: vec![[0; 3]; n],
+                positions,
+                indices,
+            },
+            raw,
+            name,
+            path: path.to_path_buf(),
+            in_slices,
+            visible: true,
+            missing: false,
+            color: COLORS[0],
+            needs_align: world.is_none(),
+            align: None,
+            map: None,
+            annotation: None,
+        }
+    }
+
+    /// Read a FreeSurfer surface, OBJ or STL (by extension; FreeSurfer
+    /// surfaces have none and are recognised by their magic bytes).
+    pub fn open(path: &Path) -> Result<MeshLayer, String> {
+        let err = |e: std::io::Error| format!("{}: {e}", path.display());
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if name.to_ascii_lowercase().ends_with(".gii") {
+            let g = vb_mesh::gifti::read_gifti(path).map_err(err)?;
+            let mesh = g.mesh.ok_or_else(|| {
+                crate::i18n::tr(
+                    "这个 GIfTI 文件里没有表面。",
+                    "This GIfTI file holds no surface.",
+                )
+                .to_owned()
+            })?;
+            let indices = mesh.triangles.iter().flatten().copied().collect();
+            // GIfTI surfaces are written in scanner millimetres.
+            return Ok(Self::build(
+                name,
+                path,
+                mesh.positions,
+                indices,
+                Some(Affine::IDENTITY),
+            ));
+        }
+        match ext.as_str() {
+            "obj" | "stl" => {
+                let mesh = if ext == "obj" {
+                    vb_mesh::import::read_obj(path)
+                } else {
+                    vb_mesh::import::read_stl(path)
+                }
+                .map_err(err)?;
+                let indices = mesh.triangles.iter().flatten().copied().collect();
+                Ok(Self::build(name, path, mesh.positions, indices, None))
+            }
+            _ => {
+                let s = vb_mesh::import::read_freesurfer(path).map_err(err)?;
+                let world = s
+                    .reference
+                    .and_then(|g| g.tkr_to_scanner())
+                    .or_else(|| subject_tkr_to_scanner(path));
+                let indices = s.mesh.triangles.iter().flatten().copied().collect();
+                let mut layer = Self::build(name, path, s.mesh.positions, indices, world);
+                // A FreeSurfer surface without any geometry is in tkReg
+                // space: its own millimetres are the best guess.
+                if layer.needs_align {
+                    layer.needs_align = false;
+                    layer.align = Some(Align::File);
+                }
+                Ok(layer)
+            }
+        }
+    }
+
+    /// Answer `ALIGN TO`.
+    pub fn set_align(&mut self, align: Align, image_affine: &Affine) {
+        self.align = Some(align);
+        let positions = match align {
+            Align::Image => transform(&self.raw, image_affine),
+            Align::File => self.raw.clone(),
+        };
+        self.chunk.normals = compute_normals(&positions, &self.chunk.indices);
+        self.chunk.positions = positions;
+    }
+
+    /// Whether it can be drawn yet (an unanswered `ALIGN TO` waits).
+    pub fn placed(&self) -> bool {
+        (!self.needs_align || self.align.is_some()) && !self.missing
+    }
+
+    /// Bounding box, mm.
+    pub fn bounds(&self) -> ([f32; 3], [f32; 3]) {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for p in &self.chunk.positions {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        (lo, hi)
+    }
+
+    /// The mesh does not meet the image's box (`OUTSIDE IMAGE`).
+    pub fn outside(&self, dims: vb_core::Dims, affine: &Affine) -> bool {
+        let d = dims.0.map(|x| x as f64 - 1.0);
+        let mut ilo = [f64::INFINITY; 3];
+        let mut ihi = [f64::NEG_INFINITY; 3];
+        for c in 0..8 {
+            let v = [0, 1, 2].map(|k| if c >> k & 1 == 1 { d[k] } else { 0.0 });
+            let w = affine.apply(v);
+            for k in 0..3 {
+                ilo[k] = ilo[k].min(w[k]);
+                ihi[k] = ihi[k].max(w[k]);
+            }
+        }
+        let (lo, hi) = self.bounds();
+        (0..3).any(|k| (hi[k] as f64) < ilo[k] || (lo[k] as f64) > ihi[k])
+    }
+
+    /// Segments where the mesh cuts the plane of `view`, in pixel
+    /// coordinates.
+    pub fn contour(&self, view: &View) -> Vec<[(f64, f64); 2]> {
+        let (u, v) = (view.u, view.v);
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let c = view.center;
+        let s = view.mm_per_pixel;
+        let (hw, hh) = (view.width as f64 / 2.0, view.height as f64 / 2.0);
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let pos = &self.chunk.positions;
+        let dist: Vec<f64> = pos
+            .iter()
+            .map(|p| {
+                dot(
+                    [p[0] as f64 - c[0], p[1] as f64 - c[1], p[2] as f64 - c[2]],
+                    n,
+                )
+            })
+            .collect();
+        let pixel = |w: [f64; 3]| {
+            let d = [w[0] - c[0], w[1] - c[1], w[2] - c[2]];
+            (hw + dot(d, u) / s, hh + dot(d, v) / s)
+        };
+        let mut out = Vec::new();
+        for t in self.chunk.indices.as_chunks::<3>().0 {
+            let [a, b, k] = [t[0] as usize, t[1] as usize, t[2] as usize];
+            let mut cut = Vec::with_capacity(2);
+            for (i, j) in [(a, b), (b, k), (k, a)] {
+                let (di, dj) = (dist[i], dist[j]);
+                if (di < 0.0) != (dj < 0.0) {
+                    let f = di / (di - dj);
+                    let (pi, pj) = (pos[i], pos[j]);
+                    let w = [0, 1, 2].map(|q| pi[q] as f64 + f * (pj[q] as f64 - pi[q] as f64));
+                    cut.push(pixel(w));
+                }
+            }
+            if cut.len() == 2 {
+                out.push([cut[0], cut[1]]);
+            }
+        }
+        out
+    }
+
+    /// Draw the contour into a slice image.
+    pub fn draw(&self, view: &View, img: &mut Image) {
+        let [r, g, b] = self.color;
+        let (w, h) = (img.width as i64, img.height as i64);
+        for [p, q] in self.contour(view) {
+            let steps = ((q.0 - p.0).abs().max((q.1 - p.1).abs()).ceil() as i64).max(1);
+            for k in 0..=steps {
+                let f = k as f64 / steps as f64;
+                let x = (p.0 + f * (q.0 - p.0)).floor() as i64;
+                let y = (p.1 + f * (q.1 - p.1)).floor() as i64;
+                if x < 0 || y < 0 || x >= w || y >= h {
+                    continue;
+                }
+                let i = 4 * (y * w + x) as usize;
+                // 85 % over the image: a line, never a fill.
+                for (c, v) in [r, g, b].into_iter().enumerate() {
+                    let old = img.rgba[i + c] as f32;
+                    img.rgba[i + c] = (old + (v as f32 - old) * 0.85).round() as u8;
+                }
+            }
+        }
+    }
+
+    /// Attach a per-vertex map (`lh.thickness`…) read from `path`.
+    pub fn load_map(&mut self, path: &Path) -> Result<(), String> {
+        let values = if path
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with(".gii")
+        {
+            vb_mesh::gifti::read_gifti(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .arrays
+                .into_iter()
+                .next()
+                .unwrap_or_default()
+        } else {
+            read_curv(path)?
+        };
+        if values.len() != self.chunk.positions.len() {
+            return Err(crate::i18n::tr(
+                "这个表面图的顶点数和表面不一致。",
+                "This map's vertex count does not match the surface.",
+            )
+            .to_owned());
+        }
+        let mut sorted: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
+        sorted.sort_by(f32::total_cmp);
+        let at = |q: f64| {
+            sorted
+                .get(((sorted.len() as f64 - 1.0) * q) as usize)
+                .copied()
+                .unwrap_or(0.0)
+        };
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        self.map = Some(VertexMap {
+            name,
+            range: (at(0.02), at(0.98)),
+            values,
+        });
+        Ok(())
+    }
+
+    /// Attach a FreeSurfer annotation (`lh.aparc.annot`).
+    pub fn load_annotation(&mut self, path: &Path) -> Result<(), String> {
+        let n = self.chunk.positions.len();
+        let colors = if path
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with(".gii")
+        {
+            let colors = vb_mesh::gifti::read_gifti(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .label_colors()
+                .unwrap_or_default();
+            if colors.len() != n {
+                return Err(crate::i18n::tr(
+                    "这个标注的顶点数和表面不一致。",
+                    "This annotation's vertex count does not match the surface.",
+                )
+                .to_owned());
+            }
+            colors
+        } else {
+            read_annot(path, n)?
+        };
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        self.annotation = Some(Annotation { name, colors });
+        Ok(())
+    }
+
+    /// Number of vertices (maps must match it).
+    pub fn vertices(&self) -> usize {
+        self.chunk.positions.len()
+    }
+
+    /// Vertex colour for the 3D view: annotation, else map, else shaded
+    /// grey.
+    pub fn vertex_color(&self, i: usize) -> [u8; 3] {
+        if let Some(a) = &self.annotation {
+            return a.colors[i];
+        }
+        if let Some(m) = &self.map {
+            let (lo, hi) = m.range;
+            let t = ((m.values[i] - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0);
+            return vb_render::OverlayMap::Viridis.color(true, t);
+        }
+        [0xC8, 0xC8, 0xC8]
+    }
+}
+
+fn be_i32(b: &[u8], at: usize) -> Option<i32> {
+    Some(i32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn be_f32(b: &[u8], at: usize) -> Option<f32> {
+    Some(f32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// FreeSurfer "new" curvature format: magic 0xFFFFFF, vertex count, face
+/// count, values per vertex, then big-endian floats.
+pub fn read_curv(path: &Path) -> Result<Vec<f32>, String> {
+    let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bad = || format!("{}: not a FreeSurfer curvature file", path.display());
+    if b.len() < 15 || b[..3] != [0xFF, 0xFF, 0xFF] {
+        return Err(bad());
+    }
+    let n = be_i32(&b, 3).ok_or_else(bad)? as usize;
+    let per = be_i32(&b, 11).ok_or_else(bad)?;
+    if per != 1 || b.len() < 15 + 4 * n {
+        return Err(bad());
+    }
+    Ok((0..n)
+        .map(|i| be_f32(&b, 15 + 4 * i).unwrap_or(0.0))
+        .collect())
+}
+
+/// FreeSurfer `.annot`: per-vertex labels and the colour table; returns a
+/// colour per vertex (unlabelled vertices grey).
+pub fn read_annot(path: &Path, vertices: usize) -> Result<Vec<[u8; 3]>, String> {
+    let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let bad = || format!("{}: not a FreeSurfer annotation", path.display());
+    let n = be_i32(&b, 0).ok_or_else(bad)? as usize;
+    if n != vertices {
+        return Err(crate::i18n::tr(
+            "这个标注的顶点数和表面不一致。",
+            "This annotation's vertex count does not match the surface.",
+        )
+        .to_owned());
+    }
+    let mut colors = vec![[0x80, 0x80, 0x80]; n];
+    for k in 0..n {
+        let vno = be_i32(&b, 4 + 8 * k).ok_or_else(bad)? as usize;
+        let label = be_i32(&b, 8 + 8 * k).ok_or_else(bad)?;
+        if vno < n && label != 0 {
+            // The label value packs R + G·256 + B·65536.
+            colors[vno] = [
+                (label & 0xFF) as u8,
+                ((label >> 8) & 0xFF) as u8,
+                ((label >> 16) & 0xFF) as u8,
+            ];
+        }
+    }
+    Ok(colors)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unit octahedron, scaled.
+    fn octahedron(dir: &Path, scale: f32) -> PathBuf {
+        let p = dir.join("shape.obj");
+        let v = [
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        ];
+        let f = [
+            [1, 3, 5],
+            [3, 2, 5],
+            [2, 4, 5],
+            [4, 1, 5],
+            [3, 1, 6],
+            [2, 3, 6],
+            [4, 2, 6],
+            [1, 4, 6],
+        ];
+        let mut text = String::new();
+        for p in v {
+            text.push_str(&format!(
+                "v {} {} {}\n",
+                p[0] * scale,
+                p[1] * scale,
+                p[2] * scale
+            ));
+        }
+        for t in f {
+            text.push_str(&format!("f {} {} {}\n", t[0], t[1], t[2]));
+        }
+        std::fs::write(&p, text).unwrap();
+        p
+    }
+
+    #[test]
+    fn an_obj_waits_for_align_then_cuts_the_slices() {
+        let dir = std::env::temp_dir().join(format!("vb-mesh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut m = MeshLayer::open(&octahedron(&dir, 10.0)).unwrap();
+        assert!(m.needs_align && !m.placed());
+        let image = Affine([
+            [2.0, 0.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0, 0.0],
+            [0.0, 0.0, 2.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        m.set_align(Align::Image, &image);
+        assert!(m.placed());
+        assert_eq!(m.bounds(), ([-20.0; 3], [20.0; 3]));
+        let view = View::orthogonal(vb_render::Plane::Axial, [0.0, 0.0, 0.0], 1.0, 100, 100);
+        let segs = m.contour(&view);
+        // The equator: a diamond of four edges, 20 mm from the centre.
+        assert_eq!(segs.len(), 4);
+        for [p, q] in segs {
+            for (x, y) in [p, q] {
+                let r = (x - 50.0).abs() + (y - 50.0).abs();
+                assert!((r - 20.0).abs() < 1e-6, "{x} {y}");
+            }
+        }
+        m.set_align(Align::File, &image);
+        assert!(m.outside(
+            vb_core::Dims([4, 4, 4]),
+            &Affine([
+                [1.0, 0.0, 0.0, 100.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+        ));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn curvature_and_annotation_files_read() {
+        let dir = std::env::temp_dir().join(format!("vb-mesh-curv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut b = vec![0xFF, 0xFF, 0xFF];
+        b.extend(3i32.to_be_bytes());
+        b.extend(2i32.to_be_bytes());
+        b.extend(1i32.to_be_bytes());
+        for v in [1.5f32, -0.5, 2.0] {
+            b.extend(v.to_be_bytes());
+        }
+        let curv = dir.join("lh.thickness");
+        std::fs::write(&curv, &b).unwrap();
+        assert_eq!(read_curv(&curv).unwrap(), [1.5, -0.5, 2.0]);
+        let mut a = Vec::new();
+        a.extend(3i32.to_be_bytes());
+        for (v, l) in [(0i32, 0x0000FFi32), (1, 0x00FF00), (2, 0)] {
+            a.extend(v.to_be_bytes());
+            a.extend(l.to_be_bytes());
+        }
+        let annot = dir.join("lh.aparc.annot");
+        std::fs::write(&annot, &a).unwrap();
+        assert_eq!(
+            read_annot(&annot, 3).unwrap(),
+            [[0xFF, 0, 0], [0, 0xFF, 0], [0x80, 0x80, 0x80]]
+        );
+        assert!(read_annot(&annot, 4).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

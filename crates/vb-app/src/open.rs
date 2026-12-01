@@ -37,11 +37,42 @@ pub fn open_entry(
     cache: Option<&Path>,
     mut progress: impl FnMut(f64),
 ) -> Result<Opened, String> {
-    if let Some(entry) = entry
-        && let Some(series) = &entry.dicom
+    // Formats read into memory (no brick cache): DICOM series and
+    // FreeSurfer MGH / MGZ volumes.
+    let mgh = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|n| n.ends_with(".mgz") || n.ends_with(".mgh"));
+    // A Siemens mosaic run is 4D: it goes to the timeline like a 4D NIfTI.
+    if let Some(series) = entry
+        .and_then(|e| e.dicom.as_ref())
+        .filter(|s| s.mosaic && s.issue.is_none())
     {
-        let image = crate::dicom::read(series, |p| progress(0.9 * p))?;
-        let default = entry.default_segmentation().map(|s| s.path.as_path());
+        let run = crate::series::Series::open_mosaic(series, cache, progress)?;
+        let mut opened = series_document(run, labels, &mut Vec::new());
+        opened.image = entry.map(|e| e.path.clone());
+        return Ok(opened);
+    }
+    let memory = match entry.and_then(|e| e.dicom.as_ref()) {
+        Some(series) => {
+            if let Some(issue) = &series.issue {
+                return Err(issue.sentence().to_owned());
+            }
+            Some(crate::dicom::read(series, |p| progress(0.9 * p))?)
+        }
+        None if mgh => {
+            progress(0.1);
+            Some(
+                vb_core::mgh::read_frame(path, 0)
+                    .map_err(|e| format!("{}: {e}", path.display()))?,
+            )
+        }
+        None => None,
+    };
+    if let Some(image) = memory {
+        let default = entry
+            .and_then(|e| e.default_segmentation())
+            .map(|s| s.path.as_path());
         let labels = labels.or(default.filter(|_| auto_labels));
         let mut warnings = Vec::new();
         let mut used = None;
@@ -82,7 +113,7 @@ pub fn open_entry(
         return Ok(Opened {
             source,
             viewer,
-            image: Some(entry.path.clone()),
+            image: Some(entry.map_or_else(|| path.to_path_buf(), |e| e.path.clone())),
             labels: used,
             warnings,
             series: None,
@@ -210,8 +241,18 @@ fn open_series(
     progress: impl FnMut(f64),
 ) -> Result<Opened, String> {
     let series = crate::series::Series::open(path, cache, progress)?;
-    let mut warnings = Vec::new();
-    let (lab, used) = labels_for(labels, series.dims, &mut warnings);
+    let mut opened = series_document(series, labels, &mut Vec::new());
+    opened.image = Some(path.to_path_buf());
+    Ok(opened)
+}
+
+/// The document of a converted series: its mean as the image.
+fn series_document(
+    series: crate::series::Series,
+    labels: Option<&Path>,
+    warnings: &mut Vec<String>,
+) -> Opened {
+    let (lab, used) = labels_for(labels, series.dims, warnings);
     let window = crate::auto_window(&series.mean);
     let pyramid = Arc::new(MemoryPyramid::from_volume(series.mean.clone()));
     let mut viewer = Viewer::with_source(pyramid.clone(), window, lab);
@@ -223,14 +264,14 @@ fn open_series(
             warnings.push(e.to_string());
         }
     }
-    Ok(Opened {
+    Opened {
         source: pyramid,
         viewer,
-        image: Some(path.to_path_buf()),
+        image: None,
         labels: used,
-        warnings,
+        warnings: std::mem::take(warnings),
         series: Some(Arc::new(series)),
-    })
+    }
 }
 
 /// The warning when a segmentation does not fit its image.

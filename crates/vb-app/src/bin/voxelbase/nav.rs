@@ -52,6 +52,11 @@ pub(crate) struct Nav {
     pub opening: Option<Opening>,
     /// Open waiting for a decision about unsaved edits.
     pub(super) guard: Option<Guard>,
+    /// The secondary menu of a row (formats.md §4E).
+    pub file_menu: Option<super::file_menu::FileMenu>,
+    /// Layers of a subject switch, waiting for the underlay to open.
+    pub pending_layers: Option<super::layers_ui::PendingLayers>,
+    pub exporting: Option<super::file_menu::Exporting>,
 }
 
 /// The drawer keeps its final width throughout a run. Reversing starts
@@ -406,6 +411,23 @@ impl VoxelBase {
         self.warm_start_slices = None;
         let mut viewer = o.viewer;
         viewer.compute_in_background = true;
+        // Layers stay over whatever image opens next (not on the start
+        // screen).
+        if !start && let Some(p) = self.nav.pending_layers.take() {
+            viewer.overlays = p.overlays;
+            viewer.meshes = p.meshes;
+            viewer.meshes_generation = self.viewer.meshes_generation + 1;
+            viewer.cursor = p.cursor;
+            viewer.pan = p.pan;
+        } else if !start {
+            viewer.overlays = std::mem::take(&mut self.viewer.overlays);
+            viewer.meshes = std::mem::take(&mut self.viewer.meshes);
+            viewer.meshes_generation = self.viewer.meshes_generation + 1;
+            viewer.current_overlay = self
+                .viewer
+                .current_overlay
+                .min(viewer.overlays.len().saturating_sub(1));
+        }
         let mut warnings = o.warnings;
         let session = self
             .session_opts
@@ -431,6 +453,7 @@ impl VoxelBase {
             // Joining can apply pending journal edits before the first frame.
             *generation = u64::MAX;
         }
+        let frames = 1;
         self.fourd = o.series.map(fourd::FourD::new);
         self.saved_at = (viewer.seg.undo_depth(), viewer.seg.redo_depth());
         self.saved_tip = viewer.seg.undo_tip();
@@ -469,6 +492,8 @@ impl VoxelBase {
             })
             .map_or(title, |s| s.title.clone());
         self.geometry = geometry;
+        let _ = frames;
+        self.refresh_file_info();
         // GPU images of the old file are dropped at the next frame.
         let now = std::time::Instant::now(); // clock: real
         self.stale
@@ -508,6 +533,21 @@ impl VoxelBase {
         } else {
             e.group.clone()
         }
+    }
+
+    /// The 08 FILE page for the open image.
+    pub(crate) fn refresh_file_info(&mut self) {
+        let frames = self.fourd.as_ref().map_or(1, |f| f.series.frames);
+        self.file_info = self.image_path.as_ref().map(|p| {
+            let ws = self.nav.ws.as_ref();
+            let entry = ws.and_then(|ws| self.current_entry().map(|i| &ws.images[i]));
+            vb_app::fileinfo::describe(
+                ws,
+                entry,
+                p,
+                Some((self.viewer.image.dims(), self.viewer.image.affine(), frames)),
+            )
+        });
     }
 
     /// Where Save writes: our derivative (BIDS) or next to the image; a
@@ -744,11 +784,11 @@ impl VoxelBase {
                             .rounded(px(3.0))
                             .bg(c(TEXT))
                             .text_color(c(INK)),
-                        Kind::Folder | Kind::Dicom => ui::mono(
-                            if ws.kind == Kind::Dicom {
-                                "dicom"
-                            } else {
-                                "folder"
+                        Kind::Folder | Kind::Dicom | Kind::FreeSurfer => ui::mono(
+                            match ws.kind {
+                                Kind::Dicom => "dicom",
+                                Kind::FreeSurfer => "fs",
+                                _ => "folder",
                             },
                             9.0,
                         )
@@ -846,8 +886,12 @@ impl VoxelBase {
             }
             let expanded = filtered || self.nav.expanded.contains(key) || groups.len() == 1;
             let k2 = key.clone();
-            let title = if bids {
+            let title = if bids && key.is_empty() {
+                "unassigned".to_string()
+            } else if bids {
                 format!("sub-{key}")
+            } else if idx.iter().all(|&i| ws.images[i].dicom.is_some()) {
+                key.clone()
             } else if key.is_empty() {
                 "./".to_string()
             } else {
@@ -855,11 +899,24 @@ impl VoxelBase {
             };
             let sessions: BTreeSet<&str> =
                 idx.iter().map(|&i| ws.images[i].session.as_str()).collect();
-            let mut marks = vb_app::dots::DotField::row(
-                idx.iter()
-                    .take(8)
-                    .map(|&i| status_ink(status(&ws.images[i]))),
-            );
+            // A subject: one dot per source, in a fixed order (RAW,
+            // FREESURFER, pipelines, DICOM, VOXELBASE); lit = present.
+            // Elsewhere: the status of the first images.
+            let mut marks = if bids && !key.is_empty() {
+                vb_app::dots::DotField::row(ws.sources(key).into_iter().map(|on| {
+                    if on {
+                        vb_app::dots::ON
+                    } else {
+                        vb_app::dots::OFF
+                    }
+                }))
+            } else {
+                vb_app::dots::DotField::row(
+                    idx.iter()
+                        .take(8)
+                        .map(|&i| status_ink(status(&ws.images[i]))),
+                )
+            };
             if let Some((t, seed, strength)) = animation {
                 let mut forms = vec![vb_app::dots::Form::default(); marks.ink.len()];
                 for (i, (ink, form)) in marks.ink.iter_mut().zip(&mut forms).enumerate() {
@@ -919,10 +976,37 @@ impl VoxelBase {
                 continue;
             }
             let mut last_sub = None;
+            let mut last_source = None;
+            let several = idx
+                .iter()
+                .map(|&i| &ws.images[i].source)
+                .collect::<BTreeSet<_>>()
+                .len()
+                > 1;
             for i in shown {
                 let e = &ws.images[i];
+                // Each source of a subject under its own small title, its
+                // place in grey (RAW · BIDS, FREESURFER · DERIVATIVES …).
+                if several && last_source.as_ref() != Some(&e.source) {
+                    tree = tree.child(
+                        div()
+                            .pl(px(24.0))
+                            .pt(px(8.0))
+                            .pb(px(2.0))
+                            .flex()
+                            .gap(px(8.0))
+                            .child(ui::mono(e.source.label(), 10.0).text_color(c(TEXT_2)))
+                            .child(ui::mono(e.source.place(), 10.0).text_color(c(TEXT_4))),
+                    );
+                    last_source = Some(e.source.clone());
+                    last_sub = None;
+                }
                 let sub = (e.session.clone(), e.group.clone());
-                if bids && last_sub.as_ref() != Some(&sub) {
+                let label_sub = matches!(
+                    e.source,
+                    vb_app::files::Source::Raw | vb_app::files::Source::Pipeline(_)
+                ) || (e.source == vb_app::files::Source::FreeSurfer);
+                if bids && label_sub && last_sub.as_ref() != Some(&sub) {
                     let label = match (e.session.is_empty(), e.group.is_empty()) {
                         (false, false) => format!("ses-{} · {}", e.session, e.group),
                         (false, true) => format!("ses-{}", e.session),
@@ -945,10 +1029,20 @@ impl VoxelBase {
         }
 
         // Foot.
+        // Inside the workspace: relative; beside it (DICOM → P0142-voxelbase):
+        // `../P0142-voxelbase`; elsewhere (the config folder) the short path.
         let save_rel = self
             .save_path
             .parent()
-            .map(|p| p.strip_prefix(&ws.root).unwrap_or(p).display().to_string())
+            .map(|p| {
+                if let Ok(r) = p.strip_prefix(&ws.root) {
+                    r.display().to_string()
+                } else if let Some(r) = ws.root.parent().and_then(|up| p.strip_prefix(up).ok()) {
+                    format!("../{}", r.display())
+                } else {
+                    short_path(p)
+                }
+            })
             .unwrap_or_default();
         let save_rel = if save_rel.is_empty() {
             ".".to_string()
@@ -986,7 +1080,14 @@ impl VoxelBase {
                                 .text_size(px(10.0))
                                 .text_color(c(TEXT_2))
                                 .child(format!("{save_rel}/")),
-                        ),
+                        )
+                        .when(ws.skipped > 0, |d| {
+                            d.child(div().flex_1()).child(
+                                ui::mono(format!("{} skipped", ws.skipped), 10.0)
+                                    .flex_none()
+                                    .text_color(c(TEXT_4)),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -1029,8 +1130,16 @@ impl VoxelBase {
             .map(|o| o.progress.load(Ordering::Relaxed) as f32 / 1000.0);
         let (title, detail) = match (&e.name.suffix, e.subject.is_empty()) {
             (Some(s), false) => (s.clone(), e.name.detail().join(" ")),
-            _ => (e.name.stem.clone(), String::new()),
+            // DICOM: the geometry is the context (176 SL · 1.0).
+            _ => (
+                e.name.stem.clone(),
+                e.dicom.as_ref().map_or_else(String::new, |s| s.geometry()),
+            ),
         };
+        let dicom_row = e.dicom.is_some();
+        // A series that cannot be opened: reference grey, one word at the
+        // end; the sentence is in the tooltip (and on the 08 FILE page).
+        let issue = e.dicom.as_ref().and_then(|s| s.issue.clone());
         let path = e.path.clone();
         let mut row = ui::hit(SharedId(format!("file-{i}")))
             .group(SharedString::from(format!("file-{i}")))
@@ -1056,34 +1165,108 @@ impl VoxelBase {
                 },
                 6.0,
             ))
-            .child(div().flex_none().text_size(px(13.0)).child(title))
-            // Entities shrink and clip; they never push the right edge out.
-            .child(
-                ui::probe(ui::mono(detail, 10.0), ui::Probe::Clip, "entities")
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_color(if current { ca(INK, 0.6) } else { c(TEXT_3) }),
-            )
+            // BIDS: a short suffix, then entities that shrink and clip.
+            // DICOM: the series name clips and its geometry stays whole.
+            // Neither pushes the right edge out.
+            .when(dicom_row, |d| {
+                d.child(
+                    ui::probe(div(), ui::Probe::Clip, "series-name")
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_size(px(13.0))
+                        .child(title.clone()),
+                )
+                .child(
+                    ui::mono(detail.clone(), 10.0)
+                        .flex_none()
+                        .text_color(if current { ca(INK, 0.6) } else { c(TEXT_3) }),
+                )
+            })
+            .when(!dicom_row, |d| {
+                d.child(div().flex_none().text_size(px(13.0)).child(title))
+                    .child(
+                        ui::probe(ui::mono(detail, 10.0), ui::Probe::Clip, "entities")
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_color(if current { ca(INK, 0.6) } else { c(TEXT_3) }),
+                    )
+            })
             .child(match opening {
                 Some(p) => ui::dots(format!("{:.0}%", p * 100.0), 13.0).into_any_element(),
+                None if issue.is_some() => ui::mono(issue.as_ref().unwrap().word, 9.0)
+                    .flex_none()
+                    .text_color(c(TEXT_3))
+                    .into_any_element(),
                 None if current => ui::mono("editing", 9.0)
                     .text_color(ca(INK, 0.6))
                     .into_any_element(),
                 // Size and OPEN > only on hover.
-                None => ui::mono(format!("{} · open >", mb(e.bytes)), 10.0)
+                None => ui::mono(
+                    if !e.class.opens() {
+                        format!("{} · + layer", e.class.tag())
+                    } else if dicom_row {
+                        "open >".to_string()
+                    } else {
+                        format!("{} · open >", mb(e.bytes))
+                    },
+                    10.0,
+                )
+                .flex_none()
+                .text_color(c(TEXT))
+                .opacity(0.0)
+                .group_hover(SharedString::from(format!("file-{i}")), |s| s.opacity(1.0))
+                .into_any_element(),
+            })
+            // The secondary menu: ⋯ on hover (and on the open row).
+            .child(
+                ui::hit(SharedId(format!("file-more-{i}")))
                     .flex_none()
-                    .text_color(c(TEXT))
-                    .opacity(0.0)
+                    .w(px(20.0))
+                    .h(px(20.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(3.0))
+                    .cursor_pointer()
+                    .opacity(if current { 0.7 } else { 0.0 })
                     .group_hover(SharedString::from(format!("file-{i}")), |s| s.opacity(1.0))
-                    .into_any_element(),
-            });
+                    .hover(|s| s.bg(line(0.12)))
+                    .child(ui::mono("⋯", 12.0))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        let p = ev.position();
+                        this.open_file_menu(i, (f32::from(p.x) + 6.0, f32::from(p.y) - 8.0), cx);
+                    })),
+            );
         row = row.child(line1);
         if let Some(p) = opening {
             // Dot progress bar while converting into the brick cache.
             let n = 24;
             row = row.pb(px(6.0)).child(ui::dot_bar(p, n, 5.0).gap(3.0));
+        }
+        if let Some(issue) = issue.filter(|_| !current) {
+            let sentence = issue.sentence();
+            return row
+                .text_color(c(TEXT_3))
+                .hover(|s| s.bg(line(0.04)))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| ui::Tip(sentence.into(), issue.word.into()))
+                        .into()
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    // The whole sentence on the 08 FILE page.
+                    if let Some(ws) = &this.nav.ws {
+                        let e = &ws.images[i];
+                        this.file_info =
+                            Some(vb_app::fileinfo::describe(Some(ws), Some(e), &e.path, None));
+                        this.open_section = 8;
+                    }
+                    cx.notify();
+                }));
         }
         if current {
             row = row.bg(c(TEXT)).text_color(c(INK));
@@ -1095,7 +1278,25 @@ impl VoxelBase {
                     d.border_1().border_color(ca(TEXT, 0.55))
                 });
         }
+        let row = row.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                this.open_file_menu(
+                    i,
+                    (
+                        f32::from(ev.position.x) + 2.0,
+                        f32::from(ev.position.y) + 2.0,
+                    ),
+                    cx,
+                );
+            }),
+        );
+        let opens = e.class.opens();
         row.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if !opens {
+                this.add_layer(i, cx);
+                return;
+            }
             if this.image_path.as_deref() != Some(path.as_path()) {
                 this.request_open(path.clone(), SegChoice::Default, cx);
             }
@@ -1376,6 +1577,7 @@ impl VoxelBase {
                                     btn("guard-stay", if returning { "cancel" } else { "stay" })
                                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                             this.nav.guard = None;
+                                            this.nav.pending_layers = None;
                                             cx.notify();
                                         })),
                                 ),

@@ -13,8 +13,12 @@ mod clock;
 mod compact;
 #[path = "voxelbase/dot_preview.rs"]
 mod dot_preview;
+#[path = "voxelbase/file_menu.rs"]
+mod file_menu;
 #[path = "voxelbase/fourd.rs"]
 mod fourd;
+#[path = "voxelbase/layers_ui.rs"]
+mod layers_ui;
 #[path = "voxelbase/motion.rs"]
 mod motion;
 #[path = "voxelbase/nav.rs"]
@@ -73,6 +77,8 @@ images are saved to derivatives/voxelbase/.
 
 options:
   -l, --labels FILE      label / rim image on the same grid
+      --overlay FILE     a statistical map as a layer over the image
+                         (repeatable; any grid)
       --cpu              force the CPU renderer
       --screenshot FILE  capture the start window, or render slices / dot preview to a PNG
       --dot-preview      open the standalone 2D / 3D dot preview
@@ -128,6 +134,7 @@ const MINIMAP: f32 = 92.0;
 struct Args {
     image: Option<PathBuf>,
     labels: Option<PathBuf>,
+    overlays: Vec<PathBuf>,
     cpu: bool,
     phantom: bool,
     dot_preview: bool,
@@ -147,6 +154,7 @@ fn parse_args() -> Result<Args, String> {
     let mut a = Args {
         image: None,
         labels: None,
+        overlays: Vec::new(),
         cpu: false,
         phantom: false,
         dot_preview: false,
@@ -167,6 +175,7 @@ fn parse_args() -> Result<Args, String> {
         match arg.as_str() {
             "-h" | "--help" => return Err(String::new()),
             "-l" | "--labels" => a.labels = Some(value(&arg)?.into()),
+            "--overlay" => a.overlays.push(value(&arg)?.into()),
             "--cpu" => a.cpu = true,
             "--phantom" => a.phantom = true, // Internal GUI and rendering tests.
             "--dot-preview" => a.dot_preview = true,
@@ -395,6 +404,8 @@ struct VoxelBase {
     /// The file navigator and the open image's files.
     nav: Nav,
     image_path: Option<PathBuf>,
+    /// The 08 FILE page for the open image (formats.md §4C).
+    file_info: Option<vb_app::fileinfo::FileInfo>,
     labels_path: Option<PathBuf>,
     /// `--save` for the first file.
     save_override: Option<PathBuf>,
@@ -666,7 +677,24 @@ impl VoxelBase {
                     .play(vb_app::rhythm::Motif::Cadence, vb_app::dots::seed_of(&name));
                 let prefix = self.tr("已保存", "Saved");
                 let labels = self.tr("标签表", "label table");
-                (format!("{prefix} · {name} + {labels}"), true)
+                // DICOM beside a folder that cannot be written: said once.
+                static TOLD: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                let fallback = self.nav.ws.as_ref().is_some_and(|ws| {
+                    ws.kind == vb_app::files::Kind::Dicom
+                        && !self
+                            .save_path
+                            .starts_with(ws.root.parent().unwrap_or(&ws.root))
+                }) && !TOLD.swap(true, std::sync::atomic::Ordering::Relaxed);
+                let note = if fallback {
+                    self.tr(
+                        "（DICOM 文件夹旁不可写，已存到配置目录）",
+                        " (the folder beside the DICOM is not writable, saved to the config folder)",
+                    )
+                } else {
+                    ""
+                };
+                (format!("{prefix} · {name} + {labels}{note}"), true)
             }
             Err(e) => (
                 format!("{}: {e}", self.tr("保存失败", "Save failed")),
@@ -702,6 +730,15 @@ impl VoxelBase {
                 self.workspace_menu_open = false;
                 self.workspace_menu_hover = None;
                 self.nav.guard = None;
+                self.nav.pending_layers = None;
+                return true;
+            }
+            return false;
+        }
+        if self.nav.file_menu.is_some() {
+            if e.keystroke.key == "escape" {
+                self.close_file_menu();
+                cx.notify();
                 return true;
             }
             return false;
@@ -786,10 +823,18 @@ impl VoxelBase {
             }
             _ => {}
         }
+        if self.layer_key(e, cx) {
+            return true;
+        }
         let m = &e.keystroke.modifiers;
         let cmd = m.control || m.platform;
         let v = &mut self.viewer;
         match (cmd, m.shift, e.keystroke.key.as_str()) {
+            (true, true, "up" | "down") => {
+                let delta = if e.keystroke.key == "up" { -1 } else { 1 };
+                self.switch_subject(delta, true, cx);
+                return true;
+            }
             (true, false, "z") => return v.undo(),
             (true, true, "z") | (true, _, "y") => return v.redo(),
             (true, _, "s") => {
@@ -2222,6 +2267,114 @@ impl VoxelBase {
     }
 
     /// 05 · 3D QC: surface colouring with legend, topology check and issues.
+    /// 08 FILE: what the open file is (formats.md §4C). Fixed fields in a
+    /// fixed order; PATIENT is always HIDDEN for DICOM.
+    fn file_card(&self, cx: &mut Context<Self>) -> Div {
+        let Some(info) = &self.file_info else {
+            return ui::card().child(ui::section_head("file", None)).child(
+                ui::prose(self.tr("体模没有文件。", "The phantom has no file."))
+                    .px(px(14.0))
+                    .pb(px(12.0))
+                    .text_size(px(12.0))
+                    .text_color(c(TEXT_3)),
+            );
+        };
+        let mut rows = div()
+            .px(px(14.0))
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0));
+        rows = rows.child(
+            div()
+                .text_size(px(15.0))
+                .line_height(px(20.0))
+                .text_color(c(TEXT))
+                .child(info.name.clone()),
+        );
+        for f in &info.fields {
+            rows = rows.child(
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(
+                        ui::mono(f.key, 10.0)
+                            .w(px(74.0))
+                            .flex_none()
+                            .text_color(c(TEXT_4)),
+                    )
+                    .child(
+                        // Long values wrap inside the card.
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(ui::MONO)
+                            .text_size(px(11.0))
+                            .line_height(px(15.0))
+                            .text_color(if f.quiet { c(TEXT_4) } else { c(TEXT) })
+                            .child(f.value.clone()),
+                    ),
+            );
+        }
+        if let Some(issue) = &info.issue {
+            rows = rows.child(
+                div()
+                    .pt(px(4.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(ui::dot(c(LIVE), 6.0))
+                            .child(ui::mono(issue.word, 10.0).text_color(c(TEXT_3))),
+                    )
+                    .child(
+                        ui::prose(issue.sentence())
+                            .text_size(px(13.0))
+                            .line_height(px(20.0))
+                            .text_color(c(TEXT)),
+                    ),
+            );
+        }
+        let more = self.current_entry().map(|i| {
+            ui::probe_button(div(), "file-more")
+                .id("file-more")
+                .w(px(36.0))
+                .h(px(26.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(line(0.16))
+                .cursor_pointer()
+                .hover(|s| s.bg(line(0.08)))
+                .child(ui::mono("⋯", 12.0).text_color(c(TEXT)))
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let p = ev.position();
+                    this.open_file_menu(i, (f32::from(p.x) - 200.0, f32::from(p.y) + 14.0), cx);
+                }))
+        });
+        ui::card()
+            .child(ui::section_head(
+                "file",
+                Some(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(ui::mono(info.class, 10.0).text_color(c(TEXT)))
+                        .children(more)
+                        .into_any_element(),
+                ),
+            ))
+            .child(rows)
+    }
+
     fn qc_card(&self, cx: &mut Context<Self>) -> Div {
         use vb_app::Coloring;
         let v = &self.viewer;
@@ -3365,13 +3518,18 @@ impl VoxelBase {
 
         // The pen (always), the tabs, then at most one open page.
         let sample = self.fourd.as_ref().is_some_and(|f| f.sample_mode);
-        let mut pages: Vec<(u8, &'static str, bool)> = vec![
+        let mut pages: Vec<(u8, &'static str, bool)> = vec![(11, "layers", false)];
+        if !self.viewer.overlays.is_empty() {
+            pages.push((12, "cluster", false));
+        }
+        pages.extend([
             (2, "tool", false),
-            (3, "layers", false),
+            (3, "depth", false),
             (5, "qc", qc_alert),
             (6, "notes", notes_alert),
             (4, "collab", collab_alert),
-        ];
+            (8, "file", false),
+        ]);
         if sample {
             pages.push((9, "course", false));
             pages.push((10, "profile", false));
@@ -3383,18 +3541,23 @@ impl VoxelBase {
             5 => Some(self.page(5, self.qc_card(cx), cx)),
             6 => Some(self.page(6, self.notes_card(cx), cx)),
             4 => Some(self.page(4, collab, cx)),
+            8 => Some(self.page(8, self.file_card(cx), cx)),
+            11 => Some(self.page(11, self.layers_page(cx), cx)),
+            12 if !self.viewer.overlays.is_empty() => {
+                Some(self.page(12, self.cluster_page(cx), cx))
+            }
             9 if sample => self.course_card().map(|c| self.page(9, c, cx)),
             10 if sample => self.profile_card(cx).map(|c| self.page(10, c, cx)),
             _ => None,
         };
         // The tab highlight: on its tile, or gliding between two tiles
-        // (tiles are (W − borders − padding − gaps) / 5 wide, 40 high).
+        // (tiles are (W − borders − padding − gaps) / 4 wide, 40 high).
         let inspector_w = self.layout().inspector.w as f32 / self.scale as f32;
-        let tile_w = (inspector_w - 2.0 - 12.0 - 8.0) / 5.0;
+        let tile_w = (inspector_w - 2.0 - 12.0 - 6.0) / 4.0;
         let tile_at = |i: usize| {
             (
-                6.0 + (i % 5) as f32 * (tile_w + 2.0),
-                6.0 + (i / 5) as f32 * 42.0,
+                6.0 + (i % 4) as f32 * (tile_w + 2.0),
+                6.0 + (i / 4) as f32 * 42.0,
             )
         };
         let glide = self.tab_run.map(|r| (r.from, r.to, r.progress()));
@@ -3421,7 +3584,7 @@ impl VoxelBase {
             .flex_none()
             .p(px(6.0))
             .grid()
-            .grid_cols(5)
+            .grid_cols(4)
             .gap(px(2.0))
             .children(pill)
             .children(pages.into_iter().enumerate().map(|(i, (n, name, alert))| {
@@ -3523,7 +3686,11 @@ impl VoxelBase {
             .flex_none()
             .flex_col()
             .gap(px(8.0))
-            .child(self.pen_card(cx))
+            .child(if self.browsing_layers() {
+                self.layer_card(cx).into_any_element()
+            } else {
+                self.pen_card(cx).into_any_element()
+            })
             .child(self.cursor_card())
             .child(
                 div()
@@ -3777,6 +3944,10 @@ impl VoxelBase {
                 );
             }
         }
+        let layers = self.layer_readout_rows();
+        if !layers.is_empty() {
+            card = card.child(div().h(px(1.0)).bg(line(0.08))).children(layers);
+        }
         card
     }
 
@@ -3995,6 +4166,9 @@ impl VoxelBase {
         }
         if self.fourd.as_ref().is_some_and(|f| f.means_job.is_some()) {
             jobs_named.push(("4d means", None));
+        }
+        if let Some(p) = self.export_progress() {
+            jobs_named.push(("export", Some(p)));
         }
         let jobs: Vec<Div> = jobs_named.iter().map(|(n, p)| job(n, *p)).collect();
         let jobs_w: f32 = jobs_named
@@ -5137,6 +5311,7 @@ impl Render for VoxelBase {
             .children(toast)
             .children(self.ask_card(cx))
             .children(self.workspace_menu_panel(&layout, cx))
+            .children(self.file_menu_panel(cx))
             .when(matches!(self.nav.guard, Some(nav::Guard::Start)), |d| {
                 d.child(div().absolute().inset_0().occlude().bg(ca(INK, 0.24)))
             })
@@ -5192,7 +5367,11 @@ impl VoxelBase {
 
     /// The inspector's pages in the order of their tabs.
     fn page_order(&self) -> Vec<u8> {
-        let mut order = vec![2, 3, 5, 6, 4];
+        let mut order = vec![11];
+        if !self.viewer.overlays.is_empty() {
+            order.push(12);
+        }
+        order.extend([2, 3, 5, 6, 4, 8]);
         if self.fourd.as_ref().is_some_and(|f| f.sample_mode) {
             order.extend([9, 10]);
         }
@@ -5703,6 +5882,12 @@ fn main() -> ExitCode {
     }
     let source = opened.source;
     let mut viewer = opened.viewer;
+    for path in &args.overlays {
+        match vb_app::overlays::Layer::open(path) {
+            Ok(layer) => viewer.overlays.push(layer),
+            Err(e) => eprintln!("warning: {}: {e}", path.display()),
+        }
+    }
     let (image_path, labels_path) = (opened.image, opened.labels);
     // Never block the UI on whole-volume computations.
     viewer.compute_in_background = true;
@@ -5897,6 +6082,7 @@ fn main() -> ExitCode {
                             session,
                             nav,
                             image_path,
+                            file_info: None,
                             labels_path,
                             save_override,
                             cache,
@@ -5944,6 +6130,7 @@ fn main() -> ExitCode {
                             app.save_override = app.initial_save.take();
                         }
                         app.save_path = app.compute_save_path();
+                        app.refresh_file_info();
                         if let Some(path) = capture_path {
                             app.recents = VoxelBase::recent_entries();
                             window.on_next_frame(move |window, cx| {

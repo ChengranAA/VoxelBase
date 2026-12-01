@@ -10,6 +10,8 @@ vb-core.workspace = true
 rayon.workspace = true
 stl_io = "0.11"
 tobj = { version = "4.0", default-features = false }
+flate2.workspace = true
+base64 = "0.22"
 
 [dev-dependencies]
 sha2 = "0.10"

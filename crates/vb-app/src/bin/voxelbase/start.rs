@@ -16,6 +16,9 @@ pub(crate) struct RecentInfo {
     pub name: String,
     /// 2 edited, 1 labelled, 0 to do: one per subject (BIDS) or image.
     pub dots: Vec<u8>,
+    /// DICOM and FreeSurfer have nothing "to do": a count instead of dots
+    /// (`12 SERIES`, `4 SURFACES`).
+    pub count: Option<String>,
     pub when: u64,
 }
 
@@ -24,6 +27,21 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
         || r.path.display().to_string(),
         |n| n.to_string_lossy().to_string(),
     );
+    if r.path.is_dir() && vb_app::files::is_freesurfer_subject(&r.path) {
+        let n =
+            vb_mesh::freesurfer::FreeSurferSubject::open(&r.path).map_or(0, |s| s.surfaces().len());
+        return RecentInfo {
+            path: r.path.clone(),
+            kind: "fs",
+            name,
+            dots: Vec::new(),
+            count: Some(format!(
+                "{n} {}",
+                if n == 1 { "surface" } else { "surfaces" }
+            )),
+            when: r.when,
+        };
+    }
     if r.path.is_dir() {
         let ws = Workspace::scan_folder(&r.path);
         let st = |e: &vb_app::files::Entry| {
@@ -49,8 +67,13 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
                 vb_app::files::Kind::Bids { .. } => "bids",
                 vb_app::files::Kind::Dicom => "dicom",
                 vb_app::files::Kind::Folder => "folder",
+                vb_app::files::Kind::FreeSurfer => "fs",
             },
             name: ws.title(),
+            count: (ws.kind == vb_app::files::Kind::Dicom).then(|| {
+                let n = ws.images.len();
+                format!("{n} series")
+            }),
             dots,
             when: r.when,
         }
@@ -60,6 +83,7 @@ fn info(r: &vb_app::recent::Recent) -> RecentInfo {
             kind: "file",
             name,
             dots: Vec::new(),
+            count: None,
             when: r.when,
         }
     }
@@ -509,10 +533,13 @@ impl VoxelBase {
                         div()
                             .flex()
                             .items_center()
-                            .child(
+                            .child(match &r.count {
+                                Some(n) => ui::mono(n.clone(), 10.0)
+                                    .text_color(c(TEXT_3))
+                                    .into_any_element(),
                                 // 30 dots of 5 px, 3 px apart, fill 237 of
                                 // the 240 px column.
-                                ui::field(vb_app::dots::DotField::cells(
+                                None => ui::field(vb_app::dots::DotField::cells(
                                     r.dots.iter().take(44).map(|&s| match s {
                                         2 => vb_app::dots::ON,
                                         1 => vb_app::dots::DIM,
@@ -520,8 +547,9 @@ impl VoxelBase {
                                     }),
                                     30,
                                 ))
-                                .gap(3.0),
-                            )
+                                .gap(3.0)
+                                .into_any_element(),
+                            })
                             .child(div().flex_1())
                             .child(ui::mono(ago_short(r.when, now), 10.0).text_color(c(TEXT_3))),
                     )

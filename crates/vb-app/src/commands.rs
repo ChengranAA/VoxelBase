@@ -11,6 +11,13 @@ pub enum ShellCmd {
     Save,
     OpenFile,
     OpenFolder,
+    /// The open file as NIfTI (`.nii.gz`), where edits are saved.
+    ExportNifti,
+    /// The next / previous subject with the same layers (recipe).
+    NextSubject,
+    PrevSubject,
+    /// The next subject at its default underlay, without the layers.
+    NextSubjectUnderlay,
     PrevImage,
     NextImage,
     ToggleFiles,
@@ -391,6 +398,38 @@ pub fn all() -> Vec<Command> {
             "Open folder",
             "open folder bids dataset",
             "⌘⇧O",
+        ),
+        c(
+            s(S::NextSubject),
+            "FILE",
+            "下一个被试",
+            "Next subject",
+            "next subject recipe layers",
+            "⌘⇧↓",
+        ),
+        c(
+            s(S::PrevSubject),
+            "FILE",
+            "上一个被试",
+            "Previous subject",
+            "previous subject recipe layers",
+            "⌘⇧↑",
+        ),
+        c(
+            s(S::NextSubjectUnderlay),
+            "FILE",
+            "下一个被试（只换底图）",
+            "Next subject (underlay only)",
+            "next subject underlay only",
+            "",
+        ),
+        c(
+            s(S::ExportNifti),
+            "FILE",
+            "导出为 NIfTI",
+            "Export as NIfTI",
+            "export nifti convert dicom nii gz",
+            "",
         ),
         c(
             s(S::NextImage),

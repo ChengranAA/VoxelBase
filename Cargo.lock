@@ -7066,6 +7066,7 @@ name = "vb-app"
 version = "0.1.0"
 dependencies = [
  "core-graphics 0.24.0",
+ "dicom-core",
  "dicom-dictionary-std",
  "dicom-object",
  "dicom-pixeldata",
@@ -7109,6 +7110,8 @@ dependencies = [
 name = "vb-mesh"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "flate2",
  "rayon",
  "sha2 0.10.9",
  "stl_io",

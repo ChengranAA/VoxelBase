@@ -1,0 +1,910 @@
+//! Image layers in the shell (HANDOFF §7.21 P1 part 2, board Layers): the
+//! layer card that stands in for the pen card while browsing, the 01
+//! LAYERS page (table, threshold dots, SIGN, EDGE, MAP), the 02 CLUSTER
+//! page, the crosshair readout rows and the layer keys.
+//!
+//! Browsing and segmenting are two postures: the layer keys `[ ] { } U O T
+//! ⇧T S A C` act on layers only with the Navigate tool and at least one
+//! layer; otherwise those keys keep their tool meanings.
+
+use super::*;
+use vb_app::overlays::{Layer, Stat};
+use vb_render::{Edge, OverlayMap, Sign};
+
+/// Dots of the threshold scale.
+const THRESHOLD_DOTS: usize = 18;
+
+fn rgb(c3: [u8; 3]) -> u32 {
+    ((c3[0] as u32) << 16) | ((c3[1] as u32) << 8) | c3[2] as u32
+}
+
+/// `0.0019`, or `1.2e-5` when small.
+fn fmt_p(p: f64) -> String {
+    if p < 1e-4 {
+        format!("{p:.1e}")
+    } else {
+        format!("{p:.4}")
+    }
+}
+
+/// Layers for the next subject, installed with its underlay.
+pub(crate) struct PendingLayers {
+    pub overlays: Vec<Layer>,
+    pub meshes: Vec<vb_app::meshes::MeshLayer>,
+    /// The crosshair stays where it was, in millimetres.
+    pub cursor: [f64; 3],
+    pub pan: [f64; 3],
+}
+
+impl VoxelBase {
+    /// The subject of the open image (BIDS).
+    pub(crate) fn current_subject(&self) -> Option<String> {
+        let ws = self.nav.ws.as_ref()?;
+        let e = &ws.images[self.current_entry()?];
+        (!e.subject.is_empty()).then(|| e.subject.clone())
+    }
+
+    /// Switch to the subject `delta` steps away. With `recipe`, the view
+    /// is rebuilt there (same underlay and layers, MISSING where the
+    /// subject lacks a file, the crosshair in place); without, only the
+    /// underlay changes (to the subject's default).
+    pub(crate) fn switch_subject(&mut self, delta: i32, recipe: bool, cx: &mut Context<Self>) {
+        let Some(ws) = self.nav.ws.as_ref() else {
+            return;
+        };
+        let Some(subject) = self.current_subject() else {
+            let t = self.tr(
+                "当前影像不属于任何被试",
+                "The open image belongs to no subject",
+            );
+            self.show_toast(t.into(), false, cx);
+            return;
+        };
+        let Some(next) = ws.subject_step(&subject, delta).filter(|n| *n != subject) else {
+            return;
+        };
+        let under_key = self.image_path.as_deref().and_then(|p| ws.key_of(p));
+        let target = recipe
+            .then(|| under_key.as_ref().and_then(|k| ws.resolve(k, &next)))
+            .flatten()
+            .or_else(|| ws.suggest_underlay(&next))
+            .map(|i| ws.images[i].path.clone());
+        let Some(target) = target else {
+            return;
+        };
+        if recipe {
+            let mut overlays = Vec::new();
+            for mut l in std::mem::take(&mut self.viewer.overlays) {
+                let found = l
+                    .path
+                    .as_deref()
+                    .and_then(|p| ws.key_of(p))
+                    .and_then(|k| ws.resolve(&k, &next))
+                    .map(|i| ws.images[i].path.clone());
+                match found.and_then(|p| Layer::open(&p).ok()) {
+                    Some(mut fresh) => {
+                        fresh.style = l.style;
+                        fresh.visible = l.visible;
+                        overlays.push(fresh);
+                    }
+                    None => {
+                        l.missing = true;
+                        overlays.push(l);
+                    }
+                }
+            }
+            let mut meshes = Vec::new();
+            for mut m in std::mem::take(&mut self.viewer.meshes) {
+                let found = ws
+                    .key_of(&m.path)
+                    .and_then(|k| ws.resolve(&k, &next))
+                    .map(|i| ws.images[i].path.clone());
+                match found.and_then(|p| vb_app::meshes::MeshLayer::open(&p).ok()) {
+                    Some(mut fresh) => {
+                        fresh.color = m.color;
+                        fresh.visible = m.visible;
+                        meshes.push(fresh);
+                    }
+                    None => {
+                        m.missing = true;
+                        meshes.push(m);
+                    }
+                }
+            }
+            self.nav.pending_layers = Some(PendingLayers {
+                overlays,
+                meshes,
+                cursor: self.viewer.cursor,
+                pan: self.viewer.pan,
+            });
+        }
+        self.request_open(target, nav::SegChoice::Default, cx);
+    }
+
+    /// Browsing posture with layers: the layer card and keys apply.
+    pub(crate) fn browsing_layers(&self) -> bool {
+        self.viewer.edit.tool == Tool::Navigate && !self.viewer.overlays.is_empty()
+    }
+
+    fn current_layer(&self) -> Option<&Layer> {
+        self.viewer.overlays.get(self.viewer.current_overlay)
+    }
+
+    /// Add workspace entry `i` as a layer over the open image: a volume
+    /// (NIfTI, MGZ, a DICOM series) as an image layer, a surface or mesh as
+    /// a MESH layer, a per-vertex map or annotation onto its surface.
+    pub(crate) fn add_layer(&mut self, i: usize, cx: &mut Context<Self>) {
+        use vb_app::files::Class;
+        let Some(e) = self
+            .nav
+            .ws
+            .as_ref()
+            .and_then(|ws| ws.images.get(i))
+            .cloned()
+        else {
+            return;
+        };
+        let annot = e.path.extension().is_some_and(|x| x == "annot")
+            || e.path
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(".label.gii");
+        let result: Result<String, String> = match e.class {
+            Class::Surface | Class::Mesh => self.add_mesh(&e.path),
+            Class::SurfaceMap => self.attach_to_surface(&e.path, false),
+            Class::Label if annot => self.attach_to_surface(&e.path, true),
+            _ => {
+                let mgh = e.path.extension().is_some_and(|x| x == "mgz" || x == "mgh");
+                let layer = match &e.dicom {
+                    Some(series) => vb_app::dicom::read(series, |_| {})
+                        .map(|v| Layer::new(series.title.clone(), None, v)),
+                    None if mgh => vb_core::mgh::read_frame(&e.path, 0)
+                        .map_err(|err| err.to_string())
+                        .map(|v| Layer::new(e.name.stem.clone(), Some(e.path.clone()), v)),
+                    None => Layer::open(&e.path),
+                };
+                layer.map(|layer| {
+                    let name = layer.name.clone();
+                    self.viewer.overlays.push(layer);
+                    self.viewer.current_overlay = self.viewer.overlays.len() - 1;
+                    name
+                })
+            }
+        };
+        match result {
+            Ok(name) => {
+                let prefix = self.tr("已加为图层", "Added as a layer");
+                self.show_toast(format!("{prefix} · {name}"), true, cx);
+                self.changed(cx);
+            }
+            Err(err) => {
+                let prefix = self.tr("无法加为图层：", "Could not add the layer: ");
+                self.show_toast(format!("{prefix}{err}"), false, cx);
+            }
+        }
+    }
+
+    /// A surface or mesh as a MESH layer.
+    fn add_mesh(&mut self, path: &std::path::Path) -> Result<String, String> {
+        let mut m = vb_app::meshes::MeshLayer::open(path)?;
+        let colors = [
+            [0xF4, 0xF4, 0xF4],
+            [0xB1, 0xB3, 0xB3],
+            [0xE5, 0xD3, 0x3A],
+            [0x7F, 0xB2, 0xFF],
+        ];
+        m.color = colors[self.viewer.meshes.len() % colors.len()];
+        let name = m.name.clone();
+        let ask = m.needs_align;
+        self.viewer.meshes.push(m);
+        self.viewer.meshes_generation += 1;
+        // A mesh without geometry asks ALIGN TO on the layers page.
+        if ask {
+            self.open_section = 11;
+        }
+        Ok(name)
+    }
+
+    /// A per-vertex map or annotation onto the loaded surface of its
+    /// hemisphere (loading `<hemi>.white` first if none is), when the vertex
+    /// counts agree.
+    fn attach_to_surface(&mut self, path: &std::path::Path, annot: bool) -> Result<String, String> {
+        let file = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        let gifti = file.to_ascii_lowercase().ends_with(".gii");
+        let right = file.starts_with("rh.") || file.contains("hemi-R");
+        let hemi = if right { "rh." } else { "lh." };
+        // The loaded surface with as many vertices as the map has values,
+        // else one of the same hemisphere.
+        let count = if gifti {
+            vb_mesh::gifti::read_gifti(path)
+                .ok()
+                .and_then(|g| g.arrays.first().map(Vec::len))
+        } else if annot {
+            None
+        } else {
+            vb_app::meshes::read_curv(path).ok().map(|v| v.len())
+        };
+        let find = |v: &Viewer| {
+            count
+                .and_then(|n| v.meshes.iter().position(|m| m.vertices() == n))
+                .or_else(|| {
+                    v.meshes.iter().position(|m| {
+                        m.name.starts_with(hemi)
+                            || m.name.contains(if right { "hemi-R" } else { "hemi-L" })
+                    })
+                })
+        };
+        let k = match find(&self.viewer) {
+            Some(k) => k,
+            None => {
+                let dir = path
+                    .parent()
+                    .and_then(|p| {
+                        if annot {
+                            p.parent().map(|q| q.join("surf"))
+                        } else {
+                            Some(p.to_path_buf())
+                        }
+                    })
+                    .unwrap_or_default();
+                self.add_mesh(&dir.join(format!("{hemi}white")))?;
+                self.viewer.meshes.len() - 1
+            }
+        };
+        let m = &mut self.viewer.meshes[k];
+        if annot {
+            m.load_annotation(path)?;
+        } else {
+            m.load_map(path)?;
+        }
+        // Maps colour the 3D view: show it.
+        self.viewer.surface.shown = true;
+        self.viewer.meshes_generation += 1;
+        Ok(format!("{} → {}", file, m.name))
+    }
+
+    /// The layer keys while browsing. Returns whether the key was used.
+    pub(crate) fn layer_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if !self.browsing_layers() {
+            return false;
+        }
+        let m = &e.keystroke.modifiers;
+        if m.control || m.platform || m.alt {
+            return false;
+        }
+        let key = e.keystroke.key.as_str();
+        // `{` / `}` arrive as shift + [ / ] on some keyboards, `T` as
+        // shift + t.
+        let (shift, key) = match key {
+            "{" => (true, "["),
+            "}" => (true, "]"),
+            "T" => (true, "t"),
+            k => (m.shift, k),
+        };
+        let v = &mut self.viewer;
+        let n = v.overlays.len();
+        let i = v.current_overlay.min(n - 1);
+        match (shift, key) {
+            // { } move the current layer down / up the stack.
+            (true, "[") => {
+                if i > 0 {
+                    v.overlays.swap(i, i - 1);
+                    v.current_overlay = i - 1;
+                }
+            }
+            (true, "]") => {
+                if i + 1 < n {
+                    v.overlays.swap(i, i + 1);
+                    v.current_overlay = i + 1;
+                }
+            }
+            (false, "[") => v.current_overlay = (i + n - 1) % n,
+            (false, "]") => v.current_overlay = (i + 1) % n,
+            (_, "o") => {
+                let all = v.overlays.iter().all(|l| l.visible);
+                for l in &mut v.overlays {
+                    l.visible = !all;
+                }
+            }
+            (false, "t") => v.overlays[i].nudge_threshold(1),
+            (true, "t") => v.overlays[i].nudge_threshold(-1),
+            (_, "s") => v.overlays[i].style.sign = v.overlays[i].style.sign.next(),
+            (_, "a") => {
+                let s = &mut v.overlays[i].style;
+                s.edge = match s.edge {
+                    Edge::Fade => Edge::Hard,
+                    Edge::Hard => Edge::Fade,
+                };
+            }
+            (_, "c") => v.overlays[i].style.map = v.overlays[i].style.map.next(),
+            (_, "backspace" | "delete") => {
+                v.overlays.remove(i);
+                v.current_overlay = i.saturating_sub(1);
+            }
+            (_, "u") => {
+                // The layer becomes the underlay: its file opens; the other
+                // layers stay over it.
+                if let Some(path) = v.overlays[i].path.clone() {
+                    v.overlays.remove(i);
+                    v.current_overlay = 0;
+                    self.request_open(path, nav::SegChoice::Default, cx);
+                }
+            }
+            _ => return false,
+        }
+        self.dirty = true;
+        cx.notify();
+        true
+    }
+
+    /// LAYER n / N · KIND, the name, the colour strip and the threshold:
+    /// the pen card's place while browsing.
+    pub(crate) fn layer_card(&self, cx: &mut Context<Self>) -> Div {
+        let v = &self.viewer;
+        let n = v.overlays.len();
+        let i = v.current_overlay.min(n.saturating_sub(1));
+        let Some(l) = v.overlays.get(i) else {
+            return div();
+        };
+        let strip = (0..14).map(|k| {
+            let t = 0.3 + 0.7 * k as f32 / 13.0;
+            let positive = l.style.sign != Sign::Negative;
+            ui::dot(c(rgb(l.style.map.color(positive, t))), 8.0)
+        });
+        let threshold = if l.stat == Stat::R {
+            format!("{:.2}", l.style.threshold)
+        } else {
+            format!("{:.1}", l.style.threshold)
+        };
+        let pq = match (l.p(), l.q()) {
+            (Some(p), Some(q)) => format!("p {} · q {}", fmt_p(p), fmt_p(q)),
+            _ => String::new(),
+        };
+        let body = div()
+            .id("layer-card")
+            .map(|d| ui::probe_button(d, "layer-card"))
+            .rounded(px(6.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(line(0.035)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_color(c(TEXT_4))
+                    .child(ui::mono(format!("layer {} / {}", i + 1, n), 10.0))
+                    .child(ui::mono("·", 10.0))
+                    .child(ui::mono("stat", 10.0))
+                    .child(div().flex_1())
+                    .child(ui::mono(if l.visible { "file" } else { "hidden" }, 10.0)),
+            )
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .text_color(c(TEXT))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .child(l.name.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(3.0))
+                    .children(strip)
+                    .child(div().flex_1())
+                    .child(ui::mono(l.style.map.name(), 10.0).text_color(c(TEXT_2))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(8.0))
+                    .child(
+                        ui::mono(format!("{} ≥", l.stat.symbol()), 10.0)
+                            .pb(px(4.0))
+                            .text_color(c(TEXT_4)),
+                    )
+                    .child(ui::dots(threshold, 28.0).text_color(c(TEXT)))
+                    .child(div().flex_1())
+                    .child(ui::mono(pq, 10.0).pb(px(4.0)).text_color(c(TEXT_2))),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.open_section = if this.open_section == 11 { 0 } else { 11 };
+                cx.notify();
+            }));
+        ui::probe(div(), ui::Probe::Region, "layer-readout")
+            .flex_none()
+            .p(px(16.0))
+            .pb(px(10.0))
+            .child(body)
+    }
+
+    /// One row per layer under the crosshair's value and label.
+    pub(crate) fn layer_readout_rows(&self) -> Vec<Div> {
+        let v = &self.viewer;
+        v.overlays
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| !l.missing)
+            .map(|(k, l)| {
+                let value = l.value_at(v.cursor);
+                let supra = value.is_some_and(|x| {
+                    x.is_finite() && l.style.sign.allows(x) && x.abs() >= l.style.threshold
+                });
+                let dot = match value {
+                    Some(x) if supra => c(rgb(l.style.map.color(x > 0.0, 0.8))),
+                    _ => ca(TEXT, 0.2),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_size(px(12.0))
+                    .text_color(if supra { c(TEXT) } else { c(TEXT_3) })
+                    .child(ui::dot(dot, 6.0))
+                    .child(
+                        ui::probe(div(), ui::Probe::Clip, "layer-readout-name")
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(l.name.clone()),
+                    )
+                    .child(ui::mono(
+                        match value {
+                            Some(x) if l.stat == Stat::R => format!("{x:+.2}"),
+                            Some(x) => format!("{x:+.2}"),
+                            None => "—".into(),
+                        },
+                        11.0,
+                    ))
+                    .when(k == v.current_overlay, |d| {
+                        d.font_weight(gpui::FontWeight::MEDIUM)
+                    })
+            })
+            .collect()
+    }
+
+    /// 01 LAYERS: the table, then the current layer's threshold, SIGN,
+    /// EDGE and MAP.
+    pub(crate) fn layers_page(&self, cx: &mut Context<Self>) -> Div {
+        let v = &self.viewer;
+        let mut table = div().px(px(10.0)).flex().flex_col().gap(px(2.0));
+        let row = |id: String, name: String, kind: &'static str, ramp: Div, on: bool| {
+            ui::hit(SharedId(id))
+                .h(px(28.0))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .rounded(px(5.0))
+                .when(on, |d| d.bg(c(TEXT)).text_color(c(INK)))
+                .when(!on, |d| d.text_color(c(TEXT)).hover(|s| s.bg(line(0.06))))
+                .child(ramp.w(px(22.0)).h(px(6.0)).rounded(px(3.0)).flex_none())
+                .child(
+                    ui::probe(div(), ui::Probe::Clip, "layer-row-name")
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_size(px(12.0))
+                        .child(name),
+                )
+                .child(ui::mono(kind, 9.0).flex_none().opacity(0.7))
+        };
+        let under = self
+            .image_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map_or_else(
+                || self.tr("体模", "Phantom").to_string(),
+                |n| n.to_string_lossy().to_string(),
+            );
+        table = table.child(row(
+            "layer-under".into(),
+            under,
+            "under",
+            div().bg(gpui::linear_gradient(
+                90.0,
+                gpui::linear_color_stop(c(0x111111), 0.0),
+                gpui::linear_color_stop(c(0xEEEEEE), 1.0),
+            )),
+            false,
+        ));
+        for (k, l) in v.overlays.iter().enumerate() {
+            let on = k == v.current_overlay;
+            let lo = rgb(l.style.map.color(true, 0.3));
+            let hi = rgb(l.style.map.color(true, 1.0));
+            let visible = l.visible;
+            let eye = ui::hit(SharedId(format!("layer-eye-{k}")))
+                .size(px(20.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(
+                    div()
+                        .size(px(7.0))
+                        .rounded(px(3.5))
+                        .border_1()
+                        .border_color(if on { c(INK) } else { c(TEXT) })
+                        .when(visible, |d| d.bg(if on { c(INK) } else { c(TEXT) })),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(l) = this.viewer.overlays.get_mut(k) {
+                        l.visible = !l.visible;
+                    }
+                    this.changed(cx);
+                }));
+            table = table.child(
+                row(
+                    format!("layer-{k}"),
+                    l.name.clone(),
+                    if l.missing { "missing" } else { "stat" },
+                    div().bg(gpui::linear_gradient(
+                        90.0,
+                        gpui::linear_color_stop(c(lo), 0.0),
+                        gpui::linear_color_stop(c(hi), 1.0),
+                    )),
+                    on,
+                )
+                .cursor_pointer()
+                .child(eye)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.viewer.current_overlay = k;
+                    this.changed(cx);
+                })),
+            );
+        }
+        let image_dims = v.image.dims();
+        let image_affine = v.image.affine();
+        for (k, m) in v.meshes.iter().enumerate() {
+            let tag = if m.missing {
+                "missing"
+            } else if !m.placed() {
+                "align to"
+            } else if !m.in_slices {
+                "3d only"
+            } else if m.outside(image_dims, &image_affine) {
+                "outside image"
+            } else {
+                "mesh"
+            };
+            let visible = m.visible;
+            let [r, g, b] = m.color;
+            let eye = ui::hit(SharedId(format!("mesh-eye-{k}")))
+                .size(px(20.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(
+                    div()
+                        .size(px(7.0))
+                        .rounded(px(3.5))
+                        .border_1()
+                        .border_color(c(TEXT))
+                        .when(visible, |d| d.bg(c(TEXT))),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    if let Some(m) = this.viewer.meshes.get_mut(k) {
+                        m.visible = !m.visible;
+                    }
+                    this.viewer.meshes_generation += 1;
+                    this.changed(cx);
+                }));
+            let name = match (&m.map, &m.annotation) {
+                (_, Some(a)) => format!("{} · {}", m.name, a.name),
+                (Some(map), None) => format!("{} · {}", m.name, map.name),
+                _ => m.name.clone(),
+            };
+            table = table.child(
+                row(
+                    format!("mesh-{k}"),
+                    name,
+                    tag,
+                    div().bg(c(rgb([r, g, b]))),
+                    false,
+                )
+                .child(eye),
+            );
+            if !m.placed() {
+                // ALIGN TO, asked once, in place (no dialog).
+                let mut align = ui::segmented();
+                for (j, (a, t)) in [
+                    (vb_app::meshes::Align::Image, "CURRENT IMAGE"),
+                    (vb_app::meshes::Align::File, "FILE COORDS"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    align = align.child(
+                        ui::segment(SharedString::from(format!("align-{k}-{j}")), t, false)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                let affine = this.viewer.image.affine();
+                                if let Some(m) = this.viewer.meshes.get_mut(k) {
+                                    m.set_align(a, &affine);
+                                }
+                                this.viewer.meshes_generation += 1;
+                                this.changed(cx);
+                            })),
+                    );
+                }
+                table = table.child(
+                    div()
+                        .pl(px(34.0))
+                        .pr(px(4.0))
+                        .pb(px(4.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(ui::mono("align to", 9.0).text_color(c(TEXT_4)))
+                        .child(align),
+                );
+            }
+        }
+        if self.labels_path.is_some() {
+            table = table.child(row(
+                "layer-label".into(),
+                self.labels_path
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .map_or_else(String::new, |n| n.to_string_lossy().to_string()),
+                "label",
+                div().bg(gpui::linear_gradient(
+                    90.0,
+                    gpui::linear_color_stop(c(0x4D8DFF), 0.0),
+                    gpui::linear_color_stop(c(0xE5D33A), 1.0),
+                )),
+                false,
+            ));
+        }
+        let mut body = div()
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(table);
+        let Some(l) = self.current_layer() else {
+            if !v.meshes.is_empty() {
+                return ui::card()
+                    .child(ui::section_head("layers", None))
+                    .child(body);
+            }
+            return ui::card().child(ui::section_head("layers", None)).child(
+                body.child(
+                    ui::prose(self.tr(
+                        "还没有叠加层。在文件导航的 ⋯ 里选“加为图层”，或启动时加 --overlay 文件。",
+                        "No layers yet. Choose “Add as layer” in a file's ⋯ menu, or launch with --overlay FILE.",
+                    ))
+                    .px(px(14.0))
+                    .text_size(px(12.0))
+                    .text_color(c(TEXT_3)),
+                ),
+            );
+        };
+        // Threshold: − dots +, the red knob at the threshold.
+        let peak = l.style.max.max(l.style.threshold).max(1e-6);
+        let thr = l.style.threshold;
+        let knob = ((thr / peak) * THRESHOLD_DOTS as f32 - 0.5)
+            .round()
+            .clamp(0.0, (THRESHOLD_DOTS - 1) as f32) as usize;
+        let mut dots = div().flex_1().flex().justify_between().items_center();
+        for k in 0..THRESHOLD_DOTS {
+            let value = peak * (k as f32 + 0.5) / THRESHOLD_DOTS as f32;
+            let (size, colour) = if k == knob {
+                (8.0, c(LIVE))
+            } else if k < knob {
+                (5.0, ca(TEXT, 0.35))
+            } else {
+                (5.0, c(TEXT))
+            };
+            dots = dots.child(
+                ui::hit(SharedId(format!("thr-{k}")))
+                    .w(px(6.0))
+                    .h(px(22.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(ui::dot(colour, size))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let i = this.viewer.current_overlay;
+                        if let Some(l) = this.viewer.overlays.get_mut(i) {
+                            let step = l.stat.step();
+                            l.style.threshold = (value / step).round() * step;
+                        }
+                        this.changed(cx);
+                    })),
+            );
+        }
+        let nudge = |id: &'static str, label: &'static str, steps: i32| {
+            ui::raised(id, 4.0)
+                .size(px(22.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .child(ui::mono(label, 12.0))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let i = this.viewer.current_overlay;
+                    if let Some(l) = this.viewer.overlays.get_mut(i) {
+                        l.nudge_threshold(steps);
+                    }
+                    this.changed(cx);
+                }))
+        };
+        let label = |t: &'static str| {
+            ui::mono(t, 10.0)
+                .w(px(64.0))
+                .flex_none()
+                .text_color(c(TEXT_4))
+        };
+        let threshold = div()
+            .px(px(14.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(label("threshold"))
+            .child(nudge("thr-down", "−", -1))
+            .child(dots)
+            .child(nudge("thr-up", "+", 1));
+        let style = l.style;
+        let set = |f: fn(&mut vb_render::OverlayStyle, u8), k: u8| {
+            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                let i = this.viewer.current_overlay;
+                if let Some(l) = this.viewer.overlays.get_mut(i) {
+                    f(&mut l.style, k);
+                }
+                this.changed(cx);
+            }
+        };
+        let seg_row = |name: &'static str, seg: Div| {
+            div()
+                .px(px(14.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(label(name))
+                .child(seg.flex_1())
+        };
+        let signs = [
+            (Sign::Both, "±"),
+            (Sign::Positive, "+"),
+            (Sign::Negative, "−"),
+        ];
+        let mut sign = ui::segmented();
+        for (k, (s, t)) in signs.into_iter().enumerate() {
+            sign = sign.child(
+                ui::segment(SharedString::from(format!("sign-{k}")), t, style.sign == s).on_click(
+                    cx.listener(set(
+                        |st, k| st.sign = [Sign::Both, Sign::Positive, Sign::Negative][k as usize],
+                        k as u8,
+                    )),
+                ),
+            );
+        }
+        let mut edge = ui::segmented();
+        for (k, (e, t)) in [(Edge::Fade, "FADE"), (Edge::Hard, "HARD")]
+            .into_iter()
+            .enumerate()
+        {
+            edge = edge.child(
+                ui::segment(SharedString::from(format!("edge-{k}")), t, style.edge == e).on_click(
+                    cx.listener(set(
+                        |st, k| st.edge = [Edge::Fade, Edge::Hard][k as usize],
+                        k as u8,
+                    )),
+                ),
+            );
+        }
+        let mut map = ui::segmented();
+        for (k, m) in OverlayMap::ALL.into_iter().enumerate() {
+            let short = match m {
+                OverlayMap::Hot => "HOT",
+                OverlayMap::Coolwarm => "COOL",
+                OverlayMap::Viridis => "VIRI",
+                OverlayMap::Magma => "MAGMA",
+            };
+            map = map.child(
+                ui::segment(
+                    SharedString::from(format!("map-{k}")),
+                    short,
+                    style.map == m,
+                )
+                .on_click(cx.listener(set(|st, k| st.map = OverlayMap::ALL[k as usize], k as u8))),
+            );
+        }
+        body = body
+            .child(div().mx(px(14.0)).h(px(1.0)).bg(line(0.08)))
+            .child(threshold)
+            .child(seg_row("sign", sign))
+            .child(seg_row("edge", edge))
+            .child(seg_row("map", map));
+        ui::card()
+            .child(ui::section_head("layers", None))
+            .child(body)
+    }
+
+    /// 02 CLUSTER: clusters of the current layer at its threshold; a row
+    /// moves the crosshair to the peak.
+    pub(crate) fn cluster_page(&self, cx: &mut Context<Self>) -> Div {
+        let Some(l) = self.current_layer() else {
+            return ui::card().child(ui::section_head("cluster", None));
+        };
+        let clusters = l.clusters();
+        fn grid<E: Styled>(d: E) -> E {
+            d.grid()
+                .grid_cols(12)
+                .gap(px(8.0))
+                .items_center()
+                .font_family(ui::MONO)
+        }
+        let cell = |t: String, span: u16| div().col_span(span).min_w_0().overflow_hidden().child(t);
+        let mut list = div().px(px(8.0)).flex().flex_col().gap(px(2.0)).child(
+            grid(div().px(px(6.0)).pb(px(4.0)))
+                .text_size(px(9.0))
+                .text_color(c(TEXT_4))
+                .child(cell("#".into(), 1))
+                .child(cell("VOX".into(), 3))
+                .child(cell("PEAK".into(), 3))
+                .child(cell("XYZ".into(), 5)),
+        );
+        let cursor = self.viewer.cursor;
+        for (k, cl) in clusters.iter().take(12).enumerate() {
+            let at = cl.at;
+            let here = (0..3).all(|a| (cursor[a] - at[a]).abs() < 0.5);
+            list = list.child(
+                grid(ui::hit(SharedId(format!("cluster-{k}"))))
+                    .h(px(28.0))
+                    .px(px(6.0))
+                    .rounded(px(5.0))
+                    .text_size(px(11.0))
+                    .cursor_pointer()
+                    .when(here, |d| d.bg(c(TEXT)).text_color(c(INK)))
+                    .when(!here, |d| d.text_color(c(TEXT)).hover(|s| s.bg(line(0.06))))
+                    .child(cell(format!("{}", k + 1), 1))
+                    .child(cell(format!("{}", cl.voxels), 3))
+                    .child(cell(format!("{:+.1}", cl.peak), 3))
+                    .child(cell(format!("{:.0} {:.0} {:.0}", at[0], at[1], at[2]), 5))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.viewer.cursor = at;
+                        this.viewer.pan = at;
+                        this.changed(cx);
+                    })),
+            );
+        }
+        let note = if clusters.is_empty() {
+            self.tr("阈上没有体素。", "Nothing above the threshold.")
+        } else {
+            self.tr(
+                "随阈值实时重算。点一行跳到峰值。",
+                "Follows the threshold. Click a row to go to its peak.",
+            )
+        };
+        ui::card().child(ui::section_head("cluster", None)).child(
+            div()
+                .pb(px(12.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(list)
+                .child(
+                    ui::prose(note)
+                        .px(px(14.0))
+                        .text_size(px(11.0))
+                        .text_color(c(TEXT_4)),
+                ),
+        )
+    }
+}

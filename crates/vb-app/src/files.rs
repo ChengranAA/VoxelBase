@@ -30,6 +30,12 @@ pub fn is_image_file(path: &Path) -> bool {
         || dicom::looks_like_dicom(path)
 }
 
+/// A FreeSurfer subject directory: it has `surf/lh.white` or
+/// `surf/rh.white` (ffs_viewer's `is_subject_dir`).
+pub fn is_freesurfer_subject(dir: &Path) -> bool {
+    dir.join("surf/lh.white").is_file() || dir.join("surf/rh.white").is_file()
+}
+
 /// Name of our BIDS derivative pipeline and of the `desc-` of saved edits.
 pub const PIPELINE: &str = "voxelbase";
 
@@ -42,6 +48,8 @@ pub enum Kind {
     },
     Folder,
     Dicom,
+    /// A FreeSurfer subject directory (`surf/lh.white` …).
+    FreeSurfer,
 }
 
 /// A NIfTI file name split into BIDS entities and suffix.
@@ -112,6 +120,209 @@ pub fn is_segmentation(name: &Name) -> bool {
             .any(|p| SEG_SUFFIXES.contains(&p) || p == "aseg" || p == "aparc")
 }
 
+/// Why an entry cannot be opened as it is: a short word for the row
+/// (always English capitals, like every row tag) and a whole sentence for
+/// the 08 FILE page — what it is, why, and what to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issue {
+    pub word: &'static str,
+    zh: &'static str,
+    en: &'static str,
+}
+
+impl Issue {
+    /// The sentence in the interface language.
+    pub fn sentence(&self) -> &'static str {
+        crate::i18n::tr(self.zh, self.en)
+    }
+
+    pub fn mixed_planes() -> Self {
+        Issue {
+            word: "MIXED PLANES",
+            zh: "这个序列有几个方向的切片，不能拼成一个体积。请在扫描软件里分别导出每个方向，或打开其他序列。", // i18n: paired with `en` below
+            en: "This series has slices in more than one plane, so they cannot form one volume. Export each plane separately on the scanner, or open another series.",
+        }
+    }
+
+    pub fn overlapping() -> Self {
+        Issue {
+            word: "OVERLAPPING",
+            zh: "这个序列里有位置重复的切片（多个体积或定位像），不能拼成一个体积。请打开其他序列。", // i18n: paired with `en` below
+            en: "This series has slices at the same position (several volumes or localizers), so they cannot form one volume. Open another series.",
+        }
+    }
+
+    pub fn no_geometry() -> Self {
+        Issue {
+            word: "NO GEOMETRY",
+            zh: "这个序列没有切片位置，不能放进扫描坐标。请打开其他序列。", // i18n: paired with `en` below
+            en: "This series has no slice positions, so it cannot be placed in scanner space. Open another series.",
+        }
+    }
+
+    pub fn unsupported_color() -> Self {
+        Issue {
+            word: "UNSUPPORTED",
+            zh: "这个序列是彩色或多通道影像，目前只能读灰度影像。", // i18n: paired with `en` below
+            en: "This series is a colour or multichannel image. Only greyscale images can be read for now.",
+        }
+    }
+}
+
+/// Where an entry comes from (formats.md §4A): the subject view groups by
+/// it and shows one dot per source on the subject row.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Source {
+    /// BIDS raw data.
+    Raw,
+    /// FreeSurfer reconstruction (`derivatives/freesurfer/sub-XX`, or a
+    /// subject directory).
+    FreeSurfer,
+    /// Another pipeline's derivatives (`derivatives/<name>/`: fMRIPrep…).
+    Pipeline(String),
+    /// DICOM (`sourcedata/sub-XX/`, or a DICOM folder).
+    Dicom,
+    /// Outside any structure (a plain folder).
+    Loose,
+}
+
+impl Source {
+    /// Upper-case name for group titles.
+    pub fn label(&self) -> String {
+        match self {
+            Source::Raw => "RAW".into(),
+            Source::FreeSurfer => "FREESURFER".into(),
+            Source::Pipeline(p) => p.to_uppercase(),
+            Source::Dicom => "DICOM".into(),
+            Source::Loose => "FILES".into(),
+        }
+    }
+
+    /// Where it lives, in the group title's grey context.
+    pub fn place(&self) -> &'static str {
+        match self {
+            Source::Raw => "BIDS",
+            Source::FreeSurfer | Source::Pipeline(_) => "DERIVATIVES",
+            Source::Dicom => "SOURCEDATA",
+            Source::Loose => "",
+        }
+    }
+
+    /// Whether opening it is work to do (counts in TODO / progress).
+    pub fn is_work(&self) -> bool {
+        matches!(self, Source::Raw | Source::Dicom | Source::Loose)
+    }
+}
+
+/// What an entry becomes on screen (formats.md §5): volumes and 4D runs
+/// open (`OPEN >`); surfaces, maps and labels are added as layers
+/// (`+ LAYER`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    Volume,
+    Series4d,
+    Surface,
+    Mesh,
+    SurfaceMap,
+    Label,
+    Table,
+}
+
+impl Class {
+    /// Row tag.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Class::Volume => "VOL",
+            Class::Series4d => "4D",
+            Class::Surface | Class::Mesh => "MESH",
+            Class::SurfaceMap => "MAP",
+            Class::Label => "LABEL",
+            Class::Table => "TABLE",
+        }
+    }
+
+    /// Opened as the image (as opposed to added as a layer).
+    pub fn opens(self) -> bool {
+        matches!(self, Class::Volume | Class::Series4d)
+    }
+}
+
+/// Natural order: `run-2` before `run-10` (digit runs compare as numbers).
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let mut n = String::new();
+                while let Some(c) = x.peek().copied().filter(char::is_ascii_digit) {
+                    n.push(c);
+                    x.next();
+                }
+                let mut m = String::new();
+                while let Some(d) = y.peek().copied().filter(char::is_ascii_digit) {
+                    m.push(d);
+                    y.next();
+                }
+                let (n2, m2) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
+                let o = n2
+                    .len()
+                    .cmp(&m2.len())
+                    .then(n2.cmp(m2))
+                    .then(n.len().cmp(&m.len()));
+                if o != Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(c), Some(d)) => {
+                let o = c.to_ascii_lowercase().cmp(&d.to_ascii_lowercase());
+                if o != Ordering::Equal {
+                    return o;
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
+/// Meshes and GIfTI files by extension: OBJ / STL / `.surf.gii` meshes,
+/// `.func.gii` / `.shape.gii` maps, `.label.gii` labels.
+pub fn mesh_class(path: &Path) -> Option<Class> {
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if name.ends_with(".obj") || name.ends_with(".stl") || name.ends_with(".surf.gii") {
+        Some(Class::Mesh)
+    } else if name.ends_with(".func.gii") || name.ends_with(".shape.gii") {
+        Some(Class::SurfaceMap)
+    } else if name.ends_with(".label.gii") {
+        Some(Class::Label)
+    } else {
+        None
+    }
+}
+
+/// BIDS suffixes of 4D runs.
+const SERIES_SUFFIXES: [&str; 6] = ["bold", "cbv", "dwi", "asl", "timeseries", "phase"];
+
+/// The class of a NIfTI file: 4D from its BIDS suffix or, outside BIDS,
+/// from its header (a few bytes).
+fn nifti_class(path: &Path, name: &Name, bids: bool) -> Class {
+    let suffix = name.suffix.as_deref().unwrap_or("").to_ascii_lowercase();
+    if SERIES_SUFFIXES.contains(&suffix.as_str()) {
+        return Class::Series4d;
+    }
+    if bids {
+        return Class::Volume;
+    }
+    match vb_core::nifti::read_header(path) {
+        Ok(h) if h.frames > 1 => Class::Series4d,
+        _ => Class::Volume,
+    }
+}
+
 /// A segmentation that can be opened with an image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segmentation {
@@ -142,6 +353,8 @@ pub struct Entry {
     pub dicom: Option<dicom::Series>,
     /// Candidate segmentations, ours first.
     pub segmentations: Vec<Segmentation>,
+    pub source: Source,
+    pub class: Class,
 }
 
 impl Entry {
@@ -180,6 +393,8 @@ pub struct Workspace {
     pub kind: Kind,
     /// Images, sorted by subject, session, group and name.
     pub images: Vec<Entry>,
+    /// Files skipped because they hold no image (DICOM reports, raw data).
+    pub skipped: usize,
 }
 
 /// Directories never descended into.
@@ -299,12 +514,70 @@ impl Workspace {
         walk(&root, 0, &mut files, &mut MAX_ENTRIES.clone(), |path| {
             path.file_name()
                 .is_some_and(|name| file_stem(&name.to_string_lossy()).is_some())
+                || mesh_class(path).is_some()
         });
         let mut images = Vec::new();
         let mut segs: Vec<(PathBuf, Name, String, bool)> = Vec::new();
         for (path, bytes) in files {
             let rel = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
             let file = path.file_name().unwrap().to_string_lossy().to_string();
+            // Meshes and GIfTI surfaces, maps and labels: added as layers.
+            if let Some(class) = mesh_class(&path) {
+                let stem = file
+                    .trim_end_matches(".gii")
+                    .rsplit_once('.')
+                    .map_or(file.as_str(), |(s, _)| s)
+                    .to_string();
+                let name = Name::parse(&format!("{stem}.nii")).unwrap_or(Name {
+                    stem: stem.clone(),
+                    ..Name::default()
+                });
+                let dir = rel
+                    .parent()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let derivative = bids && rel.starts_with("derivatives");
+                let pipeline = rel
+                    .components()
+                    .nth(1)
+                    .map(|c| c.as_os_str().to_string_lossy().to_string())
+                    .unwrap_or_default();
+                images.push(Entry {
+                    subject: if bids {
+                        name.get("sub").unwrap_or("").to_string()
+                    } else {
+                        String::new()
+                    },
+                    session: if bids {
+                        name.get("ses").unwrap_or("").to_string()
+                    } else {
+                        String::new()
+                    },
+                    group: if bids {
+                        rel.parent()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    } else {
+                        dir
+                    },
+                    name,
+                    path,
+                    rel,
+                    bytes,
+                    dicom: None,
+                    segmentations: Vec::new(),
+                    source: if derivative {
+                        Source::Pipeline(pipeline)
+                    } else if bids {
+                        Source::Raw
+                    } else {
+                        Source::Loose
+                    },
+                    class,
+                });
+                continue;
+            }
             let Some(name) = Name::parse(&file) else {
                 continue;
             };
@@ -327,9 +600,30 @@ impl Workspace {
                 let ours = pipeline == PIPELINE
                     || name.get("desc") == Some(PIPELINE)
                     || name.stem.ends_with(&format!("_{PIPELINE}_dseg"));
-                // Derivative images that are not segmentations (e.g.
-                // preprocessed T1w) are not listed: raw data is the work.
+                // Derivative images that are not segmentations (fMRIPrep's
+                // preprocessed T1w…) are listed under their pipeline.
                 if derivative && !is_segmentation(&name) {
+                    if pipeline != PIPELINE {
+                        let dt = rel
+                            .parent()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let class = nifti_class(&path, &name, true);
+                        images.push(Entry {
+                            subject: name.get("sub").unwrap_or("").to_string(),
+                            session: name.get("ses").unwrap_or("").to_string(),
+                            group: dt,
+                            path,
+                            rel,
+                            name,
+                            bytes,
+                            dicom: None,
+                            segmentations: Vec::new(),
+                            source: Source::Pipeline(pipeline),
+                            class,
+                        });
+                    }
                     continue;
                 }
                 segs.push((path, name, pipeline, ours));
@@ -353,6 +647,7 @@ impl Workspace {
                     .unwrap_or_default();
                 (String::new(), String::new(), dir)
             };
+            let class = nifti_class(&path, &name, bids);
             images.push(Entry {
                 path,
                 rel,
@@ -363,6 +658,8 @@ impl Workspace {
                 bytes,
                 dicom: None,
                 segmentations: Vec::new(),
+                source: if bids { Source::Raw } else { Source::Loose },
+                class,
             });
         }
         // Pair segmentations with images.
@@ -411,15 +708,64 @@ impl Workspace {
                     .then(a.path.cmp(&b.path))
             });
         }
-        images.sort_by(|a, b| {
-            (&a.subject, &a.session, &a.group, &a.name.stem).cmp(&(
-                &b.subject,
-                &b.session,
-                &b.group,
-                &b.name.stem,
-            ))
-        });
-        Workspace { root, kind, images }
+        let mut skipped = 0;
+        if bids {
+            // The same subject's DICOM (sourcedata/sub-XX) and FreeSurfer
+            // reconstruction (derivatives/freesurfer/sub-XX).
+            for dir in subdirs(&root.join("sourcedata")) {
+                let Some(sub) = dir_name(&dir).strip_prefix("sub-").map(str::to_string) else {
+                    continue;
+                };
+                let d = Workspace::scan_dicom(&dir);
+                skipped += d.skipped;
+                for mut e in d.images {
+                    e.rel = e.path.strip_prefix(&root).unwrap_or(&e.path).to_path_buf();
+                    e.session = e
+                        .rel
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string())
+                        .find_map(|c| c.strip_prefix("ses-").map(str::to_string))
+                        .unwrap_or_default();
+                    e.subject = sub.clone();
+                    images.push(e);
+                }
+            }
+            for dir in subdirs(&root.join("derivatives/freesurfer")) {
+                if !is_freesurfer_subject(&dir) {
+                    continue;
+                }
+                let name = dir_name(&dir);
+                let sub = name.strip_prefix("sub-").unwrap_or(&name).to_string();
+                images.extend(freesurfer_entries(&root, &dir, &sub));
+            }
+        } else {
+            // FreeSurfer subject directories inside a plain folder.
+            for dir in std::iter::once(root.clone()).chain(subdirs(&root)) {
+                if is_freesurfer_subject(&dir) {
+                    images.extend(freesurfer_entries(&root, &dir, ""));
+                }
+            }
+        }
+        if bids {
+            let links = read_subject_links(&root);
+            for e in images.iter_mut().filter(|e| e.subject.is_empty()) {
+                if let Some(sub) = links.get(&e.rel) {
+                    e.subject = sub.clone();
+                }
+            }
+        }
+        sort_entries(&mut images);
+        let kind = if !bids && is_freesurfer_subject(&root) {
+            Kind::FreeSurfer
+        } else {
+            kind
+        };
+        Workspace {
+            root,
+            kind,
+            images,
+            skipped,
+        }
     }
 
     pub fn scan_dicom(root: &Path) -> Self {
@@ -431,20 +777,42 @@ impl Workspace {
             &mut MAX_ENTRIES.clone(),
             dicom::looks_like_dicom,
         );
-        let mut images: Vec<_> = dicom::group_files(files)
+        let (mut series, skipped) = dicom::group_files(files);
+        let dir = dicom_save_dir(root);
+        let fallback = !dir.as_ref().is_some_and(|d| writable(d));
+        // Two series with the same number and description (two studies in
+        // one folder) keep apart by a hash of their UID.
+        let mut stems: BTreeMap<String, usize> = BTreeMap::new();
+        for s in &series {
+            *stems.entry(s.file_stem()).or_default() += 1;
+        }
+        for s in &mut series {
+            s.save = match (&dir, fallback) {
+                (Some(dir), false) => {
+                    let mut stem = s.file_stem();
+                    if stems[&stem] > 1 {
+                        stem.push_str(&format!("_{}", s.uid_tag()));
+                    }
+                    dir.join(format!("{stem}_desc-{PIPELINE}_dseg.nii.gz"))
+                }
+                _ => s.legacy_save_path(),
+            };
+        }
+        let mut images: Vec<_> = series
             .into_iter()
             .map(|series| {
                 let path = series.files[0].clone();
                 let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-                let group = rel
-                    .parent()
-                    .map_or_else(String::new, |p| p.display().to_string());
-                let saved = series.save_path();
+                let legacy = series.legacy_save_path();
+                let saved = if series.save.is_file() {
+                    Some(series.save.clone())
+                } else {
+                    legacy.is_file().then_some(legacy)
+                };
                 let segmentations = saved
-                    .is_file()
-                    .then(|| Segmentation {
-                        path: saved,
-                        label: "voxelbase".into(),
+                    .map(|path| Segmentation {
+                        path,
+                        label: PIPELINE.into(),
                         ours: true,
                         score: 0,
                     })
@@ -459,20 +827,37 @@ impl Workspace {
                     },
                     subject: String::new(),
                     session: String::new(),
-                    group,
+                    group: series.study.label(),
                     bytes: series.bytes,
+                    class: if series.mosaic {
+                        Class::Series4d
+                    } else {
+                        Class::Volume
+                    },
                     dicom: Some(series),
                     segmentations,
+                    source: Source::Dicom,
                 }
             })
             .collect();
         images.sort_by(|a, b| {
-            (&a.group, &a.name.stem, &a.rel).cmp(&(&b.group, &b.name.stem, &b.rel))
+            let key = |e: &Entry| {
+                let s = e.dicom.as_ref().unwrap();
+                (
+                    s.study.date.clone(),
+                    s.study.uid.clone(),
+                    s.number.unwrap_or(i32::MAX),
+                    s.echo,
+                    e.name.stem.clone(),
+                )
+            };
+            key(a).cmp(&key(b))
         });
         Self {
             root: root.to_path_buf(),
             kind: Kind::Dicom,
             images,
+            skipped,
         }
     }
 
@@ -489,9 +874,8 @@ impl Workspace {
             return dicom;
         }
         workspace.images.extend(dicom.images);
-        workspace.images.sort_by(|a, b| {
-            (&a.group, &a.name.stem, &a.rel).cmp(&(&b.group, &b.name.stem, &b.rel))
-        });
+        workspace.skipped += dicom.skipped;
+        sort_entries(&mut workspace.images);
         workspace
     }
 
@@ -518,10 +902,20 @@ impl Workspace {
             Self::scan(&workspace_root(path))
         };
         let entry = if directory {
-            ws.images
+            // The subject of the first image still to do, at its default
+            // underlay (formats.md §4A).
+            let first = ws
+                .images
                 .iter()
-                .find(|e| e.edited().is_none())
-                .or(ws.images.first())
+                .find(|e| e.source.is_work() && e.edited().is_none())
+                .or(ws.images.iter().find(|e| e.class.opens()));
+            match first {
+                Some(e) if ws.is_bids() && !e.subject.is_empty() => ws
+                    .suggest_underlay(&e.subject)
+                    .map(|i| &ws.images[i])
+                    .or(Some(e)),
+                other => other,
+            }
         } else {
             ws.find(path).map(|index| &ws.images[index])
         };
@@ -562,7 +956,7 @@ impl Workspace {
         let Some(series) = &entry.dicom else {
             return false;
         };
-        if series.save_path() == path {
+        if series.save == path {
             entry.segmentations = vec![Segmentation {
                 path: path.to_path_buf(),
                 label: "voxelbase".into(),
@@ -580,7 +974,7 @@ impl Workspace {
     pub fn title(&self) -> String {
         match &self.kind {
             Kind::Bids { name } => name.clone(),
-            Kind::Folder | Kind::Dicom => self.root.file_name().map_or_else(
+            Kind::Folder | Kind::Dicom | Kind::FreeSurfer => self.root.file_name().map_or_else(
                 || self.root.display().to_string(),
                 |n| n.to_string_lossy().to_string(),
             ),
@@ -618,22 +1012,122 @@ impl Workspace {
         out
     }
 
+    /// The source dots of a subject row, in their fixed order: RAW,
+    /// FREESURFER, pipelines (fMRIPrep…), DICOM, VOXELBASE (our edits).
+    pub fn sources(&self, subject: &str) -> [bool; 5] {
+        let mut on = [false; 5];
+        for e in self.images.iter().filter(|e| e.subject == subject) {
+            match e.source {
+                Source::Raw => on[0] = true,
+                Source::FreeSurfer => on[1] = true,
+                Source::Pipeline(_) => on[2] = true,
+                Source::Dicom => on[3] = true,
+                Source::Loose => {}
+            }
+            if e.edited().is_some() {
+                on[4] = true;
+            }
+        }
+        on
+    }
+
+    /// The image a subject opens on: the raw anatomical image with the
+    /// finest voxels (T1w first on a tie), else FreeSurfer's T1, else its
+    /// first image that opens (ffs_viewer's `suggest_underlay`).
+    pub fn suggest_underlay(&self, subject: &str) -> Option<usize> {
+        const ANAT: [&str; 6] = ["T1w", "MP2RAGE", "UNIT1", "T2w", "FLAIR", "PDw"];
+        let voxel = |e: &Entry| {
+            vb_core::nifti::read_header(&e.path)
+                .map(|h| h.pixdim[0] * h.pixdim[1] * h.pixdim[2])
+                .unwrap_or(f64::INFINITY)
+        };
+        let anat: Vec<usize> = (0..self.images.len())
+            .filter(|&i| {
+                let e = &self.images[i];
+                e.subject == subject
+                    && e.source == Source::Raw
+                    && e.class == Class::Volume
+                    && (e.group == "anat"
+                        || e.name.suffix.as_deref().is_some_and(|s| ANAT.contains(&s)))
+            })
+            .collect();
+        let rank = |i: usize| {
+            let e = &self.images[i];
+            let s = e.name.suffix.as_deref().unwrap_or("");
+            (ANAT.iter().position(|a| *a == s).unwrap_or(ANAT.len()), i)
+        };
+        let best = anat.iter().copied().min_by(|&a, &b| {
+            voxel(&self.images[a])
+                .total_cmp(&voxel(&self.images[b]))
+                .then(rank(a).cmp(&rank(b)))
+        });
+        best.or_else(|| {
+            self.images.iter().position(|e| {
+                e.subject == subject && e.source == Source::FreeSurfer && e.name.stem == "T1"
+            })
+        })
+        .or_else(|| {
+            self.images
+                .iter()
+                .position(|e| e.subject == subject && e.class.opens())
+        })
+    }
+
+    /// Assign an UNASSIGNED entry to a subject (BIDS): remembered in
+    /// `derivatives/voxelbase/subjects.tsv`. Never from DICOM patient data.
+    pub fn link_subject(&mut self, i: usize, subject: &str) -> std::io::Result<()> {
+        let file = self
+            .root
+            .join("derivatives")
+            .join(PIPELINE)
+            .join("subjects.tsv");
+        let rel = self.images[i].rel.clone();
+        let mut links = read_subject_links(&self.root);
+        links.insert(rel, subject.to_string());
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut text = String::from("path\tsubject\n");
+        for (p, s) in &links {
+            text.push_str(&format!("{}\tsub-{s}\n", p.display()));
+        }
+        std::fs::write(&file, text)?;
+        self.images[i].subject = subject.to_string();
+        sort_entries(&mut self.images);
+        Ok(())
+    }
+
+    /// Subjects in natural order.
+    pub fn subjects(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for e in &self.images {
+            if !e.subject.is_empty() && !out.contains(&e.subject) {
+                out.push(e.subject.clone());
+            }
+        }
+        out.sort_by(|a, b| natural_cmp(a, b));
+        out
+    }
+
     /// (images, with any segmentation, with our edits).
+    /// Counted over the work (raw, DICOM, loose images), not pipeline
+    /// outputs or FreeSurfer files.
     pub fn progress(&self) -> (usize, usize, usize) {
-        let segmented = self
+        let work: Vec<&Entry> = self
             .images
             .iter()
-            .filter(|e| !e.segmentations.is_empty())
-            .count();
-        let edited = self.images.iter().filter(|e| e.edited().is_some()).count();
-        (self.images.len(), segmented, edited)
+            .filter(|e| e.source.is_work() && e.class.opens())
+            .collect();
+        let segmented = work.iter().filter(|e| !e.segmentations.is_empty()).count();
+        let edited = work.iter().filter(|e| e.edited().is_some()).count();
+        (work.len(), segmented, edited)
     }
 
     /// Where edits of image `i` are saved.
     pub fn save_target(&self, i: usize) -> PathBuf {
         let e = &self.images[i];
         if let Some(series) = &e.dicom {
-            return series.save_path();
+            return series.save.clone();
         }
         if let Some(s) = e.edited() {
             return s.path.clone();
@@ -675,6 +1169,200 @@ impl Workspace {
             e.path
                 .with_file_name(format!("{}_{PIPELINE}_dseg.nii.gz", e.name.stem))
         }
+    }
+}
+
+/// Manual subject links of a BIDS dataset: relative path → subject
+/// (without `sub-`).
+fn read_subject_links(root: &Path) -> BTreeMap<PathBuf, String> {
+    let file = root.join("derivatives").join(PIPELINE).join("subjects.tsv");
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return BTreeMap::new();
+    };
+    text.lines()
+        .skip(1)
+        .filter_map(|l| {
+            let (p, s) = l.split_once('\t')?;
+            Some((
+                PathBuf::from(p),
+                s.trim().trim_start_matches("sub-").to_string(),
+            ))
+        })
+        .collect()
+}
+
+/// Immediate subdirectories, in natural order.
+fn subdirs(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir() && !dir_name(p).starts_with('.'))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| natural_cmp(&dir_name(a), &dir_name(b)));
+    out
+}
+
+fn dir_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+/// The files of one FreeSurfer subject directory as entries: volumes in
+/// `mri/` (open), surfaces, per-vertex maps and annotations in `surf/` and
+/// `label/` (added as layers). Groups: `MRI`, `SURF · LH`, `SURF · RH`,
+/// `MAPS`. `sub` is the BIDS subject it belongs to, or empty.
+pub fn freesurfer_entries(root: &Path, dir: &Path, sub: &str) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut add = |path: PathBuf, title: String, group: &str, class: Class| {
+        let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+        out.push(Entry {
+            rel: path.strip_prefix(root).unwrap_or(&path).to_path_buf(),
+            name: Name {
+                stem: title,
+                ..Name::default()
+            },
+            subject: sub.to_string(),
+            session: String::new(),
+            group: group.to_string(),
+            bytes,
+            dicom: None,
+            segmentations: Vec::new(),
+            source: Source::FreeSurfer,
+            class,
+            path,
+        });
+    };
+    for v in [
+        "T1",
+        "orig",
+        "brain",
+        "brainmask",
+        "norm",
+        "aseg",
+        "aparc+aseg",
+        "wm",
+    ] {
+        for ext in ["mgz", "mgh"] {
+            let p = dir.join(format!("mri/{v}.{ext}"));
+            if p.is_file() {
+                let class = if v.contains("aseg") || v == "wm" {
+                    Class::Label
+                } else {
+                    Class::Volume
+                };
+                add(p, v.to_string(), "MRI", class);
+                break;
+            }
+        }
+    }
+    for hemi in ["lh", "rh"] {
+        let group = if hemi == "lh" {
+            "SURF · LH"
+        } else {
+            "SURF · RH"
+        };
+        for s in ["white", "pial", "inflated", "sphere", "smoothwm"] {
+            let p = dir.join(format!("surf/{hemi}.{s}"));
+            if p.is_file() {
+                add(p, format!("{hemi}.{s}"), group, Class::Surface);
+            }
+        }
+    }
+    for hemi in ["lh", "rh"] {
+        for m in ["thickness", "curv", "sulc", "area"] {
+            let p = dir.join(format!("surf/{hemi}.{m}"));
+            if p.is_file() {
+                add(p, format!("{hemi}.{m}"), "MAPS", Class::SurfaceMap);
+            }
+        }
+        for a in ["aparc", "aparc.a2009s", "aparc.DKTatlas"] {
+            let p = dir.join(format!("label/{hemi}.{a}.annot"));
+            if p.is_file() {
+                add(p, format!("{hemi}.{a}"), "MAPS", Class::Label);
+            }
+        }
+    }
+    out
+}
+
+/// FreeSurfer groups keep their own order: MRI, SURF · LH, SURF · RH, MAPS.
+fn fs_group_rank(e: &Entry) -> usize {
+    if e.source != Source::FreeSurfer {
+        return 0;
+    }
+    ["MRI", "SURF · LH", "SURF · RH", "MAPS"]
+        .iter()
+        .position(|g| *g == e.group)
+        .unwrap_or(4)
+}
+
+/// Subject, session, source, group, then natural name order.
+fn sort_entries(images: &mut [Entry]) {
+    images.sort_by(|a, b| {
+        // UNASSIGNED (no subject) after the subjects.
+        (a.subject.is_empty().cmp(&b.subject.is_empty()))
+            .then(natural_cmp(&a.subject, &b.subject))
+            .then(natural_cmp(&a.session, &b.session))
+            .then(a.source.cmp(&b.source))
+            .then(fs_group_rank(a).cmp(&fs_group_rank(b)))
+            .then(natural_cmp(&a.group, &b.group))
+            .then_with(|| match (&a.dicom, &b.dicom) {
+                (Some(x), Some(y)) => (x.study.date.as_str(), x.number.unwrap_or(i32::MAX), x.echo)
+                    .cmp(&(y.study.date.as_str(), y.number.unwrap_or(i32::MAX), y.echo)),
+                _ => std::cmp::Ordering::Equal,
+            })
+            .then(natural_cmp(&a.name.stem, &b.name.stem))
+            .then(a.rel.cmp(&b.rel))
+    });
+}
+
+/// Where edits of a DICOM folder go (formats.md §4F): DICOM inside a BIDS
+/// `sourcedata/sub-XX[/ses-YY]` saves as that subject's derivative;
+/// otherwise beside the folder, `P0142/` → `P0142-voxelbase/`.
+pub fn dicom_save_dir(root: &Path) -> Option<PathBuf> {
+    if let Some(bids) = find_bids_root(root)
+        && let Ok(rel) = root.strip_prefix(&bids)
+    {
+        let parts: Vec<String> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_string())
+            .collect();
+        if parts.first().map(String::as_str) == Some("sourcedata")
+            && let Some(sub) = parts.get(1).filter(|s| s.starts_with("sub-"))
+        {
+            let mut dir = bids.join("derivatives").join(PIPELINE).join(sub);
+            if let Some(ses) = parts.get(2).filter(|s| s.starts_with("ses-")) {
+                dir = dir.join(ses);
+            }
+            return Some(dir);
+        }
+    }
+    let name = root.file_name()?.to_string_lossy().to_string();
+    Some(root.with_file_name(format!("{name}-{PIPELINE}")))
+}
+
+/// Whether files can be written into `dir` (or, if it does not exist yet,
+/// into the nearest existing folder above it). Probes with a file that is
+/// removed at once.
+pub fn writable(dir: &Path) -> bool {
+    let Some(existing) = dir.ancestors().find(|d| d.is_dir()) else {
+        return false;
+    };
+    let probe = existing.join(format!(".{PIPELINE}-write-{}", std::process::id()));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
     }
 }
 
@@ -829,9 +1517,23 @@ mod tests {
                 name: "7T laminar".into()
             }
         );
-        // Raw images only: no derivatives, sourcedata or hidden folders.
-        let titles: Vec<String> = ws.images.iter().map(|e| e.title()).collect();
-        assert_eq!(titles, ["T1w", "MP2RAGE · inv-2", "T1w", "T1w"]);
+        // Raw images in natural order; fMRIPrep's image under its
+        // pipeline; no sourcedata NIfTI or hidden folders.
+        let raw: Vec<String> = ws
+            .images
+            .iter()
+            .filter(|e| e.source == Source::Raw)
+            .map(|e| e.title())
+            .collect();
+        assert_eq!(raw, ["MP2RAGE · inv-2", "T1w", "T1w", "T1w"]);
+        let prep: Vec<&Entry> = ws
+            .images
+            .iter()
+            .filter(|e| e.source == Source::Pipeline("fmriprep".into()))
+            .collect();
+        assert_eq!(prep.len(), 1);
+        assert_eq!(prep[0].subject, "01");
+        assert!(ws.images.iter().all(|e| !e.rel.starts_with(".git")));
         let groups = ws.groups();
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].0, "01");
@@ -844,7 +1546,11 @@ mod tests {
         );
         assert!(e.edited().is_some());
         // fmriprep aseg belongs to both sub-01 ses-1 images, not to sub-02.
-        let s1: Vec<_> = ws.images.iter().filter(|e| e.subject == "01").collect();
+        let s1: Vec<_> = ws
+            .images
+            .iter()
+            .filter(|e| e.subject == "01" && e.source == Source::Raw)
+            .collect();
         assert!(
             s1.iter()
                 .all(|e| e.segmentations.len() == 1 && !e.segmentations[0].ours)
@@ -1000,6 +1706,234 @@ mod tests {
             .find(|e| e.rel == Path::new("a/uni.nii.gz"))
             .unwrap();
         assert!(uni.default_segmentation().unwrap().ours);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn dicom_folders_list_series_by_study_and_save_beside_the_folder() {
+        use crate::dicom::testdata::{Slice, stack, write};
+        let base = tmp("dicom");
+        let root = base.join("P0142");
+        stack(&root.join("a"), "1.2.3.10", 10, "bold_run");
+        stack(&root.join("b"), "1.2.3.2", 2, "t1_mprage_sag");
+        // Two echoes in one series become two rows.
+        for (i, echo) in [(0, 1), (1, 1), (2, 2), (3, 2)] {
+            write(
+                &root.join(format!("me_{i}.dcm")),
+                &Slice {
+                    series: "1.2.3.5",
+                    number: 5,
+                    description: "gre_me",
+                    echo: Some(echo),
+                    z: (i % 2) as f64,
+                    instance: i + 1,
+                    ..Slice::default()
+                },
+            );
+        }
+        // Slices in two planes.
+        for (i, o) in ["1\\0\\0\\0\\1\\0", "1\\0\\0\\0\\0\\1"]
+            .into_iter()
+            .enumerate()
+        {
+            write(
+                &root.join(format!("loc_{i}.dcm")),
+                &Slice {
+                    series: "1.2.3.1",
+                    number: 1,
+                    description: "localizer",
+                    orientation: o,
+                    instance: i as i32 + 1,
+                    ..Slice::default()
+                },
+            );
+        }
+        // Two volumes at the same positions.
+        for i in 0..4 {
+            write(
+                &root.join(format!("dup_{i}.dcm")),
+                &Slice {
+                    series: "1.2.3.7",
+                    number: 7,
+                    description: "two_volumes",
+                    z: (i % 2) as f64,
+                    instance: i + 1,
+                    ..Slice::default()
+                },
+            );
+        }
+        write(
+            &root.join("rgb.dcm"),
+            &Slice {
+                series: "1.2.3.9",
+                number: 9,
+                description: "screenshot",
+                color: true,
+                ..Slice::default()
+            },
+        );
+        write(
+            &root.join("report.dcm"),
+            &Slice {
+                series: "1.2.3.99",
+                image: false,
+                ..Slice::default()
+            },
+        );
+        let ws = Workspace::scan_folder(&root);
+        assert_eq!(ws.kind, Kind::Dicom);
+        assert_eq!(ws.skipped, 1);
+        let titles: Vec<&str> = ws.images.iter().map(|e| e.name.stem.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "1 localizer",
+                "2 t1_mprage_sag",
+                "5 gre_me · E1",
+                "5 gre_me · E2",
+                "7 two_volumes",
+                "9 screenshot",
+                "10 bold_run"
+            ]
+        );
+        assert!(
+            ws.images
+                .iter()
+                .all(|e| e.group == "STUDY · 2024-03-18 · Brain")
+        );
+        let issue = |t: &str| {
+            ws.images
+                .iter()
+                .find(|e| e.name.stem == t)
+                .and_then(|e| e.dicom.as_ref().unwrap().issue.as_ref())
+                .map(|i| i.word)
+        };
+        assert_eq!(issue("1 localizer"), Some("MIXED PLANES"));
+        assert_eq!(issue("7 two_volumes"), Some("OVERLAPPING"));
+        assert_eq!(issue("9 screenshot"), Some("UNSUPPORTED"));
+        assert_eq!(issue("2 t1_mprage_sag"), None);
+        assert_eq!(issue("5 gre_me · E2"), None);
+        let t1 = ws
+            .images
+            .iter()
+            .position(|e| e.name.stem == "2 t1_mprage_sag")
+            .unwrap();
+        let series = ws.images[t1].dicom.as_ref().unwrap();
+        assert_eq!(series.geometry(), "3 SL · 1.0");
+        assert_eq!(
+            ws.save_target(t1),
+            base.join("P0142-voxelbase/002_t1_mprage_sag_desc-voxelbase_dseg.nii.gz")
+        );
+        // Patient information never reaches anything the interface shows.
+        for e in &ws.images {
+            let s = e.dicom.as_ref().unwrap();
+            for text in [&e.name.stem, &e.group, &s.title, &s.description] {
+                assert!(!text.contains("Doe") && !text.contains("Jane"), "{text}");
+            }
+        }
+        // The volume reads, and a save there is found again.
+        let volume = crate::dicom::read(series, |_| {}).unwrap();
+        assert_eq!(volume.dims, vb_core::Dims([4, 4, 3]));
+        touch(&ws.save_target(t1));
+        let again = Workspace::scan_folder(&root);
+        assert!(again.images[t1].edited().is_some());
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn dicom_in_bids_sourcedata_saves_as_the_subjects_derivative() {
+        let root = tmp("dicom-bids");
+        touch(&root.join("dataset_description.json"));
+        let dicom = root.join("sourcedata/sub-07/ses-2/dicom");
+        crate::dicom::testdata::stack(&dicom, "1.2.3.4", 4, "t2 space");
+        let ws = Workspace::scan_dicom(&dicom);
+        assert_eq!(
+            ws.save_target(0),
+            root.join("derivatives/voxelbase/sub-07/ses-2/004_t2_space_desc-voxelbase_dseg.nii.gz")
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_subject_gathers_its_sources() {
+        use vb_core::{Affine, Dims, Volume};
+        let root = tmp("subjects");
+        std::fs::write(
+            root.join("dataset_description.json"),
+            r#"{ "Name": "mixed", "BIDSVersion": "1.9.0" }"#,
+        )
+        .unwrap();
+        let vol = |spacing: f64| Volume {
+            dims: Dims([4, 4, 4]),
+            affine: Affine([
+                [spacing, 0.0, 0.0, 0.0],
+                [0.0, spacing, 0.0, 0.0],
+                [0.0, 0.0, spacing, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]),
+            data: vec![1.0f32; 64],
+        };
+        let write = |rel: &str, spacing: f64| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            vb_core::nifti::write_volume(&p, &vol(spacing)).unwrap();
+        };
+        write("sub-01/anat/sub-01_T2w.nii.gz", 0.8);
+        write("sub-01/anat/sub-01_T1w.nii.gz", 1.0);
+        write("sub-02/anat/sub-02_T1w.nii.gz", 1.0);
+        write(
+            "derivatives/fmriprep/sub-02/anat/sub-02_desc-preproc_T1w.nii.gz",
+            1.0,
+        );
+        touch(&root.join("derivatives/voxelbase/sub-02/anat/sub-02_desc-voxelbase_dseg.nii.gz"));
+        for f in [
+            "surf/lh.white",
+            "surf/lh.pial",
+            "surf/lh.thickness",
+            "mri/T1.mgz",
+        ] {
+            touch(&root.join("derivatives/freesurfer/sub-01").join(f));
+        }
+        crate::dicom::testdata::stack(&root.join("sourcedata/sub-01/dicom"), "1.2.3.2", 2, "t1");
+        write("extra/phantom_scan.nii.gz", 1.0);
+        let mut ws = Workspace::scan(&root);
+        // RAW, FREESURFER, pipelines, DICOM, VOXELBASE.
+        assert_eq!(ws.sources("01"), [true, true, false, true, false]);
+        assert_eq!(ws.sources("02"), [true, false, true, false, true]);
+        let fs: Vec<(&str, Class)> = ws
+            .images
+            .iter()
+            .filter(|e| e.source == Source::FreeSurfer)
+            .map(|e| (e.name.stem.as_str(), e.class))
+            .collect();
+        assert_eq!(
+            fs,
+            [
+                ("T1", Class::Volume),
+                ("lh.pial", Class::Surface),
+                ("lh.white", Class::Surface),
+                ("lh.thickness", Class::SurfaceMap)
+            ]
+        );
+        // The finer T2w is the underlay of sub-01 (0.8 mm against 1.0 mm).
+        let u = ws.suggest_underlay("01").unwrap();
+        assert_eq!(ws.images[u].name.suffix.as_deref(), Some("T2w"));
+        // Unassigned until linked by hand; the link is kept.
+        let extra = ws.images.iter().position(|e| e.subject.is_empty()).unwrap();
+        assert_eq!(ws.groups().last().unwrap().0, "");
+        ws.link_subject(extra, "02").unwrap();
+        let again = Workspace::scan(&root);
+        let e = again
+            .images
+            .iter()
+            .find(|e| e.rel == Path::new("extra/phantom_scan.nii.gz"))
+            .unwrap();
+        assert_eq!(e.subject, "02");
+        assert_eq!(again.subjects(), ["01", "02"]);
+        // Opening the dataset opens a subject at its underlay.
+        let (_, target) = Workspace::for_input(&root).unwrap();
+        assert_eq!(target, root.join("sub-01/anat/sub-01_T2w.nii.gz"));
+        assert!(natural_cmp("run-2", "run-10").is_lt());
         std::fs::remove_dir_all(&root).ok();
     }
 }

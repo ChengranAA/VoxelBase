@@ -129,55 +129,112 @@ impl Series {
         let done = dir.join("done");
         if !done.exists() {
             std::fs::create_dir_all(&dir).map_err(|e| err(&e))?;
-            Self::convert(path, &dir, &h, &mut progress).map_err(|e| err(&e))?;
+            let io = |e: vb_core::nifti::NiftiError| std::io::Error::other(e.to_string());
+            let mut r = vb_core::nifti::SliceReader::open(path, 0)
+                .map_err(io)
+                .map_err(|e| err(&e))?;
+            let nz = h.dims.0[2];
+            Self::convert(&dir, n, h.dims.len(), &mut progress, |_| {
+                let mut frame = Vec::with_capacity(h.dims.len());
+                while r.next_z() < nz {
+                    frame.extend(r.read_slices(8).map_err(io)?);
+                }
+                r.next_frame();
+                Ok(frame)
+            })
+            .map_err(|e| err(&e))?;
             std::fs::write(&done, b"").map_err(|e| err(&e))?;
         }
         progress(1.0);
-        let vol = |name: &str| -> Result<Volume<f32>, String> {
+        Self::load(&dir, path, h.dims, h.affine, n, tr).map_err(|e| err(&e))
+    }
+
+    /// A Siemens mosaic run (one volume per DICOM file) as a series:
+    /// decoded and converted once into the cache, like a 4D NIfTI.
+    pub fn open_mosaic(
+        series: &crate::dicom::Series,
+        cache_root: Option<&Path>,
+        mut progress: impl FnMut(f64),
+    ) -> Result<Series, String> {
+        let m = crate::dicom::mosaic::MosaicSeries::open(&series.files)?;
+        let first = &series.files[0];
+        let err = |e: &dyn std::fmt::Display| format!("{}: {e}", first.display());
+        let mut key = 0xcbf2_9ce4_8422_2325u64;
+        for f in &series.files {
+            let canon = std::fs::canonicalize(f).unwrap_or_else(|_| f.clone());
+            key = fnv(canon.to_string_lossy().as_bytes(), key);
+            let len = std::fs::metadata(f).map_or(0, |m| m.len());
+            key = fnv(&len.to_le_bytes(), key);
+        }
+        let root = cache_root
+            .map(Path::to_path_buf)
+            .unwrap_or_else(vb_store::default_cache_dir);
+        let dir = root.join("series").join(format!("{key:016x}"));
+        let (dims, affine, n) = (m.dims(), m.affine(), m.frame_count());
+        let tr = m.tr_seconds().filter(|t| *t > 0.0).unwrap_or(1.0);
+        let done = dir.join("done");
+        if !done.exists() {
+            std::fs::create_dir_all(&dir).map_err(|e| err(&e))?;
+            Self::convert(&dir, n, dims.len(), &mut progress, |i| {
+                m.frame(i).map(|v| v.data).map_err(std::io::Error::other)
+            })
+            .map_err(|e| err(&e))?;
+            std::fs::write(&done, b"").map_err(|e| err(&e))?;
+        }
+        progress(1.0);
+        Self::load(&dir, first, dims, affine, n, tr).map_err(|e| err(&e))
+    }
+
+    fn load(
+        dir: &Path,
+        source: &Path,
+        dims: vb_core::Dims,
+        affine: Affine,
+        n: usize,
+        tr: f64,
+    ) -> std::io::Result<Series> {
+        let vol = |name: &str| -> std::io::Result<Volume<f32>> {
             Ok(Volume {
-                dims: h.dims,
-                affine: h.affine,
-                data: read_f32s(&dir.join(name)).map_err(|e| err(&e))?,
+                dims,
+                affine,
+                data: read_f32s(&dir.join(name))?,
             })
         };
-        let dvars = read_f32s(&dir.join("dvars.f32")).map_err(|e| err(&e))?;
+        let dvars = read_f32s(&dir.join("dvars.f32"))?;
         let spikes = robust_outliers(&dvars);
         Ok(Series {
-            source: path.to_path_buf(),
-            dims: h.dims,
-            affine: h.affine,
+            source: source.to_path_buf(),
+            dims,
+            affine,
             frames: n,
             tr,
             mean: vol("mean.f32")?,
             tsnr: vol("tsnr.f32")?,
             dvars,
             spikes,
-            data: Mutex::new(File::open(dir.join("frames.f32")).map_err(|e| err(&e))?),
+            data: Mutex::new(File::open(dir.join("frames.f32"))?),
         })
     }
 
+    /// Write the frames, mean, tSNR and DVARS of `n` frames of `len`
+    /// voxels, one frame at a time from `next`.
     fn convert(
-        path: &Path,
         dir: &Path,
-        h: &vb_core::nifti::NiftiHeader,
+        n: usize,
+        len: usize,
         progress: &mut impl FnMut(f64),
+        mut next: impl FnMut(usize) -> std::io::Result<Vec<f32>>,
     ) -> std::io::Result<()> {
-        let io = |e: vb_core::nifti::NiftiError| std::io::Error::other(e.to_string());
-        let n = h.frames as usize;
-        let len = h.dims.len();
-        let mut r = vb_core::nifti::SliceReader::open(path, 0).map_err(io)?;
         let mut out = BufWriter::with_capacity(1 << 20, File::create(dir.join("frames.f32"))?);
         let mut sum = vec![0f64; len];
         let mut sq = vec![0f64; len];
         let mut prev: Vec<f32> = Vec::new();
         let mut dvars = Vec::with_capacity(n);
-        let nz = h.dims.0[2];
         for f in 0..n {
-            let mut frame = Vec::with_capacity(len);
-            while r.next_z() < nz {
-                frame.extend(r.read_slices(8).map_err(io)?);
+            let frame = next(f)?;
+            if frame.len() != len {
+                return Err(std::io::Error::other("frame size differs"));
             }
-            r.next_frame();
             for (i, &x) in frame.iter().enumerate() {
                 sum[i] += x as f64;
                 sq[i] += (x as f64) * (x as f64);

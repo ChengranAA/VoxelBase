@@ -114,6 +114,22 @@ impl VoxelBase {
                 ShellCmd::Save => return self.save(cx),
                 ShellCmd::OpenFile => return self.open_file_prompt(cx),
                 ShellCmd::OpenFolder => return self.open_folder(cx),
+                ShellCmd::NextSubject => return self.switch_subject(1, true, cx),
+                ShellCmd::PrevSubject => return self.switch_subject(-1, true, cx),
+                ShellCmd::NextSubjectUnderlay => return self.switch_subject(1, false, cx),
+                ShellCmd::ExportNifti => {
+                    match self.current_entry() {
+                        Some(i) => self.start_export(i, vb_app::export::Format::Gzip, cx),
+                        None => {
+                            let t = self.tr(
+                                "导出需要从文件夹打开的文件",
+                                "Export needs a file opened from a folder",
+                            );
+                            self.show_toast(t.into(), false, cx);
+                        }
+                    }
+                    return;
+                }
                 ShellCmd::PrevImage => return self.step_image(-1, cx),
                 ShellCmd::NextImage => return self.step_image(1, cx),
                 ShellCmd::ToggleFiles => {

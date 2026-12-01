@@ -1487,6 +1487,160 @@ fn buttons_answer_and_toggles_come_back() {
     report(problems);
 }
 
+/// Layers while browsing: a statistical map over the image, the layer card
+/// in the pen card's place, 01 LAYERS and 02 CLUSTER, and the file page.
+#[test]
+fn layers_and_clusters() {
+    if !enabled() {
+        return;
+    }
+    use vb_core::{Affine, Dims, Volume};
+    let dir = scratch("layers");
+    let image = dir.join("sub-01_T1w.nii.gz");
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &img).unwrap();
+    // A coarse z map with two blobs of either sign.
+    let dims = Dims([40, 40, 40]);
+    let mut z = Volume {
+        dims,
+        affine: Affine([
+            [2.4, 0.0, 0.0, -48.0],
+            [0.0, 2.4, 0.0, -48.0],
+            [0.0, 0.0, 2.4, -48.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]),
+        data: vec![0.0f32; dims.len()],
+    };
+    for zz in 0..40u32 {
+        for y in 0..40u32 {
+            for x in 0..40u32 {
+                let d = |c: [f32; 3]| {
+                    let p = [x as f32, y as f32, zz as f32];
+                    (0..3).map(|a| (p[a] - c[a]).powi(2)).sum::<f32>()
+                };
+                let v = 7.0 * (-d([14.0, 20.0, 20.0]) / 18.0).exp()
+                    - 5.0 * (-d([27.0, 22.0, 18.0]) / 12.0).exp();
+                z.set([x, y, zz], v);
+            }
+        }
+    }
+    let stat = dir.join("task-motor_zstat1_with_a_long_contrast_name.nii.gz");
+    vb_core::nifti::write_volume(&stat, &z).unwrap();
+    let mut problems = Vec::new();
+    for (size, lang) in [(1440, 900), (1024, 700)]
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let run = scratch_lang(&format!("layers-{}x{}", size.0, size.1), lang);
+        let app = App::launch(
+            size,
+            &[image.to_str().unwrap(), "--overlay", stat.to_str().unwrap()],
+            &run,
+        );
+        let ctx = format!("layers {}x{} {lang}", size.0, size.1);
+        let d = app.settle();
+        problems.extend(lint(&d, &format!("{ctx} · rest")));
+        if !d.of("Region").any(|p| p.id == "layer-readout") {
+            problems.push(format!("{ctx}: no layer card while browsing"));
+        }
+        for page in ["page-11", "page-12", "page-8"] {
+            if let Some(b) = app.settle().button(page).map(|p| p.b) {
+                let (x, y) = b.centre();
+                let d = app.after(|a| {
+                    a.click(x, y);
+                    a.rest();
+                });
+                problems.extend(lint(&d, &format!("{ctx} · {page}")));
+                if page == "page-12"
+                    && let Some(row) = d.button("cluster-0").map(|p| p.b)
+                {
+                    let (x, y) = row.centre();
+                    let d = app.after(|a| a.click(x, y));
+                    problems.extend(lint(&d, &format!("{ctx} · cluster jump")));
+                }
+            } else {
+                problems.push(format!("{ctx}: no {page} tab"));
+            }
+        }
+        // Layer keys: threshold up, sign, edge, map.
+        let d = app.after(|a| {
+            a.key("t");
+            a.key("s");
+            a.key("a");
+            a.key("c");
+            a.rest();
+        });
+        problems.extend(lint(&d, &format!("{ctx} · after layer keys")));
+    }
+    report(problems);
+}
+
+/// A DICOM folder: series grouped by study, geometry on each row, rows
+/// that cannot be opened in reference grey with one word, a SKIPPED count
+/// and a save location beside the folder.
+#[test]
+fn a_dicom_folder() {
+    if !enabled() {
+        return;
+    }
+    use vb_app::dicom::testdata::{Slice, stack, write};
+    let dir = scratch("dicom");
+    let root = dir.join("P0142");
+    stack(
+        &root.join("t1"),
+        "1.2.3.2",
+        2,
+        "t1_mprage_sag_with_a_rather_long_protocol_name",
+    );
+    stack(&root.join("t2"), "1.2.3.3", 3, "t2_space");
+    for (i, o) in ["1\\0\\0\\0\\1\\0", "1\\0\\0\\0\\0\\1"]
+        .into_iter()
+        .enumerate()
+    {
+        write(
+            &root.join(format!("loc_{i}.dcm")),
+            &Slice {
+                series: "1.2.3.1",
+                number: 1,
+                description: "localizer",
+                orientation: o,
+                instance: i as i32 + 1,
+                ..Slice::default()
+            },
+        );
+    }
+    write(
+        &root.join("report.dcm"),
+        &Slice {
+            series: "1.2.3.99",
+            image: false,
+            ..Slice::default()
+        },
+    );
+    let mut problems = Vec::new();
+    for (size, lang) in [(1440, 900), (1024, 700)]
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let run = scratch_lang(&format!("dicom-{}x{}", size.0, size.1), lang);
+        let app = App::launch(size, &[root.to_str().unwrap()], &run);
+        let ctx = format!("dicom {}x{} {lang}", size.0, size.1);
+        problems.extend(lint(&app.settle(), &format!("{ctx} · rest")));
+        let d = app.after(|a| {
+            a.key("grave");
+            a.rest();
+        });
+        problems.extend(lint(&d, &format!("{ctx} · navigator")));
+        if let Some(row) = d.of("Button").find(|p| p.id == "file-0") {
+            let hover = app.after(|a| a.move_to(row.b.x + 20.0, row.b.y + 8.0));
+            problems.extend(lint(&hover, &format!("{ctx} · issue row hover")));
+        } else {
+            problems.push(format!("{ctx}: no first series row"));
+        }
+    }
+    report(problems);
+}
+
 #[test]
 fn a_bids_folder_and_a_4d_run() {
     if !enabled() {

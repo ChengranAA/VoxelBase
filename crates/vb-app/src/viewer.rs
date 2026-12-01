@@ -131,6 +131,14 @@ pub struct Viewer {
     /// The 3D surface view.
     pub surface: crate::surface::Surface,
     pub(crate) step: f64,
+    /// Image layers over the underlay, bottom first (statistical maps).
+    pub overlays: Vec<crate::overlays::Layer>,
+    /// The layer the layer card, the keys and 02 CLUSTER act on.
+    pub current_overlay: usize,
+    /// MESH layers: surfaces and meshes over the image.
+    pub meshes: Vec<crate::meshes::MeshLayer>,
+    /// Bumped whenever the meshes or their colours change (3D cache).
+    pub meshes_generation: u64,
 }
 
 /// A layer field computing on a worker thread.
@@ -202,6 +210,10 @@ impl Viewer {
             palette_generation: 0,
             label_outbox: Vec::new(),
             surface: crate::surface::Surface::new(dims, affine, center, extent),
+            overlays: Vec::new(),
+            current_overlay: 0,
+            meshes: Vec::new(),
+            meshes_generation: 0,
             seg: Replica::new(1, labels),
             image,
             cursor,
@@ -946,6 +958,20 @@ impl Viewer {
             }
             let view = self.view(plane, r);
             let mut img = render(&view);
+            let shown: Vec<_> = self
+                .overlays
+                .iter()
+                .filter(|l| l.visible && !l.missing)
+                .map(|l| l.overlay())
+                .collect();
+            if !shown.is_empty() {
+                vb_render::composite(&mut img, &view, &shown);
+            }
+            for m in &self.meshes {
+                if m.visible && m.in_slices && m.placed() {
+                    m.draw(&view, &mut img);
+                }
+            }
             self.draw_conflicts(plane, &view, &mut img, &conflicts);
             self.draw_lasso(plane, &mut img);
             self.draw_notes(plane, &view, &mut img);

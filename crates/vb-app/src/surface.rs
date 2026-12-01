@@ -411,7 +411,7 @@ impl Viewer {
         let started = std::time::Instant::now();
         let c = s.camera;
         let key = Key {
-            generation: s.mesher.generation(),
+            generation: s.mesher.generation() ^ (self.meshes_generation << 40),
             coloring: (s.coloring, s.field_gen ^ (self.palette_generation << 32)),
             camera: [
                 c.target[0],
@@ -444,13 +444,26 @@ impl Viewer {
                 *cache = Some((ckey, cols));
             }
             let cols = &cache.as_ref().unwrap().1;
+            // MESH layers after the label surface.
+            let meshes: Vec<&crate::meshes::MeshLayer> = self
+                .meshes
+                .iter()
+                .filter(|m| m.visible && m.placed())
+                .collect();
+            let n = cols.len();
             let frame = vb_mesh::render(
-                s.mesher.chunks(),
+                s.mesher.chunks().chain(meshes.iter().map(|m| &m.chunk)),
                 &c,
                 rect.w,
                 rect.h,
                 SURFACE_BACKGROUND,
-                |k: usize, _: &vb_mesh::Chunk, i: usize| cols[k][i],
+                |k: usize, _: &vb_mesh::Chunk, i: usize| {
+                    if k < n {
+                        cols[k][i]
+                    } else {
+                        meshes[k - n].vertex_color(i)
+                    }
+                },
             );
             *last = Some((key, frame));
             if !coarse {

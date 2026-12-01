@@ -12,6 +12,7 @@
 //! the meshes of neighbouring bricks agree exactly on shared vertices.
 
 pub mod freesurfer;
+pub mod gifti;
 pub mod import;
 pub mod render;
 pub mod topology;

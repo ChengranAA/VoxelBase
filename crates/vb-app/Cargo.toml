@@ -16,6 +16,7 @@ vb-render = { path = "../vb-render" }
 vb-mesh = { path = "../vb-mesh" }
 rayon.workspace = true
 dicom-object = "0.10"
+dicom-core = "0.10"
 dicom-dictionary-std = "0.10"
 dicom-pixeldata = { version = "0.10", features = ["openjpeg-sys"] }
 sha2 = "0.10"

@@ -14,22 +14,310 @@ use dicom_pixeldata::{PhotometricInterpretation, PixelDecoder};
 use sha2::{Digest, Sha256};
 use vb_core::{Affine, Dims, Volume};
 
+/// The study a series belongs to: the navigator groups series by it.
+/// Holds no patient information.
+#[derive(Debug, Clone, PartialEq, Eq, Default, PartialOrd, Ord)]
+pub struct Study {
+    pub uid: String,
+    /// `YYYY-MM-DD`, or empty.
+    pub date: String,
+    pub description: String,
+}
+
+impl Study {
+    /// Group title: `STUDY · 2024-03-18 · Brain`.
+    pub fn label(&self) -> String {
+        let mut parts = vec!["STUDY".to_string()];
+        parts.extend(
+            [&self.date, &self.description]
+                .into_iter()
+                .filter(|v| !v.is_empty())
+                .cloned(),
+        );
+        parts.join(" · ")
+    }
+}
+
+/// One DICOM series (one echo of it, when it has several), as read from
+/// the file headers alone: what the navigator lists before any pixel is
+/// decoded. Never carries patient information.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Series {
     uid: String,
+    /// `3 t1_mprage_sag`: series number and description.
     pub title: String,
+    pub number: Option<i32>,
+    pub description: String,
+    /// Echo number, when the series has more than one echo.
+    pub echo: Option<i32>,
+    pub study: Study,
+    pub modality: String,
     pub files: Vec<PathBuf>,
     pub bytes: u64,
+    /// Image frames across all files (slices of a stack).
+    pub frames: usize,
+    /// Slice thickness or spacing in micrometres.
+    pub thickness_um: Option<u32>,
+    /// Repetition time in milliseconds.
+    pub tr_ms: Option<u32>,
+    /// Siemens mosaic: each file is one volume of a 4D run.
+    pub mosaic: bool,
+    /// Why the series cannot be read as one volume, if known from headers.
+    pub issue: Option<crate::files::Issue>,
+    /// Where edits of this series are saved (set by the workspace scan).
+    pub save: PathBuf,
 }
 
 impl Series {
-    /// Stable and independent of the input directory, instance filenames,
-    /// and series description. DICOM UIDs identify a series globally.
-    pub(crate) fn save_path(&self) -> PathBuf {
+    /// Former save location (by series UID in the config directory). Edits
+    /// saved there before DICOM edits moved beside the folder still load.
+    pub(crate) fn legacy_save_path(&self) -> PathBuf {
         let key = Sha256::digest(self.uid.as_bytes());
         crate::recent::default_path()
             .with_file_name("dicom-labels")
             .join(format!("{key:x}_voxelbase_dseg.nii.gz"))
+    }
+
+    /// A short hash of the series UID: tells apart series that share a
+    /// number and description.
+    pub(crate) fn uid_tag(&self) -> String {
+        let key = Sha256::digest(self.uid.as_bytes());
+        format!("{key:x}")[..8].to_string()
+    }
+
+    /// File name stem for saves and exports: `003_t1_mprage_sag` (plus
+    /// `_echo-2`). Only letters, digits, `-` and `_`.
+    pub fn file_stem(&self) -> String {
+        let clean: String = self
+            .description
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let clean = clean.trim_matches('_');
+        let mut stem = match (self.number, clean.is_empty()) {
+            (Some(n), false) => format!("{n:03}_{clean}"),
+            (Some(n), true) => format!("{n:03}"),
+            (None, false) => clean.to_string(),
+            (None, true) => format!("series_{}", self.uid_tag()),
+        };
+        if let Some(e) = self.echo {
+            stem.push_str(&format!("_echo-{e}"));
+        }
+        stem
+    }
+
+    /// Geometry for the row: `176 SL · 1.0` (slices, thickness in mm), or
+    /// `240 VOL · TR 2.0` for a mosaic run.
+    pub fn geometry(&self) -> String {
+        if self.mosaic {
+            match self.tr_ms {
+                Some(tr) => format!("{} VOL · TR {:.1}", self.files.len(), tr as f64 / 1000.0),
+                None => format!("{} VOL", self.files.len()),
+            }
+        } else {
+            match self.thickness_um {
+                Some(t) => format!("{} SL · {:.1}", self.frames, t as f64 / 1000.0),
+                None => format!("{} SL", self.frames),
+            }
+        }
+    }
+}
+
+/// Headers of one file, as much as the navigator needs.
+struct Header {
+    uid: String,
+    number: Option<i32>,
+    description: String,
+    echo: Option<i32>,
+    study: Study,
+    modality: String,
+    frames: usize,
+    thickness: Option<f64>,
+    tr: Option<f64>,
+    mosaic: bool,
+    scalar: bool,
+    orientation: Option<[i64; 6]>,
+    position: Option<[i64; 3]>,
+}
+
+fn header(obj: &InMemDicomObject) -> Option<Header> {
+    let uid = string(obj, tags::SERIES_INSTANCE_UID)?;
+    let int = |tag| string(obj, tag).and_then(|v| v.split('\\').next()?.trim().parse::<i32>().ok());
+    let float = |tag| numbers::<1>(obj, tag).map(|[v]| v);
+    let date = string(obj, tags::STUDY_DATE)
+        .filter(|d| d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit()))
+        .map(|d| format!("{}-{}-{}", &d[..4], &d[4..6], &d[6..]))
+        .unwrap_or_default();
+    let frames = int(tags::NUMBER_OF_FRAMES).map_or(1, |n| n.max(1) as usize);
+    let round = |v: f64, scale: f64| (v * scale).round() as i64;
+    Some(Header {
+        uid,
+        number: int(tags::SERIES_NUMBER),
+        description: string(obj, tags::SERIES_DESCRIPTION).unwrap_or_default(),
+        echo: int(tags::ECHO_NUMBERS),
+        study: Study {
+            uid: string(obj, tags::STUDY_INSTANCE_UID).unwrap_or_default(),
+            date,
+            description: string(obj, tags::STUDY_DESCRIPTION).unwrap_or_default(),
+        },
+        modality: string(obj, tags::MODALITY).unwrap_or_default(),
+        frames,
+        thickness: float(tags::SPACING_BETWEEN_SLICES)
+            .or_else(|| float(tags::SLICE_THICKNESS))
+            .map(f64::abs)
+            .filter(|&v| v > 0.0),
+        tr: float(tags::REPETITION_TIME).filter(|&v| v > 0.0),
+        mosaic: string(obj, tags::IMAGE_TYPE)
+            .is_some_and(|v| v.split('\\').any(|part| part.trim() == "MOSAIC")),
+        scalar: string(obj, tags::PHOTOMETRIC_INTERPRETATION)
+            .is_none_or(|p| p == "MONOCHROME2" || p == "MONOCHROME1")
+            && int(tags::SAMPLES_PER_PIXEL).is_none_or(|n| n == 1),
+        orientation: numbers::<6>(obj, tags::IMAGE_ORIENTATION_PATIENT)
+            .map(|o| o.map(|v| round(v, 1e3))),
+        position: numbers::<3>(obj, tags::IMAGE_POSITION_PATIENT).map(|p| p.map(|v| round(v, 1e2))),
+    })
+}
+
+/// Group DICOM files into series from their headers alone. Returns the
+/// series (one per echo) and how many files were skipped because they hold
+/// no image (reports, raw data, unreadable files).
+pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
+    struct Group {
+        first: Header,
+        files: Vec<PathBuf>,
+        bytes: u64,
+        frames: usize,
+        scalar: bool,
+        orientations: std::collections::BTreeSet<[i64; 6]>,
+        positions: std::collections::BTreeSet<[i64; 3]>,
+        located: usize,
+    }
+    let mut groups: BTreeMap<(String, Option<i32>), Group> = BTreeMap::new();
+    let mut skipped = 0;
+    for (path, bytes) in files {
+        let Ok(obj) = OpenFileOptions::new()
+            .read_until(tags::PIXEL_DATA)
+            .open_file(&path)
+        else {
+            skipped += 1;
+            continue;
+        };
+        if obj.element(tags::ROWS).is_err() || obj.element(tags::COLUMNS).is_err() {
+            skipped += 1;
+            continue;
+        }
+        let Some(h) = header(&obj) else {
+            skipped += 1;
+            continue;
+        };
+        let key = (h.uid.clone(), h.echo);
+        let g = groups.entry(key).or_insert_with(|| Group {
+            first: Header {
+                orientation: None,
+                position: None,
+                ..h.clone_meta()
+            },
+            files: Vec::new(),
+            bytes: 0,
+            frames: 0,
+            scalar: true,
+            orientations: Default::default(),
+            positions: Default::default(),
+            located: 0,
+        });
+        g.files.push(path);
+        g.bytes = g.bytes.saturating_add(bytes);
+        g.frames += h.frames;
+        g.scalar &= h.scalar;
+        if h.frames == 1 {
+            if let Some(o) = h.orientation {
+                g.orientations.insert(o);
+            }
+            if let Some(p) = h.position {
+                g.positions.insert(p);
+                g.located += 1;
+            }
+        }
+    }
+    // Echoes become separate rows only when a series has several.
+    let mut echoes: BTreeMap<String, usize> = BTreeMap::new();
+    for (uid, _) in groups.keys() {
+        *echoes.entry(uid.clone()).or_default() += 1;
+    }
+    let series = groups
+        .into_values()
+        .map(|g| {
+            let h = g.first;
+            let multi = echoes.get(&h.uid).copied().unwrap_or(1) > 1;
+            let echo = h.echo.filter(|_| multi);
+            let single = g.frames == g.files.len();
+            let issue = if !g.scalar {
+                Some(crate::files::Issue::unsupported_color())
+            } else if h.mosaic {
+                None
+            } else if g.orientations.len() > 1 {
+                Some(crate::files::Issue::mixed_planes())
+            } else if single && g.located < g.files.len() {
+                Some(crate::files::Issue::no_geometry())
+            } else if single && g.positions.len() < g.located {
+                Some(crate::files::Issue::overlapping())
+            } else {
+                None
+            };
+            let mut title = match (h.number, h.description.is_empty()) {
+                (Some(n), false) => format!("{n} {}", h.description),
+                (Some(n), true) => format!("SERIES {n}"),
+                (None, false) => h.description.clone(),
+                (None, true) => "DICOM".into(),
+            };
+            if let Some(e) = echo {
+                title.push_str(&format!(" · E{e}"));
+            }
+            Series {
+                uid: h.uid,
+                title,
+                number: h.number,
+                description: h.description,
+                echo,
+                study: h.study,
+                modality: h.modality,
+                files: g.files,
+                bytes: g.bytes,
+                frames: g.frames,
+                thickness_um: h.thickness.map(|t| (t * 1000.0).round() as u32),
+                tr_ms: h.tr.map(|t| t.round() as u32),
+                mosaic: h.mosaic,
+                issue,
+                save: PathBuf::new(),
+            }
+        })
+        .collect();
+    (series, skipped)
+}
+
+impl Header {
+    fn clone_meta(&self) -> Header {
+        Header {
+            uid: self.uid.clone(),
+            number: self.number,
+            description: self.description.clone(),
+            echo: self.echo,
+            study: self.study.clone(),
+            modality: self.modality.clone(),
+            frames: self.frames,
+            thickness: self.thickness,
+            tr: self.tr,
+            mosaic: self.mosaic,
+            scalar: self.scalar,
+            orientation: self.orientation,
+            position: self.position,
+        }
     }
 }
 
@@ -62,35 +350,6 @@ fn string(obj: &InMemDicomObject, tag: Tag) -> Option<String> {
     let value = obj.element(tag).ok()?.to_str().ok()?;
     let text = value.trim_matches([' ', '\0']);
     (!text.is_empty()).then(|| text.to_owned())
-}
-
-pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> Vec<Series> {
-    let mut groups = BTreeMap::new();
-    for (path, bytes) in files {
-        let Ok(obj) = OpenFileOptions::new()
-            .read_until(tags::PIXEL_DATA)
-            .open_file(&path)
-        else {
-            continue;
-        };
-        if obj.element(tags::ROWS).is_err() || obj.element(tags::COLUMNS).is_err() {
-            continue;
-        }
-        let Some(uid) = string(&obj, tags::SERIES_INSTANCE_UID) else {
-            continue;
-        };
-        let series = groups.entry(uid.clone()).or_insert_with(|| Series {
-            uid,
-            title: string(&obj, tags::SERIES_DESCRIPTION)
-                .or_else(|| string(&obj, tags::SERIES_NUMBER).map(|n| format!("SERIES {n}")))
-                .unwrap_or_else(|| "DICOM".into()),
-            files: Vec::new(),
-            bytes: 0,
-        });
-        series.files.push(path);
-        series.bytes = series.bytes.saturating_add(bytes);
-    }
-    groups.into_values().collect()
 }
 
 type Vec3 = [f64; 3];
@@ -364,4 +623,147 @@ fn sort_stack(frames: &mut [Frame]) -> Result<Affine, String> {
         }
     }
     Ok(first.affine(step))
+}
+
+/// Small synthetic DICOM files for tests (unit tests and the UI lint): one
+/// 4×4 MONOCHROME2 slice each. The patient name is set on purpose so tests
+/// can check it never reaches the interface.
+#[doc(hidden)]
+pub mod testdata {
+    use std::path::Path;
+
+    use dicom_core::{DataElement, PrimitiveValue, VR};
+    use dicom_dictionary_std::tags;
+    use dicom_object::{FileMetaTableBuilder, InMemDicomObject};
+
+    pub struct Slice<'a> {
+        pub series: &'a str,
+        pub number: i32,
+        pub description: &'a str,
+        pub echo: Option<i32>,
+        pub orientation: &'a str,
+        pub z: f64,
+        pub instance: i32,
+        pub color: bool,
+        pub image: bool,
+    }
+
+    impl Default for Slice<'_> {
+        fn default() -> Self {
+            Slice {
+                series: "1.2.826.0.1.3680043.2.1",
+                number: 3,
+                description: "t1_mprage_sag",
+                echo: None,
+                orientation: "1\\0\\0\\0\\1\\0",
+                z: 0.0,
+                instance: 1,
+                color: false,
+                image: true,
+            }
+        }
+    }
+
+    pub fn write(path: &Path, s: &Slice) {
+        let mut obj = InMemDicomObject::new_empty();
+        let mut put = |tag, vr, v: PrimitiveValue| {
+            obj.put(DataElement::new(tag, vr, v));
+        };
+        let sop = format!("{}.{}.{}", s.series, s.echo.unwrap_or(0), s.instance);
+        put(
+            tags::SOP_CLASS_UID,
+            VR::UI,
+            "1.2.840.10008.5.1.4.1.1.4".into(),
+        );
+        put(tags::SOP_INSTANCE_UID, VR::UI, sop.as_str().into());
+        put(tags::SERIES_INSTANCE_UID, VR::UI, s.series.into());
+        put(
+            tags::STUDY_INSTANCE_UID,
+            VR::UI,
+            "1.2.826.0.1.3680043.2.9".into(),
+        );
+        put(tags::STUDY_DATE, VR::DA, "20240318".into());
+        put(tags::STUDY_DESCRIPTION, VR::LO, "Brain".into());
+        put(tags::PATIENT_NAME, VR::PN, "Doe^Jane".into());
+        put(tags::MODALITY, VR::CS, "MR".into());
+        put(
+            tags::SERIES_NUMBER,
+            VR::IS,
+            s.number.to_string().as_str().into(),
+        );
+        put(tags::SERIES_DESCRIPTION, VR::LO, s.description.into());
+        put(
+            tags::INSTANCE_NUMBER,
+            VR::IS,
+            s.instance.to_string().as_str().into(),
+        );
+        if let Some(e) = s.echo {
+            put(tags::ECHO_NUMBERS, VR::IS, e.to_string().as_str().into());
+        }
+        put(tags::SLICE_THICKNESS, VR::DS, "1.0".into());
+        put(tags::REPETITION_TIME, VR::DS, "2300".into());
+        put(
+            tags::IMAGE_ORIENTATION_PATIENT,
+            VR::DS,
+            s.orientation.into(),
+        );
+        put(
+            tags::IMAGE_POSITION_PATIENT,
+            VR::DS,
+            format!("0\\0\\{}", s.z).as_str().into(),
+        );
+        put(tags::PIXEL_SPACING, VR::DS, "1\\1".into());
+        if !s.image {
+            let file = obj
+                .with_meta(FileMetaTableBuilder::new().transfer_syntax("1.2.840.10008.1.2.1"))
+                .unwrap();
+            file.write_to_file(path).unwrap();
+            return;
+        }
+        put(tags::ROWS, VR::US, PrimitiveValue::from(4u16));
+        put(tags::COLUMNS, VR::US, PrimitiveValue::from(4u16));
+        put(tags::BITS_ALLOCATED, VR::US, PrimitiveValue::from(16u16));
+        put(tags::BITS_STORED, VR::US, PrimitiveValue::from(16u16));
+        put(tags::HIGH_BIT, VR::US, PrimitiveValue::from(15u16));
+        put(
+            tags::PIXEL_REPRESENTATION,
+            VR::US,
+            PrimitiveValue::from(0u16),
+        );
+        put(
+            tags::SAMPLES_PER_PIXEL,
+            VR::US,
+            PrimitiveValue::from(if s.color { 3u16 } else { 1u16 }),
+        );
+        put(
+            tags::PHOTOMETRIC_INTERPRETATION,
+            VR::CS,
+            if s.color { "RGB" } else { "MONOCHROME2" }.into(),
+        );
+        let n = if s.color { 48 } else { 16 };
+        let pixels: Vec<u16> = (0..n).map(|i| i as u16 + s.instance as u16 * 100).collect();
+        put(tags::PIXEL_DATA, VR::OW, PrimitiveValue::U16(pixels.into()));
+        let file = obj
+            .with_meta(FileMetaTableBuilder::new().transfer_syntax("1.2.840.10008.1.2.1"))
+            .unwrap();
+        file.write_to_file(path).unwrap();
+    }
+
+    /// A clean 3-slice stack of `series` under `dir`.
+    pub fn stack(dir: &Path, series: &str, number: i32, description: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        for i in 0..3 {
+            write(
+                &dir.join(format!("{number}_{i}.dcm")),
+                &Slice {
+                    series,
+                    number,
+                    description,
+                    z: i as f64,
+                    instance: i + 1,
+                    ..Slice::default()
+                },
+            );
+        }
+    }
 }

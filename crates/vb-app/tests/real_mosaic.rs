@@ -9,6 +9,8 @@ use vb_core::Dims;
 #[test]
 #[ignore = "requires the public Siemens Prisma EPI fixtures"]
 fn real_siemens_mosaics() {
+    // The messages below are checked in English.
+    vb_app::i18n::set_english(true);
     let root = PathBuf::from(std::env::var_os("VOXELBASE_MOSAIC_QA").unwrap());
     let ascending = files(&root.join("ep2d_Asc_2"));
     let head_to_foot = files(&root.join("ep2d_Int_HF_5"));
@@ -80,4 +82,27 @@ fn check(files: &[PathBuf], affine: [[f64; 4]; 4], expected: &str) {
         }
     }
     assert_eq!(format!("{:x}", digest.finalize()), expected);
+}
+
+/// The folder view lists a mosaic run as 4D (`6 VOL · TR 3.2`) and opens
+/// it into the timeline with the header's frame count and TR.
+#[test]
+#[ignore = "requires the public Siemens Prisma EPI fixtures"]
+fn real_mosaic_opens_as_a_4d_run() {
+    let root = PathBuf::from(std::env::var_os("VOXELBASE_MOSAIC_QA").unwrap());
+    let ws = vb_app::files::Workspace::scan_dicom(&root.join("ep2d_Asc_2"));
+    assert_eq!(ws.images.len(), 1);
+    let e = &ws.images[0];
+    let s = e.dicom.as_ref().unwrap();
+    assert!(s.mosaic && s.issue.is_none());
+    assert_eq!(s.geometry(), "6 VOL · TR 3.2");
+    assert_eq!(e.class, vb_app::files::Class::Series4d);
+    let cache = std::env::temp_dir().join(format!("vb-mosaic-cache-{}", std::process::id()));
+    let doc =
+        vb_app::open::open_entry(&e.path, Some(e), None, false, Some(&cache), |_| {}).unwrap();
+    let run = doc.series.unwrap();
+    assert_eq!(run.frames, 6);
+    assert!((run.tr - 3.2).abs() < 1e-9);
+    assert_eq!(run.dims, Dims([64, 64, 36]));
+    std::fs::remove_dir_all(&cache).ok();
 }
