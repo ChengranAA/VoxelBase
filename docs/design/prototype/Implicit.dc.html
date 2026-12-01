@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Implicit</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1500px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+<style>
+  .cap { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; }
+  .tag { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; }
+  .card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 8px; background: #0A0A0A; border: 1px solid rgba(255,255,255,0.10); }
+  .card.rec { border-color: rgba(255,255,255,0.35); }
+  .note { font-size: 12px; line-height: 1.55; color: #B1B3B3; }
+  .stage { position: relative; border-radius: 6px; background: #000; border: 1px solid rgba(255,255,255,0.08); padding: 14px; min-height: 200px; box-sizing: border-box; }
+  .row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #D6D8D8; min-height: 28px; padding: 0 8px; border-radius: 4px; }
+  .key { font-family: 'Geist Mono', monospace; font-size: 10px; color: #D6D8D8; border: 1px solid rgba(255,255,255,0.18); border-radius: 3px; padding: 1px 5px; }
+  .mono { font-family: 'Geist Mono', monospace; }
+</style>
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="cap">IMPLICIT · 看法是隐含的，可以组合</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">不给“模式”这个选项；把每件事做成一个顺手的动作，叠起来就是用户自己的看法。</span>
+    </div>
+    <div style="width: 420px" class="note">来自用户 2026-12-01：“模式是 implicit 的，可以组合的，我们提供交互而不只是一个选项。”此前已去掉开始页卡片上的看法行（“模式是 user 自己配的，我们只负责优化交互”）。</div>
+  </header>
+
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">01</span>
+      <span style="font-size: 15px">标题条不再有看法</span>
+      <span class="note" style="color:#9B9D9D">截图里文件名后面那一排 LOOK · ALIGN · COVERAGE · TIME · EDIT。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">NOW · 现在</span></div>
+      <div class="stage"><div style="display:flex;align-items:center;gap:14px;height:34px;padding:0 10px;border-radius:6px;background:#0A0A0A;border:1px solid rgba(255,255,255,0.08)"><span style="font-size:12px;color:#F4F4F4">sub-01_T1w</span><span class="mono" style="font-size:10px;letter-spacing:0.08em;color:#F4F4F4">LOOK</span><span class="mono" style="font-size:10px;letter-spacing:0.08em;color:#858787">ALIGN</span><span class="mono" style="font-size:10px;letter-spacing:0.08em;color:#858787">COVERAGE</span><span class="mono" style="font-size:10px;letter-spacing:0.08em;color:#858787">TIME</span><span class="mono" style="font-size:10px;letter-spacing:0.08em;color:#858787">EDIT</span></div><div class="note" style="margin-top:14px">点一个 = 一整套预设：换显示、换工具、换布局，并把别的关掉。一次只能一种。</div></div>
+      <span class="note">看法是互斥的选项：想“轮廓 + 统计图”就做不到，换一个看法还会把手动调好的布局冲掉。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 只留文件名</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage"><div style="display:flex;align-items:center;gap:14px;height:34px;padding:0 10px;border-radius:6px;background:#0A0A0A;border:1px solid rgba(255,255,255,0.08)"><span style="font-size:12px;color:#F4F4F4">sub-01_T1w</span><span style="flex:1"></span><span class="mono" style="font-size:10px;letter-spacing:0.08em;color:#585A5A">2×2</span></div><div class="note" style="margin-top:14px">叠了什么，就在叠它的地方看、在那里关：分割在 SEG 行，图层在层卡，时间在抽屉。</div></div>
+      <span class="note">标题条回到安静。每一样东西都由它自己的交互打开，彼此独立、可以同时开；没有“当前看法”这个概念。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 一行“叠着的”</span></div>
+      <div class="stage"><div style="display:flex;align-items:center;gap:14px;height:34px;padding:0 10px;border-radius:6px;background:#0A0A0A;border:1px solid rgba(255,255,255,0.08)"><span style="font-size:12px;color:#F4F4F4">sub-01_T1w</span><span class="mono" style="font-size:10px;letter-spacing:0.08em;color:#D6D8D8">OUTLINE ×</span><span class="mono" style="font-size:10px;letter-spacing:0.08em;color:#D6D8D8">ZSTAT ×</span><span class="mono" style="font-size:10px;letter-spacing:0.08em;color:#D6D8D8">COVERAGE ×</span></div><div class="note" style="margin-top:14px">不是选项，是现状：每一项都是已经打开的东西，× 关掉。没有可“选”的空项。</div></div>
+      <span class="note">一眼看到现在叠了几样。但和层卡、SEG 行重复说了一遍，标题条又变忙。</span>
+    </div>
+  </section>
+
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">02</span>
+      <span style="font-size: 15px">每个看法变成一个动作</span>
+      <span class="note" style="color:#9B9D9D">原来的五个预设拆成独立的开关，各自在用到它的地方。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">拆开以后</span></div>
+      <div class="stage"><div style="display:grid;grid-template-columns:78px 1fr;gap:8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06)"><span class="mono" style="font-size:10px;color:#585A5A;text-decoration:line-through">ALIGN</span><span class="note" style="color:#D6D8D8">分割画成轮廓 · <span style="color:#9B9D9D">SEG 行末 <span class="key">填</span>/<span class="key">线</span>/<span class="key">隐</span> 三态；<span class="key">O</span> 循环；按住 <span class="key">`</span> 闪回原图（已有）</span></span></div><div style="display:grid;grid-template-columns:78px 1fr;gap:8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06)"><span class="mono" style="font-size:10px;color:#585A5A;text-decoration:line-through">STATS</span><span class="note" style="color:#D6D8D8">统计图作图层 · <span style="color:#9B9D9D">层卡底部“在旁边”点一下就叠上（已有），阈值就在层卡里</span></span></div><div style="display:grid;grid-template-columns:78px 1fr;gap:8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06)"><span class="mono" style="font-size:10px;color:#585A5A;text-decoration:line-through">COVERAGE</span><span class="note" style="color:#D6D8D8">功能 run 的覆盖 · <span style="color:#9B9D9D">“在旁边”多一行 coverage · N runs，点了作为一个图层叠上；不换布局</span></span></div><div style="display:grid;grid-template-columns:78px 1fr;gap:8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06)"><span class="mono" style="font-size:10px;color:#585A5A;text-decoration:line-through">TIME</span><span class="note" style="color:#D6D8D8">时间序列 · <span style="color:#9B9D9D">打开的是 4D 就有时间抽屉（已有）；<span class="key">T</span> 开合</span></span></div><div style="display:grid;grid-template-columns:78px 1fr;gap:8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06)"><span class="mono" style="font-size:10px;color:#585A5A;text-decoration:line-through">EDIT</span><span class="note" style="color:#D6D8D8">画分割 · <span style="color:#9B9D9D">拿起笔刷就是编辑（已有）：分割自动变填色，放下笔刷回到原来的显示</span></span></div></div>
+      <span class="note">每一行都是已有或很小的交互；动作之间互不清除，也不碰布局。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 只有动作，可以叠</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage"><div style="position:relative;height:150px;border-radius:4px;background:#050505;overflow:hidden">
+ <div style="position:absolute;left:50%;top:50%;width:150px;height:120px;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(ellipse,#3a3a3a,#1a1a1a 70%,#050505 72%)"></div>
+ <div style="position:absolute;left:50%;top:50%;width:110px;height:86px;transform:translate(-50%,-50%);border-radius:50%;border:1px solid #E8E8E8"></div>
+ <div style="position:absolute;left:58%;top:34%;width:26px;height:20px;border-radius:50%;background:rgba(255,120,60,0.75)"></div>
+ <div style="position:absolute;left:22%;top:16%;width:56%;height:44%;border:1px solid rgba(120,200,190,0.6)"></div>
+ <div style="position:absolute;left:8px;bottom:6px" class="cap">OUTLINE + ZSTAT + COVERAGE</div></div><div class="note" style="margin-top:10px">轮廓 + 统计图 + 覆盖同时开；布局仍是用户自己摆的 2×2。</div></div>
+      <span class="note">我们不预设“你来做什么”，只把每件事做顺手。⌘K 里也换成动作（“分割画成轮廓”“叠上覆盖”…），不再有“看法 ›”。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 动作 + 自己存的组合</span></div>
+      <div class="stage"><div style="position:relative;height:150px;border-radius:4px;background:#050505;overflow:hidden">
+ <div style="position:absolute;left:50%;top:50%;width:150px;height:120px;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(ellipse,#3a3a3a,#1a1a1a 70%,#050505 72%)"></div>
+ <div style="position:absolute;left:50%;top:50%;width:110px;height:86px;transform:translate(-50%,-50%);border-radius:50%;border:1px solid #E8E8E8"></div>
+ <div style="position:absolute;left:58%;top:34%;width:26px;height:20px;border-radius:50%;background:rgba(255,120,60,0.75)"></div>
+ <div style="position:absolute;left:22%;top:16%;width:56%;height:44%;border:1px solid rgba(120,200,190,0.6)"></div>
+ <div style="position:absolute;left:8px;bottom:6px" class="cap">我的 · 查对齐</div></div><div class="note" style="margin-top:10px">⌘K “把现在存成…”：命名一套组合，以后一键叠回。</div></div>
+      <span class="note">组合是用户自己配的，名字也是用户起的；我们不出厂任何预设。多一个管理的地方，可以以后再加。</span>
+    </div>
+  </section>
+
+  <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">03</span>
+      <span style="font-size: 15px">记住什么</span>
+      <span class="note" style="color:#9B9D9D">原来每个文件夹记住“上次的看法”。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">NOW · 现在</span></div>
+      <div class="stage"><div class="row" style="border:1px solid rgba(255,255,255,0.12)"><span class="mono" style="font-size:10px;color:#858787">lenses.txt</span><span style="flex:1"></span><span class="mono" style="font-size:10px">real-bids → ALIGN</span></div></div>
+      <span class="note">记一个看法名，打开时套整套预设。</span>
+    </div>
+    <div class="card rec">
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 记住叠了什么</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage"><div class="row" style="border:1px solid rgba(255,255,255,0.12)"><span class="mono" style="font-size:10px;color:#858787">real-bids</span><span style="flex:1"></span><span class="mono" style="font-size:10px">SEG 轮廓 · ZSTAT · 抽屉关</span></div></div>
+      <span class="note">每个文件夹记住上次叠着的东西（分割显示方式、哪些图层、抽屉开合），打开时原样叠回；从不因此去开另一个文件。</span>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 什么都不记</span></div>
+      <div class="stage"><div class="row" style="border:1px solid rgba(255,255,255,0.12)"><span class="mono" style="font-size:10px;color:#858787">real-bids</span><span style="flex:1"></span><span class="mono" style="font-size:10px;color:#585A5A">只看影像</span></div></div>
+      <span class="note">每次打开都只有影像，一切自己再叠。最干净，但重复的工作要每次重做。</span>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
