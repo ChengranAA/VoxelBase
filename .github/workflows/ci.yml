@@ -1,0 +1,71 @@
+# Every push to main and every pull request: clippy and the tests on Linux,
+# a build on macOS, and the whole UI lint (every test, every size, both
+# languages) under Xvfb. The whole lint used to run before each push
+# (tools/hooks/pre-push); it runs here now, and the hook only runs the
+# tests a change touches.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  linux:
+    name: Linux · clippy + tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages (GPUI, lavapipe for the GPU tests)
+        run: sudo tools/ci/apt.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: tests
+        run: cargo test --workspace
+
+  macos:
+    name: macOS · clippy
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy (builds everything, tests included)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+  ui-lint:
+    name: UI lint · every test, every size
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages (GPUI, Xvfb, xdotool, ImageMagick, CJK fonts)
+        run: sudo tools/ci/apt.sh --gui
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+      - name: UI lint
+        run: tools/ci/ui-lint.sh
+      - name: Log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-lint-log
+          path: target/ui-lint.log

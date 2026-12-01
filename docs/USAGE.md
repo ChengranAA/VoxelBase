@@ -282,6 +282,15 @@ VOXELBASE_MOSAIC_QA="$qa/In" cargo test -p vb-app --test real_mosaic -- --ignore
 
 ## Build
 
+Every push to `main` and every pull request runs
+[CI](../.github/workflows/ci.yml): clippy (`-D warnings`) and the tests on
+Linux, with the GPU tests on Mesa's lavapipe; clippy on macOS; and the whole
+UI lint, every test at every size in both languages, under Xvfb
+(`tools/ci/ui-lint.sh`). Before a push, the hook in `tools/hooks` (install
+with `git config core.hooksPath tools/hooks`) runs only the UI lint tests
+the pushed commits touch, in Docker; `VB_SKIP_UI_LINT=1` skips it. The
+whole suite locally is `tools/ui-lint/run.sh --all`.
+
 ```sh
 cargo test
 

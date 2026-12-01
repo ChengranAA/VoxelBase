@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Which UI lint tests a change touches (day to day: only those run; the
-whole suite runs before a push, tools/hooks/pre-push).
+whole suite runs in CI, .github/workflows/ci.yml; the pre-push hook runs
+the picked tests of what is pushed, tools/hooks/pre-push).
 
     tools/ui-lint/pick.py [BASE]
 
