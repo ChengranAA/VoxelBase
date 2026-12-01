@@ -3266,3 +3266,118 @@ fn depth_profile_on_the_cortex_page() {
     }
     report(problems);
 }
+
+/// A lat-long sphere as OBJ (scanner mm).
+fn write_sphere(path: &std::path::Path, centre: [f64; 3], r: f64) {
+    let (rows, cols) = (24usize, 48usize);
+    let mut s = String::new();
+    for i in 0..=rows {
+        let th = std::f64::consts::PI * i as f64 / rows as f64;
+        for j in 0..cols {
+            let ph = 2.0 * std::f64::consts::PI * j as f64 / cols as f64;
+            s.push_str(&format!(
+                "v {} {} {}\n",
+                centre[0] + r * th.sin() * ph.cos(),
+                centre[1] + r * th.sin() * ph.sin(),
+                centre[2] + r * th.cos()
+            ));
+        }
+    }
+    for i in 0..rows {
+        for j in 0..cols {
+            let a = i * cols + j + 1;
+            let b = i * cols + (j + 1) % cols + 1;
+            let (c, d) = (a + cols, b + cols);
+            s.push_str(&format!("f {a} {b} {d}\nf {a} {d} {c}\n"));
+        }
+    }
+    std::fs::write(path, s).unwrap();
+}
+
+/// ON SURFACE (board "Depth"): a z map over the phantom with a white and
+/// a pial sphere; the layer card's SURFACE row colours them, a layer
+/// deeper or shallower.
+#[test]
+fn a_map_on_the_surface() {
+    if !enabled() {
+        return;
+    }
+    let dir = scratch("on-surface");
+    let image = dir.join("sub-01_T1w.nii.gz");
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &img).unwrap();
+    let d = img.dims.0.map(|n| (n as f64 - 1.0) / 2.0);
+    let centre = img.affine.apply(d);
+    let mut z = img.clone();
+    let nx = img.dims.0[0];
+    for (i, v) in z.data.iter_mut().enumerate() {
+        *v = (i as u32 % nx) as f32 / nx as f32 * 8.0 - 2.0;
+    }
+    let stat = dir.join("sub-01_task-motor_zstat1.nii.gz");
+    vb_core::nifti::write_volume(&stat, &z).unwrap();
+    let white = dir.join("lh.white.obj");
+    let pial = dir.join("lh.pial.obj");
+    write_sphere(&white, centre, 16.0);
+    write_sphere(&pial, centre, 24.0);
+    let gallery = std::env::var_os("VB_GALLERY").map(PathBuf::from);
+    let mut problems = Vec::new();
+    for (size, lang) in sizes([(1440, 900), (1024, 700)])
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let run = scratch_lang(&format!("surface-{}x{}", size.0, size.1), lang);
+        let ctx = format!("surface {}x{} {lang}", size.0, size.1);
+        let app = App::launch(
+            size,
+            &[
+                image.to_str().unwrap(),
+                "--overlay",
+                stat.to_str().unwrap(),
+                "--mesh",
+                white.to_str().unwrap(),
+                "--mesh",
+                pial.to_str().unwrap(),
+            ],
+            &run,
+        );
+        // The image, the layer and both surfaces come in first.
+        let mut d = app.settle();
+        for _ in 0..20 {
+            if d.button("surface-on").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        problems.extend(lint(&d, &format!("{ctx} · rest")));
+        let Some(b) = d.button("surface-on").map(|p| p.b) else {
+            problems.push(format!("{ctx}: no SURFACE row in the layer card"));
+            continue;
+        };
+        let (x, y) = b.centre();
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        problems.extend(lint(&d, &format!("{ctx} · on surface")));
+        if d.button("surface-shallower").is_none() {
+            problems.push(format!(
+                "{ctx}: white and pial did not pair (no depth steps)"
+            ));
+        }
+        if let Some(b) = d.button("surface-shallower").map(|p| p.b) {
+            let (x, y) = b.centre();
+            let d = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            problems.extend(lint(&d, &format!("{ctx} · a layer shallower")));
+        }
+        if let Some(out) = &gallery {
+            std::fs::create_dir_all(out).unwrap();
+            app.capture()
+                .save_png(out.join(format!("surface-{}x{}-{lang}.png", size.0, size.1)))
+                .unwrap();
+        }
+    }
+    report(problems);
+}

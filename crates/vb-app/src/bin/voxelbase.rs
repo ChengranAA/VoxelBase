@@ -84,6 +84,9 @@ images are saved to derivatives/voxelbase/.
 options:
   -l, --labels FILE      label / rim image on the same grid
       --overlay FILE     a statistical map as a layer over the image
+      --mesh FILE        a surface or mesh as a MESH layer (OBJ / STL in
+                         scanner millimetres; FreeSurfer surfaces placed
+                         by their subject's mri/orig.mgz)
                          (repeatable; any grid)
       --cpu              force the CPU renderer
       --screenshot FILE  capture the start window, or render slices / dot preview to a PNG
@@ -141,6 +144,7 @@ struct Args {
     image: Option<PathBuf>,
     labels: Option<PathBuf>,
     overlays: Vec<PathBuf>,
+    meshes: Vec<PathBuf>,
     cpu: bool,
     phantom: bool,
     dot_preview: bool,
@@ -161,6 +165,7 @@ fn parse_args() -> Result<Args, String> {
         image: None,
         labels: None,
         overlays: Vec::new(),
+        meshes: Vec::new(),
         cpu: false,
         phantom: false,
         dot_preview: false,
@@ -182,6 +187,7 @@ fn parse_args() -> Result<Args, String> {
             "-h" | "--help" => return Err(String::new()),
             "-l" | "--labels" => a.labels = Some(value(&arg)?.into()),
             "--overlay" => a.overlays.push(value(&arg)?.into()),
+            "--mesh" => a.meshes.push(value(&arg)?.into()),
             "--cpu" => a.cpu = true,
             "--phantom" => a.phantom = true, // Internal GUI and rendering tests.
             "--dot-preview" => a.dot_preview = true,
@@ -420,6 +426,12 @@ struct VoxelBase {
     labels_offered: bool,
     /// DEPTH: the patch radius around the crosshair, mm (3, 5 or 10).
     depth_radius: f64,
+    /// ON SURFACE: the current layer coloured onto the surfaces.
+    on_surface: bool,
+    /// ON SURFACE: where between white (0) and pial (1) it is sampled.
+    surface_depth: f32,
+    /// What the surface colours were last made from.
+    surface_key: Option<String>,
     /// The lens on now, one asked for before its file opened, and the
     /// last lens of each folder (board "Flows").
     lens: vb_app::lens::Lens,
@@ -5411,6 +5423,7 @@ impl Render for VoxelBase {
         self.motion.reverted(count, panes, redo);
         // A tool picked up: EDIT, and with no segmentation, the image's own.
         self.follow_tool_into_edit();
+        self.sync_on_surface();
         self.bring_labels();
         if self.motion.reverting().is_some() {
             window.request_animation_frame();
@@ -6344,6 +6357,18 @@ fn main() -> ExitCode {
             Err(e) => eprintln!("warning: {}: {e}", path.display()),
         }
     }
+    for path in &args.meshes {
+        match vb_app::meshes::MeshLayer::open(path) {
+            Ok(mut m) => {
+                if !m.placed() {
+                    m.set_align(vb_app::meshes::Align::File, &viewer.image.affine());
+                }
+                viewer.meshes.push(m);
+                viewer.meshes_generation += 1;
+            }
+            Err(e) => eprintln!("warning: {e}"),
+        }
+    }
     let (image_path, labels_path) = (opened.image, opened.labels);
     // Never block the UI on whole-volume computations.
     viewer.compute_in_background = true;
@@ -6543,6 +6568,9 @@ fn main() -> ExitCode {
                             labels_path,
                             labels_offered: false,
                             depth_radius: 5.0,
+                            on_surface: false,
+                            surface_depth: 0.5,
+                            surface_key: None,
                             lens: Default::default(),
                             pending_lens: None,
                             lens_memory: vb_app::lens::Memory::load(

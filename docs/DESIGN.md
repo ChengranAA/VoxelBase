@@ -687,3 +687,8 @@ StrokeOp {
 - `csv`。
 
 外壳在 `depth_ui.rs`，CORTEX 页内；点阵图用 `ui::field(...).gaps(横, 纵)`。
+
+ON SURFACE：
+- `MeshLayer.projection` 是每个顶点的颜色（None = 阈值下）。`vertex_color` 的优先级：投影 > 注释 > 顶点图 > 灰。
+- `meshes::white_pial` 按 `lh.` / `rh.` 前缀、white / pial 和顶点数配对。`sample_points` 在两者之间按深度线性取样。
+- 外壳 `sync_on_surface` 每帧比较一个键：图层体积指针、样式、深度、表面列表。键变了才重算，并递增 `meshes_generation`。

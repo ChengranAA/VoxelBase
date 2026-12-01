@@ -252,6 +252,13 @@ struct Hit {
     supra: bool,
 }
 
+/// The slice colour of a supra-threshold value under `style` (None at or
+/// below threshold, of the hidden sign, or not finite): what a surface
+/// shows for the same map.
+pub fn supra_color(v: f32, s: &OverlayStyle) -> Option<[u8; 3]> {
+    hit(v, s).filter(|h| h.supra).map(|h| h.rgb)
+}
+
 /// Classify one value under `style`.
 fn hit(v: f32, s: &OverlayStyle) -> Option<Hit> {
     if !v.is_finite() || !s.sign.allows(v) {

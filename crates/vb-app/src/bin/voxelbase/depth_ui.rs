@@ -16,6 +16,116 @@ type Series = Vec<(String, Vec<Bin>)>;
 const ROWS: usize = 13;
 
 impl VoxelBase {
+    /// ON SURFACE: colour the surfaces with the current layer, sampled at
+    /// `surface_depth` between white and pial (or on the surface itself),
+    /// in the slices' colours and threshold; only when something changed.
+    pub(crate) fn sync_on_surface(&mut self) {
+        let v = &self.viewer;
+        let layer = v
+            .overlays
+            .get(v.current_overlay)
+            .filter(|l| self.on_surface && l.visible && !l.missing && !v.meshes.is_empty());
+        let key = layer.map(|l| {
+            let meshes: Vec<String> = v
+                .meshes
+                .iter()
+                .map(|m| format!("{}:{}:{}", m.name, m.vertices(), m.placed()))
+                .collect();
+            format!(
+                "{:p}|{:?}|{:.3}|{}",
+                Arc::as_ptr(&l.volume),
+                l.style,
+                self.surface_depth,
+                meshes.join(",")
+            )
+        });
+        if key == self.surface_key {
+            return;
+        }
+        self.surface_key = key;
+        let colours: Vec<Option<Vec<Option<[u8; 3]>>>> = match layer {
+            Some(l) => (0..v.meshes.len())
+                .map(|k| {
+                    let (points, _) =
+                        vb_app::meshes::sample_points(&v.meshes, k, self.surface_depth);
+                    Some(
+                        points
+                            .iter()
+                            .map(|p| {
+                                l.value_at(*p)
+                                    .and_then(|x| vb_render::supra_color(x, &l.style))
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+            None => vec![None; v.meshes.len()],
+        };
+        for (m, c) in self.viewer.meshes.iter_mut().zip(colours) {
+            m.projection = c;
+        }
+        self.viewer.meshes_generation += 1;
+        self.dirty = true;
+    }
+
+    /// ON SURFACE in the layer card (only with a surface loaded): on or off,
+    /// and the depth, a layer at a time (0 white … 1 pial).
+    pub(crate) fn surface_row(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let v = &self.viewer;
+        if v.meshes.is_empty() {
+            return None;
+        }
+        let paired =
+            (0..v.meshes.len()).any(|k| vb_app::meshes::white_pial(&v.meshes, k).is_some());
+        let step = 1.0 / f32::from(v.layer_params.layers.max(2));
+        let small = |id: &'static str, label: &'static str, delta: f32| {
+            ui::hit(id)
+                .size(px(22.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(line(0.08)))
+                .child(ui::mono(label, 11.0))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.surface_depth = (this.surface_depth + delta).clamp(0.0, 1.0);
+                    this.on_surface = true;
+                    cx.notify();
+                }))
+        };
+        let on = self.on_surface;
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(ui::mono("surface", 10.0).text_color(c(TEXT_4)))
+                .child(
+                    ui::probe_button(ui::switch("surface-on", on), "surface-on").on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.on_surface = !this.on_surface;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(div().flex_1())
+                .when(paired, |d| {
+                    d.child(small("surface-deeper", "−", -step))
+                        .child(
+                            ui::mono(format!("depth {:.2}", self.surface_depth), 10.0)
+                                .text_color(c(if on { TEXT } else { TEXT_3 })),
+                        )
+                        .child(small("surface-shallower", "+", step))
+                })
+                .when(!paired, |d| {
+                    d.child(ui::mono("on the surface", 10.0).text_color(c(TEXT_3)))
+                }),
+        )
+    }
+
     /// Where the profile is taken: the ROI under the crosshair (a mask
     /// layer that is non-zero there), else the grey-matter patch.
     fn depth_region(&self) -> (Region, Option<usize>) {

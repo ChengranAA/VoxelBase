@@ -199,7 +199,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | Formats · 文件格式与被试 | 第二版：被试视图（同一被试的 BIDS / FreeSurfer / fMRIPrep / DICOM / 我们的分割归在一起）、配方换被试、DICOM / FS / 文件夹三种打开方式、08 FILE 页、次级菜单与导出、保存位置（§7.26） | 方向已定，细节待确认 |
 | Flows · 动线与看法 | 打开只带影像，其余“在旁边”；六种看法 LOOK / ALIGN / COVERAGE / STATS / TIME / EDIT；在哪里换看法（§7.27） | 已认可（A、A）；已实现（ALIGN 闪回键待定） |
 | Empty · 三处空白 | 3D 关闭、导航器只有一个文件、04 页没有协作者（§7.6） | 已实现：01 B、02 A；03 维持现状 |
-| Depth · P3 表面与分层 | ON SURFACE（统计图贴到皮层表面，沿 white→pial 取样）、DEPTH（十字线附近皮层的深度剖面，CORTEX 页）、COMPONENTS（MELODIC 成分翻页与 S/N 标注）；三个待决问题；建议顺序 DEPTH → ON SURFACE → COMPONENTS（§7.21）；第二版按分层研究的做法改：选深度取样、ROI 优先、沿皮层柱、阈值前的值 | 第二版已认可（2026-12-01）；DEPTH 已实现，ON SURFACE 待做；COMPONENTS 先不做，以后再议 |
+| Depth · P3 表面与分层 | ON SURFACE（统计图贴到皮层表面，沿 white→pial 取样）、DEPTH（十字线附近皮层的深度剖面，CORTEX 页）、COMPONENTS（MELODIC 成分翻页与 S/N 标注）；三个待决问题；建议顺序 DEPTH → ON SURFACE → COMPONENTS（§7.21）；第二版按分层研究的做法改：选深度取样、ROI 优先、沿皮层柱、阈值前的值 | 第二版已认可（2026-12-01）；DEPTH 与 ON SURFACE 已实现；COMPONENTS 先不做，以后再议 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -654,6 +654,16 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
     - ROI 只认掩模图层，不认分割里的标签：分割里的 ROI 标签会盖掉灰质，那里没有深度。
     - 导出是卡片上的按钮，不是次级菜单。
   - 测试：`vb_app::depth` 单元测试（两岸的平板皮层：剖面随深度单调、不跨岸、ROI 只取掩模内）；`ui_lint::depth_profile_on_the_cortex_page`。
+- P3 · ON SURFACE **已实现（2026-12-01）**：
+  - 层卡在有表面图层时多一行 SURFACE：一个开关，加深度 − 0.50 +，每按一下走一层（1 / 层数）。
+  - 打开后，当前图层按切片同一色图、同一阈值着到 3D 表面上（`vb_render::supra_color`）。阈值以下露出灰色；有 curv 图时露出曲率的深浅两种灰。
+  - 同一半球的 white 和 pial（`lh.white` / `lh.pial`，顶点数相同）都在时，在两者之间按深度取样（`meshes::sample_points`）；只有一个表面时就在表面上取，行里写 “on the surface”。
+  - 阈值、色图、深度或表面一变就重算（`sync_on_surface`，按键值比较，不变不算）。
+  - 新增命令行 `--mesh FILE`：OBJ / STL 按扫描仪毫米放置。
+  - 和画板的差别：
+    - 深度按直线插值（等距），不是等体积；
+    - “选哪个表面”沿用 LAYERS 页每个网格的眼睛开关。
+  - 测试：`meshes` 单元测试（配对、取样、投影优先）；`ui_lint::a_map_on_the_surface`（两个球当 white / pial）。
 
 ### 7.22 数据可视化（设计待确认）
 

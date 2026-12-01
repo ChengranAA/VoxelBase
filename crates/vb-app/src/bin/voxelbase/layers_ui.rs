@@ -496,6 +496,7 @@ impl VoxelBase {
                     .child(div().flex_1())
                     .child(ui::mono(pq, 10.0).pb(px(4.0)).text_color(c(TEXT_2))),
             )
+            .children(self.surface_row(cx))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.open_section = if this.open_section == 11 { 0 } else { 11 };
                 cx.notify();

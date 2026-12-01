@@ -59,6 +59,9 @@ pub struct MeshLayer {
     pub align: Option<Align>,
     pub map: Option<VertexMap>,
     pub annotation: Option<Annotation>,
+    /// ON SURFACE: an image layer sampled at each vertex, as colours
+    /// (None: below threshold, the surface shows through).
+    pub projection: Option<Vec<Option<[u8; 3]>>>,
 }
 
 /// Contour colours: paper white for the first mesh, then quieter greys,
@@ -150,6 +153,7 @@ impl MeshLayer {
             align: None,
             map: None,
             annotation: None,
+            projection: None,
         }
     }
 
@@ -463,6 +467,21 @@ impl MeshLayer {
     /// Vertex colour for the 3D view: annotation, else map, else shaded
     /// grey.
     pub fn vertex_color(&self, i: usize) -> [u8; 3] {
+        if let Some(p) = &self.projection {
+            if let Some(c) = p.get(i).copied().flatten() {
+                return c;
+            }
+            // Below threshold: curvature grey when a curv map is on, so
+            // sulci and gyri still read.
+            if let Some(m) = self.map.as_ref().filter(|m| m.name.contains("curv")) {
+                return if m.values[i] > 0.0 {
+                    [0x6E, 0x6E, 0x6E]
+                } else {
+                    [0xA8, 0xA8, 0xA8]
+                };
+            }
+            return [0x9A, 0x9A, 0x9A];
+        }
         if let Some(a) = &self.annotation {
             return a.colors[i];
         }
@@ -476,6 +495,55 @@ impl MeshLayer {
             return vb_render::OverlayMap::Viridis.color(true, t);
         }
         [0xC8, 0xC8, 0xC8]
+    }
+}
+
+/// Hemisphere and kind of a FreeSurfer surface name (`lh.white` →
+/// ("lh", "white")).
+fn hemi_kind(name: &str) -> Option<(&str, &str)> {
+    let (hemi, kind) = name.split_once('.')?;
+    matches!(hemi, "lh" | "rh").then_some((hemi, kind))
+}
+
+/// For mesh `k`, its white and pial pair (same hemisphere, same vertices),
+/// as indices into `meshes`.
+pub fn white_pial(meshes: &[MeshLayer], k: usize) -> Option<(usize, usize)> {
+    let (hemi, _) = hemi_kind(&meshes[k].name)?;
+    let n = meshes[k].vertices();
+    let find = |want: &str| {
+        meshes.iter().position(|m| {
+            hemi_kind(&m.name).is_some_and(|(h, kind)| h == hemi && kind.starts_with(want))
+                && m.vertices() == n
+                && m.placed()
+        })
+    };
+    Some((find("white")?, find("pial")?))
+}
+
+/// Where mesh `k` samples a volume at cortical depth `depth` (0 white,
+/// 1 pial): between its white and pial pair when both are loaded, else
+/// on itself. Scanner millimetres, one point per vertex; the flag says
+/// whether the depth was used.
+pub fn sample_points(meshes: &[MeshLayer], k: usize, depth: f32) -> (Vec<[f64; 3]>, bool) {
+    match white_pial(meshes, k) {
+        Some((w, p)) => {
+            let (w, p) = (&meshes[w].chunk.positions, &meshes[p].chunk.positions);
+            let pts = w
+                .iter()
+                .zip(p)
+                .map(|(a, b)| std::array::from_fn(|i| (a[i] + depth * (b[i] - a[i])) as f64))
+                .collect();
+            (pts, true)
+        }
+        None => (
+            meshes[k]
+                .chunk
+                .positions
+                .iter()
+                .map(|p| p.map(f64::from))
+                .collect(),
+            false,
+        ),
     }
 }
 
@@ -671,5 +739,43 @@ mod tests {
         assert_eq!(m.vertex_color(2), [255, 0, 0]);
         assert_eq!(m.vertex_color(0), [0x80, 0x80, 0x80]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn white_and_pial_pair_and_sample_between() {
+        let tetra = |name: &str, z: f32| {
+            let mut m = MeshLayer::build(
+                name.into(),
+                Path::new(name),
+                vec![
+                    [0.0, 0.0, z],
+                    [1.0, 0.0, z],
+                    [0.0, 1.0, z],
+                    [0.0, 0.0, z + 1.0],
+                ],
+                vec![0, 1, 2, 0, 1, 3, 0, 2, 3, 1, 2, 3],
+                Some(Affine::IDENTITY),
+            );
+            m.align = Some(Align::File);
+            m
+        };
+        let meshes = vec![
+            tetra("lh.white", 0.0),
+            tetra("lh.pial", 2.0),
+            tetra("rh.white", 9.0),
+        ];
+        assert_eq!(white_pial(&meshes, 1), Some((0, 1)));
+        assert_eq!(white_pial(&meshes, 2), None, "no right pial");
+        let (pts, between) = sample_points(&meshes, 0, 0.5);
+        assert!(between);
+        assert_eq!(pts[0], [0.0, 0.0, 1.0]);
+        let (pts, between) = sample_points(&meshes, 2, 0.5);
+        assert!(!between);
+        assert_eq!(pts[0], [0.0, 0.0, 9.0]);
+        // A projection wins over everything, and below threshold shows grey.
+        let mut m = tetra("lh.pial", 0.0);
+        m.projection = Some(vec![Some([1, 2, 3]), None, None, None]);
+        assert_eq!(m.vertex_color(0), [1, 2, 3]);
+        assert_eq!(m.vertex_color(1), [0x9A, 0x9A, 0x9A]);
     }
 }
