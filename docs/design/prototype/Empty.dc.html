@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Empty places</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1120px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #9B9D9D">EMPTY · 三处还会空着的地方（Fill 的续篇）</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">空的时候，要么让给影像，要么用点阵安静地填上；只在有用时说一句话。</span>
+    </div>
+    <div style="width: 380px; font-size: 12px; line-height: 1.6; color: #B1B3B3">检查器下方的预备区已经用点阵底纹填好（Fill 方案 A）。剩下三处：3D 视图关闭时、导航器只有一个文件时、没有协作者时的 04 页。</div>
+  </header>
+
+  <sc-for list="{{cases}}" as="k" hint-placeholder-count="3">
+    <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch">
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">{{k.n}}</span>
+        <span style="font-size: 15px">{{k.title}}</span>
+        <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{k.when}}</span>
+      </div>
+      <sc-for list="{{k.opts}}" as="o" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px; border: 1px solid {{o.bd}}; background: #0A0A0A">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span style="font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="font-family: 'Geist Mono', monospace; font-size: 9px; letter-spacing: 0.1em; color: #858787">{{o.mark}}</span>
+          </div>
+          <div style="position: relative; height: 150px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.08); background: #000; overflow: hidden">
+            <div style="position: absolute; left: 0; right: 0; top: 0; height: 22px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; gap: 6px; padding: 0 8px; font-family: 'Geist Mono', monospace; font-size: 9px; color: #9B9D9D"><span style="width: 4px; height: 4px; border-radius: 50%; background: #585A5A"></span>{{o.head}}</div>
+            <div style="position: absolute; left: 0; right: 0; top: 22px; bottom: 0; background-image: {{o.bgimg}}; background-size: {{o.bgsize}}; background-position: center"></div>
+            <div style="position: absolute; left: 0; right: 0; top: 22px; bottom: 0; display: flex; flex-direction: column; align-items: {{o.align}}; justify-content: {{o.justify}}; padding: 10px; gap: 5px">
+              <sc-for list="{{o.lines}}" as="l" hint-placeholder-count="2">
+                <span style="font-family: {{l.f}}; font-size: {{l.s}}; color: {{l.c}}; letter-spacing: 0.04em; background: #000; padding: 0 3px">{{l.t}}</span>
+              </sc-for>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </section>
+  </sc-for>
+
+  <section style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: auto">
+    <sc-for list="{{rules}}" as="r" hint-placeholder-count="3">
+      <div style="display: flex; gap: 12px; align-items: baseline">
+        <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px; color: #858787">{{r.n}}</span>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span style="font-size: 13px">{{r.title}}</span>
+          <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{r.text}}</span>
+        </div>
+      </div>
+    </sc-for>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1120}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const M = "'Geist Mono', monospace", S = "'Geist', 'PingFang SC', sans-serif", D = "'Doto', monospace";
+    const L = (t, s, c, f) => ({ t, s: s || '11px', c: c || '#9B9D9D', f: f || M });
+    const none = 'none';
+    // The reserve's dot ground, fading up from the bottom (Fill A).
+    const reserve = 'radial-gradient(circle, rgba(255,255,255,0.20) 1.1px, transparent 1.3px), linear-gradient(0deg, rgba(4,4,4,0) 0%, #000 85%)';
+    // A coarse dot silhouette of the labels: a brain-shaped mask of dots.
+    const brain = 'radial-gradient(ellipse 34% 40% at 50% 55%, transparent 0 99%, #000 100%), radial-gradient(circle, rgba(255,255,255,0.55) 1.4px, transparent 1.6px)';
+    const card = (o) => ({ bd: 'rgba(255,255,255,0.10)', tc: '#9B9D9D', mark: '', bgimg: none, bgsize: 'auto', align: 'center', justify: 'center', lines: [], ...o });
+    const cases = [
+      { n: '01', title: '3D 视图关闭', when: '按 S 关掉 3D 表面以后，2×2 的第四格只剩一句话。',
+        opts: [
+          card({ tag: 'NOW · 现在', head: '3D', lines: [L('3D 表面已关闭', '12px', '#D6D8D8', S), L('S · OPEN · INCREMENTAL SURFACE NETS', '9px', '#585A5A')],
+            text: '一块黑底加一句话，和旁边三格影像比，像缺了一块。' }),
+          card({ tag: 'A · 点阵剪影', mark: 'RECOMMENDED', bd: 'rgba(255,255,255,0.35)', tc: '#F4F4F4', head: '3D', bgimg: brain, bgsize: 'auto, 8px 8px', justify: 'flex-end', lines: [L('S · 3D', '9px', '#858787')],
+            text: '这一格画当前分割的点阵剪影（标签体积沿视线方向的投影，8px 点距，静止，空闲时随背景呼吸）。告诉你分割的样子，又不假装是 3D。点一下或按 S 打开。' }),
+          card({ tag: 'B · 让给影像', head: 'AXIAL', bgimg: none, lines: [L('2×2 → 1+2', '11px', '#D6D8D8'), L('大图是当前视图', '10px', '#858787', S)],
+            text: '关掉 3D 时布局自动变成 1+2，三格影像占满。再按 S 回到 2×2。影像最大，但每次开关整个布局都会变。' }),
+        ] },
+      { n: '02', title: '导航器只有一个文件', when: '打开一个单独的文件（不是文件夹），导航器里只有一行，下面整列是空的。',
+        opts: [
+          card({ tag: 'NOW · 现在', head: 'FILES', align: 'flex-start', justify: 'flex-start', lines: [L('● T1W.NII.GZ', '10px', '#F4F4F4')],
+            text: '一行文件名，下面几百像素什么也没有。' }),
+          card({ tag: 'A · 预备区底纹', mark: 'RECOMMENDED', bd: 'rgba(255,255,255,0.35)', tc: '#F4F4F4', head: 'FILES', bgimg: reserve, bgsize: '8px 8px, auto', align: 'flex-start', justify: 'flex-start', lines: [L('● T1W.NII.GZ', '10px', '#F4F4F4'), L('同一文件夹没有其他影像', '10px', '#858787', S), L('⇧⌘O 打开文件夹', '9px', '#585A5A')],
+            text: '和检查器下方一样，用点阵底纹填满（同一个 fill_dot，同样的扰动和呼吸）。文件行下面多一行小字：说明为什么只有一个，以及怎样打开整个文件夹。' }),
+          card({ tag: 'B · 文件卡', head: 'FILES', align: 'flex-start', justify: 'flex-start', lines: [L('● T1W.NII.GZ', '10px', '#F4F4F4'), L('240 × 320 × 320 · 0.7 MM', '9px', '#9B9D9D'), L('NIFTI-1 · RAS · INT16', '9px', '#9B9D9D'), L('2.1 GB · 2026-11-30', '9px', '#9B9D9D')],
+            text: '把 08 FILE 页的内容搬到空的地方：几何、格式、方向、大小。信息有用，但和 08 页重复了。' }),
+        ] },
+      { n: '03', title: '04 页没有协作者', when: '没有加入任何协作房间时，04 COLLAB 页是空表。',
+        opts: [
+          card({ tag: 'NOW · 现在', head: '04 COLLAB', align: 'flex-start', justify: 'flex-start', lines: [L('PEERS', '9px', '#858787'), L('—', '11px', '#585A5A')],
+            text: '一个只有表头的空表。' }),
+          card({ tag: 'A · SOLO 与入口', mark: 'RECOMMENDED', bd: 'rgba(255,255,255,0.35)', tc: '#F4F4F4', head: '04 COLLAB', bgimg: reserve, bgsize: '8px 8px, auto', lines: [L('SOLO', '22px', '#F4F4F4', D), L('只有你在这份分割上', '11px', '#B1B3B3', S), L('⌘K · 开始协作 / 加入房间', '9px', '#858787')],
+            text: '一个点阵字 SOLO（和顶栏 Glyph 的状态同词），一句话，再给出两条路：开始协作、加入房间。下面是预备区底纹。' }),
+          card({ tag: 'B · 我的编辑节奏', head: '04 COLLAB', align: 'flex-start', justify: 'flex-start', bgimg: 'linear-gradient(90deg, transparent 0 4%, rgba(255,255,255,0.0) 4%), radial-gradient(circle, rgba(255,255,255,0.35) 1.2px, transparent 1.4px)', bgsize: 'auto, 6px 24px', lines: [L('SOLO · 本次 42 笔 · 18 MIN', '9px', '#D6D8D8'), L('每列一分钟的笔画数', '10px', '#858787', S)],
+            text: '没人时显示自己这次的编辑节奏（每分钟笔画数的点阵）。信息真实，但和“协作”这页的主题无关。' }),
+        ] },
+    ];
+    const rules = [
+      { n: '1', title: '让给影像优先', text: '空出来的地方如果挨着影像，先问能不能让影像更大；会让布局跳动的就不让。' },
+      { n: '2', title: '不然就用同一种底纹', text: '所有填空都是预备区那一种点阵：同样的点距、淡出、扰动和呼吸，不再发明新纹理。' },
+      { n: '3', title: '一句话，只在有用时', text: '说明为什么空、怎样不空（一个键或一个入口）；不写口号，不放插画。' },
+    ];
+    return { cases, rules };
+  }
+}
+</script>
+</body>
+</html>

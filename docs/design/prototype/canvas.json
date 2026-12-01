@@ -376,6 +376,13 @@
       "w": 1440,
       "h": 1360,
       "title": "Flows · 动线与看法"
+    },
+    "Empty.dc.html": {
+      "x": 1520,
+      "y": 18560,
+      "w": 1440,
+      "h": 1120,
+      "title": "Empty places · 三处空白"
     }
   },
   "createdOnFiles": {
@@ -518,7 +525,8 @@
     "Pager.dc.html",
     "Formats.dc.html",
     "PagerTiles.dc.html",
-    "Flows.dc.html"
+    "Flows.dc.html",
+    "Empty.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"
