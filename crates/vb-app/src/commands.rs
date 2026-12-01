@@ -58,6 +58,11 @@ pub enum ShellCmd {
     Coverage,
     /// Lay the subject's statistic map on as a layer, or take it off.
     Statistic,
+    /// Lay InstaCorr on (seeded at the crosshair) or take it off (board
+    /// InstaCorr).
+    InstaCorr,
+    /// InstaCorr from the session's next run.
+    InstaCorrRun,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,6 +347,22 @@ pub fn all() -> Vec<Command> {
             "叠上 / 拿掉统计图",
             "Lay on / take off the statistic map",
             "stats statistic zstat threshold cluster activation",
+            "",
+        ),
+        c(
+            s(S::InstaCorr),
+            "LAYERS",
+            "InstaCorr · 以这里为种子 / 拿掉",
+            "InstaCorr · seed here / take off",
+            "instacorr correlation seed connectivity resting state functional",
+            "",
+        ),
+        c(
+            s(S::InstaCorrRun),
+            "LAYERS",
+            "InstaCorr · 换一个功能像",
+            "InstaCorr · next run",
+            "instacorr run bold change",
             "",
         ),
         c(

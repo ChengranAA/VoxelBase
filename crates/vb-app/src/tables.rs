@@ -89,6 +89,8 @@ pub struct RunTables {
     pub events: Option<Vec<u8>>,
     /// Per frame: framewise displacement, mm.
     pub fd: Option<Vec<f32>>,
+    /// The six motion parameters (trans_x … rot_z), each per frame.
+    pub motion: Vec<Vec<f32>>,
 }
 
 /// The BIDS entities of a run file name, without its suffix and
@@ -160,27 +162,48 @@ pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
     let root = image
         .ancestors()
         .find(|a| a.join("dataset_description.json").is_file());
+    // The confounds sit beside a preprocessed run, or under the dataset's
+    // derivatives for a raw one.
+    let mut dirs: Vec<std::path::PathBuf> =
+        image.parent().map(Path::to_path_buf).into_iter().collect();
     if let Some(root) = root {
         let rel = image.parent().and_then(|p| p.strip_prefix(root).ok());
         for pipe in list(&root.join("derivatives")) {
-            let dir = rel.map_or(pipe.clone(), |r| pipe.join(r));
-            if let Some(fd) = list(&dir)
-                .into_iter()
-                .find(|p| {
-                    let n = p.to_string_lossy();
-                    n.contains("confounds") && n.ends_with(".tsv") && same(p)
-                })
-                .and_then(|p| Table::read(&p).ok())
-                .and_then(|t| t.framewise_displacement())
-            {
-                out.fd = Some(
-                    (0..frames)
-                        .map(|k| fd.get(k).copied().unwrap_or(0.0))
-                        .collect(),
-                );
-                break;
-            }
+            dirs.push(rel.map_or(pipe.clone(), |r| pipe.join(r)));
         }
+    }
+    let per_frame = |v: Vec<f32>| -> Vec<f32> {
+        (0..frames)
+            .map(|k| v.get(k).copied().unwrap_or(0.0))
+            .collect()
+    };
+    for dir in dirs {
+        let Some(table) = list(&dir)
+            .into_iter()
+            .find(|p| {
+                let n = p.to_string_lossy();
+                n.contains("confounds") && n.ends_with(".tsv") && same(p)
+            })
+            .and_then(|p| Table::read(&p).ok())
+        else {
+            continue;
+        };
+        out.fd = table.framewise_displacement().map(per_frame);
+        let motion: Vec<Vec<f32>> = ["trans_x", "trans_y", "trans_z", "rot_x", "rot_y", "rot_z"]
+            .iter()
+            .filter_map(|c| table.column(c))
+            .map(|v| {
+                per_frame(
+                    v.into_iter()
+                        .map(|x| if x.is_finite() { x } else { 0.0 })
+                        .collect(),
+                )
+            })
+            .collect();
+        if motion.len() == 6 {
+            out.motion = motion;
+        }
+        break;
     }
     out
 }

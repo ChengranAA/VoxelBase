@@ -70,22 +70,27 @@ pub struct Laid {
     pub coverage: bool,
     /// The time drawer (only ever restored on a 4D run).
     pub drawer: bool,
+    /// InstaCorr: `run file|x,y,z|radius|cleaning` (shell-encoded).
+    pub corr: Option<String>,
 }
 
 impl Laid {
-    fn words(&self) -> Vec<&'static str> {
-        let mut w = Vec::new();
+    fn words(&self) -> Vec<String> {
+        let mut w: Vec<String> = Vec::new();
         if self.seg != SegShow::Off {
-            w.push(self.seg.code());
+            w.push(self.seg.code().into());
         }
         if self.stats {
-            w.push("stats");
+            w.push("stats".into());
         }
         if self.coverage {
-            w.push("coverage");
+            w.push("coverage".into());
         }
         if self.drawer {
-            w.push("drawer");
+            w.push("drawer".into());
+        }
+        if let Some(c) = &self.corr {
+            w.push(format!("corr={c}"));
         }
         w
     }
@@ -99,6 +104,7 @@ impl Laid {
                 "stats" => l.stats = true,
                 "coverage" => l.coverage = true,
                 "drawer" => l.drawer = true,
+                w if w.starts_with("corr=") => l.corr = Some(w["corr=".len()..].to_string()),
                 _ => {}
             }
         }
@@ -166,7 +172,7 @@ impl Memory {
                 let mut line = p.display().to_string();
                 for w in l.words() {
                     line.push('\t');
-                    line.push_str(w);
+                    line.push_str(&w);
                 }
                 line + "\n"
             })
@@ -226,6 +232,7 @@ mod tests {
             stats: true,
             coverage: true,
             drawer: false,
+            corr: Some("sub-01_task-rest_bold.nii.gz|1.0,-2.5,30.0|3|gs,band".into()),
         };
         let time = Laid {
             drawer: true,

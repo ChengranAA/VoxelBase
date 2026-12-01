@@ -1965,6 +1965,51 @@ fn a_bids_folder_and_a_4d_run() {
             });
             problems.extend(lint(&d, &format!("{ctx} · {id}")));
         }
+        // InstaCorr on the anatomy (board InstaCorr): the CORR row lays the
+        // run on; the layer card has a SEED row, the LAYERS page RUN, SEED
+        // R, CLEAN and ALIGN; × takes it off and unloads it.
+        if let Some(b) = app.settle().button("laid-corr").map(|p| p.b) {
+            let (x, y) = b.centre();
+            app.after(|a| a.click(x, y));
+            let mut laid = false;
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(250));
+                if app.after(|a| a.rest()).button("layer-card").is_some() {
+                    laid = true;
+                    break;
+                }
+            }
+            if !laid {
+                problems.push(format!("{ctx}: InstaCorr never laid a layer on"));
+            }
+            let d = app.settle();
+            problems.extend(lint(&d, &format!("{ctx} · instacorr")));
+            if let Some(b) = d.button("layer-card").map(|p| p.b) {
+                let (x, y) = b.centre();
+                let page = app.after(|a| {
+                    a.click(x, y);
+                    a.rest();
+                });
+                if page.button("corr-radius-0").is_none() {
+                    problems.push(format!("{ctx}: no SEED R on the LAYERS page"));
+                }
+                problems.extend(lint(&page, &format!("{ctx} · instacorr settings")));
+            }
+            if let Some(b) = app.settle().button("laid-corr").map(|p| p.b) {
+                let (x, y) = b.centre();
+                let off = app.after(|a| {
+                    a.click(x, y);
+                    a.rest();
+                });
+                if off.button("corr-radius-0").is_some() {
+                    problems.push(format!("{ctx}: InstaCorr still laid on after ×"));
+                }
+            }
+        } else {
+            problems.push(format!(
+                "{ctx}: no CORR row for an anatomical image with runs"
+            ));
+        }
         drop(app);
 
         let app = App::launch(size, &[bold.to_str().unwrap()], &run);

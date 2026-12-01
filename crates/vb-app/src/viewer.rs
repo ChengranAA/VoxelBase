@@ -148,6 +148,8 @@ pub struct Viewer {
     /// A second image shown beside the first in PAIR (else the current
     /// layer), with its name.
     pub pair: Option<(String, Arc<vb_core::Volume<f32>>)>,
+    /// The InstaCorr seed (world mm): a red ring on the slices through it.
+    pub seed: Option<[f64; 3]>,
     /// The last undo or redo: a count that grows with each, the panes
     /// (axial, coronal, sagittal) whose slice it changed, and whether it
     /// was a redo. The shell flashes those panes' title strips.
@@ -249,6 +251,7 @@ impl Viewer {
             montage_step: 2,
             strip: false,
             pair: None,
+            seed: None,
             seg: Replica::new(1, labels),
             image,
             cursor,
@@ -828,6 +831,11 @@ impl Viewer {
         self.image.dims().contains(v).then(|| v.map(|x| x as u32))
     }
 
+    /// World point under pane pixel `(x, y)`, if over an image.
+    pub fn world_under(&self, layout: &Layout, x: f64, y: f64) -> Option<[f64; 3]> {
+        self.world_at(layout, x, y).map(|(_, w)| w)
+    }
+
     /// Voxel under pane pixel `(x, y)`, if any.
     pub fn world_at_pixel(&self, layout: &Layout, x: f64, y: f64) -> Option<Voxel> {
         self.world_at(layout, x, y)
@@ -1190,6 +1198,7 @@ impl Viewer {
             self.draw_lasso(plane, &mut img);
             self.draw_notes(plane, &view, &mut img);
             self.draw_peer_cursors(plane, &view, &mut img);
+            self.draw_seed(plane, &view, &mut img);
             self.draw_brush_outline(layout, plane, r, &mut img);
             out.push((plane, r, img));
         }
@@ -1306,6 +1315,36 @@ impl Viewer {
         self.compose(width, height, |v| {
             vb_render::render_cpu_palette(&*self.image, labels, v, &self.palette)
         })
+    }
+
+    /// The InstaCorr seed: a red ring (radius 5 px) on the slices within
+    /// half a step of it.
+    fn draw_seed(&self, plane: Plane, view: &View, img: &mut Image) {
+        let Some(p) = self.seed else { return };
+        let depth = dot(
+            [0, 1, 2].map(|a| p[a] - view.center[a]),
+            self.plane_normal(plane),
+        )
+        .abs();
+        if depth > self.step * 0.5 {
+            return;
+        }
+        let (x, y) = view.world_to_pixel(p);
+        let red = [200u8, 16, 46];
+        for k in 0..64 {
+            let a = k as f64 * std::f64::consts::TAU / 64.0;
+            for r in [4.5f64, 5.5] {
+                let (px, py) = (
+                    x + (r * a.cos()).round() as i64,
+                    y + (r * a.sin()).round() as i64,
+                );
+                if px < 0 || py < 0 || px >= img.width as i64 || py >= img.height as i64 {
+                    continue;
+                }
+                let idx = 4 * (py as u32 * img.width + px as u32) as usize;
+                img.rgba[idx..idx + 3].copy_from_slice(&red);
+            }
+        }
     }
 
     /// A cross per collaborator: solid on the slice they are on, dimmed

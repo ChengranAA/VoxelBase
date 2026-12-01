@@ -11,6 +11,8 @@ mod chrome;
 mod clock;
 #[path = "voxelbase/compact.rs"]
 mod compact;
+#[path = "voxelbase/corr_ui.rs"]
+mod corr_ui;
 #[path = "voxelbase/depth_ui.rs"]
 mod depth_ui;
 #[path = "voxelbase/dot_preview.rs"]
@@ -455,6 +457,10 @@ struct VoxelBase {
     laid_memory: vb_app::laid::Memory,
     laid_root: Option<PathBuf>,
     seg_before_brush: Option<vb_app::laid::SegShow>,
+    /// InstaCorr, while laid on (board InstaCorr).
+    corr: Option<corr_ui::Corr>,
+    /// ⌘-drag is moving the InstaCorr seed.
+    corr_drag: bool,
     /// `--save` for the first file.
     save_override: Option<PathBuf>,
     cache: Option<PathBuf>,
@@ -5866,6 +5872,7 @@ impl Render for VoxelBase {
         // A brush picked up fills the segmentation (with none, the
         // image's own comes); put down, the display comes back.
         self.follow_tool();
+        self.corr_follow_layers();
         self.remember_laid();
         self.sync_on_surface();
         self.fit_slab();
@@ -5999,6 +6006,16 @@ impl Render for VoxelBase {
                         return;
                     }
                     let (x, y) = Self::device_pos(window, e.position);
+                    // ⌘-click puts the InstaCorr seed (a plain click only moves
+                    // the crosshair).
+                    if e.modifiers.platform
+                        && this.corr.is_some()
+                        && let Some(w) = this.viewer.world_under(&this.layout(), x, y)
+                    {
+                        this.corr_drag = true;
+                        this.set_corr_seed(w, cx);
+                        return;
+                    }
                     let mods = vb_app::Mods {
                         shift: e.modifiers.shift,
                         alt: e.modifiers.alt,
@@ -6043,6 +6060,7 @@ impl Render for VoxelBase {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
                     this.minimap_drag = false;
+                    this.corr_drag = false;
                     this.brush_scale_drag = None;
                     // Also ends 3D drags and picks, which commit nothing.
                     this.viewer.pointer_up();
@@ -6053,6 +6071,7 @@ impl Render for VoxelBase {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
                     this.minimap_drag = false;
+                    this.corr_drag = false;
                     this.brush_scale_drag = None;
                     // Also ends 3D drags and picks, which commit nothing.
                     this.viewer.pointer_up();
@@ -6121,6 +6140,14 @@ impl Render for VoxelBase {
                     _ => None,
                 };
                 if this.minimap_drag {
+                    return;
+                }
+                if this.corr_drag {
+                    if e.pressed_button == Some(MouseButton::Left)
+                        && let Some(w) = this.viewer.world_under(&this.layout(), x, y)
+                    {
+                        this.set_corr_seed(w, cx);
+                    }
                     return;
                 }
                 if this.viewer.pointer_move(&this.layout(), x, y, held) {
@@ -7038,6 +7065,8 @@ fn main() -> ExitCode {
                             ),
                             laid_root: None,
                             seg_before_brush: None,
+                            corr: None,
+                            corr_drag: false,
                             save_override,
                             cache,
                             session_opts,

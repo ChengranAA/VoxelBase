@@ -1907,6 +1907,7 @@ impl VoxelBase {
                 ),
             );
         }
+        rows.extend(self.corr_nav_row(cx));
         rows
     }
 

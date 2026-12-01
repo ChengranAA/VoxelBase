@@ -3,15 +3,15 @@
 //! GRID (the N×N voxels around it, one time course each; a click moves the
 //! crosshair), TRACE (the voxel, the model of the task, condition bands, β
 //! and R², framewise displacement) and CARPET (voxels sorted by tissue, in
-//! grey; FD and DVARS under it; a click goes to that frame). INSTA makes
-//! the crosshair a seed: the correlation map is a layer (InstaCorr).
+//! grey; FD and DVARS under it; a click goes to that frame). INSTA lays
+//! InstaCorr on (`corr_ui`): ⌘-click puts the seed.
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use super::*;
 use vb_app::timecourse::{self, Carpet, Fit};
-use vb_core::{Volume, Voxel};
+use vb_core::Voxel;
 
 /// Height of the open drawer, logical px.
 pub(crate) const DRAWER_H: f64 = 360.0;
@@ -38,9 +38,6 @@ pub(crate) struct Drawer {
     trace: Option<(Voxel, TraceFit)>,
     carpet: Option<Arc<Carpet>>,
     carpet_job: Option<Receiver<Carpet>>,
-    pub insta: bool,
-    insta_seed: Option<Voxel>,
-    insta_job: Option<(Voxel, Receiver<std::io::Result<Volume<f32>>>)>,
 }
 
 fn rgb(c: u32) -> gpui::Rgba {
@@ -99,21 +96,9 @@ impl VoxelBase {
             }
             _ => {}
         }
-        // InstaCorr follows the seed.
-        let f = self.fourd.as_mut().unwrap();
-        let d = &mut f.drawer;
-        if d.insta && d.insta_seed != Some(v) && d.insta_job.is_none() {
-            let series = f.series.clone();
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(timecourse::instacorr(&series, v, |_| {}));
-            });
-            d.insta_job = Some((v, rx));
-            self.poll_drawer_jobs(cx);
-        }
     }
 
-    /// Poll the carpet and InstaCorr jobs until they are done.
+    /// Poll the carpet job until it is done.
     fn poll_drawer_jobs(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
             loop {
@@ -131,23 +116,10 @@ impl VoxelBase {
                         d.carpet = Some(Arc::new(c));
                         d.carpet_job = None;
                     }
-                    let mut layer = None;
-                    if let Some((seed, rx)) = &d.insta_job
-                        && let Ok(result) = rx.try_recv()
-                    {
-                        let seed = *seed;
-                        d.insta_job = None;
-                        d.insta_seed = Some(seed);
-                        if d.insta {
-                            layer = result.ok().map(|v| (seed, v));
-                        }
-                    }
-                    if let Some((seed, v)) = layer {
-                        this.set_insta_layer(seed, v);
-                    }
-                    let busy = this.fourd.as_ref().is_some_and(|f| {
-                        f.drawer.carpet_job.is_some() || f.drawer.insta_job.is_some()
-                    });
+                    let busy = this
+                        .fourd
+                        .as_ref()
+                        .is_some_and(|f| f.drawer.carpet_job.is_some());
                     this.dirty = true;
                     cx.notify();
                     busy
@@ -160,31 +132,6 @@ impl VoxelBase {
         .detach();
     }
 
-    /// The InstaCorr map as a layer (replacing the last one).
-    fn set_insta_layer(&mut self, seed: Voxel, v: Volume<f32>) {
-        let name = format!("InstaCorr · {} {} {}", seed[0], seed[1], seed[2]);
-        let mut layer = vb_app::overlays::Layer::new(name, None, v);
-        layer.stat = vb_app::overlays::Stat::R;
-        layer.style.map = vb_render::OverlayMap::Coolwarm;
-        layer.style.threshold = 0.3;
-        layer.style.max = 1.0;
-        layer.style.sign = vb_render::Sign::Both;
-        let overlays = &mut self.viewer.overlays;
-        match overlays
-            .iter()
-            .position(|l| l.name.starts_with("InstaCorr"))
-        {
-            Some(i) => {
-                layer.style = overlays[i].style;
-                overlays[i] = layer;
-            }
-            None => {
-                overlays.push(layer);
-                self.viewer.current_overlay = overlays.len() - 1;
-            }
-        }
-    }
-
     pub(crate) fn set_drawer(&mut self, page: Option<Page>, cx: &mut Context<Self>) {
         if let Some(f) = &mut self.fourd {
             f.drawer.page = page;
@@ -192,21 +139,6 @@ impl VoxelBase {
         }
         self.dirty = true;
         self.surface_dirty = true;
-        cx.notify();
-    }
-
-    fn toggle_insta(&mut self, cx: &mut Context<Self>) {
-        if let Some(f) = &mut self.fourd {
-            f.drawer.insta = !f.drawer.insta;
-            f.drawer.insta_seed = None;
-            if !f.drawer.insta {
-                self.viewer
-                    .overlays
-                    .retain(|l| !l.name.starts_with("InstaCorr"));
-                self.viewer.current_overlay = 0;
-            }
-        }
-        self.dirty = true;
         cx.notify();
     }
 
@@ -300,7 +232,7 @@ impl VoxelBase {
             }
             second = second.child(ns);
         }
-        let insta = f.drawer.insta;
+        let insta = self.corr_on_self();
         second = second
             .child(div().flex_1())
             .child(
@@ -319,7 +251,7 @@ impl VoxelBase {
                     })
                     .child(ui::dot(if insta { c(LIVE) } else { ca(TEXT, 0.35) }, 5.0))
                     .child(ui::mono("insta", 10.0))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_insta(cx))),
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_corr(cx))),
             )
             .child(
                 ui::hit("drawer-close")

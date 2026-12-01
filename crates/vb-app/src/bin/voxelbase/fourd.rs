@@ -20,6 +20,28 @@ pub(crate) enum Show {
     Mean,
     Tsnr,
     SampleMean,
+    /// The run's single-band reference (`_sbref`), when there is one.
+    Sbref,
+}
+
+/// The run's `_sbref` image beside it, on the run's grid.
+fn find_sbref(series: &Series) -> Option<Arc<Volume<f32>>> {
+    let dir = series.source.parent()?;
+    let file = series.source.file_name()?.to_string_lossy().to_string();
+    let stem = file.split('.').next()?;
+    let (base, _) = stem.rsplit_once('_')?;
+    // The reference has no desc-/space- of its own in raw BIDS.
+    let want = format!("{base}_sbref");
+    let path = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().split('.').next() == Some(want.as_str()))
+        })?;
+    let v = vb_app::volumes::read_frame(&path, 0).ok()?;
+    (v.dims == series.dims).then(|| Arc::new(v))
 }
 
 pub(crate) struct FourD {
@@ -48,6 +70,8 @@ pub(crate) struct FourD {
     pub tables: vb_app::tables::RunTables,
     /// The time drawer (GRID / TRACE / CARPET), when open.
     pub drawer: super::drawer::Drawer,
+    /// The single-band reference, a choice of underlay.
+    pub sbref: Option<Arc<Volume<f32>>>,
 }
 
 /// The folded timeline of a 4D image while segmenting.
@@ -88,7 +112,9 @@ const PITCH: f32 = 7.0;
 impl FourD {
     pub fn new(series: Arc<Series>) -> Self {
         let n = series.frames;
+        let sbref = find_sbref(&series);
         Self {
+            sbref,
             series,
             sample_mode: true,
             show: Show::Mean,
@@ -137,6 +163,10 @@ impl VoxelBase {
             },
             Show::Mean => f.series.mean.clone(),
             Show::Tsnr => f.series.tsnr.clone(),
+            Show::Sbref => match &f.sbref {
+                Some(v) => (**v).clone(),
+                None => f.series.mean.clone(),
+            },
             Show::SampleMean => match &f.means {
                 Some((g, s, _)) if *g == f.sample_gen => (**s).clone(),
                 _ => f.series.mean.clone(),
@@ -435,6 +465,7 @@ impl VoxelBase {
             Show::Mean => "mean",
             Show::Tsnr => "tsnr",
             Show::SampleMean => "sample mean",
+            Show::Sbref => "sbref",
         };
         let hover = |d: Div| d.opacity(0.0).group_hover("timeline", |s| s.opacity(1.0));
         let lay = *layout;
@@ -457,28 +488,35 @@ impl VoxelBase {
                 .border_1()
                 .border_color(line(0.14))
                 .children(
-                    [Show::Frame, Show::Mean, Show::Tsnr, Show::SampleMean]
-                        .into_iter()
-                        .map(|sh| {
-                            let on = f.show == sh;
-                            ui::hit(SharedId(format!("show-{}", show_name(sh))))
-                                .h(px(26.0))
-                                .px(px(10.0))
-                                .flex()
-                                .items_center()
-                                .rounded(px(4.0))
-                                .cursor_pointer()
-                                .when(on, |d| d.bg(c(TEXT)).text_color(c(INK)))
-                                .when(!on, |d| d.text_color(c(TEXT_2)).hover(|s| s.bg(line(0.08))))
-                                .child(ui::mono(show_name(sh), 10.0))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.fourd_show(sh);
-                                    if let Some(f) = &mut this.fourd {
-                                        f.show_menu = false;
-                                    }
-                                    cx.notify();
-                                }))
-                        }),
+                    [
+                        Show::Frame,
+                        Show::Mean,
+                        Show::Tsnr,
+                        Show::SampleMean,
+                        Show::Sbref,
+                    ]
+                    .into_iter()
+                    .filter(|sh| *sh != Show::Sbref || f.sbref.is_some())
+                    .map(|sh| {
+                        let on = f.show == sh;
+                        ui::hit(SharedId(format!("show-{}", show_name(sh))))
+                            .h(px(26.0))
+                            .px(px(10.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .when(on, |d| d.bg(c(TEXT)).text_color(c(INK)))
+                            .when(!on, |d| d.text_color(c(TEXT_2)).hover(|s| s.bg(line(0.08))))
+                            .child(ui::mono(show_name(sh), 10.0))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.fourd_show(sh);
+                                if let Some(f) = &mut this.fourd {
+                                    f.show_menu = false;
+                                }
+                                cx.notify();
+                            }))
+                    }),
                 )
         });
         let row = || {

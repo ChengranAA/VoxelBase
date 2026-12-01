@@ -10,6 +10,7 @@ pub mod backdrop;
 pub mod cifti;
 pub mod commands;
 mod conflicts;
+pub mod corr;
 pub mod coverage;
 pub mod depth;
 pub mod dicom;

@@ -32,7 +32,7 @@ impl VoxelBase {
 
     /// The 4D runs of the open image's session (another session put the
     /// head somewhere else in the scanner).
-    fn session_runs(&self) -> Vec<usize> {
+    pub(crate) fn session_runs(&self) -> Vec<usize> {
         let Some(ws) = self.nav.ws.as_ref() else {
             return Vec::new();
         };
@@ -165,6 +165,12 @@ impl VoxelBase {
             ShellCmd::Statistic if self.statistic_image().is_none() && !self.statistic_laid() => {
                 Some(vb_app::i18n::tr("需要统计图", "Needs a statistic map"))
             }
+            ShellCmd::InstaCorr if self.corr.is_none() && self.corr_runs().is_empty() => {
+                Some(vb_app::i18n::tr("需要功能像", "Needs a functional run"))
+            }
+            ShellCmd::InstaCorrRun if self.corr.is_none() || self.corr_runs().len() < 2 => {
+                Some(vb_app::i18n::tr("需要另一个功能像", "Needs another run"))
+            }
             _ => None,
         }
     }
@@ -264,6 +270,7 @@ impl VoxelBase {
             stats: self.statistic_laid(),
             coverage: self.coverage_laid(),
             drawer: self.fourd.as_ref().is_some_and(|f| f.drawer.page.is_some()),
+            corr: self.corr.as_ref().map(|c| c.memory()),
         }
     }
 
@@ -287,6 +294,8 @@ impl VoxelBase {
     /// opening another file.
     pub(crate) fn restore_laid(&mut self, cx: &mut Context<Self>) {
         self.seg_before_brush = None;
+        // InstaCorr belongs to the image it was laid on.
+        self.stop_corr();
         let Some(root) = self.nav.ws.as_ref().map(|ws| ws.root.clone()) else {
             self.laid_root = None;
             return;
@@ -309,6 +318,9 @@ impl VoxelBase {
         }
         if want.drawer && self.fourd.as_ref().is_some_and(|f| f.drawer.page.is_none()) {
             self.set_drawer(Some(super::drawer::Page::Trace), cx);
+        }
+        if let Some(words) = &want.corr {
+            self.restore_corr(words, cx);
         }
         self.laid_root = Some(root);
     }

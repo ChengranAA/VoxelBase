@@ -104,6 +104,7 @@ impl VoxelBase {
             Cmd::Shell(ShellCmd::SegShow(show)) => self.has_labels() && self.seg_show() == show,
             Cmd::Shell(ShellCmd::Coverage) => self.coverage_laid(),
             Cmd::Shell(ShellCmd::Statistic) => self.statistic_laid(),
+            Cmd::Shell(ShellCmd::InstaCorr) => self.corr.is_some(),
             _ => false,
         }
     }
@@ -190,6 +191,8 @@ impl VoxelBase {
                 ShellCmd::SegShow(show) => return self.set_seg_show(show, cx),
                 ShellCmd::Coverage => return self.toggle_coverage(cx),
                 ShellCmd::Statistic => return self.toggle_statistic(cx),
+                ShellCmd::InstaCorr => return self.toggle_corr(cx),
+                ShellCmd::InstaCorrRun => return self.next_corr_run(cx),
                 ShellCmd::ZoomIn => v.zoom_by(1.25),
                 ShellCmd::ZoomOut => v.zoom_by(0.8),
                 ShellCmd::About => {

@@ -493,6 +493,7 @@ impl VoxelBase {
                     .child(ui::mono(pq, 10.0).pb(px(4.0)).text_color(c(TEXT_2))),
             )
             .children(self.surface_row(cx))
+            .children(self.corr_seed_row())
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.open_section = if this.open_section == 11 { 0 } else { 11 };
                 cx.notify();
@@ -922,7 +923,8 @@ impl VoxelBase {
             .child(threshold)
             .child(seg_row("sign", sign))
             .child(seg_row("edge", edge))
-            .child(seg_row("map", map));
+            .child(seg_row("map", map))
+            .children(self.corr_settings(cx));
         ui::card()
             .child(ui::section_head("layers", None))
             .child(body)
