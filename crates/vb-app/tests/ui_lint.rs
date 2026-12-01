@@ -2554,13 +2554,19 @@ fn a_note_for_me_plays_notice() {
         let found = std::fs::read_dir(&logs).ok().and_then(|d| {
             d.flatten().find_map(|e| {
                 let n = e.file_name().to_string_lossy().to_string();
-                n.split(".v").next().filter(|_| n.ends_with(".log")).map(str::to_string)
+                n.split(".v")
+                    .next()
+                    .filter(|_| n.ends_with(".log"))
+                    .map(str::to_string)
             })
         });
         if let Some(r) = found {
             break r;
         }
-        assert!(t0.elapsed() < Duration::from_secs(20), "the app never joined the server");
+        assert!(
+            t0.elapsed() < Duration::from_secs(20),
+            "the app never joined the server"
+        );
         sleep(Duration::from_millis(100));
     };
     let ben = vb_sync::SyncClient::start(
@@ -2568,7 +2574,10 @@ fn a_note_for_me_plays_notice() {
         std::iter::empty(),
         Vec::new(),
     );
-    let id = vb_seg::OpId { lamport: 1, author: 77 };
+    let id = vb_seg::OpId {
+        lamport: 1,
+        author: 77,
+    };
     ben.send_note(&vb_seg::NoteDef {
         id,
         stamp: id,
@@ -2594,7 +2603,12 @@ fn a_note_for_me_plays_notice() {
     let mut problems = Vec::new();
     if seen {
         let frames = t.run((m::NOTICE.beats * 16.0) as usize + 4);
-        problems.extend(trace_rules("notice", &frames, m::NOTICE.beats, &[("notice", "p")]));
+        problems.extend(trace_rules(
+            "notice",
+            &frames,
+            m::NOTICE.beats,
+            &[("notice", "p")],
+        ));
         problems.extend(golden_trace("notice", &trace_text(&frames)));
     } else {
         problems.push("notice: a note addressed to me never played NOTICE".into());
