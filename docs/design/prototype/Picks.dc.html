@@ -86,12 +86,12 @@ body{margin:0;background:#040404}
     </div>
   </section>
 
-  <!-- 02 LED tabs -->
+  <!-- 02 LED edge of the tab panel -->
   <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
     <div style="display: flex; flex-direction: column; gap: 8px">
       <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">02</span>
-      <span style="font-size: 15px">页签：LED 边</span>
-      <span class="note" style="color:#9B9D9D">检查器的七格页签。</span>
+      <span style="font-size: 15px">页签面板：LED 外边</span>
+      <span class="note" style="color:#9B9D9D">检查器七格页签的整块面板。外边缘换成一圈点，让“切页的地方”和下面的仪表盘、选项一眼分开；格子本身不加框。</span>
     </div>
     <div class="card">
       <span class="tag" style="color:#9B9D9D">NOW · 现在</span>
@@ -101,78 +101,66 @@ body{margin:0;background:#040404}
           <div class="tile">NOTES</div><div class="tile">COLLAB</div><div class="tile" style="background:#0A0A0A;border:1px solid rgba(255,255,255,0.16);color:#F4F4F4">FILE</div><div></div>
         </div>
       </div>
-      <span class="note">选中是一块下沉的深色格子加细边，和旁边差别小。</span>
+      <span class="note">面板是一圈细实线加浅灰底，和读数卡、页面里的框是同一种线，分不出层级。</span>
     </div>
     <div class="card rec">
-      <div style="display:flex;justify-content:space-between"><span class="tag">A · 一整圈灯</span><span class="cap">RECOMMENDED</span></div>
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 一圈暗灯，选中处亮</span><span class="cap">RECOMMENDED</span></div>
       <div class="stage">
-        <div class="grid4">
+        <div style="position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:10px;border-radius:10px">
+          <span class="led dim" style="border-radius:10px"></span>
+          <span style="position:absolute;left:50%;width:25%;bottom:0;height:7px;background-image:radial-gradient(circle,#F4F4F4 1.1px,transparent 1.4px);background-size:6px 6px;background-position:0 3px"></span>
           <div class="tile">LAYERS</div><div class="tile">TOOL</div><div class="tile">CORTEX</div><div class="tile">QC</div>
-          <div class="tile">NOTES</div><div class="tile">COLLAB</div><div class="tile" style="background:#0A0A0A;color:#F4F4F4"><span class="led"></span>FILE</div><div></div>
+          <div class="tile">NOTES</div><div class="tile">COLLAB</div><div class="tile" style="background:#0A0A0A;color:#F4F4F4">FILE</div><div></div>
         </div>
       </div>
-      <span class="note">选中的格子边缘一圈 2 px 的点（间距 6），全亮；没有实线框。悬停的格子同一圈点只亮到 22 %。切页时点从旧格熄、新格沿边从左上角顺时针亮起（一拍，GLIDE）。</span>
+      <span class="note">面板外边缘一圈 2 px 的点（间距 6），平时暗（22 %），去掉实线和灰底。离选中格最近的那段边亮起来，像刻度盘的指针；切页时亮段沿边滑到新位置（一拍，GLIDE）。选中格仍是下沉的深色格子，只是不再有框。</span>
     </div>
     <div class="card">
-      <span class="tag" style="color:#9B9D9D">B · 只亮下沿</span>
+      <span class="tag" style="color:#9B9D9D">B · 一圈暗灯，只作边界</span>
       <div class="stage">
-        <div class="grid4">
+        <div style="position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:10px;border-radius:10px">
+          <span class="led dim" style="border-radius:10px"></span>
           <div class="tile">LAYERS</div><div class="tile">TOOL</div><div class="tile">CORTEX</div><div class="tile">QC</div>
-          <div class="tile">NOTES</div><div class="tile">COLLAB</div><div class="tile" style="color:#F4F4F4">FILE<span style="position:absolute;left:14px;right:14px;bottom:6px;height:2px;background-image:radial-gradient(circle,#F4F4F4 1.1px,transparent 1.4px);background-size:6px 2px"></span></div><div></div>
+          <div class="tile">NOTES</div><div class="tile">COLLAB</div><div class="tile" style="background:#0A0A0A;border:1px solid rgba(255,255,255,0.16);color:#F4F4F4">FILE</div><div></div>
         </div>
       </div>
-      <span class="note">只在名字下面一排点，像下划线。更安静，但一排点在七格里不如一圈好找。</span>
+      <span class="note">外边缘同样一圈暗点，但不随选中变化，只用来把页签区和别处分开；选中格保持现在的样子。最安静。</span>
     </div>
   </section>
 
-  <!-- 03 dashboard & options -->
+  <!-- 03 three zones -->
   <section style="display: grid; grid-template-columns: 220px repeat(3, minmax(0, 1fr)); gap: 16px">
     <div style="display: flex; flex-direction: column; gap: 8px">
       <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px">03</span>
-      <span style="font-size: 15px">仪表盘与选项</span>
-      <span class="note" style="color:#9B9D9D">同一种灯，用在检查器顶上的读数卡和各页的分段选项（半径、SIGN、MAP、布局…）。</span>
+      <span style="font-size: 15px">三块区域的边</span>
+      <span class="note" style="color:#9B9D9D">检查器从上到下：仪表盘（读数卡）、页签、选项（当前页的内容）。每块一种边，看边就知道是哪块。</span>
     </div>
     <div class="card">
       <span class="tag" style="color:#9B9D9D">NOW · 现在</span>
-      <div class="stage">
-        <div style="position:relative;border-radius:8px;border:1px solid rgba(255,255,255,0.16);padding:14px">
-          <div class="cap">IMAGE · T1W</div>
-          <div style="font-size:14px;margin:6px 0">sub-01 · ses-1 · T1w</div>
-          <div class="cap" style="color:#B1B3B3">240×320×320 · 0.70 MM</div>
-        </div>
-        <div style="display:flex;gap:4px;margin-top:14px">
-          <div class="seg">3 MM</div><div class="seg" style="background:#1A1A1A;color:#F4F4F4;border:1px solid rgba(255,255,255,0.16)">5 MM</div><div class="seg">10 MM</div>
-        </div>
+      <div class="stage" style="display:flex;flex-direction:column;gap:8px">
+        <div style="border-radius:8px;border:1px solid rgba(255,255,255,0.16);padding:10px"><div class="cap">IMAGE · T1W</div><div style="font-size:13px;margin-top:4px">sub-01 · ses-1 · T1w</div></div>
+        <div style="border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#111;padding:10px" class="cap">LAYERS · TOOL · CORTEX · … · FILE</div>
+        <div style="border-radius:8px;border:1px solid rgba(255,255,255,0.10);padding:10px"><div class="cap">SEGMENTATION</div><div style="font-size:12px;margin-top:4px;color:#D6D8D8">rim_dseg</div></div>
       </div>
-      <span class="note">读数卡是一圈细实线；分段选项选中是凸起的灰块。</span>
+      <span class="note">三块都是圆角细线框，只靠亮度差一点点区分。</span>
     </div>
     <div class="card rec">
-      <div style="display:flex;justify-content:space-between"><span class="tag">A · 外框暗灯，选中亮灯</span><span class="cap">RECOMMENDED</span></div>
-      <div class="stage">
-        <div style="position:relative;border-radius:8px;padding:14px"><span class="led dim"></span>
-          <div class="cap">IMAGE · T1W</div>
-          <div style="font-size:14px;margin:6px 0">sub-01 · ses-1 · T1w</div>
-          <div class="cap" style="color:#B1B3B3">240×320×320 · 0.70 MM</div>
-        </div>
-        <div style="display:flex;gap:4px;margin-top:14px">
-          <div class="seg">3 MM</div><div class="seg" style="color:#F4F4F4"><span class="led" style="border-radius:6px;padding:2px;background-size:5px 5px"></span>5 MM</div><div class="seg">10 MM</div>
-        </div>
+      <div style="display:flex;justify-content:space-between"><span class="tag">A · 实线 / 点 / 无</span><span class="cap">RECOMMENDED</span></div>
+      <div class="stage" style="display:flex;flex-direction:column;gap:8px">
+        <div style="border-radius:8px;border:1px solid rgba(255,255,255,0.16);padding:10px"><div class="cap">IMAGE · T1W</div><div style="font-size:13px;margin-top:4px">sub-01 · ses-1 · T1w</div></div>
+        <div style="position:relative;border-radius:8px;padding:10px" class="cap"><span class="led dim"></span>LAYERS · TOOL · CORTEX · … · FILE</div>
+        <div style="padding:10px 10px 0"><div class="cap">SEGMENTATION</div><div style="font-size:12px;margin-top:4px;color:#D6D8D8">rim_dseg</div></div>
       </div>
-      <span class="note">仪表盘（读数卡）的外框换成一圈暗点（22 %），像熄着的灯带；它在变（计算中、播放中）时点沿边走一圈。所有分段选项：选中的一格亮一圈点，其余无框。规则只有一条：亮一圈 = 选中，暗一圈 = 容器。</span>
+      <span class="note">仪表盘：保持一圈细实线（像仪表的玻璃罩）。页签：一圈 LED 点（02）。选项：不加外框，只有小标题和行，内容直接坐在检查器底上。三种边各管一块。</span>
     </div>
     <div class="card">
-      <span class="tag" style="color:#9B9D9D">B · 只用在选项</span>
-      <div class="stage">
-        <div style="position:relative;border-radius:8px;border:1px solid rgba(255,255,255,0.16);padding:14px">
-          <div class="cap">IMAGE · T1W</div>
-          <div style="font-size:14px;margin:6px 0">sub-01 · ses-1 · T1w</div>
-          <div class="cap" style="color:#B1B3B3">240×320×320 · 0.70 MM</div>
-        </div>
-        <div style="display:flex;gap:4px;margin-top:14px">
-          <div class="seg">3 MM</div><div class="seg" style="color:#F4F4F4"><span class="led" style="border-radius:6px;padding:2px;background-size:5px 5px"></span>5 MM</div><div class="seg">10 MM</div>
-        </div>
+      <span class="tag" style="color:#9B9D9D">B · 点 / 点 / 无</span>
+      <div class="stage" style="display:flex;flex-direction:column;gap:8px">
+        <div style="position:relative;border-radius:8px;padding:10px"><span class="led dim" style="background-size:4px 4px"></span><div class="cap">IMAGE · T1W</div><div style="font-size:13px;margin-top:4px">sub-01 · ses-1 · T1w</div></div>
+        <div style="position:relative;border-radius:8px;padding:10px" class="cap"><span class="led dim"></span>LAYERS · TOOL · CORTEX · … · FILE</div>
+        <div style="padding:10px 10px 0"><div class="cap">SEGMENTATION</div><div style="font-size:12px;margin-top:4px;color:#D6D8D8">rim_dseg</div></div>
       </div>
-      <span class="note">读数卡保持细实线，只有页签和分段选项用亮灯。改动小；但卡片和选项是两种语言。</span>
+      <span class="note">仪表盘也用点，但更密（间距 4）；页签间距 6。都是“灯”，区分靠疏密，比 A 难一眼看出。</span>
     </div>
   </section>
 
