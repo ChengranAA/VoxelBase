@@ -1,0 +1,226 @@
+<!doctype html>
+<!-- The README's pictures, drawn in the design language around real slice
+     renders (img/, from `voxelbase … --screenshot`). Render with
+     tools/readme/render.sh; ?p=hero | mosaic | together picks one. -->
+<meta charset="utf-8">
+<title>VoxelBase README pictures</title>
+<style>
+@font-face { font-family: Geist; src: url(../../crates/vb-app/assets/fonts/Geist-Regular.ttf); }
+@font-face { font-family: Geist; font-weight: 500; src: url(../../crates/vb-app/assets/fonts/Geist-Medium.ttf); }
+@font-face { font-family: GeistMono; src: url(../../crates/vb-app/assets/fonts/GeistMono-Regular.ttf); }
+@font-face { font-family: GeistMono; font-weight: 500; src: url(../../crates/vb-app/assets/fonts/GeistMono-Medium.ttf); }
+@font-face { font-family: Doto; src: url(../../crates/vb-app/assets/fonts/Doto-Bold.ttf); }
+:root {
+  --ink: #040404; --surface: #0A0A0A; --panel: #131313;
+  --text: #F4F4F4; --t1: #B1B3B3; --t2: #9B9D9D; --t3: #858787;
+  --line: rgba(244,244,244,.10); --line2: rgba(244,244,244,.18);
+  --signal: #FFC700; --live: #C8102E;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { background: var(--ink); color: var(--text); font-family: Geist, sans-serif; }
+.pic { display: none; position: relative; overflow: hidden;
+  background: var(--ink) radial-gradient(circle, rgba(244,244,244,.07) 1px, transparent 1.4px) 0 0 / 24px 24px; }
+.pic.on { display: block; }
+.mono { font-family: GeistMono, monospace; text-transform: uppercase; letter-spacing: .08em; }
+.doto { font-family: Doto, monospace; }
+.dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--live); }
+.dot.grey { background: var(--t3); }
+.frame { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--ink); }
+
+/* header */
+.bar { position: absolute; left: 16px; right: 16px; top: 14px; height: 52px; display: flex; align-items: center; gap: 18px;
+  border: 1px solid var(--line); border-radius: 8px; padding: 0 10px 0 22px; }
+.word { display: grid; grid-auto-flow: column; gap: 6px; }
+.word canvas { display: block; }
+.crumb { font-size: 13px; color: var(--text); }
+.chip { font-size: 12px; color: var(--t2); border: 1px solid var(--line); border-radius: 4px; padding: 6px 9px; }
+.sp { flex: 1; }
+.glyph { display: grid; grid-template-columns: repeat(8, 4px); grid-template-rows: repeat(3, 4px); gap: 3px;
+  border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
+.glyph i { width: 4px; height: 4px; border-radius: 50%; background: var(--text); opacity: .14; }
+.glyph i.on { opacity: 1; } .glyph i.dim { opacity: .45; } .glyph i.red { background: var(--live); opacity: 1; }
+.state { font-size: 12px; color: var(--t1); display: flex; align-items: center; gap: 8px; }
+.save { background: var(--signal); color: var(--ink); font-size: 13px; font-weight: 500; border-radius: 4px; padding: 10px 16px; display: flex; gap: 14px; }
+.save small { opacity: .55; font-size: 12px; }
+
+/* views */
+.view { position: absolute; }
+.view .title { height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 14px; font-size: 12px; color: var(--t2); border-bottom: 1px solid var(--line); }
+.view .title b { font-weight: 400; color: var(--text); font-family: Geist; letter-spacing: 0; text-transform: none; font-size: 13px; }
+.view .title .r { margin-left: auto; }
+.view img { display: block; width: 100%; height: calc(100% - 34px); object-fit: contain; background: #040404; }
+.view.main { border-color: var(--line2); }
+
+/* inspector */
+.card { position: absolute; border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; }
+.card h4 { font-weight: 400; font-size: 12px; color: var(--t2); display: flex; justify-content: space-between; margin-bottom: 16px; }
+.xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.xyz > div > span:first-child { font-size: 11px; color: var(--t3); display: block; margin-bottom: 4px; }
+.xyz div { font-size: 30px; }
+.kv { margin-top: 16px; font-size: 12px; color: var(--t3); display: flex; gap: 14px; }
+.kv b { color: var(--text); font-weight: 400; }
+.label { display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 6px; font-size: 14px; }
+.label .n { font-size: 11px; color: var(--t3); width: 18px; }
+.label .sw { width: 10px; height: 10px; border-radius: 2px; }
+.label .a { margin-left: auto; font-size: 10px; color: var(--t3); }
+.label.on { border: 1px solid var(--line2); }
+.seg { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 6px; padding: 3px; font-size: 12px; text-align: center; margin: 4px 0 18px; }
+.seg div { padding: 8px; color: var(--t2); border-radius: 4px; } .seg div.on { background: var(--text); color: var(--ink); }
+.foot { position: absolute; left: 16px; right: 16px; bottom: 12px; height: 34px; display: flex; align-items: center; gap: 22px; font-size: 11px; color: var(--t3); padding: 0 14px; }
+.foot b { color: var(--text); font-weight: 400; }
+
+/* mosaic marks */
+.tile { position: absolute; border: 1px solid; border-radius: 2px; }
+.tile .sl { position: absolute; left: 8px; bottom: 6px; font-size: 11px; }
+.tile.here { border-color: rgba(200,16,46,.7); } .tile.here .sl { color: var(--text); }
+.tile.here::after { content: ""; position: absolute; right: 7px; top: 7px; width: 4px; height: 4px; border-radius: 50%; background: var(--live); }
+.tile.hover { border-color: rgba(244,244,244,.4); } .tile.hover .sl { color: var(--text); }
+
+/* notes */
+.toast { position: absolute; background: #F4F4F4; color: var(--ink); border-radius: 8px; padding: 16px 20px; }
+.toast .h { font-size: 12px; display: flex; align-items: center; gap: 12px; }
+.toast .h .go { margin-left: auto; border-bottom: 1px solid var(--ink); }
+.toast p { font-size: 15px; margin-top: 10px; padding-left: 18px; }
+.pin { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 3px rgba(4,4,4,.8); }
+.cross { position: absolute; width: 18px; height: 18px; }
+.cross::before, .cross::after { content: ""; position: absolute; background: var(--text); box-shadow: 0 0 0 1px rgba(4,4,4,.8); }
+.cross::before { left: 8px; top: 0; width: 1.5px; height: 18px; } .cross::after { top: 8px; left: 0; height: 1.5px; width: 18px; }
+.rows > div { display: flex; justify-content: space-between; align-items: center; height: 60px; border-bottom: 1px solid var(--line); }
+.rows .n { font-size: 22px; color: var(--text); line-height: 1; }
+.who { position: absolute; font-size: 11px; padding: 3px 7px; border-radius: 4px; background: rgba(19,19,19,.9); border: 1px solid var(--line); color: var(--text); }
+</style>
+
+<!-- 01 HERO -->
+<section class="pic" id="hero" style="width:1600px;height:1000px">
+  <div class="bar">
+    <div class="word" data-word="VOXELBASE"></div>
+    <span class="crumb mono" style="color:var(--t3)">/</span>
+    <span class="crumb mono">sub-01_ses-1_T1w.nii.gz</span>
+    <span class="chip mono">0.70 mm · 240×320×320</span>
+    <span class="sp"></span>
+    <div class="glyph" data-glyph></div>
+    <span class="state mono"><i class="dot"></i>live · 2 synced</span>
+    <span class="save mono">Save <small>⌘S</small></span>
+  </div>
+
+  <div class="view frame main" style="left:16px;top:80px;width:900px;height:860px">
+    <div class="title mono"><i class="dot"></i><b>轴位</b>axial<span class="r">z <span class="doto">2.04</span> mm</span></div>
+    <img src="img/axial.png">
+  </div>
+  <div class="view frame" style="left:928px;top:80px;width:330px;height:424px">
+    <div class="title mono"><i class="dot grey"></i><b>冠状</b>coronal</div>
+    <img src="img/coronal.png">
+  </div>
+  <div class="view frame" style="left:928px;top:516px;width:330px;height:424px">
+    <div class="title mono"><i class="dot grey"></i><b>矢状</b>sagittal</div>
+    <img src="img/sagittal.png">
+  </div>
+
+  <div class="card" style="left:1270px;top:80px;width:314px;height:232px">
+    <h4 class="mono"><span>01 / cursor</span><span>world · mm</span></h4>
+    <div class="xyz">
+      <div><span class="mono">x</span><span class="doto" style="font-size:30px;color:var(--text)">3.56</span></div>
+      <div><span class="mono">y</span><span class="doto" style="font-size:30px;color:var(--text)">36.62</span></div>
+      <div><span class="mono">z</span><span class="doto" style="font-size:30px;color:var(--text)">2.04</span></div>
+    </div>
+    <div class="kv mono"><span>vox <b>120 160 160</b></span><span>int <b>111</b></span></div>
+    <div class="kv mono"><span>label <b>GM</b></span><span>depth <b>0.42</b></span></div>
+  </div>
+  <div class="card" style="left:1270px;top:324px;width:314px;height:616px">
+    <h4 class="mono"><span>02 / tool</span><span style="color:var(--text);font-family:Geist;letter-spacing:0;text-transform:none">球形画笔 Sphere</span></h4>
+    <div class="kv mono" style="margin:0 0 14px;justify-content:space-between;align-items:center"><span>radius</span><span><span class="doto" style="font-size:28px;color:var(--text)">1.5</span> mm</span></div>
+    <div class="seg mono"><div class="on">2D slice</div><div>3D sphere</div></div>
+    <h4 class="mono" style="margin-bottom:6px"><span>labels</span></h4>
+    <div class="label"><span class="n mono">01</span><i class="sw" style="background:#5B8DEF"></i>CSF 边界</div>
+    <div class="label"><span class="n mono">02</span><i class="sw" style="background:#F2734F"></i>WM 边界</div>
+    <div class="label on"><span class="n mono">03</span><i class="sw" style="background:#3CC49A"></i>灰质 GM<span class="a mono">active</span></div>
+    <h4 class="mono" style="margin:26px 0 10px"><span>03 / layers</span><span>equivolume</span></h4>
+    <div data-layers style="display:grid;grid-template-columns:repeat(24,1fr);gap:4px"></div>
+  </div>
+  <div class="foot mono"><span><i class="dot grey"></i> image ready</span><span>gpu · 4096 slots</span><span class="sp"></span><span><b>left</b> paint</span><span><b>space</b> quick ring</span><span><b>;</b> note</span></div>
+</section>
+
+<!-- 02 MOSAIC -->
+<section class="pic" id="mosaic" style="width:1600px;height:1000px">
+  <div class="bar">
+    <div class="word" data-word="VOXELBASE"></div>
+    <span class="crumb mono" style="color:var(--t3)">/</span>
+    <span class="crumb mono">Series 004 · sag fast vol</span>
+    <span class="chip mono">dicom · mr</span>
+    <span class="sp"></span>
+    <span class="chip mono" style="color:var(--text)">mosaic</span>
+  </div>
+  <div class="view frame main" style="left:16px;top:80px;width:1568px;height:906px">
+    <div class="title mono"><i class="dot"></i><b>矢状</b>sagittal · mosaic<span class="r">4 × 5</span></div>
+    <div style="position:relative;height:calc(100% - 34px);display:flex;justify-content:center;align-items:center">
+      <div style="position:relative;width:1088px;height:872px">
+        <img src="img/mosaic.png" style="width:1088px;height:872px">
+        <div class="tile here" style="left:2px;top:438px;width:214px;height:214px"><span class="sl mono">sl 88</span></div>
+        <div class="tile hover" style="left:656px;top:220px;width:214px;height:214px"><span class="sl mono">sl 82</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 03 TOGETHER -->
+<section class="pic" id="together" style="width:1600px;height:780px">
+  <div class="view frame main" style="left:16px;top:16px;width:640px;height:748px">
+    <div class="title mono"><i class="dot"></i><b>轴位</b>axial<span class="r"><span class="doto" style="font-size:15px;color:var(--text)">2</span> here</span></div>
+    <div style="position:relative;width:638px;height:713px;display:flex;justify-content:center"><div style="position:relative;height:100%;aspect-ratio:760/920">
+      <img src="img/axial.png" style="width:100%;height:100%">
+      <div class="cross" style="left:57%;top:47%"></div><span class="who mono" style="left:calc(57% + 22px);top:calc(47% - 4px)">ben</span>
+      <div class="pin" style="left:41%;top:41%"></div>
+    </div></div>
+  </div>
+  <div class="toast" style="left:672px;top:16px;width:912px">
+    <div class="h mono"><i class="dot"></i>ben asked you to look<span class="go">go ›</span></div>
+    <p>insula: WM border leaks into GM, please check</p>
+  </div>
+  <div class="card" style="left:672px;top:132px;width:912px;height:632px;display:flex;flex-direction:column;padding:28px 32px">
+    <h4 class="mono"><span>01 / who is here</span><span>glyph · 3 × 8</span></h4>
+    <div style="display:flex;align-items:center;gap:40px;margin:6px 0 0">
+      <div class="glyph" data-glyph style="zoom:2.6"></div>
+      <div class="mono" style="font-size:12px;color:var(--t2);line-height:2.1">row 1 · people<br>row 2 · sync<br>row 3 · notes for you</div>
+    </div>
+    <h4 class="mono" style="margin-top:56px"><span>02 / offline first</span><span>local journal</span></h4>
+    <div class="mono rows" style="font-size:12px;color:var(--t1)">
+      <div><span>edits kept in the local journal</span><span class="doto n">14</span></div>
+      <div><span>sent when the server is back</span><i class="dot"></i></div>
+      <div><span>conflicts to decide</span><span class="doto n">1</span></div>
+    </div>
+    <h4 class="mono" style="margin-top:48px"><span>03 / a conflict</span><span>hatched in the image</span></h4>
+    <div class="mono" style="display:flex;gap:40px;font-size:12px;color:var(--t3)"><span><b style="color:var(--text);font-weight:400">n</b> next</span><span><b style="color:var(--text);font-weight:400">m</b> keep mine</span><span><b style="color:var(--text);font-weight:400">h</b> take theirs</span></div>
+    <span class="sp"></span>
+    <div class="mono" style="font-size:11px;color:var(--t3);border-top:1px solid var(--line);padding-top:16px">per voxel · last writer wins · undo only your own</div>
+  </div>
+</section>
+
+<script>
+// Doto-like wordmark: 5 × 7 dots, the same glyphs as tools/readme/dots.py.
+const G = {V:["#...#","#...#","#...#","#...#","#...#",".#.#.","..#.."],O:[".###.","#...#","#...#","#...#","#...#","#...#",".###."],
+  X:["#...#","#...#",".#.#.","..#..",".#.#.","#...#","#...#"],E:["#####","#....","#....","####.","#....","#....","#####"],
+  L:["#....","#....","#....","#....","#....","#....","#####"],B:["####.","#...#","#...#","####.","#...#","#...#","####."],
+  A:[".###.","#...#","#...#","#####","#...#","#...#","#...#"],S:[".####","#....","#....",".###.","....#","....#","####."]};
+for (const el of document.querySelectorAll("[data-word]")) {
+  for (const ch of el.dataset.word) {
+    const c = document.createElement("canvas"), p = 3.4, k = 2;
+    c.width = 5 * p * k; c.height = 7 * p * k; c.style.width = 5 * p + "px"; c.style.height = 7 * p + "px";
+    const g = c.getContext("2d"); g.scale(k, k);
+    G[ch].forEach((row, j) => [...row].forEach((b, i) => {
+      g.globalAlpha = b === "#" ? 1 : .14; g.fillStyle = "#F4F4F4";
+      g.beginPath(); g.arc(i * p + p / 2, j * p + p / 2, 1.25, 0, 7); g.fill();
+    }));
+    el.append(c);
+  }
+}
+// Glyph: people, sync, notes for you.
+const rows = [["on","on","dim","","","","",""],["on","on","on","on","on","dim","",""],["red","","","","","","",""]];
+for (const el of document.querySelectorAll("[data-glyph]"))
+  rows.flat().forEach(s => { const i = document.createElement("i"); if (s) i.className = s; el.append(i); });
+// Layers: depth bins as a dot bar.
+for (const el of document.querySelectorAll("[data-layers]"))
+  for (let i = 0; i < 72; i++) { const d = document.createElement("i");
+    d.style.cssText = `width:5px;height:5px;border-radius:50%;background:#F4F4F4;opacity:${[1,.45,.14][Math.floor(i/24)] * (0.5 + 0.5 * Math.abs(Math.sin(i * 0.7)))}`; el.append(d); }
+for (const el of document.querySelectorAll(".doto")) el.innerHTML = el.textContent.replace(/\./g, '<span style="font-family:Geist;font-weight:500">.</span>');
+document.getElementById(new URLSearchParams(location.search).get("p") || "hero").classList.add("on");
+</script>
