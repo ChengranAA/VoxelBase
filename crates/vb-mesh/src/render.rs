@@ -50,7 +50,7 @@ impl Camera {
         (right, up, forward)
     }
 
-    fn scale(&self, w: u32, h: u32) -> f64 {
+    pub(crate) fn scale(&self, w: u32, h: u32) -> f64 {
         w.min(h) as f64 / (2.0 * self.radius.max(1e-6))
     }
 

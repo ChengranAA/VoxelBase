@@ -347,6 +347,27 @@ impl Clip {
         }
     }
 
+    /// The same cut for the renderers ([`vb_mesh::draw`]); None when
+    /// nothing is taken away.
+    pub fn cutaway(&self) -> Option<vb_mesh::Cutaway> {
+        match self.cut {
+            Cut::Off => None,
+            Cut::Corner => Some(vb_mesh::Cutaway::Corner {
+                at: self.at,
+                away: self.away,
+            }),
+            Cut::Half => Some(vb_mesh::Cutaway::Half {
+                at: self.at,
+                away: self.away,
+                axis: self.axis,
+            }),
+            Cut::Plane => Some(vb_mesh::Cutaway::Plane {
+                at: self.at,
+                normal: self.normal,
+            }),
+        }
+    }
+
     fn faces(&self) -> &'static [usize] {
         match (self.cut, self.axis) {
             (Cut::Off | Cut::Plane, _) => &[],
@@ -458,9 +479,22 @@ pub fn raymarch(
     clip: &Clip,
     background: [u8; 3],
 ) -> Frame {
+    // On the graphics card when there is one (board GPU3D 06 G4).
+    if vb_mesh::on_gpu()
+        && let Some(f) = raymarch_gpu(
+            grid, layer, camera, w, h, draw, window, level, clip, background,
+        )
+    {
+        return f;
+    }
+    raymarch_cpu(
+        grid, layer, camera, w, h, draw, window, level, clip, background,
+    )
+}
+
+/// [`raymarch`]'s depth range and steps: the grid's corners along the view.
+fn march_span(grid: &Grid, camera: &Camera) -> (f64, f64, usize) {
     let (_, _, f) = camera.basis();
-    let origin = ray_setup(camera, w, h);
-    // Depth range: the grid's corners along the view.
     let (mut t0, mut t1) = (f64::INFINITY, f64::NEG_INFINITY);
     for c in grid.corners() {
         let d: f64 = (0..3).map(|a| (c[a] - camera.target[a]) * f[a]).sum();
@@ -469,6 +503,78 @@ pub fn raymarch(
     }
     let step = grid.step() * 0.8;
     let n = (((t1 - t0) / step).ceil() as usize).min(4096);
+    (t0, step, n)
+}
+
+/// [`raymarch`] on the graphics card (None: no card, or it failed).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn raymarch_gpu(
+    grid: &Grid,
+    layer: Option<&LayerGrid>,
+    camera: &Camera,
+    w: u32,
+    h: u32,
+    draw: Draw,
+    window: (f32, f32),
+    level: f32,
+    clip: &Clip,
+    background: [u8; 3],
+) -> Option<Frame> {
+    let gpu = vb_mesh::gpu::shared()?;
+    let (t0, step, n) = march_span(grid, camera);
+    let inv = grid.inv.0;
+    let vol = vb_mesh::gpu::Volume {
+        key: (grid.data.as_ptr() as u64) ^ ((grid.data.len() as u64) << 20),
+        dims: grid.dims.0,
+        inv: [inv[0], inv[1], inv[2]],
+        data: &grid.data,
+        layer: layer.map(|l| l.as_slice()),
+        layer_key: layer.map_or(0, |l| (l.as_ptr() as u64) ^ ((l.len() as u64) << 20)),
+    };
+    let march = vb_mesh::gpu::March {
+        glass: draw != Draw::Mip,
+        window,
+        level,
+        t0,
+        step,
+        steps: n as u32,
+    };
+    let cut = clip.cutaway();
+    let r = gpu.lock().unwrap_or_else(|e| e.into_inner()).raymarch(
+        &vol,
+        camera,
+        w,
+        h,
+        &march,
+        cut.as_ref(),
+        background,
+    );
+    match r {
+        Ok(f) => Some(f),
+        Err(e) => {
+            eprintln!("voxelbase: MIP / GLASS on the graphics card failed: {e}");
+            None
+        }
+    }
+}
+
+/// [`raymarch`] on the CPU (the reference).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn raymarch_cpu(
+    grid: &Grid,
+    layer: Option<&LayerGrid>,
+    camera: &Camera,
+    w: u32,
+    h: u32,
+    draw: Draw,
+    window: (f32, f32),
+    level: f32,
+    clip: &Clip,
+    background: [u8; 3],
+) -> Frame {
+    let (_, _, f) = camera.basis();
+    let origin = ray_setup(camera, w, h);
+    let (t0, step, n) = march_span(grid, camera);
     let span = (window.1 - window.0).max(1e-6);
     let grey = |v: f32| ((v - window.0) / span).clamp(0.0, 1.0);
     let (wu, hu) = (w as usize, h as usize);
@@ -695,6 +801,63 @@ mod tests {
         );
         let px = &f.rgba[centre..centre + 3];
         assert!(px[0] > px[1] + 30, "red glows through the glass: {px:?}");
+    }
+
+    /// MIP and GLASS on the graphics card against the CPU (board GPU3D
+    /// G4). Skipped without a card.
+    #[test]
+    fn mip_and_glass_on_the_graphics_card_match_the_cpu() {
+        if vb_mesh::gpu::shared().is_none() {
+            eprintln!("no graphics card: skipped");
+            return;
+        }
+        let v = ball();
+        let g = Grid::sample(&v, 1 << 20);
+        let layer = layer_grid(&g, |p| {
+            let d = (0..3).map(|a| (p[a] - 20.0).powi(2)).sum::<f64>().sqrt();
+            (d < 3.0).then_some(([255, 0, 0], 1.0))
+        });
+        let cam = camera();
+        let (w, h) = (120u32, 90u32);
+        for cut in [Cut::Off, Cut::Corner, Cut::Plane] {
+            let clip = Clip::new(cut, [21.0, 19.5, 20.0], &cam, 2).with_normal([0.4, -0.3, 0.87]);
+            for draw in [Draw::Mip, Draw::Glass] {
+                for lay in [None, Some(&layer)] {
+                    let args = (draw, (0.0, 100.0), g.auto_level);
+                    let cpu =
+                        raymarch_cpu(&g, lay, &cam, w, h, args.0, args.1, args.2, &clip, [5; 3]);
+                    let t = std::time::Instant::now();
+                    let gpu =
+                        raymarch_gpu(&g, lay, &cam, w, h, args.0, args.1, args.2, &clip, [5; 3])
+                            .expect("drawn on the card");
+                    let ms = t.elapsed().as_secs_f64() * 1000.0;
+                    let n = (w * h) as usize;
+                    let off = (0..n)
+                        .filter(|&i| {
+                            (0..3).any(|k| {
+                                (cpu.rgba[4 * i + k] as i32 - gpu.rgba[4 * i + k] as i32).abs() > 2
+                            })
+                        })
+                        .count();
+                    let z_off = (0..n)
+                        .filter(|&i| {
+                            let (a, b) = (cpu.depth[i], gpu.depth[i]);
+                            a.is_finite() != b.is_finite()
+                                || (a.is_finite() && (a - b).abs() > 0.05)
+                        })
+                        .count();
+                    eprintln!(
+                        "{cut:?} {draw:?} layer {}: {ms:.1} ms, colour off {off}, depth off {z_off}",
+                        lay.is_some()
+                    );
+                    // Samples on a voxel boundary may round the other way.
+                    assert!(
+                        off <= n / 100 && z_off <= n / 100,
+                        "{cut:?} {draw:?}: {off} / {z_off}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -859,3 +859,102 @@ fn zoom_keeps_the_point_under_the_pointer() {
     );
     assert_eq!(c.radius, 25.0);
 }
+
+/// The graphics card's frame against the CPU's (board GPU3D 05: a couple of
+/// grey levels apart, the same depth and label). Skipped without a card.
+#[cfg(feature = "gpu")]
+#[test]
+fn the_graphics_card_draws_what_the_cpu_draws() {
+    let Some(gpu) = crate::gpu::shared() else {
+        eprintln!("no graphics card: skipped");
+        return;
+    };
+    let mut gpu = gpu.lock().unwrap();
+    let l = volume([40, 40, 40], [1.0; 3], |p| {
+        if ball([20.0; 3], 5.0)(p) != 0 {
+            2
+        } else if ball([20.0; 3], 13.0)(p) != 0 && ball([20.0; 3], 10.0)(p) == 0 {
+            1
+        } else {
+            0
+        }
+    });
+    let m = mesher(&l, LabelSet::NonZero);
+    let chunks: Vec<&Chunk> = m.chunks().collect();
+    let cam = Camera {
+        target: [20.0; 3],
+        yaw: 0.7,
+        pitch: 0.35,
+        radius: 18.0,
+    };
+    let colours = |_: usize, c: &Chunk, i: usize| {
+        if c.labels[i] == 2 { [40, 90, 230] } else { [230, 80, 60] }
+    };
+    let (r, _, f) = cam.basis();
+    let light = [0, 1, 2].map(|k| r[k] * 0.6 - f[k] * 0.8);
+    let glass = |_: usize, l: u16| if l == 1 { 0.35 } else { 1.0 };
+    let cuts = [
+        None,
+        Some(Cutaway::Plane {
+            at: [20.0; 3],
+            normal: [0.3, -0.5, 0.81],
+        }),
+        Some(Cutaway::Corner {
+            at: [21.0, 19.0, 20.5],
+            away: [1.0, -1.0, 1.0],
+        }),
+    ];
+    let looks = [
+        Look::PLAIN,
+        Look {
+            light: Some(light),
+            soft: 0.8,
+            gloss: 0.7,
+            ..Look::PLAIN
+        },
+        Look {
+            light: Some(light),
+            opacity: Some(&glass),
+            ..Look::PLAIN
+        },
+    ];
+    let (w, h) = (160u32, 120u32);
+    for (ci, cut) in cuts.iter().enumerate() {
+        for (li, look) in looks.iter().enumerate() {
+            let removed = cut.map(|c| move |p: [f32; 3]| c.removed(p.map(f64::from)));
+            let clip = removed.as_ref().map(|f| f as &(dyn Fn([f32; 3]) -> bool + Sync));
+            let cpu = render_with(chunks.iter().copied(), &cam, w, h, [10; 3], colours, clip, *look);
+            let t = std::time::Instant::now();
+            let g = gpu
+                .render(&chunks, &cam, w, h, [10; 3], &colours, cut.as_ref(), *look)
+                .unwrap();
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            let n = (w * h) as usize;
+            // Pixels on a triangle's edge may fall to the other triangle:
+            // count the ones off by more than a couple of levels.
+            let off = (0..n)
+                .filter(|&i| (0..3).any(|k| (cpu.rgba[4 * i + k] as i32 - g.rgba[4 * i + k] as i32).abs() > 2))
+                .count();
+            let covered = |f: &Frame| f.depth.iter().filter(|d| d.is_finite()).count();
+            let lab_off = (0..n).filter(|&i| cpu.label[i] != g.label[i]).count();
+            let z_off = (0..n)
+                .filter(|&i| {
+                    let (a, b) = (cpu.depth[i], g.depth[i]);
+                    a.is_finite() != b.is_finite() || (a.is_finite() && (a - b).abs() > 0.05)
+                })
+                .count();
+            let world_off = (0..n)
+                .filter(|&i| cpu.depth[i].is_finite() && g.depth[i].is_finite())
+                .filter(|&i| (0..3).any(|k| (cpu.world[i][k] - g.world[i][k]).abs() > 0.05))
+                .count();
+            eprintln!(
+                "cut {ci} look {li}: {ms:.1} ms, covered cpu {} gpu {}, colour off {off}, depth off {z_off}, label off {lab_off}, world off {world_off}",
+                covered(&cpu),
+                covered(&g)
+            );
+            let edge = n / 100;
+            assert!(off <= edge, "cut {ci} look {li}: {off} pixels differ");
+            assert!(z_off <= edge && lab_off <= edge && world_off <= edge);
+        }
+    }
+}

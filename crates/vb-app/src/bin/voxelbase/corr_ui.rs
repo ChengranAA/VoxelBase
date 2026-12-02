@@ -64,21 +64,17 @@ impl Corr {
         }
     }
 
-    /// The words saved per folder: run file, seed, radius, cleaning.
-    pub(crate) fn memory(&self) -> String {
-        let name = self
-            .path
-            .file_name()
-            .map_or(String::new(), |n| n.to_string_lossy().to_string());
-        let s = self.seed;
-        format!(
-            "{name}|{:.1},{:.1},{:.1}|{}|{}",
-            s[0],
-            s[1],
-            s[2],
-            self.radius_mm,
-            self.clean.words().join(",")
-        )
+    /// What the folder remembers: run file, seed, radius, cleaning.
+    pub(crate) fn memory(&self) -> vb_app::laid::CorrMemory {
+        vb_app::laid::CorrMemory {
+            run: self
+                .path
+                .file_name()
+                .map_or(String::new(), |n| n.to_string_lossy().to_string()),
+            seed: self.seed.map(|x| (x * 10.0).round() / 10.0),
+            radius_mm: self.radius_mm,
+            clean: self.clean.words().into_iter().map(str::to_string).collect(),
+        }
     }
 }
 
@@ -444,32 +440,21 @@ impl VoxelBase {
     }
 
     /// Lay InstaCorr on again from the folder's memory.
-    pub(crate) fn restore_corr(&mut self, words: &str, cx: &mut Context<Self>) {
-        let mut parts = words.split('|');
-        let (Some(name), Some(seed)) = (parts.next(), parts.next()) else {
-            return;
-        };
-        let seed: Vec<f64> = seed.split(',').filter_map(|x| x.parse().ok()).collect();
-        let r: f64 = parts.next().and_then(|x| x.parse().ok()).unwrap_or(0.0);
-        let clean = parts.next().unwrap_or("");
+    pub(crate) fn restore_corr(&mut self, m: &vb_app::laid::CorrMemory, cx: &mut Context<Self>) {
+        let has = |w: &str| m.clean.iter().any(|c| c == w);
         let clean = Clean {
-            global: clean.split(',').any(|w| w == "gs"),
-            bandpass: clean.split(',').any(|w| w == "band"),
-            motion: clean.split(',').any(|w| w == "motion"),
+            global: has("gs"),
+            bandpass: has("band"),
+            motion: has("motion"),
         };
         let Some(run) = self
             .corr_runs()
             .into_iter()
-            .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == name))
+            .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == m.run))
         else {
             return;
         };
-        let seed = if seed.len() == 3 {
-            [seed[0], seed[1], seed[2]]
-        } else {
-            self.viewer.cursor
-        };
-        self.start_corr(run, seed, clean, r, cx);
+        self.start_corr(run, m.seed, clean, m.radius_mm, cx);
     }
 
     /// The layer card's SEED row, when the current layer is InstaCorr.

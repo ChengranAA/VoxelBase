@@ -219,6 +219,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | Volume3D · 更多 3D | 01 没有分割的 3D（A 等值面 + MIP / B 只等值面 / C 再加 GLASS 体渲染）；02 切开（A 十字线就是刀：CORNER / HALF / C 厚板 SLAB；B 自由切面）；03 多被试对比（A 每个被试的同一个文件排成网格、世界坐标联动 / B 叠在模板上 / C ⌘-点击自己挑）；04 放在 05 · 3D 卡的 DRAW / LEVEL / CUT 三行与 SUBJECTS 布局（§7.30） | 用户定：01 A + C、02 A、03 A + C（2026-12-01）；已实现 |
 | Solo3D · 3D 单独时的移动、光照、切开、透明度 | 第二版（用户：还要更自由的移动，不要太多快捷键也不要堆按键，交互要有道理有条理）：00 规矩——影像上只做移动、标题条管从哪里看、05 · 3D 卡管场景的值；十字线是中心（转心、刀都过它）；修饰键全应用一个意思（⇧ 右拖 = 倾斜平面、⌥ = 标签、\ = 倾斜复原），新增键 0 个。01 移动（**A 绕十字线转、过头顶不卡、右拖平移、双击换中心、标题条 R L A P S I，推荐** / B 轨迹球侧滚 / C 飞进去）；02 光照（**A 卡里点阵光球 + WITH CAMERA，推荐** / B 五档预设 / C 只换默认光）；03 切开（**A CUT 多 PLANE：取当时镜头方向后固定在头上，⇧ 右拖倾斜，DEPTH 沿法向移十字线，推荐** / B 刀跟斜切片 / C 裁剪盒）；04 透明度（**A OPACITY 总滑条 + 标签表每行自己的，推荐** / B ⌥ 点多一档透明 / C 只有总的）；05 合起来的卡和整张输入表（§7.38） | 用户 2026-12-02 定：全部 A；已实现（未在界面里目测） |
 | Look3D · 透明度条、隐藏 = 0、按文件分组、总的与单独、光的软硬 | 用户 2026-12-02 指出：透明度只有点在点上才能改、没有悬停；标签整行是隐藏开关、和行尾的透明度点挤在一起；没考虑几个分割怎么分组、总的和单独的关系；光只有方向。00 现状五个问题；01 点阵条（**A 整条可按可拖、悬停预览将要的值，推荐** / B 加滚轮 / C 只放大命中区）；02 标签行（**A 隐藏就是透明度 0，色块是唯一开关，推荐** / B 整行是滑条 / C 保留开关、条单独一块）；03 分组（**A 一个文件一组，组头有自己的条，推荐** / B 平铺 / C 按结构合并）；04 总的与单独（**A 最具体的说了算，跟着的条和数字变暗，推荐** / B 相乘 / C 总的是上限）；05 光（**A SOFT、GLOSS 两条，光球按它们画，推荐** / B 一条软硬 / C 再加投影）；用户又说“还有要思考更好的 plane cutting，我不喜欢在 3D 上的一排字母”：06 切面（**A 切面上悬停出一圈点 + 一根针，拖圈倾斜、拖针头推深、双击正对镜头，推荐** / B 刀就是某个切片 AX/COR/SAG / C 卡里一个刀球）；07 从哪面看（**A 3D 右下角点线方向架，悬停出 R L A P S I，点端点从那面看，推荐** / B 点阵小头像 / C 标题条一个词）；08 合起来的卡和输入表（§7.39） | 用户 2026-12-02 定：按推荐（06 取 A + B），但 07 取 C；3D 视图上多余的信息删掉；已实现（未在界面里目测） |
+| GPU3D · 3D 交给显卡画 | 用户 2026-12-02 问“我们的 3D 是 CPU render 吗”（是：vb-mesh 光栅化 + volume3d 光线步进，rayon），随后要“做个 GPU 渲染 3D 的设计”。00 现在一帧怎么出来、五个问题（整帧重画、慢就半分辨率、透明 4 倍、并排 N 倍、在界面线程）；01 画在哪（**A 离屏 wgpu 读回成图，推荐** / B 画进 GPUI 纹理 / C 换 blade）；02 先搬什么（**A 网格先、体绘制随后，推荐** / B 一起 / C 体绘制先）；03 透明度（**A 剥 4 层，和 CPU 同定义，推荐** / B 加权混合 / C 每像素链表）；04 点选和叠加（**A 读回颜色和深度，坐标和标签按需取一个像素，推荐** / B 全读回 / C 叠加也上显卡）；05 规矩（CPU 留作后备和参考、同一个 Scene、只传变了的、像素差 ≤ 2/255、切开用 discard、缓存键不变）；06 分步 G0–G5（§7.41） | 用户 2026-12-02 定：全按推荐（01–04 A）；已实现；体模和真实数据的显卡与 CPU 比对都通过，真实数据快约 2.2 倍（未在界面里目测） |
 | InstaCorr · 两种情形 | 01 FUNC（底图 MEAN / FRAME / SBREF）与 ANAT（run 当结构像的图层，按世界坐标重采样）都支持；02 入口（A 跟着 run 出现：导航器“在旁边”一行 CORR，抽屉 INSTA 保留 / B 只在 ⌘K / C 层卡 + CORR）；03 种子（A ⌘ 点击放种子、和十字线分开 / B 种子就是十字线）；04 层卡只多 SEED 一行，RUN、SEED R、CLEAN、ALIGN 在 LAYERS 页（§7.31） | 全按推荐（2026-12-01）；已实现 |
 | Server · 服务器 | 第二版：一个核心两种跑法——A 本机分享（FOLLOW 跟着看 / TOGETHER 一起改）、B 实验室服务器（可带走、离线）；断开时各自怎样、四个决定、分阶段 S0–S5（§7.29）。第一版（只有实验室服务器）被用户补充后取代 | 已认可（C·A·A·B） |
 | Share · S1 本机分享的界面 | 01 从 04 页开始分享（就地展开：SCOPE / RIGHTS / KEEP / ADMIT）；02 Glyph 八种状态（SHARING · n、FOLLOW 陈、脱离、敲门红点、断线、分享者离开）；03 起始页 NEARBY；04 有人敲门 A/B；05 跟随时 A/B；06 04 页成员表（分享者 / 同事）；07 结束与离开；三个待决（§7.29） | 待确认 |
@@ -275,7 +276,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | `voxelbase/ui.rs` | 约 700 | 设计变量与组件（`glass`、`mono`、`dots` 数字、`dot`、`dot_grid`、`Tip`）；**唯一的点阵画师** `ui::field(DotField)`（`.dot` `.gap` `.pitch` `.knob` `.arc` `.size` `.animate`）、`ui::ink`、共享时钟 `ui::clock()`；`dot_bar`、`march`、`glyph` 是它的薄封装 |
 | `voxelbase/nav.rs` | — | 导航器、打开流程、未保存确认卡 |
 | `voxelbase/start.rs` | — | 启动界面、最近打开、拖放、加载面板 |
-| `voxelbase/palette.rs` | — | ⌘K、工具 × 选项表、钉住（`pins.txt`） |
+| `voxelbase/palette.rs` | — | ⌘K、工具 × 选项表、钉住（`pins.json`） |
 | `voxelbase/chrome.rs` | — | 原生窗口配色：Windows DWM；X11 `_GTK_THEME_VARIANT`（用 x11rb 按 PID 找窗口）；macOS 透明标题栏 |
 | `voxelbase/fourd.rs` | — | 4D 时间轴、时间曲线卡、层剖面卡、导出 |
 
@@ -553,7 +554,7 @@ cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 
 
 ### 7.13 工作区菜单与返回起始页（已实现）
 
-- 工作区的三点菜单放在最左侧工具栏底部，快捷环下方，向右展开。鼠标悬停时三点依次跳动，菜单项用点单独反馈，关闭动效时只提亮。Workspace Menu 本地画板同步。菜单内可切换简体中文 / English、关闭 / 轻量 / 完整动效，底部独立放置「返回起始页」。轻量只保留操作触发的短反馈，关闭仅停装饰动效，macOS 的减少动态效果设置和 `VOXELBASE_REDUCED_MOTION` 依然生效。偏好保存在配置目录的 `interface.txt`，工作区和起始页共用。
+- 工作区的三点菜单放在最左侧工具栏底部，快捷环下方，向右展开。鼠标悬停时三点依次跳动，菜单项用点单独反馈，关闭动效时只提亮。Workspace Menu 本地画板同步。菜单内可切换简体中文 / English、关闭 / 轻量 / 完整动效，底部独立放置「返回起始页」。轻量只保留操作触发的短反馈，关闭仅停装饰动效，macOS 的减少动态效果设置和 `VOXELBASE_REDUCED_MOTION` 依然生效。偏好保存在配置目录的 `interface.json`，工作区和起始页共用。
 - 已保存时直接返回起始页，可从 Recent 重开文件或文件夹。有未保存修改时，使用现有保护卡的白底和黄色主操作，提供保存并返回、取消、放弃并返回。保存失败会留在工作区并显示错误。
 - 文件导航器的搜索是独立修复。Enter 保留搜索结果并退出输入，点外侧也会退出输入，Esc 或清除按钮恢复完整列表（保留独立的 TODO / EDITED 选择）。
 
@@ -989,7 +990,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - 3D 标题条悬停时多 R L A P S I（离当前最近的亮），点了转过去；FIT 也改成滑回起始。
   - 3D 卡在 3D 单独（只有 3D 一格）时多 LIGHT（56 px 点阵光球画在 canvas 上，拖白点、双击复原，WITH CAMERA 点）与 OPACITY（画分割时；16 个点，点哪个就是多少，最后一个 = 实）；IN 3D 标签表每行悬停出 8 个点定这个标签自己的透明度（设过的常亮，再点同一个清掉）。标题条多写“· 40%”。
   - ⌘K：3D：用镜头方向切、从右 / 左 / 前 / 后 / 上 / 下看、光照复原。没有加键。
-  - laid.txt 多一个词 `d3=C:plane;K:…;B:…;L:x,y,z,c;O:0.400;P:3=0.750`（只写和初始不同的），回到文件夹时 `restore_3d` 原样放回。
+  - laid 记住 3D（现在是 `laid.json` 里的 `3d` 对象 `solo3d::Memory3d`，只写和初始不同的），回到文件夹时 `restore_3d` 原样放回。
   - 测试：vb-mesh（翻过头顶连续、绕点转点不动、平移跟手、lerp、透明看见里面的球并拾取到它、侧光两边明暗）；`solo3d`（光换手不跳、光球绕到背面、六面各自最近、绕十字线转 + 右拖平移、双击居中、从一面看 / 复原、PLANE 设定 / 倾斜 / 复原 / DEPTH、透明改变画面、laid 来回）。UI lint 没跑，界面没有目测。
   - 用户 2026-12-02 看了画布 05 后：页签 QC 改叫 **3D**（里面只有 3D 的东西；卡头恒为 3D，⌘K 里着色、拓扑检查归到 3D）。卡按画布 05 重画：名字在左（62 px 一列），选项是一排字、选中的是纸色；LEVEL、DEPTH 是 28 点的点阵条（去掉 − / +），数字用点阵字、单位是小字；DEPTH 中间一个灰点是体积中线、红点是刀；点一个点就到那里，双击回自动水平 / 中线 / 不透明；LIGHT、OPACITY 前一条细线。
   - 用户 2026-12-02：3D 打开时所有 3D 选项都在，不论 3D 格有没有占满——LIGHT、OPACITY 和标签行尾的 8 个透明度点不再只在 3D 单独时出现（推翻画布 05 下的那句“只在 3D 单独时出现”）。
@@ -1018,3 +1019,37 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - 刀：新模块 `knife.rs`。CUT 为 PLANE 时：ALONG 一行 VIEW / AX / COR / SAG（沿切片时刀 = 那个切片的法向，含倾斜，被切掉的一侧取选定时朝镜头的那侧；laid 词 `A:cor,1`）；指针靠近十字线时 3D 上画一圈点 + 一根针（画进帧里，不重渲染），拖圈倾斜（变成自己的刀）、拖针头沿法向推（= DEPTH）、双击圈刀正对镜头。⇧ 右拖、\ 照旧。悬停和拖着时像点阵条一样亮起（用户 2026-12-02 要的）：指针下（或正拖着）的把手变亮变大——圈上离指针最近的一点、或针头外加一圈光晕，另一个把手变暗；指针成张开的手，拖时成握住的手（`Solo::knife_over`、`Viewer::knife_held`、`surface.rs::draw_handles`）。
 - 没做：切掉那半的虚线轮廓；对比被试时（subjects 格）不吃透明度和光。
 - 没跑测试和 UI lint（vb-mesh 新加测试 `a_soft_light_lifts_the_shadow_side_and_gloss_adds_a_highlight`）；clippy 干净；界面没有目测。- 都随文件记进 laid.txt。网格现在不透明，要进透明度合成。
+
+### 7.40 配置文件都改成 JSON（2026-12-02）
+
+用户 2026-12-02 要：“引入 serde_json”，所有配置文件都改成 JSON。
+
+- vb-app 加 `serde`、`serde_json`；新模块 `config.rs`：`dir()`（原来 `QuickMenu::default_path` 里那套 `$VOXELBASE_CONFIG` / XDG / `~/.config`）、`path(name)`、`load(file, legacy)`、`save(file, &v)`（缩进 JSON，经 `.json.tmp` 改名写入）。
+- `interface.json`、`quick-menu.json`、`pins.json`、`recent.json`、`laid.json`。`Laid` 直接 serde；`corr=` 的 `a|x,y,z|r|gs,band` 变成 `laid::CorrMemory {run, seed, radius_mm, clean}`；`d3=` 那串变成 `solo3d::Memory3d`（`cut`、`knife`、`knife_base`、`along`、`light`、`soft`、`gloss`、`opacity`、`seg_opacity`、`seg_hidden`、`label_opacity`、`mesh_opacity`、`mesh_hidden`，默认的不写）；网格名里不再需要躲开 `, ; =`。
+- 旧 `.txt`：JSON 不存在时读一次旧格式并写出 JSON，旧文件不删；laid.txt 里的 `d3=` 不转（只存在了一两天）。
+- `labels.txt`（标签表，ITK-SNAP 格式）和 `subjects.tsv`（BIDS）是数据文件，不动。
+- ui_lint 的设置改写 `interface.json`、`recent.json`。没跑测试（新测试 `config::tests::json_first_then_the_old_text_once`、`laid::tests::the_old_text_is_read_once`），clippy 干净。
+
+### 7.41 3D 交给显卡画（画板 GPU3D，2026-12-02；用户定全按推荐，已实现）
+
+用户 2026-12-02：“我们的 3D 是 cpu render 吗”，“做个 GPU 渲染 3D 的设计”。
+
+- 现在：SEG / SURFACE / 导入网格走 `vb_mesh::render_with`（每帧投影、按横条分箱、每像素 4 层、着色，rayon），MIP / GLASS 走 `volume3d::raymarch`；结果是 `Frame`（颜色、深度、世界坐标、标签），叠加（十字线、刀把手、标记、笔记）画进它的拷贝，交给 GPUI 当图。一帧超过 14 ms 时转动降半分辨率。全在界面线程上同步算。`vb-render/src/gpu.rs` 有现成的 wgpu 离屏设备和读回，应用没用。GPUI 0.2 用 blade（macOS 上 Metal），不接收外部纹理。
+- 推荐：01 A 离屏 wgpu 读回成图（GPUI 不动）；02 A 网格先、MIP / GLASS 随后；03 A 剥 4 层（和 CPU 同定义，像素可比）；04 A 每帧读回颜色 + 深度，世界坐标和标签按需取一个像素。
+- 规矩：CPU 版留作后备（没有显卡时自动用，`VOXELBASE_3D=cpu` 可强制）和测试参考；先抽 `Scene`，两边吃同一个输入出同一个 `Frame`；网格按代数缓存在显卡上，编辑只重传脏块；显卡图和 CPU 图差 ≤ 2/255；切开在片元着色器里 discard，与 `Clip::removed` 一致；`surface.last` 的缓存键不变。
+- 分步：G0 量现在（ignore 的 `surface_render_time`，体模 + 真实数据，分段计时）并抽 Scene；G1 网格不透明；G2 透明度 + 按需点选；G3 切开和切面贴图；G4 MIP / GLASS；G5 被试并排一次提交、去掉“慢就半分辨率”。
+- 数字还没量（没跑 bench）。界面不加任何东西。
+
+用户 2026-12-02：“按推荐实现 gpu 3d 渲染”。已实现（2026-12-02）：
+
+- 入口 `vb_mesh::draw`（`draw.rs`）：和 `render_with` 同样的输入，切法用新的 `vb_mesh::Cutaway`（Corner / Half / Plane，`removed` 与原来的 `Clip::removed` 一致；`volume3d::Clip::cutaway()` 转换）。`vb_mesh::use_gpu(true)` 由应用的 `main` 打开；库和测试默认 CPU；`VOXELBASE_3D=cpu` 强制 CPU。surface（分割 + 网格）、SURFACE 等值面、被试并排的格子都走它；`raymarch` 在有显卡时走 `vb_mesh::gpu::Gpu::raymarch`。
+- `vb-mesh` 的 `gpu` 特性（wgpu 30，vb-app 打开）：`gpu.rs` + `gpu.wgsl`。进程共用一个设备（`gpu::shared()`，第一次用时打开；软件渲染器不算）。顶点从存储缓冲里取（vertex pulling），所以片元知道自己的三角形：标签和透明度取最近的角，和 CPU 一样。块按内容指纹留在显卡上（超过 1 GB 丢最久没用的，正在画的不丢），颜色变了才重传；每块的标签去重，透明度表每帧只传那几个数。正面朝向按块的绕向投票，和 CPU 的每帧投票同一个意思。
+- 透明度：剥 4 层（每层一遍，丢掉不比上一层远的片元），再一遍合成，规则逐行照抄 CPU（第一个至少一半不透明的层给深度和标签，透过率 < 0.02 停）。不透明时只剥 1 层。
+- 读回：颜色（RGBA8）、深度（R32F）、标签（R32U）；世界坐标由像素的光线和深度算出（正交相机，和 CPU 插值出来的是同一点），所以 04 A 的“坐标按需”变成不用读。标签整张读回（多 1.5 MB / 帧），没做成按需取一个像素。
+- 切开在片元着色器里 discard；切面贴切片（`paint_faces`）还在 CPU 上，画在读回的帧上（每像素一次求交，和三角形数无关）。
+- MIP / GLASS：粗网格和图层做成存储缓冲，光线步进在片元着色器里，取整和 CPU 一样（四舍五入远离零、`as u8` 截断）。
+- 出错不崩：wgpu 的错误由 `on_uncaptured_error` 接住，说一次，之后一直用 CPU。
+- 着色器在 `cargo build` 时用 naga 校验（`vb-mesh/build.rs`），写错是编译错误。
+- 测试：`vb-mesh` 的 `the_graphics_card_draws_what_the_cpu_draws`（三种切法 × 三种光和透明度，颜色差 > 2 级、深度、标签、坐标不同的像素各不超过 1%，没有显卡时跳过，要 `--features gpu`）；`surface::bench::surface_render_time`（ignore）先 CPU 后显卡各量 30 帧。比对测试经用户同意跑过（2026-12-02）：9 种组合全过，覆盖的像素数一样，颜色差 > 2 级的最多 1 个像素（共 19200），深度最多 1 个，标签和坐标 0 个；显卡一帧 1.4–1.8 ms（160×120，第一帧含建管线 7.7 ms）。MIP / GLASS 补了比对测试 `volume3d::tests::mip_and_glass_on_the_graphics_card_match_the_cpu`（三种切法 × MIP / GLASS × 有无图层，12 种全过，颜色和深度都 0 个像素不同，一帧约 1 ms），`raymarch` 拆成 `raymarch_cpu` / `raymarch_gpu`（开关是全进程的，测试直接调两边）。bench（体模 6.2 万三角形，1060×740，30 帧）：CPU 3.6 ms / 帧，显卡 3.6 ms / 帧——小网格时一帧的时间在读回（3 张各 3 MB）、算坐标和叠加上，不在光栅化；收益要在大网格和透明时才出来。真实数据 `surface::bench::real_surface_on_the_card`（ignore；`target/real-data/rim_auto.nii.gz` 经 Viewer 建网格，124 万三角形，1060×740，20 帧，经用户同意跑过 2026-12-02）：实心 CPU 17.9 ms → 显卡 8.1 ms，透明 0.4 CPU 25.1 ms → 显卡 11.3 ms（约 2.2 倍）；颜色差 > 2 级的像素实心 26 个、透明 255 个（共 78.4 万，< 0.04%）。`--cpu` 现在切片和 3D 都走 CPU。这个测试顺便把两边的画面存到 `target/gpu3d/{cpu,gpu}-{solid,opacity}.png`，目测一致（屏幕录制权限没开，未在运行的窗口里看）。ui_lint、pixels、gui 启动应用时设 `VOXELBASE_3D=cpu`，像素以 CPU 为准。
+- “慢就半分辨率”没删：它本来就只在一帧超过 14 ms 时才启用，显卡画得快就不会触发，大网格时仍然兜底。
+- 没在界面里目测。

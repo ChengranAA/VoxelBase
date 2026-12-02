@@ -682,7 +682,7 @@ fn scratch_lang(name: &str, lang: &str) -> PathBuf {
     let cfg = p.join("config");
     std::fs::create_dir_all(&cfg).unwrap();
     let code = if lang == "en" { "en" } else { "zh-CN" };
-    std::fs::write(cfg.join("interface.txt"), format!("language={code}\n")).unwrap();
+    std::fs::write(cfg.join("interface.json"), format!("{{\"language\": \"{code}\"}}\n")).unwrap();
     p
 }
 
@@ -714,6 +714,8 @@ impl App {
                 .env("DISPLAY", &display)
                 .env("XDG_RUNTIME_DIR", dir)
                 .env("VOXELBASE_CONFIG", dir.join("config"))
+                // The CPU renderer is the reference for pixels (board GPU3D).
+                .env("VOXELBASE_3D", "cpu")
                 .env("VOXELBASE_CACHE", dir.join("cache"))
                 .env("VOXELBASE_PROBE", &probe)
                 .env("VOXELBASE_REDUCED_MOTION", "1")
@@ -1272,7 +1274,7 @@ fn transitions_hold_their_shape() {
     vb_core::nifti::write_volume(&image, &volume).unwrap();
     for t in ["0.1", "0.2", "0.3", "0.45"] {
         let dir = scratch(&format!("enter-{t}"));
-        vb_app::recent::touch(&dir.join("config/recent.txt"), &image, vb_app::now_secs()).unwrap();
+        vb_app::recent::touch(&dir.join("config/recent.json"), &image, vb_app::now_secs()).unwrap();
         let env = [
             ("VOXELBASE_REDUCED_MOTION", "0"),
             ("VOXELBASE_FREEZE_TRANSITION", t),
@@ -2505,7 +2507,7 @@ fn motion_traces() {
     let (volume, _) = vb_core::synthetic::mp2rage_phantom();
     vb_core::nifti::write_volume(&image, &volume).unwrap();
     let dir = scratch("trace");
-    vb_app::recent::touch(&dir.join("config/recent.txt"), &image, vb_app::now_secs()).unwrap();
+    vb_app::recent::touch(&dir.join("config/recent.json"), &image, vb_app::now_secs()).unwrap();
     let t = Traced::launch((1440, 900), &[], &dir);
     t.step(0.0);
     let d = t.app.settle();

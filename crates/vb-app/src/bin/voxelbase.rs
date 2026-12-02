@@ -107,7 +107,7 @@ options:
                          scanner millimetres; FreeSurfer surfaces placed
                          by their subject's mri/orig.mgz)
                          (repeatable; any grid)
-      --cpu              force the CPU renderer
+      --cpu              force the CPU renderer (slices and 3D)
       --screenshot FILE  capture the start window, or render slices / dot preview to a PNG
       --dot-preview      open the standalone 2D / 3D dot preview
       --dot-xyz FILE     open the dot preview with a custom XYZ point set
@@ -7833,6 +7833,9 @@ fn main() -> ExitCode {
             return ExitCode::from(if e.is_empty() { 0 } else { 2 });
         }
     };
+    // 3D on the graphics card when there is one (board GPU3D); the CPU
+    // renderer with --cpu or VOXELBASE_3D=cpu.
+    vb_mesh::use_gpu(!args.cpu);
     if args.dot_preview {
         let result = if let Some(out) = &args.screenshot {
             dot_preview::screenshot(args.size, args.dot_xyz.as_deref(), out)

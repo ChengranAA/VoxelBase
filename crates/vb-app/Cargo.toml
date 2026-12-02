@@ -13,13 +13,15 @@ gui = ["dep:gpui", "dep:image", "dep:env_logger", "dep:log", "dep:x11rb", "dep:w
 [dependencies]
 vb-core.workspace = true
 vb-render = { path = "../vb-render" }
-vb-mesh = { path = "../vb-mesh" }
+vb-mesh = { path = "../vb-mesh", features = ["gpu"] }
 rayon.workspace = true
 dicom-object = "0.10"
 dicom-core = "0.10"
 dicom-dictionary-std = "0.10"
 dicom-pixeldata = { version = "0.10", features = ["openjpeg-sys"] }
 sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 vb-seg = { path = "../vb-seg" }
 vb-store = { path = "../vb-store" }
 vb-sync = { path = "../vb-sync" }

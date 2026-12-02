@@ -20,7 +20,7 @@ use crate::files::{Class, Entry};
 use crate::meshes::MeshLayer;
 use crate::layout::Rect;
 use crate::viewer::Viewer;
-use crate::volume3d::{Clip, Cut, Draw, Grid};
+use crate::volume3d::{Clip, Draw, Grid};
 
 /// Grid budget of a cell in 3D (voxels): smaller than the main view's.
 const CELL_GRID: usize = 1 << 20;
@@ -613,19 +613,18 @@ impl Viewer {
             };
             let cut = self.cut_3d();
             let clip = Clip::new(cut, self.cursor, &camera, 2).with_normal(self.knife());
-            let removed = move |p: [f32; 3]| clip.removed(p.map(|v| v as f64));
-            let clip_fn: Option<vb_mesh::ClipFn<'_>> =
-                (cut != Cut::Off).then_some(&removed as &(dyn Fn([f32; 3]) -> bool + Sync));
+            let cutaway = clip.cutaway();
             let frame = match draw {
                 Draw::Surface => match &c.iso {
-                    Some((_, m)) => vb_mesh::render_clipped(
+                    Some((_, m)) => vb_mesh::draw(
                         m.chunks(),
                         &camera,
                         img_r.w,
                         img_r.h,
                         background,
                         |_, _, _| [200, 200, 196],
-                        clip_fn,
+                        cutaway.as_ref(),
+                        vb_mesh::Look::PLAIN,
                     ),
                     None => continue,
                 },
@@ -655,7 +654,7 @@ impl Viewer {
 
 /// A surface or mesh drawn with `camera` for a cell of `r`.
 fn mesh_image(m: &MeshLayer, camera: &Camera, r: Rect, background: [u8; 3]) -> Image {
-    let f = vb_mesh::render_clipped(
+    let f = vb_mesh::draw(
         std::iter::once(&m.chunk),
         camera,
         r.w,
@@ -663,6 +662,7 @@ fn mesh_image(m: &MeshLayer, camera: &Camera, r: Rect, background: [u8; 3]) -> I
         background,
         |_, _, _| MESH_GREY,
         None,
+        vb_mesh::Look::PLAIN,
     );
     Image {
         width: f.width,

@@ -7077,6 +7077,8 @@ dependencies = [
  "objc2",
  "raw-window-handle",
  "rayon",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "vb-core",
  "vb-layers",
@@ -7111,13 +7113,17 @@ name = "vb-mesh"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bytemuck",
  "flate2",
+ "naga 30.0.2",
+ "pollster 1.0.3",
  "rayon",
  "sha2 0.10.9",
  "stl_io",
  "tobj",
  "vb-core",
  "vb-seg",
+ "wgpu",
 ]
 
 [[package]]

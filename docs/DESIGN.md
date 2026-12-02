@@ -297,7 +297,7 @@ StrokeOp {
   - 内层是凹进去的深色圆盘，里面有画笔尺寸刻度盘：270° 细轨道，四分刻度，琥珀色数值弧和旋钮
   - 中心显示尺寸大字和当前标签（色点 + 名称），点击中心切换到下一个标签
 - **刻度盘**：0.2–15 mm 对数刻度，可沿弧拖动，指针移出圆环也会跟随角度
-- **自定义**：底部齿轮进入编辑模式。先点环上的位置，再从旁边的玻璃面板（23 个功能）选择；选择保存到 `~/.config/voxelbase/quick-menu.txt`（也可用 `$VOXELBASE_CONFIG`）
+- **自定义**：底部齿轮进入编辑模式。先点环上的位置，再从旁边的玻璃面板（23 个功能）选择；选择保存到 `~/.config/voxelbase/quick-menu.json`（也可用 `$VOXELBASE_CONFIG`）
 - **可选功能**：8 个工具、擦除、2D/3D、保护、撤销/重做、插值、新标签、分层、标签层、3D 视图、复位斜切/视图、下一冲突、拓扑检查、记录
 - **结构**：几何、命中测试、刻度盘映射和动作执行都在 UI 无关的 `vb_app::quick` 中；外壳只负责绘制和转发指针
 - **测试**：
@@ -452,7 +452,7 @@ StrokeOp {
 - 有未保存修改时切换文件会先弹出确认卡：保存并打开 / 放弃 / 留下
 - 快捷键：` 开关导航器，⌘↑/⌘↓（Linux/Windows 为 Ctrl）上一个/下一个图像。设计稿里的 ⌥↑↓ 已被斜切占用，所以改用 ⌘↑↓
 - 扫描最多访问 5 万个目录项，在很大的文件夹里打开单个文件也不会卡住
-- 启动界面（无参数时）：大号可动点阵字标，打开文件夹 / 打开文件 / 试用体模，最近打开的数据集（`recent.txt`，带每个受试者的进度点阵，后台扫描），⌘1–9 打开；文件或文件夹可直接拖到窗口里
+- 启动界面（无参数时）：大号可动点阵字标，打开文件夹 / 打开文件 / 试用体模，最近打开的数据集（`recent.json`，带每个受试者的进度点阵，后台扫描），⌘1–9 打开；文件或文件夹可直接拖到窗口里
 - 带文件或文件夹参数启动时窗口立即出现，图像在后台打开，视图区先显示加载面板；`--phantom` 直接打开体模（GUI 测试用）
 - 快捷键：⌘O 打开文件，⌘⇧O 打开文件夹
 
@@ -460,7 +460,7 @@ StrokeOp {
 
 - 检查器各区块一次只展开一个，折叠时一行摘要：坐标、工具名、分层状态（含计算进度）、着色与拓扑问题数、待处理记录数、协作状态；有 @我、冲突、拓扑问题时折叠行也亮红点；点开着的卡片标题即折叠
 - 工具卡只显示当前工具用到的项（`palette::vis` 即设计稿的工具 × 选项表），其余放在 "+ N more options" 里；钉住的选项（默认"保护"）以小标签留在工具卡，点一下开关
-- ⌘K 命令面板（`vb_app::commands`）：全部 42 个操作，按中文、英文别名、分组、快捷键搜索，↑↓ 选，↵ 执行，⌥↵ 钉到工具卡；每行显示快捷键与当前开关状态，钉住的选项保存在配置目录 `pins.txt`
+- ⌘K 命令面板（`vb_app::commands`）：全部 42 个操作，按中文、英文别名、分组、快捷键搜索，↑↓ 选，↵ 执行，⌥↵ 钉到工具卡；每行显示快捷键与当前开关状态，钉住的选项保存在配置目录 `pins.json`
 
 ## 14.6 放大、进度、动效与窗口（已实现）
 
@@ -643,7 +643,7 @@ StrokeOp {
 - 保存的保险：没有载入分割（`labels_path` 为空）且没有 `--save` 时，`files::fresh_beside` 给出不存在的名字（`stem-2.nii.gz` …）。
 - 没有看法/模式（画板 Implicit，取代 Flows 的 `Lens`）：叠在影像上的东西各自独立、可以同时开。`SegShow`（填色 / 轮廓 / 隐藏）就是 `viewer.show_labels` 与 `label_outline` 两个开关；导航器 SEG 行下三个开关 `seg-fill / seg-line / seg-off`，L 键循环，没载入分割时先载入这张影像自己的。统计图、覆盖都只是图层（`statistic_laid` / `coverage_laid` 按图层名判断），覆盖在 SEG 行下的 `laid-coverage` 行一点叠上、再点拿掉，不动布局。⌘K 是动作：分割 › 填色 / 轮廓 / 隐藏、叠上 / 拿掉覆盖、叠上 / 拿掉统计图，文件不够时行尾写缺什么（`cmd_needs`）。
 - 笔刷：每帧 `follow_tool`：拿起非导航工具时记下 `seg_before_brush`（没有分割时记成填色）并填色；放回导航时还原。拿着笔刷时改 SEG 开关只改“放下后的样子”。
-- 记住：`laid::Memory`（`$VOXELBASE_CONFIG/laid.txt`，每行 `<根目录>\t<词>…`，词为 fill / outline / stats / coverage / drawer）。每帧 `remember_laid` 只在 `laid_root` 等于当前工作区根目录且不在打开中时写（变化才写），`laid_root` 由打开后 `restore_laid` 设置，所以绝不会把别的文件夹的状态写进来。恢复：分割显示（需要时载入自己的分割）、统计图、覆盖（只在解剖像上）、时间抽屉（只在打开的就是 4D 时），从不为此去开另一个文件。按住 ` 闪回时的隐藏不算数。
+- 记住：`laid::Memory`（`$VOXELBASE_CONFIG/laid.json`，一个对象：根目录 → `Laid`，只写和初始不同的字段：`seg`、`stats`、`coverage`、`drawer`、`corr`、`3d`）。每帧 `remember_laid` 只在 `laid_root` 等于当前工作区根目录且不在打开中时写（变化才写），`laid_root` 由打开后 `restore_laid` 设置，所以绝不会把别的文件夹的状态写进来。恢复：分割显示（需要时载入自己的分割）、统计图、覆盖（只在解剖像上）、时间抽屉（只在打开的就是 4D 时），从不为此去开另一个文件。按住 ` 闪回时的隐藏不算数。
 - 覆盖：`coverage::count` 把解剖体素坐标经“解剖仿射 → 各 run 仿射的逆”换到 run 体素坐标，落在 [−½, n−½) 内即计一次（rayon 按层并行）；`missed` 在掩模内数零。
 - 轮廓：`View::label_outline` 放进 `Params.size[3]`；有标签的像素只在上下左右邻像素（按像素→体素矩阵走一步）有不同标签或出界时画，且用全不透明，否则不画。`shade.rs` 与 `slice.wgsl` 逐行同构，`tests/visual.rs` 的 `axial_outlines`、`oblique_outlines` 比对 GPU 与 CPU 并存 golden。
 
@@ -732,4 +732,22 @@ ON SURFACE：
 - `Shape::Follow`：临界阻尼弹簧 x(t) = to + (c1 + c2·t)·e^(−ωt)，ω = 9.24 / 卡长（从静止起在卡长内到 1/1000，不过冲）；换目标时用当时的位置和速度重算（`rows.rs` 的 `Spring`，解析求值，跟手动时钟一致）。`RowLens` 和 `Fold` 都用它。
 - 拖回侧列（画板 SwapColumn 01）：被拖的是大格时，落点只有一个——整列（`column_rect`：除大格外各框的外接矩形，`Drop::Column`），一圈外框 `column_ring`；松手 `drop_on_column` → 大格换成 `prev_main`（`glide_to` 每次换大格时记下原来的），不可画或就是它自己时用当前切面，再不行用第一个切面。小格拖到大格照旧（`Drop::View`）。
 - 单视图的视图点（02 B）：只在 SINGLE，`view_dots` 在标题条右端画轴 冠 矢（有 3D 再加 3D）四个 14 px 的点，`show_single` 换视图；名字写在点左边一个固定宽的空位里（`NAME_SLOT` 60 px，按最长的 SAGITTAL），指着时才有字；离开整排点才清，点与点之间不清——标题条上什么都不动、不被盖住（用户：点旁边的字会跳来跳去；UI lint 比对指着前后各点和 FIT 的位置）。
+
+## 配置文件（`vb_app::config`）
+
+配置目录：`$VOXELBASE_CONFIG`，否则 `$XDG_CONFIG_HOME/voxelbase`，否则 `~/.config/voxelbase`。每项设置一个 JSON 文件（serde_json，缩进写出，先写 `.json.tmp` 再改名，写一半崩溃也不会留下半个文件）：
+
+| 文件 | 内容 |
+|---|---|
+| `interface.json` | `{"language": "zh-CN" \| "en", "motion": "off" \| "reduced" \| "full"}` |
+| `quick-menu.json` | 快捷环七个槽的动作代码，从顶上顺时针 |
+| `pins.json` | ⌘K 钉住的命令代码 |
+| `recent.json` | `[{"path", "when"}]`，新的在前，最多 9 个 |
+| `laid.json` | 文件夹 → `Laid`（分割显示、统计图、覆盖、时间抽屉、`corr` 的 run / 种子 / 半径 / 清理、`3d` 的切法 / 刀 / 光 / 透明度） |
+
+JSON 文件不存在而旧的同名 `.txt` 在时，读一次旧格式、写成 JSON，旧文件原样留着（laid.txt 里的 3D 词不转）。
+
+## 3D 在显卡上画（`vb_mesh::draw`、`vb_mesh::gpu`）
+
+每一帧 3D 都从 `vb_mesh::draw` 进：有显卡（wgpu，非软件渲染）且应用打开了 `use_gpu` 时在显卡上离屏画、读回成 `Frame`，否则用 CPU 的 `render_with`。两边吃同一个输入（块、相机、颜色函数、`Cutaway`、`Look`），出同一个 `Frame`。显卡这边：顶点从存储缓冲取；块按内容指纹缓存；透明时剥 4 层再合成；读回颜色、深度、标签，世界坐标由深度算。MIP / GLASS 是 `Gpu::raymarch`。着色器 `gpu.wgsl` 在构建时由 naga 校验。`VOXELBASE_3D=cpu` 强制 CPU；测试和工具默认 CPU。
 

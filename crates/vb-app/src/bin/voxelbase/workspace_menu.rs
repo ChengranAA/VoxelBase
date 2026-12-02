@@ -3,14 +3,17 @@
 use super::*;
 use vb_app::dots::{DotField, Form, Ink};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum Language {
+    #[serde(rename = "zh-CN")]
     #[default]
     Chinese,
+    #[serde(rename = "en")]
     English,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(super) enum MotionLevel {
     Off,
     Reduced,
@@ -18,7 +21,10 @@ pub(super) enum MotionLevel {
     Full,
 }
 
-#[derive(Clone, Copy, Default)]
+/// `interface.json`: `{"language": "zh-CN" | "en", "motion": "off" |
+/// "reduced" | "full"}`.
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(super) struct Preferences {
     pub language: Language,
     pub motion: MotionLevel,
@@ -26,40 +32,31 @@ pub(super) struct Preferences {
 
 impl Preferences {
     fn path() -> PathBuf {
-        vb_app::recent::default_path().with_file_name("interface.txt")
+        vb_app::config::path("interface.json")
+    }
+
+    /// Before JSON: `interface.txt`, `language=en` and `motion=…` lines.
+    fn legacy(text: &str) -> Self {
+        let mut prefs = Self::default();
+        for line in text.lines() {
+            match line {
+                "language=en" => prefs.language = Language::English,
+                "motion=off" => prefs.motion = MotionLevel::Off,
+                "motion=reduced" => prefs.motion = MotionLevel::Reduced,
+                _ => {}
+            }
+        }
+        prefs
     }
 
     pub fn load() -> Self {
-        let mut prefs = Self::default();
-        if let Ok(text) = std::fs::read_to_string(Self::path()) {
-            for line in text.lines() {
-                match line {
-                    "language=en" => prefs.language = Language::English,
-                    "motion=off" => prefs.motion = MotionLevel::Off,
-                    "motion=reduced" => prefs.motion = MotionLevel::Reduced,
-                    _ => {}
-                }
-            }
-        }
+        let prefs = vb_app::config::load(&Self::path(), Self::legacy).unwrap_or_default();
         vb_app::i18n::set_english(prefs.language == Language::English);
         prefs
     }
 
     fn save(self) -> std::io::Result<()> {
-        let file = Self::path();
-        if let Some(dir) = file.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir)?;
-        }
-        let language = match self.language {
-            Language::Chinese => "zh-CN",
-            Language::English => "en",
-        };
-        let motion = match self.motion {
-            MotionLevel::Off => "off",
-            MotionLevel::Reduced => "reduced",
-            MotionLevel::Full => "full",
-        };
-        std::fs::write(file, format!("language={language}\nmotion={motion}\n"))
+        vb_app::config::save(&Self::path(), &self)
     }
 }
 

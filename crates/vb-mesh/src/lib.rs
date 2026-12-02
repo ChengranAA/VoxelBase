@@ -5,13 +5,18 @@
 //!   neighbours, whose cells share voxels with them)
 //! * [`render`]: orthographic CPU z-buffer renderer that also records the
 //!   world position under every pixel, for picking
+//! * [`draw`]: the same frame on the graphics card ([`gpu`], feature
+//!   `gpu`) when there is one, the CPU renderer otherwise
 //!
 //! Surface Nets puts one vertex in every cell (2×2×2 voxels) the surface
 //! passes through, at the mean of its edge crossings, and one quad across
 //! every voxel face where the mask changes. Vertices are keyed by cell, so
 //! the meshes of neighbouring bricks agree exactly on shared vertices.
 
+pub mod draw;
 pub mod freesurfer;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 pub mod gifti;
 pub mod import;
 pub mod render;
@@ -23,6 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rayon::prelude::*;
 use vb_core::{Affine, BRICK_SIZE, BrickCoord, BrickGrid, Dims, LabelSource};
 
+pub use draw::{Cutaway, draw, on_gpu, use_gpu};
 pub use render::{Camera, ClipFn, Frame, Look, render, render_clipped, render_with};
 pub use topology::{Component, Issue, IssueKind, Topology};
 

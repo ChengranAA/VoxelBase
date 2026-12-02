@@ -5,13 +5,17 @@
 //! segmentation filled, outlined or hidden (its row, or L), a statistic map
 //! or the runs' coverage as layers, the time drawer of a 4D run. Picking up
 //! a brush fills the segmentation and putting it down gives the display
-//! back. Each folder remembers what was laid on, in
-//! `$VOXELBASE_CONFIG/laid.txt` (`<folder>\t<word>\t<word>…` per line).
+//! back. Each folder remembers what was laid on, in `laid.json` in the
+//! settings directory ([`crate::config`]): an object from folder to
+//! [`Laid`], fields left out where they are as they start.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// How the segmentation is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum SegShow {
     /// Not drawn (or none loaded).
     #[default]
@@ -60,48 +64,76 @@ impl SegShow {
     }
 }
 
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
 /// What a folder had laid on.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Laid {
+    #[serde(skip_serializing_if = "is_default")]
     pub seg: SegShow,
     /// A statistic map of the subject as a layer.
+    #[serde(skip_serializing_if = "is_default")]
     pub stats: bool,
     /// The runs' coverage as a layer.
+    #[serde(skip_serializing_if = "is_default")]
     pub coverage: bool,
     /// The time drawer (only ever restored on a 4D run).
+    #[serde(skip_serializing_if = "is_default")]
     pub drawer: bool,
-    /// InstaCorr: `run file|x,y,z|radius|cleaning` (shell-encoded).
-    pub corr: Option<String>,
-    /// The 3D view's cut, light and opacity (board Solo3D;
-    /// [`crate::solo3d`] encodes it).
-    pub view3d: Option<String>,
+    /// InstaCorr's run and seed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corr: Option<CorrMemory>,
+    /// The 3D view's cut, light and opacity (boards Solo3D, Look3D).
+    #[serde(rename = "3d", skip_serializing_if = "Option::is_none")]
+    pub view3d: Option<crate::solo3d::Memory3d>,
+}
+
+/// InstaCorr as a folder remembers it.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct CorrMemory {
+    /// The run's file name.
+    pub run: String,
+    /// Seed, world mm.
+    pub seed: [f64; 3],
+    pub radius_mm: f64,
+    /// Cleaning: `gs`, `band`, `motion`.
+    pub clean: Vec<String>,
+}
+
+impl CorrMemory {
+    /// Before JSON: `run file|x,y,z|radius|cleaning`.
+    fn legacy(words: &str) -> Option<Self> {
+        let mut parts = words.split('|');
+        let run = parts.next()?.to_string();
+        let seed: Vec<f64> = parts
+            .next()?
+            .split(',')
+            .filter_map(|x| x.parse().ok())
+            .collect();
+        let [x, y, z] = seed[..] else { return None };
+        Some(Self {
+            run,
+            seed: [x, y, z],
+            radius_mm: parts.next().and_then(|r| r.parse().ok()).unwrap_or(0.0),
+            clean: parts
+                .next()
+                .unwrap_or("")
+                .split(',')
+                .filter(|w| !w.is_empty())
+                .map(str::to_string)
+                .collect(),
+        })
+    }
 }
 
 impl Laid {
-    fn words(&self) -> Vec<String> {
-        let mut w: Vec<String> = Vec::new();
-        if self.seg != SegShow::Off {
-            w.push(self.seg.code().into());
-        }
-        if self.stats {
-            w.push("stats".into());
-        }
-        if self.coverage {
-            w.push("coverage".into());
-        }
-        if self.drawer {
-            w.push("drawer".into());
-        }
-        if let Some(c) = &self.corr {
-            w.push(format!("corr={c}"));
-        }
-        if let Some(c) = &self.view3d {
-            w.push(format!("d3={c}"));
-        }
-        w
-    }
-
-    fn parse<'a>(words: impl Iterator<Item = &'a str>) -> Self {
+    /// Before JSON: the words after a folder in `laid.txt`. The 3D word of
+    /// the days before is not carried over.
+    fn legacy<'a>(words: impl Iterator<Item = &'a str>) -> Self {
         let mut l = Laid::default();
         for w in words {
             match w.trim() {
@@ -110,8 +142,7 @@ impl Laid {
                 "stats" => l.stats = true,
                 "coverage" => l.coverage = true,
                 "drawer" => l.drawer = true,
-                w if w.starts_with("corr=") => l.corr = Some(w["corr=".len()..].to_string()),
-                w if w.starts_with("d3=") => l.view3d = Some(w["d3=".len()..].to_string()),
+                w if w.starts_with("corr=") => l.corr = CorrMemory::legacy(&w["corr=".len()..]),
                 _ => {}
             }
         }
@@ -131,28 +162,31 @@ pub fn is_statistic(name: &str) -> bool {
 }
 
 /// What each folder had laid on last.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Memory {
     map: BTreeMap<PathBuf, Laid>,
 }
 
 impl Memory {
     pub fn default_path() -> PathBuf {
-        crate::recent::default_path().with_file_name("laid.txt")
+        crate::config::path("laid.json")
     }
 
     /// Missing or unreadable: empty.
     pub fn load(file: &Path) -> Self {
-        let map = std::fs::read_to_string(file)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| {
-                let mut parts = l.split('\t');
-                let p = parts.next().filter(|p| !p.is_empty())?;
-                Some((PathBuf::from(p), Laid::parse(parts)))
-            })
-            .collect();
-        Self { map }
+        let legacy = |text: &str| -> BTreeMap<PathBuf, Laid> {
+            text.lines()
+                .filter_map(|l| {
+                    let mut parts = l.split('\t');
+                    let p = parts.next().filter(|p| !p.is_empty())?;
+                    Some((PathBuf::from(p), Laid::legacy(parts)))
+                })
+                .filter(|(_, l)| *l != Laid::default())
+                .collect()
+        };
+        Self {
+            map: crate::config::load(file, legacy).unwrap_or_default(),
+        }
     }
 
     pub fn get(&self, folder: &Path) -> Laid {
@@ -169,22 +203,7 @@ impl Memory {
         } else {
             self.map.insert(folder.to_path_buf(), laid.clone());
         }
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let text: String = self
-            .map
-            .iter()
-            .map(|(p, l)| {
-                let mut line = p.display().to_string();
-                for w in l.words() {
-                    line.push('\t');
-                    line.push_str(&w);
-                }
-                line + "\n"
-            })
-            .collect();
-        std::fs::write(file, text)
+        crate::config::save(file, &self.map)
     }
 }
 
@@ -230,7 +249,7 @@ mod tests {
     #[test]
     fn each_folder_remembers_what_was_laid_on() {
         let dir = std::env::temp_dir().join(format!("vb-laid-{}", std::process::id()));
-        let file = dir.join("laid.txt");
+        let file = dir.join("laid.json");
         let (a, b) = (Path::new("/data/a"), Path::new("/data/b"));
         let mut m = Memory::load(&file);
         assert_eq!(m.get(a), Laid::default());
@@ -239,8 +258,18 @@ mod tests {
             stats: true,
             coverage: true,
             drawer: false,
-            corr: Some("sub-01_task-rest_bold.nii.gz|1.0,-2.5,30.0|3|gs,band".into()),
-            view3d: Some("C:plane;K:0.10,0.20,0.97;O:0.40".into()),
+            corr: Some(CorrMemory {
+                run: "sub-01_task-rest_bold.nii.gz".into(),
+                seed: [1.0, -2.5, 30.0],
+                radius_mm: 3.0,
+                clean: vec!["gs".into(), "band".into()],
+            }),
+            view3d: Some(crate::solo3d::Memory3d {
+                cut: Some("plane".into()),
+                knife: Some([0.1, 0.2, 0.97]),
+                opacity: Some(0.4),
+                ..Default::default()
+            }),
         };
         let time = Laid {
             drawer: true,
@@ -253,6 +282,25 @@ mod tests {
         m.set(&file, a, &Laid::default()).unwrap();
         assert_eq!(Memory::load(&file).get(a), Laid::default());
         assert_eq!(Memory::load(&file).get(b), time);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_old_text_is_read_once() {
+        let dir = std::env::temp_dir().join(format!("vb-laid-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("laid.txt"),
+            "/data/a\toutline\tcorr=r.nii.gz|1.0,2.0,3.0|3|gs\td3=C:plane\n/data/b\n",
+        )
+        .unwrap();
+        let m = Memory::load(&dir.join("laid.json"));
+        let a = m.get(Path::new("/data/a"));
+        assert_eq!(a.seg, SegShow::Outline);
+        assert_eq!(a.corr.unwrap().seed, [1.0, 2.0, 3.0]);
+        assert_eq!(a.view3d, None);
+        assert!(dir.join("laid.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

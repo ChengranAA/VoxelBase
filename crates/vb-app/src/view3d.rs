@@ -302,13 +302,11 @@ impl Viewer {
         w: u32,
         h: u32,
         background: [u8; 3],
-        seg: impl FnOnce(Option<vb_mesh::ClipFn<'_>>) -> Frame,
+        seg: impl FnOnce(Option<&vb_mesh::Cutaway>) -> Frame,
     ) -> Frame {
         let clip = self.clip_3d(camera);
-        let removed = clip.map(|c| move |p: [f32; 3]| c.removed(p.map(|v| v as f64)));
-        let clip_fn: Option<vb_mesh::ClipFn<'_>> = removed
-            .as_ref()
-            .map(|f| f as &(dyn Fn([f32; 3]) -> bool + Sync));
+        let cutaway = clip.and_then(|c| c.cutaway());
+        let clip_fn = cutaway.as_ref();
         let v = &self.surface.vol;
         let draw = self.draw_3d();
         let empty = || Frame {
@@ -353,7 +351,7 @@ impl Viewer {
                     }
                     let cols = &cache.as_ref().unwrap().1;
                     let solid = |_: usize, _: u16| 1.0;
-                    vb_mesh::render_with(
+                    vb_mesh::draw(
                         iso.chunks(),
                         camera,
                         w,

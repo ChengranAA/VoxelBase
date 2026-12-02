@@ -319,8 +319,8 @@ impl Default for QuickMenu {
 }
 
 impl QuickMenu {
-    /// One action code per line; unknown lines are ignored, missing slots
-    /// keep their defaults.
+    /// The ring before JSON (`quick-menu.txt`): one action code per line;
+    /// unknown lines are ignored, missing slots keep their defaults.
     pub fn parse(text: &str) -> Self {
         let mut m = Self::default();
         for (slot, line) in m.slots.iter_mut().zip(
@@ -334,42 +334,37 @@ impl QuickMenu {
         m
     }
 
-    pub fn to_text(&self) -> String {
-        let mut s =
-            String::from("# VoxelBase quick menu: one action per slot, clockwise from the top\n");
-        for a in &self.slots {
-            s += a.code();
-            s.push('\n');
-        }
-        s
-    }
-
-    /// Settings file: `$VOXELBASE_CONFIG`, `$XDG_CONFIG_HOME/voxelbase`
-    /// or `~/.config/voxelbase`, then `quick-menu.txt`.
+    /// `quick-menu.json` in the settings directory ([`crate::config`]).
     pub fn default_path() -> PathBuf {
-        let dir = std::env::var_os("VOXELBASE_CONFIG")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("XDG_CONFIG_HOME").map(|p| PathBuf::from(p).join("voxelbase"))
-            })
-            .or_else(|| {
-                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/voxelbase"))
-            })
-            .unwrap_or_else(|| PathBuf::from("."));
-        dir.join("quick-menu.txt")
+        crate::config::path("quick-menu.json")
     }
 
+    /// Missing or unreadable: the default ring; unknown codes keep the
+    /// default slot.
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .map(|t| Self::parse(&t))
+        crate::config::load(path, |t| Self::parse(t).codes())
+            .map(|codes: Vec<String>| Self::from_codes(&codes))
             .unwrap_or_default()
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
+        crate::config::save(path, &self.codes())
+    }
+
+    /// The slots' codes, clockwise from the top (what `quick-menu.json`
+    /// holds).
+    pub fn codes(&self) -> Vec<String> {
+        self.slots.iter().map(|a| a.code().to_string()).collect()
+    }
+
+    pub fn from_codes(codes: &[String]) -> Self {
+        let mut m = Self::default();
+        for (slot, c) in m.slots.iter_mut().zip(codes) {
+            if let Some(a) = QuickAction::parse(c) {
+                *slot = a;
+            }
         }
-        std::fs::write(path, self.to_text())
+        m
     }
 }
 
@@ -457,7 +452,7 @@ mod tests {
         let mut m = QuickMenu::default();
         m.slots[3] = QuickAction::Interpolate;
         m.slots[6] = QuickAction::AddNote;
-        assert_eq!(QuickMenu::parse(&m.to_text()), m);
+        assert_eq!(QuickMenu::from_codes(&m.codes()), m);
         let partial = QuickMenu::parse("# hi\nlasso\nnonsense\n");
         assert_eq!(partial.slots[0], QuickAction::Tool(Tool::Lasso));
         assert_eq!(
@@ -469,7 +464,7 @@ mod tests {
             assert_eq!(QuickAction::parse(a.code()), Some(a));
         }
         let dir = std::env::temp_dir().join(format!("vb-quick-{}", std::process::id()));
-        let p = dir.join("q.txt");
+        let p = dir.join("q.json");
         m.save(&p).unwrap();
         assert_eq!(QuickMenu::load(&p), m);
         assert_eq!(QuickMenu::load(&dir.join("missing")), QuickMenu::default());

@@ -1,14 +1,14 @@
 //! Recently opened folders and files, for the start screen.
 //!
-//! One line per entry, `<unix seconds>\t<path>`, newest first, in
-//! `$VOXELBASE_CONFIG/recent.txt` (default `~/.config/voxelbase`).
+//! `recent.json` in the settings directory ([`crate::config`]): a list of
+//! `{"path", "when"}`, newest first.
 
 use std::path::{Path, PathBuf};
 
 /// Entries kept.
 pub const MAX: usize = 9;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Recent {
     pub path: PathBuf,
     /// Unix seconds of the last open.
@@ -16,23 +16,28 @@ pub struct Recent {
 }
 
 pub fn default_path() -> PathBuf {
-    crate::quick::QuickMenu::default_path().with_file_name("recent.txt")
+    crate::config::path("recent.json")
+}
+
+/// The list before JSON: `<unix seconds>\t<path>` per line.
+fn legacy(text: &str) -> Vec<Recent> {
+    text.lines()
+        .filter_map(|l| {
+            let (t, p) = l.split_once('\t')?;
+            Some(Recent {
+                path: PathBuf::from(p),
+                when: t.parse().unwrap_or(0),
+            })
+        })
+        .collect()
 }
 
 /// Read the list (missing or unreadable: empty; vanished paths dropped).
 pub fn load(file: &Path) -> Vec<Recent> {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter_map(|l| {
-            let (t, p) = l.split_once('\t')?;
-            let path = PathBuf::from(p);
-            path.exists().then(|| Recent {
-                path,
-                when: t.parse().unwrap_or(0),
-            })
-        })
+    crate::config::load(file, legacy)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.path.exists())
         .take(MAX)
         .collect()
 }
@@ -44,14 +49,7 @@ pub fn touch(file: &Path, path: &Path, now: u64) -> std::io::Result<Vec<Recent>>
     list.retain(|r| r.path != path);
     list.insert(0, Recent { path, when: now });
     list.truncate(MAX);
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let text: String = list
-        .iter()
-        .map(|r| format!("{}\t{}\n", r.when, r.path.display()))
-        .collect();
-    std::fs::write(file, text)?;
+    crate::config::save(file, &list)?;
     Ok(list)
 }
 
@@ -64,7 +62,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vb-recent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("cfg/recent.txt");
+        let file = dir.join("cfg/recent.json");
         assert!(load(&file).is_empty());
         let paths: Vec<PathBuf> = (0..12)
             .map(|i| {

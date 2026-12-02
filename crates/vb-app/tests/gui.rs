@@ -95,6 +95,8 @@ impl Session {
                 .env("DISPLAY", &display)
                 .env("XDG_RUNTIME_DIR", &scratch)
                 .env("VOXELBASE_CONFIG", scratch.join("config"))
+                // The CPU renderer is the reference for pixels (board GPU3D).
+                .env("VOXELBASE_3D", "cpu")
                 .env_remove("WAYLAND_DISPLAY")
                 .stdout(Stdio::null())
                 .stderr(Stdio::inherit())

@@ -495,7 +495,7 @@ impl Viewer {
                     }
                 };
                 let look = self.mesh_look(&c, &opacity);
-                vb_mesh::render_with(
+                vb_mesh::draw(
                     seg.into_iter().chain(meshes.iter().map(|m| &m.chunk)),
                     &c,
                     rect.w,
@@ -1128,6 +1128,72 @@ mod smooth {
 
 #[cfg(test)]
 mod bench {
+    /// A real segmentation (the rim of target/real-data) through the
+    /// viewer, as the app draws it: the CPU against the graphics card,
+    /// solid and see-through (board GPU3D).
+    #[test]
+    #[ignore]
+    fn real_surface_on_the_card() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/real-data/rim_auto.nii.gz");
+        if !file.exists() {
+            eprintln!("no {}: skipped", file.display());
+            return;
+        }
+        let image = vb_core::nifti::read_volume(&file).unwrap();
+        let labels = vb_core::nifti::read_labels(&file).unwrap();
+        let mut v = crate::viewer::Viewer::new(image, Some(labels));
+        v.update_surface();
+        v.wait_surface();
+        let r = crate::layout::Rect {
+            x: 0,
+            y: 0,
+            w: 1060,
+            h: 740,
+        };
+        for see_through in [false, true] {
+            v.set_opacity_3d(see_through.then_some(0.4));
+            let mut shots = Vec::new();
+            for gpu in [false, true] {
+                vb_mesh::use_gpu(gpu);
+                if gpu && !vb_mesh::on_gpu() {
+                    eprintln!("no graphics card");
+                    return;
+                }
+                let yaw = v.surface.camera.yaw;
+                let _ = v.surface_image(r);
+                let t = std::time::Instant::now();
+                for i in 0..20 {
+                    v.surface.camera.yaw = yaw + 0.03 * (i + 1) as f64;
+                    let _ = v.surface_image(r);
+                }
+                let ms = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+                v.surface.camera.yaw = yaw;
+                shots.push(v.surface_image(r).unwrap());
+                eprintln!(
+                    "{} · {} · tris {} · {ms:.1} ms per frame",
+                    if gpu { "gpu" } else { "cpu" },
+                    if see_through { "opacity 0.4" } else { "solid" },
+                    v.surface.triangle_count()
+                );
+            }
+            // For the eye: target/gpu3d/{cpu,gpu}-{solid,opacity}.png.
+            let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/gpu3d");
+            let look = if see_through { "opacity" } else { "solid" };
+            for (who, shot) in ["cpu", "gpu"].iter().zip(&shots) {
+                shot.save_png(out.join(format!("{who}-{look}.png"))).unwrap();
+            }
+            let (a, b) = (&shots[0], &shots[1]);
+            let n = (a.width * a.height) as usize;
+            let off = (0..n)
+                .filter(|&i| (0..3).any(|k| (a.rgba[4 * i + k] as i32 - b.rgba[4 * i + k] as i32).abs() > 2))
+                .count();
+            eprintln!("pixels off by more than 2 levels: {off} of {n}");
+            assert!(off <= n / 100);
+        }
+        vb_mesh::use_gpu(false);
+    }
+
     #[test]
     #[ignore]
     fn surface_render_time() {
@@ -1139,17 +1205,27 @@ mod bench {
             w: 1060,
             h: 740,
         };
-        let _ = v.surface_image(r);
-        let t = std::time::Instant::now();
-        for i in 0..30 {
-            v.surface.camera.yaw += 0.02 * i as f64;
+        // The CPU, then the graphics card (board GPU3D G0).
+        for gpu in [false, true] {
+            vb_mesh::use_gpu(gpu);
+            if gpu && !vb_mesh::on_gpu() {
+                eprintln!("no graphics card");
+                break;
+            }
             let _ = v.surface_image(r);
+            let t = std::time::Instant::now();
+            for i in 0..30 {
+                v.surface.camera.yaw += 0.02 * i as f64;
+                let _ = v.surface_image(r);
+            }
+            eprintln!(
+                "{} · tris {} · {:.1} ms per frame",
+                if gpu { "gpu" } else { "cpu" },
+                v.surface.triangle_count(),
+                t.elapsed().as_secs_f64() * 1000.0 / 30.0
+            );
         }
-        eprintln!(
-            "tris {} · {:.1} ms per frame",
-            v.surface.triangle_count(),
-            t.elapsed().as_secs_f64() * 1000.0 / 30.0
-        );
+        vb_mesh::use_gpu(false);
     }
 }
 

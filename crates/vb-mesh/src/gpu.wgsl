@@ -1,0 +1,401 @@
+// 3D frames on the graphics card (board GPU3D). The same shading, cut and
+// transparency as the CPU renderer in render.rs, which stays the reference.
+
+// @common
+fn removed(p: vec3f, at: vec4f, away: vec4f, n: vec4f) -> bool {
+    let mode = u32(at.w + 0.5);
+    let d = p - at.xyz;
+    let s = d * away.xyz;
+    if mode == 1u {
+        return s.x > 0.0 && s.y > 0.0 && s.z > 0.0;
+    }
+    if mode == 2u {
+        let a = u32(away.w + 0.5);
+        if a == 0u { return s.x > 0.0; }
+        if a == 1u { return s.y > 0.0; }
+        return s.z > 0.0;
+    }
+    if mode == 3u {
+        return dot(d, n.xyz) > 0.0;
+    }
+    return false;
+}
+
+@vertex
+fn vs_full(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
+    let x = f32((vi << 1u) & 2u);
+    let y = f32(vi & 2u);
+    return vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+}
+
+const EMPTY: f32 = 1e30;
+
+// @mesh
+struct FrameU {
+    right: vec4f,
+    up: vec4f,
+    fwd: vec4f,
+    centre: vec4f,
+    // w, h, scale (px per mm), cx
+    view: vec4f,
+    // cy, zmin, 1 / zrange, has opacity
+    view2: vec4f,
+    eye: vec4f,
+    // w: 1 when lit by a light, 0 for the plain headlight
+    light: vec4f,
+    half: vec4f,
+    // soft, gloss
+    shade: vec4f,
+    // w: 0 none, 1 corner, 2 half, 3 plane
+    cut_at: vec4f,
+    // w: axis (half)
+    cut_away: vec4f,
+    cut_n: vec4f,
+}
+
+struct PassU {
+    layer: vec4u,
+}
+
+struct Geo {
+    p: vec3f,
+    // label | local opacity index << 16
+    lab: u32,
+    n: vec3f,
+    pad: u32,
+}
+
+@group(0) @binding(0) var<uniform> F: FrameU;
+@group(0) @binding(1) var<storage, read> alpha: array<f32>;
+@group(0) @binding(2) var<storage, read> base: array<u32>;
+@group(0) @binding(3) var prevz: texture_2d<f32>;
+@group(0) @binding(4) var<uniform> P: PassU;
+
+@group(1) @binding(0) var<storage, read> geo: array<Geo>;
+@group(1) @binding(1) var<storage, read> col: array<u32>;
+@group(1) @binding(2) var<storage, read> idx: array<u32>;
+
+struct VOut {
+    @builtin(position) pos: vec4f,
+    @location(0) bary: vec3f,
+    @location(1) world: vec3f,
+    @location(2) z: f32,
+    @location(3) @interpolate(flat) tri: u32,
+    @location(4) @interpolate(flat) draw: u32,
+}
+
+@vertex
+fn vs_mesh(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut {
+    let g = geo[idx[vi]];
+    let d = g.p - F.centre.xyz;
+    let x = F.view.w + dot(d, F.right.xyz) * F.view.z;
+    let y = F.view2.x - dot(d, F.up.xyz) * F.view.z;
+    let z = dot(d, F.fwd.xyz);
+    var o: VOut;
+    o.pos = vec4f(
+        x / F.view.x * 2.0 - 1.0,
+        1.0 - y / F.view.y * 2.0,
+        clamp((z - F.view2.y) * F.view2.z, 0.0, 1.0),
+        1.0,
+    );
+    let c = vi % 3u;
+    o.bary = vec3f(select(0.0, 1.0, c == 0u), select(0.0, 1.0, c == 1u), select(0.0, 1.0, c == 2u));
+    o.world = g.p;
+    o.z = z;
+    o.tri = vi / 3u;
+    o.draw = ii;
+    return o;
+}
+
+struct Layer {
+    @location(0) color: vec4f,
+    @location(1) z: f32,
+    @location(2) label: u32,
+}
+
+fn unpack(c: u32) -> vec3f {
+    return vec3f(f32(c & 255u), f32((c >> 8u) & 255u), f32((c >> 16u) & 255u));
+}
+
+@fragment
+fn fs_mesh(v: VOut) -> Layer {
+    if removed(v.world, F.cut_at, F.cut_away, F.cut_n) {
+        discard;
+    }
+    if P.layer.x > 0u {
+        let pz = textureLoad(prevz, vec2i(v.pos.xy), 0).x;
+        if v.z <= pz {
+            discard;
+        }
+    }
+    let w0 = v.bary.x;
+    let w1 = v.bary.y;
+    let w2 = 1.0 - w0 - w1;
+    let ia = idx[3u * v.tri];
+    let ib = idx[3u * v.tri + 1u];
+    let ic = idx[3u * v.tri + 2u];
+    let ga = geo[ia];
+    let gb = geo[ib];
+    let gc = geo[ic];
+    // The label of the nearest corner.
+    var near = gc.lab;
+    if w0 >= w1 && w0 >= w2 {
+        near = ga.lab;
+    } else if w1 >= w2 {
+        near = gb.lab;
+    }
+    var a = 1.0;
+    if F.view2.w > 0.5 {
+        a = clamp(alpha[base[v.draw] + (near >> 16u)], 0.0, 1.0);
+    }
+    let nv = w0 * ga.n + w1 * gb.n + w2 * gc.n;
+    var nn = nv / max(length(nv), 1e-6);
+    let cl = w0 * unpack(col[ia]) + w1 * unpack(col[ib]) + w2 * unpack(col[ic]);
+    let eye = F.eye.xyz;
+    var lit: vec3f;
+    if F.light.w > 0.5 {
+        if dot(nn, eye) < 0.0 {
+            nn = -nn;
+        }
+        let soft = F.shade.x;
+        let gloss = F.shade.y;
+        let wrap = soft * 1.1;
+        let d = max((dot(nn, F.light.xyz) + wrap) / (1.0 + wrap), 0.0);
+        let fill = max(dot(nn, eye), 0.0);
+        let shade = 0.10 + 0.25 * soft + 0.70 * d + 0.10 * fill;
+        let sp = pow(max(dot(nn, F.half.xyz), 0.0), 6.0 + 50.0 * gloss) * 0.6 * gloss * 255.0;
+        lit = cl * shade + vec3f(sp);
+    } else {
+        let lambert = abs(dot(nn, eye));
+        lit = cl * (0.22 + 0.78 * lambert);
+    }
+    var out: Layer;
+    out.color = vec4f(lit, a);
+    out.z = v.z;
+    out.label = near & 65535u;
+    return out;
+}
+
+// @comp
+// ---- composite: the layers front to back over the background ----
+
+struct CompU {
+    // layers, 0, 0, 0
+    n: vec4u,
+    bg: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> C: CompU;
+@group(0) @binding(1) var c0: texture_2d<f32>;
+@group(0) @binding(2) var c1: texture_2d<f32>;
+@group(0) @binding(3) var c2: texture_2d<f32>;
+@group(0) @binding(4) var c3: texture_2d<f32>;
+@group(0) @binding(5) var z0: texture_2d<f32>;
+@group(0) @binding(6) var z1: texture_2d<f32>;
+@group(0) @binding(7) var z2: texture_2d<f32>;
+@group(0) @binding(8) var z3: texture_2d<f32>;
+@group(0) @binding(9) var l0: texture_2d<u32>;
+@group(0) @binding(10) var l1: texture_2d<u32>;
+@group(0) @binding(11) var l2: texture_2d<u32>;
+@group(0) @binding(12) var l3: texture_2d<u32>;
+
+struct Out {
+    @location(0) color: vec4f,
+    @location(1) z: f32,
+    @location(2) label: u32,
+}
+
+@fragment
+fn fs_comp(@builtin(position) pos: vec4f) -> Out {
+    let p = vec2i(pos.xy);
+    var cs = array<vec4f, 4>(textureLoad(c0, p, 0), textureLoad(c1, p, 0), textureLoad(c2, p, 0), textureLoad(c3, p, 0));
+    var zs = array<f32, 4>(textureLoad(z0, p, 0).x, textureLoad(z1, p, 0).x, textureLoad(z2, p, 0).x, textureLoad(z3, p, 0).x);
+    var ls = array<u32, 4>(textureLoad(l0, p, 0).x, textureLoad(l1, p, 0).x, textureLoad(l2, p, 0).x, textureLoad(l3, p, 0).x);
+    let n = C.n.x;
+    var acc = vec3f(0.0);
+    var through = 1.0;
+    var chosen = false;
+    var out: Out;
+    out.z = EMPTY * 10.0;
+    out.label = 0u;
+    for (var i = 0u; i < n; i++) {
+        if zs[i] >= EMPTY {
+            break;
+        }
+        let a = cs[i].w;
+        if a <= 0.0 {
+            continue;
+        }
+        let last = i + 1u == n || zs[min(i + 1u, 3u)] >= EMPTY;
+        if !chosen && (a >= 0.5 || last) {
+            chosen = true;
+            out.z = zs[i];
+            out.label = ls[i];
+        }
+        acc += through * a * cs[i].xyz;
+        through *= 1.0 - a;
+        if through < 0.02 {
+            break;
+        }
+    }
+    if !chosen && zs[0] >= EMPTY {
+        out.color = vec4f(C.bg.xyz / 255.0, 1.0);
+        return out;
+    }
+    out.color = vec4f(clamp(round(acc + through * C.bg.xyz), vec3f(0.0), vec3f(255.0)) / 255.0, 1.0);
+    return out;
+}
+
+// @ray
+// ---- MIP and GLASS: rays through a grid (volume3d::raymarch) ----
+
+struct RayU {
+    right: vec4f,
+    up: vec4f,
+    fwd: vec4f,
+    centre: vec4f,
+    // w, h, scale, cx
+    view: vec4f,
+    // cy, t0, step, n
+    view2: vec4f,
+    // mode (1 MIP, 2 GLASS), window lo, window hi, level
+    params: vec4f,
+    inv0: vec4f,
+    inv1: vec4f,
+    inv2: vec4f,
+    // dims, has layer
+    dims: vec4u,
+    cut_at: vec4f,
+    cut_away: vec4f,
+    cut_n: vec4f,
+    bg: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> R: RayU;
+@group(0) @binding(1) var<storage, read> grid: array<f32>;
+@group(0) @binding(2) var<storage, read> layer: array<u32>;
+
+struct Sample {
+    v: f32,
+    l: vec4u,
+}
+
+fn rnd(x: f32) -> i32 {
+    // Rounds half away from zero, as f64::round.
+    return i32(sign(x) * floor(abs(x) + 0.5));
+}
+
+fn at(p: vec3f) -> Sample {
+    let ph = vec4f(p, 1.0);
+    let c = vec3f(dot(R.inv0, ph), dot(R.inv1, ph), dot(R.inv2, ph));
+    let v = vec3i(rnd(c.x), rnd(c.y), rnd(c.z));
+    let d = vec3i(R.dims.xyz);
+    var s: Sample;
+    s.v = 0.0;
+    s.l = vec4u(0u);
+    if any(v < vec3i(0)) || any(v >= d) {
+        return s;
+    }
+    let i = u32(v.x) + u32(d.x) * (u32(v.y) + u32(d.y) * u32(v.z));
+    s.v = grid[i];
+    if R.dims.w > 0u {
+        let q = layer[i];
+        s.l = vec4u(q & 255u, (q >> 8u) & 255u, (q >> 16u) & 255u, q >> 24u);
+    }
+    return s;
+}
+
+struct RayOut {
+    @location(0) color: vec4f,
+    @location(1) z: f32,
+}
+
+@fragment
+fn fs_ray(@builtin(position) pos: vec4f) -> RayOut {
+    let s = R.view.z;
+    let dx = (pos.x - R.view.w) / s;
+    let dy = (R.view2.x - pos.y) / s;
+    let o = R.centre.xyz + R.right.xyz * dx + R.up.xyz * dy;
+    let f = R.fwd.xyz;
+    let t0 = R.view2.y;
+    let step = R.view2.z;
+    let n = u32(R.view2.w);
+    let lo = R.params.y;
+    let span = max(R.params.z - R.params.y, 1e-6);
+    var outc = R.bg.xyz;
+    var hit = false;
+    var ht = 0.0;
+    if R.params.x < 1.5 {
+        var best = -3.0e38;
+        var glow = vec4u(0u);
+        var gs = 0u;
+        for (var k = 0u; k < n; k++) {
+            let t = t0 + (f32(k) + 0.5) * step;
+            let p = o + f * t;
+            if removed(p, R.cut_at, R.cut_away, R.cut_n) {
+                continue;
+            }
+            let sm = at(p);
+            if sm.v > best {
+                best = sm.v;
+                hit = true;
+                ht = t;
+            }
+            if sm.l.w > gs {
+                gs = sm.l.w;
+                glow = sm.l;
+            }
+        }
+        if best > lo {
+            let g = clamp((best - lo) / span, 0.0, 1.0) * 255.0;
+            outc = vec3f(g);
+        } else {
+            hit = false;
+        }
+        if gs > 0u {
+            let a = 0.45 + 0.4 * (f32(gs) / 255.0);
+            outc = outc * (1.0 - a) + vec3f(glow.xyz) * a;
+        }
+    } else {
+        var acc = vec3f(0.0);
+        var al = 0.0;
+        let level = R.params.w;
+        let s0 = level * 0.5;
+        let s1 = level * 1.5;
+        for (var k = 0u; k < n; k++) {
+            let t = t0 + (f32(k) + 0.5) * step;
+            let p = o + f * t;
+            if removed(p, R.cut_at, R.cut_away, R.cut_n) {
+                continue;
+            }
+            let sm = at(p);
+            var c: vec3f;
+            var a: f32;
+            if sm.l.w > 0u {
+                c = vec3f(sm.l.xyz);
+                a = 0.35;
+            } else {
+                a = clamp((sm.v - s0) / max(s1 - s0, 1e-6), 0.0, 1.0) * 0.035;
+                c = vec3f(clamp((sm.v - lo) / span, 0.0, 1.0) * 255.0);
+            }
+            if a <= 0.0 {
+                continue;
+            }
+            acc += (1.0 - al) * a * c;
+            al += (1.0 - al) * a;
+            if !hit && al > 0.3 {
+                hit = true;
+                ht = t;
+            }
+            if al > 0.97 {
+                break;
+            }
+        }
+        outc = acc + (1.0 - al) * outc;
+    }
+    var out: RayOut;
+    // `as u8` on the CPU: cut toward zero, saturating.
+    out.color = vec4f(clamp(floor(outc), vec3f(0.0), vec3f(255.0)) / 255.0, 1.0);
+    out.z = select(EMPTY * 10.0, ht, hit);
+    return out;
+}

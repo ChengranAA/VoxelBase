@@ -145,6 +145,8 @@ impl Win {
                 .env("GPUI_X11_SCALE_FACTOR", scale.to_string())
                 .env("XDG_RUNTIME_DIR", &dir)
                 .env("VOXELBASE_CONFIG", dir.join("config"))
+                // The CPU renderer is the reference for pixels (board GPU3D).
+                .env("VOXELBASE_3D", "cpu")
                 .env("VOXELBASE_CACHE", dir.join("cache"))
                 .env("VOXELBASE_REDUCED_MOTION", "1")
                 .env_remove("WAYLAND_DISPLAY")

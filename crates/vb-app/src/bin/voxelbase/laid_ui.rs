@@ -340,10 +340,10 @@ impl VoxelBase {
         if want.drawer && self.fourd.as_ref().is_some_and(|f| f.drawer.page.is_none()) {
             self.set_drawer(Some(super::drawer::Page::Trace), cx);
         }
-        if let Some(words) = &want.corr {
-            self.restore_corr(words, cx);
+        if let Some(m) = &want.corr {
+            self.restore_corr(m, cx);
         }
-        self.viewer.restore_3d(want.view3d.as_deref());
+        self.viewer.restore_3d(want.view3d.as_ref());
         self.laid_root = Some(root);
     }
 

@@ -642,6 +642,13 @@
       "w": 1440,
       "h": 3600,
       "title": "SubRows · 当前文件下挂的东西：排法、对齐、超长名字（定稿：01 A + A′、03 A，已实现）"
+    },
+    "GPU3D.dc.html": {
+      "x": 47280,
+      "y": 18560,
+      "w": 1440,
+      "h": 2300,
+      "title": "GPU3D · 3D 交给显卡画（定稿：01–04 全 A，已实现）"
     }
   },
   "createdOnFiles": {
@@ -828,7 +835,8 @@
     "Solo3D.dc.html",
     "FilesTree.dc.html",
     "Look3D.dc.html",
-    "SubRows.dc.html"
+    "SubRows.dc.html",
+    "GPU3D.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

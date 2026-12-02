@@ -10,7 +10,7 @@
 //! double click recentres on a point, ⇧ right drag tilts the knife as it
 //! tilts a slice, \ puts the tilt back.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use vb_mesh::Camera;
@@ -216,7 +216,7 @@ pub struct Solo {
     /// Each mesh's own, by its file name.
     pub mesh_opacity: BTreeMap<String, f32>,
     /// Meshes left out of 3D (their swatch), by file name.
-    pub mesh_hidden: std::collections::BTreeSet<String>,
+    pub mesh_hidden: BTreeSet<String>,
     /// Per label of the segmentation.
     pub label_opacity: BTreeMap<u16, f32>,
     /// The knife: its normal (toward the side taken away), and the one it
@@ -566,145 +566,142 @@ impl Viewer {
     }
 }
 
+/// The 3D view as a folder remembers it (in `laid.json`): only what is not
+/// as it starts.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Memory3d {
+    /// `corner`, `half` or `plane`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cut: Option<String>,
+    /// The knife's normal, and the one it tilts from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub knife: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub knife_base: Option<[f64; 3]>,
+    /// The knife along a slice: `ax`, `cor` or `sag`, and the side cut away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub along: Option<Along>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light: Option<LightMemory>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soft: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<f32>,
+    /// Total, segmentation and each label's opacity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seg_opacity: Option<f32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub seg_hidden: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub label_opacity: BTreeMap<u16, f32>,
+    /// Surface meshes by file name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mesh_opacity: BTreeMap<String, f32>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub mesh_hidden: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Along {
+    pub plane: String,
+    /// 1 or -1.
+    pub side: i8,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LightMemory {
+    pub dir: [f64; 3],
+    /// Turns with the camera (else held by the head).
+    pub with_camera: bool,
+}
+
 impl Viewer {
-    /// The 3D view's cut, light and opacity as one word for laid.txt
-    /// (None: all as they start). `C:<cut>;K:x,y,z;B:x,y,z;L:x,y,z,c;O:o;P:l=o,…`.
-    pub fn memory_3d(&self) -> Option<String> {
+    /// The 3D view's cut, light and opacity for `laid.json` (None: all as
+    /// they start).
+    pub fn memory_3d(&self) -> Option<Memory3d> {
         let s = &self.surface.solo;
-        let v3 = |a: [f64; 3]| format!("{:.3},{:.3},{:.3}", a[0], a[1], a[2]);
-        let mut parts = Vec::new();
+        let r3 = |a: [f64; 3]| a.map(|x| (x * 1000.0).round() / 1000.0);
+        let mut m = Memory3d::default();
         let cut = self.surface.vol.cut;
         if cut != Cut::Off {
-            parts.push(format!("C:{}", cut.word().to_lowercase()));
+            m.cut = Some(cut.word().to_lowercase());
         }
         if cut == Cut::Plane {
-            parts.push(format!("K:{}", v3(s.knife)));
-            parts.push(format!("B:{}", v3(s.knife_base)));
-            if let Some((p, d)) = s.knife_along {
-                let w = match p {
+            m.knife = Some(r3(s.knife));
+            m.knife_base = Some(r3(s.knife_base));
+            m.along = s.knife_along.map(|(p, d)| Along {
+                plane: match p {
                     vb_render::Plane::Axial => "ax",
                     vb_render::Plane::Coronal => "cor",
                     vb_render::Plane::Sagittal => "sag",
-                };
-                parts.push(format!("A:{w},{}", d as i8));
-            }
+                }
+                .into(),
+                side: if d < 0.0 { -1 } else { 1 },
+            });
         }
         let key = Light::default();
         if (s.light.dir, s.light.with_camera) != (key.dir, key.with_camera) {
-            parts.push(format!("L:{},{}", v3(s.light.dir), s.light.with_camera as u8));
+            m.light = Some(LightMemory {
+                dir: r3(s.light.dir),
+                with_camera: s.light.with_camera,
+            });
         }
-        if (s.light.soft, s.light.gloss) != (key.soft, key.gloss) {
-            parts.push(format!("G:{:.3},{:.3}", s.light.soft, s.light.gloss));
+        if s.light.soft != key.soft {
+            m.soft = Some(s.light.soft);
         }
-        if let Some(o) = s.opacity {
-            parts.push(format!("O:{o:.3}"));
+        if s.light.gloss != key.gloss {
+            m.gloss = Some(s.light.gloss);
         }
-        if let Some(o) = s.seg_opacity {
-            parts.push(format!("S:{o:.3}"));
-        }
-        if s.seg_hidden {
-            parts.push("H:1".to_string());
-        }
-        let meshes: Vec<String> = s
-            .mesh_opacity
-            .iter()
-            .filter(|(m, _)| !m.contains([',', ';', '=']))
-            .map(|(m, o)| format!("{m}={o:.3}"))
-            .collect();
-        if !meshes.is_empty() {
-            parts.push(format!("M:{}", meshes.join(",")));
-        }
-        let hidden: Vec<&str> = s
-            .mesh_hidden
-            .iter()
-            .filter(|m| !m.contains([',', ';', '=']))
-            .map(String::as_str)
-            .collect();
-        if !hidden.is_empty() {
-            parts.push(format!("X:{}", hidden.join(",")));
-        }
-        if !s.label_opacity.is_empty() {
-            let each: Vec<String> = s
-                .label_opacity
-                .iter()
-                .map(|(l, o)| format!("{l}={o:.3}"))
-                .collect();
-            parts.push(format!("P:{}", each.join(",")));
-        }
-        (!parts.is_empty()).then(|| parts.join(";"))
+        m.opacity = s.opacity;
+        m.seg_opacity = s.seg_opacity;
+        m.seg_hidden = s.seg_hidden;
+        m.label_opacity = s.label_opacity.clone();
+        m.mesh_opacity = s.mesh_opacity.clone();
+        m.mesh_hidden = s.mesh_hidden.clone();
+        (m != Memory3d::default()).then_some(m)
     }
 
     /// Back from [`memory_3d`](Self::memory_3d); what it does not say is
     /// as it starts.
-    pub fn restore_3d(&mut self, word: Option<&str>) {
-        let f3 = |t: &str| -> Option<[f64; 3]> {
-            let v: Vec<f64> = t.split(',').filter_map(|x| x.parse().ok()).collect();
-            (v.len() >= 3).then(|| [v[0], v[1], v[2]])
-        };
+    pub fn restore_3d(&mut self, m: Option<&Memory3d>) {
+        let d = Memory3d::default();
+        let m = m.unwrap_or(&d);
         let mut solo = Solo::default();
-        let mut cut = Cut::Off;
-        for part in word.unwrap_or("").split(';') {
-            let Some((k, t)) = part.split_once(':') else {
-                continue;
+        let cut = m
+            .cut
+            .as_deref()
+            .and_then(|w| Cut::ALL.into_iter().find(|c| c.word().eq_ignore_ascii_case(w)))
+            .unwrap_or(Cut::Off);
+        solo.knife = m.knife.map(unit).unwrap_or_default();
+        solo.knife_base = m.knife_base.map(unit).unwrap_or_default();
+        solo.knife_along = m.along.as_ref().and_then(|a| {
+            let p = match a.plane.as_str() {
+                "ax" => vb_render::Plane::Axial,
+                "cor" => vb_render::Plane::Coronal,
+                "sag" => vb_render::Plane::Sagittal,
+                _ => return None,
             };
-            match k {
-                "C" => {
-                    cut = Cut::ALL
-                        .into_iter()
-                        .find(|c| c.word().eq_ignore_ascii_case(t))
-                        .unwrap_or(Cut::Off)
-                }
-                "K" => solo.knife = f3(t).map(unit).unwrap_or_default(),
-                "B" => solo.knife_base = f3(t).map(unit).unwrap_or_default(),
-                "A" => {
-                    let (w, d) = t.split_once(',').unwrap_or((t, "1"));
-                    let p = match w {
-                        "ax" => Some(vb_render::Plane::Axial),
-                        "cor" => Some(vb_render::Plane::Coronal),
-                        "sag" => Some(vb_render::Plane::Sagittal),
-                        _ => None,
-                    };
-                    let d = if d.starts_with('-') { -1.0 } else { 1.0 };
-                    solo.knife_along = p.map(|p| (p, d));
-                }
-                "L" => {
-                    if let Some(d) = f3(t) {
-                        solo.light.dir = unit(d);
-                        solo.light.with_camera = !t.ends_with(",0");
-                    }
-                }
-                "G" => {
-                    let v: Vec<f32> = t.split(',').filter_map(|x| x.parse().ok()).collect();
-                    if let [soft, gloss] = v[..] {
-                        solo.light.soft = soft.clamp(0.0, 1.0);
-                        solo.light.gloss = gloss.clamp(0.0, 1.0);
-                    }
-                }
-                "O" => solo.opacity = t.parse().ok(),
-                "S" => solo.seg_opacity = t.parse().ok(),
-                "H" => solo.seg_hidden = t == "1",
-                "X" => solo.mesh_hidden = t.split(',').map(str::to_string).collect(),
-                "M" => {
-                    for e in t.split(',') {
-                        if let Some((m, o)) = e.split_once('=')
-                            && let Ok(o) = o.parse()
-                        {
-                            solo.mesh_opacity.insert(m.to_string(), o);
-                        }
-                    }
-                }
-                "P" => {
-                    for e in t.split(',') {
-                        if let Some((l, o)) = e.split_once('=')
-                            && let (Ok(l), Ok(o)) = (l.parse(), o.parse())
-                        {
-                            solo.label_opacity.insert(l, o);
-                        }
-                    }
-                }
-                _ => {}
-            }
+            Some((p, if a.side < 0 { -1.0 } else { 1.0 }))
+        });
+        if let Some(l) = &m.light {
+            solo.light.dir = unit(l.dir);
+            solo.light.with_camera = l.with_camera;
         }
+        if let Some(v) = m.soft {
+            solo.light.soft = v.clamp(0.0, 1.0);
+        }
+        if let Some(v) = m.gloss {
+            solo.light.gloss = v.clamp(0.0, 1.0);
+        }
+        solo.opacity = m.opacity;
+        solo.seg_opacity = m.seg_opacity;
+        solo.seg_hidden = m.seg_hidden;
+        solo.label_opacity = m.label_opacity.clone();
+        solo.mesh_opacity = m.mesh_opacity.clone();
+        solo.mesh_hidden = m.mesh_hidden.clone();
         solo.focused = self.surface.solo.focused;
         self.surface.solo = solo;
         self.surface.vol.cut = cut;
@@ -888,11 +885,12 @@ mod tests {
         v.set_label_opacity(3, Some(0.75));
         let cam = v.surface.camera;
         v.solo_mut().light.set_with_camera(false, &cam);
-        let word = v.memory_3d().unwrap();
-        assert!(!word.contains(char::is_whitespace));
+        let m = v.memory_3d().unwrap();
+        let json = serde_json::to_string(&m).unwrap();
+        let back: Memory3d = serde_json::from_str(&json).unwrap();
         let (mut w, _) = viewer();
-        w.restore_3d(Some(&word));
-        assert_eq!(w.memory_3d().as_deref(), Some(word.as_str()));
+        w.restore_3d(Some(&back));
+        assert_eq!(w.memory_3d(), Some(m));
         assert_eq!(w.cut_3d(), Cut::Plane);
         assert!(w.knife_tilted());
         w.restore_3d(None);

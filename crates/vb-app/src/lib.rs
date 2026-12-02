@@ -38,6 +38,7 @@ pub mod recipe;
 pub mod rhythm;
 pub mod series;
 pub mod solo3d;
+pub mod config;
 pub mod knife;
 mod session;
 pub mod subjects;

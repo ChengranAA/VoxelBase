@@ -65,17 +65,20 @@ pub(crate) fn vis(tool: Tool, erase: bool, opt: Opt) -> Vis {
 }
 
 pub(crate) fn pins_path() -> std::path::PathBuf {
-    vb_app::quick::QuickMenu::default_path().with_file_name("pins.txt")
+    vb_app::config::path("pins.json")
 }
 
+/// The pinned commands' codes (`pins.json`; before JSON, `pins.txt` with
+/// one per line). None yet: keep-others is pinned.
 pub(crate) fn load_pins() -> Vec<Cmd> {
-    match std::fs::read_to_string(pins_path()) {
-        Ok(t) => t
-            .lines()
-            .filter_map(|l| Cmd::parse(l.trim()))
+    let legacy = |t: &str| -> Vec<String> { t.lines().map(|l| l.trim().to_string()).collect() };
+    match vb_app::config::load(&pins_path(), legacy) {
+        Some(codes) => codes
+            .iter()
+            .filter_map(|c| Cmd::parse(c))
             .filter(|c| c.pinnable())
             .collect(),
-        Err(_) => vec![Cmd::Quick(QuickAction::ToggleKeepOthers)],
+        None => vec![Cmd::Quick(QuickAction::ToggleKeepOthers)],
     }
 }
 
@@ -263,12 +266,8 @@ impl VoxelBase {
         } else {
             self.pins.push(cmd);
         }
-        let text: String = self.pins.iter().map(|c| c.code() + "\n").collect();
-        let p = pins_path();
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let _ = std::fs::write(p, text);
+        let codes: Vec<String> = self.pins.iter().map(|c| c.code()).collect();
+        let _ = vb_app::config::save(&pins_path(), &codes);
     }
 
     fn palette_hits(&self) -> Vec<usize> {
