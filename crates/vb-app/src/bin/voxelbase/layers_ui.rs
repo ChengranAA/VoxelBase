@@ -149,14 +149,20 @@ impl VoxelBase {
         if k >= v.overlays.len() {
             return;
         }
-        v.overlays.remove(k);
+        let gone = v.overlays.remove(k);
+        // What hung under it becomes a layer of its own, in its place (R4).
+        if let Some(on) = gone.on {
+            v.overlays.insert(k, *on);
+            self.changed(cx);
+            return;
+        }
         if v.current_overlay > k || v.current_overlay >= v.overlays.len() {
             v.current_overlay = v.current_overlay.saturating_sub(1);
         }
         self.changed(cx);
     }
 
-    fn current_layer(&self) -> Option<&Layer> {
+    pub(crate) fn current_layer(&self) -> Option<&Layer> {
         self.viewer.overlays.get(self.viewer.current_overlay)
     }
 
@@ -398,9 +404,17 @@ impl VoxelBase {
                     l.visible = !all;
                 }
             }
-            (false, "t") => v.overlays[i].nudge_threshold(1),
-            (true, "t") => v.overlays[i].nudge_threshold(-1),
-            (_, "s") => v.overlays[i].style.sign = v.overlays[i].style.sign.next(),
+            (false, "t") => v.overlays[i].cutter_mut().nudge_threshold(1),
+            (true, "t") => v.overlays[i].cutter_mut().nudge_threshold(-1),
+            (_, "s") => {
+                let l = v.overlays[i].cutter_mut();
+                l.style.sign = l.style.sign.next();
+            }
+            // , . step the layer's frames (a hanging layer that follows
+            // steps with it, board ThreshOn 03 A).
+            (false, k @ ("," | ".")) if v.overlays[i].frames.len() > 1 => {
+                self.step_layer_frame(if k == "," { -1 } else { 1 });
+            }
             (_, "a") => {
                 let s = &mut v.overlays[i].style;
                 s.edge = match s.edge {
@@ -443,8 +457,13 @@ impl VoxelBase {
             let positive = l.style.sign != Sign::Negative;
             ui::dot(c(rgb(l.style.map.color(positive, t))), 8.0)
         });
-        let threshold = l.stat.show_threshold(l.style.threshold);
-        let pq = match (l.p(), l.q()) {
+        let by = l
+            .on
+            .as_ref()
+            .map(|h| format!("· {} {}", self.tr("由", "on"), vb_app::names::short(&h.name)));
+        let cut = l.cutter();
+        let threshold = cut.stat.show_threshold(cut.style.threshold);
+        let pq = match (cut.p(), cut.q()) {
             (Some(p), Some(q)) => format!("p {} · q {}", fmt_p(p), fmt_p(q)),
             _ => String::new(),
         };
@@ -466,6 +485,7 @@ impl VoxelBase {
                     .child(ui::mono(format!("layer {} / {}", i + 1, n), 10.0))
                     .child(ui::mono("·", 10.0))
                     .child(ui::mono(l.stat.kind(), 10.0))
+                    .children(by.map(|b| ui::mono(b, 10.0)))
                     .child(div().flex_1())
                     .child(ui::mono(if l.visible { "file" } else { "hidden" }, 10.0)),
             )
@@ -496,7 +516,7 @@ impl VoxelBase {
                     .items_end()
                     .gap(px(8.0))
                     .child(
-                        ui::mono(format!("{} ≥", l.stat.symbol()), 10.0)
+                        ui::mono(format!("{} ≥", cut.stat.symbol()), 10.0)
                             .pb(px(4.0))
                             .text_color(c(TEXT_4)),
                     )
@@ -555,6 +575,9 @@ impl VoxelBase {
                         },
                         11.0,
                     ))
+                    .children(cut.map(|(x, _)| {
+                        ui::mono(format!("· {unit} {x:.2}"), 11.0).text_color(c(TEXT_3))
+                    }))
                     .when(k == v.current_overlay, |d| {
                         d.font_weight(gpui::FontWeight::MEDIUM)
                     })
@@ -567,7 +590,7 @@ impl VoxelBase {
     pub(crate) fn layers_page(&self, cx: &mut Context<Self>) -> Div {
         let v = &self.viewer;
         let mut table = div().px(px(10.0)).flex().flex_col().gap(px(2.0));
-        let row = |id: String, name: String, kind: &'static str, ramp: Div, on: bool| {
+        let row = |id: String, name: String, kind: &'static str, ramp: Div, on: bool, by: Option<String>| {
             ui::hit(SharedId(id))
                 .h(px(28.0))
                 .px(px(6.0))
@@ -587,6 +610,7 @@ impl VoxelBase {
                         c(if on { TEXT } else { ui::FROSTED }),
                     ),
                 )
+                .children(by.map(|b| ui::mono(b, 9.0).flex_none().opacity(0.7)))
                 .child(ui::mono(kind, 9.0).flex_none().opacity(0.7))
         };
         let under = if v.mesh_only {
@@ -614,6 +638,7 @@ impl VoxelBase {
                     gpui::linear_color_stop(c(0xEEEEEE), 1.0),
                 )),
                 false,
+                None,
             )
             .when(swap, |d| {
                 let label = if v.mesh_only {
@@ -678,6 +703,14 @@ impl VoxelBase {
                     }
                     this.changed(cx);
                 }));
+            let by = l
+                .on
+                .as_ref()
+                .map(|h| format!("{} {}", self.tr("由", "on"), vb_app::names::short(&h.name)));
+            // Pulled out in place: it unindents and grows to a layer row.
+            let out = if k > 0 { self.nest_progress(k - 1, false) } else { 1.0 };
+            let lit = self.hang_target(k);
+            let name: SharedString = l.name.clone().into();
             table = table.child(
                 row(
                     format!("layer-{k}"),
@@ -689,7 +722,35 @@ impl VoxelBase {
                         gpui::linear_color_stop(c(hi), 1.0),
                     )),
                     on,
+                    by,
                 )
+                .when(out < 1.0, |d| {
+                    d.ml(px(thresh_ui::INDENT * (1.0 - out)))
+                        .h(px(thresh_ui::HUNG_H + (thresh_ui::ROW_H - thresh_ui::HUNG_H) * out))
+                })
+                .when(self.layer_carried(k), |d| d.opacity(0.3))
+                .border_1()
+                .border_color(ca(TEXT, 0.6 * lit))
+                .on_drag(
+                    thresh_ui::DragLayer {
+                        k,
+                        hung: false,
+                        name: name.clone(),
+                    },
+                    |d, _, _, cx| {
+                        let n = d.name.clone();
+                        cx.new(|_| thresh_ui::LayerGhost(n))
+                    },
+                )
+                .on_drag_move(cx.listener(
+                    move |this, e: &gpui::DragMoveEvent<thresh_ui::DragLayer>, _, cx| {
+                        let inside = e.bounds.contains(&e.event.position);
+                        let d = e.drag(cx).clone();
+                        if this.layer_drag_over(&d, k, inside) {
+                            cx.notify();
+                        }
+                    },
+                ))
                 .cursor_pointer()
                 .child(eye)
                 .child(
@@ -705,6 +766,9 @@ impl VoxelBase {
                     this.changed(cx);
                 })),
             );
+            table = table
+                .children(self.hang_slot(k))
+                .children(self.hung_rows(k, cx));
         }
         let image_dims = v.image.dims();
         let image_affine = v.image.affine();
@@ -757,6 +821,7 @@ impl VoxelBase {
                     tag,
                     div().bg(c(rgb([r, g, b]))),
                     false,
+                    None,
                 )
                 .child(eye)
                 .child(
@@ -927,47 +992,21 @@ impl VoxelBase {
         let mut sign = ui::segmented();
         for (k, (s, t)) in signs.into_iter().enumerate() {
             sign = sign.child(
-                ui::segment(SharedString::from(format!("sign-{k}")), t, style.sign == s).on_click(
-                    cx.listener(set(
-                        |st, k| st.sign = [Sign::Both, Sign::Positive, Sign::Negative][k as usize],
-                        k as u8,
-                    )),
+                ui::segment(SharedString::from(format!("sign-{k}")), t, cut_sign == s).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let i = this.viewer.current_overlay;
+                        if let Some(l) = this.viewer.overlays.get_mut(i) {
+                            l.cutter_mut().style.sign =
+                                [Sign::Both, Sign::Positive, Sign::Negative][k];
+                        }
+                        this.changed(cx);
+                    }),
                 ),
-            );
-        }
-        let mut edge = ui::segmented();
-        for (k, (e, t)) in [(Edge::Fade, "FADE"), (Edge::Hard, "HARD")]
-            .into_iter()
-            .enumerate()
-        {
-            edge = edge.child(
-                ui::segment(SharedString::from(format!("edge-{k}")), t, style.edge == e).on_click(
-                    cx.listener(set(
-                        |st, k| st.edge = [Edge::Fade, Edge::Hard][k as usize],
-                        k as u8,
-                    )),
-                ),
-            );
-        }
-        let mut map = ui::segmented();
-        for (k, m) in OverlayMap::ALL.into_iter().enumerate() {
-            let short = match m {
-                OverlayMap::Hot => "HOT",
-                OverlayMap::Coolwarm => "COOL",
-                OverlayMap::Viridis => "VIRI",
-                OverlayMap::Magma => "MAGMA",
-            };
-            map = map.child(
-                ui::segment(
-                    SharedString::from(format!("map-{k}")),
-                    short,
-                    style.map == m,
-                )
-                .on_click(cx.listener(set(|st, k| st.map = OverlayMap::ALL[k as usize], k as u8))),
             );
         }
         body = body
             .child(div().mx(px(14.0)).h(px(1.0)).bg(line(0.08)))
+            .children(self.frame_pairs(cx))
             .child(threshold)
             .child(seg_row("sign", sign))
             .child(seg_row("edge", edge))
@@ -984,7 +1023,8 @@ impl VoxelBase {
         let Some(l) = self.current_layer() else {
             return ui::card().child(ui::section_head("cluster", None));
         };
-        let clusters = l.clusters();
+        // Cut by a hanging layer: its clusters at its threshold (R5).
+        let clusters = l.cutter().clusters();
         fn grid<E: Styled>(d: E) -> E {
             d.grid()
                 .grid_cols(12)

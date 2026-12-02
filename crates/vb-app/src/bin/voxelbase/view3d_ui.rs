@@ -152,15 +152,15 @@ impl VoxelBase {
             };
             match hover {
                 Some(h) if toward(h) => Ink::Faint(0.45),
-                _ if at == Some(i) => {
-                    if st.follows {
-                        Ink::Tint(LIVE_RGB, 0.55)
-                    } else {
-                        Ink::Live
-                    }
-                }
+                _ if at == Some(i) => match (st.red, st.follows) {
+                    (true, true) => Ink::Tint(LIVE_RGB, 0.55),
+                    (true, false) => Ink::Live,
+                    (false, f) => Ink::Paper(if f { 0.42 } else { 1.0 }),
+                },
                 _ if st.mark == Some(i) => Ink::Paper(0.6),
-                _ if st.mark.is_none() && at.is_some_and(|a| i < a) => {
+                _ if st.mark.is_none()
+                    && at.is_some_and(|a| if st.after { i > a } else { i < a }) =>
+                {
                     Ink::Paper(if st.follows { 0.42 } else { 1.0 })
                 }
                 _ => Ink::Faint(0.16),
@@ -234,7 +234,11 @@ impl VoxelBase {
             );
         let shown = match hover {
             Some(h) => figure(text(h), unit).opacity(0.45),
-            None => figure(now, unit),
+            None => figure(now.clone(), unit),
+        };
+        let column = match st.edit {
+            Some(f) => self.num_column(f, shown, now, unit, cx),
+            None => shown.when(st.follows, |d| d.opacity(0.45)).into_any_element(),
         };
         div()
             .flex()
@@ -248,7 +252,7 @@ impl VoxelBase {
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .child(shown.when(st.follows, |d| d.opacity(0.45))),
+                    .child(column),
             )
     }
 
@@ -263,7 +267,7 @@ impl VoxelBase {
         }
         d.last = i;
         let pick = d.pick.clone();
-        pick(&mut self.viewer, i, false);
+        pick(self, i, false);
         true
     }
 
@@ -283,7 +287,21 @@ impl VoxelBase {
                     s.word(),
                     sources.has(s),
                 )
-                .on_click(Self::act(cx, move |v| v.set_draw_3d(d))),
+                .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                    this.viewer.pick_source_3d(s, e.modifiers().platform);
+                    this.changed(cx);
+                })),
+            );
+        }
+        let choice = |id: String, word: &'static str, on: bool| {
+            seg(SharedString::from(id), word, on)
+        };
+        let mut draws = div().flex().items_center().gap(px(2.0));
+        for d in [Draw::Surface, Draw::Mip, Draw::Glass] {
+            let word = if d == Draw::Surface { "ISO" } else { d.word() };
+            draws = draws.child(
+                choice(format!("d3-draw-{}", d.word().to_lowercase()), word, draw == d)
+                    .on_click(Self::act(cx, move |v| v.set_draw_3d(d))),
             );
         }
         let fs_rows = sources.has(Source::Fs).then(|| {

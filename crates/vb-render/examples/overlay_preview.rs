@@ -106,6 +106,7 @@ fn main() {
             &[Overlay {
                 source: &z,
                 style: *style,
+                cut: None,
             }],
         );
         let (ox, oy) = (

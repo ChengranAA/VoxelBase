@@ -21,7 +21,7 @@ mod view;
 pub use gpu::{DEFAULT_POOL_BYTES, GpuContext, GpuError, Residency, SliceRenderer};
 pub use image::{Diff, Image, ImageError};
 pub use overlay::{
-    Edge, Overlay, OverlayMap, OverlayStyle, Sampling, Sign, composite, supra_color,
+    Cut, Edge, Overlay, OverlayStyle, Sampling, Sign, composite, supra_color,
 };
 pub use palette::{PALETTE_SIZE, Palette};
 pub use shade::MAX_LEVELS;

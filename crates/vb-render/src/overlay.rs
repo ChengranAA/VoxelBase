@@ -387,6 +387,7 @@ mod tests {
             &[Overlay {
                 source: over,
                 style: s,
+                cut: None,
             }],
         );
         img

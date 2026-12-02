@@ -184,4 +184,10 @@
 | `drop.target` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | drop zone over the view under the pointer: o 0>1, inset 16>10 px, the words dy 4>0 px; leaving or dropping on the same spring back | a file dragged from the list, WORKSPACE or the Finder over a view |
 | `readout.glow` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | cursor readout: the figure under the pointer brightens to white and a soft halo of its dots o 0>1; its key 0.4>0.7 | pointer over a reading of the cursor card (x, y, z, value, label) |
 | `folder.step` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | FILES list: dx 24>0 px going in (-24>0 coming out), o 0.2>1 | a double click on a folder's or a subject's name, ‹ or Esc |
+| `nest.lift` | Respond | FOLLOW | 0.125 | 78 | Reverse | End | LAYERS row picked up: a lifted copy at the pointer (shadow o 0>1); its place o 1>0.3, a hung row's place a dashed slot | a layer row (or a hung row) pressed and moved |
+| `nest.slot` | Respond | custom curve | 0.5 | 312 | Reverse | End | the row a carried layer would hang under: border o 0>0.6; a dashed 24 px slot opens under it, the rows below move down; closing back the same way | a carried layer row over another layer row |
+| `nest.settle` | Move | GLIDE | 0.375 | 234 | Finish | End | dropped in: the row indents 0>22 px, height 28>24; pulled out, in place: indent 22>0, height 24>28 (the rows below move 4 px); “on …” on the row above o 0>1 or 1>0 | a layer dropped on another, or a hung layer pulled out (dragged, or its cut button) |
+| `nest.line` | Enter | SETTLE | 0.25 | 156 | Finish | End | the thin line from the row above down to the hung row: scaleY 0>1, from 1/8 beat | a layer hung under another |
+| `nest.cut` | Enter | SETTLE | 0.5 | 312 | Finish | End | the views: the look before o 1>0 while the look after o 0>1 (voxels cut away fade out, put back fade in) | a layer hung under another or taken out |
+| `frame.glide` | Move | GLIDE | 0.25 | 156 | Finish | End | frame pair list: the lit frame name slides to the new one, the link line with it | , . or a click on a frame name in the frame pair list (board ThreshOn 03 A) |
 <!-- /catalog -->

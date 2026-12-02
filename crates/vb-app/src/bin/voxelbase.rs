@@ -4342,27 +4342,32 @@ impl VoxelBase {
                             })),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(ui::caption("layers  , ."))
-                    .child(stepper(
-                        "count",
-                        lp.layers.to_string(),
-                        Box::new(Self::act(cx, |v| {
-                            let mut p = v.layer_params;
-                            p.layers = p.layers.saturating_sub(1).max(2);
-                            v.set_layer_params(p);
-                        })),
-                        Box::new(Self::act(cx, |v| {
-                            let mut p = v.layer_params;
-                            p.layers = (p.layers + 1).min(20);
-                            v.set_layer_params(p);
-                        })),
-                    )),
-            )
+            .child(view3d_ui::row("LAYERS").child(self.scrub(
+                view3d_ui::Strip {
+                    id: "cortex-layers".into(),
+                    n: 19,
+                    at: Some(usize::from(lp.layers.clamp(2, 20)) - 2),
+                    mark: None,
+                    follows: false,
+                    red: false,
+                    after: false,
+                    dot: 4.0,
+                    w: view3d_ui::STRIP_W,
+                    figure_w: view3d_ui::FIGURE_W,
+                    edit: None,
+                },
+                lp.layers.to_string(),
+                |i| (i + 2).to_string(),
+                None,
+                |v, i, twice| {
+                    let mut p = v.layer_params;
+                    p.layers = if twice { 6 } else { i as u16 + 2 };
+                    if p.layers != v.layer_params.layers {
+                        v.set_layer_params(p);
+                    }
+                },
+                cx,
+            )))
             .child(
                 div()
                     .flex()
@@ -4613,8 +4618,11 @@ impl VoxelBase {
                     .children(card.map(|card| {
                         // On the shell clock (rule M1), so traces see it.
                         let t = self.page_rise();
+                        // Its own height: a long page scrolls rather than
+                        // being squeezed into the column and cut off.
                         div()
                             .relative()
+                            .flex_none()
                             .child(card)
                             .opacity(t)
                             .top(px(6.0 * (1.0 - t)))
@@ -6327,14 +6335,36 @@ impl VoxelBase {
         } else {
             (self.viewer.zoom, &Viewer::ZOOM_STEPS)
         };
-        let idx = steps.iter().filter(|&&s| s <= z * 1.001).count();
-        let lit = (idx * 6).div_ceil(steps.len());
-        let step = move |dir: i32| {
-            move |v: &mut Viewer| {
-                if three_d {
-                    v.surface.zoom_step(dir)
-                } else {
-                    v.zoom_step(dir)
+        let at = steps.iter().filter(|&&s| s <= z * 1.001).count().checked_sub(1);
+        let n = steps.len();
+        // 56 px whatever the steps (11 in 2D, 9 in 3D): with the 8 px gap
+        // after it, the 64 px the view's bar keeps for the scale.
+        let w = ZOOM_STRIP_W;
+        let strip = self.scrub(
+            view3d_ui::Strip {
+                id: SharedString::from(format!("zoom-{i}")),
+                n,
+                at,
+                mark: None,
+                follows: false,
+                red: false,
+                after: false,
+                dot: 3.0,
+                w,
+                figure_w: 0.0,
+                edit: None,
+            },
+            String::new(),
+            |_| String::new(),
+            None,
+            move |v, k, twice| {
+                if twice {
+                    if three_d {
+                        v.home_3d(false)
+                    } else {
+                        v.reset_view()
+                    }
+                    return;
                 }
             }
         };
@@ -6550,7 +6580,9 @@ impl Render for VoxelBase {
             || self.column_handle.moving()
             || self.folder_step.moving()
             || self.readout_glow.iter().any(|g| g.moving())
-            || swapping)
+            || swapping
+            || hanging
+            || pointing)
             && !self.motion.reduced
         {
             window.request_animation_frame();
@@ -6877,6 +6909,25 @@ impl Render for VoxelBase {
         // image's own comes); put down, the display comes back.
         self.follow_tool();
         self.corr_follow_layers();
+        self.follow_cortex();
+        // New FreeSurfer surfaces take the colouring (CURV by default).
+        let seen = self.viewer.meshes.len()
+            + self.viewer.meshes.iter().map(|m| m.stats.len() << 8).sum::<usize>();
+        if seen != self.fs_seen {
+            self.fs_seen = seen;
+            self.viewer.apply_fs_color();
+        }
+        // Surface time series follow the one 4D timeline (SurfaceData 03 A).
+        let t = self.fourd.as_ref().map_or(0, |f| f.frame);
+        let mut turned = false;
+        for m in &mut self.viewer.meshes {
+            for s in &mut m.stats {
+                turned |= s.set_frame(t);
+            }
+        }
+        if turned {
+            self.viewer.meshes_generation += 1;
+        }
         self.remember_laid();
         self.sync_on_surface();
         self.fit_slab();

@@ -83,6 +83,29 @@ pub fn frames(path: &Path) -> Option<usize> {
         .map(|h| h.frames as usize)
 }
 
+/// A name for every frame: AFNI sub-brick labels and BrainVoyager map
+/// names when the file has them, else 01, 02… (board ThreshOn 03 A).
+pub fn frame_names(path: &Path) -> Vec<String> {
+    let n = frames(path).unwrap_or(1).max(1);
+    let named = match own(path) {
+        Some(Own::Vmp) => vb_core::bv::read_vmp_header(path).ok().map(|h| h.names),
+        Some(_) => None,
+        None if vb_core::volfmt::detect(path).is_some() => {
+            vb_core::volfmt::read_header(path).ok().map(|h| h.labels)
+        }
+        None => None,
+    };
+    match named {
+        Some(l) if l.len() == n && l.iter().all(|x| !x.trim().is_empty()) => l,
+        _ => numbered(n),
+    }
+}
+
+/// 01, 02… for `n` frames without names.
+pub fn numbered(n: usize) -> Vec<String> {
+    (1..=n.max(1)).map(|k| format!("{k:02}")).collect()
+}
+
 /// Frame `k` of a file of any supported format.
 pub fn read_frame(path: &Path, k: usize) -> Result<Volume<f32>, String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());

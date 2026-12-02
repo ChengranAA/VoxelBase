@@ -259,7 +259,10 @@ impl Viewer {
 
     fn layer_key(&self) -> Option<LayerKey> {
         self.layer_3d()
-            .map(|l| (Arc::as_ptr(&l.volume) as usize, l.style))
+            .map(|l| {
+                let d = l.drawn();
+                (d.key(), d.style)
+            })
     }
 
     /// Supra-threshold colour and strength of the 3D layer at `p`.
@@ -380,7 +383,10 @@ impl Viewer {
             Draw::Mip | Draw::Glass => match v.grid() {
                 Some(g) => {
                     let layer = self.layer_3d().map(|l| {
-                        let key = (Arc::as_ptr(&l.volume) as usize, l.style);
+                        let key = {
+                            let d = l.drawn();
+                            (d.key(), d.style)
+                        };
                         let mut c = v.layer.borrow_mut();
                         if c.as_ref().is_none_or(|(k, _)| *k != key) {
                             let lg = crate::volume3d::layer_grid(g, |p| Self::layer_hit(l, p));
@@ -463,6 +469,14 @@ impl Viewer {
     }
 }
 
+/// A colour map as a number for a frame key.
+fn map_key(m: vb_render::OverlayMap) -> u64 {
+    match m {
+        vb_render::OverlayMap::Custom(i) => 100 + i as u64,
+        m => vb_render::OverlayMap::BUILT_IN.iter().position(|&b| b == m).unwrap_or(0) as u64,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::layout::Layout;
@@ -506,3 +520,4 @@ mod tests {
         assert_eq!(v.level_3d(), Some(auto));
     }
 }
+

@@ -96,6 +96,32 @@ impl VoxelBase {
                 }))
         };
         let on = self.on_surface;
+        let depth = paired.then(|| {
+            self.scrub_app(
+                view3d_ui::Strip {
+                    id: "surface-depth".into(),
+                    n,
+                    at: Some(at.min(n - 1)),
+                    mark: (n % 2 == 1).then_some(n / 2),
+                    follows: !on,
+                    red: true,
+                    after: false,
+                    dot: 3.5,
+                    w: 112.0,
+                    figure_w: 36.0,
+                    edit: None,
+                },
+                format!("{:.2}", self.surface_depth),
+                move |i| format!("{:.2}", i as f32 / (n - 1) as f32),
+                None,
+                move |this, i, twice| {
+                    this.surface_depth = if twice { 0.5 } else { i as f32 / (n - 1) as f32 };
+                    this.on_surface = true;
+                },
+                cx,
+            )
+        });
+        let key = |t: &'static str| ui::mono(t, 10.0).w(px(64.0)).flex_none().text_color(c(TEXT_4));
         Some(
             div()
                 .flex()
