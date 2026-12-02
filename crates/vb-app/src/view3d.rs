@@ -90,7 +90,18 @@ impl Viewer {
     }
 
     pub fn set_draw_3d(&mut self, d: Draw) {
-        self.surface.vol.draw = Some(d);
+        use crate::source3d::Source;
+        if d == Draw::Seg {
+            let open = self.sources_open();
+            let s = [Source::Seg, Source::Fs, Source::Mesh]
+                .into_iter()
+                .find(|s| open.has(*s))
+                .unwrap_or(Source::Seg);
+            self.pick_source_3d(s, false);
+        } else {
+            self.surface.vol.draw = Some(d);
+            self.pick_source_3d(Source::Image, false);
+        }
     }
 
     pub fn cut_3d(&self) -> Cut {

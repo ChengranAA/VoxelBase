@@ -475,12 +475,17 @@ impl Viewer {
                 let meshes: Vec<&crate::meshes::MeshLayer> = self
                     .meshes
                     .iter()
-                    .filter(|m| m.visible && m.placed() && !s.solo.mesh_hidden.contains(&m.file_name()))
+                    .filter(|m| {
+                        m.visible
+                            && m.placed()
+                            && !s.solo.mesh_hidden.contains(&m.file_name())
+                            && self.mesh_in_source(m)
+                    })
                     .collect();
                 let solo = &s.solo;
                 // The segmentation's surface left out (its swatch, board
                 // Look3D 02 A): only the meshes.
-                let seg: Vec<&vb_mesh::Chunk> = if solo.seg_hidden {
+                let seg: Vec<&vb_mesh::Chunk> = if solo.seg_hidden || !self.seg_in_source() {
                     Vec::new()
                 } else {
                     s.mesher.chunks().collect()
@@ -677,11 +682,41 @@ impl Viewer {
         });
         Some(match hit {
             Some(p) => {
-                self.cursor = p;
+                self.cursor = self.to_image_space(p);
                 true
             }
             None => false,
         })
+    }
+
+    /// A point picked on a surface not in image space (inflated, sphere)
+    /// goes to its vertex on the white surface of the same hemisphere
+    /// (board Source3D R4); elsewhere it stays.
+    fn to_image_space(&self, p: [f64; 3]) -> [f64; 3] {
+        use crate::source3d::{FsSurface, fs_kind};
+        for m in &self.meshes {
+            let Some((h, k)) = fs_kind(&m.file_name()) else {
+                continue;
+            };
+            if m.in_slices || !self.mesh_in_source(m) {
+                continue;
+            }
+            let Some((v, d)) = m.nearest_vertex(p) else {
+                continue;
+            };
+            if d > 3.0 || !matches!(k, FsSurface::Inflated | FsSurface::Sphere) {
+                continue;
+            }
+            let white = self.meshes.iter().find(|w| {
+                fs_kind(&w.file_name()) == Some((h, FsSurface::White))
+                    && w.vertices() == m.vertices()
+            });
+            if let Some(w) = white {
+                let q = w.chunk.positions[v];
+                return [q[0] as f64, q[1] as f64, q[2] as f64];
+            }
+        }
+        p
     }
 
     /// Wheel over the 3D pane zooms it about the pointer. Returns false if

@@ -604,6 +604,8 @@ pub const CATALOG: &[Spec] = &[
     COLUMN_HANDLE,
     VIEW3D_GLIDE,
     CARD_NAME,
+    LABEL_LIST,
+    DROP_TARGET,
     READOUT_GLOW,
     FOLDER_STEP,
 ];

@@ -8,11 +8,12 @@
 //! layer; otherwise those keys keep their tool meanings.
 
 use super::*;
+use vb_app::laid::SegShow;
 use vb_app::overlays::{Layer, Stat};
-use vb_render::{Edge, OverlayMap, Sign};
+use vb_render::{Edge, Sign};
 
 /// Dots of the threshold scale.
-const THRESHOLD_DOTS: usize = 18;
+const THRESHOLD_DOTS: usize = 28;
 
 fn rgb(c3: [u8; 3]) -> u32 {
     ((c3[0] as u32) << 16) | ((c3[1] as u32) << 8) | c3[2] as u32
@@ -200,6 +201,7 @@ impl VoxelBase {
         use vb_app::files::Class;
         let lower = path.to_string_lossy().to_ascii_lowercase();
         let annot = lower.ends_with(".annot")
+            || lower.ends_with(".label")
             || lower.ends_with(".label.gii")
             || lower.ends_with(".dlabel.nii");
         let result: Result<String, String> = match class {
@@ -297,6 +299,13 @@ impl VoxelBase {
                 .and_then(|g| g.arrays.first().map(Vec::len))
         } else if annot {
             None
+        } else if file.to_ascii_lowercase().ends_with(".mgh")
+            || file.to_ascii_lowercase().ends_with(".mgz")
+        {
+            vb_core::mgh::read_vertex_values(path)
+                .ok()
+                .flatten()
+                .map(|(n, _)| n)
         } else {
             vb_app::meshes::read_curv(path).ok().map(|v| v.len())
         };
@@ -333,7 +342,9 @@ impl VoxelBase {
             }
         };
         let m = &mut self.viewer.meshes[k];
-        if annot {
+        if file.ends_with(".label") {
+            m.load_roi(path)?;
+        } else if annot {
             m.load_annotation(path)?;
         } else {
             m.load_map(path)?;
@@ -797,28 +808,14 @@ impl VoxelBase {
                 );
             }
         }
-        if self.labels_path.is_some() {
-            table = table.child(row(
-                "layer-label".into(),
-                self.labels_path
-                    .as_ref()
-                    .and_then(|p| p.file_name())
-                    .map_or_else(String::new, |n| n.to_string_lossy().to_string()),
-                "label",
-                div().bg(gpui::linear_gradient(
-                    90.0,
-                    gpui::linear_color_stop(c(0x4D8DFF), 0.0),
-                    gpui::linear_color_stop(c(0xE5D33A), 1.0),
-                )),
-                false,
-            ));
-        }
+        table = table.children(self.surface_map_rows(cx));
         let mut body = div()
             .pb(px(12.0))
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(table);
+            .child(table)
+            .children(self.surface_threshold(cx));
         let Some(l) = self.current_layer() else {
             if !v.meshes.is_empty() {
                 return ui::card()

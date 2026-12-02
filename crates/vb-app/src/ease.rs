@@ -50,6 +50,17 @@ pub const GLIDE: Curve = Curve {
     beats: 0.375,
 };
 
+/// Opening with a little give: past the end by about 3 % and back
+/// (board SegLayer 03′ A2, the label list). Only for something pushed
+/// open in place; it closes on LEAVE.
+pub const SPRING_OUT: Curve = Curve {
+    x1: 0.3,
+    y1: 1.4,
+    x2: 0.5,
+    y2: 1.0,
+    beats: 0.5,
+};
+
 /// Seconds between elements that arrive one after another: a sixteenth
 /// of a beat.
 pub const STAGGER: f64 = 0.625 / 16.0;

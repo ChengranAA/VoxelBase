@@ -159,6 +159,60 @@ fn parse_header(reader: &mut dyn Read) -> io::Result<Header> {
     })
 }
 
+/// A per-vertex MGH/MGZ (`lh.sig.mgh` from mri_glmfit, mris_preproc):
+/// dimensions N×1×1, any number of frames, geometry not needed. Returns
+/// the vertex count and each frame's values; None when the file is a
+/// volume (more than one voxel across the 2nd or 3rd axis).
+pub fn read_vertex_values(path: impl AsRef<Path>) -> io::Result<Option<(usize, Vec<Vec<f32>>)>> {
+    let mut reader = open(path.as_ref())?;
+    let mut buf = [0; 284];
+    reader.read_exact(&mut buf)?;
+    let signed = |offset: usize| i32::from_be_bytes(buf[offset..offset + 4].try_into().unwrap());
+    if signed(0) != 1 {
+        return Err(invalid("unsupported MGH version"));
+    }
+    let [x, y, z, frames] = [4, 8, 12, 16].map(signed);
+    if [x, y, z, frames].into_iter().any(|v| v <= 0) {
+        return Err(invalid("invalid MGH image dimensions"));
+    }
+    // mris_preproc may store N as x·y·z with y or z > 1 when N is large
+    // (the "nvox" trick); a per-vertex file has one of those as its count
+    // only when the other two are 1.
+    if y != 1 || z != 1 {
+        return Ok(None);
+    }
+    let datatype = match signed(20) {
+        0 => DataType::U8,
+        1 => DataType::I32,
+        3 => DataType::F32,
+        4 => DataType::I16,
+        code => return Err(invalid(format!("unsupported MGH voxel type {code}"))),
+    };
+    let n = x as usize;
+    let width = datatype.bytes();
+    let mut out = Vec::with_capacity(frames as usize);
+    let mut raw = vec![0u8; n * width];
+    for _ in 0..frames {
+        reader.read_exact(&mut raw)?;
+        out.push(raw.chunks_exact(width).map(|b| datatype.decode(b)).collect());
+    }
+    Ok(Some((n, out)))
+}
+
+/// Whether an MGH/MGZ holds values per vertex (N×1×1) rather than a
+/// volume; reads only the header.
+pub fn is_per_vertex(path: impl AsRef<Path>) -> bool {
+    let Ok(mut reader) = open(path.as_ref()) else {
+        return false;
+    };
+    let mut buf = [0; 20];
+    if reader.read_exact(&mut buf).is_err() {
+        return false;
+    }
+    let signed = |offset: usize| i32::from_be_bytes(buf[offset..offset + 4].try_into().unwrap());
+    signed(0) == 1 && signed(4) > 1 && signed(8) == 1 && signed(12) == 1
+}
+
 pub fn read_header(path: impl AsRef<Path>) -> io::Result<Header> {
     parse_header(&mut *open(path.as_ref())?)
 }

@@ -1239,9 +1239,192 @@ impl gpui::Render for NameTip {
     }
 }
 
-/// The ink ground with a faint 24 px dot grid (drawn, not an image).
-/// `drift` (seconds of idleness) lets every dot breathe on its own seeded
-/// phase, 8 beats a cycle, between 60 % and 140 % of its brightness.
+// --- Dot fields as one image ------------------------------------------------
+//
+// A field of thousands of dots painted quad by quad costs GPUI a primitive,
+// a bounds-tree insert and an ordering search per dot, every frame the
+// window redraws (most of an idle frame). `paint_raster` computes the same
+// dots into one opaque image instead, drawn edge for edge as the GPU draws
+// a round quad (coverage `0.5 − distance` over the pixels whose centres lie
+// inside the quad), and keeps it until its inputs change.
+
+/// Device pixels of one field, on an opaque ground, in BGRA.
+pub struct Raster {
+    w: usize,
+    h: usize,
+    scale: f32,
+    /// The field's origin (logical) less the image's first device pixel.
+    off: (f32, f32),
+    buf: Vec<u8>,
+}
+
+impl Raster {
+    /// A round dot `d` across centred at `at` (logical, from the field's
+    /// origin), as `paint_quad` with corner radius `d / 2` draws it.
+    pub fn circle(&mut self, at: (f32, f32), d: f32, colour: Rgba) {
+        if colour.a <= 0.0 || d <= 0.0 {
+            return;
+        }
+        let s = self.scale;
+        let (cx, cy) = ((at.0 + self.off.0) * s, (at.1 + self.off.1) * s);
+        let r = d * s / 2.0;
+        // Pixel centres i + 0.5 in [c − r, c + r).
+        let span = |c: f32, n: usize| {
+            let lo = (c - r - 0.5).ceil().max(0.0) as usize;
+            let hi = ((c + r - 0.5).ceil().max(0.0) as usize).min(n);
+            lo..hi
+        };
+        let (rgb, a) = (
+            [colour.b * 255.0, colour.g * 255.0, colour.r * 255.0],
+            colour.a.min(1.0),
+        );
+        for y in span(cy, self.h) {
+            let dy = y as f32 + 0.5 - cy;
+            for x in span(cx, self.w) {
+                let dx = x as f32 + 0.5 - cx;
+                let cover = (0.5 - ((dx * dx + dy * dy).sqrt() - r)).clamp(0.0, 1.0);
+                let k = a * cover;
+                if k <= 0.0 {
+                    continue;
+                }
+                let p = &mut self.buf[4 * (y * self.w + x)..][..3];
+                for (v, c) in p.iter_mut().zip(rgb) {
+                    *v = (*v as f32 * (1.0 - k) + c * k).round() as u8;
+                }
+            }
+        }
+    }
+
+    /// `paint_dot` for a round dot (the only shape fields use).
+    pub fn dot(&mut self, at: (f32, f32), d: f32, form: vb_app::dots::Form, colour: Rgba) {
+        debug_assert!(form.shape == vb_app::dots::Shape::Circle);
+        let spread = form.spread.min(5.0);
+        if !spread.is_finite() || spread <= 0.05 {
+            self.circle(at, d, colour);
+            return;
+        }
+        for (grow, share) in [(1.0f32, 0.22f32), (0.5, 0.33)] {
+            self.circle(
+                at,
+                d + 2.0 * spread * grow,
+                Rgba {
+                    a: colour.a * share,
+                    ..colour
+                },
+            );
+        }
+        let core = (1.0 - spread / 5.0 * 0.6).clamp(0.4, 1.0);
+        self.circle(
+            at,
+            d,
+            Rgba {
+                a: colour.a * core,
+                ..colour
+            },
+        );
+    }
+}
+
+type RasterCache = std::collections::HashMap<&'static str, (u64, std::sync::Arc<gpui::RenderImage>)>;
+
+thread_local! {
+    static RASTERS: std::cell::RefCell<RasterCache> = Default::default();
+    /// Replaced images, dropped from the atlas a second after and only at
+    /// the start of a render (`drop_retired`, as `VoxelBase::stale`).
+    /// Dropping them while painting, after a count of replacements, could
+    /// free an atlas texture made in the same frame before its upload, and
+    /// the renderer panicked at its flush.
+    static RETIRED: std::cell::RefCell<Vec<(std::time::Instant, std::sync::Arc<gpui::RenderImage>)>> = Default::default();
+}
+
+/// Paint the field `id` over `bounds` on an opaque `ground`: drawn by
+/// `draw` when `key` (every input of the dots) or the bounds changed, else
+/// the image from before.
+pub fn paint_raster(
+    window: &mut gpui::Window,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    id: &'static str,
+    key: u64,
+    ground: Rgba,
+    draw: impl FnOnce(&mut Raster),
+) {
+    use std::hash::{Hash, Hasher};
+    let s = window.scale_factor();
+    let (bx, by) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let (x0, y0) = ((bx * s).floor(), (by * s).floor());
+    let (x1, y1) = (((bx + bw) * s).ceil(), ((by + bh) * s).ceil());
+    let (w, h) = ((x1 - x0).max(0.0) as usize, (y1 - y0).max(0.0) as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (key, [bx, by, bw, bh, s].map(f32::to_bits)).hash(&mut hasher);
+    let key = hasher.finish();
+
+    let (image, old) = RASTERS.with_borrow_mut(|cache| {
+        if let Some((k, img)) = cache.get(id)
+            && *k == key
+        {
+            return (img.clone(), None);
+        }
+        let px = [ground.b, ground.g, ground.r].map(|v| (v * 255.0).round() as u8);
+        let mut r = Raster {
+            w,
+            h,
+            scale: s,
+            off: (bx - x0 / s, by - y0 / s),
+            buf: [px[0], px[1], px[2], 255].repeat(w * h),
+        };
+        draw(&mut r);
+        let frame = image::RgbaImage::from_raw(w as u32, h as u32, r.buf).expect("raster size");
+        let img = std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(frame)]));
+        let old = cache.insert(id, (key, img.clone())).map(|(_, old)| old);
+        (img, old)
+    });
+    if let Some(old) = old {
+        let now = std::time::Instant::now(); // clock: real
+        RETIRED.with_borrow_mut(|retired| retired.push((now, old)));
+    }
+    // Nudged so the renderer's floor / ceil land on the image's pixels.
+    let at = gpui::Bounds::new(
+        point(px((x0 + 0.01) / s), px((y0 + 0.01) / s)),
+        size(px((w as f32 - 0.02) / s), px((h as f32 - 0.02) / s)),
+    );
+    window
+        .paint_image(at, gpui::Corners::default(), image, 0, false)
+        .ok();
+}
+
+/// Hash of a field's inputs, for `paint_raster`'s key.
+/// Frees the rasters replaced more than a second ago. Called at the start
+/// of a render, before anything of the frame is painted.
+pub fn drop_retired(window: &mut gpui::Window) {
+    let now = std::time::Instant::now(); // clock: real
+    RETIRED.with_borrow_mut(|retired| {
+        while retired
+            .first()
+            .is_some_and(|(t, _)| now.duration_since(*t) > std::time::Duration::from_secs(1))
+        {
+            window.drop_image(retired.remove(0).1).ok();
+        }
+    });
+}
+
+pub fn raster_key(parts: &[f64]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for p in parts {
+        p.to_bits().hash(&mut h);
+    }
+    h.finish()
+}
+
+/// The ink ground with a faint 24 px dot grid. Still, it is one cached
+/// image (`paint_raster`: free on every other redraw); drifting, its dots
+/// are quads, since a full-window image uploaded at each drift step costs
+/// more. `drift` (seconds of idleness) lets every dot breathe on its own
+/// seeded phase, 8 beats a cycle, between 60 % and 140 % of its brightness.
 pub fn dot_grid(drift: Option<f64>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
@@ -1257,28 +1440,39 @@ pub fn dot_grid(drift: Option<f64>) -> impl IntoElement {
                 ),
                 None => (0.0, 0.0),
             };
-            let (mut y, mut row) = (step / 2.0, 0usize);
-            while y < h {
-                let (mut x, mut col) = (step / 2.0, 0usize);
-                while x < w {
-                    let mut a = 0.07;
-                    if fade > 0.0 {
-                        let k = row * cols + col;
-                        let ph = cycle + vb_app::dots::rand(1, k, 14);
-                        let wave = 0.5 - 0.5 * (std::f64::consts::TAU * ph).cos();
-                        a *= 1.0 + fade * (wave as f32 * 0.8 - 0.4);
+            let dots = |mut put: Box<dyn FnMut(f32, f32, f32) + '_>| {
+                let (mut y, mut row) = (step / 2.0, 0usize);
+                while y < h {
+                    let (mut x, mut col) = (step / 2.0, 0usize);
+                    while x < w {
+                        let mut a = 0.07;
+                        if fade > 0.0 {
+                            let k = row * cols + col;
+                            let ph = cycle + vb_app::dots::rand(1, k, 14);
+                            let wave = 0.5 - 0.5 * (std::f64::consts::TAU * ph).cos();
+                            a *= 1.0 + fade * (wave as f32 * 0.8 - 0.4);
+                        }
+                        put(x, y, a);
+                        x += step;
+                        col += 1;
                     }
-                    let b = gpui::Bounds::new(
-                        bounds.origin + point(px(x - 1.0), px(y - 1.0)),
-                        size(px(2.0), px(2.0)),
-                    );
-                    window.paint_quad(gpui::fill(b, ca(0xFFFFFF, a)).corner_radii(px(1.0)));
-                    x += step;
-                    col += 1;
+                    y += step;
+                    row += 1;
                 }
-                y += step;
-                row += 1;
+            };
+            if drift.is_none() {
+                paint_raster(window, bounds, "dot-grid", 0, c(INK), |r| {
+                    dots(Box::new(|x, y, a| r.circle((x, y), 2.0, ca(0xFFFFFF, a))))
+                });
+                return;
             }
+            dots(Box::new(|x, y, a| {
+                let b = gpui::Bounds::new(
+                    bounds.origin + point(px(x - 1.0), px(y - 1.0)),
+                    size(px(2.0), px(2.0)),
+                );
+                window.paint_quad(gpui::fill(b, ca(0xFFFFFF, a)).corner_radii(px(1.0)));
+            }));
         },
     )
     .absolute()

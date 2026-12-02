@@ -164,6 +164,9 @@ impl MeshLayer {
             needs_align: world.is_none(),
             align: None,
             map: None,
+            stats: Vec::new(),
+            stats_shown: true,
+            rois: Vec::new(),
             annotation: None,
             projection: None,
         }
@@ -371,10 +374,23 @@ impl MeshLayer {
         }
     }
 
-    /// Attach a per-vertex map (`lh.thickness`…) read from `path`.
+    /// Attach a per-vertex map (`lh.thickness`…) read from `path`: its
+    /// geometry colours the surface, a statistic goes on top.
     pub fn load_map(&mut self, path: &Path) -> Result<(), String> {
         let n = self.chunk.positions.len();
-        let values = if path
+        let lower = path.to_string_lossy().to_ascii_lowercase();
+        let mut frames: Vec<Vec<f32>> = Vec::new();
+        let values = if lower.ends_with(".mgh") || lower.ends_with(".mgz") {
+            // Per vertex: N×1×1, frames a time series.
+            frames = vb_core::mgh::read_vertex_values(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .map(|(_, f)| f)
+                .ok_or_else(|| {
+                    crate::i18n::tr("这是体积，不是表面上的图。", "This is a volume, not a surface map.")
+                        .to_owned()
+                })?;
+            frames.first().cloned().unwrap_or_default()
+        } else if path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("smp"))
         {
@@ -397,15 +413,20 @@ impl MeshLayer {
             .to_ascii_lowercase()
             .ends_with(".gii")
         {
-            vb_mesh::gifti::read_gifti(path)
+            // Several arrays: one frame each (func.gii time series).
+            frames = vb_mesh::gifti::read_gifti(path)
                 .map_err(|e| format!("{}: {e}", path.display()))?
                 .arrays
                 .into_iter()
-                .next()
-                .unwrap_or_default()
+                .filter(|a| a.len() == n)
+                .collect();
+            frames.first().cloned().unwrap_or_default()
         } else {
             read_curv(path)?
         };
+        if frames.len() < 2 {
+            frames.clear();
+        }
         if values.len() != self.chunk.positions.len() {
             return Err(crate::i18n::tr(
                 "这个表面图的顶点数和表面不一致。",
@@ -493,6 +514,24 @@ impl MeshLayer {
     /// Vertex colour for the 3D view: annotation, else map, else shaded
     /// grey.
     pub fn vertex_color(&self, i: usize) -> [u8; 3] {
+        if self.rois.iter().any(|r| r.visible && r.edge[i]) {
+            return [0xF4, 0xF4, 0xF4];
+        }
+        for s in self.stats.iter().rev().filter(|s| s.visible && self.stats_shown) {
+            let v = s.values.get(i).copied().unwrap_or(f32::NAN);
+            if v.is_finite() && v.abs() >= s.threshold && s.threshold > 0.0 {
+                let t = (v.abs() - s.threshold) / (s.peak - s.threshold).max(1e-6);
+                return vb_render::OverlayMap::Hot.color(v > 0.0, t);
+            }
+        }
+        self.base_color(i)
+    }
+
+    /// The colouring under the statistics: ON SURFACE, the annotation,
+    /// else curvature in two greys and other geometry in a grey ramp
+    /// (board SurfaceData 04: grey, so it never competes with a
+    /// statistic), else plain.
+    fn base_color(&self, i: usize) -> [u8; 3] {
         if let Some(p) = &self.projection {
             if let Some(c) = p.get(i).copied().flatten() {
                 return c;
@@ -516,9 +555,18 @@ impl MeshLayer {
             if !m.values[i].is_finite() {
                 return [0xC8, 0xC8, 0xC8];
             }
+            let n = m.name.to_ascii_lowercase();
+            if n.contains("curv") || n.contains("sulc") {
+                return if (m.values[i] > 0.0) == n.contains("curv") {
+                    [0x6E, 0x6E, 0x6E]
+                } else {
+                    [0xA8, 0xA8, 0xA8]
+                };
+            }
             let (lo, hi) = m.range;
             let t = ((m.values[i] - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0);
-            return vb_render::OverlayMap::Viridis.color(true, t);
+            let g = (0x50 as f32 + t * (0xD8 - 0x50) as f32).round() as u8;
+            return [g, g, g];
         }
         [0xC8, 0xC8, 0xC8]
     }
@@ -756,7 +804,8 @@ mod tests {
         let ds = dir.join("a.dscalar.nii");
         crate::cifti::write_test(&ds, [1.0, 2.0, 3.0]);
         m.load_map(&ds).unwrap();
-        let map = m.map.as_ref().unwrap();
+        // A dscalar is a statistic: laid over the grey (SurfaceData 01 A).
+        let map = m.stats.first().unwrap();
         assert_eq!(map.values[2], 2.0);
         assert!(map.values[1].is_nan());
         let dl = dir.join("a.dlabel.nii");

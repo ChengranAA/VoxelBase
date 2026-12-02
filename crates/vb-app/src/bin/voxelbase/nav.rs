@@ -2312,7 +2312,14 @@ impl VoxelBase {
                 d.child(flow)
             })
             .child(div().flex_none().h(px(NAME_LEAD)).flex().items_center().child(match opening {
-                Some(p) => ui::dots(format!("{:.0}%", p * 100.0), 13.0).into_any_element(),
+                // Opening: six dots in the 40 px state column, where OPEN
+                // will be; the row keeps its height (QuietProgress 01 A).
+                Some(p) => div()
+                    .w(px(40.0))
+                    .flex()
+                    .justify_end()
+                    .child(ui::dot_bar(p, 6, 4.0).gap(2.0))
+                    .into_any_element(),
                 None if issue.is_some() => ui::mono(issue.as_ref().unwrap().word, 9.0)
                     .flex_none()
                     .text_color(c(TEXT_3))

@@ -254,6 +254,76 @@ impl Fold {
     }
 }
 
+/// Something pushed open in place on a curve with a little give (the
+/// label list, board SegLayer 03′ A2): it opens on SPRING_OUT, slightly
+/// past 1 and back, and closes on LEAVE in half the time. Turned round
+/// part-way, the new run starts where it is.
+pub(super) struct Reveal {
+    open: bool,
+    from: f32,
+    at: Instant,
+}
+
+impl Default for Reveal {
+    fn default() -> Self {
+        Self {
+            open: false,
+            from: 0.0,
+            at: Instant::now(),
+        }
+    }
+}
+
+impl Reveal {
+    fn secs(&self) -> f64 {
+        let c = vb_app::ease::SPRING_OUT.secs();
+        if self.open { c } else { c * 0.5 }
+    }
+
+    /// Seconds into the run under way.
+    pub(super) fn elapsed(&self) -> f64 {
+        self.at.elapsed().as_secs_f64()
+    }
+
+    /// How open (0 shut, 1 open, a little over 1 while springing out).
+    pub(super) fn value(&self, reduced: bool) -> f32 {
+        self.value_at(Instant::now(), reduced)
+    }
+
+    fn value_at(&self, now: Instant, reduced: bool) -> f32 {
+        let target = if self.open { 1.0 } else { 0.0 };
+        if reduced {
+            return target;
+        }
+        let x = now.duration_since(self.at).as_secs_f64() / self.secs();
+        let from = self.from;
+        if self.open {
+            from + (1.0 - from) * vb_app::ease::SPRING_OUT.at(x) as f32
+        } else {
+            from * (1.0 - vb_app::ease::LEAVE.at(x) as f32)
+        }
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Open or shut; returns whether that changed anything.
+    pub(super) fn set(&mut self, open: bool) -> bool {
+        if self.open == open {
+            return false;
+        }
+        self.from = self.value(false).clamp(0.0, 1.0);
+        self.open = open;
+        self.at = Instant::now();
+        true
+    }
+
+    pub(super) fn moving(&self) -> bool {
+        self.elapsed() < self.secs()
+    }
+}
+
 /// A list stepping sideways (folder.step): an offset in steps that springs
 /// back to 0. A new step adds to wherever it is, keeping its speed, so a
 /// step back part-way turns round where it is.
@@ -371,6 +441,21 @@ mod tests {
         f.set(false);
         assert!((f.eased(false) - before).abs() < 0.01);
         assert_eq!(f.eased(true), 0.0);
+    }
+
+    #[test]
+    fn a_reveal_springs_past_and_settles() {
+        let mut r = Reveal::default();
+        assert!(r.set(true));
+        let mid = r.at + std::time::Duration::from_secs_f64(vb_app::ease::SPRING_OUT.secs() * 0.6);
+        assert!(r.value_at(mid, false) > 1.0, "{}", r.value_at(mid, false));
+        let end = r.at + std::time::Duration::from_secs(1);
+        assert!((r.value_at(end, false) - 1.0).abs() < 1e-6);
+        // Shut part-way: it starts from where it is.
+        let before = r.value(false);
+        r.set(false);
+        assert!((r.value(false) - before).abs() < 0.05);
+        assert_eq!(r.value(true), 0.0);
     }
 
     #[test]

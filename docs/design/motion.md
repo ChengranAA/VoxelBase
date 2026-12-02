@@ -180,6 +180,8 @@
 | `column.handle` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | fold handle, five dots: colour 0.3>1 white, halo o 0>1 | pointer over the gap between the views and the inspector |
 | `view3d.glide` | Move | GLIDE | 0.375 | 234 | Finish | End | 3D camera: what is in the middle, the size and the turn, from where they are to the new view, the turn the short way round | a double click on the 3D surface; R L A P S I or FIT on the 3D strip |
 | `card.name` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | image card: room for the full file name opens under the name (first 0.6), then the name o 0>1, dy 4>0 px (from 0.4); closing faster, the name first | pointer over the image card's name (board NameRow, A + M1) |
+| `label.list` | Respond | custom curve | 0.5 | 312 | Reverse | End | label list: height 0>H on SPRING_OUT (about 3 % past); rows below dy with it; labels o 0>1, dy 4>0 px, STAGGER apart, from 0.4; closing on LEAVE in half the length, the labels first; ▾ turns to ▴ | a click on LABEL in the CORTEX card |
+| `drop.target` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | drop zone over the view under the pointer: o 0>1, inset 16>10 px, the words dy 4>0 px; leaving or dropping on the same spring back | a file dragged from the list, WORKSPACE or the Finder over a view |
 | `readout.glow` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | cursor readout: the figure under the pointer brightens to white and a soft halo of its dots o 0>1; its key 0.4>0.7 | pointer over a reading of the cursor card (x, y, z, value, label) |
 | `folder.step` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | FILES list: dx 24>0 px going in (-24>0 coming out), o 0.2>1 | a double click on a folder's or a subject's name, ‹ or Esc |
 <!-- /catalog -->

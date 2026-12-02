@@ -686,6 +686,84 @@ impl VoxelBase {
         }
     }
 
+    /// A file dragged at `pos` (window, logical): the view under it is the
+    /// drop zone (board SegLayer 04 A). Rows from the list become a layer
+    /// there; files from the Finder go into WORKSPACE.
+    pub(crate) fn drop_hover(&mut self, pos: gpui::Point<gpui::Pixels>, from_list: bool, cx: &mut Context<Self>) {
+        let l = self.layout();
+        let s = l.scale;
+        let (x, y) = (f32::from(pos.x) as f64 * s, f32::from(pos.y) as f64 * s);
+        let over_drawer = l.drawer.w > 0 && l.drawer.contains(x, y);
+        let view = l
+            .frames
+            .iter()
+            .chain(std::iter::once(&l.surface))
+            .find(|r| r.w > 0 && r.contains(x, y))
+            .copied();
+        let zone = view
+            .filter(|_| !over_drawer && self.image_path.is_some())
+            .map(|r| {
+                let k = s as f32;
+                (
+                    (r.x as f32 / k, r.y as f32 / k, r.w as f32 / k, r.h as f32 / k),
+                    from_list,
+                )
+            });
+        let mut changed = false;
+        if let Some(z) = zone {
+            changed |= self.drop_zone != Some(z);
+            self.drop_zone = Some(z);
+        }
+        changed |= self.drop_fold.set(zone.is_some());
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// The drop zone: a dashed frame 10 px inside the view and what
+    /// dropping does at its foot, in on a spring (inset 16 → 10 px).
+    pub(crate) fn drop_zone_overlay(&self) -> Option<AnyElement> {
+        let ((x, y, w, h), layer) = self.drop_zone?;
+        let p = self.drop_fold.eased(self.motion.reduced);
+        if p <= 0.001 {
+            return None;
+        }
+        let inset = 10.0 + 6.0 * (1.0 - p);
+        let words = if layer {
+            self.tr("放下 = 当图层", "Drop = add as a layer")
+        } else {
+            self.tr("放下 = 收进工作区", "Drop = into the workspace")
+        };
+        Some(
+            div()
+                .absolute()
+                .left(px(x + inset))
+                .top(px(y + inset))
+                .w(px((w - 2.0 * inset).max(0.0)))
+                .h(px((h - 2.0 * inset).max(0.0)))
+                .rounded(px(6.0))
+                .border_1()
+                .border_dashed()
+                .border_color(ca(TEXT, 0.45))
+                .opacity(p.clamp(0.0, 1.0))
+                .flex()
+                .items_end()
+                .justify_center()
+                .pb(px(8.0))
+                .child(
+                    div()
+                        .relative()
+                        .top(px(4.0 * (1.0 - p)))
+                        .px(px(8.0))
+                        .py(px(3.0))
+                        .rounded(px(4.0))
+                        .bg(ca(ui::FROSTED, 0.9))
+                        .child(ui::mono(words, 10.0).text_color(c(TEXT))),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// The bar that replaces the drawer's foot while rows are picked
     /// (DeskAdd 02 A): how many, and the button that puts them on screen.
     pub(crate) fn pick_bar(&self, cx: &mut Context<Self>) -> Div {

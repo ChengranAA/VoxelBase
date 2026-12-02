@@ -202,6 +202,12 @@ pub enum Grip {
 #[derive(Debug, Clone, Default)]
 pub struct Solo {
     pub light: Light,
+    /// What is drawn (board Source3D); None: the default.
+    pub sources: Option<crate::source3d::Sources>,
+    /// FS: which surface, hemisphere and colouring (None: the default).
+    pub fs_surface: Option<crate::source3d::FsSurface>,
+    pub hemi: crate::source3d::Hemi,
+    pub fs_color: Option<crate::source3d::FsColor>,
     /// None: the plain headlight (nothing set yet is the key light; this
     /// is for tests and the gallery's old look).
     pub plain: bool,
@@ -602,6 +608,19 @@ pub struct Memory3d {
     pub mesh_opacity: BTreeMap<String, f32>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub mesh_hidden: BTreeSet<String>,
+    /// What is drawn (`seg`, `fs`, `seg+fs`, `image`), and for FS the
+    /// surface, hemisphere and colouring (board Source3D 04).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hemi: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// IMAGE: ISO, MIP or GLASS.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draw: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -661,6 +680,16 @@ impl Viewer {
         m.label_opacity = s.label_opacity.clone();
         m.mesh_opacity = s.mesh_opacity.clone();
         m.mesh_hidden = s.mesh_hidden.clone();
+        m.source = s.sources.map(|x| x.code());
+        m.surface = s.fs_surface.map(|k| k.word().to_lowercase());
+        m.hemi = (s.hemi != crate::source3d::Hemi::Both).then(|| s.hemi.word().to_lowercase());
+        m.color = s.fs_color.map(|k| k.word().to_lowercase());
+        m.draw = self
+            .surface
+            .vol
+            .draw
+            .filter(|d| *d != crate::volume3d::Draw::Seg)
+            .map(|d| d.word().to_lowercase());
         (m != Memory3d::default()).then_some(m)
     }
 
@@ -702,6 +731,33 @@ impl Viewer {
         solo.label_opacity = m.label_opacity.clone();
         solo.mesh_opacity = m.mesh_opacity.clone();
         solo.mesh_hidden = m.mesh_hidden.clone();
+        {
+            use crate::source3d::{FsColor, FsSurface, Hemi, Sources};
+            let find = |w: &Option<String>, words: &[(&'static str, u8)]| {
+                w.as_deref()
+                    .and_then(|w| words.iter().find(|(x, _)| x.eq_ignore_ascii_case(w)))
+                    .map(|(_, k)| *k)
+            };
+            solo.sources = m
+                .source
+                .as_deref()
+                .map(Sources::from_code)
+                .filter(|s| !s.is_empty());
+            solo.fs_surface = find(
+                &m.surface,
+                &FsSurface::ALL.map(|k| (k.word(), k as u8)),
+            )
+            .map(|k| FsSurface::ALL[k as usize]);
+            solo.hemi = find(&m.hemi, &Hemi::ALL.map(|k| (k.word(), k as u8)))
+                .map_or(Hemi::Both, |k| Hemi::ALL[k as usize]);
+            solo.fs_color = find(&m.color, &FsColor::ALL.map(|k| (k.word(), k as u8)))
+                .map(|k| FsColor::ALL[k as usize]);
+            self.surface.vol.draw = m.draw.as_deref().and_then(|w| {
+                crate::volume3d::Draw::ALL
+                    .into_iter()
+                    .find(|d| d.word().eq_ignore_ascii_case(w))
+            });
+        }
         solo.focused = self.surface.solo.focused;
         self.surface.solo = solo;
         self.surface.vol.cut = cut;

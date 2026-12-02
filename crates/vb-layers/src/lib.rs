@@ -47,6 +47,51 @@ pub struct LayerParams {
     pub outer: u16,
     pub inner: u16,
     pub gm: u16,
+    /// More labels layered with `gm` (0: none), e.g. both hemispheres.
+    pub gm_more: [u16; 3],
+    /// More labels of the inner boundary with `inner` (0: none).
+    pub inner_more: [u16; 3],
+    /// Every other label, background too, is the outer boundary (any
+    /// segmentation; `outer` is then unused). Off: only `outer` is (rim).
+    pub outer_rest: bool,
+}
+
+/// What a label is to the layering: outside, inner boundary, grey matter
+/// (0: none of these).
+const C_OUT: u16 = 1;
+const C_IN: u16 = 2;
+const C_GM: u16 = 3;
+
+impl LayerParams {
+    /// Whether label `l` is layered.
+    pub fn is_gm(&self, l: u16) -> bool {
+        l != 0 && (l == self.gm || self.gm_more.contains(&l))
+    }
+
+    /// Whether label `l` is the inner boundary.
+    pub fn is_inner(&self, l: u16) -> bool {
+        l != 0 && (l == self.inner || self.inner_more.contains(&l))
+    }
+
+    /// The labels layered, `gm` first.
+    pub fn gm_labels(&self) -> Vec<u16> {
+        std::iter::once(self.gm)
+            .chain(self.gm_more.iter().copied().filter(|&l| l != 0))
+            .collect()
+    }
+
+    /// `l` as the layering sees it (C_OUT, C_IN, C_GM or 0).
+    fn class(&self, l: u16) -> u16 {
+        if self.is_gm(l) {
+            C_GM
+        } else if self.is_inner(l) {
+            C_IN
+        } else if self.outer_rest || (l != 0 && l == self.outer) {
+            C_OUT
+        } else {
+            0
+        }
+    }
 }
 
 impl Default for LayerParams {
@@ -58,6 +103,9 @@ impl Default for LayerParams {
             outer: 1,
             inner: 2,
             gm: 3,
+            gm_more: [0; 3],
+            inner_more: [0; 3],
+            outer_rest: false,
         }
     }
 }
@@ -406,7 +454,7 @@ impl LayerField {
             for by in wlo[1] / BRICK_SIZE..whi[1].div_ceil(BRICK_SIZE) {
                 for bx in wlo[0] / BRICK_SIZE..whi[0].div_ceil(BRICK_SIZE) {
                     labels.copy_brick(BrickCoord([bx, by, bz]), buf);
-                    if buf.contains(&self.params.gm) {
+                    if buf.iter().any(|&l| self.params.is_gm(l)) {
                         return true;
                     }
                 }
@@ -498,7 +546,9 @@ impl LayerField {
             size: [0, 1, 2].map(|a| (chi[a] - clo[a]) as usize),
         };
         let n = r.len();
-        let mut lab = vec![0u16; n];
+        // Labels as the layering sees them; with `outer_rest` unlabelled
+        // voxels are outside too.
+        let mut lab = vec![p.class(0); n];
         // Read labels brick by brick.
         let mut buf = vec![0u16; BRICK_VOXELS];
         let blo = clo.map(|x| x / BRICK_SIZE);
@@ -520,7 +570,7 @@ impl LayerField {
                             o[2] + (li / (s * s)) as u32,
                         ];
                         if let Some(i) = r.index(v.map(|x| x as i64)) {
-                            lab[i] = l;
+                            lab[i] = p.class(l);
                         }
                     }
                 }
@@ -529,14 +579,14 @@ impl LayerField {
 
         let nb = neighbours(self.affine.spacing());
         let cap = p.max_thickness_mm;
-        let (d_in, s_in) = distances(&r, &lab, p.inner, p.gm, cap, &nb, self.dims);
-        let (d_out, s_out) = distances(&r, &lab, p.outer, p.gm, cap, &nb, self.dims);
+        let (d_in, s_in) = distances(&r, &lab, C_IN, C_GM, cap, &nb, self.dims);
+        let (d_out, s_out) = distances(&r, &lab, C_OUT, C_GM, cap, &nb, self.dims);
 
         let mut n_in: HashMap<u64, u32> = HashMap::new();
         let mut n_out: HashMap<u64, u32> = HashMap::new();
         if p.method == Method::Equivolume {
             for i in 0..n {
-                if lab[i] == p.gm && d_in[i].is_finite() && d_out[i].is_finite() {
+                if lab[i] == C_GM && d_in[i].is_finite() && d_out[i].is_finite() {
                     *n_in.entry(s_in[i]).or_default() += 1;
                     *n_out.entry(s_out[i]).or_default() += 1;
                 }
@@ -575,7 +625,7 @@ impl LayerField {
                                 let i = r
                                     .index(v.map(|q| q as i64))
                                     .expect("write box inside compute box");
-                                thick[li] = if lab[i] == p.gm
+                                thick[li] = if lab[i] == C_GM
                                     && d_in[i].is_finite()
                                     && d_out[i].is_finite()
                                 {
@@ -583,7 +633,7 @@ impl LayerField {
                                 } else {
                                     f32::NAN
                                 };
-                                let (layer, depth) = if lab[i] == p.gm
+                                let (layer, depth) = if lab[i] == C_GM
                                     && d_in[i].is_finite()
                                     && d_out[i].is_finite()
                                 {

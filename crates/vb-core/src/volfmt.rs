@@ -188,6 +188,7 @@ pub fn read_header(path: impl AsRef<Path>) -> io::Result<Header> {
         frames: l.frames,
         affine: l.affine,
         labels: l.labels,
+        stats: l.stats,
     })
 }
 
@@ -378,6 +379,7 @@ fn nrrd(path: &Path) -> io::Result<Layout> {
         order: [0, 1, 2],
         flip: [false; 3],
         labels: Vec::new(),
+        stats: Vec::new(),
     })
 }
 
@@ -469,6 +471,7 @@ fn metaimage(path: &Path) -> io::Result<Layout> {
         order: [0, 1, 2],
         flip: [false; 3],
         labels: Vec::new(),
+        stats: Vec::new(),
     })
 }
 
@@ -625,6 +628,7 @@ fn analyze(path: &Path) -> io::Result<Layout> {
         order: [0, 1, 2],
         flip: [false; 3],
         labels: Vec::new(),
+        stats: Vec::new(),
     })
 }
 
@@ -739,6 +743,7 @@ fn afni(path: &Path) -> io::Result<Layout> {
         order: [0, 1, 2],
         flip: [false; 3],
         labels,
+        stats,
     })
 }
 
@@ -867,6 +872,7 @@ fn mrtrix(path: &Path) -> io::Result<Layout> {
         order,
         flip,
         labels: Vec::new(),
+        stats: Vec::new(),
     })
 }
 

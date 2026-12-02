@@ -3895,18 +3895,20 @@ fn a_map_on_the_surface() {
             a.rest();
         });
         problems.extend(lint(&d, &format!("{ctx} · on surface")));
-        if d.button("surface-shallower").is_none() {
-            problems.push(format!(
-                "{ctx}: white and pial did not pair (no depth steps)"
-            ));
-        }
-        if let Some(b) = d.button("surface-shallower").map(|p| p.b) {
-            let (x, y) = b.centre();
-            let d = app.after(|a| {
-                a.click(x, y);
-                a.rest();
-            });
-            problems.extend(lint(&d, &format!("{ctx} · a layer shallower")));
+        // The depth strip (board DotSliders): pairing white and pial
+        // gives it; a click a quarter along moves the sample shallower.
+        match d.button("surface-depth").map(|p| p.b) {
+            None => problems.push(format!(
+                "{ctx}: white and pial did not pair (no depth strip)"
+            )),
+            Some(b) => {
+                let (x, y) = (b.x + b.w * 0.25, b.y + b.h / 2.0);
+                let d = app.after(|a| {
+                    a.click(x, y);
+                    a.rest();
+                });
+                problems.extend(lint(&d, &format!("{ctx} · a layer shallower")));
+            }
         }
         if let Some(out) = &gallery {
             std::fs::create_dir_all(out).unwrap();
@@ -4076,17 +4078,20 @@ fn the_same_file_in_every_subject() {
                 .save_png(out.join(format!("subjects-{}x{}-{lang}.png", size.0, size.1)))
                 .unwrap();
         }
-        // A name makes its cell large.
+        // A name makes its cell the focus (FilesPicks P5 A): the image
+        // edited; the grid stays as it is.
         if let Some(b) = d.button("subject-2").map(|p| p.b) {
             let (x, y) = b.centre();
             let f = app.after(|a| {
                 a.click(x, y);
                 a.rest();
             });
-            problems.extend(lint(&f, &format!("{ctx} · one cell large")));
-            let w = |d: &Dump, id: &str| d.button(id).map_or(0.0, |p| p.b.w);
-            if w(&f, "subject-2") <= w(&f, "subject-0") {
-                problems.push(format!("{ctx}: the clicked cell did not grow"));
+            problems.extend(lint(&f, &format!("{ctx} · one cell the focus")));
+            let shown = (0..6)
+                .filter(|i| f.button(&format!("subject-{i}")).is_some())
+                .count();
+            if shown != 4 {
+                problems.push(format!("{ctx}: a click on a name left {shown} cells, not 4"));
             }
             if let Some(out) = &gallery {
                 app.capture()
@@ -4234,7 +4239,16 @@ fn meshes_alone() {
             ],
             &run,
         );
-        let d = app.settle();
+        // Two meshes and an image load at once; under the whole suite
+        // the pages can come a few frames late (and on a loaded machine,
+        // seconds late).
+        let mut d = app.settle();
+        for _ in 0..60 {
+            if d.button("page-11").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
         let Some(d) = click(&app, &d, "page-11") else {
             problems.push(format!("{ctx}: no LAYERS page"));
             continue;

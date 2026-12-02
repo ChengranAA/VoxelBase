@@ -51,6 +51,8 @@ mod start;
 mod start_motion;
 #[path = "voxelbase/subjects_ui.rs"]
 mod subjects_ui;
+#[path = "voxelbase/surface_ui.rs"]
+mod surface_ui;
 #[path = "voxelbase/swap.rs"]
 mod swap;
 #[path = "voxelbase/transition.rs"]
@@ -3567,9 +3569,12 @@ impl VoxelBase {
                 at,
                 mark: None,
                 follows,
+                red: false,
+                after: false,
                 dot: 3.0,
                 w: N as f32 * 8.0,
                 figure_w: 28.0,
+                edit: None,
             },
             value.map_or_else(|| "0".to_string(), |o| format!("{:.0}", o * 100.0)),
             |i| format!("{:.0}", (i + 1) as f32 / N as f32 * 100.0),
@@ -4666,7 +4671,6 @@ impl VoxelBase {
         } else {
             pages.extend([
                 (2, "tool", false),
-                (3, "cortex", false),
                 (5, "3d", qc_alert),
                 (6, "notes", notes_alert),
                 (4, "collab", collab_alert),
@@ -4947,9 +4951,28 @@ impl VoxelBase {
                                         },
                                         ca(TEXT, a),
                                     );
+                                    let (k, spread) =
+                                        motion::wear(gx, gy, (1.0 - y / h.max(1.0)).clamp(0.0, 1.0));
+                                    let a = a * k;
+                                    if a < 0.004 {
+                                        continue;
+                                    }
+                                    if spread < 0.05 {
+                                        raster.circle((x + dx, y + dy), dot, ca(TEXT, a));
+                                    } else {
+                                        raster.dot(
+                                            (x + dx, y + dy),
+                                            dot,
+                                            vb_app::dots::Form {
+                                                spread,
+                                                ..Default::default()
+                                            },
+                                            ca(TEXT, a),
+                                        );
+                                    }
                                 }
                             }
-                        }
+                        });
                         if moving {
                             window.request_animation_frame();
                         }
@@ -5631,7 +5654,8 @@ impl VoxelBase {
             } else {
                 Ink::Faint(0.14)
             }
-        }));
+        }))
+        .with_knob(Some(selected));
         let left = std::rc::Rc::new(std::cell::Cell::new(px(0.0)));
         let measure = left.clone();
         let hover_left = left.clone();
@@ -5656,6 +5680,7 @@ impl VoxelBase {
                 self.brush_scale_hover
                     .draw(marks, 2.25, self.motion.reduced)
                     .dot(4.0)
+                    .knob(6.0)
                     .pitch(BRUSH_SCALE_PITCH),
             )
             .on_hover(cx.listener(|this, inside: &bool, _, cx| {
@@ -5674,6 +5699,14 @@ impl VoxelBase {
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.motion.input();
+                    // A double click goes back to the default radius
+                    // (board DotSliders 02).
+                    if e.click_count >= 2 {
+                        this.brush_scale_drag = None;
+                        this.viewer.edit.radius_mm = vb_app::EditSettings::default().radius_mm;
+                        this.changed(cx);
+                        return;
+                    }
                     this.brush_scale_drag = Some(left.get());
                     let index = Self::brush_scale_index(e.position.x, left.get());
                     this.brush_scale_hover.set(Some(index));
@@ -6060,7 +6093,7 @@ impl VoxelBase {
             // Position stays (it changes as you work); the zoom controls
             // are on hover and go first when the strip is narrow.
             let show_pos = !pos.is_empty() && fits(7.0 * pos.chars().count() as f32);
-            let show_scale = (plane.is_some() || three_d) && fits(64.0);
+            let show_scale = (plane.is_some() || three_d) && fits(ZOOM_STRIP_W + 8.0);
             let show_fit = (plane.is_some() || three_d) && fits(28.0);
             // 3D: one word, the side it is seen from; a click offers the
             // six (board Look3D 07 C). It stays at rest.
@@ -6283,6 +6316,7 @@ impl VoxelBase {
             }
         }
         out.extend(self.minimaps_overlay(layout, cx));
+        out.extend(self.drop_zone_overlay());
         out.extend(self.subjects_captions(layout, cx));
         out
     }
@@ -6301,9 +6335,11 @@ impl VoxelBase {
         }
     }
 
-    /// − ●●●○○○ + in a pane's title strip (on hover).
+    /// The zoom in a pane's title strip (on hover): a strip, one dot per
+    /// zoom step, lit up to the zoom; press or drag to zoom, double click
+    /// to fit (board DotSliders 02 A). Wheel and trackpad zoom as before.
     fn zoom_scale(&self, i: usize, three_d: bool, cx: &mut Context<Self>) -> Div {
-        let (z, steps): (f64, &[f64]) = if three_d {
+        let (z, steps): (f64, &'static [f64]) = if three_d {
             (self.viewer.surface.zoom(), &vb_app::SURFACE_ZOOM_STEPS)
         } else {
             (self.viewer.zoom, &Viewer::ZOOM_STEPS)
@@ -6488,6 +6524,7 @@ impl Render for VoxelBase {
         for (_, img) in old {
             window.drop_image(img).ok();
         }
+        ui::drop_retired(window);
         let framed = self.surface_in_layout();
         let on_screen = !self.start && !self.panes.is_empty();
         if framed != self.surface_framed {
@@ -6755,6 +6792,7 @@ impl Render for VoxelBase {
                 self.raw.push((layout.surface, i.clone()));
                 (layout.surface, to_render_image(i))
             });
+            frames::note("surface", t0); // clock: real (frame timing)
             self.dirty = false;
             self.surface_dirty = false;
             if !self.panes.is_empty() {
@@ -7197,6 +7235,14 @@ impl Render for VoxelBase {
                     this.set_brush_scale(Self::brush_scale_index(e.position.x, left), cx);
                     return;
                 }
+                // A file being dragged: the crosshair stays put (the button
+                // is held, but for the drag, not for pointing).
+                if cx.has_active_drag() {
+                    return;
+                }
+                if this.drop_zone.is_some() && this.drop_fold.set(false) {
+                    cx.notify();
+                }
                 let (x, y) = Self::device_pos(window, e.position);
                 let held = match e.pressed_button {
                     Some(MouseButton::Left) => Some(Button::Primary),
@@ -7295,10 +7341,12 @@ impl Render for VoxelBase {
                 }
             }))
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                this.drop_fold.set(false);
                 this.open_dropped(paths.paths(), cx);
             }))
             // Rows dragged from the list onto the views: layers (09 A).
             .on_drop(cx.listener(|this, d: &desk::DragFiles, window, cx| {
+                this.drop_fold.set(false);
                 this.drop_on_views(d, window, cx);
             }))
             .map(|root| {
@@ -8554,3 +8602,6 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     }
 }
+
+/// The zoom scale's dot strip in a view's bar (board DotSliders).
+const ZOOM_STRIP_W: f32 = 56.0;

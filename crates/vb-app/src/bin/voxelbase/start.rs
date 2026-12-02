@@ -248,13 +248,39 @@ impl VoxelBase {
             self.open_meshes(&meshes, cx);
             return;
         }
+        // With an image open, dropped files go into WORKSPACE as blocks
+        // and the screen stays as it is (board SegLayer 04 A); a block
+        // dragged onto the views is a layer. What lives on something else
+        // attaches to it: a surface's map or labels to the surface, a
+        // segmentation on the image's grid to the image.
         if open_doc && d.subjects.is_empty() && d.dirs.is_empty() {
-            let mut added = 0;
+            use vb_app::files::Class;
+            let mut blocks = Vec::new();
+            let mut attached = 0;
             for p in &d.images {
-                added += self.add_layer_file(p, vb_app::files::Class::Volume, cx) as usize;
+                let seg = p
+                    .file_name()
+                    .and_then(|n| vb_app::files::Name::parse(&n.to_string_lossy()))
+                    .is_some_and(|n| vb_app::files::is_segmentation(&n));
+                // Never over unsaved edits; off the image's grid it is a
+                // block like any image.
+                if seg && !self.unsaved() {
+                    self.use_labels(super::nav::SegChoice::File(p.clone()));
+                    if self.labels_path.as_ref() == Some(p) {
+                        self.viewer.notice = None;
+                        self.set_seg_show(vb_app::laid::SegShow::Fill, cx);
+                        attached += 1;
+                        continue;
+                    }
+                    self.viewer.notice = None;
+                }
+                blocks.push(p.clone());
             }
             for (p, class) in &d.layers {
-                added += self.add_layer_file(p, *class, cx) as usize;
+                match class {
+                    Class::Surface | Class::Mesh if self.nav.ws.is_some() => blocks.push(p.clone()),
+                    _ => attached += self.add_layer_file(p, *class, cx) as usize,
+                }
             }
             if added > 0 {
                 return;

@@ -18,14 +18,23 @@ use vb_app::{BrushKind, Button, Layout, Session, SessionOptions, Tool, Viewer};
 use vb_core::{Affine, Dims, Volume};
 
 fn status(key: &str) -> u64 {
-    std::fs::read_to_string("/proc/self/status")
+    if let Ok(s) = std::fs::read_to_string("/proc/self/status") {
+        return s
+            .lines()
+            .find(|l| l.starts_with(key))
+            .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
+            .unwrap_or(0);
+    }
+    // No /proc (macOS): current RSS from ps; the peak is the highest seen.
+    static PEAK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let rss = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
         .ok()
-        .and_then(|s| {
-            s.lines()
-                .find(|l| l.starts_with(key))
-                .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
-        })
-        .unwrap_or(0)
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+        .unwrap_or(0);
+    let peak = PEAK.fetch_max(rss, std::sync::atomic::Ordering::Relaxed).max(rss);
+    if key == "VmHWM:" { peak } else { rss }
 }
 
 struct Report {
@@ -254,16 +263,20 @@ fn main() {
     assert_eq!(panes.len(), 3);
     r.phase("first frame: 3 slices (CPU)");
 
-    match vb_render::GpuContext::headless() {
+    let mut gpu = match vb_render::GpuContext::headless() {
         Ok(ctx) => {
             let mut g =
                 vb_render::SliceRenderer::new(ctx, store.clone(), vb_render::DEFAULT_POOL_BYTES)
                     .unwrap();
             g.set_labels(Some(&*viewer.display())).unwrap();
             r.phase(&format!("GPU init ({})", g.adapter_info().name));
+            Some(g)
         }
-        Err(e) => println!("(no GPU: {e})"),
-    }
+        Err(e) => {
+            println!("(no GPU: {e})");
+            None
+        }
+    };
 
     viewer.update_surface();
     r.phase(&format!(
@@ -337,6 +350,19 @@ fn main() {
         });
     }
     r.phase("150 slices browsed (CPU)");
+
+    // The same through the GPU path the app uses (bricks wait to be resident).
+    if let Some(g) = gpu.as_mut() {
+        let mut worst = Duration::ZERO;
+        for _ in 0..150 {
+            let t = Instant::now();
+            viewer.scroll(&layout, (ax.x + 5) as f64, (ax.y + 5) as f64, -1);
+            g.prepare(&viewer.views_in(&layout), Some(Duration::from_secs(2)));
+            let _ = viewer.compose_panes(&layout, |v| g.render(v).unwrap());
+            worst = worst.max(t.elapsed());
+        }
+        r.phase(&format!("150 slices browsed (GPU, worst {:.1} ms)", ms(worst)));
+    }
 
     viewer.surface.set_full_detail(true);
     viewer.update_surface();

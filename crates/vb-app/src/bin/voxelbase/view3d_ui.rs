@@ -21,10 +21,10 @@ pub(crate) const STRIP_W: f32 = 152.0;
 /// at its right, so the strip never moves as the number grows.
 pub(crate) const FIGURE_W: f32 = 58.0;
 /// The name column of the card's rows.
-const NAME_W: f32 = 62.0;
+pub(crate) const NAME_W: f32 = 62.0;
 
 /// A row of the card: its name on the left, the control after it.
-fn row(name: &'static str) -> Div {
+pub(crate) fn row(name: &'static str) -> Div {
     div()
         .flex()
         .items_center()
@@ -61,8 +61,8 @@ fn figure(n: String, unit: Option<&'static str>) -> Div {
         .children(unit.map(ui::caption))
 }
 
-/// Picks a strip's dot: the viewer, the dot, whether it was a double click.
-pub(crate) type Pick = Rc<dyn Fn(&mut vb_app::Viewer, usize, bool)>;
+/// Picks a strip's dot: the app, the dot, whether it was a double click.
+pub(crate) type Pick = Rc<dyn Fn(&mut VoxelBase, usize, bool)>;
 
 /// A dot strip being dragged (board Look3D 01 A).
 #[derive(Clone)]
@@ -91,6 +91,13 @@ pub(crate) struct Strip {
     pub mark: Option<usize>,
     /// The value follows the level above (board Look3D 04 A): drawn dim.
     pub follows: bool,
+    /// The strip says where (DEPTH, LEVEL, a threshold): the value's dot
+    /// is red. Otherwise it says how much: lit up to the value, which ends
+    /// in a white dot 2 px larger (board DotSliders 00′).
+    pub red: bool,
+    /// Lit on the far side of the value (a threshold keeps what is above
+    /// it, board DotSliders 02 A).
+    pub after: bool,
     pub dot: f32,
     /// The strip's length, and the width of the number's column.
     pub w: f32,
@@ -114,6 +121,19 @@ impl VoxelBase {
         text: impl Fn(usize) -> String,
         unit: Option<&'static str>,
         pick: impl Fn(&mut vb_app::Viewer, usize, bool) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.scrub_app(st, now, text, unit, move |a, i, t| pick(&mut a.viewer, i, t), cx)
+    }
+
+    /// [`Self::scrub`] for a value the app keeps rather than the viewer.
+    pub(crate) fn scrub_app(
+        &self,
+        st: Strip,
+        now: String,
+        text: impl Fn(usize) -> String,
+        unit: Option<&'static str>,
+        pick: impl Fn(&mut VoxelBase, usize, bool) + 'static,
         cx: &mut Context<Self>,
     ) -> Div {
         use vb_app::dots::{DotField, Ink, LIVE_RGB};
@@ -146,12 +166,14 @@ impl VoxelBase {
                 _ => Ink::Faint(0.16),
             }
         }));
+        let marks = marks.with_knob(at.filter(|_| !st.red));
         let pitch = st.w / st.n.max(1) as f32;
         let drawn = match hover {
             Some(_) => self.scrub_dot.draw(marks, 2.25, self.motion.reduced),
             None => ui::field(marks),
         }
         .dot(st.dot)
+        .knob(if st.red { st.dot } else { st.dot + 2.0 })
         .pitch(pitch);
         let mut dots = div()
             .relative()
@@ -264,6 +286,55 @@ impl VoxelBase {
                 .on_click(Self::act(cx, move |v| v.set_draw_3d(d))),
             );
         }
+        let fs_rows = sources.has(Source::Fs).then(|| {
+            let mut rows = div().flex().flex_col().gap(px(2.0));
+            let have = v.fs_surfaces();
+            if have.len() > 1 {
+                let now = v.fs_surface();
+                let mut r = div().flex().items_center().gap(px(2.0));
+                for k in FsSurface::ALL.into_iter().filter(|k| have.contains(k)) {
+                    r = r.child(
+                        choice(format!("d3-fs-{}", k.word().to_lowercase()), k.word(), now == Some(k))
+                            .on_click(Self::act(cx, move |v| v.set_fs_surface(k))),
+                    );
+                }
+                rows = rows.child(row("SURFACE").child(r));
+            }
+            if v.fs_hemis() {
+                let now = v.hemi();
+                let mut r = div().flex().items_center().gap(px(2.0));
+                for h in Hemi::ALL {
+                    r = r.child(
+                        choice(format!("d3-hemi-{}", h.word().to_lowercase()), h.word(), now == h)
+                            .on_click(Self::act(cx, move |v| v.set_hemi(h))),
+                    );
+                }
+                rows = rows.child(row("HEMI").child(r));
+            }
+            let colors = v.fs_colors();
+            if !colors.is_empty() {
+                let now = v.fs_color();
+                let mut r = div().flex().items_center().gap(px(2.0));
+                for k in FsColor::ALL.into_iter().filter(|k| colors.contains(k)) {
+                    r = r.child(
+                        choice(format!("d3-color-{}", k.word().to_lowercase()), k.word(), now == Some(k))
+                            .on_click(Self::act(cx, move |v| v.set_fs_color(k))),
+                    );
+                }
+                rows = rows.child(row("COLOR").child(r));
+            }
+            rows
+        });
+        let mesh_files = sources.has(Source::Mesh).then(|| {
+            let names: Vec<String> = v
+                .meshes
+                .iter()
+                .filter(|m| vb_app::source3d::fs_kind(&m.file_name()).is_none())
+                .map(|m| m.file_name())
+                .collect();
+            let joined = names.join(" · ");
+            row("FILES").child(ui::long_name("d3-mesh-files", joined.clone(), joined, 11.0, c(ui::FROSTED)))
+        });
         let mut cuts = div().flex().items_center().gap(px(2.0));
         for k in Cut::ALL {
             cuts = cuts.child(
@@ -303,10 +374,13 @@ impl VoxelBase {
                             n: STRIP,
                             at: Some(at),
                             mark: None,
+                            red: true,
+                            after: false,
                             follows: false,
                             dot: 4.0,
                             w: STRIP_W,
                             figure_w: FIGURE_W,
+                            edit: None,
                         },
                         fmt(l),
                         move |i| fmt(lo + span * i as f32 / (STRIP - 1) as f32),
@@ -384,10 +458,13 @@ impl VoxelBase {
                 n: STRIP,
                 at: Some(at),
                 mark: Some(STRIP / 2),
+                red: true,
+                after: false,
                 follows: false,
                 dot: 4.0,
                 w: STRIP_W,
                 figure_w: FIGURE_W,
+                edit: None,
             },
             format!("{d:.0}"),
             move |i| format!("{:.0}", to_mm(i)),
@@ -537,10 +614,13 @@ impl VoxelBase {
                 n: N,
                 at: Some(at),
                 mark: None,
+                red: false,
+                after: false,
                 follows: false,
                 dot: 4.0,
                 w: STRIP_W,
                 figure_w: FIGURE_W,
+                edit: None,
             },
             format!("{:.0}", v * 100.0),
             move |i| format!("{:.0}", value(i) * 100.0),
@@ -581,10 +661,13 @@ impl VoxelBase {
                 n: OPACITY_DOTS,
                 at: Some(at),
                 mark: None,
+                red: false,
+                after: false,
                 follows: false,
                 dot: 4.0,
                 w: STRIP_W,
                 figure_w: FIGURE_W,
+                edit: None,
             },
             format!("{:.0}", o * 100.0),
             move |i| format!("{:.0}", value(i) * 100.0),

@@ -99,9 +99,8 @@ impl VoxelBase {
         Some(
             div()
                 .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(ui::mono("surface", 10.0).text_color(c(TEXT_4)))
+                .flex_col()
+                .gap(px(4.0))
                 .child(
                     ui::probe_button(ui::switch("surface-on", on), "surface-on").on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -115,8 +114,12 @@ impl VoxelBase {
                 .when(paired, |d| {
                     d.child(small("surface-deeper", "−", -step))
                         .child(
-                            ui::mono(format!("depth {:.2}", self.surface_depth), 10.0)
-                                .text_color(c(if on { TEXT } else { TEXT_3 })),
+                            ui::probe_button(ui::switch("surface-on", on), "surface-on")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.on_surface = !this.on_surface;
+                                    cx.notify();
+                                })),
                         )
                         .child(small("surface-shallower", "+", step))
                 })

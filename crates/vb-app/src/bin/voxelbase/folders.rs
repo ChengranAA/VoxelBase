@@ -862,9 +862,6 @@ impl VoxelBase {
                     .pl(px(pad + 18.0))
                     .child(self.file_row(i, e, current, parked, &prefix, cx)),
             );
-            if current && self.nav.subs_open.contains(&ws.root) {
-                out = out.child(div().flex_none().pl(px(pad + 18.0)).child(self.seg_choices(e, cx)));
-            }
         }
         for child in &node.children {
             let count = visible_total(child, at.visible);

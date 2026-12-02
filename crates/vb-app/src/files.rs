@@ -400,6 +400,38 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// A file from outside the folder (dropped on the window): its name
+    /// and class from the file alone, its place the folder it is in.
+    pub fn loose(path: &Path) -> Entry {
+        let file = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let name = Name::parse(&file).unwrap_or_else(|| Name {
+            stem: file.clone(),
+            ..Name::default()
+        });
+        let unreadable = crate::volumes::unsupported(path);
+        let class = mesh_class(path).unwrap_or_else(|| match crate::volumes::frames(path) {
+            Some(n) if n > 1 && unreadable.is_none() => Class::Series4d,
+            _ => Class::Volume,
+        });
+        Entry {
+            path: path.to_path_buf(),
+            rel: PathBuf::from(&file),
+            subject: name.get("sub").unwrap_or("").to_string(),
+            session: name.get("ses").unwrap_or("").to_string(),
+            name,
+            group: String::new(),
+            bytes: std::fs::metadata(path).map_or(0, |m| m.len()),
+            dicom: None,
+            segmentations: Vec::new(),
+            source: Source::Loose,
+            unreadable,
+            class,
+        }
+    }
+
     /// Why the entry cannot be opened, if it cannot.
     pub fn issue(&self) -> Option<&Issue> {
         self.unreadable

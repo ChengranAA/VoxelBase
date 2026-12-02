@@ -13,6 +13,8 @@
 #   tools/ui-lint/run.sh --quick a_bids  # quick, one test
 #   tools/ui-lint/run.sh motion_traces   # one test, every size
 #   UPDATE_GOLDEN=1 tools/ui-lint/run.sh motion_traces
+#   RUST_TEST_THREADS=4 tools/ui-lint/run.sh --all   # fewer apps at once
+#                                        # (a loaded machine)
 #   VB_LINT_REV=<commit> tools/ui-lint/run.sh --all   # that commit, not the
 #                                        # working tree
 #
@@ -76,10 +78,15 @@ shots=()
 if [ -n "${VB_GALLERY:-}" ]; then
     shots=(-e VB_GALLERY=/src/gallery-out)
 fi
+# Fewer apps at once on a loaded machine (each runs its own Xvfb).
+threads=()
+if [ -n "${RUST_TEST_THREADS:-}" ]; then
+    threads=(-e RUST_TEST_THREADS="$RUST_TEST_THREADS")
+fi
 docker build -q -t vb-ui-lint "$root/tools/ui-lint" >/dev/null
 status=0
 docker run --rm -v "$snap":/src -v vb-target:/target -v vb-cargo:/usr/local/cargo/registry \
-    -e CARGO_TARGET_DIR=/target -e VB_GUI_TEST=1 -e UPDATE_GOLDEN="${UPDATE_GOLDEN:-}" -e VB_LINT_QUICK="$quick" ${real[@]+"${real[@]}"} ${shots[@]+"${shots[@]}"} -w /src \
+    -e CARGO_TARGET_DIR=/target -e VB_GUI_TEST=1 -e UPDATE_GOLDEN="${UPDATE_GOLDEN:-}" -e VB_LINT_QUICK="$quick" ${threads[@]+"${threads[@]}"} ${real[@]+"${real[@]}"} ${shots[@]+"${shots[@]}"} -w /src \
     vb-ui-lint cargo test -p vb-app --test ui_lint -- ${filters[@]+"${filters[@]}"} ${skip[@]+"${skip[@]}"} 2>&1 | tail -${VB_LINT_TAIL:-200} || status=$?
 # Golden traces written in the copy come back to the repository.
 if [ -n "${UPDATE_GOLDEN:-}" ] && [ -d "$snap/crates/vb-app/tests/motion" ]; then

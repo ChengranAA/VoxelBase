@@ -291,3 +291,41 @@ fn tiled_full_computation_equals_one_box() {
         }
     }
 }
+
+#[test]
+fn any_labels_layer_like_the_rim() {
+    // An aseg-like segmentation of the same shell: white matter 41 filled,
+    // cortex 42, nothing outside; layered by picking 42, the inner boundary
+    // 41 and the rest outside, it gives the rim's layers.
+    let rim = shell();
+    let mut aseg = Volume::filled(rim.dims, rim.affine, 0u16);
+    for z in 0..N {
+        for y in 0..N {
+            for x in 0..N {
+                let v = [x, y, z];
+                let r = radius(v);
+                let l = if rim.get(v) == 3 {
+                    42
+                } else if r < R1 {
+                    41
+                } else {
+                    0
+                };
+                aseg.set(v, l);
+            }
+        }
+    }
+    let picked = LayerParams {
+        gm: 42,
+        inner: 41,
+        outer_rest: true,
+        ..params(Method::Equidistant)
+    };
+    let mut a = LayerField::new(rim.dims, rim.affine, picked);
+    a.compute_all(&aseg);
+    let mut b = LayerField::new(rim.dims, rim.affine, params(Method::Equidistant));
+    b.compute_all(&rim);
+    for v in gm_voxels(&rim) {
+        assert_eq!(a.layer(v), b.layer(v), "{v:?}");
+    }
+}

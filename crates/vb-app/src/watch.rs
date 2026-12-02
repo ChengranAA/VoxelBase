@@ -140,8 +140,13 @@ pub fn sort_dropped(paths: &[PathBuf]) -> Dropped {
             }
         } else if let Some(c) = crate::files::mesh_class(p) {
             d.layers.push((p.clone(), c));
-        } else if name.ends_with(".annot") {
+        } else if name.ends_with(".annot") || name.ends_with(".label") {
             d.layers.push((p.clone(), Class::Label));
+        } else if (name.ends_with(".mgz") || name.ends_with(".mgh"))
+            && vb_core::mgh::is_per_vertex(p)
+        {
+            // lh.sig.mgh: values per vertex, not a volume (SurfaceData 04).
+            d.layers.push((p.clone(), Class::SurfaceMap));
         } else if name.ends_with(".mgz") || name.ends_with(".mgh") || crate::files::is_image_file(p)
         {
             d.images.push(p.clone());
