@@ -344,6 +344,13 @@ impl VoxelBase {
             self.restore_corr(m, cx);
         }
         self.viewer.restore_3d(want.view3d.as_ref());
+        self.thresh_open = want.more;
+        self.thresh_fold.snap(want.more);
+        for l in &mut self.viewer.overlays {
+            if let Some(look) = look_key(l).and_then(|k| want.looks.get(&k)) {
+                l.set_look(look);
+            }
+        }
         self.laid_root = Some(root);
     }
 
@@ -370,4 +377,12 @@ impl VoxelBase {
             _ => {}
         }
     }
+}
+
+/// The name a layer's look is kept under: its file's name.
+fn look_key(l: &vb_app::overlays::Layer) -> Option<String> {
+    l.path
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().to_string())
 }

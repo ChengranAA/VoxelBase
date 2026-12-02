@@ -101,7 +101,26 @@ impl VoxelBase {
                 match found.and_then(|p| Layer::open(&p).ok()) {
                     Some(mut fresh) => {
                         fresh.style = l.style;
+                        fresh.set_look(&l.look());
                         fresh.visible = l.visible;
+                        let _ = fresh.set_frame(l.frame);
+                        fresh.follows = l.follows;
+                        // The layer hanging under it comes along (board
+                        // ThreshOn), if this subject has it too.
+                        if let Some(on) = l.on.take() {
+                            let found = on
+                                .path
+                                .as_deref()
+                                .and_then(|p| ws.key_of(p))
+                                .and_then(|k| ws.resolve(&k, &next))
+                                .map(|i| ws.images[i].path.clone());
+                            if let Some(mut h) = found.and_then(|p| Layer::open(&p).ok()) {
+                                h.style = on.style;
+                                h.set_look(&on.look());
+                                let _ = h.set_frame(on.frame);
+                                fresh.on = Some(Box::new(h));
+                            }
+                        }
                         overlays.push(fresh);
                     }
                     None => {
@@ -240,6 +259,7 @@ impl VoxelBase {
     fn layer_added(&mut self, result: Result<String, String>, cx: &mut Context<Self>) -> bool {
         match result {
             Ok(name) => {
+                self.restore_look();
                 let prefix = self.tr("已加为图层", "Added as a layer");
                 self.show_toast(format!("{prefix} · {name}"), true, cx);
                 self.changed(cx);
@@ -418,8 +438,9 @@ impl VoxelBase {
             (_, "a") => {
                 let s = &mut v.overlays[i].style;
                 s.edge = match s.edge {
+                    Edge::Hard => Edge::Linear,
+                    Edge::Linear => Edge::Fade,
                     Edge::Fade => Edge::Hard,
-                    Edge::Hard => Edge::Fade,
                 };
             }
             (_, "c") => v.overlays[i].style.map = v.overlays[i].style.map.next(),
@@ -1008,6 +1029,8 @@ impl VoxelBase {
             .child(div().mx(px(14.0)).h(px(1.0)).bg(line(0.08)))
             .children(self.frame_pairs(cx))
             .child(threshold)
+            .children(self.num_hint(&[NumField::Threshold]))
+            .children(self.thresh_more(cx))
             .child(seg_row("sign", sign))
             .child(seg_row("edge", edge))
             .child(seg_row("map", map))

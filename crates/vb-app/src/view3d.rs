@@ -268,9 +268,23 @@ impl Viewer {
     /// Supra-threshold colour and strength of the 3D layer at `p`.
     fn layer_hit(l: &crate::overlays::Layer, p: [f64; 3]) -> Option<([u8; 3], f32)> {
         let v = l.value_at(p)?;
-        let rgb = vb_render::supra_color(v, &l.style)?;
-        let s = &l.style;
-        let t = (v.abs() - s.threshold) / (s.max - s.threshold).max(1e-12);
+        // A layer with one hanging under it shows where that one passes,
+        // on its colours from 0 (board ThreshOn R1).
+        let style = match l.cut_at(p) {
+            Some((_, false)) => return None,
+            Some((_, true)) => vb_render::OverlayStyle {
+                threshold: 0.0,
+                floor: Some(l.style.floor.unwrap_or(0.0)),
+                ..l.style
+            },
+            // MIN: small clusters are not drawn in 3D either (ThreshMore R5).
+            None if !l.kept_at(p) => return None,
+            None => l.style,
+        };
+        let rgb = vb_render::supra_color(v, &style)?;
+        let s = &style;
+        let lo = s.floor.unwrap_or(s.threshold);
+        let t = (v.abs() - lo) / (s.max - lo).max(1e-12);
         Some((rgb, t.clamp(0.0, 1.0)))
     }
 

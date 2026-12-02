@@ -164,7 +164,7 @@ pub fn is_statistic(name: &str) -> bool {
 /// What each folder had laid on last.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Memory {
-    map: BTreeMap<PathBuf, Laid>,
+    map: BTreeMap<PathBuf, Kept>,
 }
 
 impl Memory {
@@ -172,9 +172,15 @@ impl Memory {
         crate::config::path("laid.json")
     }
 
-    /// Missing or unreadable: empty.
+    /// Missing or unreadable: empty. What the clocks have run out on is
+    /// forgotten (and written back).
     pub fn load(file: &Path) -> Self {
-        let legacy = |text: &str| -> BTreeMap<PathBuf, Laid> {
+        Self::load_at(file, crate::now_secs())
+    }
+
+    /// [`Self::load`] at `now` (unix seconds).
+    pub fn load_at(file: &Path, now: u64) -> Self {
+        let legacy = |text: &str| -> BTreeMap<PathBuf, Kept> {
             text.lines()
                 .filter_map(|l| {
                     let mut parts = l.split('\t');
@@ -182,10 +188,14 @@ impl Memory {
                     Some((PathBuf::from(p), Laid::legacy(parts)))
                 })
                 .filter(|(_, l)| *l != Laid::default())
+                .map(|(p, laid)| (p, Kept { laid, when: 0 }))
                 .collect()
         };
-        Self {
+        let mut m = Self {
             map: crate::config::load(file, legacy).unwrap_or_default(),
+        };
+        if m.decay(now) {
+            let _ = crate::config::save(file, &m.map);
         }
         m
     }

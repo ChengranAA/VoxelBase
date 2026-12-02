@@ -4893,54 +4893,35 @@ impl VoxelBase {
                             .iter()
                             .map(|(x, y, a)| (x - ox, y - oy, *a))
                             .collect();
-                        // Preserve alignment with the ground grid across the
-                        // boundary. The ink background masks it inside the field.
-                        let snap = |o: f32| {
-                            let first = o + dot;
-                            first + (4.0 - first).rem_euclid(pitch) - o
-                        };
-                        let (x0, y0) = (snap(ox), snap(oy));
-                        let cols = ((w - dot - x0) / pitch).floor().max(0.0) as usize + 1;
-                        let rows = ((h - dot - y0) / pitch).floor().max(0.0) as usize + 1;
-                        for r in 0..rows {
-                            for c in 0..cols {
-                                let (x, y) = (x0 + c as f32 * pitch, y0 + r as f32 * pitch);
-                                let (a, dx, dy) =
-                                    motion::fill_dot(x, y, h, r * cols + c, drift, &local, clock);
-                                // Worn away in places, the edges blunt.
-                                let (gx, gy) = (
-                                    ((ox + x) / pitch).round() as i64,
-                                    ((oy + y) / pitch).round() as i64,
-                                );
-                                let (k, spread) =
-                                    motion::wear(gx, gy, (1.0 - y / h.max(1.0)).clamp(0.0, 1.0));
-                                let a = a * k;
-                                if a < 0.004 {
-                                    continue;
-                                }
-                                if spread < 0.05 {
-                                    let b = gpui::Bounds::new(
-                                        bounds.origin
-                                            + gpui::point(
-                                                px(x + dx - dot / 2.0),
-                                                px(y + dy - dot / 2.0),
-                                            ),
-                                        gpui::size(px(dot), px(dot)),
-                                    );
-                                    window.paint_quad(
-                                        gpui::fill(b, ca(TEXT, a)).corner_radii(px(dot / 2.0)),
-                                    );
-                                } else {
-                                    ui::paint_dot(
-                                        window,
-                                        bounds.origin,
-                                        (x + dx, y + dy),
-                                        dot,
-                                        vb_app::dots::Form {
-                                            spread,
-                                            ..Default::default()
-                                        },
-                                        ca(TEXT, a),
+                        // Every input of the dots: the image is kept while
+                        // none changes (the trembling runs at 12 a second).
+                        let mut parts = vec![drift.unwrap_or(-1.0)];
+                        if moving {
+                            parts.push((clock * 12.0).floor());
+                            for (x, y, a) in &local {
+                                parts.extend([*x as f64, *y as f64, *a]);
+                            }
+                        }
+                        let key = ui::raster_key(&parts);
+                        ui::paint_raster(window, bounds, id, key, c(INK), |raster| {
+                            // Preserve alignment with the ground grid across the
+                            // boundary. The ink background masks it inside the field.
+                            let snap = |o: f32| {
+                                let first = o + dot;
+                                first + (4.0 - first).rem_euclid(pitch) - o
+                            };
+                            let (x0, y0) = (snap(ox), snap(oy));
+                            let cols = ((w - dot - x0) / pitch).floor().max(0.0) as usize + 1;
+                            let rows = ((h - dot - y0) / pitch).floor().max(0.0) as usize + 1;
+                            for r in 0..rows {
+                                for c in 0..cols {
+                                    let (x, y) = (x0 + c as f32 * pitch, y0 + r as f32 * pitch);
+                                    let (a, dx, dy) =
+                                        motion::fill_dot(x, y, h, r * cols + c, drift, &local, clock);
+                                    // Worn away in places, the edges blunt.
+                                    let (gx, gy) = (
+                                        ((ox + x) / pitch).round() as i64,
+                                        ((oy + y) / pitch).round() as i64,
                                     );
                                     let (k, spread) =
                                         motion::wear(gx, gy, (1.0 - y / h.max(1.0)).clamp(0.0, 1.0));
@@ -7378,6 +7359,20 @@ impl Render for VoxelBase {
                 this.drop_fold.set(false);
                 this.open_dropped(paths.paths(), cx);
             }))
+            // A layer row dropped in LAYERS (board ThreshOn): anywhere,
+            // so a hung row pulled out lands even off its card.
+            // A number being typed lets go when anything else is pressed.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    if this.num_edit.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, d: &thresh_ui::DragLayer, window, cx| {
+                this.layer_dropped(d, window, cx);
+            }))
             // Rows dragged from the list onto the views: layers (09 A).
             .on_drop(cx.listener(|this, d: &desk::DragFiles, window, cx| {
                 this.drop_fold.set(false);
@@ -7848,7 +7843,9 @@ impl VoxelBase {
     /// Which text is being typed: a note, a label's name, the palette or
     /// the file filter (0 when none).
     fn typing_id(&self) -> u32 {
-        if self.composing.is_some() {
+        if let Some(id) = self.num_typing_id() {
+            id
+        } else if self.composing.is_some() {
             1
         } else if let Some((id, _)) = &self.renaming {
             100 + *id as u32
@@ -8050,8 +8047,10 @@ impl gpui::EntityInputHandler for VoxelBase {
         _: &mut Context<Self>,
     ) -> Option<std::ops::Range<usize>> {
         let base = self
-            .composing
+            .num_edit
             .as_ref()
+            .map(|e| &e.text)
+            .or(self.composing.as_ref())
             .or(self.renaming.as_ref().map(|(_, t)| t))
             .or_else(|| self.nav.filtering.then_some(&self.nav.query))?;
         (!self.preedit.is_empty()).then(|| {

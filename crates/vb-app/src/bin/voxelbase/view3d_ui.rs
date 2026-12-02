@@ -102,6 +102,9 @@ pub(crate) struct Strip {
     /// The strip's length, and the width of the number's column.
     pub w: f32,
     pub figure_w: f32,
+    /// The number can be typed (board ThreshMore 04 A): a click turns it
+    /// into a field where it is.
+    pub edit: Option<super::thresh_more::NumField>,
 }
 
 use std::rc::Rc;
@@ -219,9 +222,10 @@ impl VoxelBase {
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.motion.input();
+                    this.num_edit = None;
                     let b = b2.get();
                     let i = scrub_index(e.position.x, b, n);
-                    pick(&mut this.viewer, i, e.click_count >= 2);
+                    pick(this, i, e.click_count >= 2);
                     this.scrub_drag = (e.click_count < 2).then(|| ScrubDrag {
                         id: id3.clone(),
                         n,

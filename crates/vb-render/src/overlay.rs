@@ -24,98 +24,6 @@ use crate::image::Image;
 use crate::shade::ROUND;
 use crate::view::View;
 
-/// Colour map of an overlay. Each has a positive ramp and a companion
-/// negative ramp, both running dark → light, so luminance rises with |v|.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OverlayMap {
-    Hot,
-    Coolwarm,
-    Viridis,
-    Magma,
-}
-
-impl OverlayMap {
-    pub const ALL: [OverlayMap; 4] = [Self::Hot, Self::Coolwarm, Self::Viridis, Self::Magma];
-
-    /// Upper-case display name (interface labels are mono capitals).
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Hot => "HOT",
-            Self::Coolwarm => "COOLWARM",
-            Self::Viridis => "VIRIDIS",
-            Self::Magma => "MAGMA",
-        }
-    }
-
-    /// The next map, for cycling with one key.
-    pub fn next(self) -> Self {
-        let i = Self::ALL.iter().position(|&m| m == self).unwrap_or(0);
-        Self::ALL[(i + 1) % Self::ALL.len()]
-    }
-
-    fn stops(self, positive: bool) -> &'static [[u8; 3]; 4] {
-        match (self, positive) {
-            (Self::Hot, true) => &[
-                [0x7A, 0x1A, 0x0C],
-                [0xE0, 0x52, 0x1F],
-                [0xFF, 0xB3, 0x47],
-                [0xFF, 0xF1, 0xC9],
-            ],
-            (Self::Hot, false) => &[
-                [0x0C, 0x2A, 0x6B],
-                [0x2F, 0x66, 0xD8],
-                [0x7F, 0xB2, 0xFF],
-                [0xE1, 0xEE, 0xFF],
-            ],
-            (Self::Coolwarm, true) => &[
-                [0x6E, 0x1F, 0x14],
-                [0xC8, 0x55, 0x3D],
-                [0xEE, 0x9A, 0x7A],
-                [0xF7, 0xD3, 0xC2],
-            ],
-            (Self::Coolwarm, false) => &[
-                [0x16, 0x30, 0x6E],
-                [0x3B, 0x6B, 0xD0],
-                [0x8A, 0xAE, 0xEF],
-                [0xD6, 0xE2, 0xFA],
-            ],
-            (Self::Viridis, true) => &[
-                [0x3B, 0x52, 0x8B],
-                [0x21, 0x91, 0x8C],
-                [0x5E, 0xC9, 0x62],
-                [0xFD, 0xE7, 0x25],
-            ],
-            (Self::Viridis, false) => &[
-                [0x44, 0x01, 0x54],
-                [0x46, 0x32, 0x7E],
-                [0x36, 0x5C, 0x8D],
-                [0x27, 0x7F, 0x8E],
-            ],
-            (Self::Magma, true) => &[
-                [0x51, 0x12, 0x7C],
-                [0xB7, 0x37, 0x79],
-                [0xFC, 0x89, 0x61],
-                [0xFC, 0xFD, 0xBF],
-            ],
-            (Self::Magma, false) => &[
-                [0x1A, 0x0A, 0x3A],
-                [0x2C, 0x11, 0x5F],
-                [0x51, 0x12, 0x7C],
-                [0x72, 0x1F, 0x81],
-            ],
-        }
-    }
-
-    /// Colour at `t` in 0..=1 along the positive or negative ramp.
-    pub fn color(self, positive: bool, t: f32) -> [u8; 3] {
-        let s = self.stops(positive);
-        let f = t.clamp(0.0, 1.0) * 3.0;
-        let i = (f.floor() as usize).min(2);
-        let w = f - i as f32;
-        [0, 1, 2].map(|c| (s[i][c] as f32 * (1.0 - w) + s[i + 1][c] as f32 * w).round() as u8)
-    }
-}
-
 /// Which tails of the overlay are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sign {
@@ -148,8 +56,23 @@ impl Sign {
 pub enum Edge {
     /// Hidden.
     Hard,
-    /// Faint, with a light line along the threshold boundary.
+    /// Faint by |v| / threshold, with a light line along the boundary.
+    Linear,
+    /// Faint by (|v| / threshold)², with a light line along the boundary
+    /// (QUAD on the card).
     Fade,
+}
+
+impl Edge {
+    /// Opacity of a sub-threshold value at `r` = |v| / threshold, relative
+    /// to the layer's.
+    fn fade(self, r: f32) -> Option<f32> {
+        match self {
+            Edge::Hard => None,
+            Edge::Linear => Some(FADE * r),
+            Edge::Fade => Some(FADE * r * r),
+        }
+    }
 }
 
 /// How the overlay grid is sampled at a pixel.
@@ -158,6 +81,9 @@ pub enum Sampling {
     Nearest,
     /// Trilinear; smooth threshold boundaries when the overlay is coarse.
     Linear,
+    /// Nearest where a voxel is larger than a screen pixel, trilinear where
+    /// it is smaller (ffs' default; GRID AUTO on the card).
+    Auto,
 }
 
 /// Display settings of one overlay layer.
@@ -268,7 +194,8 @@ fn hit(v: f32, s: &OverlayStyle) -> Option<Hit> {
     let thr = s.threshold.max(0.0);
     let positive = v > 0.0;
     if a >= thr {
-        let t = (a - thr) / (s.max - thr).max(1e-12);
+        let lo = s.floor.unwrap_or(thr).max(0.0);
+        let t = (a - lo) / (s.max - lo).max(1e-12);
         let t = RAMP_START + (1.0 - RAMP_START) * t.clamp(0.0, 1.0);
         return Some(Hit {
             rgb: s.map.color(positive, t),
@@ -325,19 +252,22 @@ pub fn composite(img: &mut Image, view: &View, layers: &[Overlay]) {
                     continue;
                 }
                 let Some(hp) = hits[y * w + x] else { continue };
+                let (xi, yi) = (x as i64, y as i64);
+                let edge = hp.supra
+                    && (!supra(xi - 1, yi)
+                        || !supra(xi + 1, yi)
+                        || !supra(xi, yi - 1)
+                        || !supra(xi, yi + 1));
+                // OUTLINE: what passes shows only along its edge.
+                if style.outline && hp.supra && !edge {
+                    continue;
+                }
                 let mut c = [0, 1, 2].map(|i| p[i] as f32);
                 if hp.alpha > 0.0 {
                     c = [0, 1, 2].map(|i| c[i] + (hp.rgb[i] as f32 - c[i]) * hp.alpha);
                 }
-                if style.edge == Edge::Fade && hp.supra {
-                    let (xi, yi) = (x as i64, y as i64);
-                    let edge = !supra(xi - 1, yi)
-                        || !supra(xi + 1, yi)
-                        || !supra(xi, yi - 1)
-                        || !supra(xi, yi + 1);
-                    if edge {
-                        c = [0, 1, 2].map(|i| c[i] + (PAPER[i] - c[i]) * OUTLINE);
-                    }
+                if style.edge != Edge::Hard && !style.outline && edge {
+                    c = [0, 1, 2].map(|i| c[i] + (PAPER[i] - c[i]) * OUTLINE);
                 }
                 for i in 0..3 {
                     p[i] = c[i].round().clamp(0.0, 255.0) as u8;

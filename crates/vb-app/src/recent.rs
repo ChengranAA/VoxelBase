@@ -74,7 +74,38 @@ pub fn touch(file: &Path, path: &Path, now: u64) -> std::io::Result<Vec<Recent>>
     list.insert(0, Recent { path, when: now });
     let list = bounded(list);
     crate::config::save(file, &list)?;
-    Ok(list)
+    Ok(list.into_iter().filter(|r| r.path.exists()).collect())
+}
+
+/// Take `path` off the list (board Idle 02 B).
+pub fn remove(file: &Path, path: &Path) -> std::io::Result<()> {
+    let mut list = load_all(file, crate::now_secs());
+    let n = list.len();
+    list.retain(|r| r.path != path);
+    if list.len() != n {
+        crate::config::save(file, &list)?;
+    }
+    Ok(())
+}
+
+/// How a card looks for its age (board Idle 05 A): 0 fresh, 1 past the
+/// short clock, 2 in the long clock's last 30 days.
+pub fn fade(when: u64, now: u64) -> u8 {
+    let idle = now.saturating_sub(when);
+    use crate::laid::{DAY, KEPT_DAYS, PASSING_DAYS};
+    if idle > (KEPT_DAYS - PASSING_DAYS) * DAY {
+        2
+    } else if idle > PASSING_DAYS * DAY {
+        1
+    } else {
+        0
+    }
+}
+
+/// Whole days before the long clock runs out.
+pub fn days_left(when: u64, now: u64) -> u64 {
+    let end = when + crate::laid::KEPT_DAYS * crate::laid::DAY;
+    end.saturating_sub(now).div_ceil(crate::laid::DAY)
 }
 
 #[cfg(test)]
@@ -88,6 +119,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("cfg/recent.json");
         assert!(load(&file).is_empty());
+        let t = crate::now_secs();
         let paths: Vec<PathBuf> = (0..12)
             .map(|i| {
                 let p = dir.join(format!("d{i}"));
@@ -106,7 +138,8 @@ mod tests {
         let l = load(&file);
         assert_eq!((l[0].path.clone(), l[0].when), (paths[5].clone(), t + 99));
         assert_eq!(l.iter().filter(|r| r.path == paths[5]).count(), 1);
-        // Deleted folders disappear.
+        // Folders not there are hidden, but kept until their clock runs
+        // out (an unplugged disk).
         std::fs::remove_dir_all(&paths[5]).unwrap();
         assert!(load(&file).iter().all(|r| r.path != paths[5]));
         touch(&file, &paths[1], t + 100).unwrap();

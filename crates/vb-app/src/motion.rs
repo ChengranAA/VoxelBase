@@ -486,6 +486,20 @@ pub const D3_FOLD: Spec = Spec {
     trigger: "3D turned on or off (S, or the switch on the 3D card)",
 };
 
+/// The threshold's details opening under THRESHOLD (board ThreshMore 05
+/// A): the thin line grows first, the rows drop in one after another.
+pub const THRESH_MORE: Spec = Spec {
+    id: "thresh.more",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: SETTLE.beats,
+    looping: false,
+    props: "LAYERS details: height 0>rows, the thin line 0>rows; each row o 0>1, dy -4>0 px, one after another; closing on a stiffer spring",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "THRESHOLD pressed on the LAYERS page",
+};
+
 /// The inspector column folding to its rail and back (board Column A):
 /// its cards leave first, then the views glide wider; the rail settles in
 /// last. A spring, so a second press turns it round where it is.
