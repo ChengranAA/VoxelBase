@@ -521,6 +521,21 @@
       "h": 1660,
       "title": "NameRow · 名字行悬停（定稿：A 下方展开 + M1 让位后落下 + R1、R2（仅读数卡），已实现）",
       "is_interactive": true
+    },
+    "Column.dc.html": {
+      "x": 33520,
+      "y": 18560,
+      "w": 1440,
+      "h": 1120,
+      "title": "Column · 右栏收起（定稿：A 细轨，已实现）",
+      "is_interactive": true
+    },
+    "ColumnRail.dc.html": {
+      "x": 35040,
+      "y": 18560,
+      "w": 1440,
+      "h": 3000,
+      "title": "ColumnRail · 收起后的细轨（定稿：A″ 顺时针转 90° 的点阵读数，不要页签点，已实现）"
     }
   },
   "createdOnFiles": {
@@ -683,7 +698,9 @@
     "Folders.dc.html",
     "D3Reveal.dc.html",
     "Mosaic.dc.html",
-    "NameRow.dc.html"
+    "NameRow.dc.html",
+    "Column.dc.html",
+    "ColumnRail.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

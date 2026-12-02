@@ -176,6 +176,8 @@
 | `swap.glide` | Move | GLIDE | 0.375 | 234 | Finish | End | the two frames slide to each other's place and size, each carrying the image it has, scaled (soft when enlarged, never dark); drawn sharp on landing | a strip dropped on a frame it swaps with; 3D turned on or off (its frame grows from the bottom, the others make room) |
 | `swap.return` | Exit | LEAVE | 0.25 | 156 | Finish | End | the name tag slides back to its strip, o 1>0; the frame o 0.45>1 | a strip dropped where it swaps with nothing |
 | `d3.fold` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | 3D card: its height between the closed line and the options; the line o 1>0; the options o 0>1, dy 6>0 px, one after another; closing on a stiffer spring | 3D turned on or off (S, or the switch on the 3D card) |
+| `column.fold` | Respond | FOLLOW | 0.75 | 469 | Reverse | End | inspector cards o 1>0, dx 0>16 px (first 0.5); views widen to the rail; rail o 0>1 (from 0.5) | ⇧`, the dot in the gap beside the inspector, or a click on the folded rail (board Column A) |
+| `column.handle` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | fold handle, five dots: colour 0.3>1 white, halo o 0>1 | pointer over the gap between the views and the inspector |
 | `card.name` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | image card: room for the full file name opens under the name (first 0.6), then the name o 0>1, dy 4>0 px (from 0.4); closing faster, the name first | pointer over the image card's name (board NameRow, A + M1) |
 | `readout.glow` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | cursor readout: the figure under the pointer brightens to white and a soft halo of its dots o 0>1; its key 0.4>0.7 | pointer over a reading of the cursor card (x, y, z, value, label) |
 <!-- /catalog -->

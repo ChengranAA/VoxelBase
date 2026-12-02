@@ -1671,3 +1671,37 @@ fn edge(
         place(div()).child(fade).into_any_element()
     }
 }
+
+/// Text in the 5 × 7 dot font turned 90° clockwise, so it reads top to
+/// bottom in a column seven dots wide (the folded inspector rail, board
+/// ColumnRail A″): one ink per run, a blank row between characters, three
+/// between runs. A point or a minus takes only the columns it uses.
+pub fn turned_rows(runs: &[(&str, Ink)]) -> Vec<Vec<Ink>> {
+    let blank = || vec![Ink::Clear; 7];
+    let mut rows: Vec<Vec<Ink>> = Vec::new();
+    for (i, (text, ink)) in runs.iter().enumerate() {
+        if i > 0 {
+            rows.extend((0..3).map(|_| blank()));
+        }
+        for (k, ch) in text.chars().enumerate() {
+            if k > 0 {
+                rows.push(blank());
+            }
+            let g = vb_app::dots::glyph(ch);
+            let lit = |r: usize, c: usize| (g[r] >> (4 - c)) & 1 == 1;
+            let cols: Vec<usize> = match ch {
+                '.' => (0..5).filter(|&c| (0..7).any(|r| lit(r, c))).collect(),
+                '-' => vec![1, 2, 3],
+                _ => (0..5).collect(),
+            };
+            for c in cols {
+                rows.push(
+                    (0..7)
+                        .map(|x| if lit(6 - x, c) { *ink } else { Ink::Clear })
+                        .collect(),
+                );
+            }
+        }
+    }
+    rows
+}

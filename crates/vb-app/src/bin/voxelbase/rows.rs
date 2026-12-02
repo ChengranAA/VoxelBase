@@ -219,6 +219,11 @@ impl Fold {
         true
     }
 
+    /// Where it is going: open or shut.
+    pub(super) fn target(&self) -> bool {
+        self.spring.to == 1.0
+    }
+
     /// Open or shut at once, with no run (nothing on screen to move).
     pub(super) fn snap(&mut self, open: bool) {
         let to = if open { 1.0 } else { 0.0 };

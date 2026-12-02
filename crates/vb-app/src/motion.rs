@@ -486,6 +486,35 @@ pub const D3_FOLD: Spec = Spec {
     trigger: "3D turned on or off (S, or the switch on the 3D card)",
 };
 
+/// The inspector column folding to its rail and back (board Column A):
+/// its cards leave first, then the views glide wider; the rail settles in
+/// last. A spring, so a second press turns it round where it is.
+pub const COLUMN_FOLD: Spec = Spec {
+    id: "column.fold",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: 0.75,
+    looping: false,
+    props: "inspector cards o 1>0, dx 0>16 px (first 0.5); views widen to the rail; rail o 0>1 (from 0.5)",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "⇧`, the dot in the gap beside the inspector, or a click on the folded rail (board Column A)",
+};
+
+/// The fold handle in the gap beside the inspector under the pointer: the
+/// dot brightens over a soft halo (board Column A).
+pub const COLUMN_HANDLE: Spec = Spec {
+    id: "column.handle",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: SETTLE.beats,
+    looping: false,
+    props: "fold handle, five dots: colour 0.3>1 white, halo o 0>1",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "pointer over the gap between the views and the inspector",
+};
+
 pub const CARD_NAME: Spec = Spec {
     id: "card.name",
     role: Role::Respond,
@@ -543,6 +572,8 @@ pub const CATALOG: &[Spec] = &[
     SWAP_GLIDE,
     SWAP_RETURN,
     D3_FOLD,
+    COLUMN_FOLD,
+    COLUMN_HANDLE,
     CARD_NAME,
     READOUT_GLOW,
 ];

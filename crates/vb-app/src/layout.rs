@@ -25,6 +25,12 @@ pub mod chrome {
     pub const HEADER_H: f64 = 44.0;
     pub const RAIL_W: f64 = 48.0;
     pub const INSPECTOR_W: f64 = 328.0;
+    /// The inspector folded away: a rail as wide as the left one (board
+    /// Column A).
+    pub const COLUMN_RAIL_W: f64 = RAIL_W;
+    /// Between the views and the inspector: wider than the other gaps, so
+    /// the fold handle in it is not hit by mistake (board Column A).
+    pub const COLUMN_GAP: f64 = 16.0;
     pub const PANE_HEAD: f64 = 26.0;
     /// The status line: text on the ground, no panel.
     pub const FOOTER_H: f64 = 24.0;
@@ -206,6 +212,7 @@ impl Layout {
             height,
             scale,
             if drawer { 1.0 } else { 0.0 },
+            0.0,
             top_inset,
             timeline,
         )
@@ -214,12 +221,15 @@ impl Layout {
     /// [`Layout::with_options`] with the navigator `reveal` of the way open
     /// (0 closed … 1 open): the drawer keeps its full width while the views
     /// beside it make room by that fraction, so opening and closing ease
-    /// the views aside instead of jumping (board Picks 04).
+    /// the views aside instead of jumping (board Picks 04). `column` is how
+    /// far the inspector is folded to its rail (0 open … 1 folded; board
+    /// Column A): the views widen by that fraction.
     pub fn with_reveal(
         width: u32,
         height: u32,
         scale: f64,
         reveal: f64,
+        column: f64,
         top_inset: f64,
         timeline: f64,
     ) -> Self {
@@ -249,11 +259,13 @@ impl Layout {
         let footer = rect(m, h - m - FOOTER_H * s, w - m, h - m);
         let bottom = h - m - FOOTER_H * s - g;
         let rail = rect(m, top, m + RAIL_W * s, bottom);
-        let inspector = rect(w - m - INSPECTOR_W * s, top, w - m, bottom);
+        let column = column.clamp(0.0, 1.0);
+        let iw = (INSPECTOR_W + (COLUMN_RAIL_W - INSPECTOR_W) * column) * s;
+        let inspector = rect(w - m - iw, top, w - m, bottom);
         let dx0 = m + RAIL_W * s + g;
         let drawer_w = if drawer { DRAWER_W * s } else { 0.0 };
         let drawer = rect(dx0, top, dx0 + drawer_w, if drawer { bottom } else { top });
-        let vx1 = w - m - INSPECTOR_W * s - g;
+        let vx1 = w - m - iw - COLUMN_GAP * s;
         let drawer_floats = drawer_w > 0.0 && vx1 - (dx0 + drawer_w + g) < VIEWS_BESIDE_DRAWER * s;
         let vx0 = if drawer_floats {
             dx0
@@ -550,9 +562,10 @@ mod tests {
         assert_eq!(l.rail, r(8, 60, 48, 800));
         assert_eq!(l.inspector, r(1104, 60, 328, 800));
         assert_eq!(l.footer, r(8, 868, 1424, 24));
-        // Viewports between rail and inspector, 2×2 with 8 px gaps.
+        // Viewports between rail and inspector, 2×2 with 8 px gaps; 16
+        // before the inspector (its fold handle).
         assert_eq!(l.frames[0].x, 64);
-        assert_eq!(l.frames[1].x + l.frames[1].w, 1096);
+        assert_eq!(l.frames[1].x + l.frames[1].w, 1088);
         // The views end a gap above the status line.
         assert_eq!(l.frames[2].y + l.frames[2].h, 860);
         assert_eq!(l.frames[1].x - (l.frames[0].x + l.frames[0].w), 8);
@@ -564,7 +577,7 @@ mod tests {
         let d = Layout::with_drawer(1440, 900, 1.0, true);
         assert_eq!(d.drawer, r(64, 60, 300, 800));
         assert_eq!(d.frames[0].x, 372);
-        assert_eq!(d.frames[1].x + d.frames[1].w, 1096);
+        assert_eq!(d.frames[1].x + d.frames[1].w, 1088);
         assert_eq!(ax.w, l.frames[0].w - 2);
         assert_eq!(
             l.pane_at(ax.x as f64 + 5.0, ax.y as f64 + 5.0).unwrap().0,
@@ -629,7 +642,8 @@ mod tests {
         let main = q.arranged(Arrangement::Main, Plane::Coronal);
         // The coronal view is the big one, at the left.
         assert_eq!(main.frames[1].x, q.frames[0].x);
-        assert!(main.frames[1].w > 2 * main.frames[0].w);
+        // Two thirds of the width, to the pixel.
+        assert!(main.frames[1].w + 1 >= 2 * main.frames[0].w);
         assert_eq!(
             main.frames[1].h,
             q.frames[2].y + q.frames[2].h - q.frames[0].y
@@ -687,7 +701,7 @@ mod tests {
 
     #[test]
     fn the_views_ease_aside_with_the_navigator() {
-        let at = |t: f64| Layout::with_reveal(1440, 900, 1.0, t, 0.0, 0.0);
+        let at = |t: f64| Layout::with_reveal(1440, 900, 1.0, t, 0.0, 0.0, 0.0);
         let (closed, half, open) = (at(0.0), at(0.5), at(1.0));
         let x = |l: &Layout| l.frames[0].x;
         assert!(x(&closed) < x(&half) && x(&half) < x(&open));
@@ -703,5 +717,17 @@ mod tests {
             x(&closed),
             Layout::with_drawer(1440, 900, 1.0, false).frames[0].x
         );
+    }
+
+    #[test]
+    fn the_views_widen_as_the_column_folds() {
+        let at = |k: f64| Layout::with_reveal(1440, 900, 1.0, 0.0, k, 0.0, 0.0);
+        let (open, half, folded) = (at(0.0), at(0.5), at(1.0));
+        let right = |l: &Layout| l.frames[1].x + l.frames[1].w;
+        assert!(right(&open) < right(&half) && right(&half) < right(&folded));
+        assert_eq!(open.inspector, Layout::new(1440, 900).inspector);
+        // Folded: a rail as wide as the left one, the same gap before it.
+        assert_eq!(folded.inspector.w, chrome::COLUMN_RAIL_W as u32);
+        assert_eq!(right(&folded) + chrome::COLUMN_GAP as u32, folded.inspector.x);
     }
 }

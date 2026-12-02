@@ -566,6 +566,11 @@ struct VoxelBase {
     readout_glow: [rows::Fold; 5],
     /// The image card's full file name opening under its name (card.name).
     name_reveal: rows::Fold,
+    /// The inspector column folded to its rail (1) or open (0), this
+    /// window's own (board Column A, motion card `column.fold`).
+    column: rows::Fold,
+    /// The fold handle's dot glowing under the pointer (`column.handle`).
+    column_handle: rows::Fold,
     /// The header's layout bar opening under the pointer.
     layout_bar: rows::Fold,
     /// The image card's row details, for the open image (read once).
@@ -677,12 +682,32 @@ impl VoxelBase {
     }
 
     fn layout_at(&self, width: u32, height: u32, scale: f64) -> Layout {
+        self.layout_with_column(width, height, scale, self.column_fold() as f64)
+    }
+
+    /// How far the inspector is folded to its rail, as drawn (0 … 1).
+    fn column_fold(&self) -> f32 {
+        self.column.eased(self.motion.reduced)
+    }
+
+    /// Fold the inspector column to its rail, or open it (board Column A).
+    fn toggle_column(&mut self) {
+        let folded = !self.column.target();
+        self.column.set(folded);
+        if self.motion.reduced {
+            self.column.snap(folded);
+        }
+        self.dirty = true;
+    }
+
+    fn layout_with_column(&self, width: u32, height: u32, scale: f64, column: f64) -> Layout {
         let at = |timeline: f64| {
             Layout::with_reveal(
                 width,
                 height,
                 scale,
                 self.navigator_reveal(),
+                column,
                 self.top_inset,
                 timeline,
             )
@@ -828,6 +853,12 @@ impl VoxelBase {
         }
         if let Some(p) = self.name_reveal.trace() {
             ui::probe_anim("card-name", &[("p", p)]);
+        }
+        if let Some(p) = self.column.trace() {
+            ui::probe_anim("column-fold", &[("p", p)]);
+        }
+        if let Some(p) = self.column_handle.trace() {
+            ui::probe_anim("column-handle", &[("p", p)]);
         }
         if let Some(p) = self
             .readout_glow
@@ -1256,6 +1287,14 @@ impl VoxelBase {
             // With a segmentation drawn, holding ` shows the image alone
             // until it is let go; a tap still opens the navigator, on
             // release.
+            // ⇧`: the inspector column folds to its rail and back
+            // (` is the files panel on the left).
+            (false, "`") if m.shift => {
+                if !e.is_held {
+                    self.toggle_column();
+                }
+                return true;
+            }
             (false, "`")
                 if self.has_labels()
                     && (self.viewer.show_labels || self.align_flash == Some(true)) =>
@@ -4208,10 +4247,6 @@ impl VoxelBase {
             .session
             .as_ref()
             .map_or(0, |_| self.viewer.peers.len() + 1);
-        // Red dots on the page buttons: what needs a look.
-        let qc_alert = v.topology().is_some_and(|(t, _)| !t.issues.is_empty());
-        let notes_alert = v.notes_for_me() > 0;
-        let collab_alert = !v.conflict_groups().is_empty();
         let collab = ui::card()
             .child(ui::section_head(
                 "collab",
@@ -4229,27 +4264,7 @@ impl VoxelBase {
 
         // The pen (always), the tabs, then at most one open page.
         let sample = self.fourd.as_ref().is_some_and(|f| f.sample_mode);
-        let mut pages: Vec<(u8, &'static str, bool)> = vec![(11, "layers", false)];
-        if !self.viewer.overlays.is_empty() {
-            pages.push((12, "cluster", false));
-        }
-        // Meshes alone: their layers and 3D only (board MeshAlone 04 T2).
-        if self.viewer.mesh_only {
-            pages.push((5, "3d", false));
-        } else {
-            pages.extend([
-                (2, "tool", false),
-                (3, "cortex", false),
-                (5, "qc", qc_alert),
-                (6, "notes", notes_alert),
-                (4, "collab", collab_alert),
-                (8, "file", false),
-            ]);
-        }
-        if sample {
-            pages.push((9, "course", false));
-            pages.push((10, "depth", false));
-        }
+        let pages = self.inspector_pages();
         let open = self.open_section;
         let card: Option<AnyElement> = match open {
             2 => Some(self.page(2, tool, cx)),
@@ -4271,7 +4286,7 @@ impl VoxelBase {
         };
         // The tab highlight: on its tile, or gliding between two tiles
         // (tiles are (W − borders − padding − gaps) / 4 wide, 40 high).
-        let inspector_w = self.layout().inspector.w as f32 / self.scale as f32;
+        let inspector_w = vb_app::chrome::INSPECTOR_W as f32;
         let tile_w = (inspector_w - 2.0 - 12.0 - 6.0) / 4.0;
         let tile_at = |i: usize| {
             (
@@ -4375,6 +4390,171 @@ impl VoxelBase {
                 "inspector",
                 ui::Under::Flat(INK),
             ))
+    }
+
+    /// The inspector's page tabs in order: (page, name, red dot).
+    fn inspector_pages(&self) -> Vec<(u8, &'static str, bool)> {
+        let v = &self.viewer;
+        // Red dots on the page buttons: what needs a look.
+        let qc_alert = v.topology().is_some_and(|(t, _)| !t.issues.is_empty());
+        let notes_alert = v.notes_for_me() > 0;
+        let collab_alert = !v.conflict_groups().is_empty();
+        let sample = self.fourd.as_ref().is_some_and(|f| f.sample_mode);
+        let mut pages: Vec<(u8, &'static str, bool)> = vec![(11, "layers", false)];
+        if !v.overlays.is_empty() {
+            pages.push((12, "cluster", false));
+        }
+        // Meshes alone: their layers and 3D only (board MeshAlone 04 T2).
+        if v.mesh_only {
+            pages.push((5, "3d", false));
+        } else {
+            pages.extend([
+                (2, "tool", false),
+                (3, "cortex", false),
+                (5, "qc", qc_alert),
+                (6, "notes", notes_alert),
+                (4, "collab", collab_alert),
+                (8, "file", false),
+            ]);
+        }
+        if sample {
+            pages.push((9, "course", false));
+            pages.push((10, "depth", false));
+        }
+        pages
+    }
+
+    /// The inspector folded away (boards Column A, ColumnRail A″): a rail
+    /// as wide as the left one. The pen's label colour and radius, then the
+    /// crosshair readings, each a line of the dot font turned 90°
+    /// clockwise (it reads top to bottom), the key dim. Short of room the
+    /// last readings give way (value, then z, y, x). A click opens the
+    /// column again.
+    fn column_rail(&self, height: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        use vb_app::dots::{DIM, DotField, Ink, ON};
+        let v = &self.viewer;
+        let e = &v.edit;
+        let pen = !v.mesh_only && !self.only_looking() && !self.browsing_layers();
+        let label = pen
+            .then(|| v.label_table().get(e.label).map(|info| info.color))
+            .flatten();
+        let w = v.cursor;
+        let mut readings = vec![
+            ("X", format!("{:.2}", w[0])),
+            ("Y", format!("{:.2}", w[1])),
+            ("Z", format!("{:.2}", w[2])),
+        ];
+        if !v.mesh_only
+            && let Some(p) = v.cursor_voxel()
+        {
+            let value = v.image.value(p);
+            readings.push((
+                "VAL",
+                if value.abs() >= 100.0 {
+                    format!("{value:.0}")
+                } else {
+                    format!("{value:.3}")
+                },
+            ));
+        }
+        let turned = |runs: &[(&str, Ink)]| {
+            let rows = ui::turned_rows(runs);
+            let n = rows.len();
+            (ui::field(DotField::rows(&rows)).dot(1.9).gap(0.7), n as f32 * 2.6)
+        };
+        // What is left under the pen for the readings.
+        // Swatch, gap, radius, then the hairline with a gap either side.
+        let (radius, radius_h) = turned(&[(&format!("{:.1}", e.radius_mm), ON)]);
+        let pen_h = if pen { 10.0 + 8.0 + radius_h + 14.0 + 1.0 + 14.0 } else { 0.0 };
+        let mut room = height - 20.0 - pen_h;
+        let mut shown = Vec::new();
+        for (key, value) in &readings {
+            let (dots, h) = turned(&[(key, DIM), (value.as_str(), ON)]);
+            if h > room {
+                break;
+            }
+            room -= h + 14.0;
+            shown.push(div().flex_none().child(dots));
+        }
+        div()
+            .id("column-rail")
+            .size_full()
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(line(0.12))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(14.0))
+            .py(px(10.0))
+            .cursor_pointer()
+            .when(pen, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(match label {
+                            Some([r, g, b]) => ui::swatch(
+                                ((r as u32) << 16) | ((g as u32) << 8) | b as u32,
+                                false,
+                            ),
+                            None => div().child(ui::dot(c(LIVE), 6.0)),
+                        })
+                        .child(div().flex_none().child(radius)),
+                )
+                .child(div().w(px(20.0)).h(px(1.0)).flex_none().bg(line(0.12)))
+            })
+            .children(shown)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.toggle_column();
+                cx.notify();
+            }))
+    }
+
+    /// The handle in the gap beside the inspector: five dim dots in a
+    /// column that glow together under the pointer (`column.handle`); a click folds the column or
+    /// opens it (board Column A).
+    fn column_handle(&self, layout: &Layout, cx: &mut Context<Self>) -> Stateful<Div> {
+        let s = self.scale as f32;
+        let r = layout.inspector;
+        let g = vb_app::chrome::COLUMN_GAP as f32;
+        let k = self.column_handle.eased(self.motion.reduced);
+        let halo = |blur: f32, o: f32| gpui::BoxShadow {
+            color: ca(0xFFFFFF, o * k).into(),
+            offset: gpui::point(px(0.0), px(0.0)),
+            blur_radius: px(blur),
+            spread_radius: px(0.0),
+        };
+        ui::probe(div(), ui::Probe::Region, "column-handle")
+            .id("column-handle")
+            .absolute()
+            .left(px(r.x as f32 / s - g))
+            .top(px(r.y as f32 / s))
+            .w(px(g))
+            .h(px(r.h as f32 / s))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            // Five dots in a column (a grip), lit together.
+            .child(div().flex().flex_col().gap(px(2.0)).children((0..5).map(|_| {
+                div()
+                    .size(px(3.0))
+                    .rounded_full()
+                    .bg(ca(0xFFFFFF, 0.3 + 0.7 * k))
+                    .when(k > 0.0, |d| d.shadow(vec![halo(4.0, 0.6), halo(10.0, 0.25)]))
+            })))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if this.column_handle.set(*over) {
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.toggle_column();
+                cx.notify();
+            }))
     }
 
     fn inspector_readouts(&self, cx: &mut Context<Self>) -> Div {
@@ -4824,7 +5004,7 @@ impl VoxelBase {
         let room = if measured > 0.0 {
             measured
         } else {
-            self.layout().inspector.w as f32 / self.scale as f32 - 48.0
+            vb_app::chrome::INSPECTOR_W as f32 - 48.0
         } - 4.0;
         let window_text = format!("{lo:.0} … {hi:.0}");
         let name = ui::short_name(&full);
@@ -6087,6 +6267,7 @@ impl Render for VoxelBase {
             || self.layout_bar.moving()
             || self.d3_fold.moving()
             || self.name_reveal.moving()
+            || self.column_handle.moving()
             || self.readout_glow.iter().any(|g| g.moving())
             || swapping)
             && !self.motion.reduced
@@ -6130,7 +6311,16 @@ impl Render for VoxelBase {
                 window.request_animation_frame();
             }
         }
-        let candidate = self.layout_at(w, h, scale);
+        if self.column.moving() && !self.motion.reduced {
+            // The views widen with the column: redraw them every frame.
+            self.dirty = true;
+            window.request_animation_frame();
+        }
+        // Whether the workspace fits is decided on the column where it is
+        // going, not part-way: a fold under way never flips the window
+        // into the compact screen and back.
+        let candidate =
+            self.layout_with_column(w, h, scale, if self.column.target() { 1.0 } else { 0.0 });
         let landing = self.start && self.nav.ws.is_none() && self.nav.opening.is_none();
         // The window crossing the size limit folds the workspace into the
         // compact screen (or back) at once; a fold under way turns round
@@ -6823,8 +7013,33 @@ impl Render for VoxelBase {
                 if self.start {
                     root.child(self.loading_panel(&layout))
                 } else {
-                    root.child(place(layout.inspector).child(st.inspector.on(self.inspector(cx))))
+                    // The column at its own width, sliding out to the right
+                    // under the views as it folds; the rail in its place
+                    // (board Column A).
+                    let fold = self.column_fold();
+                    let r = layout.inspector;
+                    let x1 = (r.x + r.w) as f32 / s;
+                    let full_w = vb_app::chrome::INSPECTOR_W as f32;
+                    let cards_o = (1.0 - fold / 0.5).clamp(0.0, 1.0);
+                    let rail_o = ((fold - 0.5) / 0.5).clamp(0.0, 1.0);
+                    let docked = (cards_o > 0.0).then(|| {
+                        place(r)
+                            .left(px(x1 - full_w + 16.0 * fold))
+                            .w(px(full_w))
+                            .opacity(cards_o)
+                            .child(st.inspector.on(self.inspector(cx)))
+                    });
+                    let rail = (rail_o > 0.0).then(|| {
+                        place(r)
+                            .opacity(rail_o)
+                            .child(st.inspector.on(
+                                div().size_full().child(self.column_rail(r.h as f32 / s, cx)),
+                            ))
+                    });
+                    root.children(docked)
+                        .children(rail)
                         .children(self.frames(&layout, cx))
+                        .child(self.column_handle(&layout, cx))
                         .children(drawer_over.into_iter().flatten())
                 }
             })
@@ -7756,6 +7971,8 @@ fn main() -> ExitCode {
                             layout_bar: rows::Fold::new(&vb_app::motion::LAYOUT_BAR),
                             name_reveal: rows::Fold::new(&vb_app::motion::CARD_NAME)
                                 .closing_faster(0.6),
+                            column: rows::Fold::new(&vb_app::motion::COLUMN_FOLD),
+                            column_handle: rows::Fold::new(&vb_app::motion::COLUMN_HANDLE),
                             image_detail: Default::default(),
                             brush_scale_drag: None,
                             compact: compact::Compact::default(),
