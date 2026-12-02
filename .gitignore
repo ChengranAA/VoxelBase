@@ -9,3 +9,6 @@
 # Rust
 /target/
 *.zarr/
+
+# The feature film (raea project, kept out of git)
+film/
