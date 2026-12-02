@@ -665,7 +665,7 @@ impl VoxelBase {
             super::nav::sub_row(
                 "laid-corr",
                 "corr",
-                super::nav::sub_words(&name)
+                super::nav::sub_words(&name, c(ui::FROSTED))
                     .text_color(c_(if on { TEXT } else { TEXT_3 }))
                     .into_any_element(),
                 under,

@@ -462,11 +462,11 @@ impl VoxelBase {
                 div().flex().child(
                     ui::long_name(
                         "layer-card-name",
-                        ui::short_name(&l.name),
+                        vb_app::names::short(&l.name),
                         l.name.clone(),
-                        38,
+                        14.0,
+                        c(INK),
                     )
-                    .text_size(px(14.0))
                     .text_color(c(TEXT)),
                 ),
             )
@@ -531,9 +531,10 @@ impl VoxelBase {
                     .child(ui::dot(dot, 6.0))
                     .child(ui::long_name(
                         "layer-readout-name",
-                        ui::short_name(&l.name),
+                        vb_app::names::short(&l.name),
                         l.name.clone(),
-                        30,
+                        12.0,
+                        c(INK),
                     ))
                     .child(ui::mono(
                         match value {
@@ -567,8 +568,13 @@ impl VoxelBase {
                 .when(!on, |d| d.text_color(c(TEXT)).hover(|s| s.bg(line(0.06))))
                 .child(ramp.w(px(22.0)).h(px(6.0)).rounded(px(3.0)).flex_none())
                 .child(
-                    ui::long_name("layer-row-name", ui::short_name(&name), name.clone(), 26)
-                        .text_size(px(12.0)),
+                    ui::long_name(
+                        "layer-row-name",
+                        vb_app::names::short(&name),
+                        name.clone(),
+                        12.0,
+                        c(if on { TEXT } else { ui::FROSTED }),
+                    ),
                 )
                 .child(ui::mono(kind, 9.0).flex_none().opacity(0.7))
         };

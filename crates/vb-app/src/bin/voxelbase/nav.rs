@@ -194,11 +194,6 @@ fn status_ink(s: u8) -> vb_app::dots::Ink {
 /// The work state each filter keeps (`nav.filter` 1, 2, 3).
 pub(crate) const FILTER_STATE: [u8; 4] = [0, 0, 1, 2];
 
-/// Characters of a group title, and of a study's description under it,
-/// that fit beside the status dots in the 300 px drawer.
-pub(crate) const GROUP_CHARS: usize = 22;
-pub(crate) const STUDY_CHARS: usize = 28;
-
 /// Height of a file name's line: the dot and the words at the row's end
 /// sit centred on the first.
 const NAME_LEAD: f32 = 18.0;
@@ -277,9 +272,16 @@ pub(crate) const SUB_LEAD: f32 = 17.0;
 const SUB_LONG: usize = 16;
 
 /// Words that wrap between them, whole; a long one breaks at a capital
-/// (03 A). Flat, so it is measured at the width it is drawn at.
-pub(crate) fn sub_words(text: &str) -> Div {
+/// (03 A). Flat, so it is measured at the width it is drawn at. Two lines
+/// at most (names.md N8): what is left is cut, the second line's end
+/// fading into `ground`, the whole name in the row's tip.
+pub(crate) fn sub_words(text: &str, ground: gpui::Rgba) -> Div {
     let words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
+    // Past two lines' worth (words and their gaps), the second line fades.
+    let need = {
+        let (text, gaps) = (text.to_string(), 5.0 * words.len() as f32);
+        std::rc::Rc::new(move |cx: &gpui::App| ui::plain_width(cx, &text, ui::SANS, 12.0) + gaps)
+    };
     let mut items = Vec::new();
     for w in words {
         let parts = if w.chars().count() > SUB_LONG {
@@ -293,13 +295,21 @@ pub(crate) fn sub_words(text: &str) -> Div {
         }
     }
     div()
+        .relative()
         .w_full()
         .min_w_0()
-        .flex()
-        .flex_wrap()
-        .text_size(px(12.0))
-        .line_height(px(SUB_LEAD))
-        .children(items)
+        .max_h(px(2.0 * SUB_LEAD))
+        .overflow_hidden()
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .text_size(px(12.0))
+                .line_height(px(SUB_LEAD))
+                .children(items),
+        )
+        .child(ui::name_fade(ground, need, 2.0))
 }
 
 /// One row hung under the open file (board SubRows A): key, name (and a
@@ -376,27 +386,20 @@ pub(crate) fn hung_subs(rows: Vec<AnyElement>) -> Div {
 }
 
 /// A segmentation's name without what the open row already says (board
-/// SubRows 03 A): the entities it shares with the image, and `desc-`
-/// before its value; the pipeline comes back apart.
-pub(crate) fn seg_short(label: &str, image: &Path) -> (String, String) {
-    let (pipe, stem) = label.split_once(" / ").unwrap_or(("", label));
+/// SubRows 03 A): the entities it shares with the image, `desc-` before
+/// its value, and the seldom-read space / res unless another choice
+/// differs in them (names.md H1, N8); the pipeline comes back apart.
+pub(crate) fn seg_short(label: &str, image: &Path, choices: &[String]) -> (String, String) {
     let img = image
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    let shared: Vec<&str> = img.split('.').next().unwrap_or("").split('_').collect();
-    let words: Vec<&str> = stem
-        .split('_')
-        .filter(|p| !(p.contains('-') && shared.contains(p)))
-        .map(|p| p.strip_prefix("desc-").unwrap_or(p))
-        .filter(|p| !p.is_empty())
+    let others: Vec<&str> = choices
+        .iter()
+        .map(String::as_str)
+        .filter(|o| *o != label)
         .collect();
-    let name = if words.is_empty() {
-        stem.to_string()
-    } else {
-        words.join(" ")
-    };
-    (pipe.to_string(), name)
+    vb_app::names::seg(label, &img, &others)
 }
 
 /// What the names of a folder's rows all start with, up to and with a
@@ -1884,7 +1887,6 @@ impl VoxelBase {
             } else {
                 (format!("{key}/"), None)
             };
-            let title = ui::elide_middle(&title, GROUP_CHARS);
             let full = match &subtitle {
                 Some(d) => format!("{title} · {d}"),
                 None => title.clone(),
@@ -1974,12 +1976,19 @@ impl VoxelBase {
                                 .flex()
                                 .flex_col()
                                 .gap(px(3.0))
-                                .child(ui::mono(title, 11.0).text_color(c(TEXT)))
+                                // Cut at the panel's edge, fading (names.md
+                                // F2); the whole name is in the tip.
+                                .child(ui::cut(
+                                    ui::mono(title.clone(), 11.0).text_color(c(TEXT)),
+                                    ui::need_mono(title, 11.0),
+                                    c(ui::FROSTED),
+                                ))
                                 .when_some(subtitle, |d, sub| {
-                                    d.child(
-                                        ui::mono(ui::elide_middle(&sub, STUDY_CHARS), 9.0)
-                                            .text_color(c(TEXT_3)),
-                                    )
+                                    d.child(ui::cut(
+                                        ui::mono(sub.clone(), 9.0).text_color(c(TEXT_3)),
+                                        ui::need_mono(sub, 9.0),
+                                        c(ui::FROSTED),
+                                    ))
                                 })
                                 .tooltip(move |_, cx| {
                                     cx.new(|_| ui::Tip(full.clone().into(), "".into())).into()
@@ -2246,42 +2255,15 @@ impl VoxelBase {
                     }),
             )
             // BIDS: a short suffix, then entities that shrink and clip.
-            // DICOM: the series name clips and its geometry stays whole.
-            // Neither pushes the right edge out.
+            // DICOM: the series name takes the line (LongNames 05 A); its
+            // geometry and the rest go under it, so a short row end never
+            // squeezes the name to a word a line.
             .when(dicom_row, |d| {
                 d.child(
                     ui::probe(div(), ui::Probe::Clip, "series-name")
                         .flex_1()
                         .min_w_0()
-                        .child(name_el(&title)),
-                )
-                // A copy of a series that lies in several folders: which
-                // folder, in grey (board FolderRows 03).
-                .when_some(e.dicom.as_ref().and_then(|s| s.folder.clone()), |d, f| {
-                    d.child(
-                        ui::mono(ui::elide_middle(&f, 14), 9.0)
-                            .flex_none()
-                            .text_color(if current { ca(INK, 0.45) } else { c(TEXT_4) }),
-                    )
-                })
-                .child(
-                    ui::mono(detail.clone(), 10.0)
-                        .flex_none()
-                        .text_color(if current { ca(INK, 0.6) } else { c(TEXT_3) }),
-                )
-                // One volume of several in a file (MAG, PHASE), or an image
-                // with no place in space (board FolderRows 03, 04 A).
-                .when_some(
-                    e.dicom
-                        .as_ref()
-                        .and_then(|s| s.part.or(s.unplaced.then_some("NO SPACE"))),
-                    |d, word| {
-                        d.child(ui::mono(word, 9.0).flex_none().text_color(if current {
-                            ca(INK, 0.6)
-                        } else {
-                            c(TEXT_3)
-                        }))
-                    },
+                        .child(name_el(&title).w_full()),
                 )
             })
             .when(!dicom_row, |d| {
@@ -2450,6 +2432,46 @@ impl VoxelBase {
                 )
             });
         row = row.child(line1);
+        if dicom_row {
+            // Under the name, from its line: the geometry, which folder a
+            // copy lies in (FolderRows 03), one volume of several (MAG,
+            // PHASE) or no place in space (04 A). The folder fades at the
+            // row's edge rather than pushing it.
+            let ink = if current { ca(INK, 0.6) } else { c(TEXT_3) };
+            let ground = if current { c(TEXT) } else { c(ui::FROSTED) };
+            let s = e.dicom.as_ref();
+            let word = s.and_then(|s| s.part.or(s.unplaced.then_some("NO SPACE")));
+            let folder = s.and_then(|s| s.folder.clone());
+            if !detail.is_empty() || word.is_some() || folder.is_some() {
+                row = row.child(
+                    div()
+                        .mt(px(-4.0))
+                        .pl(px(15.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .when(!detail.is_empty(), |d| {
+                            d.child(ui::mono(detail.clone(), 10.0).flex_none().text_color(ink))
+                        })
+                        .when_some(word, |d, w| {
+                            d.child(ui::mono(w, 9.0).flex_none().text_color(ink))
+                        })
+                        .when_some(folder, |d, f| {
+                            d.child(ui::faded(
+                                format!("series-folder-{tag}"),
+                                ui::mono(f.clone(), 9.0).text_color(if current {
+                                    ca(INK, 0.45)
+                                } else {
+                                    c(TEXT_4)
+                                }),
+                                ui::need_mono(f.clone(), 9.0),
+                                f,
+                                ground,
+                            ))
+                        }),
+                );
+            }
+        }
         if let Some(p) = opening {
             // Dot progress bar while converting into the brick cache.
             let n = 24;
@@ -2636,9 +2658,10 @@ impl VoxelBase {
             .as_ref()
             .and_then(|l| options.iter().find(|o| &o.2 == l));
         let unsaved = self.unsaved();
+        let choices: Vec<String> = options.iter().map(|o| o.0.clone()).collect();
         let (shown, full, source, lit) = match current {
             Some((name, meta, _)) => {
-                let (pipe, short) = seg_short(name, &e.path);
+                let (pipe, short) = seg_short(name, &e.path, &choices);
                 let source = if pipe.is_empty() { meta.clone() } else { pipe };
                 (short, name.clone(), source, true)
             }
@@ -2675,7 +2698,11 @@ impl VoxelBase {
             .w_full()
             .min_w_0()
             .tooltip(move |_, cx| cx.new(|_| ui::Tip(full.clone(), "".into())).into())
-            .child(sub_words(&shown).text_color(c(if lit { TEXT } else { TEXT_3 })));
+            .child(sub_words(&shown, c(ui::FROSTED)).text_color(c(if lit {
+                TEXT
+            } else {
+                TEXT_3
+            })));
         let state = self.has_labels().then(|| {
             use vb_app::laid::SegShow;
             let word = match self.seg_show() {
@@ -2760,11 +2787,12 @@ impl VoxelBase {
             .border_1()
             .border_color(line(0.16))
             .bg(c(SURFACE));
+        let choices: Vec<String> = options.iter().map(|o| o.0.clone()).collect();
         for (k, (name, meta, seg)) in options.into_iter().enumerate() {
             let on = self.labels_path.as_ref() == Some(&seg);
             let (pick_path, pick_seg) = (path.clone(), seg.clone());
             let (drop_path, drop_seg) = (path.clone(), seg.clone());
-            let (pipe, short) = seg_short(&name, &e.path);
+            let (pipe, short) = seg_short(&name, &e.path, &choices);
             let full: SharedString = name.clone().into();
             list = list.child(
                 row(format!("seg-{k}"))
@@ -2778,7 +2806,7 @@ impl VoxelBase {
                             .flex()
                             .flex_col()
                             .tooltip(move |_, cx| cx.new(|_| ui::Tip(full.clone(), "".into())).into())
-                            .child(sub_words(&short).text_color(c(if on { TEXT } else { TEXT_2 })))
+                            .child(sub_words(&short, c(SURFACE)).text_color(c(if on { TEXT } else { TEXT_2 })))
                             .child(
                                 ui::mono(if pipe.is_empty() { meta } else { pipe }, 9.0)
                                     .text_color(c(TEXT_4)),
@@ -2891,7 +2919,7 @@ impl VoxelBase {
                 sub_row(
                     "laid-coverage",
                     "cov",
-                    sub_words(&name)
+                    sub_words(&name, c(ui::FROSTED))
                         .text_color(c(if on { TEXT } else { TEXT_3 }))
                         .into_any_element(),
                     None,

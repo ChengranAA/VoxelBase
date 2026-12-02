@@ -2170,7 +2170,7 @@ impl VoxelBase {
         let name = if v.edit.erase {
             self.tr("擦除", "Erase").to_string()
         } else {
-            vb_app::i18n::clip(&v.label_name(v.edit.label), 12)
+            v.label_name(v.edit.label)
         };
         let readout = at(cx0 - cr, cy0 - cr, 2.0 * cr, 2.0 * cr)
             .rounded(px(cr as f32))
@@ -2190,20 +2190,37 @@ impl VoxelBase {
                     )
                     .child(ui::mono("mm", 9.0).pb(px(3.0)).text_color(c(TEXT_4))),
             )
+            // The label: centred while it fits, else from the start with
+            // its end fading inside the well (names.md F2; the auto margin
+            // gives way instead of cutting both ends).
             .child(
                 div()
                     .mt(px(2.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.0))
-                    .text_size(px(10.0))
-                    .text_color(c(TEXT_2))
-                    .child(div().size(px(7.0)).rounded(px(2.0)).bg(if v.edit.erase {
-                        c(TEXT_3)
-                    } else {
-                        c(lc)
-                    }))
-                    .child(name),
+                    .w(px(2.0 * cr as f32 - 24.0))
+                    .child(ui::cut(
+                        div()
+                            .mx_auto()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(5.0))
+                            .text_size(px(10.0))
+                            .text_color(c(TEXT_2))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(7.0))
+                                    .rounded(px(2.0))
+                                    .bg(if v.edit.erase { c(TEXT_3) } else { c(lc) }),
+                            )
+                            .child(name.clone()),
+                        {
+                            // The swatch and its gap come before the name.
+                            let n = ui::need_plain(name, ui::SANS, 10.0);
+                            std::rc::Rc::new(move |cx: &gpui::App| n(cx) + 12.0)
+                        },
+                        c(SURFACE),
+                    )),
             );
         let mut out = div()
             .id("quick-menu")
@@ -2617,25 +2634,29 @@ impl VoxelBase {
                     .items_center()
                     .gap(px(8.0))
                     .overflow_hidden()
-                    // A long name gives way (ellipsis); the tag stays whole.
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(c(if !info.visible {
-                                TEXT_4
-                            } else if on {
-                                0xFFFFFF
+                    // A long name gives way, fading (names.md F3); the
+                    // tag stays whole.
+                    .child({
+                        let name = vb_app::i18n::label_name(&info.name).to_string();
+                        ui::long_name(
+                            format!("label-name-{id}"),
+                            name.clone(),
+                            name,
+                            13.0,
+                            if on {
+                                ui::mix(ui::FROSTED, 0xFFFFFF, 0.08)
                             } else {
-                                TEXT
-                            }))
-                            // Room for the ACTIVE tag on the current row.
-                            .child(vb_app::i18n::clip(
-                                &vb_app::i18n::label_name(&info.name),
-                                if on { 10 } else { 20 },
-                            )),
-                    )
+                                c(ui::FROSTED)
+                            },
+                        )
+                        .text_color(c(if !info.visible {
+                            TEXT_4
+                        } else if on {
+                            0xFFFFFF
+                        } else {
+                            TEXT
+                        }))
+                    })
                     .children(on.then(|| ui::mono("active", 9.0).flex_none().text_color(c(TEXT_4))))
                     .into_any_element(),
             };
@@ -3406,7 +3427,11 @@ impl VoxelBase {
                 None,
                 0xD6D8D8,
                 shown,
-                div().font_family(ui::MONO).text_size(px(10.0)).child("SEG"),
+                (
+                    div().font_family(ui::MONO).text_size(px(10.0)).child("SEG"),
+                    "SEG".into(),
+                    ui::need_plain("SEG", ui::MONO, 10.0),
+                ),
                 shown.then(|| solo.seg_opacity_of()),
                 solo.seg_opacity.is_none(),
                 0.0,
@@ -3423,14 +3448,18 @@ impl VoxelBase {
                     let id = *id;
                     let eye_off = !info.visible;
                     let shown = shown && !v.surface.hidden_in_3d(id) && !eye_off;
-                    let name = vb_app::i18n::clip(&vb_app::i18n::label_name(&info.name), 22);
+                    let name = vb_app::i18n::label_name(&info.name).to_string();
                     rows = rows.child(self.in3d_row(
                         SharedString::from(format!("in3d-{id}")),
                         None,
                         Some(id),
                         rgb(info.color),
                         shown,
-                        div().child(name),
+                        (
+                            div().child(name.clone()),
+                            name.clone().into(),
+                            ui::need_plain(name, ui::SANS, 12.0),
+                        ),
                         shown.then(|| solo.opacity_of(id)),
                         !solo.label_opacity.contains_key(&id),
                         12.0,
@@ -3456,7 +3485,11 @@ impl VoxelBase {
                 None,
                 0xD6D8D8,
                 shown,
-                div().font_family(ui::MONO).text_size(px(10.0)).child(m.to_uppercase()),
+                (
+                    div().font_family(ui::MONO).text_size(px(10.0)).child(m.to_uppercase()),
+                    m.clone().into(),
+                    ui::need_plain(m.to_uppercase(), ui::MONO, 10.0),
+                ),
                 shown.then(|| solo.mesh_opacity_of(&m)),
                 !solo.mesh_opacity.contains_key(&m),
                 0.0,
@@ -3510,7 +3543,7 @@ impl VoxelBase {
         label: Option<u16>,
         colour: u32,
         shown: bool,
-        name: Div,
+        (name, full, need): (Div, SharedString, ui::Need),
         value: Option<f32>,
         follows: bool,
         indent: f32,
@@ -3520,6 +3553,7 @@ impl VoxelBase {
         cx: &mut Context<Self>,
     ) -> Div {
         const N: usize = 8;
+        let name_id = format!("{id}-name");
         let at = value.map(|o| ((o * N as f32).round() as usize).clamp(1, N) - 1);
         let num = label.map(|l| format!("{l:02}"));
         let arrow = open.map(|o| if o { "⌄" } else { "›" });
@@ -3581,7 +3615,9 @@ impl VoxelBase {
                     )
                     .on_click(switch),
             )
-            .child(div().flex_1().min_w_0().truncate().child(name))
+            // The name fades where its room ends (names.md F3); the whole
+            // one is in its tip.
+            .child(ui::faded(name_id, name.flex_none(), need, full, c(ui::FROSTED)))
             .child(div().w(px(110.0)).flex_none().flex().child(strip))
     }
 
@@ -5240,10 +5276,10 @@ impl VoxelBase {
             vb_app::chrome::INSPECTOR_W as f32 - 48.0
         } - 4.0;
         let window_text = format!("{lo:.0} … {hi:.0}");
-        let name = ui::short_name(&full);
+        let name = vb_app::names::short(&full);
         let rest = [
             mono_w("image", 10.0) + mono_w("·", 10.0) + mono_w(&kind, 10.0) + 16.0,
-            ui::plain_width(cx, &name.chars().take(38).collect::<String>(), ui::SANS, 14.0),
+            ui::plain_width(cx, &name, ui::SANS, 14.0),
             mono_w(&grid, 10.0),
             mono_w("window", 10.0) + 8.0 + mono_w(&window_text, 10.0),
         ];
@@ -5330,16 +5366,18 @@ impl VoxelBase {
         // (board NameRow, R2).
         let r1 = row(
             1,
-            div().flex().flex_initial().min_w_0().child(
+            // One line, its end fading into the card (names.md F2).
+            div().flex().flex_1().min_w_0().child(
                 ui::probe(div(), ui::Probe::Clip, "image-card-name")
-                    .flex_initial()
+                    .relative()
+                    .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_ellipsis()
                     .text_size(px(14.0))
                     .text_color(c(TEXT))
-                    .child(ui::elide_middle(&ui::short_name(&full), 38)),
+                    .child(name.clone())
+                    .child(ui::name_fade(c(INK), ui::need_plain(name.clone(), ui::SANS, 14.0), 1.0)),
             ),
             cx,
         );
@@ -5472,7 +5510,7 @@ impl VoxelBase {
         };
         let d = [
             format!("{format}{size}"),
-            ui::elide_middle(&name, 30),
+            name,
             space,
             "AUTO · 0.5–99.5 %".to_string(),
         ];
@@ -6870,8 +6908,14 @@ impl Render for VoxelBase {
                         } else {
                             ui::dot(c(LIVE), 7.0).into_any_element()
                         })
-                        // Sized by its content, so cut here, not by layout.
-                        .child(ui::elide_middle(text, 38)),
+                        // Whole, wrapping after _ - . and spaces at the
+                        // column's width (names.md F5); measured, so the
+                        // wrap has a definite width to break in.
+                        .child({
+                            let room = vb_app::chrome::INSPECTOR_W as f32 - 52.0;
+                            let w = ui::plain_width(cx, text, ui::SANS, 13.0).ceil().min(room);
+                            div().w(px(w)).flex_none().child(ui::breakable(text))
+                        }),
                 )
                 .with_animation(
                     gpui::ElementId::NamedInteger("toast".into(), *serial),

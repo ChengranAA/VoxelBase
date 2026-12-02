@@ -520,7 +520,7 @@ StrokeOp {
 - 界面语言是全局设置（`i18n::set_english`，外壳从设置里读）。库里生成的文字（"5 分钟前"、QC 问题、插值提示、警告）也跟着切换。
 - 静态检查：源码里每个含中文的字符串都必须是 `tr(中文, English)` 的第一个参数，或在 `english()` 分支旁边，或标注 `// i18n: data`（存进文件、和同事共享的名字）。漏翻译会让测试失败。
 - 默认标签名是数据，保持原样存储，只在显示时翻译（`i18n::label_name`）；用户自己起的名字原样显示。
-- 长度：标签名按显示宽度截断（`i18n::clip`，一个汉字算两个字母宽），中英文占同样的空间。快捷环用短英文名（`QuickAction::english`）。
+- 长度：名字不按字数截、不用 “…”（`docs/design/names.md` N1、N2）：放不下的一行名字末尾淡出进底色（`ui::long_name` / `ui::faded` / `ui::cut`；淡出条 `ui::name_fade` 在画的时候量名字，放不下才画），全名在悬停提示（`ui::NameTip`）；屏幕上写什么由 `vb_app::names`（`short`、`seg`）决定。快捷环用短英文名（`QuickAction::english`）。
 - 换行：GPUI 在任何汉字前都可能断行，"，"会跑到行首。正文段落用 `ui::prose`：按 `i18n::chunks` 切成不可断的小块再排，中文标点不在行首、左括号不在行尾；不换行空格（U+00A0）把"(B / A / G …)"这样的组合绑在一起。
 
 **运行**：`VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint`（需要 Xvfb 和 xdotool，约 1 分钟）。规则本身另有不需要窗口的单元测试。

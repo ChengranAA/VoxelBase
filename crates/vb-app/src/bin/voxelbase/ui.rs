@@ -1174,6 +1174,16 @@ impl gpui::Render for Tip {
     }
 }
 
+/// Text that may wrap after `_`, `-`, `.` and spaces (a sentence with a
+/// file name in it), never inside a piece.
+pub fn breakable(text: &str) -> Div {
+    div().flex().flex_wrap().children(
+        name_pieces(text)
+            .into_iter()
+            .map(|p| div().flex_none().child(p)),
+    )
+}
+
 /// A name in pieces a line may break between: after `_`, `-`, `.` or a
 /// space.
 fn name_pieces(name: &str) -> Vec<String> {
@@ -1471,120 +1481,116 @@ impl AssetSource for Icons {
     }
 }
 
-/// A name in a narrow place: one line, an ellipsis where it is cut, and
-/// the whole name in a tip on hover.
-/// `shown` may be shortened ([`short_name`]) and is cut in the middle to
-/// `budget` ([`elide_middle`]: a box sized by its content gets no ellipsis
-/// from the layout); the tip always has `full`.
-pub fn long_name(
+/// How wide a name is drawn, asked at paint time (the room it is given is
+/// only known then).
+pub type Need = std::rc::Rc<dyn Fn(&gpui::App) -> f32>;
+
+/// [`Need`] of plain text in `family`.
+pub fn need_plain(text: impl Into<SharedString>, family: &'static str, size_px: f32) -> Need {
+    let text: SharedString = text.into();
+    std::rc::Rc::new(move |cx| plain_width(cx, &text, family, size_px))
+}
+
+/// [`Need`] of a [`mono`] label.
+pub fn need_mono(text: impl Into<SharedString>, size_px: f32) -> Need {
+    let text: SharedString = text.into();
+    std::rc::Rc::new(move |cx| mono_width(cx, &text, size_px))
+}
+
+/// How far a cut name fades.
+pub const NAME_FADE: f32 = 28.0;
+
+/// The end of a name that does not fit, fading into `ground` (names.md
+/// F2, F3): laid over the name's box, it measures the name when it paints
+/// and draws nothing when the name fits in `lines` lines of the box, so a
+/// short name on any ground is left alone. On the last line, at the right.
+pub fn name_fade(ground: Rgba, need: Need, lines: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |b, _, window, cx| {
+            let w = f32::from(b.size.width);
+            if w <= 0.0 || need(cx) <= w * lines + 0.5 {
+                return;
+            }
+            let h = f32::from(b.size.height);
+            let line = h / lines.max(1.0);
+            let clear = Rgba { a: 0.0, ..ground };
+            let fade = gpui::Bounds::new(
+                gpui::point(b.origin.x + px(w - NAME_FADE.min(w)), b.origin.y + px(h - line)),
+                gpui::size(px(NAME_FADE.min(w)), px(line)),
+            );
+            window.paint_quad(gpui::fill(
+                fade,
+                gpui::linear_gradient(
+                    90.0,
+                    gpui::linear_color_stop(clear, 0.0),
+                    gpui::linear_color_stop(ground, 1.0),
+                ),
+            ));
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// A one-line element cut at the width of its column, its end fading into
+/// `ground` when it does not fit; for a place that already has the whole
+/// name in its own tip.
+pub fn cut(el: impl IntoElement, need: Need, ground: Rgba) -> Div {
+    probe(div(), Probe::Clip, "cut")
+        .relative()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(el)
+        .child(name_fade(ground, need, 1.0))
+}
+
+/// Any one-line element (a [`mono`] label, a styled run) cut at the edge
+/// of the room it is given, its end fading into `ground` when it does not
+/// fit, the whole of it (`full`) in a tip on hover. Takes the rest of a
+/// flex row.
+pub fn faded(
     id: impl Into<String>,
-    shown: impl AsRef<str>,
+    el: impl IntoElement,
+    need: Need,
     full: impl Into<SharedString>,
-    budget: usize,
+    ground: Rgba,
 ) -> gpui::Stateful<Div> {
     let id: String = id.into();
-    let name: SharedString = elide_middle(shown.as_ref(), budget).into();
     let full: SharedString = full.into();
     probe(div(), Probe::Clip, id.clone())
         .id(SharedString::from(id))
+        .relative()
         .flex_1()
         .min_w_0()
+        .flex()
         .overflow_hidden()
         .whitespace_nowrap()
-        .text_ellipsis()
-        .child(name)
-        .tooltip(move |_, cx| gpui::AppContext::new(cx, |_| Tip(full.clone(), "".into())).into())
+        .child(el)
+        .child(name_fade(ground, need, 1.0))
+        .tooltip(move |_, cx| gpui::AppContext::new(cx, |_| NameTip(full.clone(), "".into())).into())
 }
 
-/// A file name without what the screen already says: the extension, and
-/// the subject and session entities at its start (`sub-01_ses-1_task-rest
-/// _bold.nii.gz` → `task-rest_bold`). Unchanged when nothing would remain.
-pub fn short_name(name: &str) -> String {
-    let mut n = name;
-    for ext in [".dscalar.nii", ".nii.gz", ".nii", ".mgz", ".mgh", ".gii"] {
-        if let Some(s) = n.strip_suffix(ext) {
-            n = s;
-            break;
-        }
-    }
-    let mut rest = n;
-    for key in ["sub-", "ses-"] {
-        if let Some(after) = rest.strip_prefix(key)
-            && let Some((_, tail)) = after.split_once('_')
-        {
-            rest = tail;
-        }
-    }
-    if rest.is_empty() { n } else { rest }.to_string()
-}
-
-/// Cut `s` in the middle to about `budget` units (a Latin letter 1, a CJK
-/// character 2), keeping its start and its end, which in file names is
-/// what tells them apart (`sub-01_ses-1_task-r…_zstat1.nii.gz`).
-pub fn elide_middle(s: &str, budget: usize) -> String {
-    let unit = |ch: char| if ch.is_ascii() { 1 } else { 2 };
-    let total: usize = s.chars().map(unit).sum();
-    if total <= budget || budget < 6 {
-        return s.to_string();
-    }
-    let room = budget - 2; // the ellipsis counts as wide
-    let tail_room = room / 2;
-    let head_room = room - tail_room;
-    let mut head = String::new();
-    let mut used = 0;
-    for ch in s.chars() {
-        if used + unit(ch) > head_room {
-            break;
-        }
-        used += unit(ch);
-        head.push(ch);
-    }
-    let mut tail: Vec<char> = Vec::new();
-    let mut used = 0;
-    for ch in s.chars().rev() {
-        if used + unit(ch) > tail_room {
-            break;
-        }
-        used += unit(ch);
-        tail.push(ch);
-    }
-    tail.reverse();
-    format!("{head}…{}", tail.into_iter().collect::<String>())
-}
-
-#[cfg(test)]
-mod name_tests {
-    #[test]
-    fn the_middle_goes_first() {
-        let e = super::elide_middle;
-        assert_eq!(e("short", 20), "short");
-        let long = "sub-01_ses-1_task-rest_acq-prefrontal_space-bold_desc-x_zstat1.nii.gz";
-        let cut = e(long, 30);
-        assert!(
-            cut.starts_with("sub-01_ses-1") && cut.ends_with("zstat1.nii.gz"),
-            "{cut}"
-        );
-        assert!(cut.chars().count() <= 30, "{cut}");
-        let zh = e(
-            "已加为图层 · sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz",
-            36,
-        );
-        let units: usize = zh.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
-        assert!(units <= 36 && zh.starts_with("已加为图层"), "{zh}");
-    }
-
-    #[test]
-    fn short_names_drop_what_the_screen_says() {
-        let s = super::short_name;
-        assert_eq!(
-            s("sub-01_ses-1_task-rest_acq-pfc_bold.nii.gz"),
-            "task-rest_acq-pfc_bold"
-        );
-        assert_eq!(s("sub-01_T1w.nii"), "T1w");
-        assert_eq!(s("zstat1.nii.gz"), "zstat1");
-        assert_eq!(s("sub-01.nii.gz"), "sub-01");
-        assert_eq!(s("coverage · 2 runs"), "coverage · 2 runs");
-    }
+/// A name in a narrow place (names.md F2, F3): one line of `size_px`
+/// Geist, the end fading into `ground` when it does not fit, the whole
+/// name in a tip on hover. Never an ellipsis, never cut by a character
+/// count; `shown` may be shortened ([`vb_app::names::short`]), the tip
+/// always has `full`.
+pub fn long_name(
+    id: impl Into<String>,
+    shown: impl Into<SharedString>,
+    full: impl Into<SharedString>,
+    size_px: f32,
+    ground: Rgba,
+) -> gpui::Stateful<Div> {
+    let shown: SharedString = shown.into();
+    let need = need_plain(shown.clone(), SANS, size_px);
+    faded(id, div().text_size(px(size_px)).child(shown), need, full, ground)
 }
 
 // --- Scroll edges -------------------------------------------------------------

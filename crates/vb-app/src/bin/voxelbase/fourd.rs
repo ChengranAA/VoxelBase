@@ -606,12 +606,21 @@ impl VoxelBase {
                                 .take(if width >= 1000.0 { 4 } else { 0 })
                                 .enumerate()
                                 .map(|(k, name)| {
+                                    // A long condition name fades in its
+                                    // own room (names.md F3).
                                     div()
                                         .flex()
                                         .items_center()
                                         .gap(px(6.0))
+                                        .max_w(px(112.0))
                                         .child(ui::dot(c(vb_app::tables::CONDITION_COLORS[k]), 5.0))
-                                        .child(ui::mono(vb_app::i18n::clip(name, 12), 10.0))
+                                        .child(ui::faded(
+                                            format!("track-condition-{k}"),
+                                            ui::mono(name.clone(), 10.0),
+                                            ui::need_mono(name.clone(), 10.0),
+                                            name.clone(),
+                                            c(ui::FROSTED),
+                                        ))
                                 }),
                         )
                         .when(f.tables.fd.is_some() && width >= 700.0, |legend| {

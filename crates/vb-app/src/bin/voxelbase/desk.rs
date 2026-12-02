@@ -805,8 +805,8 @@ pub(crate) fn open_cell_of(this: &VoxelBase, name: String, path: &std::path::Pat
 
 /// Seconds on the marks' own clock (DeskAdd 01 A).
 fn breath_clock() -> f64 {
-    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+    static T0: std::sync::OnceLock<super::clock::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(super::clock::Instant::now).elapsed().as_secs_f64()
 }
 
 /// A file's name without its folder and extensions (`.nii.gz` too).

@@ -52,9 +52,6 @@ const CHEV_MID: f32 = 13.0;
 /// A folder row's chevron middle (6 px padding, a 10 px chevron).
 const ROW_CHEV_MID: f32 = 11.0;
 
-/// Characters of a folder row's name at the first level.
-const TREE_CHARS: usize = 28;
-
 /// Indent of a folder level: at most three levels, deeper only the path
 /// grows (02 A).
 fn indent(level: usize) -> f32 {
@@ -842,11 +839,18 @@ impl VoxelBase {
                 let label = s.study.label();
                 if last_study.as_ref() != Some(&label) {
                     out = out.child(
-                        ui::mono(ui::elide_middle(&label, super::nav::STUDY_CHARS), 10.0)
-                            .text_color(c(TEXT_4))
+                        div()
+                            .flex()
                             .pl(px(pad + 24.0))
                             .pt(px(6.0))
-                            .pb(px(2.0)),
+                            .pb(px(2.0))
+                            .child(ui::faded(
+                                format!("study-{i}"),
+                                ui::mono(label.clone(), 10.0).text_color(c(TEXT_4)),
+                                ui::need_mono(label.clone(), 10.0),
+                                label.clone(),
+                                c(ui::FROSTED),
+                            )),
                     );
                     last_study = Some(label);
                 }
@@ -918,7 +922,6 @@ impl VoxelBase {
             _ => format!("{}/", node.key),
         };
         // Only a count beside it (no status dots): a longer name fits.
-        let chars = TREE_CHARS.saturating_sub(2 * level.min(2));
         let tag = if at.active {
             String::new()
         } else {
@@ -961,12 +964,19 @@ impl VoxelBase {
                     .flex()
                     .flex_col()
                     .gap(px(3.0))
-                    .child(ui::mono(ui::elide_middle(&node.label, chars), 11.0).text_color(c(TEXT)))
+                    // Cut at the panel's edge, fading (names.md F2); the
+                    // whole name is in the tip.
+                    .child(ui::cut(
+                        ui::mono(node.label.clone(), 11.0).text_color(c(TEXT)),
+                        ui::need_mono(node.label.clone(), 11.0),
+                        c(ui::FROSTED),
+                    ))
                     .when_some(date, |d, date| {
-                        d.child(
-                            ui::mono(ui::elide_middle(&date, super::nav::STUDY_CHARS), 9.0)
-                                .text_color(c(TEXT_3)),
-                        )
+                        d.child(ui::cut(
+                            ui::mono(date.clone(), 9.0).text_color(c(TEXT_3)),
+                            ui::need_mono(date, 9.0),
+                            c(ui::FROSTED),
+                        ))
                     })
                     .tooltip(move |_, cx| {
                         cx.new(|_| ui::Tip(full.clone().into(), "".into())).into()

@@ -26,6 +26,7 @@ mod labels;
 pub mod laid;
 mod layout;
 pub mod meshes;
+pub mod names;
 pub mod motion;
 mod notes;
 mod oblique;

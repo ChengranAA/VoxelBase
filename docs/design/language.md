@@ -145,6 +145,8 @@ VoxelBase 的界面从 Nothing 的设计语言起步（单色、点阵字、等�
 - 每个界面字符串都是 `tr(中文, English)`；正文段落走 `ui::prose`（中文标点不落行首、括号内容不拆行）。
 - 标签用英文大写等宽（TOOL、LAYERS、SAVE），内容用当前语言。
 - 文案短、具体、不解释显而易见的事；用过一次就是噪音的说明不常驻。
+- 名字（文件、分割、标签、路径）是数据，不翻译、不用 “…”、不按字数切；按这个地方是干什么用的（找、认、握、记、说、存、改）决定怎么放，见 `docs/design/names.md`（草案，待确认）。
+- 排版：每个面板一套竖线，只有名字列弹性，数字右对齐，什么都不压什么，见 `docs/design/layout.md`（草案，待确认）。
 
 ---
 
@@ -195,6 +197,8 @@ VoxelBase 正在成为大而全的核磁浏览平台，从 AFNI、BrainVoyager�
 - **渲染可信**（`crates/vb-app/tests/pixels.rs`，DESIGN §14.9）：1 / 1.5 / 2 倍屏下屏幕逐像素等于渲染。
 - **双语检查**（`crates/vb-app/tests/i18n.rs`）：中文字符串没有英文对应就失败。
 - **动画**（`docs/design/motion.md`）：规则 M1–M12；已上线 M1 一个时钟（`tests/motion_clock.rs`）、动画目录与卡片规则（`tests/motion_catalog.rs`）、过渡的端点 / 时长 / 跳变检查。
+- **名字**（`docs/design/names.md`，草案）：T1–T8，没有 “…”、名字不比一个词窄、控件不随名字移动、全名指着就有。
+- **排版**（`docs/design/layout.md`，草案）：A1–A5 对齐、O7–O10 重叠和压力夹具。
 - **视觉回归**（`crates/vb-render/tests/visual.rs`）：GPU 与 CPU 参考逐像素一致，并与 golden 比较。
 
 ---

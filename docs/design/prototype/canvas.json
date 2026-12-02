@@ -649,6 +649,21 @@
       "w": 1440,
       "h": 2300,
       "title": "GPU3D · 3D 交给显卡画（定稿：01–04 全 A，已实现）"
+    },
+    "LongNames.dc.html": {
+      "x": 48800,
+      "y": 18560,
+      "w": 1440,
+      "h": 3080,
+      "title": "LongNames · 超长名字：一把梯子、单行做法、每种名字留什么、全名 / 复制 / 编辑 / 搜索、名字和旁边的字抢地方（待确认）",
+      "is_interactive": true
+    },
+    "Alignment.dc.html": {
+      "x": 50320,
+      "y": 18560,
+      "w": 1440,
+      "h": 3360,
+      "title": "Alignment · 对齐与不重叠：现在的竖线、一个面板一组竖线、一行里的上下、谁都不压谁（待确认）"
     }
   },
   "createdOnFiles": {
@@ -836,7 +851,9 @@
     "FilesTree.dc.html",
     "Look3D.dc.html",
     "SubRows.dc.html",
-    "GPU3D.dc.html"
+    "GPU3D.dc.html",
+    "LongNames.dc.html",
+    "Alignment.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

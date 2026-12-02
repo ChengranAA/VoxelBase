@@ -545,16 +545,18 @@ impl VoxelBase {
     /// What the compact screen says (keys in the interface's mono caps).
     pub(super) fn compact_readouts(&self) -> Vec<(&'static str, AnyElement)> {
         let v = &self.viewer;
+        // One line, its end fading into the screen (names.md F2; the
+        // compact screen has no tips).
         let name = |t: String| {
-            div()
-                .text_size(px(13.0))
-                .text_color(c(TEXT))
-                .truncate()
-                .child(t)
-                .into_any_element()
+            ui::cut(
+                div().text_size(px(13.0)).text_color(c(TEXT)).child(t.clone()),
+                ui::need_plain(t, ui::SANS, 13.0),
+                c(INK),
+            )
+            .into_any_element()
         };
         let mut out = vec![
-            ("image", name(vb_app::i18n::clip(&self.title, 30))),
+            ("image", name(self.title.clone())),
             (
                 "crosshair · mm",
                 ui::dots(
@@ -568,7 +570,7 @@ impl VoxelBase {
                 "label · size",
                 name(format!(
                     "{} · {:.1} mm",
-                    vb_app::i18n::clip(&v.label_name(v.edit.label), 16),
+                    v.label_name(v.edit.label),
                     v.edit.radius_mm
                 )),
             ),

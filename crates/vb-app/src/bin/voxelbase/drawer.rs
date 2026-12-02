@@ -10,6 +10,9 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use super::*;
+
+/// The most a condition's name in the legend takes before it fades.
+const LEGEND_W: f32 = 132.0;
 use vb_app::timecourse::{self, Carpet, Fit};
 use vb_core::Voxel;
 
@@ -408,10 +411,23 @@ impl VoxelBase {
             .take(if room { 4 } else { 0 })
             .enumerate()
         {
-            legend = legend.child(legend_item(
-                rgb(vb_app::tables::CONDITION_COLORS[k]),
-                vb_app::i18n::clip(name, 14),
-            ));
+            // A long condition name fades in its own room (names.md F3)
+            // and is whole in its tip.
+            legend = legend.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .max_w(px(LEGEND_W))
+                    .child(ui::dot(rgb(vb_app::tables::CONDITION_COLORS[k]), 5.0))
+                    .child(ui::faded(
+                        format!("condition-{k}"),
+                        ui::mono(name.clone(), 10.0),
+                        ui::need_mono(name.clone(), 10.0),
+                        name.clone(),
+                        c(ui::FROSTED),
+                    )),
+            );
         }
         legend = legend
             .child(div().flex_1())

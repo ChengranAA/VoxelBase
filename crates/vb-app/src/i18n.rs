@@ -52,26 +52,6 @@ pub fn label_name(name: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// `s` cut to about `units` Latin letters of width (a Chinese character
-/// counts two), with "…" when cut: Chinese and English names take the
-/// same room.
-pub fn clip(s: &str, units: usize) -> String {
-    let width = |c: char| if c.is_ascii() { 1 } else { 2 };
-    if s.chars().map(width).sum::<usize>() <= units {
-        return s.to_string();
-    }
-    let mut out = String::new();
-    let mut used = 1; // the ellipsis
-    for c in s.chars() {
-        used += width(c);
-        if used > units {
-            break;
-        }
-        out.push(c);
-    }
-    format!("{}…", out.trim_end())
-}
-
 fn is_cjk(c: char) -> bool {
     matches!(c, '\u{2E80}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}')
 }
@@ -127,14 +107,6 @@ mod tests {
     fn chinese_by_default() {
         assert_eq!(pick(false, "刚刚", "just now"), "刚刚");
         assert_eq!(pick(true, "刚刚", "just now"), "just now");
-    }
-
-    #[test]
-    fn clip_counts_chinese_double() {
-        assert_eq!(clip("灰质 GM", 12), "灰质 GM");
-        assert_eq!(clip("Gray matter", 12), "Gray matter");
-        assert_eq!(clip("Superior temporal", 12), "Superior te…");
-        assert_eq!(clip("左侧颞上回皮层", 12), "左侧颞上回…");
     }
 
     #[test]

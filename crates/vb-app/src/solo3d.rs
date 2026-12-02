@@ -136,12 +136,12 @@ impl Side {
     /// "From the right" in both languages (board Look3D 07 C).
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
-            Side::R => ("从右看", "FROM RIGHT"),
-            Side::L => ("从左看", "FROM LEFT"),
-            Side::A => ("从前看", "FROM FRONT"),
-            Side::P => ("从后看", "FROM BACK"),
-            Side::S => ("从上看", "FROM ABOVE"),
-            Side::I => ("从下看", "FROM BELOW"),
+            Side::R => ("从右看", "FROM RIGHT"), // i18n: pair
+            Side::L => ("从左看", "FROM LEFT"), // i18n: pair
+            Side::A => ("从前看", "FROM FRONT"), // i18n: pair
+            Side::P => ("从后看", "FROM BACK"), // i18n: pair
+            Side::S => ("从上看", "FROM ABOVE"), // i18n: pair
+            Side::I => ("从下看", "FROM BELOW"), // i18n: pair
         }
     }
 

@@ -145,9 +145,14 @@ impl VoxelBase {
             )
             .child(
                 div().flex().child(
-                    ui::long_name("mesh-card-name", ui::short_name(&name), name.clone(), 38)
-                        .text_size(px(14.0))
-                        .text_color(c(TEXT)),
+                    ui::long_name(
+                        "mesh-card-name",
+                        vb_app::names::short(&name),
+                        name.clone(),
+                        14.0,
+                        c(INK),
+                    )
+                    .text_color(c(TEXT)),
                 ),
             )
             .child(div().flex().child(under))

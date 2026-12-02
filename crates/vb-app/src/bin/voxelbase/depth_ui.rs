@@ -204,22 +204,37 @@ impl VoxelBase {
                 .text_color(c(TEXT_3))
                 .child(ui::prose(t))
         };
-        let where_ = match &region {
-            Region::Roi { name, value } => {
-                format!(
-                    "roi · {} = {value}",
-                    ui::elide_middle(&ui::short_name(name), 22)
-                )
+        // The region's name fades at the card's edge (names.md F3); the
+        // whole one is in its tip.
+        let (where_, where_full) = match &region {
+            Region::Roi { name, value } => (
+                format!("roi · {} = {value}", vb_app::names::short(name)),
+                format!("{name} = {value}"),
+            ),
+            Region::Patch { radius_mm } => {
+                let t = format!("patch · r {radius_mm:.0} mm");
+                (t.clone(), t)
             }
-            Region::Patch { radius_mm } => format!("patch · r {radius_mm:.0} mm"),
         };
         let mut body = div().flex().flex_col().gap(px(10.0)).child(
             div()
                 .flex()
                 .items_center()
+                .gap(px(12.0))
                 .child(ui::caption("depth"))
-                .child(div().flex_1())
-                .child(ui::mono(where_, 10.0).text_color(c(TEXT_3))),
+                .child(
+                    ui::faded(
+                        "depth-where",
+                        div()
+                            .font_family(ui::MONO)
+                            .text_size(px(10.0))
+                            .text_color(c(TEXT_3))
+                            .child(where_.clone()),
+                        ui::need_plain(where_, ui::MONO, 10.0),
+                        where_full,
+                        c(ui::FROSTED),
+                    ),
+                ),
         );
         if any {
             body = body.child(plot(&series)).child(
@@ -250,9 +265,10 @@ impl VoxelBase {
                         .child(
                             ui::long_name(
                                 format!("depth-series-{k}"),
-                                ui::short_name(name),
+                                vb_app::names::short(name),
                                 name.clone(),
-                                28,
+                                12.0,
+                                c(ui::FROSTED),
                             )
                             .text_color(c(TEXT_2)),
                         )
