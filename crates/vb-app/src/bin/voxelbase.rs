@@ -396,6 +396,9 @@ struct VoxelBase {
     frame_size: (u32, u32),
     scale: f64,
     dirty: bool,
+    /// The slices on screen were drawn at 1× while the views moved: draw
+    /// them sharp once they stop.
+    soft_panes: bool,
     /// Only the 3D view's camera moved: redraw it alone.
     surface_dirty: bool,
     focus: FocusHandle,
@@ -6559,6 +6562,10 @@ impl Render for VoxelBase {
         let vp = window.viewport_size();
         let w = (f32::from(vp.width) as f64 * scale).round().max(1.0) as u32;
         let h = (f32::from(vp.height) as f64 * scale).round().max(1.0) as u32;
+        // While FILES or the column moves, the views are redrawn every
+        // frame, at 1× (user 2026-12-02, A): a sharp frame costs more than
+        // a 120 Hz frame has. Sharp again on the frame they stop.
+        let mut views_moving = false;
         if let Some(run) = &self.nav.drawer_run {
             if self.motion.reduced || run.done(run.elapsed()) {
                 self.nav.drawer_run = None;
@@ -6566,13 +6573,18 @@ impl Render for VoxelBase {
             } else {
                 // The views move with the drawer: redraw them every frame.
                 self.dirty = true;
+                views_moving = true;
                 window.request_animation_frame();
             }
         }
         if self.column.moving() && !self.motion.reduced {
             // The views widen with the column: redraw them every frame.
             self.dirty = true;
+            views_moving = true;
             window.request_animation_frame();
+        }
+        if !views_moving && self.soft_panes {
+            self.dirty = true;
         }
         // Whether the workspace fits is decided on the column where it is
         // going, not part-way: a fold under way never flips the window
@@ -6670,9 +6682,32 @@ impl Render for VoxelBase {
                     }),
                     0,
                 )
+            } else if views_moving && scale > 1.0 {
+                // At 1×: the same views on a layout in points, each image
+                // then put in its frame in device pixels.
+                let t0 = std::time::Instant::now(); // clock: real (frame timing)
+                let soft = self.layout_at(
+                    (w as f64 / scale).round() as u32,
+                    (h as f64 / scale).round() as u32,
+                    1.0,
+                );
+                let (panes, missing) = self.backend.panes(&self.viewer, &soft, None);
+                frames::note("panes", t0); // clock: real (frame timing)
+                let panes = panes
+                    .into_iter()
+                    .filter_map(|(p, _, i)| {
+                        let r = layout.panes.iter().find(|(q, _)| *q == p)?.1;
+                        Some((p, r, i))
+                    })
+                    .collect();
+                (panes, missing)
             } else {
-                self.backend.panes(&self.viewer, &layout, None)
+                let t0 = std::time::Instant::now(); // clock: real (frame timing)
+                let r = self.backend.panes(&self.viewer, &layout, None);
+                frames::note("panes", t0); // clock: real (frame timing)
+                r
             };
+            self.soft_panes = views_moving && scale > 1.0;
             self.streaming = missing;
             if missing > 0 {
                 // Bricks are still streaming in: redraw shortly.
@@ -6697,10 +6732,13 @@ impl Render for VoxelBase {
                 }
             }
             self.raw_serial += 1;
+            let t0 = std::time::Instant::now(); // clock: real (frame timing)
             self.panes = panes
                 .into_iter()
                 .map(|(p, r, i)| (p, r, to_render_image(i)))
                 .collect();
+            frames::note("upload", t0); // clock: real (frame timing)
+            let t0 = std::time::Instant::now(); // clock: real (frame timing)
             // 3D surface: re-mesh what was edited, render (cached when unchanged).
             self.viewer.update_surface();
             if self.viewer.surface.building()
@@ -8320,6 +8358,7 @@ fn main() -> ExitCode {
                             frame_size: (0, 0),
                             scale: 1.0,
                             dirty: true,
+                            soft_panes: false,
                             surface_dirty: false,
                             focus,
                             scroll_accum: 0.0,
@@ -8500,6 +8539,7 @@ fn main() -> ExitCode {
                             app.open_path_with(p, seg, cx);
                         }
                         app.nav.joining = folders.clone();
+                        frames::drive(cx);
                         app
                     })
                 },

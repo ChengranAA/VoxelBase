@@ -352,6 +352,8 @@ cargo run --release -p vb-app -- --screen-shot start.png --size 1440x900 # 启�
 cargo run --release -p vb-app -- --phantom --screenshot out.png --size 1440x900 # 离屏切片
 ```
 
+**帧时间（动效 M12）**：`VOXELBASE_FRAMES=<文件>` 让每帧写一行 `frame 序号 CPU毫秒 距上帧毫秒`，后面跟这帧各段的耗时（`panes=` 切片渲染、`upload=` 贴图、`surface=` 3D）。加 `VOXELBASE_FRAMES_DRIVE=1` 时窗口自己每 1.5 s 开合一次 FILES、折一次右栏，不用人手。用 `VOXELBASE_CONFIG=<临时目录>` 可以不碰自己的设置。2026-12-02 实测（M4，120 Hz，real-bids）：静止时的过渡每帧约 2 ms，稳定 8.3 ms 一帧；FILES 开合、右栏折叠时每帧 9–16 ms，其中切片重画约 6.7 ms（最坏 34 ms），每个动作的第一帧 21–24 ms，帧距在 10–16 ms 之间跳，看起来就卡。用户定 A（2026-12-02）：FILES 开合、右栏折叠的过程中，切片按 1× 画（在以点为单位的布局上渲染，再放进设备像素的框里），停下那一帧再画清晰的（`soft_panes`）；只在 2× 屏上生效，1× 屏和 UI lint 不受影响。改后：切片 3.7 ms（1× 仍有固定开销，不是 1/4），帧距中位 8.3 ms，按时的帧从 4% 到 91%，掉帧从 42% 到 4%。idle 名片的淡入淡出改用 `request_animation_frame`（原来是 16 ms 定时器，120 Hz 屏上只有 60 帧）。剩下可做的：切片渲染的固定开销（每个视图一次读回）、起始页波纹固定 42 ms 一帧。
+
 **真实数据**
 - 运行 `tools/real-data/fetch_ds001168.sh`，数据下载到 `target/real-bids`（OpenNeuro ds001168），约 1 GB。
 - 内容：
