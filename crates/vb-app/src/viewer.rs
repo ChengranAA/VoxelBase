@@ -165,6 +165,8 @@ pub struct Viewer {
     /// (axial, coronal, sagittal) whose slice it changed, and whether it
     /// was a redo. The shell flashes those panes' title strips.
     pub reverted: (u64, [bool; 3], bool),
+    /// A brain region outlined on the slices (board Pointer).
+    pub region_edge: Option<crate::atlas::Edge>,
 }
 
 /// The image row of the neighbour strip: the strip minus a caption row on
@@ -324,6 +326,7 @@ impl Viewer {
             meshes_generation: 0,
             mesh_only: false,
             reverted: (0, [false; 3], false),
+            region_edge: None,
             montage_step: 2,
             montage_size: 4,
             montage_press: None,
@@ -1394,11 +1397,15 @@ impl Viewer {
             }
             let view = self.view(plane, r);
             let mut img = render(&view);
-            let shown: Vec<_> = self
+            let drawn: Vec<_> = self
                 .overlays
                 .iter()
                 .filter(|l| l.visible && !l.missing)
-                .map(|l| l.overlay())
+                .flat_map(|l| l.drawn_all())
+                .collect();
+            let shown: Vec<_> = drawn
+                .iter()
+                .map(|d| d.overlay())
                 .collect();
             if !shown.is_empty() {
                 vb_render::composite(&mut img, &view, &shown);
@@ -1413,6 +1420,9 @@ impl Viewer {
             self.draw_notes(plane, &view, &mut img);
             self.draw_peer_cursors(plane, &view, &mut img);
             self.draw_seed(plane, &view, &mut img);
+            if let Some(e) = &self.region_edge {
+                crate::atlas::draw_edge(e, &view, &mut img);
+            }
             self.draw_brush_outline(layout, plane, r, &mut img);
             out.push((plane, r, img));
         }
@@ -1457,11 +1467,15 @@ impl Viewer {
             height: r.h,
             rgba: crate::BACKGROUND.repeat((r.w * r.h) as usize),
         };
-        let shown: Vec<_> = self
+        let drawn: Vec<_> = self
             .overlays
             .iter()
             .filter(|l| l.visible && !l.missing)
-            .map(|l| l.overlay())
+            .flat_map(|l| l.drawn_all())
+            .collect();
+        let shown: Vec<_> = drawn
+            .iter()
+            .map(|d| d.overlay())
             .collect();
         let tiles = self.montage_tiles(plane, r);
         let hovered = self

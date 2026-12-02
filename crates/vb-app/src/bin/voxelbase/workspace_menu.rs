@@ -92,7 +92,7 @@ impl VoxelBase {
         cx.notify();
     }
 
-    fn menu_dots(&self, id: &'static str, count: usize, selected: bool) -> impl IntoElement {
+    pub(super) fn menu_dots(&self, id: &'static str, count: usize, selected: bool) -> impl IntoElement {
         let hovered = self.workspace_menu_hover.filter(|(key, _)| *key == id);
         let age = hovered.map(|(_, since)| since.elapsed().as_secs_f32());
         let animated = !self.motion.reduced
@@ -122,7 +122,7 @@ impl VoxelBase {
         if animated { dots.animate() } else { dots }
     }
 
-    fn menu_control(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn menu_control(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         ui::probe_button(div(), id)
             .id(id)
             .cursor_pointer()
@@ -248,6 +248,9 @@ impl VoxelBase {
             ),
         };
         let scale = self.scale as f32;
+        // The atlas page: the float widens as its page comes in.
+        let k = self.atlas_page_k();
+        let page = self.regions.page;
         let rail = layout.rail;
         // From the rail's foot; on the start page, above its footer.
         let (left, bottom) = if self.start {
@@ -273,6 +276,7 @@ impl VoxelBase {
                             cx.listener(|this, _: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.workspace_menu_open = false;
+                                this.regions.page = false;
                                 this.workspace_menu_hover = None;
                                 cx.notify();
                             }),
@@ -285,12 +289,26 @@ impl VoxelBase {
                         .absolute()
                         .left(left)
                         .bottom(bottom)
-                        .w(px(260.0))
+                        .w(px(260.0 + 140.0 * k))
                         .p(px(12.0))
+                        .overflow_hidden()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when(page, |d| {
+                            d.child(
+                                div()
+                                    .relative()
+                                    .left(px(140.0 * (1.0 - k)))
+                                    .opacity(k)
+                                    .child(self.atlas_page(cx)),
+                            )
+                        })
+                        .when(!page, |d| d.child(div()
+                        .relative()
+                        .left(px(-60.0 * k))
+                        .opacity(1.0 - k)
                         .flex()
                         .flex_col()
                         .gap(px(8.0))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
                                 .text_size(px(11.0))

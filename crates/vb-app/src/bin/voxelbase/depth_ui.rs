@@ -77,24 +77,11 @@ impl VoxelBase {
         }
         let paired =
             (0..v.meshes.len()).any(|k| vb_app::meshes::white_pial(&v.meshes, k).is_some());
-        let step = 1.0 / f32::from(v.layer_params.layers.max(2));
-        let small = |id: &'static str, label: &'static str, delta: f32| {
-            ui::hit(id)
-                .size(px(22.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.0))
-                .cursor_pointer()
-                .hover(|s| s.bg(line(0.08)))
-                .child(ui::mono(label, 11.0))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.surface_depth = (this.surface_depth + delta).clamp(0.0, 1.0);
-                    this.on_surface = true;
-                    cx.notify();
-                }))
-        };
+        // DEPTH: a position strip (board DotSliders 02), one dot per layer
+        // boundary, the grey dot the middle layer; a double click goes
+        // back to 0.50.
+        let n = (usize::from(v.layer_params.layers.max(2)) + 1).min(21);
+        let at = (self.surface_depth * (n - 1) as f32).round() as usize;
         let on = self.on_surface;
         let depth = paired.then(|| {
             self.scrub_app(

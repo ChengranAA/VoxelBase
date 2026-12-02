@@ -6,6 +6,7 @@
 //! visually regression tested without a window, and the shell's look can be
 //! replaced without touching behaviour.
 
+pub mod atlas;
 pub mod backdrop;
 pub mod cifti;
 pub mod commands;

@@ -283,11 +283,20 @@ impl VoxelBase {
             return false;
         }
         let hits = self.palette_hits();
+        // Regions found by name come first (board Pointer 04 A).
+        let regions = self.region_hits(&self.palette.as_ref().unwrap().query);
+        let nr = regions.len();
         let p = self.palette.as_mut().unwrap();
+        if e.keystroke.key == "enter" && p.sel < nr {
+            let h = regions[p.sel].clone();
+            self.palette = None;
+            self.go_to_region(&h, e.keystroke.modifiers.shift, cx);
+            return true;
+        }
         match e.keystroke.key.as_str() {
             "escape" => self.palette = None,
             "up" => p.sel = p.sel.saturating_sub(1),
-            "down" => p.sel = (p.sel + 1).min(hits.len().saturating_sub(1)),
+            "down" => p.sel = (p.sel + 1).min((nr + hits.len()).saturating_sub(1)),
             "backspace" => {
                 if self.preedit.is_empty() {
                     p.query.pop();
@@ -295,7 +304,7 @@ impl VoxelBase {
                 }
             }
             "enter" => {
-                if let Some(&i) = hits.get(p.sel) {
+                if let Some(&i) = hits.get(p.sel - nr) {
                     let cmd = self.commands[i].cmd;
                     if e.keystroke.modifiers.alt {
                         self.toggle_pin(cmd);
@@ -324,19 +333,70 @@ impl VoxelBase {
         let p = self.palette.as_ref()?;
         let s = self.scale as f32;
         let hits = self.palette_hits();
+        let regions = self.region_hits(&p.query);
+        let nr = regions.len();
         let w = 560.0f32;
         let cxm = (layout.width as f32 / s) / 2.0;
         let top = (layout.header.y + layout.header.h) as f32 / s + 40.0;
         // A window of rows around the selection.
-        let rows = 9;
-        let start = p
-            .sel
+        let rows = 9usize.saturating_sub(nr).max(3);
+        let csel = p.sel.saturating_sub(nr);
+        let start = csel
             .saturating_sub(rows - 1)
             .min(hits.len().saturating_sub(rows));
         let mut list = div().p(px(6.0)).flex().flex_col().gap(px(2.0));
+        if nr > 0 {
+            let group = |t: &'static str| {
+                div()
+                    .px(px(10.0))
+                    .pt(px(4.0))
+                    .child(ui::mono(t, 9.0).text_color(c(TEXT_4)))
+            };
+            list = list.child(group("REGIONS"));
+            for (k, h) in regions.iter().enumerate() {
+                let sel = k == p.sel;
+                let fg = if sel { c(INK) } else { c(TEXT) };
+                let sub = if sel { ca(INK, 0.6) } else { c(TEXT_4) };
+                let r = vb_app::names::region(&h.name);
+                let far = self.region_distances(h);
+                let hit = h.clone();
+                list = list.child(
+                    ui::hit(SharedId(format!("region-hit-{k}")))
+                        .h(px(34.0))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .when(sel, |d| d.bg(c(TEXT)))
+                        .when(!sel, |d| d.hover(|s| s.bg(line(0.06))))
+                        .text_color(fg)
+                        .child(ui::mono(h.atlas.check.short.clone(), 9.0).w(px(56.0)).flex_none().text_color(sub))
+                        .child(
+                            ui::long_name(
+                                format!("region-hit-name-{k}"),
+                                r.core,
+                                h.name.clone(),
+                                13.0,
+                                if sel { c(TEXT) } else { c(ui::FROSTED) },
+                            ),
+                        )
+                        .child(ui::mono(far, 9.0).flex_none().text_color(sub))
+                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                            this.palette = None;
+                            let _ = window;
+                            this.go_to_region(&hit, e.modifiers().shift, cx);
+                        })),
+                );
+            }
+            if !hits.is_empty() {
+                list = list.child(group("COMMANDS"));
+            }
+        }
         for (k, &i) in hits.iter().enumerate().skip(start).take(rows) {
             let cm = self.commands[i];
-            let sel = k == p.sel;
+            let sel = k + nr == p.sel;
             let on = self.cmd_on(cm.cmd);
             let pinned = self.pins.contains(&cm.cmd);
             // What the files do not allow says what it needs.
@@ -398,7 +458,7 @@ impl VoxelBase {
                     })),
             );
         }
-        if hits.is_empty() {
+        if hits.is_empty() && nr == 0 {
             list = list.child(
                 div()
                     .p(px(10.0))

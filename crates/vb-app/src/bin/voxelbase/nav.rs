@@ -59,6 +59,20 @@ pub(crate) struct Nav {
     pub joining: Vec<PathBuf>,
     /// The image last open in each folder.
     pub last: std::collections::BTreeMap<PathBuf, PathBuf>,
+    /// Idle (board Idle 01 A): the file row under the pointer, and the card
+    /// shown for it.
+    pub peek_hover: Option<PathBuf>,
+    pub peek: Option<(PathBuf, vb_app::peek::Peek)>,
+    /// The card fading in or out, and a new row's words coming in.
+    pub peek_fade: Option<super::idle::Fade>,
+    pub peek_swap: Option<super::clock::Instant>,
+    /// The start page: the recent card whose menu is open, and where
+    /// (board Idle 02 B); the card under the pointer.
+    pub recent_menu: Option<(usize, (f32, f32))>,
+    pub recent_hover: Option<usize>,
+    /// The next folder opened picks its image as before, never idle (a
+    /// folder named on the command line).
+    pub pick_first: bool,
     pub open: bool,
     pub drawer_run: Option<DrawerRun>,
     /// Expanded groups (subjects / folders).
@@ -2237,6 +2251,12 @@ impl VoxelBase {
         let peek_path = e.path.clone();
         let mut row = ui::hit(SharedId(format!("file-{tag}")))
             .group(SharedString::from(format!("file-{tag}")))
+            // Idle: the row under the pointer shows its card (Idle 01 A).
+            .when(self.idle(), |r| {
+                r.on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    this.peek_row(&peek_path, *over, cx)
+                }))
+            })
             .min_h(px(32.0))
             .px(px(10.0))
             .flex()
@@ -2424,32 +2444,7 @@ impl VoxelBase {
                         .px(px(4.0))
                         .flex()
                         .items_center()
-                        .gap(px(4.0))
-                        .rounded(px(3.0))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(ca(INK, 0.08)))
-                        .when(self.unsaved(), |d| {
-                            d.child(
-                                ui::field(vb_app::dots::DotField::row([vb_app::dots::Ink::Live]))
-                                    .dot(5.0),
-                            )
-                        })
-                        .child(ui::mono(n.to_string(), 9.0).text_color(ca(INK, 0.6)))
-                        .child(ui::icon_rotated(
-                            "chev",
-                            9.0,
-                            ca(INK, 0.6),
-                            if open { std::f32::consts::FRAC_PI_2 } else { 0.0 },
-                        ))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(root) = this.nav.ws.as_ref().map(|w| w.root.clone())
-                                && !this.nav.subs_open.remove(&root)
-                            {
-                                this.nav.subs_open.insert(root);
-                            }
-                            cx.notify();
-                        })),
+                        .child(ui::field(vb_app::dots::DotField::row([vb_app::dots::Ink::Live])).dot(5.0)),
                 )
             })
             // The secondary menu: ⋯ on hover (and on the open row).
@@ -2521,11 +2516,6 @@ impl VoxelBase {
                         }),
                 );
             }
-        }
-        if let Some(p) = opening {
-            // Dot progress bar while converting into the brick cache.
-            let n = 24;
-            row = row.pb(px(6.0)).child(ui::dot_bar(p, n, 5.0).gap(3.0));
         }
         if let Some(issue) = issue.filter(|_| !current) {
             let sentence = issue.sentence();
@@ -2645,6 +2635,8 @@ impl VoxelBase {
             }
             if this.image_path.as_deref() != Some(path.as_path()) {
                 this.nav.open_alone = this.viewer.subjects.is_some();
+                // Into the current block, under what is laid on it (02 A).
+                this.nav.keep_base = this.image_path.is_some() && !this.viewer.mesh_only;
                 this.request_open(path.clone(), SegChoice::Default, cx);
             } else if let Some(s) = &mut this.viewer.subjects
                 && !s.side.is_empty()

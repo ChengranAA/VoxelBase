@@ -7071,6 +7071,7 @@ dependencies = [
  "dicom-object",
  "dicom-pixeldata",
  "env_logger",
+ "flate2",
  "gpui",
  "image",
  "log",

@@ -554,6 +554,37 @@ pub const CARD_NAME: Spec = Spec {
     trigger: "pointer over the image card's name (board NameRow, A + M1)",
 };
 
+/// The CORTEX card's label list opening in the card (board SegLayer
+/// 03′ A2): its height springs out a little past and back, pushing the
+/// rows below down; the labels come in one after another; it closes on
+/// LEAVE, the labels first.
+pub const LABEL_LIST: Spec = Spec {
+    id: "label.list",
+    role: Role::Respond,
+    shape: Shape::Curve(crate::ease::SPRING_OUT),
+    beats: crate::ease::SPRING_OUT.beats,
+    looping: false,
+    props: "label list: height 0>H on SPRING_OUT (about 3 % past); rows below dy with it; labels o 0>1, dy 4>0 px, STAGGER apart, from 0.4; closing on LEAVE in half the length, the labels first; ▾ turns to ▴",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "a click on LABEL in the CORTEX card",
+};
+
+/// A file dragged over a view (board SegLayer 04 A): the drop zone, a
+/// dashed frame and what dropping does, comes in on a spring; the
+/// crosshair stays where it is meanwhile.
+pub const DROP_TARGET: Spec = Spec {
+    id: "drop.target",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: SETTLE.beats,
+    looping: false,
+    props: "drop zone over the view under the pointer: o 0>1, inset 16>10 px, the words dy 4>0 px; leaving or dropping on the same spring back",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "a file dragged from the list, WORKSPACE or the Finder over a view",
+};
+
 pub const READOUT_GLOW: Spec = Spec {
     id: "readout.glow",
     role: Role::Respond,
@@ -579,6 +610,191 @@ pub const FOLDER_STEP: Spec = Spec {
     interrupt: Interrupt::Reverse,
     reduced: Reduced::End,
     trigger: "a double click on a folder's or a subject's name, ‹ or Esc",
+};
+
+/// A layer row picked up in LAYERS to hang under another (board
+/// ThreshOn 02): it lifts off, its place dims.
+pub const NEST_LIFT: Spec = Spec {
+    id: "nest.lift",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: 2.0 * S,
+    looping: false,
+    props: "LAYERS row picked up: a lifted copy at the pointer (shadow o 0>1); its place o 1>0.3, a hung row's place a dashed slot",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "a layer row (or a hung row) pressed and moved",
+};
+
+pub const NEST_SLOT: Spec = Spec {
+    id: "nest.slot",
+    role: Role::Respond,
+    shape: Shape::Curve(crate::ease::SPRING_OUT),
+    beats: crate::ease::SPRING_OUT.beats,
+    looping: false,
+    props: "the row a carried layer would hang under: border o 0>0.6; a dashed 24 px slot opens under it, the rows below move down; closing back the same way",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "a carried layer row over another layer row",
+};
+
+pub const NEST_SETTLE: Spec = Spec {
+    id: "nest.settle",
+    role: Role::Move,
+    shape: Shape::Curve(GLIDE),
+    beats: GLIDE.beats,
+    looping: false,
+    props: "dropped in: the row indents 0>22 px, height 28>24; pulled out, in place: indent 22>0, height 24>28 (the rows below move 4 px); “on …” on the row above o 0>1 or 1>0",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a layer dropped on another, or a hung layer pulled out (dragged, or its cut button)",
+};
+
+pub const NEST_LINE: Spec = Spec {
+    id: "nest.line",
+    role: Role::Enter,
+    shape: Shape::Curve(SETTLE),
+    beats: 4.0 * S,
+    looping: false,
+    props: "the thin line from the row above down to the hung row: scaleY 0>1, from 1/8 beat",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a layer hung under another",
+};
+
+pub const NEST_CUT: Spec = Spec {
+    id: "nest.cut",
+    role: Role::Enter,
+    shape: Shape::Curve(SETTLE),
+    beats: SETTLE.beats,
+    looping: false,
+    props: "the views: the look before o 1>0 while the look after o 0>1 (voxels cut away fade out, put back fade in)",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a layer hung under another or taken out",
+};
+
+pub const FRAME_GLIDE: Spec = Spec {
+    id: "frame.glide",
+    role: Role::Move,
+    shape: Shape::Curve(GLIDE),
+    beats: 4.0 * S,
+    looping: false,
+    props: "frame pair list: the lit frame name slides to the new one, the link line with it",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: ", . or a click on a frame name in the frame pair list (board ThreshOn 03 A)",
+};
+
+/// The region pointer opening (board Pointer 06′ A): twelve dots open
+/// round the pointer and close onto it, the name tag coming out of them.
+pub const POINT_RING: Spec = Spec {
+    id: "point.ring",
+    role: Role::Respond,
+    shape: Shape::Custom("12 dots out to r 16 px in 80 ms on SPRING_OUT, back to the point in 100 ms on SETTLE"),
+    beats: 5.0 * S,
+    looping: false,
+    props: "ring of 12 dots: r 0>16>0 px, o 1>0 while closing; the tag and the region edge start as it closes",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::Off,
+    trigger: "⌥ pressed over a slice when the place can be named",
+};
+
+/// The pointer cannot say where this is (board Pointer 06′ B, chosen):
+/// the ring opens, shakes once, half closes and fades; a hollow ring is
+/// left, and the reason shows once.
+pub const POINT_SHAKE: Spec = Spec {
+    id: "point.shake",
+    role: Role::Respond,
+    shape: Shape::Custom("open 80 ms SPRING_OUT; x −3 / +3 / −2 / 0 px over 150 ms, linear; r 16>8 px and o 1>0 in 100 ms"),
+    beats: 8.0 * S,
+    looping: false,
+    props: "ring: open, shake, half close and fade; hollow ring 16 px stays while ⌥ is held; reason card o 0>1 120 ms, 1.6 s, o 1>0 120 ms (once per file)",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::Off,
+    trigger: "⌥ pressed where no source can name the place (space unknown, no atlas)",
+};
+
+/// The name tag by the pointer (board Pointer 06 point.tag).
+pub const POINT_TAG: Spec = Spec {
+    id: "point.tag",
+    role: Role::Enter,
+    shape: Shape::Curve(SETTLE),
+    beats: 3.0 * S,
+    looping: false,
+    props: "name tag: o 0>1, slides 4 px out from the pointer; follows the pointer unanimated; leaves in 90 ms",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "the pointer opened (⌥ held or latched)",
+};
+
+/// Another region under the pointer: the name changes (point.swap).
+pub const POINT_SWAP: Spec = Spec {
+    id: "point.swap",
+    role: Role::Respond,
+    shape: Shape::Curve(SETTLE),
+    beats: 3.0 * S,
+    looping: false,
+    props: "tag name: the new one o 0>1, dy 4>0 px; a region crossed in under 60 ms shows no name",
+    interrupt: Interrupt::Restart,
+    reduced: Reduced::End,
+    trigger: "the pointer enters another region",
+};
+
+/// A region's edge drawn on the slices (point.edge).
+pub const POINT_EDGE: Spec = Spec {
+    id: "point.edge",
+    role: Role::Enter,
+    shape: Shape::Curve(SETTLE),
+    beats: 6.0 * S,
+    looping: false,
+    props: "white 1 px edge of the region on the slices: o 0>0.9; dashed for the nearest region outside every region",
+    interrupt: Interrupt::Restart,
+    reduced: Reduced::End,
+    trigger: "a region under the pointer, or reached from ⌘K",
+};
+
+/// ⌘K ↵ on a region: the crosshair glides to its innermost point
+/// (point.go), the region washes white, then only its edge stays.
+pub const POINT_GO: Spec = Spec {
+    id: "point.go",
+    role: Role::Move,
+    shape: Shape::Curve(GLIDE),
+    beats: 8.0 * S,
+    looping: false,
+    props: "crosshair to the region's innermost point, 200–420 ms by distance; then a 0.10 white wash 0.6 s and the edge 2 s",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "↵ (⇧↵ the other side) on a region in ⌘K",
+};
+
+/// The readout's REGION row arriving, and its sources list opening
+/// (board Pointer 06‴ B, list A): the card grows on SPRING_OUT and pushes
+/// the tabs and page down as one block; the rows rise one after another;
+/// closing on LEAVE, the words first.
+pub const REGION_ROW: Spec = Spec {
+    id: "region.row",
+    role: Role::Respond,
+    shape: Shape::Curve(crate::ease::SPRING_OUT),
+    beats: crate::ease::SPRING_OUT.beats,
+    looping: false,
+    props: "readout: height +26 px (REGION) or +rows × 23 px (sources) on SPRING_OUT; rows o 0>1, dy 6>0 px, STAGGER apart; closing on LEAVE in half the length",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "the first atlas arrives; a click on REGION",
+};
+
+/// The workspace menu turning to its atlas page (board Pointer 05‴ A).
+pub const ATLAS_PAGE: Spec = Spec {
+    id: "atlas.page",
+    role: Role::Move,
+    shape: Shape::Curve(GLIDE),
+    beats: 6.0 * S,
+    looping: false,
+    props: "menu content x 0>−w, the atlas page x w>0; the float's width 260>400 with it",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "a click on Atlases › in the workspace menu; ‹ or Esc back",
 };
 
 /// Every animation in the interface.
@@ -614,6 +830,7 @@ pub const CATALOG: &[Spec] = &[
     SWAP_GLIDE,
     SWAP_RETURN,
     D3_FOLD,
+    THRESH_MORE,
     COLUMN_FOLD,
     COLUMN_HANDLE,
     VIEW3D_GLIDE,
@@ -622,6 +839,20 @@ pub const CATALOG: &[Spec] = &[
     DROP_TARGET,
     READOUT_GLOW,
     FOLDER_STEP,
+    NEST_LIFT,
+    NEST_SLOT,
+    NEST_SETTLE,
+    NEST_LINE,
+    NEST_CUT,
+    FRAME_GLIDE,
+    POINT_RING,
+    POINT_SHAKE,
+    POINT_TAG,
+    POINT_SWAP,
+    POINT_EDGE,
+    POINT_GO,
+    REGION_ROW,
+    ATLAS_PAGE,
 ];
 
 /// The card with this id.

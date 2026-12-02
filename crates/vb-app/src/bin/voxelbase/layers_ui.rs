@@ -697,6 +697,87 @@ impl VoxelBase {
                 )
             }),
         );
+        // The segmentation, a row like the others (board SegLayer 01 A):
+        // the eye hides it (L's OFF: kept in memory, a brush shows it
+        // again); FILL / LINE at the row's end switches the look.
+        if self.has_labels() {
+            let show = self.seg_show();
+            let visible = show != SegShow::Off;
+            let name = self
+                .labels_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map_or_else(
+                    || self.tr("分割", "Segmentation").to_string(),
+                    |n| n.to_string_lossy().to_string(),
+                );
+            let word = match show {
+                SegShow::Fill => "fill",
+                SegShow::Outline => "line",
+                SegShow::Off => "off",
+            };
+            let look = ui::hit("layer-seg-look")
+                .w(px(32.0))
+                .h(px(20.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.0))
+                .cursor_pointer()
+                .text_color(c(if visible { TEXT_2 } else { TEXT_4 }))
+                .hover(|s| s.bg(line(0.10)).text_color(c(TEXT)))
+                .child(ui::mono(word, 9.0))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let next = match show {
+                        SegShow::Fill => SegShow::Outline,
+                        _ => SegShow::Fill,
+                    };
+                    this.set_seg_show(next, cx);
+                }));
+            let eye = ui::hit("layer-seg-eye")
+                .size(px(20.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(
+                    div()
+                        .size(px(7.0))
+                        .rounded(px(3.5))
+                        .border_1()
+                        .border_color(c(TEXT))
+                        .when(visible, |d| d.bg(c(TEXT))),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let next = match (visible, this.viewer.label_outline) {
+                        (true, _) => SegShow::Off,
+                        (false, true) => SegShow::Outline,
+                        (false, false) => SegShow::Fill,
+                    };
+                    this.set_seg_show(next, cx);
+                }));
+            table = table.child(
+                row(
+                    "layer-seg".into(),
+                    name,
+                    "seg",
+                    div().bg(gpui::linear_gradient(
+                        90.0,
+                        gpui::linear_color_stop(c(0x4D8DFF), 0.0),
+                        gpui::linear_color_stop(c(0xE5D33A), 1.0),
+                    )),
+                    false,
+                    None,
+                )
+                .when(!visible, |d| d.text_color(c(TEXT_3)))
+                .child(look)
+                .child(eye),
+            );
+        }
         for (k, l) in v.overlays.iter().enumerate() {
             let on = k == v.current_overlay;
             let lo = rgb(l.style.map.color(true, 0.3));

@@ -30,6 +30,39 @@ pub struct VertexMap {
     pub values: Vec<f32>,
     /// Robust range (2nd..98th percentile).
     pub range: (f32, f32),
+    /// A time series (multi-frame .mgh, multi-array func.gii): every
+    /// frame; `values` is the one shown (board SurfaceData 03 A).
+    pub frames: Vec<Vec<f32>>,
+    /// The frame shown.
+    pub frame: usize,
+    /// A statistic is drawn where |value| reaches this (board SurfaceData
+    /// 01 A: the same threshold as a volume layer).
+    pub threshold: f32,
+    /// The largest |value|: the top of the ramp.
+    pub peak: f32,
+    pub visible: bool,
+}
+
+impl VertexMap {
+    /// Show frame `t` (clamped); returns whether it changed.
+    pub fn set_frame(&mut self, t: usize) -> bool {
+        let t = t.min(self.frames.len().saturating_sub(1));
+        if self.frames.is_empty() || t == self.frame {
+            return false;
+        }
+        self.values = self.frames[t].clone();
+        self.frame = t;
+        true
+    }
+}
+
+/// A region of a surface (FreeSurfer `.label`): drawn as its outline.
+#[derive(Debug, Clone)]
+pub struct Roi {
+    pub name: String,
+    pub inside: Vec<bool>,
+    pub edge: Vec<bool>,
+    pub visible: bool,
 }
 
 /// A per-vertex annotation: a colour per vertex.
@@ -58,6 +91,15 @@ pub struct MeshLayer {
     pub needs_align: bool,
     pub align: Option<Align>,
     pub map: Option<VertexMap>,
+    /// Statistics laid on (not curv, thickness…), the last on top; each
+    /// drawn over the surface's colouring where it passes its threshold
+    /// (board SurfaceData 01 A).
+    pub stats: Vec<VertexMap>,
+    /// The statistics drawn (FS COLOR is STAT, or not a FreeSurfer
+    /// surface).
+    pub stats_shown: bool,
+    /// Regions (`.label`), drawn as white outlines.
+    pub rois: Vec<Roi>,
     pub annotation: Option<Annotation>,
     /// ON SURFACE: an image layer sampled at each vertex, as colours
     /// (None: below threshold, the surface shows through).
@@ -461,6 +503,64 @@ impl MeshLayer {
             name,
             range: (at(0.02), at(0.98)),
             values,
+            frames,
+            frame: 0,
+            threshold,
+            peak,
+            visible: true,
+        };
+        if geometry {
+            self.map = Some(map);
+        } else {
+            self.stats.retain(|s| s.name != map.name);
+            self.stats.push(map);
+        }
+        Ok(())
+    }
+
+    /// Attach a FreeSurfer `.label` (vertex number, x, y, z, value per
+    /// line) as a region, drawn as its outline.
+    pub fn load_roi(&mut self, path: &Path) -> Result<(), String> {
+        let n = self.vertices();
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let bad = || format!("{}: not a FreeSurfer label", path.display());
+        let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+        let count: usize = lines.next().and_then(|l| l.trim().parse().ok()).ok_or_else(bad)?;
+        let mut inside = vec![false; n];
+        for l in lines.take(count) {
+            let v: usize = l
+                .split_whitespace()
+                .next()
+                .and_then(|w| w.parse().ok())
+                .ok_or_else(bad)?;
+            if v >= n {
+                return Err(crate::i18n::tr(
+                    "这个标签的顶点超出了表面。",
+                    "This label's vertices are not on the surface.",
+                )
+                .to_owned());
+            }
+            inside[v] = true;
+        }
+        // The outline: inside vertices with a neighbour outside.
+        let mut edge = vec![false; n];
+        for t in self.chunk.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| i as usize);
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                if inside[p] != inside[q] {
+                    edge[if inside[p] { p } else { q }] = true;
+                }
+            }
+        }
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        self.rois.retain(|r| r.name != name);
+        self.rois.push(Roi {
+            name,
+            inside,
+            edge,
+            visible: true,
         });
         Ok(())
     }
@@ -523,8 +623,8 @@ impl MeshLayer {
         self.chunk.positions.len()
     }
 
-    /// Vertex colour for the 3D view: annotation, else map, else shaded
-    /// grey.
+    /// Vertex colour for the 3D view: a region's outline white; else the
+    /// top statistic that passes its threshold; else the colouring below.
     pub fn vertex_color(&self, i: usize) -> [u8; 3] {
         if self.rois.iter().any(|r| r.visible && r.edge[i]) {
             return [0xF4, 0xF4, 0xF4];
@@ -582,6 +682,63 @@ impl MeshLayer {
         }
         [0xC8, 0xC8, 0xC8]
     }
+}
+
+/// What a row of surface maps in LAYERS holds (board SurfaceData 01 A):
+/// one statistic or region, the two hemispheres' namesakes together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapGroup {
+    /// `sig.mgh` for lh.sig.mgh + rh.sig.mgh; the file name when alone.
+    pub key: String,
+    /// `lh.sig.mgh → lh.pial`, or `sig.mgh → pial` for both hemispheres.
+    pub title: String,
+    pub roi: bool,
+    /// (mesh, statistic or region) of each member.
+    pub members: Vec<(usize, usize)>,
+    pub visible: bool,
+}
+
+/// A map's name without its hemisphere (`lh.sig.mgh` → `sig.mgh`).
+pub fn without_hemi(name: &str) -> String {
+    let n = name
+        .strip_prefix("lh.")
+        .or_else(|| name.strip_prefix("rh."))
+        .unwrap_or(name);
+    n.replace("hemi-L_", "").replace("hemi-R_", "")
+}
+
+/// The surface maps of `meshes`, grouped across hemispheres, statistics
+/// first, in the order they came.
+pub fn map_groups(meshes: &[MeshLayer]) -> Vec<MapGroup> {
+    let mut out: Vec<MapGroup> = Vec::new();
+    for roi in [false, true] {
+        for (k, m) in meshes.iter().enumerate() {
+            let names: Vec<(String, bool)> = if roi {
+                m.rois.iter().map(|r| (r.name.clone(), r.visible)).collect()
+            } else {
+                m.stats.iter().map(|s| (s.name.clone(), s.visible)).collect()
+            };
+            for (j, (name, visible)) in names.into_iter().enumerate() {
+                let key = without_hemi(&name);
+                match out.iter_mut().find(|g| g.roi == roi && g.key == key) {
+                    Some(g) => {
+                        g.members.push((k, j));
+                        g.visible |= visible;
+                        let host = without_hemi(&m.name);
+                        g.title = format!("{key} → {host}");
+                    }
+                    None => out.push(MapGroup {
+                        key,
+                        title: format!("{name} → {}", m.name),
+                        roi,
+                        members: vec![(k, j)],
+                        visible,
+                    }),
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Hemisphere and kind of a FreeSurfer surface name (`lh.white` →
@@ -823,6 +980,10 @@ mod tests {
         let dl = dir.join("a.dlabel.nii");
         crate::cifti::write_test(&dl, [0.0, 2.0, 0.0]);
         m.load_annotation(&dl).unwrap();
+        // A statistic over its threshold covers the regions; hidden, the
+        // regions show.
+        assert_ne!(m.vertex_color(2), [255, 0, 0]);
+        m.stats[0].visible = false;
         assert_eq!(m.vertex_color(2), [255, 0, 0]);
         assert_eq!(m.vertex_color(0), [0x80, 0x80, 0x80]);
         std::fs::remove_dir_all(&dir).ok();

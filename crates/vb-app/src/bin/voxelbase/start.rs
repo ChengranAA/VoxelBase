@@ -586,6 +586,20 @@ impl VoxelBase {
             .gap(px(8.0));
         for (k, r) in self.recents.iter().enumerate() {
             let p = r.path.clone();
+            // Older cards are dimmer (board Idle 05 A): past the short
+            // clock, then in the long clock's last month; under the
+            // pointer, the time says how long it is still kept.
+            let fade = vb_app::recent::fade(r.when, now);
+            let when = if fade > 0 && self.nav.recent_hover == Some(k) {
+                let n = vb_app::recent::days_left(r.when, now);
+                if vb_app::i18n::english() {
+                    format!("kept {n} more days")
+                } else {
+                    format!("还会记住 {n} 天")
+                }
+            } else {
+                ago_short(r.when, now)
+            };
             list = list.child(
                 ui::hit(SharedId(format!("recent-{k}")))
                     .opacity(match fade {

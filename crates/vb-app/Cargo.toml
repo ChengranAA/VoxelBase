@@ -12,6 +12,7 @@ gui = ["dep:gpui", "dep:image", "dep:env_logger", "dep:log", "dep:x11rb", "dep:w
 
 [dependencies]
 vb-core.workspace = true
+flate2.workspace = true
 vb-render = { path = "../vb-render" }
 vb-mesh = { path = "../vb-mesh", features = ["gpu"] }
 rayon.workspace = true

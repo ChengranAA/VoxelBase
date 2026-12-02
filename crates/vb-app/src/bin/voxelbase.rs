@@ -43,6 +43,10 @@ mod motion;
 mod nav;
 #[path = "voxelbase/palette.rs"]
 mod palette;
+#[path = "voxelbase/pointer_ui.rs"]
+mod pointer_ui;
+#[path = "voxelbase/recent_ui.rs"]
+mod recent_ui;
 #[path = "voxelbase/rows.rs"]
 mod rows;
 #[path = "voxelbase/screenshot.rs"]
@@ -1274,6 +1278,11 @@ impl VoxelBase {
         // Input finishes arriving rows (row.arrive, rule M6).
         self.nav.arrived = None;
         if self.workspace_modal() {
+            // Esc on the atlas page goes back to the menu (05‴ A).
+            if e.keystroke.key == "escape" && self.workspace_menu_open && self.regions.page {
+                self.atlas_page_open(false);
+                return true;
+            }
             if e.keystroke.key == "escape" {
                 self.workspace_menu_open = false;
                 self.workspace_menu_hover = None;
@@ -1324,6 +1333,9 @@ impl VoxelBase {
                 }
                 _ => {}
             }
+        }
+        if e.keystroke.key == "escape" && self.pointer_escape() {
+            return true;
         }
         if e.keystroke.key == "escape" && self.desk_back(cx) {
             return true;
@@ -1399,6 +1411,17 @@ impl VoxelBase {
                 } else {
                     self.open_file_prompt(cx);
                 }
+                return true;
+            }
+            // The recent card under the pointer: ⌫ takes it off the list,
+            // ⇧⌫ forgets the folder too (board Idle 02 B).
+            (false, "backspace")
+                if self.start
+                    && self.nav.ws.is_none()
+                    && let Some(k) = self.nav.recent_hover =>
+            {
+                let forget = m.shift && self.recents.get(k).is_some_and(|r| r.path.is_dir());
+                self.drop_recent(k, forget, cx);
                 return true;
             }
             (true, k) if self.start && k.len() == 1 && k.as_bytes()[0].is_ascii_digit() => {
@@ -5145,6 +5168,11 @@ impl VoxelBase {
                     .into_any_element();
                 grid = grid.child(hover(4, lit(4, "label", name).col_span(2)));
                 card = card.child(grid);
+                // REGION: what the atlases call this place, its own row
+                // under LABEL (board Pointer 05′, 06‴ B).
+                if let Some(rows) = self.region_rows(w, cx) {
+                    card = card.child(rows);
+                }
                 // Only once layers are on: without them the row would
                 // only ever say "none" (board Walk 02).
                 if let Some(f) = v.layer_field() {
@@ -6169,6 +6197,7 @@ impl VoxelBase {
                 })
                 .when(show_from, |d| d.children(from.map(|w| self.view3d_from(w, cx))))
                 .child(div().flex_1())
+                .when(active && plane.is_some(), |d| d.children(self.pointer_chip(cx)))
                 .when(show_scale, |d| {
                     d.child(on_hover(self.zoom_scale(i, three_d, cx)))
                 })
@@ -6347,38 +6376,24 @@ impl VoxelBase {
                     }
                     return;
                 }
-            }
-        };
-        let btn = |id: String, t: &'static str| {
-            ui::probe_button(div(), id.clone())
-                .id(SharedId(id))
-                .w(px(16.0))
-                .h(px(16.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(3.0))
-                .text_color(c(TEXT_2))
-                .cursor_pointer()
-                .hover(|s| s.bg(line(0.08)).text_color(c(TEXT)))
-                .child(t)
-        };
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(3.0))
-            .child(btn(format!("zo-{i}"), "−").on_click(Self::act(cx, step(-1))))
-            .child(
-                ui::field(vb_app::dots::DotField::scale(
-                    6,
-                    lit,
-                    vb_app::dots::Ink::Faint(0.18),
-                ))
-                .dot(3.0)
-                .gap(2.0),
-            )
-            .child(btn(format!("zi-{i}"), "+").on_click(Self::act(cx, step(1))))
+                let target = steps[k];
+                for _ in 0..2 * n {
+                    let z = if three_d { v.surface.zoom() } else { v.zoom };
+                    if (z - target).abs() <= target * 1e-3 {
+                        break;
+                    }
+                    let dir = if z < target { 1 } else { -1 };
+                    if three_d {
+                        v.surface.zoom_step(dir)
+                    } else {
+                        v.zoom_step(dir)
+                    }
+                }
+            },
+            cx,
+        );
+        // The strip keeps its 8 px gap before the (empty) number column.
+        div().flex_none().w(px(w + 8.0)).flex().items_center().child(strip)
     }
 
     /// FIT: back to the whole slice (paper while already there).
@@ -6553,6 +6568,16 @@ impl Render for VoxelBase {
             self.folder_seen = self.nav.inside.clone();
         }
         let swapping = self.swap_tick();
+        // A carried layer row let go outside the window: nothing lands.
+        if self.layer_carry.is_some() && !cx.has_active_drag() {
+            self.layer_carry = None;
+        }
+        let hanging = self.thresh_tick();
+        if !self.regions_started {
+            self.regions_started = true;
+            self.regions_init(cx);
+        }
+        let pointing = self.regions_tick(window);
         self.swap_trace();
         if (self.image_rows.moving()
             || self.layout_bar.moving()
@@ -7050,6 +7075,16 @@ impl Render for VoxelBase {
                         return;
                     }
                     let (x, y) = Self::device_pos(window, e.position);
+                    // CORTEX's eyedropper: the label under the pointer is
+                    // layered (board SegLayer 03 C).
+                    if this.cortex_dropper
+                        && let Some(v) = this.viewer.world_at_pixel(&this.layout(), x, y)
+                    {
+                        let label = this.viewer.seg.labels.get(v);
+                        this.cortex_drop(label, cx);
+                        this.changed(cx);
+                        return;
+                    }
                     // ⌘-click puts the InstaCorr seed (a plain click only moves
                     // the crosshair).
                     if e.modifiers.platform
@@ -7345,6 +7380,16 @@ impl Render for VoxelBase {
                     }
                 }
             }))
+            .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, window, cx| {
+                // ⌥ alone: the region pointer (board Pointer 06″ A).
+                if !this.workspace_modal()
+                    && this.palette.is_none()
+                    && this.composing.is_none()
+                    && this.renaming.is_none()
+                {
+                    this.alt_changed(&e.modifiers, window, cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _window, cx| {
                 this.motion.input();
                 let key = e.keystroke.key.as_str();
@@ -7502,6 +7547,7 @@ impl Render for VoxelBase {
             })
             .children(self.guard_card(&layout, cx))
             .children(self.quick_overlay(window, cx))
+            .children(self.pointer_overlay(window))
             .children(self.palette_overlay(&layout, cx))
             .children(self.text_input(cx))
             .children(self.wordmark_glide(&layout))

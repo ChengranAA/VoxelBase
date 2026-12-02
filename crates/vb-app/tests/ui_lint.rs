@@ -719,6 +719,8 @@ impl App {
                 .env("VOXELBASE_CACHE", dir.join("cache"))
                 .env("VOXELBASE_PROBE", &probe)
                 .env("VOXELBASE_REDUCED_MOTION", "1")
+                // A panic in the app shows where it came from.
+                .env("RUST_BACKTRACE", "1")
                 .envs(env.iter().copied())
                 .env_remove("WAYLAND_DISPLAY")
                 .stdout(Stdio::null())
@@ -869,6 +871,10 @@ impl App {
         let d = self.settle();
         let mut out = lint(&d, ctx);
         let shot = self.capture();
+        // A tooltip can come between the dump and the picture (the pointer
+        // left resting on a row that just arrived under it): the pixels are
+        // checked against what was there when they were taken.
+        let d = self.settle();
         out.extend(lint_pixels(&d, &shot, ctx));
         out.extend(lint_room(&d, &shot, ctx));
         out
@@ -1226,14 +1232,24 @@ fn a_small_start_window_keeps_its_open_buttons() {
     app.settle();
     let mut problems = Vec::new();
     for (width, height) in [(400, 420), (660, 620), (880, 500)] {
-        let d = app.after(|a| a.resize(width, height));
+        let small = |d: &Dump| {
+            d.of("Region").any(|p| p.id == "start-left")
+                && !d
+                    .of("Region")
+                    .any(|p| p.id == "compact-screen" || p.id == "start-footer")
+                && !d.panels().any(|p| p.id == "start-recent")
+        };
+        let mut d = app.after(|a| a.resize(width, height));
+        // Under the whole suite the new size can take a few frames.
+        for _ in 0..10 {
+            if small(&d) {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
         let ctx = format!("small start {width}x{height}");
         problems.extend(lint(&d, &ctx));
-        if !d.of("Region").any(|p| p.id == "start-left")
-            || d.of("Region")
-                .any(|p| p.id == "compact-screen" || p.id == "start-footer")
-            || d.panels().any(|p| p.id == "start-recent")
-        {
+        if !small(&d) {
             problems.push(format!(
                 "{ctx}: expected the start layout with details hidden"
             ));
@@ -1815,16 +1831,28 @@ fn layers_and_clusters() {
                         // The large frame's strip dropped anywhere on the
                         // column (SwapColumn 01): back in its place there,
                         // the view it replaced large again.
-                        let big = frame(&after, "frame-1");
-                        let column = frame(&after, "frame-2");
-                        if let (Some(big), Some(col)) = (big, column) {
-                            let back = app.after(|a| {
+                        // From where the frames rest after the swap; once
+                        // more if the drop did not take (the whole suite
+                        // can be slow to start a drag).
+                        let mut back = app.settle();
+                        for _ in 0..2 {
+                            let (Some(big), Some(col)) =
+                                (frame(&back, "frame-1"), frame(&back, "frame-2"))
+                            else {
+                                break;
+                            };
+                            back = app.after(|a| {
                                 a.drag(
                                     (big.x + 40.0, big.y + 12.0),
                                     (col.x + col.w * 0.5, col.y + col.h - 6.0),
                                 );
                                 a.rest();
                             });
+                            if largest(&back).is_some_and(|(id, _)| id == before) {
+                                break;
+                            }
+                        }
+                        {
                             problems.extend(lint(&back, &format!("{ctx} · back to the column")));
                             match largest(&back) {
                                 Some((id, _)) if id == before => {}
@@ -4618,4 +4646,131 @@ fn folders_gallery() {
         }
         drop(app);
     }
+}
+
+#[test]
+fn a_folder_opened_the_first_time_waits() {
+    if !enabled() {
+        return;
+    }
+    // Board Idle: a folder of several images, never opened, opens with no
+    // image (01); the file under the pointer shows its card (01 A); the
+    // start page's card takes the right button (02 B).
+    let fixture = scratch("idle-fixture");
+    let root = fixture.join("ds-idle");
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    for sub in ["01", "02"] {
+        let anat = root.join(format!("sub-{sub}/anat"));
+        std::fs::create_dir_all(&anat).unwrap();
+        vb_core::nifti::write_volume(anat.join(format!("sub-{sub}_T1w.nii.gz")), &img).unwrap();
+        std::fs::write(
+            anat.join(format!("sub-{sub}_T1w.json")),
+            r#"{"MagneticFieldStrength": 7, "PulseSequenceType": "MP2RAGE", "RepetitionTime": 5.0}"#,
+        )
+        .unwrap();
+    }
+    std::fs::write(root.join("dataset_description.json"), r#"{"Name": "A high resolution 7-Tesla resting-state fMRI test-retest dataset with cognitive and physiological measures", "BIDSVersion": "1.8.0"}"#).unwrap();
+    let gallery = std::env::var_os("VB_GALLERY").map(PathBuf::from);
+    let mut problems = Vec::new();
+    for (size, lang) in sizes([(1440, 900), (1024, 700)])
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let ctx = format!("idle {}x{} {lang}", size.0, size.1);
+        let dir = scratch_lang(&format!("idle-{}x{}", size.0, size.1), lang);
+        vb_app::recent::touch(&dir.join("config/recent.json"), &root, vb_app::now_secs()).unwrap();
+        let app = App::launch(size, &[], &dir);
+        let mut d = app.settle();
+        // The recent cards come once the list is read; a cold first
+        // launch can take a few rests.
+        for _ in 0..20 {
+            if d.button("recent-0").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        // The right button on the recent card: two choices.
+        let Some(card) = d.button("recent-0").map(|p| p.b) else {
+            problems.push(format!("{ctx}: no recent folder on the start page"));
+            continue;
+        };
+        let (x, y) = card.centre();
+        let m = app.after(|a| {
+            a.move_to(x, y);
+            a.xdotool(&["click", "3"]);
+        });
+        if m.of("Float").all(|p| p.id != "recent-menu") {
+            problems.push(format!("{ctx}: the right button opened no menu on the recent card"));
+        }
+        for id in ["recent-remove", "recent-forget"] {
+            if m.button(id).is_none() {
+                problems.push(format!("{ctx}: no {id} in the recent card's menu"));
+            }
+        }
+        problems.extend(lint(&m, &format!("{ctx} · recent menu")));
+        app.after(|a| {
+            a.click(4.0, size.1 as f32 / 2.0);
+            a.rest();
+        });
+        // Opened: no image, FILES open, the overview.
+        let mut d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        for _ in 0..40 {
+            if d.panels().any(|p| p.id == "idle") && d.of("Button").any(|p| p.id.starts_with("grp-")) {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        if !d.panels().any(|p| p.id == "idle") {
+            problems.push(format!("{ctx}: the folder did not open idle"));
+            continue;
+        }
+        problems.extend(lint(&d, &format!("{ctx} · idle")));
+        // A long title wraps above its counts; the dots keep under them.
+        let count = d.of("Clip").find(|p| p.id == "idle-count").map(|p| p.b);
+        let dots = d.panels().find(|p| p.id == "idle-dots").map(|p| p.b);
+        match (count, dots) {
+            (Some(c), Some(o)) if o.y < c.y + c.h => problems.push(format!(
+                "{ctx}: the idle dots ({:.0}) overlap the counts ({:.0}–{:.0})",
+                o.y,
+                c.y,
+                c.y + c.h
+            )),
+            (Some(_), Some(_)) => {}
+            _ => problems.push(format!("{ctx}: no idle counts or dots")),
+        }
+        if let Some(out) = &gallery {
+            std::fs::create_dir_all(out).unwrap();
+            app.capture()
+                .save_png(out.join(format!("idle-{}x{}-{lang}.png", size.0, size.1)))
+                .unwrap();
+        }
+        // Subjects start folded: unfold the first.
+        let fold = d.of("Button").find(|p| p.id.starts_with("grp-fold-")).map(|p| p.b);
+        if let Some(g) = fold {
+            let (gx, gy) = g.centre();
+            d = app.after(|a| {
+                a.click(gx, gy);
+                a.rest();
+            });
+        }
+        let Some(row) = d.of("Button").find(|p| p.id.starts_with("file-")).map(|p| p.b) else {
+            problems.push(format!("{ctx}: no file row in FILES while idle"));
+            continue;
+        };
+        let mut h = app.after(|a| a.move_to(row.x + 20.0, row.y + 8.0));
+        for _ in 0..20 {
+            if h.of("Clip").any(|p| p.id == "idle-peek-name") {
+                break;
+            }
+            h = app.after(|a| a.move_to(row.x + 21.0, row.y + 8.0));
+        }
+        if !h.of("Clip").any(|p| p.id == "idle-peek-name") {
+            problems.push(format!("{ctx}: no card for the file under the pointer"));
+        }
+        problems.extend(lint(&h, &format!("{ctx} · card")));
+    }
+    report(problems);
 }

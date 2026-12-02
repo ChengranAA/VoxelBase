@@ -11,9 +11,13 @@
 //! * `sign` picks positive, negative or both tails;
 //! * `|v| >= threshold` is shown in full, coloured by where `|v|` lies
 //!   between `threshold` and `max`;
-//! * below threshold, `Edge::Hard` hides the value, `Edge::Fade` keeps it
-//!   faintly (opacity falling with the square of `|v| / threshold`) and
-//!   draws a thin light line along the edge of the supra-threshold region.
+//! * below threshold, `Edge::Hard` hides the value, `Edge::Linear` and
+//!   `Edge::Fade` keep it faintly (opacity falling with `|v| / threshold`,
+//!   or its square) and draw a thin light line along the edge of the
+//!   supra-threshold region;
+//! * `floor` starts the ramp somewhere else than the threshold (0, or a
+//!   fixed low end), and `outline` draws only the edge of what passes
+//!   (board ThreshMore).
 //!
 //! Crosshair pixels are never painted over.
 
