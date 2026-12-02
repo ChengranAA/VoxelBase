@@ -1925,6 +1925,411 @@ fn layers_and_clusters() {
 /// A DICOM folder: series grouped by study, geometry on each row, rows
 /// that cannot be opened in reference grey with one word, a SKIPPED count
 /// and a save location beside the folder.
+/// Board ThreshOn: a layer dragged onto another hangs under it and cuts
+/// it; its 切 takes it out again; two 4D maps show the frame pair list.
+#[test]
+fn a_layer_hangs_under_another() {
+    if !enabled() {
+        return;
+    }
+    use vb_core::{Affine, Dims, Volume};
+    let dir = scratch("thresh-on");
+    let image = dir.join("sub-01_T1w.nii.gz");
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &img).unwrap();
+    let dims = Dims([40, 40, 40]);
+    let affine = Affine([
+        [2.4, 0.0, 0.0, -48.0],
+        [0.0, 2.4, 0.0, -48.0],
+        [0.0, 0.0, 2.4, -48.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+    let map = |f: &dyn Fn(f32, f32, f32) -> f32| {
+        let mut v = Volume {
+            dims,
+            affine,
+            data: vec![0.0f32; dims.len()],
+        };
+        for z in 0..40u32 {
+            for y in 0..40u32 {
+                for x in 0..40u32 {
+                    v.set([x, y, z], f(x as f32, y as f32, z as f32));
+                }
+            }
+        }
+        v
+    };
+    let blob = |x: f32, y: f32, z: f32, c: [f32; 3], s: f32| {
+        (-((x - c[0]).powi(2) + (y - c[1]).powi(2) + (z - c[2]).powi(2)) / s).exp()
+    };
+    let cope = map(&|x, y, z| 2.0 + 0.1 * x + 20.0 * blob(x, y, z, [14.0, 20.0, 20.0], 30.0));
+    let zst = map(&|x, y, z| 7.0 * blob(x, y, z, [14.0, 20.0, 20.0], 18.0));
+    let cope_p = dir.join("cope1.nii.gz");
+    let z_p = dir.join("zstat1.nii.gz");
+    vb_core::nifti::write_volume(&cope_p, &cope).unwrap();
+    vb_core::nifti::write_volume(&z_p, &zst).unwrap();
+    let frames = |shift: f32| -> Vec<Volume<f32>> {
+        (0..8)
+            .map(|k| map(&|x, y, z| 6.0 * blob(x, y, z, [10.0 + 2.0 * k as f32 + shift, 20.0, 20.0], 20.0)))
+            .collect()
+    };
+    let a_p = dir.join("statA.nii.gz");
+    let b_p = dir.join("statB.nii.gz");
+    vb_core::nifti::write_series(&a_p, &frames(0.0), 1.0).unwrap();
+    vb_core::nifti::write_series(&b_p, &frames(4.0), 1.0).unwrap();
+    let gallery = std::env::var_os("VB_GALLERY").map(PathBuf::from);
+    let mut problems = Vec::new();
+    for (size, lang) in sizes([(1440, 900)])
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let run = scratch_lang(&format!("thresh-{}x{}", size.0, size.1), lang);
+        let paths = [&image, &cope_p, &z_p, &a_p, &b_p].map(|p| p.to_str().unwrap().to_string());
+        let app = App::launch(
+            size,
+            &[
+                &paths[0], "--overlay", &paths[1], "--overlay", &paths[2], "--overlay",
+                &paths[3], "--overlay", &paths[4],
+            ],
+            &run,
+        );
+        let ctx = format!("thresh {}x{} {lang}", size.0, size.1);
+        let save = |app: &App, name: &str| {
+            if let Some(g) = &gallery {
+                std::fs::create_dir_all(g).unwrap();
+                app.capture()
+                    .save_png(g.join(format!("{name}-{lang}.png")))
+                    .unwrap();
+            }
+        };
+        let mut d = app.settle();
+        for _ in 0..30 {
+            if d.button("page-11").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        if let Some(b) = d.button("page-11").map(|p| p.b) {
+            let (x, y) = b.centre();
+            d = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+        }
+        // Under a full run the layers come in slowly: wait for all four.
+        for _ in 0..60 {
+            if d.button("layer-3").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        d = app.settle();
+        // zstat1 (layer 1) onto cope1 (layer 0). Under a full run a drag can
+        // land while the rows still move: try again, from fresh positions.
+        let hang = |app: &App, d: &Dump, from: &str, onto: &str| -> Option<Dump> {
+            let mut d = d.clone();
+            let lit = format!("layer-on-{}", &onto["layer-".len()..]);
+            for _ in 0..3 {
+                let f = d.button(from)?.b;
+                let o = d.button(onto)?.b;
+                app.drag(f.centre(), (o.x + o.w * 0.4, o.y + o.h / 2.0));
+                app.rest();
+                d = app.settle();
+                if d.button(&lit).is_some() {
+                    break;
+                }
+            }
+            Some(d)
+        };
+        match hang(&app, &d, "layer-1", "layer-0") {
+            Some(after) => {
+                d = after;
+                if d.button("layer-on-0").is_none() {
+                    problems.push(format!("{ctx}: zstat1 dropped on cope1 does not hang under it"));
+                }
+                problems.extend(lint(&d, &format!("{ctx} · hung")));
+                save(&app, "thresh-hung");
+                // Its 切 takes it out, in place.
+                if let Some(b) = d.button("layer-on-out-0").map(|p| p.b) {
+                    let (x, y) = b.centre();
+                    d = app.after(|a| {
+                        a.click(x, y);
+                        a.rest();
+                    });
+                    // The row slides back in place: wait for it to land.
+                    for _ in 0..30 {
+                        if d.button("layer-on-0").is_none() && d.button("layer-3").is_some() {
+                            break;
+                        }
+                        d = app.after(|a| a.rest());
+                    }
+                    d = app.settle();
+                    if d.button("layer-on-0").is_some() || d.button("layer-3").is_none() {
+                        problems.push(format!("{ctx}: 切 did not take zstat1 out"));
+                    }
+                }
+            }
+            None => problems.push(format!("{ctx}: no layer rows to drag")),
+        }
+        // statB (layer 3) onto statA (layer 2): the frame pair list.
+        if let Some(after) = hang(&app, &d, "layer-3", "layer-2")
+            .or_else(|| hang(&app, &app.settle(), "layer-3", "layer-2"))
+        {
+            d = after;
+            if let Some(b) = d.button("layer-2").map(|p| p.b) {
+                let (x, y) = b.centre();
+                d = app.after(|a| {
+                    a.click(x, y);
+                    a.rest();
+                });
+            }
+            if d.button("frame-0-0").is_none() || d.button("frame-1-0").is_none() {
+                problems.push(format!("{ctx}: no frame pair list for two 4D layers"));
+            }
+            problems.extend(lint(&d, &format!("{ctx} · frame pairs")));
+            save(&app, "thresh-frames");
+            if let Some(b) = d.button("frame-1-4").map(|p| p.b) {
+                let (x, y) = b.centre();
+                d = app.after(|a| {
+                    a.click(x, y);
+                    a.rest();
+                });
+                problems.extend(lint(&d, &format!("{ctx} · frame picked")));
+                save(&app, "thresh-frame-picked");
+            }
+        } else {
+            problems.push(format!("{ctx}: statB could not be dragged onto statA"));
+        }
+        drop(app);
+    }
+    report(problems);
+}
+
+#[test]
+fn threshold_details_open_and_take_typing() {
+    if !enabled() {
+        return;
+    }
+    use vb_core::{Affine, Dims, Volume};
+    let dir = scratch("thresh-more");
+    let image = dir.join("sub-01_T1w.nii.gz");
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &img).unwrap();
+    let dims = Dims([40, 40, 40]);
+    let mut z = Volume {
+        dims,
+        affine: Affine([
+            [2.4, 0.0, 0.0, -48.0],
+            [0.0, 2.4, 0.0, -48.0],
+            [0.0, 0.0, 2.4, -48.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]),
+        data: vec![0.0f32; dims.len()],
+    };
+    for k in 0..40u32 {
+        for j in 0..40u32 {
+            for i in 0..40u32 {
+                let d2 = |c: [f32; 3]| {
+                    (i as f32 - c[0]).powi(2) + (j as f32 - c[1]).powi(2) + (k as f32 - c[2]).powi(2)
+                };
+                let v = 7.0 * (-d2([14.0, 20.0, 20.0]) / 18.0).exp()
+                    + 4.0 * (-d2([28.0, 22.0, 20.0]) / 3.0).exp()
+                    + 0.6 * (((i * 7 + j * 13 + k * 31) % 17) as f32 / 17.0 - 0.5);
+                z.set([i, j, k], v);
+            }
+        }
+    }
+    let z_p = dir.join("zstat1.nii.gz");
+    vb_core::nifti::write_volume(&z_p, &z).unwrap();
+    let gallery = std::env::var_os("VB_GALLERY").map(PathBuf::from);
+    let mut problems = Vec::new();
+    for (size, lang) in sizes([(1440, 900)])
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let run = scratch_lang(&format!("more-{}x{}", size.0, size.1), lang);
+        let paths = [&image, &z_p].map(|p| p.to_str().unwrap().to_string());
+        let app = App::launch(size, &[&paths[0], "--overlay", &paths[1]], &run);
+        let ctx = format!("more {}x{} {lang}", size.0, size.1);
+        let save = |app: &App, name: &str| {
+            if let Some(g) = &gallery {
+                std::fs::create_dir_all(g).unwrap();
+                app.capture()
+                    .save_png(g.join(format!("{name}-{lang}.png")))
+                    .unwrap();
+            }
+        };
+        let mut d = app.settle();
+        for _ in 0..30 {
+            if d.button("page-11").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        if let Some(b) = d.button("page-11").map(|p| p.b) {
+            let (x, y) = b.centre();
+            d = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+        }
+        for _ in 0..30 {
+            if d.button("thr-more").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        let Some(word) = d.button("thr-more").map(|p| p.b) else {
+            problems.push(format!("{ctx}: no THRESHOLD word to open"));
+            continue;
+        };
+        if d.button("by-1").is_some() || d.button("edge-0").is_some() {
+            problems.push(format!("{ctx}: the details show before THRESHOLD is pressed"));
+        }
+        let (x, y) = word.centre();
+        app.click(x, y);
+        app.rest();
+        d = app.settle();
+        // A click lost under the whole suite: once more.
+        if d.button("by-1").is_none() {
+            for _ in 0..10 {
+                d = app.after(|a| a.rest());
+                if d.button("by-1").is_some() {
+                    break;
+                }
+            }
+            if d.button("by-1").is_none()
+                && let Some(w) = d.button("thr-more").map(|p| p.b)
+            {
+                let (x, y) = w.centre();
+                app.click(x, y);
+                app.rest();
+                d = app.settle();
+            }
+        }
+        for id in ["by-1", "range-1", "edge-1", "outline-1", "min", "grid-1"] {
+            if d.button(id).is_none() {
+                problems.push(format!("{ctx}: no {id} after THRESHOLD"));
+            }
+        }
+        problems.extend(lint(&d, &format!("{ctx} · open")));
+        save(&app, "thresh-more");
+        // The number turns into a field; p .001 sets BY to P.
+        if let Some(b) = d.button("num-4").map(|p| p.b) {
+            let (x, y) = b.centre();
+            app.click(x, y);
+            // The figure becomes the field (num-4 leaves the probe); keys
+            // sent before that would go to the layer (⌫ removes it).
+            let mut open = false;
+            for _ in 0..30 {
+                d = app.after(|_| {});
+                if d.button("num-4").is_none() {
+                    open = true;
+                    break;
+                }
+            }
+            if !open {
+                problems.push(format!("{ctx}: the threshold number did not become a field"));
+                drop(app);
+                continue;
+            }
+            for _ in 0..8 {
+                app.key("BackSpace");
+            }
+            for k in ["p", "space", "period", "0", "0", "1"] {
+                app.key(k);
+            }
+            d = app.settle();
+            problems.extend(lint(&d, &format!("{ctx} · typing")));
+            save(&app, "thresh-typing");
+            app.key("Return");
+            app.rest();
+            d = app.settle();
+            problems.extend(lint(&d, &format!("{ctx} · typed")));
+            save(&app, "thresh-typed");
+        } else {
+            problems.push(format!("{ctx}: the threshold number cannot be typed"));
+        }
+        // FIXED brings its ends.
+        if let Some(b) = d.button("range-1").map(|p| p.b) {
+            let (x, y) = b.centre();
+            d = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            if d.button("range-strip").is_none() {
+                problems.push(format!("{ctx}: FIXED shows no ends"));
+            }
+            problems.extend(lint(&d, &format!("{ctx} · fixed")));
+            save(&app, "thresh-fixed");
+        }
+        // MAP (board ColorMaps 01 B): ⋯ opens the list, + NEW the editor.
+        let click = |app: &App, id: &str| -> Option<Dump> {
+            let b = app.settle().button(id).map(|p| p.b)?;
+            let (x, y) = b.centre();
+            Some(app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            }))
+        };
+        // The details fold first so MAP comes up; the list is longer than
+        // the card, so the card is wheeled down through it.
+        click(&app, "thr-more");
+        if click(&app, "map-more").is_none() {
+            problems.push(format!("{ctx}: no ⋯ on MAP"));
+        } else {
+            let want = ["map-list-viridis", "map-edges", "map-rev-1", "map-bands", "map-opacity", "map-new"];
+            let mut d = app.settle();
+            for _ in 0..20 {
+                if d.button("map-list-viridis").is_some() {
+                    break;
+                }
+                d = app.after(|a| a.rest());
+            }
+            save(&app, "map-list");
+            for id in want {
+                if d.button(id).is_none() {
+                    problems.push(format!("{ctx}: no {id} in the MAP list"));
+                }
+            }
+            problems.extend(lint(&d, &format!("{ctx} · map list")));
+            // The probe lists rows the card cuts off too: wheel down to
+            // the foot, where + NEW is, before clicking it.
+            if let Some((x, y)) = d.button("map-more").map(|p| p.b.centre()) {
+                app.after(|a| {
+                    a.wheel_down(x - 120.0, y, 15);
+                    a.rest();
+                });
+            }
+            let d = app.settle();
+            // Scrolled, the cards above are cut by design: only what
+            // spills out is a problem.
+            let spills = |v: Vec<String>| v.into_iter().filter(|p| !p.contains("cut off"));
+            problems.extend(spills(lint(&d, &format!("{ctx} · map list foot"))));
+            save(&app, "map-list-foot");
+            if let Some(d) = click(&app, "map-new") {
+                for id in ["map-stop-0", "map-col-0", "map-edit-save"] {
+                    if d.button(id).is_none() {
+                        problems.push(format!("{ctx}: no {id} in the map editor"));
+                    }
+                }
+                problems.extend(spills(lint(&d, &format!("{ctx} · map editor"))));
+                save(&app, "map-edit");
+                if let Some((x, y)) = d.button("map-edit-esc").map(|p| p.b.centre()) {
+                    app.after(|a| {
+                        a.wheel_down(x, y, 15);
+                        a.rest();
+                    });
+                    save(&app, "map-edit-foot");
+                }
+                click(&app, "map-edit-esc");
+            }
+        }
+        drop(app);
+    }
+    report(problems);
+}
+
 #[test]
 fn a_dicom_folder() {
     if !enabled() {
@@ -1973,10 +2378,7 @@ fn a_dicom_folder() {
         let app = App::launch(size, &[root.to_str().unwrap()], &run);
         let ctx = format!("dicom {}x{} {lang}", size.0, size.1);
         problems.extend(lint(&app.settle(), &format!("{ctx} · rest")));
-        let d = app.after(|a| {
-            a.key("grave");
-            a.rest();
-        });
+        let d = open_navigator(&app);
         problems.extend(lint(&d, &format!("{ctx} · navigator")));
         if let Some(row) = d.of("Button").find(|p| p.id == "file-0") {
             let hover = app.after(|a| a.move_to(row.b.x + 20.0, row.b.y + 8.0));
@@ -2063,10 +2465,14 @@ fn a_bids_folder_and_a_4d_run() {
         let app = App::launch(size, &[root.to_str().unwrap()], &run);
         let ctx = format!("bids {}x{} {lang}", size.0, size.1);
         problems.extend(lint(&app.settle(), &format!("{ctx} · rest")));
-        let d = app.after(|a| {
-            a.key("grave");
-            a.rest();
-        });
+        let mut d = open_navigator(&app);
+        // The ⋯ comes with the rows' layout once the folder is read.
+        for _ in 0..20 {
+            if d.of("Button").any(|p| p.id.starts_with("file-more-")) {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
         problems.extend(lint(&d, &format!("{ctx} · navigator")));
         // The FILE menu holds still when its submenu opens.
         if let Some(b) = d
@@ -2119,10 +2525,18 @@ fn a_bids_folder_and_a_4d_run() {
                     problems.push(format!("{ctx}: no {id} in the segmentation dropdown"));
                 }
             }
+            // The first candidate loads it: the row's FILL / LINE / OFF
+            // word shows only once one is loaded (SubRows 01 A).
+            let (x, y) = m.button("seg-0").map_or((x, y), |p| p.b.centre());
             app.after(|a| {
                 a.click(x, y);
                 a.rest();
             });
+            for _ in 0..20 {
+                if app.after(|a| a.rest()).button("seg-show").is_some() {
+                    break;
+                }
+            }
         } else {
             problems.push(format!("{ctx}: no segmentation row under the open image"));
         }
@@ -3456,8 +3870,38 @@ fn gallery() {
     }
 }
 
-/// Unfold the open row's sub-rows (SEG, coverage), folded by default
-/// (FilesPicks P3 A), unless they already show.
+/// Open the navigator (` toggles it) and wait for its rows. Under a full
+/// parallel run a just-launched window can drop the first key, so it is
+/// pressed again while the navigator has not come.
+fn open_navigator(app: &App) -> Dump {
+    let open = |d: &Dump| d.of("Scroll").any(|p| p.id == "nav-tree");
+    let mut d = app.settle();
+    for _ in 0..3 {
+        if open(&d) {
+            for _ in 0..40 {
+                if d.of("Button").any(|p| p.id.starts_with("file-")) {
+                    break;
+                }
+                d = app.after(|a| a.rest());
+            }
+            return d;
+        }
+        d = app.after(|a| {
+            a.key("grave");
+            a.rest();
+        });
+        for _ in 0..10 {
+            if open(&d) {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+    }
+    d
+}
+
+/// Show what can be laid on the open image (SEG, coverage): the foot of
+/// the LAYERS page (board FilesOnly 05), unless it already shows.
 fn open_subs(app: &App) {
     let d = app.settle();
     if d.button("seg-pick").is_some() {
@@ -4440,14 +4884,13 @@ fn folders_gallery() {
         open(&app, "grp-fold-dicom");
         open(&app, "grp-fold-compression");
         save(&app, "folders-tree");
-        // The open row's sub-rows, folded by default (P3 A), unfolded.
-        open(&app, "file-subs");
+        // What can go on the open image, at the foot of LAYERS (board
+        // FilesOnly 05), and its segmentation list (board SubRows A).
+        open_subs(&app);
         save(&app, "folders-subs");
-        // Its segmentation list (board SubRows A).
         open(&app, "seg-pick");
         save(&app, "folders-subs-list");
         open(&app, "seg-pick");
-        open(&app, "file-subs");
         open(&app, "folder-fold-1");
         save(&app, "folders-folded");
         // Into a subfolder by a double click on its name, and back (02″

@@ -9,6 +9,7 @@
 pub mod atlas;
 pub mod backdrop;
 pub mod cifti;
+pub mod colormaps;
 pub mod commands;
 mod conflicts;
 pub mod corr;

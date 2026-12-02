@@ -89,6 +89,68 @@ pub struct Laid {
     /// The 3D view's cut, light and opacity (boards Solo3D, Look3D).
     #[serde(rename = "3d", skip_serializing_if = "Option::is_none")]
     pub view3d: Option<crate::solo3d::Memory3d>,
+    /// The labels layered (board SegLayer 03 A).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cortex: Option<crate::cortex::CortexMemory>,
+    /// The file last looked at: opening the folder again opens it (board
+    /// Idle R1); without it a folder of several images opens idle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last: Option<PathBuf>,
+    /// What was put in the workspace besides it (ON SCREEN's blocks).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub desk: Vec<PathBuf>,
+    /// What each block holds besides its base, by the base (board
+    /// FilesOnly R5): the files laid on it and whether each is shown.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub items: std::collections::BTreeMap<PathBuf, Vec<Item>>,
+    /// How each layer looks beyond its threshold, by file name, when not
+    /// as it opens (board ThreshMore R3).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub looks: std::collections::BTreeMap<String, crate::overlays::Look>,
+    /// The threshold's details open on the LAYERS page (ThreshMore R3).
+    #[serde(skip_serializing_if = "is_default")]
+    pub more: bool,
+}
+
+/// A file laid on a block's base (FilesOnly R5).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Item {
+    pub path: PathBuf,
+    /// Its eye is closed (an old base stays this way, 02 A).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub off: bool,
+}
+
+/// A folder not opened for this long forgets where it was: the last file,
+/// the workspace, the 3D view, InstaCorr and the time drawer (board Idle
+/// 04 B, the short clock).
+pub const PASSING_DAYS: u64 = 30;
+/// Not opened for this long, a folder is forgotten altogether, and leaves
+/// the recent list (the long clock).
+pub const KEPT_DAYS: u64 = 180;
+pub const DAY: u64 = 86_400;
+
+impl Laid {
+    /// Drop what only says where the folder was left (the short clock).
+    pub fn forget_passing(&mut self) {
+        self.last = None;
+        self.desk.clear();
+        self.items.clear();
+        self.view3d = None;
+        self.corr = None;
+        self.drawer = false;
+    }
+}
+
+/// A folder's memory with the time it was last opened.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Kept {
+    #[serde(flatten)]
+    laid: Laid,
+    /// Unix seconds; 0 (written before the clocks) counts from the first
+    /// load after.
+    #[serde(default, skip_serializing_if = "is_default")]
+    when: u64,
 }
 
 /// InstaCorr as a folder remembers it.
@@ -323,6 +385,34 @@ mod tests {
                 opacity: Some(0.4),
                 ..Default::default()
             }),
+            cortex: Some(crate::cortex::CortexMemory {
+                seg: "sub-01_desc-aseg_dseg.nii.gz".into(),
+                labels: vec![3, 42],
+            }),
+            last: Some("/data/a/sub-01_T1w.nii.gz".into()),
+            desk: vec!["/data/a/sub-02_T1w.nii.gz".into()],
+            looks: [(
+                "zstat1.nii.gz".to_string(),
+                crate::overlays::Look {
+                    by: crate::overlays::By::P,
+                    range: crate::overlays::Range::Fixed(2.0, 8.0),
+                    edge: "linear".into(),
+                    outline: true,
+                    min: 20,
+                    grid: "smooth".into(),
+                    map: "rdbu".into(),
+                    reverse: true,
+                    bands: 8,
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            items: [(
+                PathBuf::from("/data/a/sub-01_T1w.nii.gz"),
+                vec![Item { path: "/data/a/zstat1.nii.gz".into(), off: false }],
+            )]
+            .into(),
+            more: true,
         };
         let time = Laid {
             drawer: true,
@@ -354,6 +444,42 @@ mod tests {
         assert_eq!(a.corr.unwrap().seed, [1.0, 2.0, 3.0]);
         assert_eq!(a.view3d, None);
         assert!(dir.join("laid.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_clocks_forget_where_a_folder_was_then_the_folder() {
+        let dir = std::env::temp_dir().join(format!("vb-laid-decay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("laid.json");
+        let a = Path::new("/data/a");
+        let laid = Laid {
+            seg: SegShow::Fill,
+            drawer: true,
+            last: Some("/data/a/x.nii".into()),
+            desk: vec!["/data/a/y.nii".into()],
+            ..Laid::default()
+        };
+        let mut m = Memory::load_at(&file, 0);
+        m.set(&file, a, &laid).unwrap();
+        let t0 = crate::now_secs();
+        m.touch(&file, a, t0).unwrap();
+        // Within the short clock: all of it.
+        assert_eq!(Memory::load_at(&file, t0 + PASSING_DAYS * DAY).get(a), laid);
+        // Past it: only the preferences stay (and that is written back).
+        let kept = Memory::load_at(&file, t0 + (PASSING_DAYS + 1) * DAY).get(a);
+        assert_eq!((kept.seg, kept.drawer, kept.last, kept.desk.len()), (SegShow::Fill, false, None, 0));
+        // Opening again starts the clocks again.
+        let mut m = Memory::load_at(&file, t0 + 40 * DAY);
+        m.touch(&file, a, t0 + 170 * DAY).unwrap();
+        assert_eq!(Memory::load_at(&file, t0 + 300 * DAY).get(a).seg, SegShow::Fill);
+        // Past the long clock: gone.
+        assert_eq!(Memory::load_at(&file, t0 + 351 * DAY).get(a), Laid::default());
+        // Forgetting by hand.
+        let mut m = Memory::load_at(&file, 0);
+        m.set(&file, a, &laid).unwrap();
+        m.forget(&file, a).unwrap();
+        assert_eq!(Memory::load_at(&file, 0).get(a), Laid::default());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

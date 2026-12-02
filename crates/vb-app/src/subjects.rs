@@ -58,6 +58,15 @@ pub struct Cell {
     grid_job: Option<Receiver<Grid>>,
     iso: Option<(u32, Arc<SurfaceMesher>)>,
     iso_job: Option<(u32, Receiver<SurfaceMesher>)>,
+    /// The block's items while another block has the focus (board
+    /// FilesOnly R2): its layers, meshes and the layer chosen. The focus
+    /// block's are the viewer's own.
+    pub layers: Vec<crate::overlays::Layer>,
+    pub meshes: Vec<MeshLayer>,
+    pub current_layer: usize,
+    /// Items the folder remembers for this block, read when it first
+    /// takes the focus (R5).
+    pub pending: Vec<crate::laid::Item>,
 }
 
 impl Cell {
@@ -90,6 +99,10 @@ impl Cell {
             grid_job: None,
             iso: None,
             iso_job: None,
+            layers: Vec::new(),
+            meshes: Vec::new(),
+            current_layer: 0,
+            pending: Vec::new(),
         }
     }
 
@@ -109,6 +122,10 @@ impl Cell {
             grid_job: None,
             iso: None,
             iso_job: None,
+            layers: Vec::new(),
+            meshes: Vec::new(),
+            current_layer: 0,
+            pending: Vec::new(),
         }
     }
 
@@ -140,6 +157,10 @@ impl Cell {
             grid_job: None,
             iso: None,
             iso_job: None,
+            layers: Vec::new(),
+            meshes: Vec::new(),
+            current_layer: 0,
+            pending: Vec::new(),
         }
     }
 
@@ -148,6 +169,16 @@ impl Cell {
     }
 
     /// A surface or mesh (loaded or on its way).
+    /// Items in the block besides its base (FilesOnly 01 A's "+ n"): the
+    /// ones kept while it is not the focus, or still to be read.
+    pub fn items(&self) -> usize {
+        if self.layers.is_empty() && self.meshes.is_empty() {
+            self.pending.len()
+        } else {
+            self.layers.len() + self.meshes.len()
+        }
+    }
+
     pub fn is_mesh(&self) -> bool {
         self.mesh.is_some() || self.mesh_job.is_some()
     }

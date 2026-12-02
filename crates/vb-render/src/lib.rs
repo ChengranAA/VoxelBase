@@ -10,6 +10,7 @@
 //! The GPUI app will display these images; keeping the renderer UI-free is
 //! what makes visual regression testing possible in CI.
 
+mod colormap;
 mod gpu;
 mod image;
 mod overlay;
@@ -18,6 +19,10 @@ mod shade;
 mod streamer;
 mod view;
 
+pub use colormap::{
+    CustomMap, Family, MAX_STOPS, OverlayMap, Paint, Stops, custom as custom_maps, parse_stops,
+    resample as resample_stops, set_custom as set_custom_maps,
+};
 pub use gpu::{DEFAULT_POOL_BYTES, GpuContext, GpuError, Residency, SliceRenderer};
 pub use image::{Diff, Image, ImageError};
 pub use overlay::{

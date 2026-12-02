@@ -130,6 +130,7 @@ struct Layout {
     order: [usize; 3],
     flip: [bool; 3],
     labels: Vec<String>,
+    stats: Vec<crate::nifti::StatIntent>,
 }
 
 /// What a header says, without reading voxels.
@@ -141,6 +142,9 @@ pub struct Header {
     pub affine: Affine,
     /// AFNI sub-brick labels (`Coef`, `Tstat`…).
     pub labels: Vec<String>,
+    /// AFNI sub-brick statistics (BRICK_STATAUX), one per frame; empty
+    /// when the file says nothing.
+    pub stats: Vec<crate::nifti::StatIntent>,
 }
 
 fn bad(msg: impl Into<String>) -> io::Error {
@@ -716,6 +720,21 @@ fn afni(path: &Path) -> io::Result<Layout> {
                 .collect()
         })
         .unwrap_or_default();
+    // BRICK_STATAUX: runs of brick, code, count, parameters.
+    let mut stats = vec![crate::nifti::StatIntent::default(); frames];
+    let aux = nums("BRICK_STATAUX");
+    let mut i = 0;
+    while i + 2 < aux.len() {
+        let (k, code, n) = (aux[i] as usize, aux[i + 1] as i32, aux[i + 2].max(0.0) as usize);
+        let mut params = [0.0; 3];
+        for (j, p) in aux.iter().skip(i + 3).take(n.min(3)).enumerate() {
+            params[j] = *p;
+        }
+        if let Some(s) = stats.get_mut(k) {
+            *s = crate::nifti::StatIntent { code, params };
+        }
+        i += 3 + n;
+    }
     let name = path.to_string_lossy().to_string();
     let stem = &name[..name.len() - 5];
     let data = [".BRIK", ".BRIK.gz", ".brik", ".brik.gz"]

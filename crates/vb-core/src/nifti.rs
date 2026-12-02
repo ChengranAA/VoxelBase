@@ -82,6 +82,21 @@ impl DataType {
     }
 }
 
+/// What a file says its values are (NIfTI's intent, AFNI's
+/// BRICK_STATAUX, which share the codes): 3 a t with p1 degrees of
+/// freedom, 4 an F with p1 and p2, 5 a z; 0 nothing said.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct StatIntent {
+    pub code: i32,
+    pub params: [f64; 3],
+}
+
+impl StatIntent {
+    pub const T: i32 = 3;
+    pub const F: i32 = 4;
+    pub const Z: i32 = 5;
+}
+
 /// Parsed header (NIfTI-1 and NIfTI-2 normalised to the same fields).
 #[derive(Debug, Clone)]
 pub struct NiftiHeader {
@@ -98,6 +113,7 @@ pub struct NiftiHeader {
     pub affine: Affine,
     pub qform_code: i32,
     pub sform_code: i32,
+    pub intent: StatIntent,
     big_endian: bool,
 }
 
@@ -193,7 +209,7 @@ fn parse_header(r: &mut dyn Read) -> Result<NiftiHeader> {
         be: big_endian,
     };
 
-    let (version, dim, datatype, pixdim, vox_offset, slope, inter, qcode, scode, quat, srow);
+    let (version, dim, datatype, pixdim, vox_offset, slope, inter, qcode, scode, quat, srow, intent);
     if size == 348 {
         version = 1;
         dim = (0..8).map(|i| b.i16(40 + 2 * i) as i64).collect::<Vec<_>>();
@@ -206,6 +222,10 @@ fn parse_header(r: &mut dyn Read) -> Result<NiftiHeader> {
         scode = b.i16(254) as i32;
         quat = (0..6).map(|i| b.f32(256 + 4 * i)).collect::<Vec<_>>();
         srow = (0..12).map(|i| b.f32(280 + 4 * i)).collect::<Vec<_>>();
+        intent = StatIntent {
+            code: b.i16(68) as i32,
+            params: [b.f32(56), b.f32(60), b.f32(64)],
+        };
     } else {
         version = 2;
         dim = (0..8).map(|i| b.i64(16 + 8 * i)).collect::<Vec<_>>();
@@ -218,6 +238,10 @@ fn parse_header(r: &mut dyn Read) -> Result<NiftiHeader> {
         scode = b.i32(348);
         quat = (0..6).map(|i| b.f64(352 + 8 * i)).collect::<Vec<_>>();
         srow = (0..12).map(|i| b.f64(400 + 8 * i)).collect::<Vec<_>>();
+        intent = StatIntent {
+            code: b.i32(504),
+            params: [b.f64(80), b.f64(88), b.f64(96)],
+        };
     }
 
     let ndim = dim[0];
@@ -264,6 +288,7 @@ fn parse_header(r: &mut dyn Read) -> Result<NiftiHeader> {
         affine,
         qform_code: qcode,
         sform_code: scode,
+        intent,
         big_endian,
     })
 }

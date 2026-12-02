@@ -61,6 +61,12 @@ mod subjects_ui;
 mod surface_ui;
 #[path = "voxelbase/swap.rs"]
 mod swap;
+#[path = "voxelbase/thresh_more.rs"]
+mod thresh_more;
+#[path = "voxelbase/map_more.rs"]
+mod map_more;
+#[path = "voxelbase/thresh_ui.rs"]
+mod thresh_ui;
 #[path = "voxelbase/transition.rs"]
 mod transition;
 #[path = "voxelbase/ui.rs"]
@@ -611,6 +617,54 @@ struct VoxelBase {
     scrub_dot: ui::DotHover,
     /// The dot strip being dragged.
     scrub_drag: Option<view3d_ui::ScrubDrag>,
+    /// How many meshes FS colouring last saw.
+    fs_seen: usize,
+    /// A file dragged over a view: the view's rect (logical px) and
+    /// whether dropping makes a layer (else it goes into WORKSPACE).
+    drop_zone: Option<((f32, f32, f32, f32), bool)>,
+    drop_fold: rows::Fold,
+    /// A layer row carried in LAYERS (board ThreshOn).
+    layer_carry: Option<thresh_ui::LayerCarry>,
+    /// A layer settling under another or coming out.
+    nest: Option<thresh_ui::Nest>,
+    /// The views fading between the looks before and after a hang.
+    cut_fade: Option<clock::Instant>,
+    /// The frame pair list's lit frames gliding from where they were.
+    frame_glide: Option<(clock::Instant, [f32; 2])>,
+    /// The threshold's details open under THRESHOLD (board ThreshMore 01
+    /// A), on their way (05 A), and their height when open.
+    thresh_open: bool,
+    thresh_fold: rows::Fold,
+    thresh_heights: std::rc::Rc<std::cell::Cell<f32>>,
+    /// MAP's list open under ⋯ (board ColorMaps 01 B), on its way, and
+    /// its height when open; the map chosen while another is pointed at
+    /// in the list (R2); the maps used last and the user's own.
+    map_open: bool,
+    map_fold: rows::Fold,
+    map_heights: std::rc::Rc<std::cell::Cell<f32>>,
+    map_peek: Option<vb_render::OverlayMap>,
+    colormaps: vb_app::colormaps::Colormaps,
+    /// A colour map being made under "Mine" (ColorMaps 04 A).
+    map_edit: Option<map_more::MapEdit>,
+    /// A number being typed in place (ThreshMore 04 A).
+    num_edit: Option<thresh_more::NumEdit>,
+    /// The surface statistic chosen in LAYERS (its name without the
+    /// hemisphere): its threshold strip shows.
+    surface_map: Option<String>,
+    /// CORTEX: the label list open in the card (board SegLayer 03′ A2).
+    cortex_list: rows::Reveal,
+    /// The region pointer and its atlases (board Pointer).
+    regions: pointer_ui::Regions,
+    /// atlases.json read and the atlases looked for.
+    regions_started: bool,
+    /// CORTEX: the next click on a slice picks the label to layer.
+    cortex_dropper: bool,
+    /// The segmentation the layered labels were chosen for.
+    cortex_for: Option<Option<PathBuf>>,
+    /// The segmentation's labels and voxel counts, for the segmentation
+    /// and brick count they were counted at.
+    #[allow(clippy::type_complexity)]
+    cortex_present: std::cell::RefCell<Option<((Option<PathBuf>, usize), std::rc::Rc<Vec<(u16, u64)>>)>>,
     /// IN 3D: the segmentation's labels folded under its head.
     seg_folded: bool,
     compact: compact::Compact,
@@ -1312,11 +1366,30 @@ impl VoxelBase {
             cx.notify();
             return true;
         }
+        if self.map_edit_key(e, cx) {
+            return true;
+        }
+        if self.num_key(e, cx) {
+            return true;
+        }
         if self.palette_key(e, cx)
             || self.compose_key(e)
             || self.rename_key(e)
             || self.filter_key(e)
         {
+            return true;
+        }
+        // Idle (board Idle 01 A): ↵ opens the file whose card shows, ⌘↵
+        // puts it on screen.
+        if e.keystroke.key == "enter"
+            && self.idle()
+            && let Some(p) = self.nav.peek.as_ref().map(|(p, _)| p.clone())
+        {
+            if e.keystroke.modifiers.platform {
+                self.desk_put(vec![p], desk::Put::Side, cx);
+            } else {
+                self.open_path(&p, cx);
+            }
             return true;
         }
         // Rows picked (DeskAdd 02 A): ↵ puts them on screen, Esc lets
@@ -6582,6 +6655,10 @@ impl Render for VoxelBase {
         if (self.image_rows.moving()
             || self.layout_bar.moving()
             || self.d3_fold.moving()
+            || self.thresh_fold.moving()
+            || self.map_fold.moving()
+            || self.cortex_list.moving()
+            || self.drop_fold.moving()
             || self.name_reveal.moving()
             || self.column_handle.moving()
             || self.folder_step.moving()
@@ -7423,6 +7500,16 @@ impl Render for VoxelBase {
                 this.drop_fold.set(false);
                 this.drop_on_views(d, window, cx);
             }))
+            .on_drag_move(cx.listener(
+                |this, e: &gpui::DragMoveEvent<desk::DragFiles>, _, cx| {
+                    this.drop_hover(e.event.position, true, cx);
+                },
+            ))
+            .on_drag_move(cx.listener(
+                |this, e: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
+                    this.drop_hover(e.event.position, false, cx);
+                },
+            ))
             .map(|root| {
                 self.probe_motion();
                 if let Some(background) = start_background {
@@ -8600,6 +8687,32 @@ fn main() -> ExitCode {
                             scrub_hover: None,
                             scrub_dot: ui::DotHover::default(),
                             scrub_drag: None,
+                            fs_seen: 0,
+                            drop_zone: None,
+                            drop_fold: rows::Fold::new(&vb_app::motion::DROP_TARGET),
+                            layer_carry: None,
+                            nest: None,
+                            cut_fade: None,
+                            frame_glide: None,
+                            thresh_open: false,
+                            thresh_fold: rows::Fold::new(&vb_app::motion::THRESH_MORE).closing_faster(0.6),
+                            thresh_heights: Default::default(),
+                            map_open: false,
+                            map_fold: rows::Fold::new(&vb_app::motion::THRESH_MORE).closing_faster(0.6),
+                            map_heights: Default::default(),
+                            map_peek: None,
+                            map_edit: None,
+                            colormaps: vb_app::colormaps::Colormaps::load(
+                                &vb_app::colormaps::Colormaps::file(),
+                            ),
+                            num_edit: None,
+                            surface_map: None,
+                            cortex_list: Default::default(),
+                            regions: Default::default(),
+                            regions_started: false,
+                            cortex_dropper: false,
+                            cortex_for: None,
+                            cortex_present: Default::default(),
                             seg_folded: false,
                             compact: compact::Compact::default(),
                             fold: transition::Fold::default(),

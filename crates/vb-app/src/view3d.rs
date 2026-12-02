@@ -296,7 +296,9 @@ impl Viewer {
                 ^ (s.threshold.to_bits() as u64) << 7
                 ^ (s.max.to_bits() as u64) << 29
                 ^ (s.opacity.to_bits() as u64) << 3
-                ^ (s.map as u64) << 50
+                ^ map_key(s.map) << 50
+                ^ (s.reverse as u64) << 61
+                ^ (s.bands as u64) << 40
                 ^ (s.sign as u64) << 55
         });
         [

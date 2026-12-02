@@ -24,6 +24,7 @@
 use rayon::prelude::*;
 use vb_core::IntensitySource;
 
+use crate::colormap::{OverlayMap, Paint};
 use crate::image::Image;
 use crate::shade::ROUND;
 use crate::view::View;
@@ -103,6 +104,24 @@ pub struct OverlayStyle {
     /// Opacity of supra-threshold values, 0..=1.
     pub opacity: f32,
     pub sampling: Sampling,
+    /// |value| at the dark end of the ramp; None: the threshold.
+    pub floor: Option<f32>,
+    /// Only the edge of the supra-threshold region, in the layer's colour.
+    pub outline: bool,
+    /// The map runs the other way (a pair swaps its two ramps).
+    pub reverse: bool,
+    /// 0: continuous; else the ramp in that many even blocks.
+    pub bands: u8,
+    /// EDGES (board ColorMaps T6): only the one-pixel edge where the layer
+    /// crosses its threshold, to check alignment against another image.
+    pub edges: bool,
+}
+
+impl OverlayStyle {
+    /// The colours this style draws with.
+    pub fn paint(&self) -> Paint {
+        Paint::new(self.map, self.reverse, self.bands)
+    }
 }
 
 impl Default for OverlayStyle {
@@ -115,6 +134,11 @@ impl Default for OverlayStyle {
             edge: Edge::Fade,
             opacity: 0.9,
             sampling: Sampling::Linear,
+            floor: None,
+            outline: false,
+            reverse: false,
+            bands: 0,
+            edges: false,
         }
     }
 }
@@ -132,13 +156,58 @@ const PAPER: [f32; 3] = [0xF4 as f32, 0xF4 as f32, 0xF4 as f32];
 pub struct Overlay<'a> {
     pub source: &'a dyn IntensitySource,
     pub style: OverlayStyle,
+    /// Another volume deciding where this one shows (threshold on another
+    /// volume, AFNI's THR ON): read at every pixel like the layer itself.
+    pub cut: Option<Cut<'a>>,
+}
+
+/// The volume a layer is cut by, its threshold and sign.
+#[derive(Clone, Copy)]
+pub struct Cut<'a> {
+    pub source: &'a dyn IntensitySource,
+    pub threshold: f32,
+    pub sign: Sign,
+    pub sampling: Sampling,
+    /// The cut only keeps the layer's own big-enough clusters: colours and
+    /// the faint edge are the layer's as without a cut.
+    pub own: bool,
+}
+
+/// Classify `v` (the layer's value) where the cutting volume reads `c`:
+/// shown on the layer's colours from 0 to its max where `c` passes; below,
+/// with FADE, faint by how close `c` came (as a hard threshold fades).
+fn cut_hit(v: f32, c: f32, s: &OverlayStyle, cut: &Cut, paint: &Paint) -> Option<Hit> {
+    if !v.is_finite() || v == 0.0 || !c.is_finite() {
+        return None;
+    }
+    if cut.own {
+        let h = hit(v, s, paint)?;
+        let passes = cut.sign.allows(c) && c.abs() >= cut.threshold;
+        return (passes || !h.supra).then_some(h);
+    }
+    let colour = OverlayStyle {
+        threshold: 0.0,
+        floor: Some(s.floor.unwrap_or(0.0)),
+        ..*s
+    };
+    let base = hit(v, &colour, paint)?;
+    let thr = cut.threshold.max(0.0);
+    if cut.sign.allows(c) && c.abs() >= thr {
+        return Some(base);
+    }
+    let r = if cut.sign.allows(c) && thr > 0.0 { c.abs() / thr } else { 0.0 };
+    s.edge.fade(r).map(|f| Hit {
+        rgb: faint(v, s, paint),
+        alpha: s.opacity.clamp(0.0, 1.0) * f,
+        supra: false,
+    })
 }
 
 /// Value of `source` at continuous voxel coordinate `c`, if inside.
 fn sample(source: &dyn IntensitySource, c: [f32; 3], sampling: Sampling) -> Option<f32> {
     let d = source.dims().0;
     match sampling {
-        Sampling::Nearest => {
+        Sampling::Nearest | Sampling::Auto => {
             let v = c.map(|x| (x + ROUND).floor());
             (0..3)
                 .all(|a| v[a] >= 0.0 && v[a] < d[a] as f32)
@@ -186,38 +255,42 @@ struct Hit {
 /// below threshold, of the hidden sign, or not finite): what a surface
 /// shows for the same map.
 pub fn supra_color(v: f32, s: &OverlayStyle) -> Option<[u8; 3]> {
-    hit(v, s).filter(|h| h.supra).map(|h| h.rgb)
+    hit(v, s, &s.paint()).filter(|h| h.supra).map(|h| h.rgb)
+}
+
+/// Where `v` lies in −max..max, for maps that colour across zero.
+fn signed(v: f32, s: &OverlayStyle) -> f32 {
+    v / s.max.abs().max(1e-12)
+}
+
+/// The colour of a faint, sub-threshold value: the start of its ramp (or
+/// its place across zero).
+fn faint(v: f32, s: &OverlayStyle, paint: &Paint) -> [u8; 3] {
+    paint.rgb(v, RAMP_START, signed(v, s))
 }
 
 /// Classify one value under `style`.
-fn hit(v: f32, s: &OverlayStyle) -> Option<Hit> {
+fn hit(v: f32, s: &OverlayStyle, paint: &Paint) -> Option<Hit> {
     if !v.is_finite() || !s.sign.allows(v) {
         return None;
     }
     let a = v.abs();
     let thr = s.threshold.max(0.0);
-    let positive = v > 0.0;
     if a >= thr {
         let lo = s.floor.unwrap_or(thr).max(0.0);
         let t = (a - lo) / (s.max - lo).max(1e-12);
         let t = RAMP_START + (1.0 - RAMP_START) * t.clamp(0.0, 1.0);
         return Some(Hit {
-            rgb: s.map.color(positive, t),
+            rgb: paint.rgb(v, t, signed(v, s)),
             alpha: s.opacity.clamp(0.0, 1.0),
             supra: true,
         });
     }
-    match s.edge {
-        Edge::Hard => None,
-        Edge::Fade => {
-            let r = a / thr;
-            Some(Hit {
-                rgb: s.map.color(positive, RAMP_START),
-                alpha: s.opacity.clamp(0.0, 1.0) * FADE * r * r,
-                supra: false,
-            })
-        }
-    }
+    s.edge.fade(a / thr).map(|f| Hit {
+        rgb: faint(v, s, paint),
+        alpha: s.opacity.clamp(0.0, 1.0) * f,
+        supra: false,
+    })
 }
 
 /// Blend `layers` (bottom first) over `img`, rendered for `view`.
@@ -231,14 +304,35 @@ pub fn composite(img: &mut Image, view: &View, layers: &[Overlay]) {
     let (w, h) = (view.width as usize, view.height as usize);
     for layer in layers {
         let m = view.pixel_to_voxel(&layer.source.affine());
-        let style = layer.style;
+        let mc = layer.cut.map(|c| view.pixel_to_voxel(&c.source.affine()));
+        let mut style = layer.style;
+        if style.sampling == Sampling::Auto {
+            // Voxels per screen pixel along x: below one, a voxel covers
+            // several pixels and reads as a block.
+            let per_px = (m[0][0].powi(2) + m[0][1].powi(2) + m[0][2].powi(2)).sqrt();
+            style.sampling = if per_px < 1.0 { Sampling::Nearest } else { Sampling::Linear };
+        }
+        if style.edges {
+            style.outline = true;
+            style.edge = Edge::Hard;
+        }
+        let paint = style.paint();
+        let cut = layer.cut;
         let hits: Vec<Option<Hit>> = (0..h)
             .into_par_iter()
             .flat_map_iter(|y| {
                 (0..w).map(move |x| {
                     let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
                     let c = [0, 1, 2].map(|a| m[0][a] * fx + m[1][a] * fy + m[2][a]);
-                    sample(layer.source, c, style.sampling).and_then(|v| hit(v, &style))
+                    let v = sample(layer.source, c, style.sampling)?;
+                    match (&cut, &mc) {
+                        (Some(k), Some(n)) => {
+                            let cc = [0, 1, 2].map(|a| n[0][a] * fx + n[1][a] * fy + n[2][a]);
+                            let t = sample(k.source, cc, k.sampling)?;
+                            cut_hit(v, t, &style, k, &paint)
+                        }
+                        _ => hit(v, &style, &paint),
+                    }
                 })
             })
             .collect();
@@ -325,6 +419,75 @@ mod tests {
             }],
         );
         img
+    }
+
+    #[test]
+    fn linear_fades_more_than_quad_and_outline_leaves_the_inside() {
+        // Sub-threshold 1.5 (r = 0.5): linear keeps more of it than quad.
+        let (u, o, v) = scene(&[([2, 2], 1.5)]);
+        let base = render_cpu(&u, None, &v);
+        let at = |im: &Image, (x, y): (u32, u32)| {
+            let i = 4 * (y * im.width + x) as usize;
+            im.rgba[i..i + 3].iter().map(|&c| c as i32).collect::<Vec<_>>()
+        };
+        let diff = |im: &Image| {
+            let (a, b) = (at(im, px(2, 2)), at(&base, px(2, 2)));
+            (0..3).map(|i| (a[i] - b[i]).abs()).sum::<i32>()
+        };
+        let lin = diff(&draw(&u, &o, &v, style(Edge::Linear)));
+        let quad = diff(&draw(&u, &o, &v, style(Edge::Fade)));
+        let hard = diff(&draw(&u, &o, &v, style(Edge::Hard)));
+        assert!(lin > quad && quad > 0 && hard == 0, "{lin} {quad} {hard}");
+        // A 3×3 block: its centre is left alone, its edge drawn.
+        let block: Vec<([u32; 2], f32)> =
+            (2..5).flat_map(|i| (2..5).map(move |j| ([i, j], 5.0))).collect();
+        let (u, o, v) = scene(&block);
+        let base = render_cpu(&u, None, &v);
+        let img = draw(&u, &o, &v, OverlayStyle { outline: true, ..style(Edge::Hard) });
+        assert_eq!(at(&img, px(3, 3)), at(&base, px(3, 3)));
+        assert_ne!(at(&img, px(2, 3)), at(&base, px(2, 3)));
+    }
+
+    #[test]
+    fn the_ramp_can_start_at_zero_or_a_fixed_value() {
+        let s = style(Edge::Hard);
+        // At threshold the ramp is at its start; from 0 it is further on.
+        let p = s.paint();
+        let at_thr = hit(3.0, &s, &p).unwrap().rgb;
+        let from_zero = hit(3.0, &OverlayStyle { floor: Some(0.0), ..s }, &p).unwrap().rgb;
+        assert_ne!(at_thr, from_zero);
+        assert_eq!(hit(3.0, &OverlayStyle { floor: Some(3.0), ..s }, &p).unwrap().rgb, at_thr);
+    }
+
+    #[test]
+    fn a_cut_shows_the_layer_only_where_the_other_passes() {
+        // The layer is 2 at both voxels; the cut reads 1 and 5.
+        let (u, o, v) = scene(&[([1, 1], 2.0), ([5, 5], 2.0)]);
+        let (_, c, _) = scene(&[([1, 1], 1.0), ([5, 5], 5.0)]);
+        let base = render_cpu(&u, None, &v);
+        let mut img = render_cpu(&u, None, &v);
+        composite(
+            &mut img,
+            &v,
+            &[Overlay {
+                source: &o,
+                style: style(Edge::Hard),
+                cut: Some(Cut {
+                    source: &c,
+                    threshold: 3.0,
+                    sign: Sign::Both,
+                    sampling: Sampling::Nearest,
+                    own: false,
+                }),
+            }],
+        );
+        let at = |im: &Image, (x, y): (u32, u32)| {
+            let i = 4 * (y * im.width + x) as usize;
+            im.rgba[i..i + 3].to_vec()
+        };
+        assert_eq!(at(&img, px(1, 1)), at(&base, px(1, 1)), "cut away: untouched");
+        assert_ne!(at(&img, px(5, 5)), at(&base, px(5, 5)), "passes: drawn");
+        // On its own threshold (3) the layer's 2 would not show at all.
     }
 
     #[test]
@@ -425,7 +588,12 @@ mod tests {
     #[test]
     fn ramps_get_lighter_with_magnitude() {
         let lum = |c: [u8; 3]| 0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32;
-        for m in OverlayMap::ALL {
+        // The magnitude families; across-zero, cyclic and rainbow maps do
+        // not (and are not meant to).
+        let mags = OverlayMap::BUILT_IN.into_iter().filter(|m| {
+            matches!(m.family(), crate::Family::Pair | crate::Family::Sequential)
+        });
+        for m in mags {
             for pos in [true, false] {
                 let l: Vec<f32> = (0..=10)
                     .map(|k| lum(m.color(pos, k as f32 / 10.0)))

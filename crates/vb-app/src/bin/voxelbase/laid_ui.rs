@@ -292,7 +292,95 @@ impl VoxelBase {
             drawer: self.fourd.as_ref().is_some_and(|f| f.drawer.page.is_some()),
             corr: self.corr.as_ref().map(|c| c.memory()),
             view3d: self.viewer.memory_3d(),
+            cortex: self.cortex_memory(),
+            // Where the folder was left (board Idle R1): the image of this
+            // folder, and what else was put in the workspace.
+            last: self
+                .image_path
+                .clone()
+                .filter(|p| !self.viewer.mesh_only && self.nav.ws.as_ref().is_some_and(|w| w.find(p).is_some())),
+            desk: self.viewer.subjects.as_ref().map_or_else(Vec::new, |s| {
+                s.cells
+                    .iter()
+                    .filter(|c| c.kept && self.image_path.as_ref() != Some(&c.path))
+                    .map(|c| c.path.clone())
+                    .collect()
+            }),
+            items: self.laid_items(),
+            looks: self
+                .viewer
+                .overlays
+                .iter()
+                .chain(self.viewer.subjects.iter().flat_map(|s| s.cells.iter().flat_map(|c| c.layers.iter())))
+                .flat_map(|l| std::iter::once(l).chain(l.on.as_deref()))
+                .filter(|l| !l.look_is_default())
+                .filter_map(|l| Some((look_key(l)?, l.look())))
+                .collect(),
+            more: self.thresh_open,
         }
+    }
+
+    /// A layer just added takes the look its file had in this folder.
+    pub(crate) fn restore_look(&mut self) {
+        let Some(root) = self.nav.ws.as_ref().map(|ws| ws.root.clone()) else {
+            return;
+        };
+        if self.laid_root.as_ref() != Some(&root) {
+            return;
+        }
+        let looks = self.laid_memory.get(&root).looks;
+        if let Some(l) = self.viewer.overlays.last_mut()
+            && let Some(look) = look_key(l).and_then(|k| looks.get(&k))
+        {
+            l.set_look(look);
+        }
+    }
+
+    /// Every layer read back takes the look its file had (FilesOnly R5).
+    pub(crate) fn restore_looks_all(&mut self) {
+        let Some(root) = self.nav.ws.as_ref().map(|ws| ws.root.clone()) else {
+            return;
+        };
+        if self.laid_root.as_ref() != Some(&root) {
+            return;
+        }
+        let looks = self.laid_memory.get(&root).looks;
+        for l in &mut self.viewer.overlays {
+            if let Some(look) = look_key(l).and_then(|k| looks.get(&k)) {
+                l.set_look(look);
+            }
+        }
+    }
+
+    /// What each block holds besides its base, by the base (R5): the
+    /// focus block's from the viewer, the others' as they keep them.
+    fn laid_items(&self) -> std::collections::BTreeMap<PathBuf, Vec<vb_app::laid::Item>> {
+        let item = |l: &vb_app::overlays::Layer| {
+            l.path.clone().map(|path| vb_app::laid::Item { path, off: !l.visible })
+        };
+        let mut out = std::collections::BTreeMap::new();
+        if let Some(base) = self.image_path.clone().filter(|_| !self.viewer.mesh_only) {
+            let items: Vec<_> = self.viewer.overlays.iter().filter_map(item).collect();
+            if !items.is_empty() {
+                out.insert(base, items);
+            }
+        }
+        if let Some(s) = &self.viewer.subjects {
+            for c in &s.cells {
+                if self.image_path.as_ref() == Some(&c.path) {
+                    continue;
+                }
+                let items: Vec<_> = if c.layers.is_empty() {
+                    c.pending.clone()
+                } else {
+                    c.layers.iter().filter_map(item).collect()
+                };
+                if !items.is_empty() {
+                    out.insert(c.path.clone(), items);
+                }
+            }
+        }
+        out
     }
 
     /// Every frame: write down what the folder has laid on, once it is

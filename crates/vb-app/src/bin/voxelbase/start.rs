@@ -282,7 +282,19 @@ impl VoxelBase {
                     _ => attached += self.add_layer_file(p, *class, cx) as usize,
                 }
             }
-            if added > 0 {
+            if !blocks.is_empty() && self.nav.ws.is_some() {
+                blocks.sort_by(|a, b| {
+                    vb_app::files::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy())
+                });
+                self.desk_put(blocks, super::desk::Put::Add, cx);
+                self.changed(cx);
+                return;
+            }
+            for p in &blocks {
+                attached += self.add_layer_file(p, Class::Volume, cx) as usize;
+            }
+            if attached > 0 {
+                self.changed(cx);
                 return;
             }
         }

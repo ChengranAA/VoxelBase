@@ -104,9 +104,8 @@ pub(crate) struct Nav {
     /// root, and a subfolder of it (a tree key, or a BIDS subject). The
     /// list shows only it, ⌘↑↓ walk only in it; ‹ or Esc come back.
     pub inside: Option<(PathBuf, Option<String>)>,
-    /// Folders whose open row shows its sub-rows (SEG, coverage): folded
-    /// by default, remembered per folder (FilesPicks P3 A).
-    pub subs_open: BTreeSet<PathBuf>,
+    /// LAYERS' "can go on" section folded (board FilesOnly 05).
+    pub stack_folded: bool,
     /// When the open image was last saved: its progress dot blooms white
     /// and settles (FilesPicks P2 A, ⌘S).
     pub saved_pulse: Option<super::clock::Instant>,
@@ -122,6 +121,9 @@ pub(crate) struct Nav {
     /// Opened from the list: shown alone once it is open (board
     /// Workspace R2).
     pub open_alone: bool,
+    /// The file opened becomes the current block's base and the old base
+    /// stays in the block with its eye closed (board FilesOnly 02 A, 03).
+    pub keep_base: bool,
     /// The desk as last drawn, when each item came on it, and when the
     /// ON SCREEN map last came into view (its arrival).
     pub desk_seen: Vec<PathBuf>,
@@ -506,14 +508,6 @@ impl VoxelBase {
         ws.find(self.image_path.as_deref()?)
     }
 
-    /// Whether the open image's folder shows the open row's sub-rows.
-    pub(crate) fn subs_open_here(&self) -> bool {
-        self.nav
-            .ws
-            .as_ref()
-            .is_some_and(|w| self.nav.subs_open.contains(&w.root))
-    }
-
     /// Where an image stands (board FilesPicks P2 A): 2 done (our edits
     /// saved), 1 edited and not saved (only ever the open image), 0 to do.
     pub(crate) fn work_state(&self, e: &Entry) -> u8 {
@@ -817,6 +811,38 @@ impl VoxelBase {
                         if new_workspace && !requested.is_dir() {
                             self.remember(&requested);
                         }
+                        // A folder opened where it was left: its workspace
+                        // comes back too (board Idle R1).
+                        if new_workspace
+                            && requested.is_dir()
+                            && let Some(root) = self.nav.ws.as_ref().map(|w| w.root.clone())
+                        {
+                            let desk: Vec<PathBuf> = self
+                                .laid_memory
+                                .get(&root)
+                                .desk
+                                .into_iter()
+                                .filter(|p| p.exists() && self.image_path.as_ref() != Some(p))
+                                .collect();
+                            if !desk.is_empty() {
+                                self.desk_put(desk, super::desk::Put::Add, cx);
+                            }
+                            // Each block's items (FilesOnly R5): the open
+                            // one's now, the others' when they take the focus.
+                            let mut items = self.laid_memory.get(&root).items;
+                            if let Some(s) = &mut self.viewer.subjects {
+                                for c in &mut s.cells {
+                                    if self.image_path.as_ref() != Some(&c.path)
+                                        && let Some(it) = items.remove(&c.path)
+                                    {
+                                        c.pending = it;
+                                    }
+                                }
+                            }
+                            if let Some(it) = self.image_path.as_ref().and_then(|p| items.remove(p)) {
+                                self.read_items(it);
+                            }
+                        }
                     }
                     Err(error) => {
                         let failed = self.tr("打开失败：", "Could not open: ");
@@ -834,6 +860,40 @@ impl VoxelBase {
                 false
             }
         }
+    }
+
+    /// A folder open with no image yet (board Idle 01): FILES holds it, the
+    /// views wait, and the file under the pointer shows its card.
+    fn enter_idle(&mut self, ws: Workspace, cx: &mut Context<Self>) {
+        if !self.start {
+            match vb_app::open::open(None, None, None, |_| {}) {
+                Ok(empty) => self.install_document(empty, None, true, cx),
+                Err(error) => {
+                    self.show_toast(error, false, cx);
+                    return;
+                }
+            }
+        }
+        let root = ws.root.clone();
+        self.take_workspace(ws);
+        self.nav.unloading = None;
+        self.nav.peek = None;
+        self.nav.peek_hover = None;
+        self.nav.peek_fade = None;
+        self.nav.peek_swap = None;
+        // Nothing of this folder is laid on yet: nothing to write down.
+        self.laid_root = None;
+        // FILES is where the choice is made: open.
+        if !self.nav.open {
+            self.toggle_navigator();
+        }
+        self.remember(&root);
+        let _ = self.laid_memory.touch(
+            &vb_app::laid::Memory::default_path(),
+            &root,
+            vb_app::now_secs(),
+        );
+        cx.notify();
     }
 
     /// Swap in a freshly opened image: new viewer, renderer and session.
@@ -922,24 +982,46 @@ impl VoxelBase {
             self.viewer.subjects.take()
         };
         self.viewer = viewer;
+        let old_base = self.image_path.clone();
         if let (Some(mut s), Some(new)) = (desk, o.image.clone()) {
-            if !s.contains(&new) {
-                let old = self.image_path.clone();
+            let old = old_base.clone();
+            let from = old.as_ref().and_then(|p| s.index(p));
+            if let (Some(ko), Some(kn)) = (from, s.index(&new))
+                && ko != kn
+            {
+                // Another block takes the focus: this block's items stay
+                // in it, that block's come (board FilesOnly R2).
+                s.cells[ko].layers = std::mem::take(&mut self.viewer.overlays);
+                s.cells[ko].meshes = std::mem::take(&mut self.viewer.meshes);
+                s.cells[ko].current_layer = self.viewer.current_overlay;
+                self.viewer.overlays = std::mem::take(&mut s.cells[kn].layers);
+                self.viewer.meshes = std::mem::take(&mut s.cells[kn].meshes);
+                self.viewer.meshes_generation += 1;
+                self.viewer.current_overlay = s.cells[kn]
+                    .current_layer
+                    .min(self.viewer.overlays.len().saturating_sub(1));
+                let pending = std::mem::take(&mut s.cells[kn].pending);
+                self.read_items(pending);
+            } else if !s.contains(&new) {
                 let name = self
                     .nav
                     .ws
                     .as_ref()
                     .and_then(|ws| ws.images.iter().find(|e| e.path == new))
                     .map_or_else(|| super::desk::stem_of(&new), |e| Self::cell_name(e, true));
-                let cell = super::desk::open_cell_of(self, name, &new);
-                let preview = s.cells.iter().position(|c| {
-                    Some(&c.path) == old.as_ref()
-                        && !c.kept
-                        && !s.side.contains(&c.path)
-                        && !s.last.contains(&c.path)
-                });
-                match preview {
-                    Some(k) => s.cells[k] = cell,
+                let mut cell = super::desk::open_cell_of(self, name, &new);
+                // The current block takes it as its base (02 A); with no
+                // current block, a new one.
+                match from {
+                    Some(k) => {
+                        cell.kept = s.cells[k].kept;
+                        s.cells[k] = cell;
+                        for p in s.side.iter_mut().chain(s.last.iter_mut()) {
+                            if old.as_ref() == Some(p) {
+                                *p = new.clone();
+                            }
+                        }
+                    }
                     None => s.cells.push(cell),
                 }
             }
@@ -949,6 +1031,20 @@ impl VoxelBase {
                 self.desk_in = false;
             }
             self.viewer.subjects = Some(s);
+        }
+        // The old base stays in the block, its eye closed (02 A, 03); the
+        // new base is no longer one of its items.
+        if std::mem::take(&mut self.nav.keep_base) && !start {
+            let new = o.image.clone();
+            self.viewer.overlays.retain(|l| l.path.is_none() || l.path != new);
+            if let Some(old) = old_base.filter(|p| Some(p) != new.as_ref())
+                && !self.viewer.overlays.iter().any(|l| l.path.as_ref() == Some(&old))
+                && let Some(l) = super::desk::image_item(&old, false)
+            {
+                self.viewer.overlays.push(l);
+            }
+            self.viewer.current_overlay =
+                self.viewer.current_overlay.min(self.viewer.overlays.len().saturating_sub(1));
         }
         self.session = session;
         // The old file name leaves the header as the new one comes (LEAVE).
@@ -2150,11 +2246,9 @@ impl VoxelBase {
                     );
                     last_sub = Some(sub);
                 }
-                let mut rail = rail().child(self.file_row(i, e, current == Some(i), parked, &prefix, cx));
-                if current == Some(i) && self.nav.subs_open.contains(&ws.root) {
-                    rail = rail.child(self.seg_choices(e, cx));
-                }
-                tree = tree.child(rail);
+                // The open row's sub-rows (SEG, COV, CORR) are in LAYERS
+                // now, under "can go on" (board FilesOnly 05).
+                tree = tree.child(rail().child(self.file_row(i, e, current == Some(i), parked, &prefix, cx)));
             }
         }
 
@@ -2430,16 +2524,13 @@ impl VoxelBase {
                 })
                 .into_any_element(),
             }))
-            // The open row's sub-rows, folded (P3 A): how many and ›; a
-            // red dot first while its segmentation has unsaved edits.
-            .when(current && parked.is_none(), |d| {
-                let open = self.subs_open_here();
-                let n = 1 + usize::from(self.coverage_offered() || self.coverage_laid());
+            // FilesOnly 05: what can be laid on is in LAYERS; the open
+            // row keeps only a red dot while its segmentation has unsaved
+            // edits.
+            .when(current && parked.is_none() && self.unsaved(), |d| {
                 d.child(
-                    ui::hit("file-subs")
+                    div()
                         .flex_none()
-                        // The height of the line, so its count sits level
-                        // with OPEN beside it.
                         .h(px(NAME_LEAD))
                         .px(px(4.0))
                         .flex()

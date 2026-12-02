@@ -476,7 +476,7 @@ impl VoxelBase {
         let strip = (0..14).map(|k| {
             let t = 0.3 + 0.7 * k as f32 / 13.0;
             let positive = l.style.sign != Sign::Negative;
-            ui::dot(c(rgb(l.style.map.color(positive, t))), 8.0)
+            ui::dot(c(rgb(l.style.paint().ramp(positive, t))), 8.0)
         });
         let by = l
             .on
@@ -567,11 +567,24 @@ impl VoxelBase {
             .filter(|(_, l)| !l.missing)
             .map(|(k, l)| {
                 let value = l.value_at(v.cursor);
-                let supra = value.is_some_and(|x| {
-                    x.is_finite() && l.style.sign.allows(x) && x.abs() >= l.style.threshold
+                // Cut by a hanging layer: its value is written too, and the
+                // row dims where it does not pass (board ThreshOn R6).
+                let cut = l.cut_at(v.cursor);
+                let supra = match cut {
+                    Some((_, pass)) => pass && value.is_some_and(|x| x.is_finite() && x != 0.0),
+                    None => value.is_some_and(|x| {
+                        x.is_finite() && l.style.sign.allows(x) && x.abs() >= l.style.threshold
+                    }),
+                };
+                let unit = l.on.as_ref().map_or("", |h| match h.stat {
+                    Stat::Z => "z",
+                    Stat::T => "t",
+                    Stat::F => "f",
+                    Stat::R => "r",
+                    _ => "v",
                 });
                 let dot = match value {
-                    Some(x) if supra => c(rgb(l.style.map.color(x > 0.0, 0.8))),
+                    Some(x) if supra => c(rgb(l.style.paint().ramp(x > 0.0, 0.8))),
                     _ => ca(TEXT, 0.2),
                 };
                 div()
@@ -661,6 +674,18 @@ impl VoxelBase {
                 false,
                 None,
             )
+            // A layer dropped here becomes the base (FilesOnly 03 B).
+            .border_1()
+            .border_color(ca(TEXT, if self.under_targeted() { 0.6 } else { 0.0 }))
+            .on_drag_move(cx.listener(
+                move |this, e: &gpui::DragMoveEvent<thresh_ui::DragLayer>, _, cx| {
+                    let inside = e.bounds.contains(&e.event.position);
+                    let d = e.drag(cx).clone();
+                    if this.layer_over_under(&d, inside) {
+                        cx.notify();
+                    }
+                },
+            ))
             .when(swap, |d| {
                 let label = if v.mesh_only {
                     self.tr("垫一张影像", "Put an image under")
@@ -780,8 +805,8 @@ impl VoxelBase {
         }
         for (k, l) in v.overlays.iter().enumerate() {
             let on = k == v.current_overlay;
-            let lo = rgb(l.style.map.color(true, 0.3));
-            let hi = rgb(l.style.map.color(true, 1.0));
+            let lo = rgb(l.style.paint().ramp(true, 0.3));
+            let hi = rgb(l.style.paint().ramp(true, 1.0));
             let visible = l.visible;
             let eye = ui::hit(SharedId(format!("layer-eye-{k}")))
                 .size(px(20.0))
@@ -987,7 +1012,8 @@ impl VoxelBase {
             if !v.meshes.is_empty() {
                 return ui::card()
                     .child(ui::section_head("layers", None))
-                    .child(body);
+                    .child(body)
+                    .children(self.can_go_on(cx));
             }
             return ui::card().child(ui::section_head("layers", None)).child(
                 body.child(
@@ -999,59 +1025,91 @@ impl VoxelBase {
                     .text_size(px(12.0))
                     .text_color(c(TEXT_3)),
                 ),
-            );
+            )
+            .children(self.can_go_on(cx));
         };
-        // Threshold: − dots +, the red knob at the threshold.
-        let peak = l.style.max.max(l.style.threshold).max(1e-6);
-        let thr = l.style.threshold;
-        let knob = ((thr / peak) * THRESHOLD_DOTS as f32 - 0.5)
-            .round()
-            .clamp(0.0, (THRESHOLD_DOTS - 1) as f32) as usize;
-        let mut dots = div().flex_1().flex().justify_between().items_center();
-        for k in 0..THRESHOLD_DOTS {
-            let value = peak * (k as f32 + 0.5) / THRESHOLD_DOTS as f32;
-            let (size, colour) = if k == knob {
-                (8.0, c(LIVE))
-            } else if k < knob {
-                (5.0, ca(TEXT, 0.35))
-            } else {
-                (5.0, c(TEXT))
-            };
-            dots = dots.child(
-                ui::hit(SharedId(format!("thr-{k}")))
-                    .w(px(6.0))
-                    .h(px(22.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(ui::dot(colour, size))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let i = this.viewer.current_overlay;
-                        if let Some(l) = this.viewer.overlays.get_mut(i) {
-                            let step = l.stat.step();
-                            l.style.threshold = (value / step).round() * step;
-                        }
-                        this.changed(cx);
-                    })),
-            );
-        }
-        let nudge = |id: &'static str, label: &'static str, steps: i32| {
-            ui::raised(id, 4.0)
-                .size(px(22.0))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .child(ui::mono(label, 12.0))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let i = this.viewer.current_overlay;
-                    if let Some(l) = this.viewer.overlays.get_mut(i) {
-                        l.nudge_threshold(steps);
+        // Threshold: a strip (board DotSliders 02 A). The red dot is the
+        // threshold, lit to its right: what stays. A press or a drag sets
+        // it, a double click goes back to the automatic one; [ ] still step.
+        // With a layer hanging under it, the threshold, its scale and SIGN
+        // are the hanging layer's (board ThreshOn R1, R2).
+        let l = l.cutter();
+        let peak = l.range.0.abs().max(l.range.1.abs()).max(l.style.threshold).max(1e-6);
+        let at_dot = move |k: usize| peak * (k as f32 + 0.5) / THRESHOLD_DOTS as f32;
+        // BY P / Q (board ThreshMore 02): the strip runs in p, 10^-1 to
+        // 10^-6, and the number is a p or a q.
+        use vb_app::overlays::{By, Typed, show_p};
+        use super::thresh_more::{NumField, P_DOTS, dot_of_p, p_of_dot};
+        let by = if l.has_p() { l.by } else { By::Stat };
+        let shown_p = match by {
+            By::P => l.p(),
+            By::Q => l.q(),
+            By::Stat => None,
+        };
+        let knob = match shown_p {
+            Some(p) => dot_of_p(p),
+            None => ((l.style.threshold / peak) * THRESHOLD_DOTS as f32 - 0.5)
+                .round()
+                .clamp(0.0, (THRESHOLD_DOTS - 1) as f32) as usize,
+        };
+        let unit = match (by, l.stat) {
+            (By::P, _) => Some("p"),
+            (By::Q, _) => Some("q"),
+            (_, Stat::Z) => Some("z"),
+            (_, Stat::T) => Some("t"),
+            (_, Stat::F) => Some("f"),
+            (_, Stat::R) => Some("r"),
+            _ => None,
+        };
+        // A p taken as z writes ≈ before it (T1 A).
+        let near = if l.p_estimated() { "≈" } else { "" };
+        let now = match shown_p {
+            Some(p) => format!("{near}{}", show_p(p)),
+            None => format!("{:.2}", l.style.threshold),
+        };
+        let dots = if by == By::Stat { THRESHOLD_DOTS } else { P_DOTS };
+        let strip = self.scrub(
+            view3d_ui::Strip {
+                id: "thr".into(),
+                n: dots,
+                at: Some(knob),
+                mark: None,
+                follows: false,
+                red: true,
+                after: true,
+                dot: 3.5,
+                w: view3d_ui::STRIP_W,
+                figure_w: view3d_ui::FIGURE_W,
+                edit: Some(NumField::Threshold),
+            },
+            now,
+            move |k| match by {
+                By::Stat => format!("{:.2}", at_dot(k)),
+                _ => format!("{near}{}", show_p(p_of_dot(k))),
+            },
+            unit,
+            move |v, k, twice| {
+                let i = v.current_overlay;
+                if let Some(l) = v.overlays.get_mut(i) {
+                    let l = l.cutter_mut();
+                    if twice {
+                        let t = l.automatic_threshold();
+                        l.set_threshold(t);
+                        return;
                     }
-                    this.changed(cx);
-                }))
-        };
+                    match by {
+                        By::Stat => l.set_threshold(at_dot(k)),
+                        By::P => {
+                            l.type_threshold(Typed::P(p_of_dot(k)));
+                        }
+                        By::Q => {
+                            l.type_threshold(Typed::Q(p_of_dot(k)));
+                        }
+                    }
+                }
+            },
+            cx,
+        );
         let label = |t: &'static str| {
             ui::mono(t, 10.0)
                 .w(px(64.0))
@@ -1060,23 +1118,13 @@ impl VoxelBase {
         };
         let threshold = div()
             .px(px(14.0))
+            .h(px(24.0))
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(label("threshold"))
-            .child(nudge("thr-down", "−", -1))
-            .child(dots)
-            .child(nudge("thr-up", "+", 1));
-        let style = l.style;
-        let set = |f: fn(&mut vb_render::OverlayStyle, u8), k: u8| {
-            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                let i = this.viewer.current_overlay;
-                if let Some(l) = this.viewer.overlays.get_mut(i) {
-                    f(&mut l.style, k);
-                }
-                this.changed(cx);
-            }
-        };
+            .child(self.thresh_word(cx))
+            .child(strip);
+        let cut_sign = l.style.sign;
         let seg_row = |name: &'static str, seg: Div| {
             div()
                 .px(px(14.0))
@@ -1113,12 +1161,54 @@ impl VoxelBase {
             .children(self.num_hint(&[NumField::Threshold]))
             .children(self.thresh_more(cx))
             .child(seg_row("sign", sign))
-            .child(seg_row("edge", edge))
-            .child(seg_row("map", map))
-            .children(self.corr_settings(cx));
+            .child(self.map_row(cx))
+            .children(self.map_more(cx))
+            .children(self.corr_settings(cx))
+            .children(self.can_go_on(cx));
         ui::card()
             .child(ui::section_head("layers", None))
             .child(body)
+    }
+
+    /// "Can go on" at the foot of LAYERS (board FilesOnly 05): what the
+    /// base has beside it — its segmentations, the runs' coverage,
+    /// InstaCorr — the rows that hung under the open file in FILES. The
+    /// head folds them; none found, no section.
+    pub(crate) fn can_go_on(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let e = self
+            .nav
+            .ws
+            .as_ref()
+            .and_then(|ws| ws.images.iter().find(|e| Some(&e.path) == self.image_path.as_ref()))?
+            .clone();
+        let n = 1 + usize::from(self.coverage_offered() || self.coverage_laid());
+        let folded = self.nav.stack_folded;
+        let head = ui::hit("stack-head")
+            .mx(px(10.0))
+            .px(px(4.0))
+            .mt(px(8.0))
+            .h(px(24.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .cursor_pointer()
+            .text_color(c(TEXT_4))
+            .hover(|s| s.text_color(c(TEXT)))
+            .child(ui::mono(format!("{} · {n}", self.tr("可叠上", "can go on")), 10.0))
+            .when(self.unsaved(), |d| d.child(div().size(px(4.0)).rounded(px(2.0)).bg(c(LIVE))))
+            .child(ui::mono(if folded { "▸" } else { "▾" }, 9.0))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.nav.stack_folded = !this.nav.stack_folded;
+                cx.notify();
+            }));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .child(div().mx(px(14.0)).mt(px(6.0)).h(px(1.0)).bg(line(0.08)))
+                .child(head)
+                .when(!folded, |d| d.child(div().px(px(8.0)).child(self.seg_choices(&e, cx)))),
+        )
     }
 
     /// 02 CLUSTER: clusters of the current layer at its threshold; a row

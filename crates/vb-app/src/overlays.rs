@@ -15,8 +15,11 @@ use vb_render::{Edge, OverlayMap, OverlayStyle, Sign};
 pub enum Stat {
     /// z scores: p and q are shown.
     Z,
-    /// t scores (shown like z: the degrees of freedom are not in the file).
+    /// t scores: p from their degrees of freedom when the file gives
+    /// them, else as z (shown ≈, board ColorMaps T1).
     T,
+    /// F statistics: p only from the file's degrees of freedom.
+    F,
     /// Correlations: |r|, no p.
     R,
     /// Any other values.
@@ -33,6 +36,8 @@ impl Stat {
             Stat::Z
         } else if n.contains("tstat") || n.contains("_t.") {
             Stat::T
+        } else if n.contains("fstat") || n.contains("_f.") {
+            Stat::F
         } else if n.contains("corr") || (range.0 >= -1.0 && range.1 <= 1.0) {
             Stat::R
         } else if n.contains("stat") || range.0 < 0.0 {
@@ -47,6 +52,7 @@ impl Stat {
         match self {
             Stat::Z => "Z",
             Stat::T => "T",
+            Stat::F => "F",
             Stat::R => "|R|",
             Stat::Plain => "V",
             Stat::Count => "N",
@@ -79,6 +85,100 @@ impl Stat {
             _ => 0.1,
         }
     }
+}
+
+/// The threshold a map named `name` with values in `range` opens with
+/// (a surface statistic gets the volume layer's).
+pub fn automatic_threshold(name: &str, range: (f32, f32)) -> f32 {
+    Layer::automatic(Stat::guess(name, range), range).0
+}
+
+/// What the threshold is set by (board ThreshMore 02 BY): the statistic
+/// itself, its p, or its q. Only z and t have p and q.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum By {
+    #[default]
+    Stat,
+    P,
+    Q,
+}
+
+/// Where the colours run (board ThreshMore 02 RANGE): from the threshold
+/// to MAX, from 0 to MAX whatever the threshold (±, as a symmetric range
+/// in AFNI), or between two fixed values that stay across frames.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Range {
+    #[default]
+    Auto,
+    Zero,
+    Fixed(f32, f32),
+}
+
+/// A typed threshold (board ThreshMore 04): a value of the statistic, or a
+/// p or q (`p .001`, `p<0.001`, `q 1e-2`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Typed {
+    Value(f32),
+    P(f64),
+    Q(f64),
+}
+
+/// Read a typed threshold; None when it is not one.
+pub fn parse_threshold(text: &str) -> Option<Typed> {
+    let t = text.trim().to_ascii_lowercase();
+    let (kind, rest) = match t.chars().next()? {
+        c @ ('p' | 'q') => (Some(c), &t[1..]),
+        'z' | 't' => (None, &t[1..]),
+        _ => (None, &t[..]),
+    };
+    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || "<>=≤≥".contains(c));
+    let v: f64 = rest.trim().parse().ok()?;
+    if !v.is_finite() {
+        return None;
+    }
+    match kind {
+        Some(_) if !(v > 0.0 && v < 1.0) => None,
+        Some('p') => Some(Typed::P(v)),
+        Some(_) => Some(Typed::Q(v)),
+        None if v >= 0.0 => Some(Typed::Value(v as f32)),
+        None => None,
+    }
+}
+
+/// A p or q as written on the card: `.0010`, `.0500`, `1e-5`.
+pub fn show_p(p: f64) -> String {
+    if p >= 0.000_05 {
+        let s = format!("{p:.4}");
+        s.trim_start_matches('0').to_string()
+    } else {
+        format!("{p:.0e}")
+    }
+}
+
+/// How a layer looks beyond its threshold, sign and map (board
+/// ThreshMore), as a folder remembers it per file.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub by: By,
+    pub range: Range,
+    /// "hard", "linear" or "quad".
+    pub edge: String,
+    pub outline: bool,
+    pub min: usize,
+    /// "block", "smooth" or "auto".
+    pub grid: String,
+    /// The colour map's key (`OverlayMap::key`); empty: the layer's own.
+    pub map: String,
+    pub reverse: bool,
+    /// 0: continuous; else that many blocks (board ColorMaps 03).
+    pub bands: u8,
+    /// None: the layer's own (0.9).
+    pub opacity: Option<f32>,
+    /// Only the edge where the layer crosses its threshold (ColorMaps T6).
+    pub edges: bool,
 }
 
 /// One cluster of supra-threshold voxels.
@@ -164,6 +264,33 @@ pub struct Layer {
     /// Voxels with a finite, non-zero value (the number of tests for q).
     tests: usize,
     clusters: Mutex<ClusterCache>,
+    kept: Mutex<KeptCache>,
+    /// What the threshold is set by (ThreshMore BY).
+    pub by: By,
+    /// Where the colours run (ThreshMore RANGE).
+    pub range_mode: Range,
+    /// Clusters smaller than this many voxels are not drawn nor listed
+    /// (ThreshMore MIN); 0: any.
+    pub min_cluster: usize,
+    /// A name for every frame of the file (sub-brick labels, else 01,
+    /// 02…); one for a single volume.
+    pub frames: Vec<String>,
+    /// The frame the layer shows (the one in `volume`).
+    pub frame: usize,
+    /// Degrees of freedom of a t (`[df, 0]`) or an F (`[df1, df2]`), as
+    /// the file says (board ColorMaps T1); None when it does not.
+    pub dof: Option<[f64; 2]>,
+    /// The layer hanging under this one (board ThreshOn): its values,
+    /// threshold and sign decide which voxels of this one stay; it is not
+    /// drawn itself.
+    pub on: Option<Box<Layer>>,
+    /// Whether the hanging layer's frame steps with this one's (, .), or
+    /// stays where it is.
+    pub follows: bool,
+    /// While a cut comes or goes (`nest.cut`): the look before, fading out
+    /// as `mix` goes 0 → 1.
+    pub was: Option<Drawn>,
+    pub mix: f32,
 }
 
 impl Layer {
@@ -180,13 +307,7 @@ impl Layer {
             .iter()
             .filter(|v| v.is_finite() && **v != 0.0)
             .count();
-        let peak = range.0.abs().max(range.1.abs()).max(1e-6);
-        let (threshold, max) = match stat {
-            Stat::R => (0.3f32.min(peak * 0.5), 1.0f32.min(peak)),
-            Stat::Plain => (peak * 0.25, peak),
-            Stat::Count => (0.5, peak),
-            Stat::Z | Stat::T => (3.1f32.min(peak * 0.5), peak.max(3.2)),
-        };
+        let (threshold, max) = Self::automatic(stat, range);
         let style = OverlayStyle {
             threshold,
             max,
@@ -247,7 +368,244 @@ impl Layer {
             .map(str::to_string)
             .or_else(|| file.rsplit_once('.').map(|(s, _)| s.to_string()))
             .unwrap_or_else(|| file.clone());
-        Ok(Layer::new(name, Some(path.to_path_buf()), volume))
+        let mut l = Layer::new(name, Some(path.to_path_buf()), volume);
+        l.frames = crate::volumes::frame_names(path);
+        l.frame = frame.min(l.frames.len() - 1);
+        let was = l.stat;
+        l.apply_intent(crate::volumes::frame_stat(path, l.frame));
+        if l.stat != was {
+            let (t, m) = Self::automatic(l.stat, l.range);
+            l.style.threshold = t;
+            l.style.max = m;
+            l.style.map = l.natural_map();
+        }
+        Ok(l)
+    }
+
+    /// Another layer showing the same file and frame with the same look
+    /// (an ⌥ drag hangs a copy, board ThreshOn 01).
+    pub fn copy(&self) -> Layer {
+        let mut l = Layer::new(self.name.clone(), self.path.clone(), (*self.volume).clone());
+        l.style = self.style;
+        l.stat = self.stat;
+        l.by = self.by;
+        l.range_mode = self.range_mode;
+        l.min_cluster = self.min_cluster;
+        l.frames = self.frames.clone();
+        l.frame = self.frame;
+        l.dof = self.dof;
+        l.visible = self.visible;
+        l
+    }
+
+    /// Show frame `k` of the file (read from disk). A named frame guesses
+    /// its statistic again; when that changes, the threshold starts over.
+    pub fn set_frame(&mut self, k: usize) -> Result<(), String> {
+        let k = k.min(self.frames.len().saturating_sub(1));
+        if k == self.frame {
+            return Ok(());
+        }
+        let Some(path) = self.path.clone() else {
+            return Err("no file".into());
+        };
+        let volume = crate::volumes::read_frame(&path, k)?;
+        let range = volume.range();
+        self.range = if range.0.is_finite() { range } else { (0.0, 0.0) };
+        self.tests = volume.data.iter().filter(|v| v.is_finite() && **v != 0.0).count();
+        self.volume = Arc::new(volume);
+        self.frame = k;
+        *self.clusters.lock().unwrap() = None;
+        *self.kept.lock().unwrap() = None;
+        // BY P keeps the p across frames, BY the statistic its value,
+        // while both are statistics (board ColorMaps T5 A).
+        let (old_stat, old_dof) = (self.stat, self.dof);
+        let keep_p = if self.by == By::P { self.p() } else { None };
+        let was_stat = self.has_p();
+        if self.frames[k].parse::<usize>().is_err() {
+            self.stat = Stat::guess(&self.frames[k], self.range);
+            self.dof = None;
+        }
+        self.apply_intent(crate::volumes::frame_stat(&path, k));
+        if (self.stat, self.dof) != (old_stat, old_dof) {
+            match keep_p {
+                Some(p) if self.has_p() => {
+                    self.type_threshold(Typed::P(p));
+                }
+                _ if was_stat && self.has_p() => {
+                    if self.style.max <= self.style.threshold {
+                        self.style.max = self.style.threshold + self.stat.step();
+                    }
+                }
+                _ if self.stat != old_stat => {
+                    let (t, m) = Self::automatic(self.stat, self.range);
+                    self.style.threshold = t;
+                    // A fixed range stays across frames (ThreshMore RANGE).
+                    if !matches!(self.range_mode, Range::Fixed(..)) {
+                        self.style.max = m;
+                    }
+                }
+                _ => {}
+            }
+            if !self.has_p() {
+                self.by = By::Stat;
+            }
+        }
+        Ok(())
+    }
+
+    /// The layer whose values, threshold and sign decide what is drawn:
+    /// the hanging one, else this one (R1, R2).
+    pub fn cutter(&self) -> &Layer {
+        self.on.as_deref().unwrap_or(self)
+    }
+
+    pub fn cutter_mut(&mut self) -> &mut Layer {
+        if self.on.is_some() {
+            self.on.as_deref_mut().unwrap()
+        } else {
+            self
+        }
+    }
+
+    /// Step this layer's frame by `d`; a hanging layer that follows steps
+    /// with it. Two frames of one file (an AFNI bucket's Coef and Tstat)
+    /// step a pair at a time: past both.
+    pub fn step_frame(&mut self, d: i32) -> Result<(), String> {
+        let offset = self.on.as_ref().map_or(0, |on| on.frame as i64 - self.frame as i64);
+        let same = self.on.as_ref().is_some_and(|on| on.path.is_some() && on.path == self.path);
+        let follows = self.follows && self.on.is_some();
+        let step = if follows && same { offset.abs() + 1 } else { 1 } * d as i64;
+        let last = self.frames.len() as i64 - 1;
+        let to = self.frame as i64 + step;
+        if to < 0 || to > last {
+            return Ok(());
+        }
+        if follows {
+            let on = self.on.as_mut().unwrap();
+            let t = on.frame as i64 + step;
+            if t < 0 || t > on.frames.len() as i64 - 1 {
+                return Ok(());
+            }
+            on.set_frame(t as usize)?;
+        }
+        self.set_frame(to as usize)
+    }
+
+    /// Value at world position `p`, trilinear, or nearest for a mask
+    /// (R3: the hanging layer is read in mm at the other's voxels).
+    pub fn sample_mm(&self, p: [f64; 3]) -> Option<f32> {
+        let inv = self.volume.affine.inverse()?;
+        let c = inv.apply(p);
+        let d = self.volume.dims.0;
+        if (0..3).any(|a| c[a] < -0.5 || c[a] > d[a] as f64 - 0.5) {
+            return None;
+        }
+        if self.is_mask() {
+            let v = c.map(|x| x.round().max(0.0));
+            return Some(self.volume.value([0, 1, 2].map(|a| (v[a] as u32).min(d[a] - 1))));
+        }
+        let base = [0, 1, 2].map(|a| c[a].floor().clamp(0.0, (d[a] - 1) as f64));
+        let w = [0, 1, 2].map(|a| (c[a] - base[a]).clamp(0.0, 1.0) as f32);
+        let mut acc = 0.0;
+        for k in 0..2u32 {
+            for j in 0..2u32 {
+                for i in 0..2u32 {
+                    let f = [i, j, k];
+                    let wt: f32 = (0..3)
+                        .map(|a| if f[a] == 1 { w[a] } else { 1.0 - w[a] })
+                        .product();
+                    if wt > 0.0 {
+                        let v = [0, 1, 2].map(|a| (base[a] as u32 + f[a]).min(d[a] - 1));
+                        acc += wt * self.volume.value(v);
+                    }
+                }
+            }
+        }
+        Some(acc)
+    }
+
+    /// Only 0 and 1 (or whole labels ≥ 0): read nearest, not blended.
+    pub fn is_mask(&self) -> bool {
+        self.stat == Stat::Count || (self.stat == Stat::Plain && self.range.0 >= 0.0 && self.range.1 <= 1.0)
+    }
+
+    /// Whether `v`, a value of this layer, passes its threshold and sign.
+    pub fn passes(&self, v: f32) -> bool {
+        self.supra(v)
+    }
+
+    /// At world `p`: the hanging layer's value and whether it lets this
+    /// layer show there (R6).
+    pub fn cut_at(&self, p: [f64; 3]) -> Option<(f32, bool)> {
+        let on = self.on.as_deref()?;
+        let v = on.sample_mm(p)?;
+        Some((v, on.supra(v) && on.kept_at(p)))
+    }
+
+    /// Whether world `p` is in a cluster big enough to show (MIN); always
+    /// with no smallest size.
+    pub fn kept_at(&self, p: [f64; 3]) -> bool {
+        if self.min_cluster == 0 {
+            return true;
+        }
+        let kept = self.kept();
+        let Some(inv) = kept.affine.inverse() else {
+            return true;
+        };
+        let v = inv.apply(p).map(|x| x.round());
+        let d = kept.dims.0;
+        (0..3).all(|a| v[a] >= 0.0 && v[a] < d[a] as f64) && kept.value(v.map(|x| x as u32)) > 0.5
+    }
+
+    /// What is drawn: the volume and the look; a layer with one hanging
+    /// under it shows its own values only where the hanging one passes, on
+    /// its own colours from 0 to its MAX (R1).
+    pub fn drawn(&self) -> Drawn {
+        let mut style = self.style;
+        if self.is_mask() {
+            style.sampling = vb_render::Sampling::Nearest;
+        }
+        let decider = self.cutter();
+        // MIN: only the clusters big enough, of the layer that decides
+        // (ThreshMore R4), as a mask.
+        let cut = if decider.min_cluster > 0 {
+            Some(DrawnCut {
+                volume: decider.kept(),
+                threshold: 0.5,
+                sign: Sign::Positive,
+                mask: true,
+                own: self.on.is_none(),
+            })
+        } else {
+            self.on.as_deref().map(|on| DrawnCut {
+                volume: on.volume.clone(),
+                threshold: on.style.threshold,
+                sign: on.style.sign,
+                mask: on.is_mask(),
+                own: false,
+            })
+        };
+        Drawn {
+            volume: self.volume.clone(),
+            style,
+            cut,
+        }
+    }
+
+    /// Every look to draw, the one before fading out while `mix` < 1.
+    pub fn drawn_all(&self) -> Vec<Drawn> {
+        let mut now = self.drawn();
+        let mut out = Vec::new();
+        if let Some(was) = &self.was
+            && self.mix < 1.0
+        {
+            let mut was = was.clone();
+            was.style.opacity *= 1.0 - self.mix;
+            out.push(was);
+            now.style.opacity *= self.mix;
+        }
+        out.push(now);
+        out
     }
 
     /// Value at world position `p` (nearest voxel), if inside the grid.
@@ -261,6 +619,35 @@ impl Layer {
         Some(self.volume.value(v.map(|x| x as u32)))
     }
 
+    /// The threshold and ramp top a layer opens with, for its statistic
+    /// and value range.
+    pub(crate) fn automatic(stat: Stat, range: (f32, f32)) -> (f32, f32) {
+        let peak = range.0.abs().max(range.1.abs()).max(1e-6);
+        match stat {
+            Stat::R => (0.3f32.min(peak * 0.5), 1.0f32.min(peak)),
+            Stat::Plain => (peak * 0.25, peak),
+            Stat::Count => (0.5, peak),
+            Stat::Z | Stat::T => (3.1f32.min(peak * 0.5), peak.max(3.2)),
+            Stat::F => (10.0f32.min(peak * 0.5), peak.max(10.1)),
+        }
+    }
+
+    /// The threshold the layer opened with (a double click on the
+    /// threshold strip goes back to it).
+    pub fn automatic_threshold(&self) -> f32 {
+        Self::automatic(self.stat, self.range).0
+    }
+
+    /// Set the threshold, on the statistic's step; the ramp's top stays
+    /// above it.
+    pub fn set_threshold(&mut self, t: f32) {
+        let step = self.stat.step();
+        self.style.threshold = (t.max(0.0) / step).round() * step;
+        if self.style.max <= self.style.threshold {
+            self.style.max = self.style.threshold + step;
+        }
+    }
+
     /// Raise (`steps` > 0) or lower the threshold.
     pub fn nudge_threshold(&mut self, steps: i32) {
         let step = self.stat.step();
@@ -271,17 +658,57 @@ impl Layer {
         }
     }
 
-    /// Two-sided (Sign::Both) or one-sided p of the threshold, for z (and
-    /// t, as z).
-    pub fn p(&self) -> Option<f64> {
-        if !matches!(self.stat, Stat::Z | Stat::T) {
-            return None;
+    /// Take what the file says the values are (board ColorMaps T1): a t,
+    /// an F or a z, with its degrees of freedom; nothing said, nothing
+    /// changed.
+    pub fn apply_intent(&mut self, it: vb_core::nifti::StatIntent) {
+        use vb_core::nifti::StatIntent as I;
+        let df = |p: f64| (p.is_finite() && p > 0.0).then_some(p);
+        match it.code {
+            I::T => {
+                self.stat = Stat::T;
+                self.dof = df(it.params[0]).map(|d| [d, 0.0]);
+            }
+            I::F => {
+                self.stat = Stat::F;
+                self.dof = df(it.params[0]).zip(df(it.params[1])).map(|(a, b)| [a, b]);
+            }
+            I::Z => {
+                self.stat = Stat::Z;
+                self.dof = None;
+            }
+            _ => {}
         }
-        let tail = 0.5 * erfc(self.style.threshold as f64 / std::f64::consts::SQRT_2);
-        Some(match self.style.sign {
-            Sign::Both => 2.0 * tail,
-            _ => tail,
-        })
+    }
+
+    /// Whether p is only estimated: a t without its degrees of freedom,
+    /// taken as z (shown ≈, T1).
+    pub fn p_estimated(&self) -> bool {
+        self.stat == Stat::T && self.dof.is_none()
+    }
+
+    /// The degrees of freedom as BY's first segment writes them: `48`,
+    /// `2,48`, `?` when a t or F file does not say (T1 A).
+    pub fn dof_text(&self) -> Option<String> {
+        let n = |d: f64| {
+            if (d - d.round()).abs() < 1e-3 {
+                format!("{}", d.round() as i64)
+            } else {
+                format!("{d:.1}")
+            }
+        };
+        match (self.stat, self.dof) {
+            (Stat::T, Some([d, _])) => Some(n(d)),
+            (Stat::F, Some([a, b])) => Some(format!("{},{}", n(a), n(b))),
+            (Stat::T | Stat::F, None) => Some("?".into()),
+            _ => None,
+        }
+    }
+
+    /// Two-sided (Sign::Both) or one-sided p of the threshold: z by the
+    /// normal, t by its degrees of freedom (else as z), F by its two.
+    pub fn p(&self) -> Option<f64> {
+        self.p_at(self.style.threshold)
     }
 
     /// Benjamini–Hochberg q at the threshold: p × tests / voxels shown.
@@ -289,6 +716,210 @@ impl Layer {
         let p = self.p()?;
         let shown = self.volume.data.iter().filter(|&&v| self.supra(v)).count();
         Some((p * self.tests as f64 / shown.max(1) as f64).min(1.0))
+    }
+
+    /// Whether p and q mean anything here: z, t, and an F whose degrees
+    /// of freedom are known.
+    pub fn has_p(&self) -> bool {
+        match self.stat {
+            Stat::Z | Stat::T => true,
+            Stat::F => self.dof.is_some(),
+            _ => false,
+        }
+    }
+
+    /// The p of threshold `t` (as `p`, for another threshold).
+    pub fn p_at(&self, t: f32) -> Option<f64> {
+        if !self.has_p() {
+            return None;
+        }
+        let t = t.max(0.0) as f64;
+        let two = match (self.stat, self.dof) {
+            (Stat::F, Some([a, b])) => return Some(beta_inc(b / 2.0, a / 2.0, b / (b + a * t))),
+            (Stat::T, Some([d, _])) => beta_inc(d / 2.0, 0.5, d / (d + t * t)),
+            _ => erfc(t / std::f64::consts::SQRT_2),
+        };
+        Some(match self.style.sign {
+            Sign::Both => two,
+            _ => 0.5 * two,
+        })
+    }
+
+    /// The threshold whose p is `p`.
+    pub fn threshold_for_p(&self, p: f64) -> Option<f32> {
+        if !self.has_p() || !(p > 0.0 && p < 1.0) {
+            return None;
+        }
+        let (mut lo, mut hi) = (0.0f32, if self.stat == Stat::F { 1.0e4 } else { 40.0 });
+        for _ in 0..80 {
+            let mid = 0.5 * (lo + hi);
+            if self.p_at(mid)? > p {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(hi)
+    }
+
+    /// The q of threshold `t` (Benjamini–Hochberg, as `q`).
+    pub fn q_at(&self, t: f32) -> Option<f64> {
+        let p = self.p_at(t)?;
+        let sign = self.style.sign;
+        let shown = self
+            .volume
+            .data
+            .iter()
+            .filter(|&&v| v.is_finite() && sign.allows(v) && v.abs() >= t)
+            .count();
+        Some((p * self.tests as f64 / shown.max(1) as f64).min(1.0))
+    }
+
+    /// The lowest threshold whose q is at most `q`.
+    pub fn threshold_for_q(&self, q: f64) -> Option<f32> {
+        if !self.has_p() || !(q > 0.0 && q < 1.0) {
+            return None;
+        }
+        let peak = self.range.0.abs().max(self.range.1.abs()).max(1e-6);
+        let (mut lo, mut hi) = (0.0f32, peak);
+        if self.q_at(hi)? > q {
+            return Some(hi);
+        }
+        for _ in 0..30 {
+            let mid = 0.5 * (lo + hi);
+            if self.q_at(mid)? > q {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(hi)
+    }
+
+    /// Set the threshold from what was typed (ThreshMore 04): a p or q
+    /// sets BY to it. Returns whether it was taken.
+    pub fn type_threshold(&mut self, typed: Typed) -> bool {
+        let (t, by) = match typed {
+            Typed::Value(v) => (Some(v), None),
+            Typed::P(p) => (self.threshold_for_p(p), Some(By::P)),
+            Typed::Q(q) => (self.threshold_for_q(q), Some(By::Q)),
+        };
+        let Some(t) = t else {
+            return false;
+        };
+        // Typed values keep their digits: not rounded to the strip's step.
+        self.style.threshold = t.max(0.0);
+        if self.style.max <= self.style.threshold {
+            self.style.max = self.style.threshold + self.stat.step();
+        }
+        if let Some(by) = by {
+            self.by = by;
+        }
+        true
+    }
+
+    /// Apply RANGE to the style: where the ramp starts and ends.
+    pub fn set_range(&mut self, r: Range) {
+        self.range_mode = r;
+        match r {
+            Range::Auto => {
+                self.style.floor = None;
+                let (_, m) = Self::automatic(self.stat, self.range);
+                self.style.max = m.max(self.style.threshold + self.stat.step());
+            }
+            Range::Zero => self.style.floor = Some(0.0),
+            Range::Fixed(lo, hi) => {
+                let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+                self.range_mode = Range::Fixed(lo, hi);
+                self.style.floor = Some(lo.max(0.0));
+                self.style.max = hi.max(lo + 1e-3);
+            }
+        }
+    }
+
+    /// The fixed range a FIXED press starts from: what is shown now.
+    pub fn fixed_now(&self) -> Range {
+        let lo = self.style.floor.unwrap_or(self.style.threshold);
+        Range::Fixed(lo, self.style.max)
+    }
+
+    /// The look beyond threshold, sign and map, as a folder keeps it.
+    pub fn look(&self) -> Look {
+        Look {
+            by: self.by,
+            range: self.range_mode,
+            edge: match self.style.edge {
+                Edge::Hard => "hard",
+                Edge::Linear => "linear",
+                Edge::Fade => "quad",
+            }
+            .into(),
+            outline: self.style.outline,
+            min: self.min_cluster,
+            grid: match self.style.sampling {
+                vb_render::Sampling::Nearest => "block",
+                vb_render::Sampling::Linear => "smooth",
+                vb_render::Sampling::Auto => "auto",
+            }
+            .into(),
+            map: if self.style.map == self.natural_map() {
+                String::new()
+            } else {
+                self.style.map.key()
+            },
+            reverse: self.style.reverse,
+            bands: self.style.bands,
+            opacity: ((self.style.opacity - OverlayStyle::default().opacity).abs() > 1e-4)
+                .then_some(self.style.opacity),
+            edges: self.style.edges,
+        }
+    }
+
+    /// The map a layer of this kind opens with: R maps COOL, the rest HOT.
+    pub fn natural_map(&self) -> OverlayMap {
+        if self.stat == Stat::R {
+            OverlayMap::Coolwarm
+        } else {
+            OverlayMap::Hot
+        }
+    }
+
+    /// Take a kept look back.
+    pub fn set_look(&mut self, look: &Look) {
+        self.by = if self.has_p() { look.by } else { By::Stat };
+        self.set_range(look.range);
+        self.style.edge = match look.edge.as_str() {
+            "linear" => Edge::Linear,
+            "quad" => Edge::Fade,
+            _ => Edge::Hard,
+        };
+        self.style.outline = look.outline;
+        self.min_cluster = look.min;
+        self.style.sampling = match look.grid.as_str() {
+            "smooth" => vb_render::Sampling::Linear,
+            "auto" => vb_render::Sampling::Auto,
+            _ => vb_render::Sampling::Nearest,
+        };
+        if let Some(m) = OverlayMap::from_key(&look.map) {
+            self.style.map = m;
+        }
+        self.style.reverse = look.reverse;
+        self.style.bands = look.bands;
+        if let Some(o) = look.opacity {
+            self.style.opacity = o.clamp(0.0, 1.0);
+        }
+        self.style.edges = look.edges;
+    }
+
+    /// Whether the look is the one a layer opens with (no red dot,
+    /// nothing to keep).
+    pub fn look_is_default(&self) -> bool {
+        let fresh = Look {
+            edge: "hard".into(),
+            grid: "block".into(),
+            ..Look::default()
+        };
+        self.look() == fresh
     }
 
     fn supra(&self, v: f32) -> bool {
@@ -402,12 +1033,130 @@ impl Layer {
     }
 }
 
-    /// The overlay for the renderer.
-    pub fn overlay(&self) -> vb_render::Overlay<'_> {
-        vb_render::Overlay {
-            source: &*self.volume,
-            style: self.style,
+/// Whether layer `from` can hang under layer `onto` (board ThreshOn 01):
+/// a layer with one under it already cannot go under another, and a
+/// layer goes under itself only as a copy.
+pub fn can_hang(list: &[Layer], from: usize, onto: usize, copy: bool) -> bool {
+    let (Some(f), Some(_)) = (list.get(from), list.get(onto)) else {
+        return false;
+    };
+    (from != onto || copy) && (copy || f.on.is_none()) && !f.missing
+}
+
+/// Hang layer `from` (or a copy of it) under layer `onto`. A layer that
+/// hung there before comes back into the list right under it. Returns the
+/// index `onto` has now.
+pub fn hang(list: &mut Vec<Layer>, from: usize, onto: usize, copy: bool) -> Option<usize> {
+    if !can_hang(list, from, onto, copy) {
+        return None;
+    }
+    let child = if copy {
+        let mut c = list[from].copy();
+        c.on = None;
+        c
+    } else {
+        list.remove(from)
+    };
+    let onto = if !copy && from < onto { onto - 1 } else { onto };
+    let parent = &mut list[onto];
+    parent.was = Some(parent.drawn());
+    parent.mix = 0.0;
+    let old = parent.on.replace(Box::new(child));
+    if let Some(old) = old {
+        list.insert(onto + 1, *old);
+    }
+    Some(onto)
+}
+
+/// Take the layer hanging under layer `k` out: it goes back into the list
+/// right under it, as it was (board ThreshOn 02, pulled out in place).
+/// Returns its index. A copy of the same file (a layer cut by itself, or
+/// by another frame of its file) is let go instead, unless `keep`: the
+/// file is in the list already. Then it returns None, the cut gone all
+/// the same.
+pub fn unhang(list: &mut Vec<Layer>, k: usize, keep: bool) -> Option<usize> {
+    let parent = list.get_mut(k)?;
+    let before = parent.drawn();
+    let child = parent.on.take()?;
+    parent.was = Some(before);
+    parent.mix = 0.0;
+    if !keep && child.path.is_some() && child.path == list[k].path {
+        return None;
+    }
+    list.insert(k + 1, *child);
+    Some(k + 1)
+}
+
+/// ln Γ(x) (Lanczos, |error| < 2e-10).
+fn ln_gamma(x: f64) -> f64 {
+    const C: [f64; 6] = [
+        76.180_091_729_471_46,
+        -86.505_320_329_416_77,
+        24.014_098_240_830_91,
+        -1.231_739_572_450_155,
+        0.120_865_097_386_617_9e-2,
+        -0.539_523_938_495_3e-5,
+    ];
+    let mut y = x;
+    let tmp = x + 5.5;
+    let tmp = tmp - (x + 0.5) * tmp.ln();
+    let mut ser = 1.000_000_000_190_015;
+    for c in C {
+        y += 1.0;
+        ser += c / y;
+    }
+    -tmp + (2.506_628_274_631_000_5 * ser / x).ln()
+}
+
+/// The regularized incomplete beta I_x(a, b) (Numerical Recipes betai):
+/// a t's two-sided p is I_{d/(d+t²)}(d/2, 1/2), an F's I_{d2/(d2+d1 F)}(d2/2, d1/2).
+pub fn beta_inc(a: f64, b: f64, x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let front = (ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b) + a * x.ln() + b * (1.0 - x).ln()).exp();
+    // Lentz's continued fraction, on the side where it converges fast.
+    let cf = |a: f64, b: f64, x: f64| {
+        let tiny = 1e-300;
+        let (qab, qap, qam) = (a + b, a + 1.0, a - 1.0);
+        let mut c = 1.0;
+        let mut d = 1.0 - qab * x / qap;
+        if d.abs() < tiny {
+            d = tiny;
         }
+        d = 1.0 / d;
+        let mut h = d;
+        for m in 1..300 {
+            let m = m as f64;
+            let m2 = 2.0 * m;
+            let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+            d = 1.0 + aa * d;
+            d = if d.abs() < tiny { tiny } else { d };
+            c = 1.0 + aa / c;
+            c = if c.abs() < tiny { tiny } else { c };
+            d = 1.0 / d;
+            h *= d * c;
+            let aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+            d = 1.0 + aa * d;
+            d = if d.abs() < tiny { tiny } else { d };
+            c = 1.0 + aa / c;
+            c = if c.abs() < tiny { tiny } else { c };
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < 1e-12 {
+                break;
+            }
+        }
+        h
+    };
+    if x < (a + 1.0) / (a + b + 2.0) {
+        front * cf(a, b, x) / a
+    } else {
+        1.0 - front * cf(b, a, 1.0 - x) / b
     }
 }
 
@@ -540,6 +1289,103 @@ mod tests {
         assert_eq!(l.clusters()[0].voxels, 1);
         assert_eq!(l.value_at([3.0, 3.0, 3.0]), Some(6.0));
         assert_eq!(l.value_at([-5.0, 3.0, 3.0]), None);
+    }
+
+    #[test]
+    fn small_clusters_go_with_min() {
+        let mut l = Layer::new("zstat1".into(), None, blobs());
+        l.style.threshold = 3.1;
+        l.min_cluster = 10;
+        assert_eq!(l.clusters().len(), 1);
+        assert!(l.kept_at([3.0, 3.0, 3.0]));
+        assert!(!l.kept_at([10.0, 10.0, 5.0]));
+        let d = l.drawn();
+        let cut = d.cut.as_ref().unwrap();
+        assert!(cut.own && cut.mask);
+        assert_eq!(cut.volume.value([10, 10, 5]), 0.0);
+        assert_eq!(cut.volume.value([2, 2, 2]), 1.0);
+        l.min_cluster = 0;
+        assert!(l.drawn().cut.is_none());
+    }
+
+    #[test]
+    fn typed_thresholds_read_and_p_goes_both_ways() {
+        assert_eq!(parse_threshold("3.1"), Some(Typed::Value(3.1)));
+        assert_eq!(parse_threshold(" z 2.3 "), Some(Typed::Value(2.3)));
+        assert_eq!(parse_threshold("p .001"), Some(Typed::P(0.001)));
+        assert_eq!(parse_threshold("P<0.001"), Some(Typed::P(0.001)));
+        assert_eq!(parse_threshold("p 1e-3"), Some(Typed::P(0.001)));
+        assert_eq!(parse_threshold("q=.05"), Some(Typed::Q(0.05)));
+        assert_eq!(parse_threshold("3..1"), None);
+        assert_eq!(parse_threshold("p 2"), None);
+        assert_eq!(parse_threshold("-1"), None);
+        assert_eq!(show_p(0.001), ".0010");
+        assert_eq!(show_p(0.05), ".0500");
+        assert_eq!(show_p(0.00001), "1e-5");
+        let mut l = Layer::new("zstat1".into(), None, blobs());
+        l.style.sign = Sign::Positive;
+        let t = l.threshold_for_p(0.001).unwrap();
+        assert!((t - 3.09).abs() < 0.01, "{t}");
+        assert!(l.type_threshold(Typed::P(0.001)));
+        assert_eq!(l.by, By::P);
+        assert!((l.p().unwrap() - 0.001).abs() < 1e-6);
+        assert!(l.type_threshold(Typed::Q(0.05)));
+        assert_eq!(l.by, By::Q);
+        assert!(l.q().unwrap() <= 0.05 + 1e-9);
+        // No p for a plain map.
+        let mut abs = blobs();
+        abs.data.iter_mut().for_each(|v| *v = v.abs());
+        let mut plain = Layer::new("T1w".into(), None, abs);
+        plain.stat = Stat::Plain;
+        assert!(!plain.type_threshold(Typed::P(0.001)));
+    }
+
+    #[test]
+    fn a_look_is_kept_and_given_back() {
+        let mut l = Layer::new("zstat1".into(), None, blobs());
+        assert!(l.look_is_default());
+        l.set_range(Range::Fixed(5.0, 2.0));
+        assert_eq!(l.range_mode, Range::Fixed(2.0, 5.0));
+        assert_eq!((l.style.floor, l.style.max), (Some(2.0), 5.0));
+        l.style.edge = Edge::Linear;
+        l.style.outline = true;
+        l.min_cluster = 20;
+        l.by = By::P;
+        let look = l.look();
+        assert!(!l.look_is_default());
+        let json = serde_json::to_string(&look).unwrap();
+        let back: Look = serde_json::from_str(&json).unwrap();
+        let mut m = Layer::new("zstat1".into(), None, blobs());
+        m.set_look(&back);
+        assert_eq!(m.look(), look);
+        m.set_range(Range::Auto);
+        assert_eq!(m.style.floor, None);
+    }
+
+    #[test]
+    fn t_and_f_p_follow_their_degrees_of_freedom() {
+        let mut l = Layer::new("tstat1".into(), None, blobs());
+        l.style.sign = Sign::Both;
+        l.apply_intent(vb_core::nifti::StatIntent { code: 3, params: [10.0, 0.0, 0.0] });
+        assert_eq!(l.stat, Stat::T);
+        // t(10) = 2.228 is p .05 two-sided; t(10) = 3.169 is p .01.
+        assert!((l.p_at(2.228).unwrap() - 0.05).abs() < 5e-4);
+        assert!((l.p_at(3.169).unwrap() - 0.01).abs() < 1e-4);
+        assert_eq!(l.dof_text().as_deref(), Some("10"));
+        assert!(!l.p_estimated());
+        // F(2, 20) = 3.493 is p .05; F(1, d) = t(d)².
+        l.apply_intent(vb_core::nifti::StatIntent { code: 4, params: [2.0, 20.0, 0.0] });
+        assert_eq!(l.stat, Stat::F);
+        assert!((l.p_at(3.493).unwrap() - 0.05).abs() < 5e-4);
+        assert_eq!(l.dof_text().as_deref(), Some("2,20"));
+        let t = l.threshold_for_p(0.05).unwrap();
+        assert!((t - 3.493).abs() < 0.01, "{t}");
+        // A t without degrees of freedom is taken as z, and says so.
+        l.stat = Stat::T;
+        l.dof = None;
+        assert!(l.p_estimated());
+        assert!((l.p_at(1.96).unwrap() - 0.05).abs() < 1e-3);
+        assert_eq!(l.dof_text().as_deref(), Some("?"));
     }
 
     #[test]

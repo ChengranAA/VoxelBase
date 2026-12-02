@@ -30,6 +30,21 @@ const BREATH_FRAME: std::time::Duration = std::time::Duration::from_millis(250);
 const PICK_GROUND: u32 = 0x1B1B1B;
 
 impl VoxelBase {
+    /// Read a block's remembered items as layers (FilesOnly R5): files
+    /// that are gone or cannot be read are left out.
+    pub(crate) fn read_items(&mut self, items: Vec<vb_app::laid::Item>) {
+        for it in items {
+            if !it.path.exists() || self.viewer.overlays.iter().any(|l| l.path.as_ref() == Some(&it.path)) {
+                continue;
+            }
+            if let Ok(mut l) = vb_app::overlays::Layer::open(&it.path) {
+                l.visible = !it.off;
+                self.viewer.overlays.push(l);
+            }
+        }
+        self.restore_looks_all();
+    }
+
     /// Show cell `i` alone in four views (P5 A): it becomes the open
     /// image, the grid steps aside until Esc or another double click.
     pub(crate) fn desk_enter(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -261,6 +276,23 @@ impl VoxelBase {
         let focus = items
             .iter()
             .position(|(p, _)| self.image_path.as_deref() == Some(p.as_path()));
+        // What each block holds besides its base (FilesOnly 01 A): the
+        // focus block's layers are the viewer's.
+        let held: Vec<usize> = items
+            .iter()
+            .enumerate()
+            .map(|(i, (p, _))| {
+                if focus == Some(i) {
+                    self.viewer.overlays.len() + self.viewer.meshes.len()
+                } else {
+                    self.viewer
+                        .subjects
+                        .as_ref()
+                        .and_then(|s| s.index(p).map(|k| s.cells[k].items()))
+                        .unwrap_or(0)
+                }
+            })
+            .collect();
         // What the views show now, in grey (P5 A).
         // Side by side is what it shows anyway: only 2×2 says so (user
         // 2026-12-02).
@@ -839,6 +871,19 @@ impl VoxelBase {
                     })),
             )
     }
+}
+
+/// A volume laid in a block as an item (FilesOnly 02 A, 03): an old base
+/// is drawn grey from zero, its eye `on` or closed.
+pub(crate) fn image_item(path: &std::path::Path, on: bool) -> Option<vb_app::overlays::Layer> {
+    let mut l = vb_app::overlays::Layer::open(path).ok()?;
+    l.visible = on;
+    l.style.map = vb_render::OverlayMap::Gray;
+    l.style.sign = vb_render::Sign::Positive;
+    l.style.threshold = 0.0;
+    l.style.max = l.range.1.max(1e-6);
+    l.style.opacity = 1.0;
+    Some(l)
 }
 
 /// How `desk_put` places files.

@@ -172,6 +172,22 @@ pub fn stat_frame(path: &Path) -> usize {
         .unwrap_or(0)
 }
 
+/// What frame `k` of a file says it is (board ColorMaps T1): NIfTI's
+/// intent (one for all frames), AFNI's BRICK_STATAUX; nothing for the
+/// other formats.
+pub fn frame_stat(path: &Path, k: usize) -> vb_core::nifti::StatIntent {
+    if mgh(path) || own(path).is_some() {
+        return Default::default();
+    }
+    if vb_core::volfmt::detect(path).is_some() {
+        return vb_core::volfmt::read_header(path)
+            .ok()
+            .and_then(|h| h.stats.get(k).copied())
+            .unwrap_or_default();
+    }
+    vb_core::nifti::read_header(path).map(|h| h.intent).unwrap_or_default()
+}
+
 /// The space a format's grid is in, when it is not scanner RAS.
 pub fn space_name(path: &Path) -> Option<&'static str> {
     matches!(own(path), Some(Own::Vmr | Own::Vtc | Own::Vmp)).then_some("BV SYSTEM")
