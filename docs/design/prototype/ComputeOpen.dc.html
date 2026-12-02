@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Opening compute</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.turn{writing-mode:vertical-rl;font-family:'Doto',monospace;font-weight:700;letter-spacing:0.04em}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3240px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">OPEN · 计算窗口怎么打开（第二稿）</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">计算只有一个家：右栏的一个页签。窗口从右栏长出来，也收回右栏。⌘K 和一个键是捷径，FILES 里什么都不加。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">CHANGED · 这一稿改了什么</span>
+      <span>第一稿在文件行、图层卡、数据集行尾加“算 ›”“PROC ›”，入口散在四处，FILES 变杂（用户 2026-12-02）。这一稿拿掉这些，⌘K 保留。</span>
+      <span>没打开、没任务时，右栏和细轨保持现状（Coexist ③ 已定）。</span>
+    </div>
+  </header>
+
+  <!-- 01 Candidates -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">一个固定的家 · 三个候选</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">⌘K 找得到，但要先知道它在。总得有一个看得见、永远在同一个地方的入口。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">三个候选都不新增元素种类：A 用已有的页签，B 用已有的工具栏，C 用已有的缝把手的做法。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 340px); gap: 40px">
+      <sc-for list="{{cands}}" as="o" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div style="position: relative; width: 340px; height: 260px; border-radius: 8px; border: 1px solid {{o.bd}}; background: #040404; overflow: hidden">
+            <!-- toolbar -->
+            <div style="position: absolute; left: 6px; top: 6px; bottom: 6px; width: 30px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.10); display: flex; flex-direction: column; align-items: center; padding: 8px 0; gap: 8px; box-sizing: border-box">
+              <span style="width: 12px; height: 12px; border-radius: 3px; background: #F4F4F4"></span>
+              <span style="width: 12px; height: 12px; border-radius: 3px; border: 1px solid #585A5A"></span>
+              <span style="width: 12px; height: 12px; border-radius: 3px; border: 1px solid #585A5A"></span>
+              <span style="flex: 1"></span>
+              <sc-if value="{{o.tool}}" hint-placeholder-val="{{ false }}">
+                <span style="width: 16px; height: 16px; border-radius: 4px; border: 1px solid #F4F4F4; display: flex; align-items: center; justify-content: center"><span style="display: grid; grid-template-columns: repeat(2, 3px); gap: 2px"><span style="width: 3px; height: 3px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #585A5A"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #585A5A"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #F4F4F4"></span></span></span>
+              </sc-if>
+              <span style="display: flex; gap: 2px"><span style="width: 2px; height: 2px; border-radius: 50%; background: #858787"></span><span style="width: 2px; height: 2px; border-radius: 50%; background: #858787"></span><span style="width: 2px; height: 2px; border-radius: 50%; background: #858787"></span></span>
+            </div>
+            <!-- image -->
+            <div style="position: absolute; left: 42px; right: 140px; top: 6px; bottom: 6px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.08); background: #000; overflow: hidden">
+              <div style="position: absolute; left: 50%; top: 50%; width: 90px; height: 150px; transform: translate(-50%, -50%); border-radius: 46%; background: radial-gradient(ellipse at center, #4A4A4A 0%, #2A2A2A 50%, rgba(0,0,0,0) 100%)"></div>
+            </div>
+            <!-- gap handle -->
+            <div style="position: absolute; right: 131px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 3px">
+              <sc-for list="{{five}}" as="d" hint-placeholder-count="5">
+                <span style="width: 2px; height: 2px; border-radius: 50%; background: #585A5A"></span>
+              </sc-for>
+            </div>
+            <!-- column -->
+            <div style="position: absolute; right: 6px; top: 6px; bottom: 6px; width: 118px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.10); background: #0A0A0A; padding: 6px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px">
+              <div style="height: 34px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.06)"></div>
+              <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px">
+                <sc-for list="{{o.tabs}}" as="t" hint-placeholder-count="6">
+                  <span class="mono" style="height: 14px; border-radius: 2px; font-size: 6px; display: flex; align-items: center; justify-content: center; gap: 2px; background: {{t.bg}}; color: {{t.fg}}; border: 1px solid {{t.bd}}">{{t.k}}</span>
+                </sc-for>
+              </div>
+              <div style="flex: 1; border-radius: 4px; border: 1px solid rgba(255,255,255,0.06)"></div>
+            </div>
+            <!-- right-edge handle -->
+            <sc-if value="{{o.edge}}" hint-placeholder-val="{{ false }}">
+              <div style="position: absolute; right: 1px; top: 50%; transform: translateY(-50%); width: 3px; height: 54px; border-radius: 2px; background: rgba(244,244,244,0.85); box-shadow: 0 0 6px rgba(244,244,244,0.6)"></div>
+            </sc-if>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 A in detail -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">A · 页签 06 COMPUTE</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">页签网格是五列，“编号 + 一个词”。COMPUTE 排在 COLLAB 后面，落到第二行（4D 时 COURSE、PROFILE 跟在它后面）。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">它和别的页签唯一的不同：点它不在右栏里换页，而是计算窗口从右栏长出来，盖在右栏上（Coexist）。再点一次、或收起计算，右栏回到原来那一页。</span>
+      <span class="cap" style="margin-top: 6px">右栏实际宽度 328</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 32px">
+      <div style="display: grid; grid-template-columns: repeat(2, 328px); gap: 32px 56px">
+        <sc-for list="{{tabStates}}" as="s" hint-placeholder-count="4">
+          <div style="display: flex; flex-direction: column; gap: 10px">
+            <span class="mono" style="font-size: 10px; color: #9B9D9D">{{s.tag}}</span>
+            <div style="width: 328px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: #0A0A0A; padding: 10px; box-sizing: border-box">
+              <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px">
+                <sc-for list="{{s.tabs}}" as="t" hint-placeholder-count="6">
+                  <span style="height: 34px; border-radius: 4px; border: 1px solid {{t.bd}}; background: {{t.bg}}; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; position: relative">
+                    <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 10px; color: {{t.nc}}">{{t.n}}</span>
+                    <span class="mono" style="font-size: 7px; color: {{t.fg}}">{{t.k}}</span>
+                    <span style="position: absolute; right: 4px; top: 4px; width: 4px; height: 4px; border-radius: 50%; background: {{t.dot}}; opacity: {{t.o}}"></span>
+                  </span>
+                </sc-for>
+              </div>
+            </div>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{s.note}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 All entries -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">入口一览</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">一个家，两条捷径，一个拖放。拿掉的写在最后。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <div style="display: grid; grid-template-columns: 160px 160px minmax(0,1fr); gap: 16px; padding: 0 0 8px">
+        <span class="cap">入口</span><span class="cap">打开后落在</span><span class="cap">说明</span>
+      </div>
+      <sc-for list="{{entries}}" as="e" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 160px 160px minmax(0,1fr); gap: 16px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="color: {{e.fg}}">{{e.k}}</span>
+          <span style="color: {{e.lc}}">{{e.land}}</span>
+          <span style="color: #9B9D9D">{{e.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 PROC without FILES -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">PROC 从哪进</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">FILES 里不再有“PROC ›”。在计算窗口里，对象行决定范围：点对象行，就地展开三行——这个文件、这个被试、整个数据集。范围是被试或数据集时，动词行最前面才出现 PROC。</span>
+    </div>
+    <div style="display: flex; gap: 48px; align-items: flex-start">
+      <div style="width: 400px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(19,19,19,0.96); padding: 12px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 8px; border-radius: 5px; background: rgba(255,255,255,0.05); padding: 6px">
+          <span style="width: 6px; height: 6px; border-radius: 50%; border: 1px solid #B1B3B3"></span>
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">SUB-01</span>
+          <span style="font-size: 12px; flex: 1">task-loc_run-1_bold</span>
+          <span style="color: #B1B3B3">⌄</span>
+        </div>
+        <sc-for list="{{scopes}}" as="s" hint-placeholder-count="3">
+          <div style="height: 28px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 20px">
+            <span style="width: 5px; height: 5px; border-radius: 50%; background: {{s.dot}}"></span>
+            <span class="mono" style="font-size: 9px; color: #858787; width: 64px">{{s.k}}</span>
+            <span style="font-size: 12px; color: {{s.fg}}; flex: 1">{{s.v}}</span>
+            <span class="mono" style="font-size: 9px; color: #585A5A">{{s.aside}}</span>
+          </div>
+        </sc-for>
+        <div style="display: flex; border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); overflow: hidden; margin-top: 4px">
+          <span class="mono" style="flex: 1.2; text-align: center; padding: 6px 0; font-size: 10px; color: #585A5A; border-right: 1px dashed rgba(255,255,255,0.20)">PROC</span>
+          <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">CLEAN</span>
+          <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; background: #F4F4F4; color: #040404">FIT</span>
+          <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #3E4040">TEST</span>
+          <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">ALIGN</span>
+          <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">SPLIT</span>
+        </div>
+      </div>
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 18px; font-size: 12px; line-height: 1.65; color: #B1B3B3; max-width: 480px">
+        <span>默认范围是左边当前的文件（FOLLOW）。选“这个被试”或“整个数据集”后，PROC 在动词行最前面出现（虚线处），工具列表也跟着变：TEST 只在“整个数据集”时亮。</span>
+        <span>范围也可以靠拖：把 FILES 里的被试行或数据集行拖到计算窗口上，就换成它。FILES 本身不加任何东西。</span>
+        <span>⌘K 里的 “autoproc” / “预处理” 直接落在 PROC，范围是当前被试。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 Open -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">05</span>
+      <span style="font-size: 15px">待你定</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部已定 2026-12-02，按推荐。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <sc-for list="{{asks}}" as="q" hint-placeholder-count="4">
+        <div style="display: grid; grid-template-columns: 40px 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: #B1B3B3">{{q.n}}</span>
+          <span style="color: #F4F4F4">{{q.k}}</span>
+          <span style="color: #B1B3B3">{{q.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3240}}'>
+class Component extends DCLogic {
+  componentDidMount() {
+    this.t0 = Date.now();
+    this.timer = setInterval(() => this.forceUpdate(), 80);
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const now = Date.now() - (this.t0 || Date.now());
+    const beat = 60000 / 96;
+    const phase = (now % (4 * beat)) / (4 * beat);
+    const breath = (0.3 + 0.7 * (0.5 + 0.5 * Math.cos(phase * 2 * Math.PI))).toFixed(2);
+    const W = '#F4F4F4', G1 = '#B1B3B3', G2 = '#858787', G3 = '#585A5A', RED = '#C8102E';
+    const small = (hl) => ['TOOL', 'LAYERS', 'QC', 'NOTES', 'COLLAB', 'COMPUTE'].map((k) => {
+      const on = hl && k === 'COMPUTE';
+      const cur = k === 'LAYERS';
+      return { k, bg: cur ? W : 'transparent', fg: cur ? '#040404' : (on ? W : G2), bd: on ? W : 'rgba(255,255,255,0.08)' };
+    });
+    const baseTabs = [
+      { n: '01', k: 'TOOL' }, { n: '02', k: 'LAYERS' }, { n: '03', k: 'QC' }, { n: '04', k: 'NOTES' }, { n: '05', k: 'COLLAB' }
+    ];
+    const tabs = (compute, curIsCompute) => baseTabs.map((t) => Object.assign({}, t, {
+      bg: t.k === 'LAYERS' && !curIsCompute ? W : 'transparent',
+      fg: t.k === 'LAYERS' && !curIsCompute ? '#040404' : G2,
+      nc: t.k === 'LAYERS' && !curIsCompute ? '#040404' : G1,
+      bd: 'rgba(255,255,255,0.08)', dot: 'transparent', o: 1
+    })).concat([Object.assign({ n: '06', k: 'COMPUTE' }, compute)]);
+    return {
+      five: [1, 2, 3, 4, 5],
+      cands: [
+        { tag: 'A · 右栏的页签', mark: '✓ 已定', tc: W, bd: 'rgba(255,255,255,0.28)', tool: false, edge: false, tabs: small(true), note: '和 TOOL、LAYERS 并列，第六个页签。计算窗口本来就从右栏长出来，入口也在右栏，来处和去处是同一个地方。右栏收成细轨时，靠 ⌘K 或键打开。' },
+        { tag: 'B · 左边工具栏底部的图标', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', tool: true, edge: false, tabs: small(false), note: '三点菜单上面一个图标。随时看得见，右栏收起也在；但入口在左、窗口在右，点一下窗口从另一头出来。静止时多一个 T0 元素。' },
+        { tag: 'C · 窗口右边缘的把手', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', tool: false, edge: true, tabs: small(false), note: '像缝里的五个点：指针靠近窗口右边缘时出现一道亮线，点击或往左拉出计算窗口。静止时什么都没有，最安静；也最难被发现。' }
+      ],
+      tabStates: [
+        { tag: 'T0 · 静止：和别的页签一样', tabs: tabs({ bg: 'transparent', fg: G2, nc: G1, bd: 'rgba(255,255,255,0.08)', dot: 'transparent', o: 1 }, false), note: '没有任务时就是一个普通页签。当前页仍是 LAYERS。' },
+        { tag: 'T1 · 在算（计算收起时）', tabs: tabs({ bg: 'transparent', fg: W, nc: W, bd: 'rgba(255,255,255,0.08)', dot: W, o: breath }, false), note: '字变亮，角上一个白点按 BREATH（4 拍）明暗。时间不写在这里：在右栏底部那一行（Coexist）。' },
+        { tag: 'T2 · 失败', tabs: tabs({ bg: 'transparent', fg: W, nc: W, bd: 'rgba(255,255,255,0.08)', dot: RED, o: 1 }, false), note: '角上红点，和别的页签“红点 = 需要看”同一个规矩。' },
+        { tag: 'T3 · 计算窗口开着', tabs: tabs({ bg: W, fg: '#040404', nc: '#040404', bd: W, dot: 'transparent', o: 1 }, true), note: 'COMPUTE 是当前页签（反色）；窗口盖在右栏上。收起后回到之前的 LAYERS。' }
+      ],
+      entries: [
+        { k: '页签 06 COMPUTE', land: '上次停的地方', v: '固定的家。没有上次时：动词 + 这个文件夹最近用过的工具。', fg: W, lc: G1 },
+        { k: '⌘K', land: '那张工具卡 / PROC', v: '按名字或动词找，不能用的变暗写明缺什么。“计算窗口”一条只是开关。', fg: W, lc: G1 },
+        { k: '一个键', land: '上次停的地方', v: '开和收同一个键，键位实现时对着键位表挑。', fg: W, lc: G1 },
+        { k: '右栏底部那一行 / 细轨那一段', land: '这个任务', v: '只在有任务时存在（Coexist），点它看这个任务。', fg: W, lc: G1 },
+        { k: '拖到计算窗口上', land: '换输入 / 换范围', v: '窗口开着时，从 LAYERS、FILES 拖一行进来。只是换对象，不是打开。', fg: G1, lc: G2 },
+        { k: '文件行“算 ›”、数据集行“PROC ›”', land: '—', v: '拿掉。FILES 和图层卡不为计算加任何东西。', fg: G3, lc: G3 }
+      ],
+      scopes: [
+        { k: 'FILE', v: 'task-loc_run-1_bold', aside: '当前 · FOLLOW', dot: W, fg: W },
+        { k: 'SUBJECT', v: 'sub-01 · 6 个 run', aside: '+ PROC', dot: 'transparent', fg: G1 },
+        { k: 'DATASET', v: 'ds-7T-loc · 12 被试', aside: '+ PROC · TEST', dot: 'transparent', fg: G1 }
+      ],
+      asks: [
+        { n: '①', k: '固定的家', v: '✓ 已定 A（2026-12-02）：右栏页签 06 COMPUTE' },
+        { n: '②', k: '页签在算时', v: '✓ 已定 A（2026-12-02）：字变亮 + 角上白点呼吸' },
+        { n: '③', k: 'PROC 的范围', v: '另开画板 ProcDetect：从哪进 PROC、检测结果怎么呈现和纠正' },
+        { n: '④', k: '键', v: '✓ 已定 A 设一个开关键（2026-12-02）' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

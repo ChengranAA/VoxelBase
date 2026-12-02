@@ -223,6 +223,9 @@ impl VoxelBase {
                 ShellCmd::Statistic => return self.toggle_statistic(cx),
                 ShellCmd::InstaCorr => return self.toggle_corr(cx),
                 ShellCmd::InstaCorrRun => return self.next_corr_run(cx),
+                ShellCmd::Pointer => return self.pointer_toggle(None, cx),
+                ShellCmd::ToggleCompute => return self.toggle_compute(cx),
+                ShellCmd::ImportCommand => return self.compute_import_from_palette(cx),
                 ShellCmd::ZoomIn => v.zoom_by(1.25),
                 ShellCmd::ZoomOut => v.zoom_by(0.8),
                 ShellCmd::About => {
@@ -272,7 +275,13 @@ impl VoxelBase {
 
     fn palette_hits(&self) -> Vec<usize> {
         match &self.palette {
-            Some(p) => commands::search(&self.commands, &p.query),
+            Some(p) => commands::search(&self.commands, &p.query)
+                .into_iter()
+                .filter(|&i| {
+                    self.compute.settings.enabled
+                        || !matches!(self.commands[i].cmd, commands::Cmd::Shell(s) if s.compute())
+                })
+                .collect(),
             None => Vec::new(),
         }
     }

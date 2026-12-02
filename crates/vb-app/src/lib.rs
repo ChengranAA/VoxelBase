@@ -11,6 +11,7 @@ pub mod backdrop;
 pub mod cifti;
 pub mod colormaps;
 pub mod commands;
+pub mod compute;
 mod conflicts;
 pub mod corr;
 pub mod cortex;

@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PROC detection</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3560px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">PROC DETECT · 进入预处理与数据检测</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">PROC 的第一步不是选项，是“读懂这份数据”：读到什么一行行说出来，拿不准的就地问你，你定的记下来。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">TWO QUESTIONS · 两件事</span>
+      <span>① 从哪进 PROC：FILES 里不再有入口（Open 第二稿），只能在计算窗口里。</span>
+      <span>② 检测怎么呈现：autoproc 从 BIDS 自动判断采集方式、slice timing、场图类型与配对、多回波、SBRef、相位、结构像；判断不了就 preflight 失败。我们要把这一步变成看得见、改得了的。</span>
+    </div>
+  </header>
+
+  <!-- 01 Entry -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">从哪进 PROC · 三种</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">都在计算窗口里，都从页签 06 COMPUTE 进来。区别是 PROC 什么时候出现。</span>
+      <span class="cap" style="margin-top: 6px">实际宽度 340（缩小的计算窗口）</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 340px); gap: 40px">
+      <sc-for list="{{entries}}" as="o" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div style="width: 340px; border-radius: 8px; border: 1px solid {{o.bd}}; background: rgba(19,19,19,0.96); padding: 12px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+            <sc-if value="{{o.pages}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; gap: 16px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 8px">
+                <span class="mono" style="font-size: 10px; color: #858787">TOOLS</span>
+                <span class="mono" style="font-size: 10px; color: #F4F4F4; border-bottom: 1px solid #F4F4F4; padding-bottom: 7px; margin-bottom: -9px">PROC</span>
+              </div>
+            </sc-if>
+            <div style="display: flex; align-items: center; gap: 8px">
+              <span style="width: 6px; height: 6px; border-radius: 50%; border: 1px solid #B1B3B3"></span>
+              <span class="mono" style="font-size: 9px; color: #B1B3B3">{{o.objK}}</span>
+              <span style="font-size: 11px; flex: 1">{{o.obj}}</span>
+              <span style="color: #858787; font-size: 11px">{{o.objR}}</span>
+            </div>
+            <sc-if value="{{o.hint}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; align-items: center; gap: 8px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); padding: 7px 8px">
+                <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; flex: none"></span>
+                <span style="font-size: 11px; color: #B1B3B3; flex: 1">在 BIDS 数据集 ds-7T-loc 里 · sub-01 未预处理</span>
+                <span class="mono" style="font-size: 9px; color: #F4F4F4">PROC ›</span>
+              </div>
+            </sc-if>
+            <sc-for list="{{o.rows}}" as="r" hint-placeholder-count="3">
+              <div style="height: 24px; display: flex; align-items: center; gap: 10px; padding-left: {{r.pad}}px; border-radius: 4px; background: {{r.bg}}">
+                <span style="width: 5px; height: 5px; border-radius: 50%; background: {{r.dot}}; border: 1px solid {{r.ring}}; box-sizing: border-box; flex: none"></span>
+                <span class="mono" style="font-size: 8px; color: #858787; width: 56px; flex: none">{{r.k}}</span>
+                <span style="font-size: 11px; color: {{r.fg}}; flex: 1">{{r.v}}</span>
+              </div>
+            </sc-for>
+            <div style="display: flex; border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); overflow: hidden">
+              <sc-for list="{{o.verbs}}" as="b" hint-placeholder-count="5">
+                <span class="mono" style="flex: 1; text-align: center; padding: 5px 0; font-size: 8px; background: {{b.bg}}; color: {{b.fg}}">{{b.k}}</span>
+              </sc-for>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 Detection, live -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">检测 · 一行行说出来</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">进 PROC 时先读 BIDS（sidecar、IntendedFor、文件名）。读到一项出现一行（ARRIVE，每半拍一行），不画进度条。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">每行的点说它有多确定：灰点 = 读到了，红点 = 拿不准、要你定，空心 = 没有（对应的阶段会暗）。最后一行是总结。</span>
+      <button type="button" onClick="{{replay}}" class="mono" style="align-self: flex-start; margin-top: 8px; cursor: pointer; border-radius: 5px; border: 1px solid rgba(255,255,255,0.28); background: transparent; padding: 6px 14px; font-size: 10px; color: #F4F4F4">重新检测</button>
+    </div>
+    <div style="display: flex; gap: 48px; align-items: flex-start">
+      <div style="width: 400px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(19,19,19,0.96); padding: 12px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="width: 6px; height: 6px; border-radius: 50%; border: 1px solid #B1B3B3"></span>
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">SUB-01</span>
+          <span style="font-size: 12px; flex: 1">ds-7T-loc</span>
+          <span class="mono" style="font-size: 9px; color: #585A5A">{{scanLabel}}</span>
+        </div>
+        <span class="cap">DATA · 读到的</span>
+        <div style="display: flex; flex-direction: column">
+          <sc-for list="{{detect}}" as="d" hint-placeholder-count="9">
+            <div style="height: 24px; display: flex; align-items: center; gap: 10px; opacity: {{d.o}}; transform: translateY({{d.y}}px); transition: opacity 312ms cubic-bezier(0.16,1,0.3,1), transform 312ms cubic-bezier(0.16,1,0.3,1)">
+              <span style="width: 5px; height: 5px; border-radius: 50%; background: {{d.dot}}; border: 1px solid {{d.ring}}; box-sizing: border-box; flex: none"></span>
+              <span class="mono" style="font-size: 9px; color: #858787; width: 70px; flex: none">{{d.k}}</span>
+              <span style="font-size: 11px; color: {{d.fg}}; flex: 1">{{d.v}}</span>
+              <span class="mono" style="font-size: 9px; color: #585A5A">{{d.src}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div style="border-top: 1px solid rgba(255,255,255,0.08); padding-top: 8px; display: flex; align-items: center; gap: 10px; opacity: {{sumO}}; transition: opacity 312ms linear">
+          <span style="font-size: 12px; flex: 1">8 项读到 · 1 项要你定</span>
+          <span class="mono" style="font-size: 9px; color: #F4F4F4">FMAP ›</span>
+        </div>
+      </div>
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 20px; font-size: 12px; line-height: 1.65; color: #B1B3B3; max-width: 520px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">每行写来处</span>
+          <span>行尾小字说是从哪读到的（sidecar、IntendedFor、文件名、采集时间）。指着一行时，左边打开那个文件；比如 ANAT 行，左边就是那张 MP2RAGE。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">读完就留着</span>
+          <span>检测结果写进这个数据集的记忆（像 laid.txt），下次进 PROC 不再逐行出现，直接是结果；数据集里文件变了才重读，变了的行会再 ARRIVE 一次。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">和下面的阶段连着</span>
+          <span>空心的行会让对应的阶段变暗并写出原因（Autoproc 01）；红点的行让 PREFLIGHT 有一条问题、RUN 变暗，直到你定了。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 Resolve -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">拿不准的 · 就地问</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">点红点那一行，就地展开候选。每个候选写它的理由；指着一个候选，左边就显示它（左边看，右边定）。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">定了以后点变白，行尾写“你定的”；它写进脚本（-fmap_ref），以后检测不再问。</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: flex-start">
+      <sc-for list="{{resolve}}" as="s" hint-placeholder-count="2">
+        <div style="display: flex; flex-direction: column; gap: 10px; width: 400px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{s.tag}}</span>
+          <div style="width: 400px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(19,19,19,0.96); padding: 10px 16px; box-sizing: border-box; display: flex; flex-direction: column">
+            <div style="height: 26px; display: flex; align-items: center; gap: 10px; border-radius: 4px; background: rgba(255,255,255,0.04); padding: 0 4px">
+              <span style="width: 5px; height: 5px; border-radius: 50%; background: {{s.dot}}; flex: none"></span>
+              <span class="mono" style="font-size: 9px; color: #858787; width: 70px">FMAP</span>
+              <span style="font-size: 11px; flex: 1">{{s.head}}</span>
+              <span class="mono" style="font-size: 9px; color: {{s.ac}}">{{s.aside}}</span>
+            </div>
+            <sc-for list="{{s.rows}}" as="r" hint-placeholder-count="3">
+              <div style="display: flex; flex-direction: column; gap: 2px; padding: 8px 4px 8px 20px; border-radius: 4px; background: {{r.bg}}">
+                <div style="display: flex; align-items: center; gap: 10px">
+                  <span style="width: 6px; height: 6px; border-radius: 50%; background: {{r.fill}}; border: 1px solid #B1B3B3; box-sizing: border-box; flex: none"></span>
+                  <span style="font-size: 12px; color: {{r.fg}}; flex: 1">{{r.k}}</span>
+                  <span class="mono" style="font-size: 9px; color: #858787">{{r.mark}}</span>
+                </div>
+                <span style="font-size: 11px; line-height: 1.5; color: #858787; padding-left: 16px">{{r.why}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{s.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 Subjects differ, already processed -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">整个数据集 · 不同的和做过的</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">范围是数据集时，检测一次读所有被试。大部分一样的不重复说，只说“和大家不同的”，以及“已经做过的”。</span>
+    </div>
+    <div style="display: flex; gap: 48px; align-items: flex-start">
+      <div style="width: 400px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(19,19,19,0.96); padding: 12px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="width: 6px; height: 6px; border-radius: 50%; border: 1px solid #B1B3B3"></span>
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">DATASET</span>
+          <span style="font-size: 12px; flex: 1">ds-7T-loc · 12 被试</span>
+        </div>
+        <span class="cap">DATA · 大家一样的</span>
+        <sc-for list="{{common}}" as="d" hint-placeholder-count="4">
+          <div style="height: 22px; display: flex; align-items: center; gap: 10px">
+            <span style="width: 5px; height: 5px; border-radius: 50%; background: #858787; flex: none"></span>
+            <span class="mono" style="font-size: 9px; color: #858787; width: 70px">{{d.k}}</span>
+            <span style="font-size: 11px; color: #B1B3B3">{{d.v}}</span>
+          </div>
+        </sc-for>
+        <span class="cap" style="padding-top: 4px">DIFFERENT · 和大家不同 · 2</span>
+        <sc-for list="{{diff}}" as="d" hint-placeholder-count="2">
+          <div style="display: flex; flex-direction: column; gap: 2px; padding: 4px 0">
+            <div style="display: flex; align-items: center; gap: 10px">
+              <span style="width: 5px; height: 5px; border-radius: 50%; background: {{d.dot}}; flex: none"></span>
+              <span class="mono" style="font-size: 9px; color: #F4F4F4; width: 70px">{{d.sub}}</span>
+              <span style="font-size: 11px; color: #F4F4F4; flex: 1">{{d.v}}</span>
+            </div>
+            <span style="font-size: 11px; color: #858787; padding-left: 95px">{{d.then}}</span>
+          </div>
+        </sc-for>
+        <span class="cap" style="padding-top: 4px">DONE · 已有结果 · 3</span>
+        <div style="display: flex; align-items: center; gap: 10px">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #858787; flex: none"></span>
+          <span class="mono" style="font-size: 9px; color: #858787; width: 70px">SUB-01…03</span>
+          <span style="font-size: 11px; color: #B1B3B3; flex: 1">SIMPLE · 2026-12-01</span>
+          <span class="mono" style="font-size: 9px; color: #F4F4F4">看 ›</span>
+        </div>
+      </div>
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 20px; font-size: 12px; line-height: 1.65; color: #B1B3B3; max-width: 520px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">不同的</span>
+          <span>每条写“哪里不同”和“所以会怎样”（没有 SBRef → 头动参考改用平均像）。不需要你做什么的是灰点；需要你定的是红点，点开和 03 一样就地问。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">做过的</span>
+          <span>检测时顺便看结果文件夹：已经有结果的被试，写出用了哪个配方、哪天做的。“看 ›”打开 Autoproc 03 的阶段表，左边显示结果；再跑时只补没做过的（脚本会跳过已有的输出）。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 Open -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">05</span>
+      <span style="font-size: 15px">待你定</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部已定 2026-12-02，按推荐。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <sc-for list="{{asks}}" as="q" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 40px 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: #B1B3B3">{{q.n}}</span>
+          <span style="color: #F4F4F4">{{q.k}}</span>
+          <span style="color: #B1B3B3">{{q.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3560}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { start: Date.now() };
+  }
+  componentDidMount() {
+    this.timer = setInterval(() => this.forceUpdate(), 100);
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const W = '#F4F4F4', G1 = '#B1B3B3', G2 = '#858787', G3 = '#585A5A', RED = '#C8102E', DIM = '#3E4040';
+    const el = Date.now() - this.state.start;
+    const step = 312;
+    const items = [
+      { k: 'SUBJECT', v: 'sub-01 · 1 个 session', src: '文件名', kind: 'ok' },
+      { k: 'TASKS', v: 'loc × 3 · ret × 2 · rest × 1', src: '文件名', kind: 'ok' },
+      { k: 'ACQ', v: '2D', src: 'sidecar', kind: 'ok' },
+      { k: 'SLICE', v: '有 SliceTiming → integrate', src: 'sidecar', kind: 'ok' },
+      { k: 'ECHOES', v: '单回波 → 不做 MEDIC', src: 'sidecar', kind: 'none' },
+      { k: 'SBREF', v: '每个 run 都有 → 头动参考', src: '文件名', kind: 'ok' },
+      { k: 'PHASE', v: '有 → NORDIC 可用', src: '文件名', kind: 'ok' },
+      { k: 'FMAP', v: 'pepolar 两对 · run-3 拿不准', src: 'IntendedFor', kind: 'ask' },
+      { k: 'ANAT', v: 'MP2RAGE UNI + INV2', src: 'sidecar', kind: 'ok' }
+    ];
+    const kinds = {
+      ok: { dot: G2, ring: G2, fg: G1 },
+      none: { dot: 'transparent', ring: G2, fg: G3 },
+      ask: { dot: RED, ring: RED, fg: W }
+    };
+    const detect = items.map((it, i) => Object.assign({}, it, kinds[it.kind], { o: el > i * step ? 1 : 0, y: el > i * step ? 0 : 6 }));
+    const done = el > items.length * step;
+    const verbs = (proc) => {
+      const arr = proc ? [{ k: 'PROC', bg: W, fg: '#040404' }] : [];
+      return arr.concat(['CLEAN', 'FIT', 'TEST', 'ALIGN', 'SPLIT'].map((k) => ({ k, bg: (!proc && k === 'FIT') ? W : 'transparent', fg: (!proc && k === 'FIT') ? '#040404' : (k === 'TEST' ? DIM : '#9B9D9D') })));
+    };
+    return {
+      replay: () => this.setState({ start: Date.now() }),
+      detect,
+      sumO: done ? 1 : 0,
+      scanLabel: done ? '已读完' : '读取中…',
+      entries: [
+        { tag: 'A · 对象行选范围', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', pages: false, hint: false, objK: 'SUB-01', obj: 'task-loc_run-1_bold', objR: '⌄', rows: [
+          { k: 'FILE', v: 'task-loc_run-1_bold', dot: 'transparent', ring: G2, fg: G1, pad: 14, bg: 'transparent' },
+          { k: 'SUBJECT', v: 'sub-01 → 出现 PROC', dot: W, ring: W, fg: W, pad: 14, bg: 'rgba(255,255,255,0.05)' },
+          { k: 'DATASET', v: 'ds-7T-loc → PROC + TEST', dot: 'transparent', ring: G2, fg: G1, pad: 14, bg: 'transparent' }
+        ], verbs: verbs(true), note: '上一稿的做法：先把范围换成被试或数据集，PROC 才出现在动词行。规矩清楚，但要知道“换范围”这一步，PROC 平时是藏着的。' },
+        { tag: 'B · 发现了就提一句', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', pages: false, hint: true, objK: 'SUB-01', obj: 'task-loc_run-1_bold', objR: '', rows: [], verbs: verbs(false), note: '打开计算窗口时，如果当前文件在一个 BIDS 数据集里、这个被试还没预处理，对象行下面出现一行提示。做过以后不再出现。好发现，但多一行，而且是“替你想”。' },
+        { tag: 'C · PROC 是计算窗口的第二页', mark: '● 推荐', tc: '#F4F4F4', bd: 'rgba(255,255,255,0.28)', pages: true, hint: false, objK: 'BIDS', obj: 'ds-7T-loc · sub-01', objR: '⌄', rows: [
+          { k: 'DATA', v: '读取中…', dot: 'transparent', ring: G2, fg: G2, pad: 0, bg: 'transparent' }
+        ], verbs: [{ k: '读完后：RECIPE · STAGES …', bg: 'transparent', fg: G3 }], note: '顶部两页：TOOLS（单个工具）和 PROC（整条流程）。PROC 永远在，点进去就开始检测；范围默认是当前文件所在的被试，对象行可改成整个数据集。不在 BIDS 里时，这一页写清缺什么（见 ⑤）。' }
+      ],
+      resolve: [
+        { tag: 'R1 · 展开候选', dot: RED, head: 'run-3 用哪对场图？', aside: '', ac: G2, rows: [
+          { k: 'AP/PA #1', mark: '', fill: 'transparent', fg: G1, bg: 'transparent', why: 'IntendedFor 写了 run-1、run-2，没写 run-3 · 采集于 10:02' },
+          { k: 'AP/PA #2', mark: '时间最近', fill: 'transparent', fg: W, bg: 'rgba(255,255,255,0.05)', why: '采集于 10:41，离 run-3（10:44）最近 · 指着时左边显示这对场图' },
+          { k: '不做畸变校正', mark: '', fill: 'transparent', fg: G1, bg: 'transparent', why: 'run-3 跳过 04，其余 run 照常' }
+        ], note: '候选按理由排，最可能的写“时间最近”，但不替你选。指着哪个，左边就显示哪对场图，和 run-3 的平均像并排。' },
+        { tag: 'R2 · 定了以后', dot: W, head: 'run-3 ← AP/PA #2', aside: '你定的', ac: W, rows: [], note: '收回成一行，白点 + “你定的”。写进脚本（-fmap_ref），PREFLIGHT 的问题消失，RUN 亮起。再点这一行可以改。' }
+      ],
+      common: [
+        { k: 'TASKS', v: 'loc × 3 · ret × 2 · rest × 1' },
+        { k: 'ACQ', v: '2D · 有 SliceTiming' },
+        { k: 'FMAP', v: 'pepolar · AP/PA' },
+        { k: 'ANAT', v: 'MP2RAGE UNI + INV2' }
+      ],
+      diff: [
+        { sub: 'SUB-07', v: '没有 SBRef', then: '→ 头动参考改用平均像，不用你做什么', dot: G2 },
+        { sub: 'SUB-11', v: 'run-3 的场图拿不准', then: '→ 要你定（同 03）', dot: RED }
+      ],
+      asks: [
+        { n: '①', k: '从哪进 PROC', v: '✓ 已定 C 计算窗口顶部两页 TOOLS · PROC（2026-12-02）' },
+        { n: '②', k: '检测怎么出现', v: '✓ 已定 A 一行行 ARRIVE，第一次读完后记住，只有变了的行再出现（2026-12-02）' },
+        { n: '③', k: '拿不准的', v: '✓ 已定 A 就地展开候选、写理由、指着时左边预览，不替你选（2026-12-02）' },
+        { n: '④', k: '整个数据集时', v: '✓ 已定 A 只说“和大家不同的”与“已经做过的”（2026-12-02）' },
+        { n: '⑤', k: '不在 BIDS 里时', v: '✓ 已定：见 NotBids，五级反应（2026-12-02）' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

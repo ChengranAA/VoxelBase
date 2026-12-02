@@ -664,6 +664,190 @@
       "w": 1440,
       "h": 3360,
       "title": "Alignment · 对齐与不重叠：现在的竖线、一个面板一组竖线、一行里的上下、谁都不压谁（待确认）"
+    },
+    "Source3D.dc.html": {
+      "x": 53360,
+      "y": 18560,
+      "w": 1440,
+      "h": 2960,
+      "title": "Source3D · 3D 先选画什么（定稿：全按推荐，已实现）"
+    },
+    "SurfaceData.dc.html": {
+      "x": 54880,
+      "y": 18560,
+      "w": 1440,
+      "h": 2640,
+      "title": "SurfaceData · 表面上的统计与时间序列（定稿：全按推荐，核心已实现）"
+    },
+    "SegLayer.dc.html": {
+      "x": 56400,
+      "y": 18560,
+      "w": 1440,
+      "h": 3780,
+      "title": "SegLayer · 分割屏蔽、分层选标签（03′ A2 回弹）、拖入进 WORKSPACE（定稿，已实现）",
+      "is_interactive": true
+    },
+    "QuietProgress.dc.html": {
+      "x": 57920,
+      "y": 18560,
+      "w": 1440,
+      "h": 1440,
+      "title": "QuietProgress · 进度不推排版（定稿：全按推荐，已实现）"
+    },
+    "DotSliders.dc.html": {
+      "x": 59440,
+      "y": 18560,
+      "w": 1440,
+      "h": 2000,
+      "title": "DotSliders · 点阵条一种用法；红点只给“位置”，“多少”用末端白点（定稿：按推荐，已实现）"
+    },
+    "ThreshOn.dc.html": {
+      "x": 60960,
+      "y": 18560,
+      "w": 1440,
+      "h": 4200,
+      "title": "ThreshOn · 看一个数，按另一个数切（定稿：第五版按推荐——拖进去挂层、就地拉出、03 A 两列帧名连线；已实现）"
+    },
+    "Idle.dc.html": {
+      "x": 62480,
+      "y": 18560,
+      "w": 1440,
+      "h": 5480,
+      "title": "Idle · 第一次打开文件夹停在 idle、指着文件看名片；右键去掉最近；30 / 180 天淡忘（定稿：01 A、02 B、04 B、05 A，一张影像直接开）"
+    },
+    "Pointer.dc.html": {
+      "x": 64000,
+      "y": 18560,
+      "w": 1440,
+      "h": 13830,
+      "title": "Pointer · 脑区指针：指到一处说出是哪、说一个名字带你去、MNI 坐标；05′ 图谱和你的分割分开、05″ 认图谱、05‴ 设置里的图谱路径、判断与概率门槛；06′ 打开 / 打不开（打不开定 B 摇一下）；06″ 开关；06‴ 读数卡多一行；07′ 超长脑区名；用户定稿 2026-12-02，第一批已实现"
+    },
+    "ThreshMore.dc.html": {
+      "x": 65520,
+      "y": 18560,
+      "w": 1440,
+      "h": 4080,
+      "title": "ThreshMore · 阈值的细节（定稿：01 A 点 THRESHOLD 展开、03 B 同 ffs 硬切方格、04 A 点数字输入、05 A 细线先长逐行落下；已实现）"
+    },
+    "ColorMaps.dc.html": {
+      "x": 67040,
+      "y": 18560,
+      "w": 1440,
+      "h": 6000,
+      "title": "ColorMaps · 色带和阈值还漏的（定稿：01 B 常用四条 + ⋯，其余按推荐；实现中）"
+    },
+    "FilesOnly.dc.html": {
+      "x": 68560,
+      "y": 18560,
+      "w": 1440,
+      "h": 4100,
+      "title": "FilesOnly · WORKSPACE 的一块是一个工作区（定稿：03 B 拖到最上是底、04 B TOOL 卡不写，其余按推荐；实现中）"
+    },
+    "ComputeWindow.dc.html": {
+      "x": 0,
+      "y": 37700,
+      "w": 1440,
+      "h": 3160,
+      "title": "Compute · 计算窗口"
+    },
+    "ComputeFloat.dc.html": {
+      "x": 1520,
+      "y": 37700,
+      "w": 1440,
+      "h": 2020,
+      "title": "Compute · 悬浮、收起与展开",
+      "is_interactive": true
+    },
+    "ComputeAutoproc.dc.html": {
+      "x": 3040,
+      "y": 37700,
+      "w": 1440,
+      "h": 4700,
+      "title": "Compute · 预处理流程"
+    },
+    "ComputeCoexist.dc.html": {
+      "x": 4560,
+      "y": 37700,
+      "w": 1440,
+      "h": 3000,
+      "title": "Compute · 计算与右栏只留一条轨",
+      "is_interactive": true
+    },
+    "ComputeOpen.dc.html": {
+      "x": 6080,
+      "y": 37700,
+      "w": 1440,
+      "h": 3240,
+      "title": "Compute · 计算窗口怎么打开（第二稿）"
+    },
+    "ComputeMenu.dc.html": {
+      "x": 7600,
+      "y": 37700,
+      "w": 1440,
+      "h": 2240,
+      "title": "Compute · 全局关闭与清空环境"
+    },
+    "ComputeDetect.dc.html": {
+      "x": 9120,
+      "y": 37700,
+      "w": 1440,
+      "h": 3560,
+      "title": "Compute · 进入预处理与数据检测",
+      "is_interactive": true
+    },
+    "ComputeSubjects.dc.html": {
+      "x": 10640,
+      "y": 37700,
+      "w": 1440,
+      "h": 2700,
+      "title": "Compute · 选被试与左边联动",
+      "is_interactive": true
+    },
+    "ComputeToml.dc.html": {
+      "x": 12160,
+      "y": 37700,
+      "w": 1440,
+      "h": 3700,
+      "title": "Compute · proc.toml 与 ffs 版本"
+    },
+    "ComputeNotBids.dc.html": {
+      "x": 13680,
+      "y": 37700,
+      "w": 1440,
+      "h": 3400,
+      "title": "Compute · 文件夹不合格式时 PROC 怎么反应"
+    },
+    "ComputeLatest.dc.html": {
+      "x": 15200,
+      "y": 37700,
+      "w": 1440,
+      "h": 3300,
+      "title": "Compute · 尽量用最新的 ffs，界面跟不上时",
+      "is_interactive": true
+    },
+    "ComputeIdle.dc.html": {
+      "x": 16720,
+      "y": 37700,
+      "w": 1440,
+      "h": 2600,
+      "title": "Compute · 没打开影像时怎么进计算（01 由 ColumnIdle 取代）",
+      "is_interactive": true
+    },
+    "ComputeClose.dc.html": {
+      "x": 19760,
+      "y": 37700,
+      "w": 1440,
+      "h": 1900,
+      "title": "Compute · 计算窗口怎么收回去（定稿：① C 缝把手，②③ 按推荐；已实现）",
+      "is_interactive": true
+    },
+    "ColumnIdle.dc.html": {
+      "x": 18240,
+      "y": 37700,
+      "w": 1440,
+      "h": 3300,
+      "title": "ColumnIdle · 右栏的 Idle 模式（定稿：B + C，其余按推荐；已实现）",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -762,6 +946,14 @@
       "w": 240,
       "x": 0,
       "y": 20460
+    },
+    "tcompute": {
+      "kind": "title1",
+      "maxW": 4000,
+      "text": "Compute — ffs_autoproc 计算单元（2026-12-02 全按推荐定稿）",
+      "w": 240,
+      "x": 0,
+      "y": 37440
     }
   },
   "order": [
@@ -853,7 +1045,32 @@
     "SubRows.dc.html",
     "GPU3D.dc.html",
     "LongNames.dc.html",
-    "Alignment.dc.html"
+    "Alignment.dc.html",
+    "Source3D.dc.html",
+    "SurfaceData.dc.html",
+    "SegLayer.dc.html",
+    "QuietProgress.dc.html",
+    "DotSliders.dc.html",
+    "ThreshOn.dc.html",
+    "Idle.dc.html",
+    "Pointer.dc.html",
+    "ThreshMore.dc.html",
+    "ColorMaps.dc.html",
+    "FilesOnly.dc.html",
+    "ComputeWindow.dc.html",
+    "ComputeFloat.dc.html",
+    "ComputeAutoproc.dc.html",
+    "ComputeCoexist.dc.html",
+    "ComputeOpen.dc.html",
+    "ComputeMenu.dc.html",
+    "ComputeDetect.dc.html",
+    "ComputeSubjects.dc.html",
+    "ComputeToml.dc.html",
+    "ComputeNotBids.dc.html",
+    "ComputeLatest.dc.html",
+    "ComputeIdle.dc.html",
+    "ColumnIdle.dc.html",
+    "ComputeClose.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

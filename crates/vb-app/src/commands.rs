@@ -84,6 +84,19 @@ pub enum ShellCmd {
     /// An image under the meshes, or another one in its place (board
     /// MeshAlone 04 T3).
     ImageUnder,
+    /// The region pointer latched on or off (board Pointer 06″ A).
+    Pointer,
+    /// The compute window open or closed (board ComputeOpen).
+    ToggleCompute,
+    /// Paste an ffs_autoproc command into PROC (board ComputeToml 03).
+    ImportCommand,
+}
+
+impl ShellCmd {
+    /// Commands of the compute unit, hidden while it is off (ComputeMenu).
+    pub fn compute(self) -> bool {
+        matches!(self, ShellCmd::ToggleCompute | ShellCmd::ImportCommand)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,6 +414,30 @@ pub fn all() -> Vec<Command> {
             "InstaCorr · seed here / take off",
             "instacorr correlation seed connectivity resting state functional",
             "",
+        ),
+        c(
+            s(S::ToggleCompute),
+            "COMPUTE",
+            "计算窗口 打开 / 收起",
+            "Compute window open / closed",
+            "compute ffs autoproc preprocessing proc run pipeline",
+            "⌘⇧C",
+        ),
+        c(
+            s(S::ImportCommand),
+            "COMPUTE",
+            "导入 ffs_autoproc 命令",
+            "Import an ffs_autoproc command",
+            "import command line ffs autoproc paste toml",
+            "",
+        ),
+        c(
+            s(S::Pointer),
+            "VIEW",
+            "脑区指针 开 / 关",
+            "Region pointer on / off",
+            "region atlas pointer brain area where name mni",
+            "⌥⌥",
         ),
         c(
             s(S::InstaCorrRun),

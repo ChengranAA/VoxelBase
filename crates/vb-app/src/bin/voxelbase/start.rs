@@ -735,8 +735,13 @@ impl VoxelBase {
         let panes = layout.frames.iter().filter(|f| f.w > 0 && f.h > 0);
         let x0 = panes.clone().map(|f| f.x).min().unwrap_or(0);
         let y0 = panes.clone().map(|f| f.y).min().unwrap_or(0);
-        let y1 = panes.map(|f| f.y + f.h).max().unwrap_or(0);
-        let x1 = layout.inspector.x + layout.inspector.w;
+        let y1 = panes.clone().map(|f| f.y + f.h).max().unwrap_or(0);
+        // Beside the idle column (board ColumnIdle) it keeps to the views.
+        let x1 = if self.idle_column() {
+            panes.map(|f| f.x + f.w).max().unwrap_or(0)
+        } else {
+            layout.inspector.x + layout.inspector.w
+        };
         let (p, name) = match &self.nav.opening {
             Some(o) => (
                 o.progress.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0,

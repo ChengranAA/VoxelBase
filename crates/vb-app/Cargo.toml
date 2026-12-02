@@ -23,6 +23,7 @@ dicom-pixeldata = { version = "0.10", features = ["openjpeg-sys"] }
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "0.8"
 vb-seg = { path = "../vb-seg" }
 vb-store = { path = "../vb-store" }
 vb-sync = { path = "../vb-sync" }

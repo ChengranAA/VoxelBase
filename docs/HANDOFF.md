@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-12-01（服务器整体架构设计，§7.29），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-12-02（外置计算单元 ffs_autoproc，§7.50），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -232,6 +232,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | Server · 服务器 | 第二版：一个核心两种跑法——A 本机分享（FOLLOW 跟着看 / TOGETHER 一起改）、B 实验室服务器（可带走、离线）；断开时各自怎样、四个决定、分阶段 S0–S5（§7.29）。第一版（只有实验室服务器）被用户补充后取代 | 已认可（C·A·A·B） |
 | Share · S1 本机分享的界面 | 01 从 04 页开始分享（就地展开：SCOPE / RIGHTS / KEEP / ADMIT）；02 Glyph 八种状态（SHARING · n、FOLLOW 陈、脱离、敲门红点、断线、分享者离开）；03 起始页 NEARBY；04 有人敲门 A/B；05 跟随时 A/B；06 04 页成员表（分享者 / 同事）；07 结束与离开；三个待决（§7.29） | 待确认 |
 | MeshAlone · 单独打开网格 | 01 打开后看见什么（A 3D 整页、切片按需只画交线 / B 照常 1+3 / C 先问一张影像）；02 之后来了影像（A 拖进来垫在下面、网格成为图层 / B 旁边有影像时一行提示 / C 换文档）；03 多个网格（A 一份文档装多个 / B 一个一份 / C 自动带上另一半球）；04 入口与读数（打开对话框、拖入、最近 MESH、导航器、命令行；读数写顶点编号、RAS、图的值） | 用户定（2026-12-01）：01 A、02 A（另加：LAYERS 页里能换掉或拿走垫着的影像）、03 A；已实现（§7.32） |
+| ComputeWindow · ComputeFloat · ComputeAutoproc · ComputeCoexist · ComputeOpen · ComputeMenu · ComputeDetect · ComputeSubjects · ComputeToml · ComputeNotBids · ComputeLatest · 外置计算单元（ffs_autoproc） | 用户 2026-12-02 起：软件带一个外置的计算单元，用 uv 装 fastfuncstuff，跑 ffs_autoproc，只做等待和计时（不做进度条）。计算是独立的悬浮窗（左边看、右边算），从右栏 COMPUTE 页签进，算时白点呼吸；菜单里可全局停用、停用后可删计算环境；proc 检测、选被试、proc.toml 记版本、不合 BIDS 时怎么说、界面跟着 ffs 版本（三级：精选 / 由 argparse 生成 / 原样 `_opts`）；脚本只读，外部改过会记下并照改过的跑。设计时在单独的画布 https://claude.ai/artifact/E5jS6nA89KT28BXXCE2rWK 上，35 问全按推荐定（§7.50） | 已实现 PROC（未提交）；TOOLS 页未做 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -799,7 +800,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
 5. 计数类图层（COVERAGE）类型写 COUNT，阈值写成整数 N ≥ 1，±一步 1。
 6. ALIGN 里按住 ` 暂时只看原图，松开轮廓回来；单击 ` 照旧开关导航器（在 ALIGN 里改为松开时生效）。
 
-顺带修了一个旧错误：1+3 布局下打开时间抽屉时，右侧三格不足 96 px，整个工作区会被误折成小窗点阵屏；现在只要求最大的那格放得下。UI lint 的输出默认只留最后 200 行，`VB_LINT_TAIL=100000 tools/ui-lint/run.sh …` 可看完整日志。
+顺带修了一个旧错误：1+3 布局下打开时间抽屉时，右侧三格不足 96 px，整个工作区会被误折成小窗点阵屏；现在只要求最大的那格放得下。UI lint 的输出默认只留最后 200 行，`VB_LINT_TAIL=100000 tools/ui-lint/run.sh …` 可看完整日志。机器忙（几个会话同时编译）时整套会因来不及而零星失败，每次挂的不一样：`RUST_TEST_THREADS=4 tools/ui-lint/run.sh --all` 一次只开 4 个应用（2026-12-02 起 run.sh 把这个变量传进容器），这样整套 30 个全过。
 
 画板 Picks（2026-12-01）：用户先要 ① 和 ④，按推荐 A，已实现：
 - ① 分割：导航器当前影像下一行（SEG · 当前分割名 · 来源 · ▾；没载入写“未载入”变暗；画了没存写“新分割 · 未保存”）。点开是下拉：候选（✓ 当前），× 卸下当前（回到只看影像）或把别的从列表去掉（文件不动，本次运行内记住）；分隔线下“载入其他分割…”（选文件，之后作为这张影像的候选）和“新建空白分割”（空分割并进 EDIT）。“不载入 · 只看影像”那行去掉了。
@@ -1145,3 +1146,14 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - **没做**：M1–M3 的动效（换底时行滑上去、块记号重聚、第一次打开时子行收起）；拖到并排的某一格时进那一块（现在进的是焦点那块）；分割（labels）还是全局的，不跟块走。
 - **测试**：`overlays` 加了 t / F 的 p 测试，`colormap`、`colormaps` 各有测试；UI lint 的 `threshold_details_open_and_take_typing` 加了 MAP 清单和编辑器两张图（map-list、map-edit）；`open_subs` 改成去 LAYERS 卡底找。
 
+### 7.50 外置计算单元（画板 Compute*，2026-12-02；用户“全按推荐，开始”，选“正式进仓库”“一直做到能 RUN”；已实现 PROC，未提交，未跑 UI lint）
+
+- **是什么**：VoxelBase 带一个可停用的计算单元，跑 fastfuncstuff（ffs，GPL-2.0，https://github.com/dowdlelt/fastfuncstuff）的 `ffs_autoproc`。环境由 uv 管：`uv venv --python 3.12` + `uv pip install "fastfuncstuff @ git+URL@commit"`，约 2.2 GB、一分钟装好，放在数据目录 `VOXELBASE_DATA` / `XDG_DATA_HOME/voxelbase` / `~/.local/share/voxelbase` 下的 `compute/envs/<commit>`。只显示等待和计时，不做进度条。
+- **代码**：`vb_app::compute`——`env`（找 uv、装、最新 commit 用 `git ls-remote`、保留上一个版本、删环境时不碰 uv 共用缓存）、`worker` + 内嵌的 `vb_worker.py`（一次一问：`schema` 读 ffs 的 argparse 表、`parse` 解析粘贴的命令）、`schema`（选项表、精选的中英文名、指纹、按 commit 存快照、版本差异）、`proc_toml`（`<数据集>/code/voxelbase/proc.toml`：ffs commit + 日期 + 指纹、范围、配方、改过的选项、每个被试的改动、认不出的参数原样保留、默认值锁）、`cmdline`（POSIX 拆词和引号）、`bids`（只查 SliceTiming 和 fmap 的 PhaseEncodingDirection / TotalReadoutTime；只有结构像的被试不算问题；没有 dataset_description.json、bold 名字没有 task- 才是问题；认出 DICOM）、`run`（写脚本、跑、分阶段计时、停）。设置在 `compute.json`（开关、当前和上一个 commit、每天查一次新版本）。
+- **界面**（`bin/voxelbase/compute_ui.rs`）：400 宽的浮窗，在右栏（或收起的细轨）左边，SETTLE 滑入；⌘⇧C 或右栏 COMPUTE 页签（13）开合；跑着时页签上白点呼吸，细轨上有呼吸点和转着的时间。浮窗里依次：环境（没有 uv / 现在装 / 装着计时 / 读选项 / 错误原文 / 有新版“更新 ›” / “界面验证到”与“退回”）、数据检测、proc.toml 版本（按文件里的版本跑 / 升级到装着的版本）、配方阶梯、被试（未做 / 全部 / 清空 + participants 分组；跑着 / QUEUED / NO FUNC / DONE / 旧版本 / FAILED 带错误 / STOPPED；“脚本外部改过”）、选项（按 ffs 分组折叠，精选项有中英文名，其余照 argparse 生成，[unknown] 原样）、命令（可“导入命令 ›”，⌘K 也有）、运行（先试 1 个 / RUN n / 停 / 各阶段用时 / 输出 ›）。工作区菜单有启用开关（跑着时停用会问：等结束 / 立即终止 / 取消），停用后才出现“删除计算环境 · 大小”，确认时列出删什么、留什么。
+- **输出**：`<数据集>/derivatives/voxelbase-ffs/`：`proc_<sub>.sh`、写脚本日志、运行日志、`vb_script.json`（脚本写出时的 sha256，用来认出外部改动）、`vb_run.json`（状态、各阶段用时、第一个错误原文）、proc.toml 的副本。脚本外部改过就照改过的跑，并记 `external=true`。
+- **验证**：在真实 BIDS 副本上从检测、读选项、写脚本到跑（preflight、02 moco 计时）和停都走通了；`compute` 的单元测试 14 个在隔离的 crate 里通过。**没能截图看浮窗**（这台机器没给 Claude 屏幕录制权限），布局还没对过画板。
+- **和画板不同 / 没做**：请求是一次一个 Python 进程，不是常驻 worker；TOOLS 页没做（只有 PROC）；点被试名不会让左边换到那个被试，没有 ⇧ 连选，FILES 里没有进度点；单个被试的改动和逐行保留旧默认值只能手改 TOML；NotBids 的“补上”只提示对应的 ffs 选项；“按文件里的版本跑”会把全局当前 ffs 换掉（上一个保留）；重跑靠 ffs 自己的输出保护；浮窗进场只是简单的 SETTLE 滑入。
+- **细轨上的用时**（用户 2026-12-03 定）：在算时用时一直在细轨最下面，有影像、Idle、计算窗口开着都显示；细轨排读数时先给它留位置（`compute_rail_h`）。已实现，未提交。
+- **右栏的 Idle 模式**（画板 ColumnIdle 第二版；用户 2026-12-03 定 ① B + C，其余按推荐；已实现，未提交，未在 App 里看过）：打开了文件夹、没有影像（Idle 或第一张影像加载中）且计算启用时，右栏照样在（`idle_column.rs`）。信息栏上半张是文件夹卡（folder · bids、名字、被试与影像数、saves to），下半张十字线读数是 0.4 的“-”骨架；页签都在，LAYERS / TOOL / 3D / NOTES / COLLAB / FILE 暗到 0.3、点不动、提示“打开一张影像后可用”，COMPUTE 照常。收起时细轨竖写文件夹名（暗）和影像数，用时在最下面。打开第一张影像时页签依次亮起（每个晚 1/8 拍，一拍），读数从 0.4 亮到 1；回到 Idle 时倒着暗下去。计算停用时 Idle 没有右栏，和以前一样。Idle 时 ⌘⇧C 和计算窗口都能用。**没做**：信息栏文字的上下交换（直接换），开始页 ⌘K 里“计算窗口”变暗写原因。ComputeIdle 01 和 RailIdle（已删）被它取代。
+- **收起计算窗口**（画板 ComputeClose；用户定 ① C，②③ 按推荐；已实现，未提交）：窗口左边缘中间五个点的把手（和右栏收起同一个做法，指着亮），点它收起；不在输入时 Esc 收起；点窗口外面不收；点标题收起已去掉。收起是进场的倒放（SETTLE，往右退 16 px、淡出）。

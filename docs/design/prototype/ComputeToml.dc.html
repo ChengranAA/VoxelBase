@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>proc.toml</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3700px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">TOML · 选了什么写进 proc.toml，并认清 ffs 的版本</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">界面、proc.toml、命令行是同一份设置的三种写法。文件里记着它是对哪个 ffs 写的；版本对不上时，先说清哪里不同，再让你选怎么办。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · 为什么</span>
+      <span>PROC 底下是一条 ffs_autoproc 命令。存成 TOML 才知道当时选了什么、能复跑、能放进版本管理。</span>
+      <span>ffs 变化很快，而且没有发布版本，只能按 git 提交认。选项会改名、删掉、换默认值；同一份设置换个 ffs 可能是另一种处理。</span>
+      <span>改 Autoproc 05：“真相”从脚本换成 proc.toml；脚本是某个 ffs 版本按它生成的产物。</span>
+    </div>
+  </header>
+
+  <!-- 01 Three forms -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">一份设置，三种写法</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">箭头都是双向的。命令行 → TOML 用的是装着的那个 ffs 自己的参数解析（autoproc 的 build_parser），不是我们猜。</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 0">
+      <sc-for list="{{forms}}" as="f" hint-placeholder-count="3">
+        <div style="display: flex; align-items: center">
+          <div style="width: 260px; height: 150px; border-radius: 8px; border: 1px solid {{f.bd}}; background: #0A0A0A; padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px">
+            <span class="mono" style="font-size: 10px; color: #F4F4F4">{{f.k}}</span>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{f.v}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{f.foot}}</span>
+          </div>
+          <sc-if value="{{f.arrow}}" hint-placeholder-val="{{ true }}">
+            <div style="width: 90px; display: flex; flex-direction: column; align-items: center; gap: 4px">
+              <span class="mono" style="font-size: 14px; color: #B1B3B3">⇄</span>
+              <span class="mono" style="font-size: 8px; color: #585A5A">{{f.how}}</span>
+            </div>
+          </sc-if>
+        </div>
+      </sc-for>
+      <div style="width: 90px; display: flex; flex-direction: column; align-items: center; gap: 4px">
+        <span class="mono" style="font-size: 14px; color: #585A5A">→</span>
+        <span class="mono" style="font-size: 8px; color: #585A5A">ffs 生成</span>
+      </div>
+      <div style="width: 160px; height: 150px; border-radius: 8px; border: 1px dashed rgba(255,255,255,0.14); padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px">
+        <span class="mono" style="font-size: 10px; color: #858787">proc_sub-01.sh</span>
+        <span style="font-size: 12px; line-height: 1.55; color: #858787">产物，不是设置。VoxelBase 里只读；外部改过会记下，见 Autoproc 05。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 The file -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">proc.toml 长什么样</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">上半给人看：只写和配方不同的、你定的、某个被试特殊的。下半给机器看：[lock] 记下当时这个 ffs 展开后的每一个值，像 uv.lock。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">为什么要 lock：只记“和默认不同”的话，ffs 改了默认值，同一份文件就悄悄变成另一种处理。</span>
+      <span class="cap" style="margin-top: 6px">内容示意，键名以 ffs 为准</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: flex-start">
+      <div style="width: 560px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: #0A0A0A; overflow: hidden">
+        <div style="height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+          <span class="mono" style="font-size: 10px; flex: 1">code/voxelbase/proc.toml</span>
+          <span class="mono" style="font-size: 9px; color: #858787">ffs 3f2a9c1</span>
+        </div>
+        <div style="padding: 12px 14px; font-family: 'Geist Mono', monospace; font-size: 10.5px; line-height: 1.75; color: #B1B3B3; white-space: pre">{{tomlText}}</div>
+      </div>
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 20px; font-size: 12px; line-height: 1.65; color: #B1B3B3; max-width: 400px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">[ffs] · 认版本</span>
+          <span>记 git 提交、日期，和“选项表指纹”（所有选项名 + 默认值的哈希）。只比提交会误报：很多提交不动选项。比指纹才知道选项真的变没变。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">[choices] · [subject.*] · 人写的</span>
+          <span>和界面一一对应：配方、你开的阶段、你定的场图、某个被试的特殊处理。可以手改，界面会读回来。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">[lock] · 机器写的</span>
+          <span>每次 RUN 前由 ffs 展开写入，不手改。用来判断“换了 ffs 以后，哪些值会变”。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">放在哪</span>
+          <span>数据集的 code/ 下（BIDS 给脚本和设置留的地方），跟着数据走、可以进 git。结果文件夹里再存一份当时用的副本，结果自己知道是怎么来的。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 Import / export -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">从命令行进来 · 到命令行去</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">⌘K：“从命令行导入 PROC”“复制为命令行”“打开 proc.toml”。PROC 页底部 SCRIPT 那一行旁边也有 TOML ›。</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: flex-start">
+      <div style="width: 440px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(19,19,19,0.96); padding: 12px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+        <span class="cap">IMPORT · 粘贴一条 ffs_autoproc 命令</span>
+        <div style="border-radius: 5px; background: #040404; border: 1px solid rgba(255,255,255,0.18); padding: 8px 10px; font-family: 'Geist Mono', monospace; font-size: 10px; line-height: 1.6; color: #F4F4F4; word-break: break-all">ffs_autoproc -bids_dir /data/ds-7T-loc -subject 01 -recipe simple -want_nordic -blip_method topup -moco_opts "-cost lpa"</div>
+        <span class="cap">READ · 用装着的 ffs 3f2a9c1 解析</span>
+        <sc-for list="{{parsed}}" as="p" hint-placeholder-count="5">
+          <div style="height: 22px; display: flex; align-items: center; gap: 10px">
+            <span style="width: 5px; height: 5px; border-radius: 50%; background: {{p.dot}}; flex: none"></span>
+            <span class="mono" style="font-size: 9px; color: #858787; width: 110px">{{p.k}}</span>
+            <span style="font-size: 11px; color: {{p.fg}}; flex: 1">{{p.v}}</span>
+          </div>
+        </sc-for>
+        <div style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px">
+          <span class="mono" style="border-radius: 5px; border: 1px solid rgba(255,255,255,0.18); padding: 6px 12px; font-size: 10px; color: #B1B3B3">取消</span>
+          <span class="mono" style="border-radius: 5px; border: 1px solid rgba(255,255,255,0.32); padding: 6px 12px; font-size: 10px; color: #F4F4F4">存为 proc.toml</span>
+        </div>
+      </div>
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 18px; font-size: 12px; line-height: 1.65; color: #B1B3B3; max-width: 480px">
+        <span>解析后先给你看读成了什么，每个参数落到界面的哪一行；-scope 类参数（-bids_dir、-subject）进 [scope]，其余进 [choices]。</span>
+        <span>这个 ffs 不认识的参数是红点，写清“3f2a9c1 里没有这个选项”，不丢掉也不猜，留在 [unknown] 里等你处理（见 05）。</span>
+        <span>原样字符串（-moco_opts 这类）照抄进对应阶段的 opts。</span>
+        <span>导出相反：proc.toml + 装着的 ffs → 一条完整命令，复制即可在终端复跑。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 Version states -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">对不对得上 · 四种情况</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">打开 PROC 时把 proc.toml 的 [ffs] 和装着的 ffs 比一次。对得上什么都不说；对不上才在 PROC 页顶部出现一行，点开是逐项的差别。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, 460px); gap: 32px 48px">
+      <sc-for list="{{vstates}}" as="s" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{s.tag}}</span>
+          <div style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); background: rgba(19,19,19,0.96); padding: 10px 14px; display: flex; flex-direction: column; gap: 4px">
+            <div style="height: 24px; display: flex; align-items: center; gap: 10px">
+              <span style="width: 6px; height: 6px; border-radius: 50%; background: {{s.dot}}; border: 1px solid {{s.ring}}; box-sizing: border-box; flex: none"></span>
+              <span class="mono" style="font-size: 9px; color: #858787">FFS</span>
+              <span style="font-size: 12px; color: {{s.fg}}; flex: 1">{{s.head}}</span>
+              <span class="mono" style="font-size: 9px; color: #F4F4F4">{{s.act}}</span>
+            </div>
+            <sc-for list="{{s.rows}}" as="r" hint-placeholder-count="3">
+              <div style="display: flex; align-items: center; gap: 10px; padding-left: 16px; min-height: 22px">
+                <span style="width: 4px; height: 4px; border-radius: 50%; background: {{r.dot}}; flex: none"></span>
+                <span class="mono" style="font-size: 9px; color: #9B9D9D; width: 120px">{{r.k}}</span>
+                <span style="font-size: 11px; color: {{r.fg}}; flex: 1">{{r.v}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{s.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 Resolve -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">05</span>
+      <span style="font-size: 15px">对不上时怎么办 · 三条路</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">点开那一行后，差别下面是三条路，一行一条。没有默认替你走。</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: flex-start">
+      <div style="width: 460px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(19,19,19,0.96); padding: 10px 14px; display: flex; flex-direction: column; gap: 2px">
+        <sc-for list="{{paths}}" as="p" hint-placeholder-count="3">
+          <div style="display: flex; flex-direction: column; gap: 3px; padding: 10px 6px; border-radius: 5px; background: {{p.bg}}">
+            <div style="display: flex; align-items: center; gap: 10px">
+              <span style="display: flex; gap: 2px"><span style="width: 3px; height: 3px; border-radius: 50%; background: {{p.dot}}"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: {{p.dot}}"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: {{p.dot}}"></span></span>
+              <span style="font-size: 12px; color: #F4F4F4; flex: 1">{{p.k}}</span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{p.aside}}</span>
+            </div>
+            <span style="font-size: 11px; line-height: 1.55; color: #858787; padding-left: 21px">{{p.v}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 20px; font-size: 12px; line-height: 1.65; color: #B1B3B3; max-width: 460px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">为什么“按文件里的版本跑”可行</span>
+          <span>环境本来就由 uv 管：uv 能装指定提交的 ffs，torch 等大包在 uv 缓存里共用，多一个版本只多 ffs 本身。旧版本环境放在计算环境里，菜单“删除计算环境”一起删。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">同一个数据集里别混版本</span>
+          <span>已经有被试用 3f2a9c1 做过时，补做剩下的被试默认推荐沿用 3f2a9c1。Subjects 列表里，用的版本和大家不同的被试，状态写成“DONE · 旧版本”。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">升级时逐项过</span>
+          <span>选“升级到装着的版本”后，差别一行一行确认：改名的自动对上；删掉的要你决定丢掉还是换成新选项；默认值变了的问你“保持旧值（写进 [choices]）”还是“用新默认”。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 Open -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">06</span>
+      <span style="font-size: 15px">待你定</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部已定 2026-12-02，按推荐。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <sc-for list="{{asks}}" as="q" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 40px 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: #B1B3B3">{{q.n}}</span>
+          <span style="color: #F4F4F4">{{q.k}}</span>
+          <span style="color: #B1B3B3">{{q.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3700}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4', G1 = '#B1B3B3', G2 = '#858787', G3 = '#585A5A', RED = '#C8102E';
+    const tomlText = [
+      '# VoxelBase 写的 ffs_autoproc 设置，可以手改',
+      '',
+      '[ffs]',
+      'commit  = "3f2a9c1"',
+      'date    = "2026-11-28"',
+      'schema  = "b81e40d7"      # 选项表指纹',
+      '',
+      '[scope]',
+      'dataset  = "ds-7T-loc"',
+      'subjects = ["sub-04", "sub-05", "sub-06", "sub-08"]',
+      '',
+      '[recipe]',
+      'base = "simple"',
+      '',
+      '[choices]                 # 和配方不同的',
+      'want_nordic = true',
+      'moco_opts   = "-cost lpa"',
+      '',
+      '[decided]                 # 检测时你定的',
+      '"sub-01/run-3".fmap_ref = "AP/PA#2"',
+      '',
+      '[subject.sub-07]',
+      'moco_ref = "mean"         # 没有 SBRef',
+      '',
+      '[lock]                    # ffs 展开后的全部值，勿手改',
+      'slicetiming_method = "integrate"',
+      'xrun_method        = "allineate"',
+      'nl_backend         = "formwarp"',
+      '# … 其余全部选项'
+    ].join('\n');
+    return {
+      tomlText,
+      forms: [
+        { k: 'UI · 界面', v: 'PROC 页的配方、阶段、你定的、被试列表。', foot: '给眼睛', bd: 'rgba(255,255,255,0.14)', arrow: true, how: '自动同步' },
+        { k: 'proc.toml', v: '选了什么、对哪个 ffs、当时展开成什么。可以手改、进 git。', foot: '设置本身', bd: 'rgba(255,255,255,0.32)', arrow: true, how: 'ffs 的解析器' },
+        { k: 'COMMAND · 命令行', v: '一条 ffs_autoproc …，终端里能直接复跑。', foot: '给终端', bd: 'rgba(255,255,255,0.14)', arrow: false, how: '' }
+      ],
+      parsed: [
+        { k: '-bids_dir', v: '[scope] dataset = ds-7T-loc', dot: G2, fg: G1 },
+        { k: '-subject 01', v: '[scope] subjects = sub-01', dot: G2, fg: G1 },
+        { k: '-recipe simple', v: '[recipe] base = simple', dot: G2, fg: G1 },
+        { k: '-want_nordic', v: '[choices] 00 NORDIC 开', dot: G2, fg: G1 },
+        { k: '-blip_method topup', v: '3f2a9c1 里没有这个选项 · 留在 [unknown]', dot: RED, fg: W },
+        { k: '-moco_opts', v: '[choices] 02 MOCO · 原样 “-cost lpa”', dot: G2, fg: G1 }
+      ],
+      vstates: [
+        { tag: 'V0 · 对得上', dot: 'transparent', ring: 'transparent', fg: G3, head: '（不显示）', act: '', rows: [], note: '提交相同，或提交不同但选项表指纹相同。什么都不说。' },
+        { tag: 'V1 · 版本不同，选项没变', dot: G2, ring: G2, fg: G1, head: '3f2a9c1 → 9d07e55 · 选项没有变化', act: '', rows: [], note: '灰点一行，看过就淡去。可以直接跑；proc.toml 的 [ffs] 在下次 RUN 时更新。' },
+        { tag: 'V2 · 默认值变了', dot: W, ring: W, fg: W, head: '3f2a9c1 → 9d07e55 · 2 个默认值变了', act: '看 ›', rows: [
+          { k: 'xrun_method', v: 'allineate → moco', dot: W, fg: W },
+          { k: 'glm_drop_first', v: '0 → 4', dot: W, fg: W }
+        ], note: '白点：不算错，但同一份设置会得到不同的处理。和 [lock] 比出来的，逐项列出。' },
+        { tag: 'V3 · 选项没了或改了意思', dot: RED, ring: RED, fg: W, head: '3f2a9c1 → 9d07e55 · 1 个选项已删除', act: '处理 ›', rows: [
+          { k: '-moco_ref', v: '已删除 · proc.toml 用到了它（sub-07）', dot: RED, fg: W },
+          { k: '-xrun_ref', v: '新选项 · 默认 auto', dot: G2, fg: G1 }
+        ], note: '红点：照这个 ffs 跑不了这份设置。PREFLIGHT 多一条问题，RUN 变暗，直到走了 05 的一条路。' }
+      ],
+      paths: [
+        { k: '按文件里的版本跑', aside: '+ ffs 3f2a9c1', v: '用 uv 另装 3f2a9c1，这份设置照原样跑。结果和以前做的被试一致。已有结果时推荐。', dot: W, bg: 'rgba(255,255,255,0.05)' },
+        { k: '升级到装着的版本', aside: '逐项确认', v: '差别一行一行过：删掉的选项丢掉或换新；默认变了的保留旧值或用新值。确认后 proc.toml 的 [ffs] 和 [lock] 换成新版本。', dot: G2, bg: 'transparent' },
+        { k: '只看不跑', aside: '', v: '设置和已有结果照常打开、照常看，RUN 暗着。以后再决定。', dot: G2, bg: 'transparent' }
+      ],
+      asks: [
+        { n: '①', k: 'proc.toml 放在哪', v: '✓ 已定 A 数据集的 code/voxelbase/，结果文件夹里再存一份副本（2026-12-02）' },
+        { n: '②', k: '记全部展开值吗', v: '✓ 已定 A 记：[lock] 段，像 uv.lock（2026-12-02）' },
+        { n: '③', k: '怎么判断版本对不对得上', v: '✓ 已定 A 比选项表指纹（选项名 + 默认值），提交不同但指纹相同算对得上（2026-12-02）' },
+        { n: '④', k: '对不上时', v: '✓ 已定 A 三条路让你选，已有结果时推荐“按文件里的版本跑”（2026-12-02）' },
+        { n: '⑤', k: '导入时不认识的参数', v: '✓ 已定 A 红点列出，留在 [unknown]，不丢不猜（2026-12-02）' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

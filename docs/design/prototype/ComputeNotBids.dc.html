@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Not BIDS</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3400px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">NOT BIDS · 加进来的文件夹不合 PROC 的格式时</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">PROC 不报错、不弹窗。它说清这个文件夹差在哪一层，能跑的照跑，跑不了的说明为什么；看图永远不受影响。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">RULES · 三条</span>
+      <span>1　不改你的数据。缺的值只写进 proc.toml，数据集里的 JSON 一个字不动。</span>
+      <span>2　说“差什么”，不说“错了”。每条都落到具体文件或字段，点一下左边就打开它。</span>
+      <span>3　PROC 只管 ffs_autoproc 要的 BIDS；TOOLS 按单个文件做，不需要 BIDS，始终可用。</span>
+    </div>
+  </header>
+
+  <!-- 01 Ladder -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">五个层级</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">检测（ProcDetect 02）一边读一边判断落在哪一层。层级越低，PROC 页上的字越少，不会越多。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">点的颜色沿用：灰 = 知道一下，白 = 要你看，红 = 跑不了。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 1040px">
+      <sc-for list="{{levels}}" as="l" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 70px 220px minmax(0,1fr) 120px; gap: 16px; align-items: start; padding: 14px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px; color: {{l.fg}}">{{l.tag}}</span>
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <span style="color: #F4F4F4; font-size: 13px">{{l.k}}</span>
+            <span style="color: #858787">{{l.when}}</span>
+          </div>
+          <span style="color: #B1B3B3">{{l.v}}</span>
+          <div style="display: flex; align-items: center; gap: 8px; justify-content: flex-end">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: {{l.dot}}; box-shadow: 0 0 0 1px {{l.ring}}"></span>
+            <span class="mono" style="font-size: 9px; color: {{l.runfg}}">{{l.run}}</span>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 Panels -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">PROC 页的 DATA 段</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">同一块地方，四种样子（L0 就是 Autoproc 02 的样子，不再画）。计算窗口 400 宽，这里按原大小。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">没有感叹号、没有黄色、没有红底。红只是一个点。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, 400px); gap: 40px 48px">
+      <sc-for list="{{panels}}" as="p" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{p.tag}}</span>
+          <div style="width: 400px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #0A0A0A; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+            <div style="display: flex; align-items: baseline; gap: 10px">
+              <span class="mono" style="font-size: 10px; color: #858787">DATA</span>
+              <span class="mono" style="font-size: 11px; color: #F4F4F4; flex: 1">{{p.name}}</span>
+              <span class="mono" style="font-size: 9px; color: #585A5A">{{p.meta}}</span>
+            </div>
+            <span style="font-size: 12px; line-height: 1.55; color: {{p.leadfg}}">{{p.lead}}</span>
+            <div style="display: flex; flex-direction: column">
+              <sc-for list="{{p.rows}}" as="r" hint-placeholder-count="3">
+                <div style="display: grid; grid-template-columns: 10px 128px minmax(0,1fr); gap: 10px; align-items: baseline; padding: 6px 0; border-top: 1px solid rgba(255,255,255,0.05); font-size: 11px; line-height: 1.5">
+                  <span style="width: 5px; height: 5px; border-radius: 50%; background: {{r.dot}}; transform: translateY(-1px)"></span>
+                  <span class="mono" style="font-size: 10px; color: {{r.kfg}}">{{r.k}}</span>
+                  <span style="color: {{r.fg}}">{{r.v}}</span>
+                </div>
+              </sc-for>
+            </div>
+            <div style="display: flex; align-items: center; gap: 12px; padding-top: 4px">
+              <span class="mono" style="font-size: 9px; color: #858787; flex: 1">{{p.foot}}</span>
+              <span class="mono" style="font-size: 10px; padding: 6px 12px; border-radius: 4px; border: 1px solid {{p.runbd}}; color: {{p.runfg}}">{{p.run}}</span>
+            </div>
+          </div>
+          <span style="font-size: 11px; line-height: 1.55; color: #858787; max-width: 400px">{{p.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 Fill -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">L2 · 补一个缺的值</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">点“补上 ›”，这一行就地展开成输入，不开新窗口。左边同时打开那个 JSON，缺的字段处留一个空行。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">填的值写进 proc.toml 的 [fill]，跑的时候交给 ffs；数据集原样不动。</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: flex-start">
+      <div style="width: 400px; flex: none; display: flex; flex-direction: column; gap: 10px">
+        <span class="mono" style="font-size: 10px; color: #9B9D9D">行内展开</span>
+        <div style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #0A0A0A; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: grid; grid-template-columns: 10px 128px minmax(0,1fr); gap: 10px; align-items: baseline; font-size: 11px">
+            <span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4"></span>
+            <span class="mono" style="font-size: 10px; color: #F4F4F4">TotalReadoutTime</span>
+            <span style="color: #B1B3B3">sub-03 · AP/PA 场图 · 2 个文件</span>
+          </div>
+          <div style="margin-left: 20px; display: flex; flex-direction: column; gap: 8px">
+            <span style="font-size: 11px; line-height: 1.55; color: #858787">04 畸变校正要它。可以从扫描参数算：有效回波间隔 × (相位编码步数 − 1)。</span>
+            <div style="display: flex; align-items: center; gap: 8px">
+              <div style="flex: 1; height: 28px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.32); display: flex; align-items: center; padding: 0 10px; box-sizing: border-box">
+                <span class="mono" style="font-size: 11px; color: #F4F4F4">0.0342</span><span style="width: 1px; height: 13px; background: #F4F4F4; margin-left: 2px"></span>
+                <span style="flex: 1"></span>
+                <span class="mono" style="font-size: 9px; color: #585A5A">s ↵</span>
+              </div>
+            </div>
+            <div style="display: flex; gap: 14px">
+              <span class="mono" style="font-size: 9px; color: #B1B3B3">● 只补 sub-03</span>
+              <span class="mono" style="font-size: 9px; color: #585A5A">○ 所有缺它的被试（5）</span>
+            </div>
+          </div>
+        </div>
+        <span style="font-size: 11px; line-height: 1.55; color: #858787">↵ 之后行收起，点变灰，04 在这个被试上亮回来。数值只在你输入；不从别的被试“猜一个差不多的”。</span>
+      </div>
+      <div style="width: 440px; flex: none; display: flex; flex-direction: column; gap: 10px">
+        <span class="mono" style="font-size: 10px; color: #9B9D9D">写进 proc.toml（示意）</span>
+        <div style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: #0A0A0A; padding: 14px 16px">
+          <pre style="margin: 0; font-family: 'Geist Mono', monospace; font-size: 11px; line-height: 1.7; color: #B1B3B3; white-space: pre">{{fillText}}</pre>
+        </div>
+        <span style="font-size: 11px; line-height: 1.55; color: #858787">每条带来源（谁、什么时候填的）。之后数据集自己补上了这个字段，且和这里不一样时，按 Toml 04 的白点提示一次，默认用数据集里的。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 ffs errors -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">我们没看出来、ffs 看出来了</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">我们的检测是提前看，ffs 的 preflight 才算数。它失败时不写任何东西，所以可以放心重试。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">原文一行放在最上面，不翻译、不改写；完整输出折着，展开即全文，可复制。</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: flex-start">
+      <div style="width: 400px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #0A0A0A; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; align-items: baseline; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #858787">PREFLIGHT</span>
+          <span class="mono" style="font-size: 11px; color: #F4F4F4; flex: 1">sub-09</span>
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #C8102E"></span>
+          <span class="mono" style="font-size: 9px; color: #858787">ffs 未通过 · 0:04</span>
+        </div>
+        <div style="border-left: 1px solid rgba(255,255,255,0.24); padding: 2px 0 2px 10px">
+          <span class="mono" style="font-size: 10px; line-height: 1.6; color: #F4F4F4; letter-spacing: 0.02em">{{errLine}}</span>
+        </div>
+        <span style="font-size: 11px; line-height: 1.55; color: #9B9D9D">ffs 原话。提到的路径可以点，左边打开它。</span>
+        <div style="display: flex; gap: 16px">
+          <span class="mono" style="font-size: 9px; color: #B1B3B3">完整输出 · 38 行 ›</span>
+          <span class="mono" style="font-size: 9px; color: #858787">复制</span>
+          <span class="mono" style="font-size: 9px; color: #858787">重新检测</span>
+        </div>
+      </div>
+      <div style="width: 420px; flex: none; display: flex; flex-direction: column; gap: 10px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+        <span class="cap">之后</span>
+        <span>这个被试在 Subjects 的点阵里第一格是红点，其他被试照常跑（同一次 RUN 里互不连累）。</span>
+        <span>如果是我们的检测该看出来却没看出来的，这条记进检测规则的待办（只在开发时用，不给用户看）。</span>
+        <span class="cap" style="margin-top: 8px">不做</span>
+        <span>不把 ffs 的话改写成“友好”的句子：改写会丢细节，ffs 一更新还会对不上。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 Asks -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">05</span>
+      <span style="font-size: 15px">待你定</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部已定 2026-12-02，按推荐。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <sc-for list="{{asks}}" as="q" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 40px 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: #B1B3B3">{{q.n}}</span>
+          <span style="color: #F4F4F4">{{q.k}}</span>
+          <span style="color: #B1B3B3">{{q.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3400}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4', G1 = '#B1B3B3', G2 = '#858787', G3 = '#585A5A', RED = '#C8102E';
+    const fillText = [
+      '[fill."sub-03/fmap/*dir-AP*_epi.json"]',
+      'TotalReadoutTime = 0.0342   # 你填 · 2026-12-02',
+      '',
+      '[fill."sub-03/fmap/*dir-PA*_epi.json"]',
+      'TotalReadoutTime = 0.0342   # 你填 · 2026-12-02',
+      '',
+      '# 数据集里的 JSON 没有被改动'
+    ].join('\n');
+    return {
+      fillText,
+      errLine: 'ERROR: no fieldmap matches sub-09/func/sub-09_task-loc_run-2_bold.nii.gz',
+      levels: [
+        { tag: 'L0', k: '合格', when: '根目录、必要文件都在', v: '什么都不说。DATA 段就是 Autoproc 02 的样子。', dot: 'transparent', ring: G3, fg: G3, run: 'RUN', runfg: W },
+        { tag: 'L1', k: '打开的是子文件夹', when: '如 ds/sub-04/ 或 ds/sub-04/func/', v: '往上找 dataset_description.json，找到就用那个根，范围预选成你打开的被试。灰字一行说明，不问。找不到就当 L3/L4。', dot: G2, ring: G2, fg: G1, run: 'RUN', runfg: W },
+        { tag: 'L2', k: '是 BIDS，少几个字段', when: 'SliceTiming、TotalReadoutTime、PhaseEncodingDirection、IntendedFor…', v: '能跑的照跑；用到缺的字段的阶段在那个被试上变暗，旁边写缺什么。可以就地补值（写进 proc.toml），也可以关掉那个阶段。', dot: W, ring: W, fg: W, run: 'RUN · 部分', runfg: W },
+        { tag: 'L3', k: '像 BIDS，缺必要的', when: '没有 dataset_description.json、文件名不合规、没有 func/', v: '逐条列出缺的文件或不合规的名字，每条能点到左边。这里不能补，要在数据集里改；改完点“重新检测”，或文件变化时自动重测。', dot: RED, ring: RED, fg: W, run: 'RUN 暗', runfg: G3 },
+        { tag: 'L4', k: '不是 BIDS', when: 'DICOM、零散的 NIfTI、别的软件的输出', v: '一句话：PROC 需要 BIDS 数据集；TOOLS 照常可用。DICOM 时多一句：需要先在外部转换（dcm2niix / heudiconv / dcm2bids）。不列清单、不教程。', dot: G2, ring: G2, fg: G1, run: '无 RUN', runfg: G3 }
+      ],
+      panels: [
+        { tag: 'L1 · 子文件夹', name: 'ds-7T-loc', meta: '↑ 从 sub-04/func 找到', lead: '你打开的是 sub-04/func，按上一级的数据集 ds-7T-loc 处理，只选了 sub-04。', leadfg: G2,
+          rows: [
+            { k: 'SUBJECTS', v: '1 / 12 已选 · 可以改', dot: G3, kfg: G2, fg: G1 },
+            { k: 'SESSIONS', v: '2', dot: G3, kfg: G2, fg: G1 },
+            { k: 'FMAP', v: 'AP/PA · 已配对', dot: G3, kfg: G2, fg: G1 }
+          ], foot: '与 L0 相同，只多了上面一行灰字', run: 'RUN', runbd: 'rgba(255,255,255,0.32)', runfg: W,
+          note: '灰字在第一次运行后就不再出现；左边 FILES 的根不变，仍是你打开的文件夹。' },
+        { tag: 'L2 · 少几个字段', name: 'ds-7T-loc', meta: '12 被试', lead: '能跑。2 个字段缺失，影响 3 个被试的部分阶段。', leadfg: G1,
+          rows: [
+            { k: 'TotalReadoutTime', v: 'sub-03 · 04 畸变校正暗 · 补上 ›', dot: W, kfg: W, fg: W },
+            { k: 'SliceTiming', v: 'sub-10, sub-11 · 01 层时校正暗 · 补上 ›', dot: W, kfg: W, fg: W },
+            { k: '其余', v: '9 个被试完整', dot: G3, kfg: G2, fg: G2 }
+          ], foot: '暗掉的阶段在点阵里是空心格', run: 'RUN · 部分', runbd: 'rgba(255,255,255,0.32)', runfg: W,
+          note: '“部分”是诚实的说法：按下就跑能跑的，暗掉的格子保持空心，补上后再跑会只做它们（ffs 的输出有守卫，做过的不重做）。' },
+        { tag: 'L3 · 缺必要的', name: 'study_2024', meta: '像 BIDS', lead: '还不能跑。下面这些要在数据集里改，改完会自动重新检测。', leadfg: G1,
+          rows: [
+            { k: '根目录', v: '没有 dataset_description.json', dot: RED, kfg: W, fg: W },
+            { k: 'sub-02/func', v: '3 个文件名不合规 · 如 sub-02_rest.nii.gz（缺 task-）', dot: RED, kfg: W, fg: W },
+            { k: 'sub-05', v: '没有 func/', dot: RED, kfg: W, fg: W }
+          ], foot: '只列我们确定的；拿不准的交给 ffs preflight', run: 'RUN', runbd: 'rgba(255,255,255,0.08)', runfg: G3,
+          note: '“没有 func/”的被试也可以只从范围里去掉（Subjects），其余被试仍是 L3 就仍不能跑；去掉后若只剩 L2 问题，RUN 亮回来。' },
+        { tag: 'L4 · 不是 BIDS', name: 'scan_0412', meta: 'DICOM · 1 840 个文件', lead: 'PROC 需要 BIDS 数据集。这个文件夹是 DICOM，需要先在外部转换（如 dcm2niix、heudiconv）。单个文件的计算在 TOOLS 里照常可用。', leadfg: G1,
+          rows: [], foot: '', run: 'TOOLS ›', runbd: 'rgba(255,255,255,0.14)', runfg: G1,
+          note: 'PROC 页只有这一段，没有配方、阶段、被试列表。06 COMPUTE 页签本身不变暗：TOOLS 仍可用。' }
+      ],
+      asks: [
+        { n: '①', k: '缺的字段在哪补', v: '✓ 已定 A 写进 proc.toml 的 [fill]，数据集不动（2026-12-02）' },
+        { n: '②', k: '打开的是子文件夹', v: '✓ 已定 A 自动往上找到根，灰字说明（2026-12-02）' },
+        { n: '③', k: '不是 BIDS 时', v: '✓ 已定 A 一句说明 + TOOLS 照常（2026-12-02）' },
+        { n: '④', k: 'ffs 的报错', v: '✓ 已定 A 原文一行 + 完整输出（2026-12-02）' },
+        { n: '⑤', k: 'L3 时 RUN', v: '✓ 已定 A 整个数据集暗着，直到合格（2026-12-02）' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

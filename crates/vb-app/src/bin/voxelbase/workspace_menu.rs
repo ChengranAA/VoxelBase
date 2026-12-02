@@ -330,6 +330,33 @@ impl VoxelBase {
                                 .text_color(c(TEXT_3))
                                 .child(ui::prose(hint)),
                         )
+                        // 计算: on / off, and deleting its environment
+                        // (board ComputeMenu).
+                        .child(div().h(px(1.0)).bg(line(0.12)))
+                        .child(self.compute_menu_section(cx))
+                        // 图谱 ›: the atlas page (board Pointer 05‴ A).
+                        .child(div().h(px(1.0)).bg(line(0.12)))
+                        .child(
+                            self.menu_control("wm-atlases", cx)
+                                .h(px(30.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(self.menu_dots("wm-atlases", 3, false))
+                                .child(div().text_size(px(12.0)).child(self.tr("图谱", "Atlases")))
+                                .child(div().flex_1())
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(c(TEXT_4))
+                                        .child(self.atlas_count()),
+                                )
+                                .child(ui::mono("›", 12.0).text_color(c(TEXT_3)))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.atlas_page_open(true);
+                                    cx.notify();
+                                })),
+                        )
                         .when(!self.start, |d| {
                             d.child(div().h(px(1.0)).bg(line(0.12))).child(
                                 self.menu_control("wm-start", cx)
@@ -347,7 +374,7 @@ impl VoxelBase {
                                         this.request_start(cx)
                                     })),
                             )
-                        }),
+                        }))),
                 ),
         )
     }

@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Compute off switch</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2240px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">MENU · 在工作区菜单里关掉计算</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">计算是可以整个不要的：菜单里一个开关，关掉后所有入口隐去；之后可以顺手把环境清掉，结果一个都不动。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">CONTEXT · 现状</span>
+      <span>工作区菜单（已实现）：左边工具栏底部的三点，向右展开，260 宽磨砂。现在有“界面语言”“动效”两段，下面一条线后是“返回起始页”。计算放在“动效”之后、线之前，写法和动效一样。</span>
+      <span>下面的大小（约 2 GB）是示意，实际按磁盘上的算。</span>
+    </div>
+  </header>
+
+  <!-- 01 Menu states -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">菜单里的六个样子</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部在菜单里就地发生，不弹确认窗。删除计算环境是唯一要确认的一步，确认也是菜单里往下展开的几行。</span>
+      <span class="cap" style="margin-top: 6px">实际尺寸 260 宽</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 260px); gap: 40px 64px">
+      <sc-for list="{{menus}}" as="m" hint-placeholder-count="6">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{m.tag}}</span>
+          <div style="width: 260px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); background: rgba(19,19,19,0.94); padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px">
+            <span style="font-size: 11px; color: #858787">界面语言</span>
+            <div style="display: flex">
+              <span style="flex: 1; height: 30px; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 11px"><span style="width: 4px; height: 4px; border-radius: 50%; background: #F4F4F4"></span>简体中文</span>
+              <span style="flex: 1; height: 30px; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 11px; color: #858787"><span style="width: 4px; height: 4px; border-radius: 50%; background: #585A5A"></span>English</span>
+            </div>
+            <span style="font-size: 11px; color: #858787">动效</span>
+            <div style="display: flex">
+              <span style="flex: 1; height: 30px; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 11px; color: #858787"><span style="width: 4px; height: 4px; border-radius: 50%; background: #585A5A"></span>关闭</span>
+              <span style="flex: 1; height: 30px; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 11px; color: #858787"><span style="width: 4px; height: 4px; border-radius: 50%; background: #585A5A"></span>轻量</span>
+              <span style="flex: 1; height: 30px; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 11px"><span style="width: 4px; height: 4px; border-radius: 50%; background: #F4F4F4"></span>完整</span>
+            </div>
+            <!-- compute section -->
+            <div style="display: flex; flex-direction: column; gap: 8px; border-radius: 6px; background: rgba(255,255,255,0.035); margin: 0 -6px; padding: 6px 6px 8px">
+              <span style="font-size: 11px; color: #B1B3B3">计算组件</span>
+              <div style="display: flex">
+                <span style="flex: 1; height: 30px; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 11px; color: {{m.onFg}}"><span style="width: 4px; height: 4px; border-radius: 50%; background: {{m.onDot}}"></span>启用</span>
+                <span style="flex: 1; height: 30px; display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 11px; color: {{m.offFg}}"><span style="width: 4px; height: 4px; border-radius: 50%; background: {{m.offDot}}"></span>停用</span>
+              </div>
+              <span style="font-size: 11px; line-height: 1.55; color: #858787">{{m.hint}}</span>
+              <sc-for list="{{m.rows}}" as="r" hint-placeholder-count="2">
+                <div style="display: flex; flex-direction: column; gap: 6px">
+                  <sc-if value="{{r.isAction}}" hint-placeholder-val="{{ true }}">
+                    <div style="height: 30px; display: flex; align-items: center; gap: 10px; border-radius: 5px; padding: 0 6px; background: {{r.bg}}">
+                      <span style="display: flex; gap: 2px"><span style="width: 3px; height: 3px; border-radius: 50%; background: {{r.dot}}"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: {{r.dot}}"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: {{r.dot}}"></span></span>
+                      <span style="font-size: 12px; color: {{r.fg}}; flex: 1">{{r.text}}</span>
+                      <span class="mono" style="font-size: 9px; color: #858787">{{r.aside}}</span>
+                    </div>
+                  </sc-if>
+                  <sc-if value="{{r.isList}}" hint-placeholder-val="{{ false }}">
+                    <div style="display: flex; flex-direction: column; gap: 3px; padding: 2px 6px">
+                      <span class="mono" style="font-size: 8px; color: #858787">{{r.cap}}</span>
+                      <sc-for list="{{r.items}}" as="i" hint-placeholder-count="3">
+                        <div style="display: flex; align-items: center; gap: 8px; font-size: 11px; color: {{r.fg}}">
+                          <span style="flex: 1">{{i.k}}</span>
+                          <span class="mono" style="font-size: 9px; color: #858787">{{i.v}}</span>
+                        </div>
+                      </sc-for>
+                    </div>
+                  </sc-if>
+                  <sc-if value="{{r.isButtons}}" hint-placeholder-val="{{ false }}">
+                    <div style="display: flex; gap: 6px; padding: 2px 0 0">
+                      <span style="flex: 1; height: 28px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.18); display: flex; align-items: center; justify-content: center; font-size: 11px; color: #B1B3B3">{{r.cancel}}</span>
+                      <span style="flex: 1; height: 28px; border-radius: 5px; background: #F4F4F4; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11px; color: #040404"><span style="width: 5px; height: 5px; border-radius: 50%; background: {{r.okDot}}"></span>{{r.ok}}</span>
+                    </div>
+                  </sc-if>
+                </div>
+              </sc-for>
+            </div>
+            <div style="height: 1px; background: rgba(255,255,255,0.12)"></div>
+            <div style="height: 30px; display: flex; align-items: center; gap: 10px">
+              <span style="display: flex; gap: 2px"><span style="width: 3px; height: 3px; border-radius: 50%; background: #858787"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #858787"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #858787"></span></span>
+              <span style="font-size: 12px">返回起始页</span>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{m.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 What goes away -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">关掉以后</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">像这个功能从来没有过：没有暗着的按钮，没有“已关闭”的提示。唯一找回来的地方就是这个菜单。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <div style="display: grid; grid-template-columns: 200px minmax(0,1fr) minmax(0,1fr); gap: 16px; padding: 0 0 8px">
+        <span class="cap">地方</span><span class="cap">启用</span><span class="cap">停用</span>
+      </div>
+      <sc-for list="{{offTable}}" as="t" hint-placeholder-count="8">
+        <div style="display: grid; grid-template-columns: 200px minmax(0,1fr) minmax(0,1fr); gap: 16px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="color: #F4F4F4">{{t.k}}</span>
+          <span style="color: #9B9D9D">{{t.on}}</span>
+          <span style="color: {{t.offFg}}">{{t.off}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 Open -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">待你定</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部已定 2026-12-02，按推荐。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <sc-for list="{{asks}}" as="q" hint-placeholder-count="4">
+        <div style="display: grid; grid-template-columns: 40px 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: #B1B3B3">{{q.n}}</span>
+          <span style="color: #F4F4F4">{{q.k}}</span>
+          <span style="color: #B1B3B3">{{q.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2240}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4', G2 = '#858787', G3 = '#585A5A', RED = '#C8102E';
+    const on = { onFg: W, onDot: W, offFg: G2, offDot: G3 };
+    const off = { onFg: G2, onDot: G3, offFg: W, offDot: W };
+    const act = (text, aside, opt) => Object.assign({ isAction: true, isList: false, isButtons: false, text, aside: aside || '', fg: W, dot: G2, bg: 'transparent' }, opt || {});
+    const list = (cap, items, fg) => ({ isAction: false, isList: true, isButtons: false, cap, items, fg: fg || '#B1B3B3' });
+    const btns = (cancel, ok, okDot) => ({ isAction: false, isList: false, isButtons: true, cancel, ok, okDot });
+    return {
+      menus: [
+        Object.assign({ tag: 'M1 · 已启用（默认）', hint: '已启用。计算入口位于右栏页签与 ⌘K。计算环境占用 2.1 GB。', rows: [], note: '和动效一样的两格。说明一句：启用意味着什么、占用多少空间。' }, on),
+        Object.assign({ tag: 'M2 · 刚停用', hint: '已停用。计算入口已隐藏，已有的结果与图层不受影响。', rows: [
+          act('删除计算环境', '2.7 GB')
+        ], note: '停用立即生效。下方出现“删除计算环境”，可不处理：环境保留，再次启用时无需重新下载。' }, off),
+        Object.assign({ tag: 'M3 · 删除计算环境：就地确认', hint: '已停用。计算入口已隐藏，已有的结果与图层不受影响。', rows: [
+          act('删除计算环境', '2.7 GB', { bg: 'rgba(255,255,255,0.05)' }),
+          list('将删除', [ { k: 'Python 环境（uv、torch、ffs）', v: '2.1 GB' }, { k: '下载缓存', v: '0.6 GB' } ], W),
+          list('将保留', [ { k: '已生成的结果文件与图层', v: '' }, { k: '运行记录与参数设置', v: '' } ]),
+          btns('取消', '删除', RED)
+        ], note: '列明删除与保留的内容。删除后再次启用需重新下载约 2 GB。按钮为反色，红点表示“问题”，不用红字。' }, off),
+        Object.assign({ tag: 'M4 · 停用时有任务正在运行', hint: '有 1 个任务正在运行：GLM · FACE − HOUSE（已运行 00:42）。', rows: [
+          act('等待任务结束后停用', '', { bg: 'rgba(255,255,255,0.05)', dot: W }),
+          act('立即终止任务并停用', ''),
+          act('取消', '')
+        ], note: '询问一次。等待任务结束：入口立即隐藏，任务继续运行，结束后计算进程退出；细轨上的计时照常显示至结束。' }, off),
+        Object.assign({ tag: 'M5 · 已删除计算环境', hint: '已停用。计算环境已删除。', rows: [], note: '删除完成后回到这里，不再多出任何内容。' }, off),
+        Object.assign({ tag: 'M6 · 删除后重新启用', hint: '已启用。首次运行时将下载计算环境（约 2 GB）。', rows: [], note: '启用时不下载；首次运行时才进入 S0“准备计算环境”。' }, on)
+      ],
+      offTable: [
+        { k: '⌘K', on: '工具名、动词都能找到，↵ 打开', off: '这些命令不出现', offFg: '#B1B3B3' },
+        { k: '右栏页签', on: '06 COMPUTE', off: '没有这个页签，网格回到五个', offFg: '#B1B3B3' },
+        { k: '开关键', on: '开 / 收计算窗口', off: '不响应（键位空出来）', offFg: '#B1B3B3' },
+        { k: '右栏 / 细轨', on: '有任务时底部一行 / 一段', off: '和现在完全一样', offFg: '#B1B3B3' },
+        { k: 'Python 子进程', on: '第一次需要时启动，常驻', off: '退出，不占内存和显存', offFg: '#B1B3B3' },
+        { k: '算好的结果', on: '作为图层', off: '照样作为图层，照样能打开', offFg: '#F4F4F4' },
+        { k: '计算窗口', on: '可以打开', off: '不可打开；停用时若已打开，随之收起', offFg: '#B1B3B3' }
+      ],
+      asks: [
+        { n: '①', k: '关的时候还有任务', v: '✓ 已定 A 问一次：等它算完（2026-12-02）' },
+        { n: '②', k: '“删除计算环境”在哪里出现', v: '✓ 已定 A 只在停用后出现（开着时环境在用，不让删）（2026-12-02）' },
+        { n: '③', k: '删除范围', v: '✓ 已定 A 环境 + 下载缓存；结果、运行记录、记住的参数都留（2026-12-02）' },
+        { n: '④', k: '新装时', v: '✓ 已定 A 默认开启但什么都不下载，第一次 RUN 才下载（2026-12-02）' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

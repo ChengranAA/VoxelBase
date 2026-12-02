@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Compute window</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3160px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 56px">
+
+  <!-- Statement -->
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">COMPUTE · 计算窗口（实验设计，不进仓库）</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 880px">计算是另一件事，就放在另一扇窗：左边看，右边算。结果回到左边，成为一层。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">ALREADY DECIDED · 已定</span>
+      <span>计算核心是 fastfuncstuff，直接调它的 Python 函数；一个常驻的 Python 子进程，环境由 uv 管；不做进度，只有等待和计时。</span>
+      <span>下面的参数、命令都是示意，不是 ffs 的真实接口。</span>
+    </div>
+  </header>
+
+  <!-- 01 Two windows -->
+  <section style="display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; align-items: baseline; gap: 16px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">两扇窗 · 计算窗口贴在主窗口右边</span>
+      <span style="font-size: 12px; color: #9B9D9D">原生窗口，只统一颜色。贴着时一起移动，拖开就脱离。</span>
+    </div>
+
+    <div style="border-radius: 10px; border: 1px solid rgba(255,255,255,0.06); background: #0E0E0F; padding: 36px 0; display: flex; justify-content: center">
+      <div style="display: flex; align-items: stretch">
+
+        <!-- Main window -->
+        <div style="width: 940px; height: 620px; border-radius: 10px 0 0 10px; border: 1px solid rgba(255,255,255,0.12); background: #040404; display: flex; flex-direction: column; overflow: hidden">
+          <div style="height: 28px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+            <span style="width: 11px; height: 11px; border-radius: 50%; background: #3A3A3C"></span>
+            <span style="width: 11px; height: 11px; border-radius: 50%; background: #3A3A3C"></span>
+            <span style="width: 11px; height: 11px; border-radius: 50%; background: #3A3A3C"></span>
+            <span style="flex: 1; text-align: center; font-size: 11px; color: #858787; margin-right: 52px">sub-01 — VoxelBase</span>
+          </div>
+          <div style="flex: 1; display: flex; min-height: 0">
+            <!-- files -->
+            <div style="width: 170px; flex: none; border-right: 1px solid rgba(255,255,255,0.06); padding: 12px 10px; display: flex; flex-direction: column; gap: 6px">
+              <span class="cap">FILES</span>
+              <sc-for list="{{files}}" as="f" hint-placeholder-count="6">
+                <div style="height: 22px; display: flex; align-items: center; gap: 8px; padding: 0 6px; border-radius: 4px; background: {{f.bg}}">
+                  <span style="width: 5px; height: 5px; border-radius: 50%; border: 1px solid #858787; flex: none"></span>
+                  <span style="font-size: 11px; color: {{f.fg}}; white-space: nowrap; overflow: hidden; text-overflow: clip">{{f.name}}</span>
+                </div>
+              </sc-for>
+            </div>
+            <!-- views -->
+            <div style="flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 6px">
+              <sc-for list="{{views}}" as="v" hint-placeholder-count="4">
+                <div style="position: relative; border-radius: 6px; border: 1px solid rgba(255,255,255,0.08); background: #000; overflow: hidden">
+                  <div style="position: absolute; left: 50%; top: 52%; width: {{v.w}}; height: {{v.h}}; transform: translate(-50%, -50%); border-radius: 46%; background: radial-gradient(ellipse at center, #5A5A5A 0%, #3A3A3A 45%, #1C1C1C 75%, rgba(0,0,0,0) 100%)"></div>
+                  <sc-if value="{{v.stat}}" hint-placeholder-val="{{ false }}">
+                    <div style="position: absolute; left: 40%; top: 58%; width: 26px; height: 18px; border-radius: 50%; background: rgba(255,130,60,0.85)"></div>
+                    <div style="position: absolute; left: 58%; top: 56%; width: 20px; height: 15px; border-radius: 50%; background: rgba(255,170,70,0.75)"></div>
+                    <div style="position: absolute; left: 50%; top: 38%; width: 16px; height: 12px; border-radius: 50%; background: rgba(70,130,255,0.7)"></div>
+                  </sc-if>
+                  <div style="position: absolute; left: 0; right: 0; top: 52%; height: 1px; background: rgba(200,16,46,0.35)"></div>
+                  <div style="position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(200,16,46,0.35)"></div>
+                  <div style="position: absolute; left: 8px; top: 7px; display: flex; align-items: center; gap: 6px">
+                    <span style="width: 5px; height: 5px; border-radius: 50%; background: {{v.dot}}"></span>
+                    <span class="mono" style="font-size: 9px; color: #9B9D9D">{{v.name}}</span>
+                  </div>
+                </div>
+              </sc-for>
+            </div>
+            <!-- inspector -->
+            <div style="width: 230px; flex: none; border-left: 1px solid rgba(255,255,255,0.06); padding: 12px 10px; display: flex; flex-direction: column; gap: 6px">
+              <span class="cap">LAYERS</span>
+              <sc-for list="{{layers}}" as="l" hint-placeholder-count="3">
+                <div style="height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 6px; border-radius: 4px; border: 1px solid {{l.bd}}">
+                  <span class="mono" style="font-size: 8px; color: #858787; width: 30px; flex: none">{{l.k}}</span>
+                  <span style="font-size: 11px; color: #F4F4F4; flex: 1; white-space: nowrap; overflow: hidden">{{l.name}}</span>
+                  <span class="mono" style="font-size: 8px; color: #9B9D9D">{{l.tag}}</span>
+                </div>
+              </sc-for>
+              <span style="font-size: 10px; line-height: 1.5; color: #858787; margin-top: 6px">算完的结果像 InstaCorr 一样，作为 STAT 图层回来；NEW 只在第一次看见前出现。</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compute window -->
+        <div style="width: 400px; height: 620px; border-radius: 0 10px 10px 0; border: 1px solid rgba(255,255,255,0.12); border-left: 1px solid rgba(255,255,255,0.20); background: #0A0A0A; display: flex; flex-direction: column; overflow: hidden">
+          <div style="height: 28px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+            <span style="width: 11px; height: 11px; border-radius: 50%; background: #3A3A3C"></span>
+            <span style="width: 11px; height: 11px; border-radius: 50%; background: #3A3A3C"></span>
+            <span style="width: 11px; height: 11px; border-radius: 50%; background: #3A3A3C"></span>
+            <span style="flex: 1; text-align: center; font-size: 11px; color: #858787; margin-right: 52px">Compute</span>
+          </div>
+          <div style="flex: 1; display: flex; flex-direction: column; padding: 14px 16px; gap: 14px; min-height: 0">
+            <!-- object -->
+            <div style="display: flex; align-items: center; gap: 8px">
+              <span style="width: 6px; height: 6px; border-radius: 50%; border: 1px solid #B1B3B3"></span>
+              <span class="mono" style="font-size: 10px; color: #B1B3B3">SUB-01</span>
+              <span style="font-size: 12px; color: #F4F4F4; flex: 1; white-space: nowrap; overflow: hidden">task-loc_run-1_bold</span>
+              <span class="mono" style="font-size: 9px; color: #585A5A">FOLLOW</span>
+            </div>
+            <!-- verbs -->
+            <div style="display: flex; border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); overflow: hidden">
+              <sc-for list="{{verbs}}" as="b" hint-placeholder-count="5">
+                <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; background: {{b.bg}}; color: {{b.fg}}">{{b.k}}</span>
+              </sc-for>
+            </div>
+            <!-- task card -->
+            <div style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: rgba(28,28,28,0.62); padding: 4px 0 10px">
+              <div style="height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px">
+                <span class="mono" style="font-size: 10px; color: #F4F4F4">FIT · GLM</span>
+                <span class="mono" style="font-size: 9px; color: #585A5A">HRF · pRF ›</span>
+              </div>
+              <div style="padding: 0 12px 6px; font-size: 11px; line-height: 1.5; color: #858787">{{inferred}}</div>
+              <sc-for list="{{decisive}}" as="p" hint-placeholder-count="3">
+                <div style="height: 28px; margin: 0 6px; padding: 0 6px; display: flex; align-items: center; gap: 10px">
+                  <span class="mono" style="font-size: 9px; color: #9B9D9D; width: 74px; flex: none">{{p.k}}</span>
+                  <span style="font-size: 12px; color: #F4F4F4; flex: 1">{{p.v}}</span>
+                  <span style="font-size: 11px; color: #585A5A">›</span>
+                </div>
+              </sc-for>
+              <div style="height: 26px; margin: 0 6px; padding: 0 6px; display: flex; align-items: center; gap: 10px">
+                <span style="width: 6px; height: 6px; border-radius: 50%; border: 1px solid #858787"></span>
+                <span class="mono" style="font-size: 9px; color: #858787; flex: 1">MORE · 9</span>
+              </div>
+              <div style="margin: 6px 12px 0; padding: 8px 10px; border-radius: 5px; background: #040404; border: 1px solid rgba(255,255,255,0.06); font-family: 'Geist Mono', monospace; font-size: 10px; line-height: 1.6; color: #9B9D9D; word-break: break-all">{{cmd}}</div>
+              <div style="display: flex; justify-content: flex-end; padding: 10px 12px 0">
+                <span class="mono" style="border-radius: 5px; border: 1px solid rgba(255,255,255,0.28); padding: 6px 16px; font-size: 10px; color: #F4F4F4">RUN</span>
+              </div>
+            </div>
+            <!-- runs -->
+            <div style="display: flex; flex-direction: column; gap: 2px">
+              <span class="cap" style="padding-bottom: 4px">RUNS</span>
+              <sc-for list="{{runs}}" as="r" hint-placeholder-count="4">
+                <div style="display: flex; flex-direction: column">
+                  <div style="height: 24px; display: flex; align-items: center; gap: 10px">
+                    <span style="width: 6px; height: 6px; border-radius: 50%; background: {{r.fill}}; border: 1px solid {{r.ring}}; box-sizing: border-box; flex: none"></span>
+                    <span style="font-size: 12px; color: {{r.fg}}; flex: 1">{{r.name}}</span>
+                    <span class="mono" style="font-size: 10px; color: {{r.tc}}">{{r.time}}</span>
+                  </div>
+                  <sc-if value="{{r.live}}" hint-placeholder-val="{{ false }}">
+                    <div style="display: flex; gap: 2px; padding: 0 0 4px 16px">
+                      <sc-for list="{{wave}}" as="d" hint-placeholder-count="60">
+                        <span style="width: 2px; height: 2px; border-radius: 50%; background: #F4F4F4; opacity: {{d.o}}"></span>
+                      </sc-for>
+                    </div>
+                  </sc-if>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="cap">A · 贴边跟随</span>
+        <span>macOS child window：贴在主窗口右边，高度对齐，拖主窗口一起走。拖开计算窗口就变成自由窗口，拖回边上又吸住。</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="cap">B · 跟着左边走</span>
+        <span>对象行默认是左边当前的被试和文件（FOLLOW）。从左边的 LAYERS 或 FILES 把一行拖到右边的输入行上，就换成它；十字线也可以拖过去当种子。</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="cap">C · 动词按数据过滤</span>
+        <span>CLEAN · FIT · TEST · ALIGN · SPLIT。没有能用的输入时动词变暗（这里只有一个被试，TEST 暗着）。每个动词下面列出它的工具，跟卡头的“HRF · pRF ›”一样。</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="cap">D · 关掉不等于停</span>
+        <span>任务活在 worker 里。计算窗口关着时，主窗口只在 Glyph 上说“计算中”，标题条底边走 BREATH；完成时以 ARRIVE 收尾，结果进图层表。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 Parameters in three layers -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">选项太多 · 分三层</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">ffs 一个命令常有几十个选项。大部分要么能从数据里读出来，要么几乎没人改。卡上常驻的只有决定结果的两三行。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">长尾不手画：解析每个命令的 -help 自动生成 MORE 里的行；只给最常用的五到十个工具手写“哪些能推断、哪些决定结果、中英文名”。</span>
+      <span class="cap" style="margin-top: 6px">实际宽度 368</span>
+    </div>
+    <div style="display: flex; gap: 48px; align-items: flex-start">
+
+      <!-- expanded card -->
+      <div style="width: 368px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: rgba(28,28,28,0.62); padding: 4px 0 10px">
+        <div style="height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px">
+          <span class="mono" style="font-size: 10px; color: #F4F4F4">FIT · GLM</span>
+          <span class="mono" style="font-size: 9px; color: #585A5A">HRF · pRF ›</span>
+        </div>
+        <div style="margin: 0 6px; padding: 4px 6px 8px; border-radius: 5px; background: rgba(255,255,255,0.03)">
+          <span class="mono" style="font-size: 9px; color: #585A5A">① READ · 读出来的</span>
+          <div style="font-size: 11px; line-height: 1.5; color: #858787; padding-top: 3px">{{inferred}}</div>
+        </div>
+        <div style="padding: 8px 12px 2px"><span class="mono" style="font-size: 9px; color: #585A5A">② DECIDE · 决定结果的</span></div>
+        <sc-for list="{{decisive}}" as="p" hint-placeholder-count="3">
+          <div style="height: 28px; margin: 0 6px; padding: 0 6px; display: flex; align-items: center; gap: 10px">
+            <span class="mono" style="font-size: 9px; color: #9B9D9D; width: 74px; flex: none">{{p.k}}</span>
+            <span style="font-size: 12px; color: #F4F4F4; flex: 1">{{p.v}}</span>
+            <span style="font-size: 11px; color: #585A5A">›</span>
+          </div>
+        </sc-for>
+        <div style="height: 26px; margin: 4px 6px 0; padding: 0 6px; display: flex; align-items: center; gap: 10px">
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: #858787"></span>
+          <span class="mono" style="font-size: 9px; color: #B1B3B3; flex: 1">③ MORE · 9</span>
+          <span class="mono" style="font-size: 9px; color: #585A5A">↵ 收起</span>
+        </div>
+        <sc-for list="{{more}}" as="m" hint-placeholder-count="9">
+          <div style="height: 22px; margin: 0 6px; padding: 0 6px 0 22px; display: flex; align-items: center; gap: 10px">
+            <span class="mono" style="font-size: 9px; color: #858787; width: 74px; flex: none">{{m.k}}</span>
+            <span style="font-size: 11px; color: {{m.fg}}; flex: 1">{{m.v}}</span>
+          </div>
+        </sc-for>
+        <div style="padding: 10px 12px 2px"><span class="mono" style="font-size: 9px; color: #585A5A">CMD · 等价调用，可改</span></div>
+        <div style="margin: 0 12px; padding: 8px 10px; border-radius: 5px; background: #040404; border: 1px solid rgba(255,255,255,0.18); font-family: 'Geist Mono', monospace; font-size: 10px; line-height: 1.6; color: #F4F4F4; word-break: break-all">{{cmdLong}}<span style="display: inline-block; width: 6px; height: 11px; background: #F4F4F4; vertical-align: -2px; margin-left: 1px"></span></div>
+        <div style="display: flex; justify-content: flex-end; padding: 10px 12px 0">
+          <span class="mono" style="border-radius: 5px; border: 1px solid rgba(255,255,255,0.28); padding: 6px 16px; font-size: 10px; color: #F4F4F4">RUN</span>
+        </div>
+      </div>
+
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 22px; font-size: 12px; line-height: 1.65; color: #B1B3B3; max-width: 520px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">① READ · 读出来的，不给控件</span>
+          <span>输入、TR、条件、掩模、设备、输出位置：从打开的文件、BIDS、events.tsv 里取。卡上读成一行淡字。读错了怎么办？在 MORE 里改，或改 CMD。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">② DECIDE · 常驻的两三行</span>
+          <span>“名字 · 当前值 ›”，跟 04 卡一样的行。点一下就地展开可选值，不弹浮窗。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">③ MORE · 其余全部</span>
+          <span>默认收起，只写一个数。展开后还是行，没有滑块和开关。改过的值变亮（这里 CENSOR 和 HIGHPASS），没改过的保持淡色，一眼看出动了哪里。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">CMD · 真相</span>
+          <span>界面上的每一个值都写进这行，改这行也会回写到上面的行。熟悉 AFNI 的人可以直接复制；界面没画的罕见选项也从这里加。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">记忆代替设置</span>
+          <span>每个文件夹记住每个工具上次的值（像 laid.txt）。第二次打开同一个工具，卡就是上次的样子；动过的行照样变亮。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 Waiting and timing -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">等待与计时 · 没有进度条</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">ffs 不报进度，所以只说两件事：还在算，算了多久。上次同类任务用了多久放在旁边作参考，不是预计剩余时间。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">等待沿用 BREATH（每 2 拍走一遍，96 BPM），完成沿用 ARRIVE。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, 368px); gap: 28px 56px">
+      <sc-for list="{{states}}" as="s" hint-placeholder-count="6">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{s.tag}}</span>
+          <div style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: #0A0A0A; padding: 8px 12px">
+            <div style="height: 24px; display: flex; align-items: center; gap: 10px">
+              <span style="width: 6px; height: 6px; border-radius: 50%; background: {{s.fill}}; border: 1px solid {{s.ring}}; box-sizing: border-box; flex: none"></span>
+              <span style="font-size: 12px; color: {{s.fg}}; flex: 1">{{s.name}}</span>
+              <span class="mono" style="font-size: 9px; color: #585A5A">{{s.aside}}</span>
+              <span class="mono" style="font-size: 10px; color: {{s.tc}}">{{s.time}}</span>
+            </div>
+            <sc-if value="{{s.live}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; gap: 2px; padding: 2px 0 4px 16px">
+                <sc-for list="{{wave}}" as="d" hint-placeholder-count="60">
+                  <span style="width: 2px; height: 2px; border-radius: 50%; background: #F4F4F4; opacity: {{d.o}}"></span>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{s.hasSub}}" hint-placeholder-val="{{ false }}">
+              <div style="padding: 0 0 4px 16px; font-size: 11px; line-height: 1.5; color: #858787">{{s.sub}}</div>
+            </sc-if>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{s.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 Not wide enough -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">屏幕不够宽时</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">笔记本上，或主窗口已经占满屏幕，右边没有地方放 400 宽的计算窗口。</span>
+      <span class="cap" style="margin-top: 6px">决定 ① · 已定 B</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 320px); gap: 40px">
+      <sc-for list="{{fits}}" as="o" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div style="position: relative; width: 320px; height: 200px; border-radius: 8px; border: 1px solid {{o.bd}}; background: #0E0E0F; overflow: hidden">
+            <div style="position: absolute; left: 10px; top: 10px; width: {{o.mw}}; height: 180px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.16); background: #040404; display: flex; align-items: center; justify-content: center">
+              <div style="width: 70%; height: 60%; border-radius: 4px; background: #1A1A1A; display: flex; align-items: center; justify-content: center"><span class="mono" style="font-size: 9px; color: #585A5A">影像</span></div>
+            </div>
+            <div style="position: absolute; left: {{o.cx}}; top: {{o.cy}}; width: 96px; height: {{o.ch}}; border-radius: 5px; border: 1px solid rgba(255,255,255,0.28); background: {{o.cbg}}; display: flex; align-items: center; justify-content: center"><span class="mono" style="font-size: 9px; color: #B1B3B3">COMPUTE</span></div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 Open questions -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">05</span>
+      <span style="font-size: 15px">待你定</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部已定 2026-12-02，按推荐。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 0; max-width: 960px">
+      <sc-for list="{{asks}}" as="q" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 40px 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: #B1B3B3">{{q.n}}</span>
+          <span style="color: #F4F4F4">{{q.k}}</span>
+          <span style="color: #B1B3B3">{{q.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3160}}'>
+class Component extends DCLogic {
+  componentDidMount() {
+    this.t0 = Date.now();
+    this.timer = setInterval(() => this.forceUpdate(), 80);
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const now = Date.now() - (this.t0 || Date.now());
+    const beat = 60000 / 96;
+    const phase = (now % (2 * beat)) / (2 * beat);
+    const n = 60;
+    const wave = [];
+    for (let i = 0; i < n; i++) {
+      let d = Math.abs(i / n - phase);
+      d = Math.min(d, 1 - d);
+      wave.push({ o: (0.12 + 0.88 * Math.exp(-Math.pow(d * 9, 2))).toFixed(2) });
+    }
+    const secs = 42 + Math.floor(now / 1000);
+    const clock = String(Math.floor(secs / 60)).padStart(2, '0') + ':' + String(secs % 60).padStart(2, '0');
+    const prepSecs = 128 + Math.floor(now / 1000);
+    const prep = String(Math.floor(prepSecs / 60)).padStart(2, '0') + ':' + String(prepSecs % 60).padStart(2, '0');
+    const done = { fill: '#858787', ring: '#858787', fg: '#B1B3B3', tc: '#858787' };
+    const live = { fill: '#F4F4F4', ring: '#F4F4F4', fg: '#F4F4F4', tc: '#F4F4F4' };
+    const wait = { fill: 'transparent', ring: '#858787', fg: '#9B9D9D', tc: '#585A5A' };
+    const fail = { fill: '#C8102E', ring: '#C8102E', fg: '#B1B3B3', tc: '#858787' };
+    return {
+      wave,
+      files: [
+        { name: 'anat/T1w', bg: 'transparent', fg: '#9B9D9D' },
+        { name: 'func/task-loc_run-1', bg: '#F4F4F4', fg: '#040404' },
+        { name: 'func/task-loc_run-2', bg: 'transparent', fg: '#9B9D9D' },
+        { name: 'func/rest_run-1', bg: 'transparent', fg: '#9B9D9D' },
+        { name: 'fmap/dir-AP', bg: 'transparent', fg: '#9B9D9D' },
+        { name: 'fmap/dir-PA', bg: 'transparent', fg: '#9B9D9D' }
+      ],
+      views: [
+        { name: 'AXIAL', dot: '#C8102E', w: '62%', h: '74%', stat: true },
+        { name: 'CORONAL', dot: '#585A5A', w: '64%', h: '62%', stat: true },
+        { name: 'SAGITTAL', dot: '#585A5A', w: '76%', h: '58%', stat: false },
+        { name: '4D · MEAN', dot: '#585A5A', w: '60%', h: '70%', stat: false }
+      ],
+      layers: [
+        { k: 'BASE', name: 'T1w', tag: '', bd: 'rgba(255,255,255,0.06)' },
+        { k: 'FUNC', name: 'task-loc_run-1 · MEAN', tag: '', bd: 'rgba(255,255,255,0.06)' },
+        { k: 'STAT', name: 'GLM · FACE − HOUSE', tag: 'NEW', bd: 'rgba(255,255,255,0.22)' }
+      ],
+      verbs: [
+        { k: 'CLEAN', bg: 'transparent', fg: '#9B9D9D' },
+        { k: 'FIT', bg: '#F4F4F4', fg: '#040404' },
+        { k: 'TEST', bg: 'transparent', fg: '#3E4040' },
+        { k: 'ALIGN', bg: 'transparent', fg: '#9B9D9D' },
+        { k: 'SPLIT', bg: 'transparent', fg: '#9B9D9D' }
+      ],
+      inferred: '4D 240 帧 × 2.0 s · events.tsv 3 个条件 · 掩模自动 · MPS',
+      decisive: [
+        { k: 'HRF', v: 'SPM 双 Gamma' },
+        { k: 'NOISE', v: 'ARMA(1,1)' },
+        { k: 'CONTRAST', v: 'FACE − HOUSE' }
+      ],
+      more: [
+        { k: 'MASK', v: '自动 · 平均像阈值', fg: '#858787' },
+        { k: 'POLORT', v: '自动 · 3', fg: '#858787' },
+        { k: 'CENSOR', v: 'FD > 0.5 mm', fg: '#F4F4F4' },
+        { k: 'CONFOUNDS', v: '6 个头动参数', fg: '#858787' },
+        { k: 'HIGHPASS', v: '128 s', fg: '#F4F4F4' },
+        { k: 'DEVICE', v: '自动 · MPS', fg: '#858787' },
+        { k: 'THREADS', v: '8', fg: '#858787' },
+        { k: 'OUTPUT', v: 'derivatives/ffs/sub-01/', fg: '#858787' },
+        { k: 'WRITE', v: 'β · t · R²', fg: '#858787' }
+      ],
+      cmd: 'ffs_reml -input task-loc_run-1_bold.nii.gz -matrix design.1D -prefix sub-01_loc',
+      cmdLong: 'ffs_reml -input task-loc_run-1_bold.nii.gz -matrix design.1D -censor_fd 0.5 -highpass 128 -prefix sub-01_loc',
+      runs: [
+        Object.assign({ name: 'GLM · FACE − HOUSE', time: clock, live: true }, live),
+        Object.assign({ name: 'MOCO · task-loc_run-1', time: '01:58', live: false }, done),
+        Object.assign({ name: 'NORDIC · task-loc_run-1', time: '03:10', live: false }, done),
+        Object.assign({ name: 'pRF · ret_run-1', time: '00:07', live: false }, fail)
+      ],
+      states: [
+        Object.assign({ tag: 'S0 · 第一次 · 准备环境', name: '准备计算环境 · uv sync', aside: '只这一次', time: prep, live: true, hasSub: true, sub: 'torch 与 ffs，约 2 GB。不算进第一个任务的时间。', note: '第一次按 RUN 时才装；装完任务自动接着跑。断网或失败就是一行 FAILED（见 S4）。' }, live),
+        Object.assign({ tag: 'S1 · 排队', name: 'HRF · task-loc_run-2', aside: '', time: 'WAIT', live: false, hasSub: false, sub: '', note: '空心点。worker 一次算一个（显存有限），后来的排在下面。' }, wait),
+        Object.assign({ tag: 'S2 · 在算 · 静止', name: 'GLM · FACE − HOUSE', aside: '', time: clock, live: true, hasSub: false, sub: '', note: '实心白点 + 一行 BREATH + 用了多久。只有这些。' }, live),
+        Object.assign({ tag: 'S2′ · 在算 · 指着时', name: 'GLM · FACE − HOUSE', aside: 'LAST 01:10', time: clock, live: true, hasSub: true, sub: '同一个工具、同样大小的数据上一次用了 01:10 · 指着时 ⌫ 取消', note: '参考时间和取消只在指着时出现。取消 = 重启 worker，主程序不受影响。' }, live),
+        Object.assign({ tag: 'S3 · 完成', name: 'GLM · FACE − HOUSE', aside: '→ LAYER', time: '01:04', live: false, hasSub: false, sub: '', note: '点变灰，时间定住，ARRIVE 一次。结果已进左边图层表；点这行，左边就显示它。⌘R 用同样的参数重跑。' }, done),
+        Object.assign({ tag: 'S4 · 失败', name: 'pRF · ret_run-1', aside: '', time: '00:07', live: false, hasSub: true, sub: 'stimulus aperture 与帧数不符（240 ≠ 236）', note: '红点（“问题”）。只写 stderr 的最后一行；点开看全文日志。' }, fail)
+      ],
+      fits: [
+        { tag: 'A · 主窗口让出宽度', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', mw: '196px', cx: '214px', cy: '10px', ch: '180px', cbg: '#0A0A0A', note: '打开计算窗口时主窗口收窄，关掉时还回去。' },
+        { tag: 'B · 浮在主窗口右侧', mark: '✓ 已定 2026-12-02', tc: '#F4F4F4', bd: 'rgba(255,255,255,0.28)', mw: '298px', cx: '212px', cy: '10px', ch: '180px', cbg: 'rgba(19,19,19,0.92)', note: '主窗口不动，计算窗口浮在右侧；可以收起成一条细轨，不挡影像。收起、展开与动效见 Float 画板。' },
+        { tag: 'C · 不管', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', mw: '298px', cx: '120px', cy: '40px', ch: '140px', cbg: '#0A0A0A', note: '出现在系统给的位置，用户自己摆。最省事，也最不好看。' }
+      ],
+      asks: [
+        { n: '①', k: '屏幕不够宽', v: '✓ 已定 B：悬浮，可收起成细轨（见 Float）' },
+        { n: '②', k: '怎么打开', v: '✓ 已定：见 Open，页签 06 COMPUTE + ⌘K + 一个开关键（2026-12-02）' },
+        { n: '③', k: '宽度', v: '✓ 已定 A 固定 400（2026-12-02）' },
+        { n: '④', k: '一次几个任务', v: '✓ 已定 A 一次一个、其余排队（2026-12-02）' },
+        { n: '⑤', k: '左边换被试时', v: '✓ 已定 A 对象行跟着换，正在算的任务不受影响（2026-12-02）' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

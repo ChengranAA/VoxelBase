@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Closing compute</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.num{font-family:'Doto',monospace;font-weight:700;font-size:22px}
+.side{display:flex;flex-direction:column;gap:8px}
+.side .t{font-size:15px}
+.side .p{font-size:12px;line-height:1.55;color:#9B9D9D}
+.note{font-size:12px;line-height:1.6;color:#B1B3B3}
+.pan{position:relative;width:400px;height:250px;border-radius:8px;background:#1A1A1A;border:1px solid rgba(255,255,255,0.10);box-sizing:border-box;overflow:hidden}
+.hd{display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 14px;font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.ln{height:4px;border-radius:2px;background:#2E3030;margin:0 14px 12px}
+.ask{display:grid;grid-template-columns:28px 160px minmax(0,1fr);gap:12px;font-size:13px;line-height:1.6;padding:10px 0;border-top:1px solid rgba(255,255,255,0.08)}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1900px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">CLOSE · 计算窗口怎么收回去</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">窗口上要看得见一个收起的地方。现在能收，但看不出来。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · 由来</span>
+      <span>用户 2026-12-03（截图：计算窗口开着，右栏收成细轨）：“加一个把 compute 能收回去的方式。”</span>
+      <span>现在能收的只有：点标题 COMPUTE（没有任何提示）、⌘⇧C、右栏的 COMPUTE 页签（右栏收成细轨时它不在）。</span>
+    </div>
+  </header>
+
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">01</span>
+      <span class="t">窗口上的收起 · 三个候选</span>
+      <span class="p">指针放在第二行“指着时”的样子上看。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 400px); gap: 28px">
+      <sc-for list="{{cands}}" as="o" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: {{o.tc}}">{{o.mark}}</span>
+          </div>
+          <div class="pan" style="border-color: {{o.bd}}">
+            <div class="hd">
+              <span style="font-size: 12px; color: #F4F4F4">COMPUTE</span>
+              <span style="display: flex; align-items: center; gap: 14px; font-size: 10px; color: #858787">
+                <span>{{o.ver}}</span>
+                <span style="font-size: {{o.xs}}px; color: {{o.xc}}">{{o.x}}</span>
+              </span>
+            </div>
+            <span class="cap" style="display: block; margin: 4px 14px 10px">DATA</span>
+            <div class="ln" style="width: 60%"></div><div class="ln" style="width: 76%"></div>
+            <span class="cap" style="display: block; margin: 14px 14px 10px">RECIPE</span>
+            <div class="ln" style="width: 70%"></div>
+            <span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{o.edge}}px; display: flex; align-items: center; justify-content: center"><span style="display: flex; flex-direction: column; gap: 3px; opacity: {{o.eo}}"><span style="width: 2px; height: 2px; border-radius: 50%; background: #B1B3B3"></span><span style="width: 2px; height: 2px; border-radius: 50%; background: #B1B3B3"></span><span style="width: 2px; height: 2px; border-radius: 50%; background: #B1B3B3"></span><span style="width: 2px; height: 2px; border-radius: 50%; background: #B1B3B3"></span><span style="width: 2px; height: 2px; border-radius: 50%; background: #B1B3B3"></span></span></span>
+          </div>
+          <div class="pan" style="height: 60px; border-color: rgba(255,255,255,0.10)">
+            <div class="hd" style="height: 58px; background: {{o.hbg}}">
+              <span style="font-size: 12px; color: #F4F4F4">COMPUTE</span>
+              <span style="display: flex; align-items: center; gap: 14px; font-size: 10px; color: #858787">
+                <span>{{o.hver}}</span>
+                <span style="font-size: {{o.xs}}px; color: {{o.hxc}}">{{o.hx}}</span>
+              </span>
+            </div>
+          </div>
+          <span class="cap">指着时</span>
+          <span class="note">{{o.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">02</span>
+      <span class="t">别的收法</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 220px minmax(0,1fr) 120px; max-width: 980px; font-size: 12px; line-height: 1.6">
+      <sc-for list="{{ways}}" as="w" hint-placeholder-count="5">
+        <span style="padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.08); color: {{w.fg}}">{{w.k}}</span>
+        <span style="padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.08); color: #B1B3B3">{{w.v}}</span>
+        <span class="mono" style="padding: 9px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 10px; color: {{w.fg}}">{{w.s}}</span>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">03</span>
+      <span class="t">收起的动效</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: center">
+      <div style="position: relative; width: 460px; height: 140px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); overflow: hidden">
+        <div style="position: absolute; top: 12px; bottom: 12px; right: 40px; width: 200px; border-radius: 6px; background: #1A1A1A; border: 1px solid rgba(255,255,255,0.12); transform: translateX({{mx}}px); opacity: {{mo}}">
+          <span class="mono" style="display: block; padding: 10px 12px; font-size: 9px; color: #F4F4F4">COMPUTE</span>
+        </div>
+        <div style="position: absolute; top: 12px; bottom: 12px; right: 10px; width: 22px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.10)"></div>
+      </div>
+      <span class="note" style="width: 520px">进场的倒放：SETTLE 曲线，往右退 16 px、透明度 1 → 0，一拍内收完（和打开时一样长）。正在跑的任务不受影响，收起后由页签角上的呼吸白点和细轨上的用时接着说。动效减弱时直接消失。</span>
+    </div>
+  </section>
+
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">?</span>
+      <span class="t">要定的</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <div class="ask"><span class="mono">①</span><span>窗口上的收起</span><span style="color: #B1B3B3">✓ 已定 C（用户 2026-12-03）：窗口左边缘的缝把手，同右栏收起</span></div>
+      <div class="ask"><span class="mono">②</span><span>Esc</span><span style="color: #B1B3B3">✓ 已定 A（2026-12-03 按推荐）：不在输入时 Esc 收起</span></div>
+      <div class="ask"><span class="mono">③</span><span>点窗口外面</span><span style="color: #B1B3B3">✓ 已定 A（2026-12-03 按推荐）：不收</span></div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1900}}'>
+class Component extends DCLogic {
+  componentDidMount() {
+    this.t0 = Date.now();
+    this.timer = setInterval(() => this.forceUpdate(), 40);
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const W = '#F4F4F4';
+    const now = Date.now() - (this.t0 || Date.now());
+    const beat = 60000 / 96;
+    const t = (now % (4 * beat)) / beat; // 0–1 open, 1–2 closing, 2–3 closed, 3–4 opening
+    const settle = (x) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+    let k = 1;
+    if (t >= 1 && t < 2) k = 1 - settle(t - 1);
+    else if (t >= 2 && t < 3) k = 0;
+    else if (t >= 3) k = settle(t - 3);
+    return {
+      mx: (16 * (1 - k)).toFixed(1), mo: k.toFixed(2),
+      cands: [
+        { tag: 'A · 标题右边一个 ×', mark: '', tc: '#B1B3B3', bd: 'rgba(255,255,255,0.10)',
+          ver: 'FFS 84518C8', x: '×', xs: 13, xc: '#858787', edge: 0, eo: 0,
+          hbg: 'transparent', hver: 'FFS 84518C8', hx: '×', hxc: W,
+          v: '常驻、灰色，指着变白。和 FILES 拿掉文件夹、图层卡的 × 同一个记号，一看就知道能关。代价是标题行多一个字。' },
+        { tag: 'B · 指着标题时出现', mark: '更静', tc: '#B1B3B3', bd: 'rgba(255,255,255,0.10)',
+          ver: 'FFS 84518C8', x: '', xs: 10, xc: '#858787', edge: 0, eo: 0,
+          hbg: 'rgba(255,255,255,0.05)', hver: '', hx: '收起 ›', hxc: W,
+          v: '平时标题行和现在一样；指针进标题行，整行亮一点，版本号换成“收起 ›”，点整行收起。静，但用户得先想到去指标题——这次就是没想到。' },
+        { tag: 'C · 左边缘的缝把手', mark: '✓ 选定', tc: W, bd: 'rgba(244,244,244,0.6)',
+          ver: 'FFS 84518C8', x: '', xs: 10, xc: '#858787', edge: 14, eo: 1,
+          hbg: 'transparent', hver: 'FFS 84518C8', hx: '', hxc: W,
+          v: '窗口左边缘中间五个点，和右栏“收起”的缝把手同一个做法，点它收起。手势一致，但窗口浮在影像上，左边缘的点容易和影像混在一起。' }
+      ],
+      ways: [
+        { k: '⌘⇧C', v: '开和收同一个键（已有）。', s: '保留', fg: W },
+        { k: '右栏 COMPUTE 页签', v: '再点一次右栏的 COMPUTE 页签收起（ColumnIdle：Idle 时页签也在）。', s: '保留', fg: W },
+        { k: 'Esc', v: '不在输入框里时收起窗口；在输入时先退出输入，再按一次才收。', s: '② 推荐 A', fg: W },
+        { k: '点窗口外面的影像', v: '不收。计算窗口和看影像是同时的（ComputeCoexist）。', s: '③ 推荐 A', fg: W },
+        { k: '点标题 COMPUTE', v: '现在能收但没提示。选了 C，去掉，免得误点。', s: '去掉', fg: '#858787' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

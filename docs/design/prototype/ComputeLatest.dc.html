@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Latest ffs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3300px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">LATEST · 尽量用最新的 ffs，界面跟不上时怎么办</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">PROC 的选项不写死在 VoxelBase 里，而是每次从装着的 ffs 读出来。我们精心设计过的部分认得就用，认不得就退回按 ffs 原样画，永远不会因为 ffs 更新而缺项或画错。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · 为什么</span>
+      <span>ffs 更新快，VoxelBase 不可能每次都跟上。如果界面写死，ffs 一改，界面要么少了新选项，要么还在传已经删掉的选项。</span>
+      <span>所以界面分成两半：样子是我们的（布局、阶梯、点阵、动效），内容是 ffs 的（有哪些阶段、哪些选项、默认值、说明）。</span>
+      <span>接 Toml 画板：选项表指纹、[lock]、版本状态 V0–V3 都沿用。</span>
+    </div>
+  </header>
+
+  <!-- 01 Three layers -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">三层：精选、生成、原样</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">worker 打开时调用装着的 ffs 的 build_parser()，把每个参数的名字、类型、可选值、默认值、说明读成一张选项表。界面照这张表画。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">每一项落在哪一层，由“我们认不认得它”决定，不由 ffs 版本决定。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 300px); gap: 24px">
+      <sc-for list="{{tiers}}" as="t" hint-placeholder-count="3">
+        <div style="border-radius: 8px; border: 1px solid {{t.bd}}; background: #0A0A0A; padding: 16px; display: flex; flex-direction: column; gap: 10px; min-height: 230px; box-sizing: border-box">
+          <div style="display: flex; align-items: baseline; gap: 10px">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: {{t.fg}}">{{t.n}}</span>
+            <span class="mono" style="font-size: 10px; color: #F4F4F4">{{t.k}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{t.v}}</span>
+          <span style="flex: 1"></span>
+          <span class="cap">{{t.when}}</span>
+          <span style="font-size: 11px; line-height: 1.55; color: #858787">{{t.fall}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 Demo -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">换一个 ffs，同一张卡怎么变</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">点上面的三个版本。3f2a9c1 是当前 VoxelBase 验证过的，后两个更新。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">“显示来源”只为画板而设，产品里没有。</span>
+      <span class="cap" style="margin-top: 6px">选项名、说明为示意，以 ffs 为准</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 20px">
+      <div style="display: flex; align-items: center; gap: 8px">
+        <span class="cap" style="width: 90px">装着的 ffs</span>
+        <sc-for list="{{vbtns}}" as="b" hint-placeholder-count="3">
+          <button type="button" onClick="{{b.go}}" class="mono" style="cursor: pointer; border-radius: 5px; border: 1px solid {{b.bd}}; background: {{b.bg}}; padding: 6px 12px; font-size: 10px; color: {{b.fg}}">{{b.k}} <span style="color: #858787">{{b.sub}}</span></button>
+        </sc-for>
+        <span style="width: 24px"></span>
+        <button type="button" onClick="{{toggleSrc}}" class="mono" style="cursor: pointer; border-radius: 5px; border: 1px solid rgba(255,255,255,0.14); background: transparent; padding: 6px 12px; font-size: 10px; color: #B1B3B3">显示来源 · {{srcWord}}</button>
+      </div>
+
+      <div style="display: flex; gap: 48px; align-items: flex-start">
+        <!-- card -->
+        <div style="width: 400px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #0A0A0A; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; align-items: baseline; gap: 10px">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px">02</span>
+            <span class="mono" style="font-size: 11px; flex: 1">MOCO</span>
+            <span class="mono" style="font-size: 9px; color: #585A5A">PROC · STAGES</span>
+          </div>
+          <div style="height: 18px; display: flex; align-items: center; gap: 8px; opacity: {{verOp}}">
+            <span style="width: 5px; height: 5px; border-radius: 50%; background: #858787"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{verLine}}</span>
+          </div>
+          <div style="display: flex; flex-direction: column">
+            <sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+              <div style="display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,0.05)">
+                <div style="display: grid; grid-template-columns: 10px 120px minmax(0,1fr) 44px; gap: 8px; align-items: center">
+                  <span style="width: 5px; height: 5px; border-radius: 50%; background: {{r.dot}}"></span>
+                  <span style="font-family: {{r.lfont}}; font-size: {{r.lsize}}; letter-spacing: {{r.lspace}}; color: #F4F4F4">{{r.label}}</span>
+                  <div style="display: flex; align-items: center; gap: 10px; min-width: 0">
+                    <sc-if value="{{r.isWords}}" hint-placeholder-val="{{ true }}">
+                      <sc-for list="{{r.words}}" as="w" hint-placeholder-count="3">
+                        <span class="mono" style="font-size: 10px; color: {{w.fg}}; border-bottom: 1px solid {{w.ul}}; padding-bottom: 1px">{{w.k}}</span>
+                      </sc-for>
+                    </sc-if>
+                    <sc-if value="{{r.isBox}}" hint-placeholder-val="{{ false }}">
+                      <span class="mono" style="font-size: 10px; color: #F4F4F4; border: 1px solid rgba(255,255,255,0.16); border-radius: 4px; padding: 3px 8px">{{r.val}}</span>
+                    </sc-if>
+                    <sc-if value="{{r.isToggle}}" hint-placeholder-val="{{ false }}">
+                      <span style="width: 7px; height: 7px; border-radius: 50%; border: 1px solid #B1B3B3; background: {{r.tfill}}; box-sizing: border-box"></span>
+                      <span class="mono" style="font-size: 10px; color: #B1B3B3">{{r.val}}</span>
+                    </sc-if>
+                  </div>
+                  <span class="mono" style="font-size: 8px; color: #585A5A; text-align: right; opacity: {{srcOp}}">{{r.tier}}</span>
+                </div>
+                <sc-if value="{{r.hasNote}}" hint-placeholder-val="{{ false }}">
+                  <span style="margin-left: 18px; font-size: 10px; line-height: 1.5; color: {{r.nfg}}; font-family: {{r.nfont}}">{{r.note}}</span>
+                </sc-if>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+
+        <!-- what changed -->
+        <div style="width: 440px; flex: none; display: flex; flex-direction: column; gap: 10px">
+          <span class="cap">{{diffHead}}</span>
+          <sc-for list="{{diff}}" as="d" hint-placeholder-count="3">
+            <div style="display: grid; grid-template-columns: 10px minmax(0,1fr); gap: 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.06); font-size: 12px; line-height: 1.6">
+              <span style="width: 5px; height: 5px; border-radius: 50%; background: {{d.dot}}; transform: translateY(-2px)"></span>
+              <span style="color: #B1B3B3"><span style="color: #F4F4F4">{{d.k}}</span>　{{d.v}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 Getting the latest -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">怎么拿到最新的</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">默认跟最新，但由你按下去才更新；更新从不打断正在跑的任务，也不改已有的 proc.toml。</span>
+    </div>
+    <div style="display: flex; gap: 48px; align-items: flex-start">
+      <div style="width: 400px; flex: none; display: flex; flex-direction: column; gap: 10px">
+        <span class="mono" style="font-size: 10px; color: #9B9D9D">PROC 顶部，有新版本时（一行，灰）</span>
+        <div style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #0A0A0A; padding: 12px 16px; display: flex; align-items: center; gap: 10px">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #858787"></span>
+          <span class="mono" style="font-size: 9px; color: #858787; flex: 1">ffs 有新提交 · e41b7aa · 2026-12-02</span>
+          <span class="mono" style="font-size: 9px; color: #B1B3B3">更新 ›</span>
+        </div>
+        <span style="font-size: 11px; line-height: 1.55; color: #858787">点“更新”：等待加计时（和装环境一样，没有进度条），装好后选项表重读，卡片按 02 的规则重画，变化的行停留一次。</span>
+        <span class="mono" style="font-size: 10px; color: #9B9D9D; margin-top: 12px">更新之后（一行，灰，可退回）</span>
+        <div style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); background: #0A0A0A; padding: 12px 16px; display: flex; align-items: center; gap: 10px">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #858787"></span>
+          <span class="mono" style="font-size: 9px; color: #858787; flex: 1">ffs e41b7aa · 1 项界面还没跟上</span>
+          <span class="mono" style="font-size: 9px; color: #858787">退回 9d07e55</span>
+        </div>
+      </div>
+      <div style="width: 460px; flex: none; display: flex; flex-direction: column; gap: 12px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+        <sc-for list="{{rules}}" as="u" hint-placeholder-count="5">
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <span class="cap">{{u.k}}</span>
+            <span>{{u.v}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 Our side -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">我们这边怎么追</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">不是产品界面，是开发时的做法；写在这里是因为它决定了“跟不上”有多常见。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <sc-for list="{{ours}}" as="o" hint-placeholder-count="4">
+        <div style="display: grid; grid-template-columns: 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="color: #F4F4F4">{{o.k}}</span>
+          <span style="color: #B1B3B3">{{o.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 Asks -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">05</span>
+      <span style="font-size: 15px">待你定</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部已定 2026-12-02，按推荐。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <sc-for list="{{asks}}" as="q" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 40px 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: #B1B3B3">{{q.n}}</span>
+          <span style="color: #F4F4F4">{{q.k}}</span>
+          <span style="color: #B1B3B3">{{q.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3300}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { v: 0, src: true };
+  }
+  renderVals() {
+    const W = '#F4F4F4', G1 = '#B1B3B3', G2 = '#858787', G3 = '#585A5A', RED = '#C8102E';
+    const MONO = "'Geist Mono', monospace", SANS = "'Geist', 'PingFang SC', sans-serif";
+    const v = this.state.v;
+    const versions = [
+      { k: '3f2a9c1', sub: '已验证' },
+      { k: '9d07e55', sub: '+1 选项' },
+      { k: 'e41b7aa', sub: '改了名' }
+    ];
+    const words = (list, sel) => list.map(k => ({ k, fg: k === sel ? W : G2, ul: k === sel ? W : 'transparent' }));
+    const curated = (label, opt) => ({ label, lfont: SANS, lsize: '12px', lspace: '0', opt });
+    const generated = (opt) => ({ label: opt, lfont: MONO, lsize: '10px', lspace: '0.04em', opt });
+    const base = (o) => Object.assign({ dot: G3, isWords: false, isBox: false, isToggle: false, words: [], val: '', tfill: 'transparent', hasNote: false, note: '', nfg: G2, nfont: SANS, tier: '' }, o);
+
+    const refCurated = base(Object.assign(curated('参考帧', 'moco_ref'), { isWords: true, words: words(['SBREF', 'MEAN', 'FIRST'], 'SBREF'), tier: 'T1 精选' }));
+    const refGenerated = base(Object.assign(generated('moco_reference'), { isWords: true, words: words(['sbref', 'mean', 'first', 'middle'], 'sbref'), tier: 'T2 生成', dot: W, hasNote: true, note: 'reference volume for motion correction　· ffs 原文；界面还没跟上这一项，按 ffs 原样显示', nfg: G1 }));
+    const fd = (changed) => base(Object.assign(curated('FD 阈值', 'moco_fd_thresh'), { isBox: true, val: changed ? '0.3 mm' : '0.5 mm', tier: 'T1 精选', dot: changed ? W : G3, hasNote: changed, note: '默认 0.5 → 0.3（ffs 改的）· 想保持旧值就改回 0.5，会写进 [choices]', nfg: G1 }));
+    const loco = base(Object.assign(generated('want_locomoco'), { isToggle: true, val: 'OFF', tier: 'T2 生成', hasNote: true, note: 'run local motion correction (stage 03)', nfont: MONO }));
+    const spline = (fresh) => base(Object.assign(generated('moco_spline'), { isToggle: true, val: 'OFF', tier: 'T2 生成', dot: fresh ? G2 : G3, hasNote: true, note: fresh ? 'use spline interpolation　· NEW，看过一次后这行字淡去' : 'use spline interpolation', nfont: fresh ? SANS : MONO }));
+    const raw = base(Object.assign(curated('RAW', 'moco_opts'), { lfont: MONO, lsize: '10px', lspace: '0.1em', isBox: true, val: '-cost lpa', tier: 'T3 原样' }));
+
+    const rowsBy = [
+      [refCurated, fd(false), loco, raw],
+      [refCurated, fd(true), loco, spline(true), raw],
+      [refGenerated, fd(true), loco, spline(false), raw]
+    ];
+    const diffBy = [
+      { head: '3f2a9c1 · 和界面完全对上', items: [
+        { dot: G3, k: '什么都不说', v: '卡片顶部那一行灰字也不出现。精选项都找到了自己的选项。' }
+      ] },
+      { head: '9d07e55 · 比验证过的多 1 项、1 个默认值变了', items: [
+        { dot: G2, k: 'moco_spline', v: '新选项，我们不认得 → 按类型生成一个开关，说明用 ffs 原文。灰点 NEW 停留一次。' },
+        { dot: W, k: 'moco_fd_thresh', v: '我们认得，精选控件照用；默认值变了 → 白点一行说明（同 Toml V2）。' },
+        { dot: G3, k: '顶部一行', v: '“界面验证到 3f2a9c1”：只是告诉你，不挡任何东西。' }
+      ] },
+      { head: 'e41b7aa · 一个精选项在 ffs 里改了名', items: [
+        { dot: W, k: 'moco_ref → moco_reference', v: '精选控件找不到 moco_ref，不猜改名，整行退回生成层：名字、可选值、说明都按 ffs 原样。能用，只是没那么好看。' },
+        { dot: G3, k: 'moco_spline', v: 'NEW 已看过，和其他生成项一样安静。' },
+        { dot: RED, k: '旧 proc.toml 用了 moco_ref', v: '这是 Toml V3：红点、RUN 暗，按 Toml 05 的三条路处理。界面这边不另外报错。' }
+      ] }
+    ];
+    const verLines = ['', 'ffs 9d07e55 · 界面验证到 3f2a9c1', 'ffs e41b7aa · 界面验证到 3f2a9c1 · 1 项按原样显示'];
+
+    return {
+      vbtns: versions.map((b, i) => ({ k: b.k, sub: b.sub, go: () => this.setState({ v: i }), fg: i === v ? W : G1, bd: i === v ? 'rgba(255,255,255,0.4)' : 'rgba(255,255,255,0.12)', bg: i === v ? 'rgba(255,255,255,0.06)' : 'transparent' })),
+      toggleSrc: () => this.setState({ src: !this.state.src }),
+      srcWord: this.state.src ? '开' : '关',
+      srcOp: this.state.src ? 1 : 0,
+      verLine: verLines[v],
+      verOp: v === 0 ? 0 : 1,
+      rows: rowsBy[v],
+      diffHead: diffBy[v].head,
+      diff: diffBy[v].items,
+      tiers: [
+        { n: 'T1', k: '精选 · 我们设计的', v: '常用、值得好看的选项：配方阶梯、参考帧、场图配对、GLM 设计……中英双语，用我们的控件（点条、词行）。每个控件写明它对应 ffs 的哪个选项名。', when: '条件：选项表里找得到它的名字和类型', fall: '找不到 → 这一行退回 T2，不消失、不报错。', bd: 'rgba(255,255,255,0.32)', fg: W },
+        { n: 'T2', k: '生成 · 按类型画', v: '其余所有选项。开关 → 圆点；有可选值 → 词行；数字 → 数字框；文字 → 文字框。名字用 ffs 的参数名，说明用 ffs 的原文。归到哪个阶段按 ffs 的参数分组。', when: '条件：ffs 的选项表里有', fall: '新出现的选项自动出现在这里，灰点 NEW 一次。', bd: 'rgba(255,255,255,0.16)', fg: G1 },
+        { n: 'T3', k: '原样 · 交给 ffs', v: '每个阶段的 -<stage>_opts，以及命令行里我们解析不了的东西。一个文字框，原样传过去。', when: '条件：始终在', fall: '这是最后的退路：什么都能写，我们不检查。', bd: 'rgba(255,255,255,0.10)', fg: G2 }
+      ],
+      rules: [
+        { k: '默认装哪个', v: '最新的 ffs。新装计算环境、或你点“更新”时，装的都是 ffs 仓库当时的最新提交。' },
+        { k: '什么时候查', v: '打开 PROC 时，最多一天查一次；查不到（离线）就什么都不说。' },
+        { k: '跑着的时候', v: '不查、不装。更新按钮暗着，任务结束后再出现。' },
+        { k: '已有结果的数据集', v: '更新的是环境，不是你的设置。proc.toml 仍记着原来的提交，下次 RUN 时按 Toml 04 的版本状态提示。' },
+        { k: '退回', v: '保留上一个版本，一键退回；更早的不留（省空间，要更早的按 Toml 05“按文件里的版本跑”另装）。' }
+      ],
+      ours: [
+        { k: '选项表快照', v: '每次读到一个新提交的选项表，存一份快照（按指纹去重）。打开旧的 proc.toml 时，用它那个版本的快照来画，所以“只看不跑”看到的是当时的样子。' },
+        { k: '精选控件的绑定', v: '每个 T1 控件声明它绑定的选项名、类型和可选值。启动时逐个对一遍，对不上就退回 T2。不靠版本号判断，只看选项表本身。' },
+        { k: '验证到哪个提交', v: '每个 VoxelBase 版本记下“界面验证到的 ffs 提交”。只用于那一行灰字和开发时的检查，不限制你装更新的。' },
+        { k: '开发时的检查', v: '一个命令拿最新 ffs 的选项表和精选控件比：哪些退回了 T2、哪些新选项值得升成 T1。跟不上的部分是一张清单，不是坏掉的界面。' }
+      ],
+      asks: [
+        { n: '①', k: '界面从哪来', v: '✓ 已定 A 三层：精选 + 按类型生成 + 原样（2026-12-02）' },
+        { n: '②', k: '什么时候查新版本', v: '✓ 已定 A 打开 PROC 时最多一天一次，一行灰字，你点才更新（2026-12-02）' },
+        { n: '③', k: '保留旧版本', v: '✓ 已定 A 留上一个，可一键退回（2026-12-02）' },
+        { n: '④', k: '生成项的说明文字', v: '✓ 已定 A ffs 原文（英文），不翻译；中文界面也一样（2026-12-02）' },
+        { n: '⑤', k: '精选项找不到选项时', v: '✓ 已定 A 退回生成层，不猜改名（2026-12-02）' },
+        { n: '⑥', k: '看旧 proc.toml 用哪个界面', v: '✓ 已定 A 用它那个版本的选项表快照（2026-12-02）' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

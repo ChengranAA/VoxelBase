@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Choosing subjects</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2700px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SUBJECTS · 选被试，并和左边联动</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">选择只有一份：右边的列表和左边 FILES 里的被试行是同一份选择的两面。在哪边点都一样，两边一起亮。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHEN · 什么时候要选</span>
+      <span>先拿一个被试试配方 → 没问题再跑其余；只补还没做的；只重跑出问题的；按组（participants.tsv 里的 group）分开跑。</span>
+      <span>FILES 不加新按钮：用它已有的多选（⌘ 点）、当前行和进度点。</span>
+    </div>
+  </header>
+
+  <!-- 01 Live -->
+  <section style="display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; align-items: baseline; gap: 16px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">试一下 · 左边 FILES，右边 PROC 的被试列表</span>
+      <span style="font-size: 12px; color: #9B9D9D">点圆点选 / 不选（⇧ 点连选），点名字让左边换到这个被试，点 RUN 看两边怎么一起动。左边的行也能点。</span>
+      <span style="flex: 1"></span>
+      <button type="button" onClick="{{reset}}" class="mono" style="cursor: pointer; border-radius: 5px; border: 1px solid rgba(255,255,255,0.28); background: transparent; padding: 6px 14px; font-size: 10px; color: #F4F4F4">重置</button>
+    </div>
+
+    <div style="border-radius: 10px; border: 1px solid rgba(255,255,255,0.06); background: #0E0E0F; padding: 32px; display: flex; gap: 24px; justify-content: center; align-items: flex-start">
+
+      <!-- LEFT: FILES -->
+      <div style="width: 300px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: #0A0A0A; padding: 10px 8px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px">
+        <div style="display: flex; align-items: center; gap: 8px; padding: 0 6px 6px">
+          <span class="cap">FILES</span>
+          <span style="flex: 1"></span>
+          <span class="mono" style="font-size: 9px; color: #585A5A">{{leftSelLabel}}</span>
+        </div>
+        <div style="border-radius: 6px; border: 1px solid rgba(255,255,255,0.08); padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px">
+          <span style="font-size: 13px">ds-7T-loc</span>
+          <span class="mono" style="font-size: 9px; color: #858787">BIDS · 12 被试 · 6 任务</span>
+        </div>
+        <sc-for list="{{leftRows}}" as="r" hint-placeholder-count="12">
+          <button type="button" onClick="{{r.pickLeft}}" style="cursor: pointer; border: 0; width: 100%; text-align: left; height: 26px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 4px; background: {{r.lbg}}">
+            <span style="width: 4px; height: 4px; border-radius: 50%; background: {{r.lsel}}; flex: none"></span>
+            <span style="font-size: 12px; color: {{r.lfg}}; flex: 1">{{r.name}}</span>
+            <span style="width: 5px; height: 5px; border-radius: 50%; background: {{r.pdot}}; border: 1px solid {{r.pring}}; box-sizing: border-box; opacity: {{r.po}}"></span>
+          </button>
+        </sc-for>
+        <span style="font-size: 10px; line-height: 1.5; color: #585A5A; padding: 8px 6px 0">⌘ 点 = 加入 / 移出选择；点 = 换成当前被试</span>
+      </div>
+
+      <!-- middle: image placeholder -->
+      <div style="width: 300px; height: 470px; flex: none; position: relative; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); background: #000; overflow: hidden">
+        <div style="position: absolute; left: 50%; top: 50%; width: 170px; height: 250px; transform: translate(-50%, -50%); border-radius: 46%; background: radial-gradient(ellipse at center, #5A5A5A 0%, #3A3A3A 45%, #1C1C1C 75%, rgba(0,0,0,0) 100%)"></div>
+        <div style="position: absolute; left: 10px; top: 8px; display: flex; align-items: center; gap: 6px">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #C8102E"></span>
+          <span class="mono" style="font-size: 9px; color: #9B9D9D">{{curName}} · T1w</span>
+        </div>
+        <sc-if value="{{curHasStat}}" hint-placeholder-val="{{ false }}">
+          <div style="position: absolute; left: 40%; top: 56%; width: 30px; height: 20px; border-radius: 50%; background: rgba(255,130,60,0.85)"></div>
+          <div style="position: absolute; left: 58%; top: 54%; width: 22px; height: 16px; border-radius: 50%; background: rgba(255,170,70,0.75)"></div>
+          <div style="position: absolute; left: 10px; bottom: 8px"><span class="mono" style="font-size: 9px; color: #B1B3B3">STAT · GLM · 来自 PROC</span></div>
+        </sc-if>
+      </div>
+
+      <!-- RIGHT: compute PROC subject list -->
+      <div style="width: 400px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(19,19,19,0.96); padding: 12px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; gap: 16px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 8px">
+          <span class="mono" style="font-size: 10px; color: #858787">TOOLS</span>
+          <span class="mono" style="font-size: 10px; color: #F4F4F4">PROC</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">SUBJECTS</span>
+          <span style="font-size: 12px; flex: 1">{{selCount}} / 12 选中</span>
+          <span class="mono" style="font-size: 9px; color: #585A5A">{{syncLabel}}</span>
+        </div>
+        <!-- quick picks -->
+        <div style="display: flex; gap: 6px; flex-wrap: wrap">
+          <sc-for list="{{quick}}" as="q" hint-placeholder-count="4">
+            <button type="button" onClick="{{q.go}}" class="mono" style="cursor: pointer; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14); background: transparent; padding: 4px 8px; font-size: 9px; color: #B1B3B3">{{q.k}} <span style="color: #858787">{{q.n}}</span></button>
+          </sc-for>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px">
+          <span class="mono" style="font-size: 8px; color: #585A5A; width: 44px">GROUP</span>
+          <sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
+            <button type="button" onClick="{{g.go}}" class="mono" style="cursor: pointer; border-radius: 4px; border: 1px solid rgba(255,255,255,0.10); background: transparent; padding: 3px 8px; font-size: 9px; color: #9B9D9D">{{g.k}} <span style="color: #585A5A">{{g.n}}</span></button>
+          </sc-for>
+          <span style="flex: 1"></span>
+          <span class="mono" style="font-size: 8px; color: #585A5A">participants.tsv</span>
+        </div>
+        <!-- rows -->
+        <div style="display: flex; flex-direction: column">
+          <sc-for list="{{rows}}" as="r" hint-placeholder-count="12">
+            <div style="height: 26px; display: flex; align-items: center; gap: 10px; border-radius: 4px; padding: 0 4px; background: {{r.rbg}}">
+              <button type="button" onClick="{{r.toggle}}" aria-label="选择" style="cursor: pointer; border: 0; background: transparent; padding: 4px; display: flex">
+                <span style="width: 7px; height: 7px; border-radius: 50%; background: {{r.sfill}}; border: 1px solid {{r.sring}}; box-sizing: border-box"></span>
+              </button>
+              <button type="button" onClick="{{r.open}}" class="mono" style="cursor: pointer; border: 0; background: transparent; padding: 0; font-size: 10px; color: {{r.nfg}}; width: 52px; text-align: left">{{r.code}}</button>
+              <span class="mono" style="font-size: 8px; color: #585A5A; width: 52px">{{r.group}}</span>
+              <span class="mono" style="font-size: 8px; color: #F4F4F4; width: 30px">{{r.leftTag}}</span>
+              <span style="flex: 1"></span>
+              <span style="width: 5px; height: 5px; border-radius: 50%; background: {{r.stDot}}; border: 1px solid {{r.stRing}}; box-sizing: border-box; opacity: {{r.stO}}"></span>
+              <span class="mono" style="font-size: 9px; color: {{r.stFg}}; width: 92px; text-align: right">{{r.st}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 10px">
+          <span style="font-size: 11px; color: #858787; flex: 1">{{runNote}}</span>
+          <button type="button" onClick="{{tryOne}}" class="mono" style="cursor: pointer; border-radius: 5px; border: 1px solid rgba(255,255,255,0.18); background: transparent; padding: 6px 10px; font-size: 10px; color: #B1B3B3">先试 1 个</button>
+          <button type="button" onClick="{{runAll}}" class="mono" style="cursor: pointer; border-radius: 5px; border: 1px solid rgba(255,255,255,0.32); background: transparent; padding: 6px 12px; font-size: 10px; color: #F4F4F4">RUN {{selCount}}</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 Links -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">和左边怎么联动 · 六条</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">原则：左边只用它已经有的东西表达（多选、当前行、进度点、图层），不为计算加新元素；指着不改变左边，点了才改变。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 1000px">
+      <sc-for list="{{links}}" as="l" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 40px 220px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 14px; color: #B1B3B3">{{l.n}}</span>
+          <span style="color: #F4F4F4">{{l.k}}</span>
+          <span style="color: #B1B3B3">{{l.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 Where selection lives -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">选择住在哪 · 三种</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 320px); gap: 40px">
+      <sc-for list="{{homes}}" as="h" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{h.tc}}">{{h.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{h.mark}}</span>
+          </div>
+          <div style="height: 120px; border-radius: 8px; border: 1px solid {{h.bd}}; background: #0A0A0A; display: flex; align-items: center; justify-content: center; gap: 18px">
+            <div style="width: 90px; height: 80px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); display: flex; align-items: center; justify-content: center"><span class="mono" style="font-size: 9px; color: {{h.lc}}">FILES</span></div>
+            <span class="mono" style="font-size: 14px; color: #B1B3B3">{{h.arrow}}</span>
+            <div style="width: 90px; height: 80px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); display: flex; align-items: center; justify-content: center"><span class="mono" style="font-size: 9px; color: {{h.rc}}">PROC</span></div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{h.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 Open -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">待你定</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部已定 2026-12-02，按推荐。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <sc-for list="{{asks}}" as="q" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 40px 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: #B1B3B3">{{q.n}}</span>
+          <span style="color: #F4F4F4">{{q.k}}</span>
+          <span style="color: #B1B3B3">{{q.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2700}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = this.initial();
+  }
+  initial() {
+    const sel = [];
+    for (let i = 0; i < 12; i++) sel.push(i >= 3);
+    return { sel, cur: 0, last: null, queue: [], start: 0, oneOnly: false, local: 'both' };
+  }
+  componentDidMount() { this.timer = setInterval(() => this.forceUpdate(), 100); }
+  componentWillUnmount() { clearInterval(this.timer); }
+  setSel(fn) { const sel = this.state.sel.slice(); fn(sel); this.setState({ sel }); }
+  renderVals() {
+    const W = '#F4F4F4', G1 = '#B1B3B3', G2 = '#858787', G3 = '#585A5A', RED = '#C8102E';
+    const PER = 2500;
+    const now = Date.now();
+    const beat = 60000 / 96;
+    const breath = (0.3 + 0.7 * (0.5 + 0.5 * Math.cos(((now % (4 * beat)) / (4 * beat)) * 2 * Math.PI))).toFixed(2);
+    const groups = ['control', 'patient'];
+    const subs = [];
+    for (let i = 0; i < 12; i++) {
+      const code = 'SUB-' + String(i + 1).padStart(2, '0');
+      subs.push({ i, code, name: 'sub-' + String(i + 1).padStart(2, '0'), group: groups[i % 2], done0: i < 3, diff: i === 6, ask: i === 10 });
+    }
+    // run simulation
+    const q = this.state.queue;
+    const el = now - this.state.start;
+    const runState = (i) => {
+      const k = q.indexOf(i);
+      if (k < 0) return null;
+      if (subs[i].ask) return el > k * PER ? 'stuck' : 'wait';
+      if (el > (k + 1) * PER) return 'justdone';
+      if (el > k * PER) return 'running';
+      return 'wait';
+    };
+    const running = q.some((i) => runState(i) === 'running' || runState(i) === 'wait');
+    const sel = this.state.sel;
+    const selCount = sel.filter(Boolean).length;
+    const status = (s) => {
+      const r = runState(s.i);
+      if (r === 'running') { const t = Math.floor((el - q.indexOf(s.i) * PER) / 1000); return { st: '00:0' + t, stDot: W, stRing: W, stO: breath, stFg: W }; }
+      if (r === 'wait') return { st: 'WAIT', stDot: 'transparent', stRing: G2, stO: 1, stFg: G3 };
+      if (r === 'justdone') return { st: 'DONE · 刚刚', stDot: G2, stRing: G2, stO: 1, stFg: G1 };
+      if (r === 'stuck') return { st: '04 要你定', stDot: RED, stRing: RED, stO: 1, stFg: W };
+      if (s.done0) return { st: 'DONE · 12-01', stDot: G2, stRing: G2, stO: 1, stFg: G2 };
+      if (s.ask) return { st: '场图拿不准', stDot: RED, stRing: RED, stO: 1, stFg: G1 };
+      if (s.diff) return { st: '无 SBRef', stDot: G2, stRing: G2, stO: 1, stFg: G2 };
+      return { st: '', stDot: 'transparent', stRing: 'transparent', stO: 1, stFg: G2 };
+    };
+    const toggle = (i) => (e) => {
+      const shift = e && e.shiftKey;
+      const last = this.state.last;
+      this.setSel((a) => {
+        if (shift && last !== null) { const v = !a[i]; for (let j = Math.min(last, i); j <= Math.max(last, i); j++) a[j] = v; }
+        else a[i] = !a[i];
+      });
+      this.setState({ last: i });
+    };
+    const open = (i) => () => this.setState({ cur: i });
+    const rows = subs.map((s) => Object.assign({
+      code: s.code, group: s.group,
+      sfill: sel[s.i] ? W : 'transparent', sring: sel[s.i] ? W : G2,
+      nfg: this.state.cur === s.i ? W : G1,
+      rbg: this.state.cur === s.i ? 'rgba(255,255,255,0.05)' : 'transparent',
+      leftTag: this.state.cur === s.i ? 'LEFT' : '',
+      toggle: toggle(s.i), open: open(s.i)
+    }, status(s)));
+    const leftRows = subs.map((s) => {
+      const r = runState(s.i);
+      const isCur = this.state.cur === s.i;
+      let pdot = 'transparent', pring = 'transparent', po = 1;
+      if (r === 'running') { pdot = W; pring = W; po = breath; }
+      else if (r === 'justdone') { pdot = G2; pring = G2; }
+      else if (r === 'stuck') { pdot = RED; pring = RED; }
+      else if (r === 'wait') { pring = G2; }
+      return {
+        name: s.name,
+        lbg: isCur ? W : (sel[s.i] ? 'rgba(255,255,255,0.08)' : 'transparent'),
+        lfg: isCur ? '#040404' : (sel[s.i] ? W : '#9B9D9D'),
+        lsel: sel[s.i] ? (isCur ? '#040404' : W) : 'transparent',
+        pdot, pring, po,
+        pickLeft: (e) => { if (e && (e.metaKey || e.ctrlKey)) { this.setSel((a) => { a[s.i] = !a[s.i]; }); } else { this.setState({ cur: s.i }); } }
+      };
+    });
+    const setWhere = (pred) => () => this.setSel((a) => { for (let i = 0; i < 12; i++) a[i] = pred(subs[i]); });
+    const notDone = subs.filter((s) => !s.done0).length;
+    const firstSel = sel.indexOf(true);
+    const curDone = (subs[this.state.cur].done0) || runState(this.state.cur) === 'justdone';
+    let runNote = running ? '在跑 · 左边 FILES 行尾的点跟着动' : (q.length ? (this.state.oneOnly ? '试跑完成 · 看过没问题再跑其余' : '跑完 · sub-11 停在 04 等你定') : '选中的被试按顺序跑，一次一个');
+    return {
+      rows, leftRows, selCount,
+      leftSelLabel: selCount ? '已选 ' + selCount : '',
+      syncLabel: '和 FILES 同一份选择',
+      curName: subs[this.state.cur].name,
+      curHasStat: curDone,
+      runNote,
+      quick: [
+        { k: '未做', n: String(notDone), go: setWhere((s) => !s.done0) },
+        { k: '全部', n: '12', go: setWhere(() => true) },
+        { k: '有问题', n: '1', go: setWhere((s) => s.ask) },
+        { k: '清空', n: '', go: setWhere(() => false) }
+      ],
+      groups: [
+        { k: 'control', n: '6', go: setWhere((s) => s.group === 'control' && !s.done0) },
+        { k: 'patient', n: '6', go: setWhere((s) => s.group === 'patient' && !s.done0) }
+      ],
+      runAll: () => { const qq = []; for (let i = 0; i < 12; i++) if (sel[i]) qq.push(i); this.setState({ queue: qq, start: Date.now(), oneOnly: false }); },
+      tryOne: () => { if (firstSel >= 0) this.setState({ queue: [firstSel], start: Date.now(), oneOnly: true }); },
+      reset: () => this.setState(this.initial()),
+      links: [
+        { n: 'L1', k: '同一份选择', v: '右边点圆点，或在 FILES 里 ⌘ 点被试行，改的是同一份选择；两边同时亮（FILES 用它已有的多选底色）。选择跟着数据集记住，下次进 PROC 还在。' },
+        { n: 'L2', k: '点名字 = 左边换被试', v: '右边点 SUB-07 的名字，左边就换到 sub-07（和 ⌘⇧↑↓ 一样），选择不变。左边当前的被试在右边列表里写 LEFT。只是指着，什么都不变。' },
+        { n: 'L3', k: '跑的时候', v: 'FILES 被试行行尾出现已有的进度点：空心 = 排队，白点呼吸 = 在跑，灰 = 完成，红 = 要你定。右边那一行写计时。跑完一阵后 FILES 的点淡去（待定 ④）。' },
+        { n: 'L4', k: '结果回到左边', v: '结果文件出现在 FILES 里那个被试的 derivatives 下（ARRIVE）。正好是左边当前被试时，统计图直接作为 STAT 图层出现；不是当前被试就不打扰。' },
+        { n: 'L5', k: '点状态', v: '点 DONE：左边换到这个被试，右边打开它的阶段表（Autoproc 03），一段段看。点“要你定”：左边换到这个被试，右边就地展开那个问题（ProcDetect 03）。' },
+        { n: 'L6', k: '拖', v: '从 FILES 把被试行（可以多选）拖到右边列表上 = 加入选择。不从列表往外拖。' }
+      ],
+      homes: [
+        { tag: 'A · 只在右边选', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', lc: G3, rc: W, arrow: '←', note: '右边列表是唯一的选择，FILES 只镜像显示。简单，但在 FILES 里看到的被试不能顺手加进来。' },
+        { tag: 'B · 只在左边 FILES 选', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', lc: W, rc: G3, arrow: '→', note: 'PROC 跟着 FILES 的多选走（像 FOLLOW）。不用学新东西，但 FILES 的多选本来是给“上台”用的，两种用途会混。' },
+        { tag: 'C · 两边同一份', mark: '● 推荐', tc: W, bd: 'rgba(255,255,255,0.28)', lc: W, rc: W, arrow: '⇄', note: '在哪边点都行，改的是同一份。为了不和“上台”的多选混，PROC 打开时 FILES 的多选就是 PROC 的选择；PROC 收起后恢复原来的多选。' }
+      ],
+      asks: [
+        { n: '①', k: '选择住在哪', v: '✓ 已定 C 两边同一份（PROC 开着时）（2026-12-02）' },
+        { n: '②', k: '快捷选', v: '✓ 已定 A 未做（2026-12-02）' },
+        { n: '③', k: '先试 1 个', v: '✓ 已定 A 有：先跑选中的第一个，跑完停下给你看，再一键跑其余（2026-12-02）' },
+        { n: '④', k: 'FILES 的进度点', v: '✓ 已定 A 只在跑的时候和刚跑完时出现，看过后淡去（2026-12-02）' },
+        { n: '⑤', k: '跑完后左边', v: '✓ 已定 A 不自动切换；只有当前被试的结果直接成图层（2026-12-02）' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

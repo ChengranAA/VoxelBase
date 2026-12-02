@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Compute without an image</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.num{font-family:'Doto',monospace;font-weight:700;font-size:22px}
+.side{display:flex;flex-direction:column;gap:8px}
+.side .t{font-size:15px}
+.side .p{font-size:12px;line-height:1.55;color:#9B9D9D}
+.win{position:relative;width:420px;height:300px;border-radius:8px;background:#040404;overflow:hidden}
+.bar{position:absolute;left:6px;top:6px;bottom:6px;width:26px;border-radius:5px;border:1px solid rgba(255,255,255,0.10);display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:9px;box-sizing:border-box}
+.ico{width:10px;height:10px;border-radius:3px;border:1px solid #585A5A}
+.files{position:absolute;left:38px;top:6px;bottom:6px;width:112px;border-radius:5px;border:1px solid rgba(255,255,255,0.08);background:#111;box-sizing:border-box;padding:8px;display:flex;flex-direction:column;gap:7px}
+.view{position:absolute;left:156px;right:6px;top:6px;bottom:6px;border-radius:5px;border:1px solid rgba(255,255,255,0.08);background-image:radial-gradient(circle,rgba(255,255,255,0.08) 0.8px,transparent 1px);background-size:8px 8px;overflow:hidden}
+.mid{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:6px}
+.dots{display:grid;grid-template-columns:repeat(22,3px);gap:2px}
+.dots span{width:3px;height:3px;border-radius:50%;background:#585A5A}
+.row{display:flex;justify-content:space-between;font-family:'Geist Mono',monospace;font-size:7px;letter-spacing:0.1em;color:#B1B3B3}
+.panel{position:absolute;top:6px;bottom:6px;width:120px;border-radius:6px;background:rgba(28,28,28,0.92);border:1px solid rgba(255,255,255,0.12);box-sizing:border-box;padding:8px;display:flex;flex-direction:column;gap:6px}
+.ln{height:3px;border-radius:2px;background:#3A3C3C}
+.ask{display:grid;grid-template-columns:28px 120px minmax(0,1fr);gap:12px;font-size:13px;line-height:1.6;padding:10px 0;border-top:1px solid rgba(255,255,255,0.08)}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2600px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">IDLE · 没打开影像时怎么进计算</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">计算是对文件夹做的，不是对影像。打开了文件夹、还没打开影像的时候，正是该跑预处理的时候，入口却不在。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · 为什么要改</span>
+      <span>用户 2026-12-02（截图：打开 subjects，101 张影像，没开任何一张）：“现在这种情况下没法打开 compute，我们可以重新考虑一下 compute tab 怎么样打开。”</span>
+      <span>ComputeOpen ① 定的家是右栏页签，可右栏要等影像打开才出现。Idle 页和开始页上，计算窗口也不画，⌘⇧C 按了没反应。</span>
+    </div>
+  </header>
+
+  <!-- 00 Now -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">00</span>
+      <span class="t">现在：三种状态，只有一种进得去</span>
+      <span class="p">页签跟着右栏走，右栏跟着影像走。⌘K 里的“计算窗口”能找到，但打开后什么也不画。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 340px); gap: 40px; font-size: 12px; line-height: 1.6">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="mono" style="font-size: 10px; color: #858787">START · 没打开文件夹</span>
+        <span style="color: #B1B3B3">没有数据，计算也没什么可做。</span>
+        <span class="mono" style="font-size: 10px; color: #585A5A">入口：无</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="mono" style="font-size: 10px; color: #F4F4F4">IDLE · 打开了文件夹，没有影像 <span style="display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #C8102E; vertical-align: middle"></span></span>
+        <span style="color: #B1B3B3">截图里的状态。最该跑 PROC 的时候，没有入口。</span>
+        <span class="mono" style="font-size: 10px; color: #585A5A">入口：无（⌘⇧C、⌘K 无效）</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="mono" style="font-size: 10px; color: #858787">OPEN · 打开了影像</span>
+        <span style="color: #B1B3B3">右栏在，页签 COMPUTE 在。</span>
+        <span class="mono" style="font-size: 10px; color: #585A5A">入口：页签 · ⌘⇧C · ⌘K</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 01 Entry -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">01</span>
+      <span class="t">IDLE 时入口放哪 · 三个候选</span>
+      <span class="p">右栏页签照旧是有影像时的家。这里只决定没有右栏时，用户从哪里看见计算。</span>
+      <span class="p">三个都不加新的元素种类，都只在计算启用时出现。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 420px); gap: 28px">
+
+      <!-- A -->
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <span class="mono" style="font-size: 10px; color: #F4F4F4">A · IDLE 页总览下一行</span>
+          <span class="mono" style="font-size: 9px; color: #F4F4F4">推荐</span>
+        </div>
+        <div class="win" style="border: 1px solid #F4F4F4">
+          <div class="bar"><span class="ico" style="background:#F4F4F4;border-color:#F4F4F4"></span><span class="ico"></span><span class="ico"></span><span class="ico"></span></div>
+          <div class="files"><span class="cap" style="font-size:7px">FILES</span><span class="row"><span>subjects</span><span>101</span></span><span class="row" style="color:#858787"><span>› SUB-PILOT01</span><span>39</span></span><span class="row" style="color:#858787"><span>› SUB-PILOT02</span><span>62</span></span></div>
+          <div class="view"><div class="mid">
+            <span style="font-size: 10px; color: #B1B3B3">subjects</span>
+            <span class="mono" style="font-size: 6px; color: #858787">101 IMAGES</span>
+            <div class="dots"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+            <span style="font-size: 7px; color: #858787">在左边选一个文件，或把文件拖进来</span>
+            <span class="mono" style="margin-top: 10px; font-size: 7px; color: #B1B3B3; padding: 3px 7px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.14)">COMPUTE · PROC · 2 被试 ›</span>
+          </div></div>
+        </div>
+        <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">Idle 页本来就在讲“这个文件夹有什么”，计算是下一句：这个文件夹能算什么。一行灰字，和数量同一层级；点它打开计算窗口。打开影像后这行随 Idle 页一起退场，家回到右栏页签。</span>
+      </div>
+
+      <!-- B -->
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">B · 工具栏底部一个图标</span>
+          <span class="mono" style="font-size: 9px; color: #858787">任何状态都在</span>
+        </div>
+        <div class="win" style="border: 1px solid rgba(255,255,255,0.10)">
+          <div class="bar"><span class="ico" style="background:#F4F4F4;border-color:#F4F4F4"></span><span class="ico"></span><span class="ico"></span><span class="ico"></span><span style="flex:1"></span>
+            <span style="width: 14px; height: 14px; border-radius: 4px; border: 1px solid #F4F4F4; display: flex; align-items: center; justify-content: center"><span style="display: grid; grid-template-columns: repeat(2, 3px); gap: 2px"><span style="width: 3px; height: 3px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #585A5A"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #585A5A"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #F4F4F4"></span></span></span>
+            <span style="width: 12px; height: 12px; border-radius: 50%; border: 1px solid #585A5A"></span></div>
+          <div class="files"><span class="cap" style="font-size:7px">FILES</span><span class="row"><span>subjects</span><span>101</span></span><span class="row" style="color:#858787"><span>› SUB-PILOT01</span><span>39</span></span><span class="row" style="color:#858787"><span>› SUB-PILOT02</span><span>62</span></span></div>
+          <div class="view"><div class="mid">
+            <span style="font-size: 10px; color: #B1B3B3">subjects</span>
+            <span class="mono" style="font-size: 6px; color: #858787">101 IMAGES</span>
+            <div class="dots"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          </div></div>
+        </div>
+        <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">一个地方管所有状态，最好找。但工具栏是“对影像下手”的工具，计算放进去会和笔刷、套索并列；而且家从右栏页签搬走，要改 ComputeOpen ① 的决定。</span>
+      </div>
+
+      <!-- C -->
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">C · FILES 文件夹行悬停</span>
+          <span class="mono" style="font-size: 9px; color: #858787">贴着数据</span>
+        </div>
+        <div class="win" style="border: 1px solid rgba(255,255,255,0.10)">
+          <div class="bar"><span class="ico" style="background:#F4F4F4;border-color:#F4F4F4"></span><span class="ico"></span><span class="ico"></span><span class="ico"></span></div>
+          <div class="files"><span class="cap" style="font-size:7px">FILES</span><span class="row" style="background: rgba(255,255,255,0.06); margin: 0 -4px; padding: 2px 4px; border-radius: 2px"><span>subjects</span><span style="color:#F4F4F4">PROC ›</span></span><span class="row" style="color:#858787"><span>› SUB-PILOT01</span><span>39</span></span><span class="row" style="color:#858787"><span>› SUB-PILOT02</span><span>62</span></span></div>
+          <div class="view"><div class="mid">
+            <span style="font-size: 10px; color: #B1B3B3">subjects</span>
+            <span class="mono" style="font-size: 6px; color: #858787">101 IMAGES</span>
+            <div class="dots"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          </div></div>
+        </div>
+        <span style="font-size: 12px; line-height: 1.6; color: #858787">指着文件夹行时，数量换成 PROC ›。最贴近“对这个文件夹算”，但这正是 ComputeOpen 第一稿被拿掉的做法（“FILES 变杂”），列在这里只作对照。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 Where the window sits -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">02</span>
+      <span class="t">没有右栏时，窗口在哪</span>
+      <span class="p">有右栏时窗口浮在右栏左边（ComputeFloat）。Idle 时右边是空的。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, 420px); gap: 28px">
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <span class="mono" style="font-size: 10px; color: #F4F4F4">A · 贴视图区右边，同一个窗口</span>
+          <span class="mono" style="font-size: 9px; color: #F4F4F4">推荐</span>
+        </div>
+        <div class="win" style="border: 1px solid #F4F4F4">
+          <div class="bar"><span class="ico" style="background:#F4F4F4;border-color:#F4F4F4"></span><span class="ico"></span><span class="ico"></span></div>
+          <div class="files"><span class="cap" style="font-size:7px">FILES</span><span class="row"><span>subjects</span><span>101</span></span><span class="row" style="color:#858787"><span>› SUB-PILOT01</span><span>39</span></span><span class="row" style="color:#858787"><span>› SUB-PILOT02</span><span>62</span></span></div>
+          <div class="view"><div class="mid" style="right: 120px">
+            <span style="font-size: 10px; color: #B1B3B3">subjects</span>
+            <span class="mono" style="font-size: 6px; color: #858787">101 IMAGES</span>
+            <span class="mono" style="margin-top: 10px; font-size: 7px; color: #F4F4F4; padding: 3px 7px; border-radius: 3px; background: rgba(255,255,255,0.10)">COMPUTE · PROC · 2 被试 ›</span>
+          </div></div>
+          <div class="panel" style="right: 10px">
+            <span class="mono" style="font-size: 7px; color: #F4F4F4">COMPUTE <span style="color:#858787">ffs 84518c8</span></span>
+            <span class="ln" style="width: 80%"></span><span class="ln" style="width: 60%"></span><span class="ln" style="width: 70%"></span>
+            <span class="ln" style="width: 50%; margin-top: 8px"></span><span class="ln" style="width: 74%"></span>
+            <span style="flex:1"></span>
+            <span class="mono" style="font-size: 7px; color: #040404; background: #F4F4F4; border-radius: 3px; padding: 3px 6px; align-self: flex-start">RUN 2</span>
+          </div>
+        </div>
+        <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">同样 400 宽、同样 SETTLE 从右滑入，只是右边贴的是视图区的边，不是右栏。Idle 的总览往左让出窗口的宽度。打开一张影像时，右栏从右边进来，窗口跟着左移到右栏左边，不关。</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">B · 占 Idle 页中间</span>
+          <span class="mono" style="font-size: 9px; color: #858787">计算当主角</span>
+        </div>
+        <div class="win" style="border: 1px solid rgba(255,255,255,0.10)">
+          <div class="bar"><span class="ico" style="background:#F4F4F4;border-color:#F4F4F4"></span><span class="ico"></span><span class="ico"></span></div>
+          <div class="files"><span class="cap" style="font-size:7px">FILES</span><span class="row"><span>subjects</span><span>101</span></span><span class="row" style="color:#858787"><span>› SUB-PILOT01</span><span>39</span></span><span class="row" style="color:#858787"><span>› SUB-PILOT02</span><span>62</span></span></div>
+          <div class="view"></div>
+          <div class="panel" style="left: 200px; width: 170px">
+            <span class="mono" style="font-size: 7px; color: #F4F4F4">COMPUTE <span style="color:#858787">ffs 84518c8</span></span>
+            <span class="ln" style="width: 80%"></span><span class="ln" style="width: 60%"></span><span class="ln" style="width: 70%"></span>
+            <span class="ln" style="width: 50%; margin-top: 8px"></span><span class="ln" style="width: 74%"></span>
+            <span style="flex:1"></span>
+            <span class="mono" style="font-size: 7px; color: #040404; background: #F4F4F4; border-radius: 3px; padding: 3px 6px; align-self: flex-start">RUN 2</span>
+          </div>
+        </div>
+        <span style="font-size: 12px; line-height: 1.6; color: #858787">计算窗口换掉 Idle 总览，居中。地方大，但打开影像时窗口要换位置、换宽度，同一个东西出现在两处，像两个功能。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 Running while idle -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">03</span>
+      <span class="t">Idle 时在算、窗口收着</span>
+      <span class="p">有右栏时，算着的提示在页签的呼吸白点和细轨上的时间（Coexist）。Idle 时它们都不在。</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: flex-start">
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 8px; width: 420px; padding: 28px 0; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08)">
+        <span style="font-size: 13px; color: #B1B3B3">subjects</span>
+        <span class="mono" style="font-size: 10px; color: #858787">101 IMAGES</span>
+        <span style="font-size: 12px; color: #858787">在左边选一个文件，或把文件拖进来</span>
+        <span class="mono" style="margin-top: 14px; font-size: 10px; color: #F4F4F4; display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.14)"><span style="width: 5px; height: 5px; border-radius: 50%; background: #F4F4F4; opacity: {{breath}}"></span>COMPUTE · sub-pilot01 · 02 MOCO · {{clock}}</span>
+      </div>
+      <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+        <span>01 A 那一行就是提示：白点按 BREATH（4 拍）呼吸，写正在跑的被试、阶段和用时，和细轨上的那段说同样的话。点它打开窗口。</span>
+        <span>失败时白点换红点，写 FAILED 和被试；跑完写 DONE · n 被试 · 用时，留到下一次打开计算窗口。</span>
+        <span class="cap" style="margin-top: 6px">选 B 时：工具栏的图标自己呼吸，Idle 页不加东西。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 Every path -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">04</span>
+      <span class="t">所有入口，按状态</span>
+      <span class="p">按推荐（01 A、02 A、05 A）。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 200px repeat(3, 220px); gap: 0; font-size: 12px; line-height: 1.6">
+      <span class="cap" style="padding: 8px 0">入口</span><span class="cap" style="padding: 8px 0">START</span><span class="cap" style="padding: 8px 0">IDLE</span><span class="cap" style="padding: 8px 0">OPEN</span>
+      <span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">右栏页签 COMPUTE</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08); color: #585A5A">—</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08); color: #585A5A">—</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">家</span>
+      <span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">Idle 页那一行</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08); color: #585A5A">—</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">家 <span style="color:#F4F4F4">（新）</span></span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08); color: #585A5A">—</span>
+      <span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">⌘⇧C</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08); color: #585A5A">不响应</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">开 / 收 <span style="color:#F4F4F4">（新）</span></span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">开 / 收</span>
+      <span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">⌘K 计算窗口</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08); color: #585A5A">变暗，写“先打开一个文件夹”</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">开 / 收 <span style="color:#F4F4F4">（新）</span></span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">开 / 收</span>
+      <span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">工作区菜单的开关</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">在</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">在</span><span style="padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.08)">在</span>
+    </div>
+  </section>
+
+  <!-- 05 Start -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">05</span>
+      <span class="t">开始页（没打开文件夹）</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, 420px); gap: 28px; font-size: 12px; line-height: 1.6">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="mono" style="font-size: 10px; color: #F4F4F4">A · 不放入口　推荐</span>
+        <span style="color: #B1B3B3">计算总是对某个文件夹做的，没有文件夹就没有要算的。开始页保持现在的大字标、最近打开和拖放。装环境、停用、删除都在工作区菜单里。</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span class="mono" style="font-size: 10px; color: #B1B3B3">B · 最近打开下面一行灰字</span>
+        <span style="color: #858787">“COMPUTE · ffs 84518c8 · 装好了”。能提前装环境，但开始页多一行与打开文件无关的话。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Asks -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">?</span>
+      <span class="t">要定的</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 900px">
+      <div class="ask"><span class="mono">①</span><span>IDLE 时的入口</span><span style="color: #B1B3B3">A Idle 页一行（推荐） / B 工具栏图标 / C 文件夹行悬停</span></div>
+      <div class="ask"><span class="mono">②</span><span>没有右栏时窗口在哪</span><span style="color: #B1B3B3">A 贴视图区右边，打开影像时移到右栏左边（推荐） / B 占 Idle 页中间</span></div>
+      <div class="ask"><span class="mono">③</span><span>开始页</span><span style="color: #B1B3B3">A 不放入口（推荐） / B 一行环境状态</span></div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2600}}'>
+class Component extends DCLogic {
+  componentDidMount() {
+    this.t0 = Date.now();
+    this.timer = setInterval(() => this.forceUpdate(), 80);
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const now = Date.now() - (this.t0 || Date.now());
+    const beat = 60000 / 96;
+    const phase = (now % (4 * beat)) / (4 * beat);
+    const breath = (0.3 + 0.7 * (0.5 + 0.5 * Math.cos(phase * 2 * Math.PI))).toFixed(2);
+    const s = 754 + Math.floor(now / 1000);
+    const clock = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+    return { breath, clock };
+  }
+}
+</script>
+</body>
+</html>

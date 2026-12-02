@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Autoproc</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+</style>
+</helmet>
+<div style="width: 1440px; height: 4700px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">AUTOPROC · 预处理流程（ffs_autoproc）</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 880px">不把选项摆出来，把流程摆出来：数据决定哪些阶段亮着，配方决定做多深，每个阶段只露两三行，脚本是真相。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHAT IT IS · 它是什么</span>
+      <span>从一个 BIDS 被试写出一份可改的 bash 脚本，加 -exec 才运行。约 150 个选项，分十几个阶段；六个配方（bare_bones … extreme）给出底子，显式参数优先。</span>
+      <span>脚本每个阶段开头打印一行 “== stageNN ==”，输出文件存在就跳过，所以可以断点续跑。下面的阶段名、默认值取自源码，画面里的数据是示意。</span>
+    </div>
+  </header>
+
+  <!-- 00 Where options go -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">00</span>
+      <span style="font-size: 15px">约 150 个选项去哪了</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">一层层拿掉，每一层都有明确的来处，没有“藏起来”的选项。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; border-top: 1px solid rgba(255,255,255,0.10)">
+      <sc-for list="{{funnel}}" as="f" hint-placeholder-count="5">
+        <div style="display: flex; flex-direction: column; gap: 8px; padding: 16px 20px 0 0">
+          <div style="display: flex; align-items: center; gap: 8px">
+            <span style="width: 7px; height: 7px; border-radius: 50%; background: {{f.dot}}; border: 1px solid #B1B3B3; box-sizing: border-box"></span>
+            <span class="mono" style="font-size: 10px; color: #F4F4F4">{{f.k}}</span>
+          </div>
+          <span style="font-size: 13px; color: #F4F4F4">{{f.t}}</span>
+          <span style="font-size: 12px; line-height: 1.6; color: #9B9D9D">{{f.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 The window in PROC -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">计算窗口里的 PROC</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">左边打开的是一个 BIDS 数据集时，动词行最前面多一个 PROC，用竖线隔开。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">从上到下：数据里读到了什么 → 配方 → 阶段 → 检查 → 脚本与运行。</span>
+      <span class="cap" style="margin-top: 6px">实际宽度 400</span>
+    </div>
+    <div style="display: flex; gap: 48px; align-items: flex-start">
+
+      <div style="width: 400px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: #0A0A0A; padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="width: 6px; height: 6px; border-radius: 50%; border: 1px solid #B1B3B3"></span>
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">BIDS</span>
+          <span style="font-size: 12px; flex: 1">ds-7T-loc</span>
+          <span class="mono" style="font-size: 9px; color: #585A5A">FOLLOW</span>
+        </div>
+        <div style="display: flex; border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); overflow: hidden">
+          <span class="mono" style="flex: 1.2; text-align: center; padding: 6px 0; font-size: 10px; background: #F4F4F4; color: #040404">PROC</span>
+          <span style="width: 1px; background: rgba(255,255,255,0.20)"></span>
+          <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">CLEAN</span>
+          <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">FIT</span>
+          <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">TEST</span>
+          <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">ALIGN</span>
+          <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">SPLIT</span>
+        </div>
+
+        <!-- DATA -->
+        <div style="display: flex; flex-direction: column">
+          <span class="cap" style="padding-bottom: 4px">① DATA · 读到的</span>
+          <sc-for list="{{data}}" as="d" hint-placeholder-count="8">
+            <div style="height: 22px; display: flex; align-items: center; gap: 10px">
+              <span style="width: 5px; height: 5px; border-radius: 50%; background: {{d.dot}}; flex: none"></span>
+              <span class="mono" style="font-size: 9px; color: #858787; width: 70px; flex: none">{{d.k}}</span>
+              <span style="font-size: 11px; color: {{d.fg}}; flex: 1">{{d.v}}</span>
+            </div>
+          </sc-for>
+        </div>
+
+        <!-- RECIPE -->
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span class="cap">② RECIPE · 做多深</span>
+          <div style="position: relative; height: 34px">
+            <div style="position: absolute; left: 4px; right: 4px; top: 4px; height: 1px; background: rgba(255,255,255,0.18)"></div>
+            <div style="position: absolute; left: 0; right: 0; top: 0; display: flex; justify-content: space-between">
+              <sc-for list="{{recipes}}" as="r" hint-placeholder-count="5">
+                <div style="display: flex; flex-direction: column; align-items: {{r.al}}; gap: 8px; width: 60px">
+                  <span style="width: 9px; height: 9px; border-radius: 50%; background: {{r.fill}}; border: 1px solid #B1B3B3; box-sizing: border-box"></span>
+                  <span class="mono" style="font-size: 8px; color: {{r.fg}}">{{r.k}}</span>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+          <span style="font-size: 11px; line-height: 1.5; color: #858787">SIMPLE：到结构像、校正畸变、slice timing 用 integrate、跑 GLM。下一级 NONLIN 多一个：跨 run 非线性。</span>
+        </div>
+
+        <!-- STAGES -->
+        <div style="display: flex; flex-direction: column">
+          <span class="cap" style="padding-bottom: 4px">③ STAGES · 阶段</span>
+          <sc-for list="{{stages}}" as="s" hint-placeholder-count="14">
+            <div style="height: 24px; display: flex; align-items: center; gap: 10px; border-radius: 4px; padding: 0 4px; background: {{s.bg}}">
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 11px; color: {{s.nc}}; width: 18px; flex: none">{{s.n}}</span>
+              <span class="mono" style="font-size: 9px; color: {{s.kc}}; width: 82px; flex: none">{{s.k}}</span>
+              <span style="font-size: 11px; color: {{s.fg}}; flex: 1; white-space: nowrap; overflow: hidden">{{s.v}}</span>
+              <span style="width: 5px; height: 5px; border-radius: 50%; background: {{s.mark}}; flex: none"></span>
+            </div>
+          </sc-for>
+        </div>
+
+        <!-- PREFLIGHT -->
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="cap">④ PREFLIGHT · 检查</span>
+          <div style="display: flex; align-items: center; gap: 10px">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: #C8102E; flex: none"></span>
+            <span style="font-size: 12px; flex: 1">run-3 的场图有两个候选</span>
+            <span class="mono" style="font-size: 9px; color: #858787">04 ›</span>
+          </div>
+        </div>
+
+        <!-- SCRIPT & RUN -->
+        <div style="display: flex; align-items: center; gap: 10px; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 12px">
+          <span class="mono" style="font-size: 9px; color: #858787">SCRIPT</span>
+          <span style="font-size: 11px; color: #B1B3B3; flex: 1">proc_sub-01.sh ›</span>
+          <span class="mono" style="border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); padding: 6px 10px; font-size: 10px; color: #585A5A">RUN SUB-01</span>
+          <span class="mono" style="border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); padding: 6px 10px; font-size: 10px; color: #585A5A">ALL 12</span>
+        </div>
+      </div>
+
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 22px; font-size: 12px; line-height: 1.65; color: #B1B3B3; max-width: 520px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">① DATA · 先说读到了什么</span>
+          <span>采集方式、slice timing、场图类型和配对、多回波、SBRef、相位、结构像，autoproc 本来就从 BIDS 里自动判断。我们把判断结果读出来，一行一样；它决定了下面哪些阶段亮、哪些暗。读不准的地方（场图配对有歧义）用红点，并直接指到对应的阶段。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">② RECIPE · 一条五级的阶梯</span>
+          <span>BARE → SIMPLE → NONLIN → COMPLETE → EXTREME，每一级只比上一级多一两件事，所以画成一条线上的点，不是下拉。指着某一级时，下面的阶段表预演：会多出来的阶段亮一下。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">③ STAGES · 每个阶段一行</span>
+          <span>阶段号（点阵字）· 名字 · 现在是什么。数据里没有条件的阶段是暗的，并写出为什么（“只有一个 session”）；配方没开、你手动开的阶段亮着，行尾一个白点表示“和配方不同”；有问题的是红点。点一行就地展开成三层卡（见 02）。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">④ PREFLIGHT · 问题解决前 RUN 是暗的</span>
+          <span>autoproc 自己的 preflight 失败时什么都不写。我们在生成前就把同样的问题列出来，每条都能点到它所在的阶段。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 A stage expanded -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">一个阶段展开 · 还是三层</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">跟单个工具的卡一模一样：读出来的一行、决定结果的几行、MORE。autoproc 的 -&lt;stage&gt;_opts 原样字符串放在 MORE 最后，是这一阶段的“CMD”。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">GLM 阶段要手写的设计（design TOML）在 12 的卡里按行改：条件来自 events.tsv，对比一行一个。</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: flex-start">
+      <sc-for list="{{cards}}" as="c" hint-placeholder-count="2">
+        <div style="width: 368px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: rgba(28,28,28,0.62); padding: 4px 0 10px">
+          <div style="height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 12px">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 13px">{{c.n}}</span>
+            <span class="mono" style="font-size: 10px; flex: 1">{{c.k}}</span>
+            <span class="mono" style="font-size: 9px; color: #585A5A">↵ 收起</span>
+          </div>
+          <div style="margin: 0 6px; padding: 4px 6px 8px; border-radius: 5px; background: rgba(255,255,255,0.03); font-size: 11px; line-height: 1.5; color: #858787">{{c.read}}</div>
+          <sc-for list="{{c.rows}}" as="p" hint-placeholder-count="4">
+            <div style="height: 28px; margin: 0 6px; padding: 0 6px; display: flex; align-items: center; gap: 10px">
+              <span style="width: 5px; height: 5px; border-radius: 50%; background: {{p.dot}}; flex: none"></span>
+              <span class="mono" style="font-size: 9px; color: #9B9D9D; width: 74px; flex: none">{{p.k}}</span>
+              <span style="font-size: 12px; color: {{p.fg}}; flex: 1">{{p.v}}</span>
+              <span style="font-size: 11px; color: #585A5A">›</span>
+            </div>
+          </sc-for>
+          <div style="height: 26px; margin: 2px 6px 0; padding: 0 6px; display: flex; align-items: center; gap: 10px">
+            <span style="width: 6px; height: 6px; border-radius: 50%; border: 1px solid #858787"></span>
+            <span class="mono" style="font-size: 9px; color: #858787; flex: 1">{{c.more}}</span>
+          </div>
+          <div style="margin: 6px 12px 0; padding: 8px 10px; border-radius: 5px; background: #040404; border: 1px solid rgba(255,255,255,0.06); font-family: 'Geist Mono', monospace; font-size: 10px; line-height: 1.6; color: #9B9D9D; word-break: break-all">{{c.opts}}</div>
+          <div style="padding: 10px 12px 0; font-size: 11px; line-height: 1.5; color: #858787">{{c.foot}}</div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 Running -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">在跑 · 阶段就是刻度</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">单个工具没有进度，但脚本会报“== stageNN ==”。读日志就知道走到哪一阶段：每个阶段有自己的计时，正在跑的那一行走 BREATH。还是不画百分比。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">左边看，右边算：点一个跑完的阶段，左边就显示这一阶段的结果。跑完一段看一段，不用等到最后。</span>
+    </div>
+    <div style="display: flex; gap: 48px; align-items: flex-start">
+      <div style="width: 400px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: #0A0A0A; padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 10px; padding-bottom: 10px">
+          <span class="mono" style="font-size: 10px">SUB-01</span>
+          <span style="font-size: 11px; color: #858787; flex: 1">SIMPLE · 08 / 14 阶段</span>
+          <span class="mono" style="font-size: 10px">{{total}}</span>
+        </div>
+        <sc-for list="{{runStages}}" as="s" hint-placeholder-count="14">
+          <div style="display: flex; flex-direction: column; border-radius: 4px; background: {{s.bg}}; padding: 0 4px">
+            <div style="height: 24px; display: flex; align-items: center; gap: 10px">
+              <span style="width: 6px; height: 6px; border-radius: 50%; background: {{s.fill}}; border: 1px solid {{s.ring}}; box-sizing: border-box; flex: none"></span>
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 11px; color: {{s.nc}}; width: 18px; flex: none">{{s.n}}</span>
+              <span class="mono" style="font-size: 9px; color: {{s.fg}}; flex: 1">{{s.k}}</span>
+              <span class="mono" style="font-size: 9px; color: #585A5A">{{s.aside}}</span>
+              <span class="mono" style="font-size: 10px; color: {{s.tc}}">{{s.time}}</span>
+            </div>
+            <sc-if value="{{s.live}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; gap: 2px; padding: 0 0 5px 34px">
+                <sc-for list="{{wave}}" as="d" hint-placeholder-count="60">
+                  <span style="width: 2px; height: 2px; border-radius: 50%; background: #F4F4F4; opacity: {{d.o}}"></span>
+                </sc-for>
+              </div>
+            </sc-if>
+          </div>
+        </sc-for>
+      </div>
+      <div style="flex: 1; display: flex; flex-direction: column; max-width: 560px">
+        <span class="cap" style="padding-bottom: 8px">点一个跑完的阶段，左边显示什么（提议）</span>
+        <sc-for list="{{shows}}" as="w" hint-placeholder-count="7">
+          <div style="display: grid; grid-template-columns: 28px 100px minmax(0,1fr); gap: 12px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 13px; color: #B1B3B3">{{w.n}}</span>
+            <span class="mono" style="font-size: 10px; color: #F4F4F4; padding-top: 2px">{{w.k}}</span>
+            <span style="color: #B1B3B3">{{w.v}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 Many subjects -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">很多被试 · 一张点阵</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">ALL 12 时，阶段表换成一张点阵：一行一个被试，一列一个阶段。灰点是跑完，白点在呼吸是正在跑，空心是还没到，红点是出了问题，暗的是这个被试不需要的阶段。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">点任何一个点，左边就打开那个被试那一阶段的结果；指着一列，读出这一阶段所有被试的耗时。</span>
+    </div>
+    <div style="display: flex; gap: 48px; align-items: flex-start">
+      <div style="width: 400px; flex: none; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: #0A0A0A; padding: 14px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px">
+        <div style="display: flex; align-items: center; gap: 10px; padding-bottom: 6px">
+          <span class="mono" style="font-size: 10px">ALL 12</span>
+          <span style="font-size: 11px; color: #858787; flex: 1">SIMPLE · 3 完成 · 1 问题</span>
+          <span class="mono" style="font-size: 10px">{{total}}</span>
+        </div>
+        <div style="display: flex; gap: 0; padding-left: 52px">
+          <sc-for list="{{colHeads}}" as="h" hint-placeholder-count="14">
+            <span style="width: 22px; text-align: center; font-family: 'Doto', monospace; font-weight: 700; font-size: 9px; color: #585A5A">{{h.n}}</span>
+          </sc-for>
+        </div>
+        <sc-for list="{{matrix}}" as="row" hint-placeholder-count="12">
+          <div style="display: flex; align-items: center; height: 16px">
+            <span class="mono" style="font-size: 9px; color: #858787; width: 52px; flex: none">{{row.sub}}</span>
+            <sc-for list="{{row.cells}}" as="c" hint-placeholder-count="14">
+              <span style="width: 22px; display: flex; justify-content: center">
+                <span style="width: 6px; height: 6px; border-radius: 50%; background: {{c.fill}}; border: 1px solid {{c.ring}}; box-sizing: border-box; opacity: {{c.o}}"></span>
+              </span>
+            </sc-for>
+          </div>
+        </sc-for>
+      </div>
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 22px; font-size: 12px; line-height: 1.65; color: #B1B3B3; max-width: 520px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">一个被试一份脚本</span>
+          <span>autoproc 按被试生成脚本，所以 12 个被试是 12 份脚本、同一套设置。某个被试要特殊处理（比如 sub-07 的场图配对），只在他那一行改，行首出现白点表示“和大家不同”。</span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span class="cap">出了问题不停下</span>
+          <span>sub-07 停在 04，其余被试照跑。修好后只从 04 往后重跑：前面的输出还在，脚本会跳过。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 Script -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">05</span>
+      <span style="font-size: 15px">脚本只读，外部改过会记下</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">✓ 已定 2026-12-02：VoxelBase 不提供改脚本。设置在 proc.toml（见 Toml），脚本是 ffs 按它生成的产物。SCRIPT 行点开可以看（按阶段折叠，当前阶段展开）、复制、在 Finder 中显示。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">生成时记下脚本的指纹。之后在外面（编辑器、终端）改了，打开 PROC 或 RUN 前一比就知道：顶部白点一行，写明什么时候改的，可以看差异。运行记录里也记下这一次跑的是改过的脚本，并存一份当时的脚本。</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: flex-start">
+      <sc-for list="{{scripts}}" as="sc" hint-placeholder-count="2">
+        <div style="display: flex; flex-direction: column; gap: 10px; width: 440px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{sc.tag}}</span>
+          <div style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: #0A0A0A; overflow: hidden">
+            <div style="height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+              <span style="width: 6px; height: 6px; border-radius: 50%; background: {{sc.dot}}; border: 1px solid #B1B3B3; box-sizing: border-box"></span>
+              <span class="mono" style="font-size: 10px; flex: 1">proc_sub-01.sh</span>
+              <span class="mono" style="font-size: 9px; color: {{sc.sc}}">{{sc.state}}</span>
+            </div>
+            <sc-if value="{{sc.edited}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 11px; color: #B1B3B3">
+                <span style="flex: 1">脚本在 VoxelBase 外被改过 · 12-02 14:03</span>
+                <span class="mono" style="font-size: 9px; color: #F4F4F4">看差异 ›</span>
+              </div>
+            </sc-if>
+            <div style="padding: 10px 12px; font-family: 'Geist Mono', monospace; font-size: 10px; line-height: 1.7; color: #9B9D9D; white-space: pre">{{sc.body}}</div>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 06 Open -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">06</span>
+      <span style="font-size: 15px">待你定</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部已定 2026-12-02，按推荐。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <sc-for list="{{asks}}" as="q" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 40px 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: #B1B3B3">{{q.n}}</span>
+          <span style="color: #F4F4F4">{{q.k}}</span>
+          <span style="color: #B1B3B3">{{q.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":4700}}'>
+class Component extends DCLogic {
+  componentDidMount() {
+    this.t0 = Date.now();
+    this.timer = setInterval(() => this.forceUpdate(), 80);
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const now = Date.now() - (this.t0 || Date.now());
+    const beat = 60000 / 96;
+    const phase = (now % (2 * beat)) / (2 * beat);
+    const breath = 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(phase * 2 * Math.PI));
+    const wave = [];
+    for (let i = 0; i < 60; i++) {
+      let d = Math.abs(i / 60 - phase);
+      d = Math.min(d, 1 - d);
+      wave.push({ o: (0.12 + 0.88 * Math.exp(-Math.pow(d * 9, 2))).toFixed(2) });
+    }
+    const fmt = (s) => String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+    const el = Math.floor(now / 1000);
+    const cur = fmt(73 + el);
+    const total = fmt(14 * 60 + 12 + el);
+
+    const W = '#F4F4F4', G1 = '#B1B3B3', G2 = '#858787', G3 = '#585A5A', DIM = '#3E4040', RED = '#C8102E';
+    const stage = (n, k, v, kind) => {
+      const m = {
+        on: { nc: G1, kc: '#9B9D9D', fg: G1, mark: 'transparent', bg: 'transparent' },
+        mine: { nc: W, kc: W, fg: W, mark: W, bg: 'transparent' },
+        off: { nc: DIM, kc: DIM, fg: G3, mark: 'transparent', bg: 'transparent' },
+        bad: { nc: W, kc: W, fg: W, mark: RED, bg: 'rgba(255,255,255,0.04)' }
+      }[kind];
+      return Object.assign({ n, k, v }, m);
+    };
+
+    const stageNames = ['00', '00', '01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '12', 'QC'];
+    const colHeads = stageNames.map((n) => ({ n }));
+    const offCols = [0, 4, 9];
+    const progress = [14, 14, 14, 8, 6, 5, 5, 4, 3, 2, 1, 0];
+    const subs = ['sub-01', 'sub-02', 'sub-03', 'sub-04', 'sub-05', 'sub-06', 'sub-07', 'sub-08', 'sub-09', 'sub-10', 'sub-11', 'sub-12'];
+    const runningRow = 3;
+    const matrix = subs.map((sub, r) => ({
+      sub,
+      cells: stageNames.map((_, c) => {
+        if (offCols.indexOf(c) >= 0) return { fill: 'transparent', ring: '#2A2A2A', o: 1 };
+        if (sub === 'sub-07' && c === 5) return { fill: RED, ring: RED, o: 1 };
+        if (sub === 'sub-07' && c > 5) return { fill: 'transparent', ring: G3, o: 1 };
+        const p = sub === 'sub-07' ? 5 : progress[r];
+        if (c < p) return { fill: G2, ring: G2, o: 1 };
+        if (r === runningRow && c === p) return { fill: W, ring: W, o: breath.toFixed(2) };
+        return { fill: 'transparent', ring: G3, o: 1 };
+      })
+    }));
+
+    const done = (n, k, time, aside) => ({ n, k, time, aside: aside || '', fill: G2, ring: G2, nc: G2, fg: G1, tc: G2, live: false, bg: 'transparent' });
+    const off = (n, k, why) => ({ n, k, time: '', aside: why, fill: 'transparent', ring: '#2A2A2A', nc: DIM, fg: DIM, tc: G3, live: false, bg: 'transparent' });
+    const todo = (n, k) => ({ n, k, time: '', aside: '', fill: 'transparent', ring: G2, nc: G3, fg: G2, tc: G3, live: false, bg: 'transparent' });
+
+    return {
+      wave, total,
+      funnel: [
+        { k: 'BIDS', dot: 'transparent', t: '数据里读出来的', v: '采集方式、slice timing、场图类型与配对、多回波、SBRef、相位、结构像。本来就是 auto，我们只读出来。' },
+        { k: 'RECIPE', dot: 'transparent', t: '配方给的底子', v: '五级阶梯。选一级，几十个开关一次定好。' },
+        { k: 'STAGE', dot: 'transparent', t: '每阶段两三行', v: '只有真的会改结果、且数据读不出来的，才常驻在阶段卡上。' },
+        { k: 'MORE', dot: 'transparent', t: '阶段里的其余', v: '“名字 · 值”的行；最后是这一阶段的 -<stage>_opts 原样字符串。' },
+        { k: 'SCRIPT', dot: '#F4F4F4', t: '脚本', v: '全部都在这里，可以直接改。界面是它的一个视图。' }
+      ],
+      data: [
+        { k: 'SUBJECTS', v: '12 · sub-01 … sub-12', dot: G2, fg: G1 },
+        { k: 'TASKS', v: 'loc × 3 run · ret × 2 · rest × 1', dot: G2, fg: G1 },
+        { k: 'ACQ', v: '2D · 有 SliceTiming', dot: G2, fg: G1 },
+        { k: 'ECHOES', v: '单回波', dot: G2, fg: G1 },
+        { k: 'SBREF', v: '每个 run 都有 → 头动参考用 SBRef', dot: G2, fg: G1 },
+        { k: 'PHASE', v: '有 → NORDIC 可用', dot: G2, fg: G1 },
+        { k: 'FMAP', v: 'pepolar · AP/PA 两对 · run-3 有歧义', dot: RED, fg: W },
+        { k: 'ANAT', v: 'MP2RAGE UNI + INV2', dot: G2, fg: G1 }
+      ],
+      recipes: [
+        { k: 'BARE', fill: 'transparent', fg: G2, al: 'flex-start' },
+        { k: 'SIMPLE', fill: W, fg: W, al: 'flex-start' },
+        { k: 'NONLIN', fill: 'transparent', fg: G2, al: 'center' },
+        { k: 'COMPLETE', fill: 'transparent', fg: G2, al: 'flex-end' },
+        { k: 'EXTREME', fill: 'transparent', fg: G2, al: 'flex-end' }
+      ],
+      stages: [
+        stage('00', 'PHYSIO', '关 · 实验功能', 'off'),
+        stage('00', 'NORDIC', '开 · 有相位（你开的）', 'mine'),
+        stage('01', 'SLICE TIME', 'integrate · 2D', 'on'),
+        stage('02', 'MOCO', '参考 SBRef · wls 两遍', 'on'),
+        stage('03', 'LOCOMOCO', '关 · EXTREME 才开', 'off'),
+        stage('04', 'DISTORTION', 'pepolar · run-3 配对待定', 'bad'),
+        stage('05', 'X-FMAP', '两对场图之间对齐', 'on'),
+        stage('06', 'X-RUN', 'allineate · 线性', 'on'),
+        stage('07', 'MEANS', 'run 与 session 平均', 'on'),
+        stage('08', 'X-SES', '只有一个 session', 'off'),
+        stage('09', 'ANAT', '线性 · 到 MP2RAGE', 'on'),
+        stage('10', 'FINAL', 'EPI 分辨率 · 一次插值', 'on'),
+        stage('12', 'GLM', '3 个任务 · loc 的设计待写', 'on'),
+        stage('QC', 'REPORT', 'qc/index.html', 'on')
+      ],
+      cards: [
+        { n: '04', k: 'DISTORTION', read: 'PE AP / PA · 有 TotalReadoutTime · IntendedFor 只覆盖 run-1、run-2', more: 'MORE · 6', rows: [
+          { k: 'KIND', v: 'pepolar（读出来的）', dot: 'transparent', fg: G1 },
+          { k: 'run-1', v: '← fmap AP/PA #1', dot: 'transparent', fg: G1 },
+          { k: 'run-2', v: '← fmap AP/PA #1', dot: 'transparent', fg: G1 },
+          { k: 'run-3', v: '#1 还是 #2？按采集时间更近的是 #2', dot: RED, fg: W },
+          { k: 'NONLIN', v: '关 · 跨场图线性', dot: 'transparent', fg: G1 }
+        ], opts: '-blip_opts  (空 · 用默认)', foot: '改了这一阶段，05 以后的阶段标“会重算”，前面的不动。' },
+        { n: '12', k: 'GLM · loc', read: 'events.tsv · 3 个条件 · TR 2.0 s · 去掉前 0 帧', more: 'MORE · 11', rows: [
+          { k: 'CONDITIONS', v: 'FACE · HOUSE · SCRAMBLED', dot: 'transparent', fg: G1 },
+          { k: 'CONTRAST', v: 'FACE − HOUSE', dot: W, fg: W },
+          { k: 'CONTRAST', v: 'FACE − SCRAMBLED', dot: W, fg: W },
+          { k: 'ORTVEC', v: '头动 + 导数', dot: 'transparent', fg: G1 },
+          { k: 'BLUR', v: '不平滑', dot: 'transparent', fg: G1 }
+        ], opts: '-glm_opts  (空 · 用默认)', foot: '这些行写回该任务的 design TOML；它在外部被改过时同样记下，界面读回改后的内容。' }
+      ],
+      runStages: [
+        done('00', 'NORDIC', '06:40'),
+        done('01', 'SLICE TIME', '00:22'),
+        done('02', 'MOCO', '01:58'),
+        done('04', 'DISTORTION', '02:31'),
+        done('05', 'X-FMAP', '00:46'),
+        done('06', 'X-RUN', '01:12'),
+        done('07', 'MEANS', '00:09'),
+        { n: '09', k: 'ANAT', time: cur, aside: 'LAST 02:05', fill: W, ring: W, nc: W, fg: W, tc: W, live: true, bg: 'rgba(255,255,255,0.04)' },
+        todo('10', 'FINAL'),
+        todo('12', 'GLM'),
+        todo('QC', 'REPORT'),
+        off('00', 'PHYSIO', '关'),
+        off('03', 'LOCOMOCO', '关'),
+        off('08', 'X-SES', '不需要')
+      ],
+      shows: [
+        { n: '00', k: 'NORDIC', v: '去噪前后在同一格里切换（按住看前），tSNR 图作图层。' },
+        { n: '02', k: 'MOCO', v: '打开时间抽屉：六个头动参数 + FD，超过阈值的帧在 4D 时间轴上标出。' },
+        { n: '04', k: 'DISTORTION', v: '校正前后切换；场图作图层。' },
+        { n: '06', k: 'X-RUN', v: '各 run 的平均像并排上台（Workspace），十字线联动。' },
+        { n: '09', k: 'ANAT', v: '功能像平均叠在结构像上，结构像边界画成线。' },
+        { n: '10', k: 'FINAL', v: 'stage10.QC.final：每个 run 的平均像在输出空间里，一帧一个 run。' },
+        { n: '12', k: 'GLM', v: '统计图作为 STAT 图层，跟单独跑 GLM 一样。' },
+        { n: 'QC', k: 'REPORT', v: 'qc_review.tsv 变成一张清单，一项一行，逐项点开看图。' }
+      ],
+      colHeads,
+      matrix,
+      scripts: [
+        { tag: 'A · 生成的样子（只读）', dot: 'transparent', state: 'GENERATED', sc: G2, edited: false, body: '#!/usr/bin/env bash\nset -euo pipefail\n# 由 VoxelBase 生成 · SIMPLE · 2026-12-02\n\n▸ 00 NORDIC\n▸ 01 SLICE TIME\n▾ 02 MOCO\necho \'== stage02: motion correction ==\'\nif [ -s "$mocobatch" ]; then\n  ffs_moco -batch "$mocobatch" \\\n    "${batch_skip[@]}" \\\n    -device "$DEVICE"\nfi\n▸ 04 DISTORTION\n▸ 05 X-FMAP\n▸ …' },
+        { tag: 'B · 外部改过', dot: W, state: 'EXTERNAL', sc: W, edited: true, body: '▾ 02 MOCO\necho \'== stage02: motion correction ==\'\nif [ -s "$mocobatch" ]; then\n  ffs_moco -batch "$mocobatch" \\\n    "${batch_skip[@]}" \\\n    -cost lpa \\\n    -device "$DEVICE"\nfi\n▸ 04 DISTORTION\n▸ …' }
+      ],
+      asks: [
+        { n: '①', k: 'PROC 放在哪', v: '✓ 已定：被 ProcDetect ① 取代，计算窗口顶部两页 TOOLS · PROC（2026-12-02）' },
+        { n: '②', k: '配方', v: '✓ 已定 A 五级阶梯，指着预演会多出的阶段（2026-12-02）' },
+        { n: '③', k: '多个被试怎么跑', v: '✓ 已定 A 一个被试跑完再下一个（显存有限，结果一个个出来）（2026-12-02）' },
+        { n: '④', k: '脚本外部改过时 RUN 跑哪个', v: '✓ 已定 不提供改脚本；A 照磁盘上改过的跑，运行记录标“外部修改”并存一份脚本（2026-12-02）' },
+        { n: '⑤', k: 'GLM 的设计', v: '✓ 已定 A 在 12 的卡里按行改，写回 design TOML（2026-12-02）' },
+        { n: '⑥', k: '改了设置以后重跑', v: '✓ 已定 A 只从改动的阶段往后重算，前面的输出保留（2026-12-02）' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

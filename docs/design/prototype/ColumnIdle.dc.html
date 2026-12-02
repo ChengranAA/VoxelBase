@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Column idle mode</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.num{font-family:'Doto',monospace;font-weight:700;font-size:22px}
+.dots{font-family:'Doto',monospace;font-weight:700}
+.side{display:flex;flex-direction:column;gap:8px}
+.side .t{font-size:15px}
+.side .p{font-size:12px;line-height:1.55;color:#9B9D9D}
+.note{font-size:12px;line-height:1.6;color:#B1B3B3}
+.column{width:328px;display:flex;flex-direction:column;gap:8px}
+.frame{position:relative;border-radius:8px;border:1px solid rgba(255,255,255,0.16);padding:2px;display:flex;flex-direction:column;gap:8px}
+.card{border-radius:7px;background:#161616;border:1px solid rgba(255,255,255,0.06);box-sizing:border-box;padding:14px 14px}
+.kv{display:flex;justify-content:space-between;align-items:baseline;font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;padding:6px;border-radius:8px;background:#161616;border:1px solid rgba(255,255,255,0.06)}
+.tile{position:relative;height:40px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em}
+.ask{display:grid;grid-template-columns:28px 160px minmax(0,1fr);gap:12px;font-size:13px;line-height:1.6;padding:10px 0;border-top:1px solid rgba(255,255,255,0.08)}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3300px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">COLUMNIDLE · 右栏的 IDLE 模式（第二版）</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">没有影像时右栏照样在：页签都在，用不了的变暗；收起时是细轨。上面的信息栏换成 Idle 状态，说这个文件夹。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">CHANGED · 这一版改了什么</span>
+      <span>用户 2026-12-03 看第一版：“B + C，但是上面的信息栏是 idle 状态要设计。”</span>
+      <span>读作：展开时用 C（页签都在、变暗，位置不动），收起时用 B（细轨）；右栏顶上的信息栏（影像卡 / 笔卡 + 十字线读数）要有自己的 Idle 样子。第一版的 A（只有页签卡）不用了。</span>
+    </div>
+  </header>
+
+  <!-- 01 Expanded -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">01</span>
+      <span class="t">展开时（C）· 和有影像时对照</span>
+      <span class="p">右栏宽 328，结构不变：信息栏、页签、打开的页。Idle 时没有打开的页（能开的只有 COMPUTE，它开自己的窗口）。</span>
+      <span class="p">信息栏按 02 A 画。</span>
+    </div>
+    <div style="display: flex; gap: 48px; align-items: flex-start">
+      <sc-for list="{{cols}}" as="c" hint-placeholder-count="2">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: {{c.tc}}">{{c.tag}}</span>
+          <div class="column">
+            <div class="frame">
+              <div class="card" style="display: flex; flex-direction: column; gap: 10px">
+                <div class="kv"><span style="font-family: 'Geist', sans-serif; letter-spacing: 0; font-size: 13px; color: #F4F4F4">{{c.name}}</span><span style="font-size: 9px; color: #858787">{{c.kind}}</span></div>
+                <div style="display: flex; align-items: baseline; gap: 8px"><span class="dots" style="font-size: 22px; color: #F4F4F4">{{c.big}}</span><span class="mono" style="font-size: 9px; color: #858787">{{c.bigk}}</span></div>
+                <div class="kv" style="font-size: 10px"><span style="color: #858787">{{c.k3}}</span><span style="color: #B1B3B3">{{c.v3}}</span></div>
+                <div class="kv" style="font-size: 10px"><span style="color: #858787">{{c.k4}}</span><span style="color: #B1B3B3">{{c.v4}}</span></div>
+              </div>
+              <div class="card" style="display: flex; gap: 14px; padding: 12px 14px; opacity: {{c.cur}}">
+                <sc-for list="{{c.xyz}}" as="r" hint-placeholder-count="4">
+                  <span style="display: flex; flex-direction: column; gap: 4px"><span class="mono" style="font-size: 8px; color: #585A5A">{{r.k}}</span><span class="dots" style="font-size: 14px; color: {{r.c}}">{{r.v}}</span></span>
+                </sc-for>
+              </div>
+            </div>
+            <div class="tiles">
+              <sc-for list="{{c.tiles}}" as="t" hint-placeholder-count="8">
+                <span class="tile" style="background: {{t.bg}}; border: 1px solid {{t.bd}}; color: {{t.fg}}; opacity: {{t.op}}">{{t.k}}<span style="position: absolute; right: 4px; top: 4px; width: 4px; height: 4px; border-radius: 50%; background: {{t.dot}}; opacity: {{breath}}"></span></span>
+              </sc-for>
+            </div>
+            <sc-if value="{{c.page}}" hint-placeholder-val="{{ true }}">
+              <div class="card" style="height: 120px; display: flex; flex-direction: column; gap: 10px"><span class="cap">LAYERS</span><span style="height: 4px; width: 70%; border-radius: 2px; background: #2E3030"></span><span style="height: 4px; width: 55%; border-radius: 2px; background: #2E3030"></span></div>
+            </sc-if>
+          </div>
+          <span class="note" style="width: 328px">{{c.v}}</span>
+        </div>
+      </sc-for>
+      <div style="width: 300px; display: flex; flex-direction: column; gap: 10px" class="note">
+        <span>页签变暗（0.3），点不动，指着也不亮；提示写“打开一张影像后可用”。COMPUTE 照常亮，算着时角上白点呼吸（左边 Idle 那列就是在算）。</span>
+        <span>十字线读数那半张卡留着骨架：X Y Z 值的位置在，写“—”，整体 0.4。打开影像时数字落进来，不用重新排版。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 Info card -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">02</span>
+      <span class="t">信息栏的 IDLE 状态 · 三个候选</span>
+      <span class="p">有影像时上半张是影像卡（名字、格式、网格、窗宽）或笔卡，下半张是十字线读数。Idle 时只改上半张，四行的位置和行高（16 · 22 · 16 · 16）不变。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 328px); gap: 40px">
+      <sc-for list="{{infos}}" as="o" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: {{o.tc}}">{{o.mark}}</span>
+          </div>
+          <div class="frame" style="border-color: {{o.bd}}">
+            <div class="card" style="display: flex; flex-direction: column; gap: 10px; min-height: 120px">
+              <div class="kv"><span style="font-family: 'Geist', sans-serif; letter-spacing: 0; font-size: 13px; color: {{o.nc}}">{{o.name}}</span><span style="font-size: 9px; color: #858787">{{o.kind}}</span></div>
+              <div style="display: flex; align-items: baseline; gap: 8px"><span class="dots" style="font-size: 22px; color: {{o.nc}}">{{o.big}}</span><span class="mono" style="font-size: 9px; color: #858787">{{o.bigk}}</span></div>
+              <div class="kv" style="font-size: 10px"><span style="color: #858787">{{o.k3}}</span><span style="color: #B1B3B3">{{o.v3}}</span></div>
+              <div class="kv" style="font-size: 10px"><span style="color: #858787">{{o.k4}}</span><span style="color: #B1B3B3">{{o.v4}}</span></div>
+            </div>
+            <div class="card" style="display: flex; gap: 14px; padding: 12px 14px; opacity: 0.4">
+              <span style="display: flex; flex-direction: column; gap: 4px"><span class="mono" style="font-size: 8px; color: #585A5A">X</span><span class="dots" style="font-size: 14px; color: #585A5A">—</span></span>
+              <span style="display: flex; flex-direction: column; gap: 4px"><span class="mono" style="font-size: 8px; color: #585A5A">Y</span><span class="dots" style="font-size: 14px; color: #585A5A">—</span></span>
+              <span style="display: flex; flex-direction: column; gap: 4px"><span class="mono" style="font-size: 8px; color: #585A5A">Z</span><span class="dots" style="font-size: 14px; color: #585A5A">—</span></span>
+              <span style="display: flex; flex-direction: column; gap: 4px"><span class="mono" style="font-size: 8px; color: #585A5A">VAL</span><span class="dots" style="font-size: 14px; color: #585A5A">—</span></span>
+            </div>
+          </div>
+          <span class="note">{{o.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 Rail -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">03</span>
+      <span class="t">收起时（B）· 细轨</span>
+      <span class="p">细轨和左边工具栏一样宽，有影像时竖排点阵字写笔的颜色、半径和十字线读数（ColumnRail A″）。</span>
+    </div>
+    <div style="display: flex; gap: 48px; align-items: flex-start">
+      <sc-for list="{{rails}}" as="r" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 10px; align-items: center; width: 150px">
+          <div style="width: 44px; height: 460px; border-radius: 8px; background: #161616; border: 1px solid rgba(255,255,255,0.08); box-sizing: border-box; padding: 12px 0; display: flex; flex-direction: column; align-items: center; gap: 18px">
+            <sc-for list="{{r.lines}}" as="l" hint-placeholder-count="3">
+              <span style="flex: {{l.f}}; writing-mode: vertical-rl; font-family: 'Doto', monospace; font-weight: 700; font-size: 13px; letter-spacing: 0.04em; color: {{l.c}}; opacity: {{l.o}}">{{l.t}}</span>
+            </sc-for>
+          </div>
+          <span class="cap" style="text-align: center">{{r.k}}</span>
+        </div>
+      </sc-for>
+      <div style="width: 480px; display: flex; flex-direction: column; gap: 10px" class="note">
+        <span>Idle 的细轨说信息栏上半张说的：文件夹名（灰）和影像数（白），按 02 A。读数没有，就不写“—”，细轨只写有的东西。</span>
+        <span><span style="color: #F4F4F4">算着时，用时一直在细轨最下面</span>（用户 2026-12-03 定）：一条细线、呼吸点、转着的用时。Idle 和有影像时都一样，计算窗口开着也不收；上面的读数放不下时先让出位置，用时不让。</span>
+        <span>点细轨展开右栏（和现在一样）。Idle 时展开还是收起，跟着用户上一次留下的样子（Column 记住的那个），不为 Idle 单独记。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 Motion -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">04</span>
+      <span class="t">打开第一张影像时</span>
+      <span class="p">位置都不动，所以只有“亮起来”和“换字”。关掉最后一张回到 Idle 时倒放。</span>
+    </div>
+    <div style="display: flex; gap: 40px; align-items: flex-start">
+      <div style="display: flex; flex-direction: column; gap: 10px; align-items: center">
+        <div class="column" style="width: 260px">
+          <div class="frame">
+            <div class="card" style="position: relative; height: 96px; overflow: hidden">
+              <div style="position: absolute; left: 14px; right: 14px; top: 14px; display: flex; flex-direction: column; gap: 8px; opacity: {{m.a}}; transform: translateY({{m.ay}}px)">
+                <div class="kv"><span style="font-family: 'Geist', sans-serif; letter-spacing: 0; font-size: 12px">subjects</span><span style="font-size: 8px; color: #858787">BIDS</span></div>
+                <div style="display: flex; align-items: baseline; gap: 6px"><span class="dots" style="font-size: 18px">101</span><span class="mono" style="font-size: 8px; color: #858787">IMAGES</span></div>
+              </div>
+              <div style="position: absolute; left: 14px; right: 14px; top: 14px; display: flex; flex-direction: column; gap: 8px; opacity: {{m.b}}; transform: translateY({{m.by}}px)">
+                <div class="kv"><span style="font-family: 'Geist', sans-serif; letter-spacing: 0; font-size: 12px">sub-pilot01_T1w</span><span style="font-size: 8px; color: #858787">NIFTI</span></div>
+                <div style="display: flex; align-items: baseline; gap: 6px"><span class="dots" style="font-size: 18px">96×96×80</span><span class="mono" style="font-size: 8px; color: #858787">0.80 MM</span></div>
+              </div>
+            </div>
+            <div class="card" style="display: flex; gap: 12px; padding: 10px 12px; opacity: {{m.cur}}">
+              <span class="dots" style="font-size: 12px; color: {{m.cc}}">{{m.x}}</span><span class="dots" style="font-size: 12px; color: {{m.cc}}">{{m.y}}</span><span class="dots" style="font-size: 12px; color: {{m.cc}}">{{m.z}}</span>
+            </div>
+          </div>
+          <div class="tiles">
+            <sc-for list="{{m.tiles}}" as="t" hint-placeholder-count="8">
+              <span class="tile" style="height: 32px; font-size: 7px; background: {{t.bg}}; border: 1px solid {{t.bd}}; color: {{t.fg}}; opacity: {{t.op}}">{{t.k}}</span>
+            </sc-for>
+          </div>
+        </div>
+        <span class="cap">{{m.label}}</span>
+      </div>
+      <div style="width: 560px; display: flex; flex-direction: column; gap: 12px" class="note">
+        <span><span class="mono" style="color: #F4F4F4; font-size: 10px">A · 依次亮起　推荐</span><br>信息栏上半张：文件夹的字往上退出、影像的字从下面升上来（SETTLE，一拍），下半张读数从 0.4 亮到 1，“—”换成数字。页签从左到右、从上到下一个一个从 0.3 亮到 1，每个晚 1/8 拍；COMPUTE 不动。</span>
+        <span style="color: #858787"><span class="mono" style="font-size: 10px">B · 一起亮</span><br>字直接换，页签一起亮。</span>
+        <span class="cap">动效减弱时：直接换。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Asks -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div class="side">
+      <span class="num">?</span>
+      <span class="t">要定的</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 980px">
+      <div class="ask"><span class="mono">①</span><span>IDLE 时的右栏</span><span style="color: #B1B3B3">✓ 已定 B + C（用户 2026-12-03）：展开时页签都在、用不了的变暗；收起时是细轨</span></div>
+      <div class="ask"><span class="mono">②</span><span>信息栏上半张</span><span style="color: #B1B3B3">✓ 已定 A（2026-12-03 按推荐）：文件夹卡</span></div>
+      <div class="ask"><span class="mono">③</span><span>COLLAB 亮不亮</span><span style="color: #B1B3B3">✓ 已定 A（2026-12-03 按推荐）：暗</span></div>
+      <div class="ask"><span class="mono">④</span><span>打开影像时</span><span style="color: #B1B3B3">✓ 已定 A（2026-12-03 按推荐）：依次亮起</span></div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3300}}'>
+class Component extends DCLogic {
+  componentDidMount() {
+    this.t0 = Date.now();
+    this.timer = setInterval(() => this.forceUpdate(), 50);
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const W = '#F4F4F4', G = '#858787', NONE = 'transparent';
+    const now = Date.now() - (this.t0 || Date.now());
+    const beat = 60000 / 96;
+    const phase = (now % (4 * beat)) / (4 * beat);
+    const breath = (0.3 + 0.7 * (0.5 + 0.5 * Math.cos(phase * 2 * Math.PI))).toFixed(2);
+    const t = (k, o = {}) => Object.assign({ k, bg: NONE, bd: 'rgba(255,255,255,0.06)', fg: '#B1B3B3', op: 1, dot: NONE }, o);
+    const names = ['LAYERS', 'TOOL', '3D', 'NOTES', 'COLLAB', 'FILE'];
+    const dim = names.map(n => t(n, { op: 0.3 }));
+    const lit = names.map((n, i) => i === 0 ? t(n, { bg: '#262626', bd: 'rgba(255,255,255,0.16)', fg: W }) : t(n));
+    const L = (t, c, o = 1) => ({ t, c, o, f: '0 0 auto' });
+    const SP = () => ({ t: '', c: W, o: 1, f: '1 1 auto' });
+    const folder = { name: 'subjects', kind: 'BIDS', big: '101', bigk: 'IMAGES', k3: 'SUBJECTS', v3: '2 · 1 SESSION', k4: 'SAVES TO', v4: 'subjects/' };
+    const dash = [{ k: 'X', v: '—', c: '#585A5A' }, { k: 'Y', v: '—', c: '#585A5A' }, { k: 'Z', v: '—', c: '#585A5A' }, { k: 'VAL', v: '—', c: '#585A5A' }];
+    return {
+      breath,
+      cols: [
+        Object.assign({ tag: 'IDLE · 在算', tc: W, cur: 0.4, xyz: dash, page: false,
+          tiles: [...dim, t(''), t('COMPUTE', { fg: W, bd: 'rgba(255,255,255,0.22)', dot: W })],
+          v: '信息栏说文件夹；读数是骨架；页签只有 COMPUTE 亮。' }, folder),
+        { tag: '有影像 · 对照', tc: G, name: 'sub-pilot01_T1w', kind: 'NIFTI', big: '96×96×80', bigk: '0.80 MM', k3: 'GRID', v3: 'RAS · 1 FRAME', k4: 'WINDOW', v4: '0 – 4095', cur: 1, page: true,
+          xyz: [{ k: 'X', v: '48', c: W }, { k: 'Y', v: '52', c: W }, { k: 'Z', v: '40', c: W }, { k: 'VAL', v: '1832', c: W }],
+          tiles: [...lit, t(''), t('COMPUTE', { fg: W, bd: 'rgba(255,255,255,0.22)' })],
+          v: '现在的样子（只画了结构）。' }
+      ],
+      infos: [
+        Object.assign({ tag: 'A · 文件夹卡', mark: '推荐', tc: W, bd: 'rgba(244,244,244,0.6)', nc: W,
+          v: '影像卡说“这张影像是什么”，Idle 时同一张卡说“这个文件夹是什么”：名字、认出的格式（BIDS / FreeSurfer / DICOM / 文件夹）、影像数（点阵大字，和影像卡的网格同一行）、被试与 session、存到哪（原来 FILES 底部的 SAVES TO 也在这）。名字过长按 LongNames 在行尾淡出。' }, folder),
+        { tag: 'B · 指着哪行读哪个', mark: '', tc: '#B1B3B3', bd: 'rgba(255,255,255,0.10)', nc: '#B1B3B3',
+          name: 'sub-pilot01_T1w', kind: 'NIFTI', big: '96×96×80', bigk: '0.80 MM', k3: 'WHERE', v3: 'sub-pilot01/anat', k4: 'STATE', v4: 'to do',
+          v: '指针在 FILES 的哪一行，信息栏就读那个文件的头（不用打开）；不指时回到文件夹。和读数“指到哪读哪”是一个意思，但 Idle 页中间已经有这张预览卡（Idle 01 A），两处会说同样的话。' },
+        { tag: 'C · 只留骨架', mark: '最静', tc: '#B1B3B3', bd: 'rgba(255,255,255,0.10)', nc: '#585A5A',
+          name: '—', kind: '', big: '—', bigk: '', k3: 'GRID', v3: '—', k4: 'WINDOW', v4: '—',
+          v: '和页签一样“在但用不了”：每行的键在，值写“—”。最一致，但右栏最显眼的一块什么都不说。' }
+      ],
+      rails: [
+        { k: 'IDLE · 02 A', lines: [L('subjects', G), L('101', W)] },
+        { k: 'IDLE · 在算', lines: [L('subjects', G), L('101', W), SP(), L('—', '#585A5A'), L('●', W, breath), L('12:34', W)] },
+        { k: '有影像', lines: [L('●  R4', W), L('X48', W), L('Y52', W), L('Z40', W)] },
+        { k: '有影像 · 在算', lines: [L('●  R4', W), L('X48', W), L('Y52', W), SP(), L('—', '#585A5A'), L('●', W, breath), L('12:34', W)] }
+      ],
+      m: this.motion(now, beat, t, names, W)
+    };
+  }
+  motion(now, beat, t, names, W) {
+    const cyc = 8 * beat, x = (now % cyc) / beat;
+    const settle = (v) => { v = Math.max(0, Math.min(1, v)); return 1 - Math.pow(1 - v, 3); };
+    let k, label;
+    if (x < 1) { k = 0; label = 'IDLE'; }
+    else if (x < 4) { k = (x - 1) / 3; label = 'IDLE → 打开影像'; }
+    else if (x < 5) { k = 1; label = '有影像'; }
+    else { k = 1 - (x - 5) / 3; label = '关掉最后一张 → IDLE'; }
+    const s = settle(k * 3);
+    const tiles = names.map((n, i) => {
+      const p = settle(k * 3 - 0.5 - i * 0.25);
+      return t(n, { op: (0.3 + 0.7 * p).toFixed(2), fg: '#B1B3B3' });
+    });
+    tiles.push(t(''));
+    tiles.push(t('COMPUTE', { fg: W, bd: 'rgba(255,255,255,0.22)' }));
+    const on = s > 0.5;
+    return {
+      a: (1 - s).toFixed(2), ay: (-8 * s).toFixed(1), b: s.toFixed(2), by: (8 * (1 - s)).toFixed(1),
+      cur: (0.4 + 0.6 * s).toFixed(2), cc: on ? W : '#585A5A',
+      x: on ? 'X48' : 'X—', y: on ? 'Y52' : 'Y—', z: on ? 'Z40' : 'Z—',
+      tiles, label
+    };
+  }
+}
+</script>
+</body>
+</html>

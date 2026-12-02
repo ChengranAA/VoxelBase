@@ -11,6 +11,12 @@ mod chrome;
 mod clock;
 #[path = "voxelbase/compact.rs"]
 mod compact;
+#[path = "voxelbase/compute_ui.rs"]
+mod compute_ui;
+#[path = "voxelbase/idle_column.rs"]
+mod idle_column;
+#[path = "voxelbase/cortex_ui.rs"]
+mod cortex_ui;
 #[path = "voxelbase/corr_ui.rs"]
 mod corr_ui;
 #[path = "voxelbase/depth_ui.rs"]
@@ -25,6 +31,8 @@ mod drawer;
 mod file_menu;
 #[path = "voxelbase/folders.rs"]
 mod folders;
+#[path = "voxelbase/frames.rs"]
+mod frames;
 #[path = "voxelbase/fourd.rs"]
 mod fourd;
 #[path = "voxelbase/idle.rs"]
@@ -595,6 +603,9 @@ struct VoxelBase {
     /// The inspector column folded to its rail (1) or open (0), this
     /// window's own (board Column A, motion card `column.fold`).
     column: rows::Fold,
+    /// The compute window and its runs (boards Compute*).
+    compute: compute_ui::Compute,
+    idle_wake: idle_column::Wake,
     /// FILES stepping into a folder or out of it (folder.step), and where
     /// it was last drawn.
     folder_step: rows::Step,
@@ -1373,6 +1384,7 @@ impl VoxelBase {
             return true;
         }
         if self.palette_key(e, cx)
+            || self.compute_key(e, cx)
             || self.compose_key(e)
             || self.rename_key(e)
             || self.filter_key(e)
@@ -1422,6 +1434,11 @@ impl VoxelBase {
             // 02 A), e.g. after filtering for T1w.
             (true, "a") if self.nav.open && self.nav.ws.is_some() && !m.shift => {
                 self.pick_all();
+                return true;
+            }
+            // ⌘⇧C: the compute window (ComputeOpen ④ A).
+            (true, "c") if m.shift && self.compute.settings.enabled && (!self.start || self.idle_column()) => {
+                self.toggle_compute(cx);
                 return true;
             }
             (true, "k") => {
@@ -4381,22 +4398,33 @@ impl VoxelBase {
         // 03 Layers
         let lp = v.layer_params;
         let shown = v.layers_shown();
-        let live: Option<AnyElement> = shown.then(|| match self.layers_progress() {
-            // Computing on a worker (dot-bar design pending approval).
-            Some(p) => ui::mono(format!("computing {:.0}%", p * 100.0), 10.0)
-                .text_color(c(TEXT_3))
-                .into_any_element(),
-            None => div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(ui::dot(c(LIVE), 6.0))
-                .child(ui::mono("live", 10.0).text_color(c(TEXT)))
-                .into_any_element(),
-        });
+        // While layers compute, the ramp is the progress and the head shows
+        // the percentage where `live` sits; nothing is added to the card
+        // (board QuietProgress 02 A).
+        let progress = self.layers_progress();
+        let live: Option<AnyElement> = match progress {
+            Some(p) => Some(
+                ui::dots(format!("{:.0}%", p * 100.0), 13.0)
+                    .text_color(c(TEXT))
+                    .into_any_element(),
+            ),
+            None => shown.then(|| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(ui::dot(c(LIVE), 6.0))
+                    .child(ui::mono("live", 10.0).text_color(c(TEXT)))
+                    .into_any_element()
+            }),
+        };
         let ramp = (0..lp.layers).map(|i| {
             let k = (i as usize * (LAYER_RAMP.len() - 1)) / (lp.layers as usize - 1).max(1);
-            div().flex_1().h_full().bg(c(LAYER_RAMP[k]))
+            let lit = progress.map_or(1.0, |p| {
+                let at = p * f32::from(lp.layers) - f32::from(i);
+                0.22 + 0.78 * at.clamp(0.0, 1.0)
+            });
+            div().flex_1().h_full().bg(c(LAYER_RAMP[k])).opacity(lit)
         });
         let layers_body = div()
             .px(px(14.0))
@@ -4640,6 +4668,7 @@ impl VoxelBase {
             Some((_, to, k)) if i == to => k,
             Some((from, _, k)) if i == from => 1.0 - k,
             Some(_) => 0.0,
+            None if n == 13 => (self.compute.open || self.compute.running()) as u8 as f32,
             None => (open == n) as u8 as f32,
         };
         let pill = glide.map(|(from, to, k)| {
@@ -4664,10 +4693,14 @@ impl VoxelBase {
             .gap(px(2.0))
             .children(pill)
             .children(pages.into_iter().enumerate().map(|(i, (n, name, alert))| {
-                let on = open == n && glide.is_none();
+                let on = if n == 13 { self.compute.open } else { open == n && glide.is_none() };
                 let k = lit(i, n);
+                // Running with the window closed: a breathing white dot
+                // (ComputeOpen ② A).
+                let breathing = n == 13 && self.compute.running() && !self.compute.open;
                 ui::hit(SharedId(format!("page-{n}")))
                     .relative()
+                    .opacity(self.tile_wake(i, n))
                     .h(px(40.0))
                     .flex()
                     .items_center()
@@ -4690,7 +4723,23 @@ impl VoxelBase {
                                 .child(ui::dot(c(LIVE), 4.0)),
                         )
                     })
+                    .when(breathing, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(4.0))
+                                .right(px(5.0))
+                                .child(ui::dot(c(TEXT), 4.0).opacity(if self.motion.reduced {
+                                    1.0
+                                } else {
+                                    compute_ui::breath()
+                                })),
+                        )
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if n == 13 {
+                            return this.toggle_compute(cx);
+                        }
                         this.open_section = if this.open_section == n { 0 } else { n };
                         cx.notify();
                     }))
@@ -4707,7 +4756,7 @@ impl VoxelBase {
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
-                    .child(self.inspector_readouts(cx))
+                    .child(self.inspector_readouts(cx).opacity(self.readouts_wake()))
                     .child(pager)
                     // A page arrives within one beat (ARRIVE, short form).
                     // A new page's content rises into place (SETTLE).
@@ -4767,6 +4816,10 @@ impl VoxelBase {
         if sample {
             pages.push((9, "course", false));
             pages.push((10, "depth", false));
+        }
+        // COMPUTE last; it opens its own window (ComputeOpen ① A).
+        if self.compute.settings.enabled && !v.mesh_only {
+            pages.push((13, "compute", false));
         }
         pages
     }
@@ -4829,7 +4882,7 @@ impl VoxelBase {
         // Swatch, gap, radius, then the hairline with a gap either side.
         let (radius, radius_h) = slot("", &format!("{:.1}", e.radius_mm), "00.0");
         let pen_h = if pen { 10.0 + 8.0 + radius_h + 14.0 + 1.0 + 14.0 } else { 0.0 };
-        let mut room = height - 20.0 - pen_h;
+        let mut room = height - 20.0 - pen_h - self.compute_rail_h();
         let mut shown = Vec::new();
         for (key, value, template) in &readings {
             let (dots, h) = slot(key, value, template);
@@ -4870,6 +4923,7 @@ impl VoxelBase {
                 .child(div().w(px(20.0)).h(px(1.0)).flex_none().bg(line(0.12)))
             })
             .children(shown)
+            .children(self.compute_rail_mark())
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.toggle_column();
                 cx.notify();
@@ -6593,6 +6647,11 @@ impl From<SharedId> for gpui::ElementId {
 
 impl Render for VoxelBase {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        frames::begin();
+        if self.idle() {
+            self.settle_peek(window);
+        }
+        self.idle_wake_step(window);
         self.start_step_pipe(cx);
         // Meshes alone have nothing to paint on (board MeshAlone 04 T2).
         if self.viewer.mesh_only {
@@ -6780,6 +6839,12 @@ impl Render for VoxelBase {
         }
         self.fourd_update(cx);
         self.drawer_update(cx);
+        if self.compute.open {
+            self.compute_refresh_folder(cx);
+        }
+        if self.workspace_menu_open {
+            self.compute_measure(cx);
+        }
         let entering_workspace = self.motion.transitions()
             && (self.was_on_start
                 || self
@@ -7587,7 +7652,11 @@ impl Render for VoxelBase {
                     .child(place(layout.rail).child(st.rail.on(self.rail(cx))))
                     .children(drawer_beside)
                     .child(place(layout.footer).child(st.footer.on(self.status_line())));
-                if self.start {
+                // Idle with computing on keeps the column (board ColumnIdle).
+                let idle_column = self.idle_column();
+                if self.idle() && !idle_column {
+                    root.child(self.idle_panel(&layout, cx))
+                } else if self.start && !idle_column {
                     root.child(self.loading_panel(&layout))
                 } else {
                     // The column at its own width, sliding out to the right
@@ -7604,18 +7673,32 @@ impl Render for VoxelBase {
                             .left(px(x1 - full_w + 16.0 * fold))
                             .w(px(full_w))
                             .opacity(cards_o)
-                            .child(st.inspector.on(self.inspector(cx)))
+                            .child(st.inspector.on(if idle_column {
+                                self.idle_inspector(cx)
+                            } else {
+                                self.inspector(cx)
+                            }))
                     });
                     let rail = (rail_o > 0.0).then(|| {
                         place(r)
                             .opacity(rail_o)
-                            .child(st.inspector.on(
-                                div().size_full().child(self.column_rail(r.h as f32 / s, cx)),
-                            ))
+                            .child(st.inspector.on(div().size_full().child(if idle_column {
+                                self.idle_column_rail(r.h as f32 / s, cx)
+                            } else {
+                                self.column_rail(r.h as f32 / s, cx)
+                            })))
                     });
-                    root.children(docked)
-                        .children(rail)
-                        .children(self.frames(&layout, cx))
+                    // The views (or the idle overview) over the column, which
+                    // slides out under them as it folds.
+                    let root = root.children(docked).children(rail);
+                    let root = if idle_column && self.idle() {
+                        root.child(self.idle_panel(&layout, cx))
+                    } else if idle_column {
+                        root.child(self.loading_panel(&layout))
+                    } else {
+                        root.children(self.frames(&layout, cx))
+                    };
+                    root
                         .child(self.column_handle(&layout, cx))
                         .children(drawer_over.into_iter().flatten())
                 }
@@ -7625,6 +7708,7 @@ impl Render for VoxelBase {
             .children((!self.start).then(|| self.timeline(&layout, cx)).flatten())
             .children(toast)
             .children(self.ask_card(cx))
+            .children(self.compute_panel(&layout, cx))
             .children(self.workspace_menu_panel(&layout, cx))
             .children(self.file_menu_panel(cx))
             .children(self.recent_menu_panel(cx))
@@ -7986,6 +8070,8 @@ impl VoxelBase {
             2
         } else if self.nav.filtering {
             3
+        } else if self.compute.editing.is_some() {
+            7
         } else {
             0
         }
@@ -8087,6 +8173,12 @@ impl VoxelBase {
 
     /// The text being typed (a note or a label name), if any.
     fn typing(&mut self) -> Option<&mut String> {
+        if self.num_edit.is_some() {
+            return self.num_text();
+        }
+        if let Some((_, t)) = self.compute.editing.as_mut() {
+            return Some(t);
+        }
         match (&mut self.composing, &mut self.renaming) {
             (Some(t), _) => Some(t),
             (None, Some((_, t))) => Some(t),
@@ -8106,6 +8198,8 @@ impl VoxelBase {
             && self.renaming.is_none()
             && !self.nav.filtering
             && self.palette.is_none()
+            && self.num_edit.is_none()
+            && self.compute.editing.is_none()
         {
             return None;
         }
@@ -8677,6 +8771,8 @@ fn main() -> ExitCode {
                             name_reveal: rows::Fold::new(&vb_app::motion::CARD_NAME)
                                 .closing_faster(0.6),
                             column: rows::Fold::new(&vb_app::motion::COLUMN_FOLD),
+                            compute: compute_ui::Compute::new(),
+                            idle_wake: Default::default(),
                             folder_step: rows::Step::new(&vb_app::motion::FOLDER_STEP),
                             folder_seen: None,
                             column_handle: rows::Fold::new(&vb_app::motion::COLUMN_HANDLE),

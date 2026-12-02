@@ -114,3 +114,7 @@
 - 2026-12-02 FilesOnly 第三版（用户看第二版：“我的工作区不长这样”）：照现在的 WORKSPACE 方块和 LAYERS 页重画，00 放两张现在的截图（assets/filesonly-desk.png、filesonly-layers.png）。一块 = 一个工作区（一张底 + 驻留的项）。01 块上 A 名字写底、下一行 + 几层，推荐 / B 一排小点 / C 不说；02 进哪一块（拖、⋯ 进当前那块），点树里文件 A = 当前那块换它垫底、旧底留着，推荐 / B 新开一块 / C 换掉整块（现在）；03 选底 A 悬停一行出 UNDER、点它，推荐 / B 拖到最上 / C 点 UNDER 出清单；04 工具跟着底走（表）+ A TOOL 卡顶“aparc+aseg ON T2w”，推荐 / B 不写；05 SEG / COV / CORR 搬到 LAYERS 卡底“可叠上”；06 M1–M3；07 R1–R5。已发布，待选。
 - 2026-12-02 定稿：ColorMaps 01 B（MAP 留常用四格：最近三条 + ⋯，⋯ 打开分组清单），其余按推荐（02 十五条、03 REVERSE / BANDS、04 C、05 T1 A、T2 A、T3 B、T4、T5 A、T6 A）；FilesOnly 第三版 03 B（LAYERS 拖到最上就是底）、04 B（TOOL 卡不写画进哪张），其余按推荐（01 A、02 A、05）。实现中。
 - 2026-12-02 Pointer 第一批已实现（未提交）：vb_app::atlas（认图谱、查名字、门槛、最近区、最里面的点、atlases.json）、读数卡 REGION 行与来源列表、⌥ 指针（点环 / 摇一下 / 名字牌 / 区白边 / 连按两下常开 POINTER ×）、⌘K 找脑区并滑过去、工作区菜单的图谱页。没做的见 HANDOFF §7.48。
+- 2026-12-02 新增并已发布：ComputeWindow、ComputeFloat、ComputeAutoproc、ComputeCoexist、ComputeOpen、ComputeMenu、ComputeDetect、ComputeSubjects、ComputeToml、ComputeNotBids、ComputeLatest（外置计算单元 ffs_autoproc；先在单独的画布 E5jS6nA89KT28BXXCE2rWK 上设计，用户全按推荐定稿）。PROC 已实现，见 HANDOFF §7.50。
+- 2026-12-02 新增并已发布：ComputeIdle（没打开影像时怎么进计算：Idle 页一行 / 工具栏图标 / 文件夹行悬停；窗口贴视图区右边；开始页），待选。
+- 2026-12-03 新增并已发布：ComputeClose（计算窗口怎么收回去：标题右边 × / 指着标题出“收起 ›” / 左边缘缝把手；Esc；点外面不收）；定稿：① C 缝把手，②③ 按推荐；已实现。
+- 2026-12-03 新增并已发布：ColumnIdle（右栏的 Idle 模式；第二版定稿：① B + C，其余按推荐；已实现）。取代 RailIdle（已删，用户：“我指的工具是指右边的 layers 这一层”）和 ComputeIdle 01。

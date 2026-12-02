@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Floating compute</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2020px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 56px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">FLOAT · 悬浮的计算窗口：收起与展开</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 880px">放不下就浮在右边；不用时收成一条 28 宽的细轨，只留一个点和一段时间。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">ALREADY DECIDED · 已定</span>
+      <span>屏幕不够宽时悬浮（Main 04 · B）。右边放得下时仍然贴边（Main 01）。两种是同一扇窗，收起和展开的做法一样。</span>
+    </div>
+  </header>
+
+  <!-- 01 Live demo -->
+  <section style="display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; align-items: baseline; gap: 16px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">试一下 · 点细轨展开，点卡头的 › 收起</span>
+      <span style="flex: 1"></span>
+      <button type="button" onClick="{{toggle}}" class="mono" style="cursor: pointer; border-radius: 5px; border: 1px solid rgba(255,255,255,0.28); background: transparent; padding: 6px 14px; font-size: 10px; color: #F4F4F4">{{toggleLabel}}</button>
+      <button type="button" onClick="{{toggleSlow}}" class="mono" style="cursor: pointer; border-radius: 5px; border: 1px solid {{slowBd}}; background: {{slowBg}}; padding: 6px 14px; font-size: 10px; color: {{slowFg}}">SLOW ×4</button>
+    </div>
+
+    <div style="border-radius: 10px; border: 1px solid rgba(255,255,255,0.06); background: #0E0E0F; padding: 36px 0; display: flex; justify-content: center">
+      <!-- main window -->
+      <div style="position: relative; width: 1120px; height: 600px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.12); background: #040404; display: flex; flex-direction: column; overflow: hidden">
+        <div style="height: 28px; flex: none; display: flex; align-items: center; gap: 7px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+          <span style="width: 11px; height: 11px; border-radius: 50%; background: #3A3A3C"></span>
+          <span style="width: 11px; height: 11px; border-radius: 50%; background: #3A3A3C"></span>
+          <span style="width: 11px; height: 11px; border-radius: 50%; background: #3A3A3C"></span>
+          <span style="flex: 1; text-align: center; font-size: 11px; color: #858787; margin-right: 52px">sub-01 — VoxelBase · 全屏</span>
+        </div>
+        <div style="flex: 1; display: flex; min-height: 0">
+          <div style="width: 160px; flex: none; border-right: 1px solid rgba(255,255,255,0.06); padding: 12px 10px; display: flex; flex-direction: column; gap: 6px">
+            <span class="cap">FILES</span>
+            <div style="height: 6px; width: 80%; border-radius: 3px; background: #1A1A1A"></div>
+            <div style="height: 6px; width: 64%; border-radius: 3px; background: #F4F4F4"></div>
+            <div style="height: 6px; width: 72%; border-radius: 3px; background: #1A1A1A"></div>
+            <div style="height: 6px; width: 56%; border-radius: 3px; background: #1A1A1A"></div>
+          </div>
+          <div style="flex: 1; position: relative; margin: 6px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.08); background: #000; overflow: hidden">
+            <div style="position: absolute; left: 50%; top: 52%; width: 46%; height: 82%; transform: translate(-50%, -50%); border-radius: 46%; background: radial-gradient(ellipse at center, #5A5A5A 0%, #3A3A3A 45%, #1C1C1C 75%, rgba(0,0,0,0) 100%)"></div>
+            <div style="position: absolute; left: 0; right: 0; top: 52%; height: 1px; background: rgba(200,16,46,0.35)"></div>
+            <div style="position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: rgba(200,16,46,0.35)"></div>
+            <div style="position: absolute; left: 8px; top: 7px; display: flex; align-items: center; gap: 6px">
+              <span style="width: 5px; height: 5px; border-radius: 50%; background: #C8102E"></span>
+              <span class="mono" style="font-size: 9px; color: #9B9D9D">AXIAL</span>
+            </div>
+          </div>
+          <div style="width: 230px; flex: none; border-left: 1px solid rgba(255,255,255,0.06); padding: 12px 10px; display: flex; flex-direction: column; gap: 8px">
+            <span class="cap">LAYERS</span>
+            <div style="height: 22px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.06)"></div>
+            <div style="height: 22px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.06)"></div>
+            <div style="height: 22px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.06)"></div>
+          </div>
+        </div>
+
+        <!-- floating compute window -->
+        <div style="position: absolute; right: 8px; top: 36px; bottom: 8px; width: {{fw}}px; transition: width {{wDur}}ms {{wCurve}}; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(19,19,19,0.94); overflow: hidden">
+          <!-- rail -->
+          <button type="button" onClick="{{open}}" aria-label="展开计算窗口" style="position: absolute; left: 0; top: 0; bottom: 0; width: 28px; padding: 12px 0; border: 0; background: transparent; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 10px; opacity: {{railO}}; transition: opacity {{railDur}}ms linear {{railDelay}}ms; pointer-events: {{railPe}}">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: #F4F4F4; flex: none"></span>
+            <span class="mono" style="writing-mode: vertical-rl; font-size: 9px; color: #B1B3B3">COMPUTE · {{clock}}</span>
+            <span style="display: flex; flex-direction: column; gap: 2px">
+              <sc-for list="{{vwave}}" as="d" hint-placeholder-count="40">
+                <span style="width: 2px; height: 2px; border-radius: 50%; background: #F4F4F4; opacity: {{d.o}}"></span>
+              </sc-for>
+            </span>
+          </button>
+          <!-- content -->
+          <div style="position: absolute; left: 0; top: 0; bottom: 0; width: 400px; padding: 12px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; opacity: {{contentO}}; transition: opacity {{cDur}}ms {{cCurve}} {{cDelay}}ms; pointer-events: {{contentPe}}">
+            <div style="display: flex; align-items: center; gap: 8px">
+              <span style="width: 6px; height: 6px; border-radius: 50%; border: 1px solid #B1B3B3"></span>
+              <span class="mono" style="font-size: 10px; color: #B1B3B3">SUB-01</span>
+              <span style="font-size: 12px; color: #F4F4F4; flex: 1">task-loc_run-1_bold</span>
+              <button type="button" onClick="{{close}}" aria-label="收起计算窗口" class="mono" style="cursor: pointer; border: 0; background: transparent; color: #B1B3B3; font-size: 14px; padding: 0 4px">›</button>
+            </div>
+            <div style="display: flex; border-radius: 5px; border: 1px solid rgba(255,255,255,0.12); overflow: hidden">
+              <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">CLEAN</span>
+              <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; background: #F4F4F4; color: #040404">FIT</span>
+              <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #3E4040">TEST</span>
+              <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">ALIGN</span>
+              <span class="mono" style="flex: 1; text-align: center; padding: 6px 0; font-size: 10px; color: #9B9D9D">SPLIT</span>
+            </div>
+            <div style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: #0A0A0A; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px">
+              <span class="mono" style="font-size: 10px">FIT · GLM</span>
+              <span style="font-size: 11px; color: #858787">4D 240 帧 × 2.0 s · events.tsv 3 个条件 · MPS</span>
+              <span style="font-size: 12px"><span class="mono" style="font-size: 9px; color: #9B9D9D; display: inline-block; width: 80px">HRF</span>SPM 双 Gamma</span>
+              <span style="font-size: 12px"><span class="mono" style="font-size: 9px; color: #9B9D9D; display: inline-block; width: 80px">NOISE</span>ARMA(1,1)</span>
+              <span style="font-size: 12px"><span class="mono" style="font-size: 9px; color: #9B9D9D; display: inline-block; width: 80px">CONTRAST</span>FACE − HOUSE</span>
+            </div>
+            <span class="cap">RUNS</span>
+            <div style="display: flex; flex-direction: column; gap: 4px">
+              <div style="display: flex; align-items: center; gap: 10px">
+                <span style="width: 6px; height: 6px; border-radius: 50%; background: #F4F4F4"></span>
+                <span style="font-size: 12px; flex: 1">GLM · FACE − HOUSE</span>
+                <span class="mono" style="font-size: 10px">{{clock}}</span>
+              </div>
+              <div style="display: flex; gap: 2px; padding-left: 16px">
+                <sc-for list="{{hwave}}" as="d" hint-placeholder-count="60">
+                  <span style="width: 2px; height: 2px; border-radius: 50%; background: #F4F4F4; opacity: {{d.o}}"></span>
+                </sc-for>
+              </div>
+              <div style="display: flex; align-items: center; gap: 10px; color: #B1B3B3">
+                <span style="width: 6px; height: 6px; border-radius: 50%; background: #858787"></span>
+                <span style="font-size: 12px; flex: 1">MOCO · task-loc_run-1</span>
+                <span class="mono" style="font-size: 10px; color: #858787">01:58</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 Timeline -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">动效 · 按拍子</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">96 BPM，一拍 625 ms。直接操作的回应不超过 1 拍；这里展开 ½ 拍，收起 ¼ 拍。来的用 SETTLE，走的用 LEAVE。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">先有地方，再有内容：展开时宽度先到，内容在后半段淡入；收起时内容先走，宽度跟着收。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 28px">
+      <div style="position: relative; height: 18px; margin-left: 160px; width: 800px">
+        <sc-for list="{{ticks}}" as="t" hint-placeholder-count="5">
+          <span class="mono" style="position: absolute; left: {{t.x}}px; top: 0; font-size: 9px; color: #858787; transform: translateX(-50%)">{{t.label}}</span>
+        </sc-for>
+      </div>
+      <sc-for list="{{tracks}}" as="g" hint-placeholder-count="2">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">{{g.title}}</span>
+          <sc-for list="{{g.bars}}" as="b" hint-placeholder-count="3">
+            <div style="display: flex; align-items: center; height: 26px">
+              <span style="width: 160px; flex: none; font-size: 12px; color: #9B9D9D">{{b.what}}</span>
+              <div style="position: relative; width: 800px; height: 26px; border-left: 1px solid rgba(255,255,255,0.10); background-image: linear-gradient(to right, rgba(255,255,255,0.06) 1px, transparent 1px); background-size: 200px 26px">
+                <div style="position: absolute; top: 6px; left: {{b.x}}px; width: {{b.w}}px; height: 14px; border-radius: 3px; background: {{b.bg}}; border: 1px solid {{b.bd}}; box-sizing: border-box"></div>
+                <span class="mono" style="position: absolute; top: 6px; left: {{b.lx}}px; font-size: 9px; color: #B1B3B3; white-space: nowrap">{{b.label}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; font-size: 12px; line-height: 1.6; color: #B1B3B3; max-width: 960px">
+        <div style="display: flex; flex-direction: column; gap: 4px"><span class="cap">只动宽度</span><span>窗口从右边长出来、缩回去，左边缘在动，右边缘不动。不滑入、不缩放、不弹。</span></div>
+        <div style="display: flex; flex-direction: column; gap: 4px"><span class="cap">内容不跟着挤</span><span>内容始终按 400 宽排好，宽度不够时被窗口边裁掉；不会在动画中重新换行。</span></div>
+        <div style="display: flex; flex-direction: column; gap: 4px"><span class="cap">永不阻挡</span><span>动画中再点一下，立刻跳到终点再反向。系统“减少动态效果”时直接到终点。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 Rail states -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">细轨上只有三样东西</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">一个点（状态）、一段竖排字（顺时针 90°，同 ColumnRail A″）、在算时一列 BREATH。规则跟 Glyph 一样：状态点只有一个，说最要紧的那件事。</span>
+    </div>
+    <div style="display: flex; gap: 56px; align-items: flex-start">
+      <sc-for list="{{rails}}" as="r" hint-placeholder-count="5">
+        <div style="display: flex; flex-direction: column; gap: 10px; width: 150px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{r.tag}}</span>
+          <div style="width: 28px; height: 300px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(19,19,19,0.94); padding: 12px 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 10px">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: {{r.fill}}; border: 1px solid {{r.ring}}; box-sizing: border-box; flex: none"></span>
+            <span class="mono" style="writing-mode: vertical-rl; font-size: 9px; color: {{r.fg}}">{{r.text}}</span>
+            <sc-if value="{{r.live}}" hint-placeholder-val="{{ false }}">
+              <span style="display: flex; flex-direction: column; gap: 2px">
+                <sc-for list="{{vwave}}" as="d" hint-placeholder-count="40">
+                  <span style="width: 2px; height: 2px; border-radius: 50%; background: #F4F4F4; opacity: {{d.o}}"></span>
+                </sc-for>
+              </span>
+            </sc-if>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{r.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 Rules and open questions -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">规矩与待定</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">全部已定 2026-12-02，按推荐。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; max-width: 960px">
+      <sc-for list="{{rules}}" as="q" hint-placeholder-count="7">
+        <div style="display: grid; grid-template-columns: 40px 200px minmax(0,1fr); gap: 16px; padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.6">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 16px; color: #B1B3B3">{{q.n}}</span>
+          <span style="color: #F4F4F4">{{q.k}}</span>
+          <span style="color: #B1B3B3">{{q.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2020}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { open: true, slow: false };
+  }
+  componentDidMount() {
+    this.t0 = Date.now();
+    this.timer = setInterval(() => this.forceUpdate(), 80);
+  }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const now = Date.now() - (this.t0 || Date.now());
+    const beat = 60000 / 96;
+    const phase = (now % (2 * beat)) / (2 * beat);
+    const mk = (n) => {
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        let d = Math.abs(i / n - phase);
+        d = Math.min(d, 1 - d);
+        out.push({ o: (0.12 + 0.88 * Math.exp(-Math.pow(d * 9, 2))).toFixed(2) });
+      }
+      return out;
+    };
+    const secs = 42 + Math.floor(now / 1000);
+    const clock = String(Math.floor(secs / 60)).padStart(2, '0') + ':' + String(secs % 60).padStart(2, '0');
+    const open = this.state.open;
+    const k = this.state.slow ? 4 : 1;
+    const SETTLE = 'cubic-bezier(0.16, 1, 0.3, 1)';
+    const LEAVE = 'cubic-bezier(0.7, 0, 0.84, 0)';
+    const half = 312 * k, quarter = 156 * k, eighth = 78 * k;
+    const px = 400; // 1 beat = 400px on the timeline
+    const bar = (what, x, w, label, solid) => ({ what, x, w, lx: x + w + 8, label, bg: solid ? 'rgba(244,244,244,0.85)' : 'transparent', bd: solid ? 'rgba(244,244,244,0.85)' : 'rgba(244,244,244,0.5)' });
+    return {
+      clock,
+      hwave: mk(60),
+      vwave: mk(40),
+      fw: open ? 400 : 28,
+      wDur: open ? half : quarter,
+      wCurve: open ? SETTLE : LEAVE,
+      contentO: open ? 1 : 0,
+      cDur: open ? quarter : eighth,
+      cDelay: open ? quarter : 0,
+      cCurve: open ? SETTLE : 'linear',
+      contentPe: open ? 'auto' : 'none',
+      railO: open ? 0 : 1,
+      railDur: open ? eighth : quarter,
+      railDelay: open ? 0 : eighth,
+      railPe: open ? 'none' : 'auto',
+      toggleLabel: open ? '收起' : '展开',
+      slowBg: this.state.slow ? '#F4F4F4' : 'transparent',
+      slowFg: this.state.slow ? '#040404' : '#F4F4F4',
+      slowBd: this.state.slow ? '#F4F4F4' : 'rgba(255,255,255,0.28)',
+      open: () => this.setState({ open: true }),
+      close: () => this.setState({ open: false }),
+      toggle: () => this.setState({ open: !this.state.open }),
+      toggleSlow: () => this.setState({ slow: !this.state.slow }),
+      ticks: [
+        { x: 0, label: '0' }, { x: 100, label: '¼' }, { x: 200, label: '½ 拍' }, { x: 400, label: '1 拍 · 625 ms' }, { x: 800, label: '2 拍' }
+      ],
+      tracks: [
+        { title: 'OPEN · 展开 · 共 ½ 拍', bars: [
+          bar('细轨淡出', 0, 50, '⅛ 拍 · 线性', false),
+          bar('宽度 28 → 400', 0, 200, '½ 拍 · SETTLE', true),
+          bar('内容淡入', 100, 100, '后 ¼ 拍 · SETTLE', true)
+        ] },
+        { title: 'CLOSE · 收起 · 共 ¼ 拍', bars: [
+          bar('内容淡出', 0, 50, '⅛ 拍 · 线性', false),
+          bar('宽度 400 → 28', 0, 100, '¼ 拍 · LEAVE', true),
+          bar('细轨淡入', 50, 100, '⅛ 起 · ¼ 拍', false)
+        ] }
+      ],
+      rails: [
+        { tag: 'IDLE · 没事', fill: 'transparent', ring: '#858787', fg: '#858787', text: 'COMPUTE', live: false, note: '空心点。什么都没在算。' },
+        { tag: 'RUNNING · 在算', fill: '#F4F4F4', ring: '#F4F4F4', fg: '#B1B3B3', text: 'COMPUTE · ' + clock, live: true, note: '实心白点、用了多久、一列 BREATH 从上往下走。' },
+        { tag: 'QUEUE · 还有排队', fill: '#F4F4F4', ring: '#F4F4F4', fg: '#B1B3B3', text: 'COMPUTE · ' + clock + ' · +2', live: true, note: '“+2”是后面还排着两个。' },
+        { tag: 'DONE · 完成', fill: '#858787', ring: '#858787', fg: '#B1B3B3', text: 'COMPUTE · → LAYER', live: false, note: '点做一次 ARRIVE 后变灰。结果已在图层表里；看过一次后回到 IDLE。' },
+        { tag: 'FAILED · 失败', fill: '#C8102E', ring: '#C8102E', fg: '#B1B3B3', text: 'COMPUTE · pRF', live: false, note: '红点（“问题”），写出是哪一个。不自己展开，等你来点。' }
+      ],
+      rules: [
+        { n: 'R1', k: '能贴就贴，不能贴才浮', v: '打开时判断一次：主窗口右边放得下 400 就贴边，放不下就浮在里面。之后不自己跳来跳去。' },
+        { n: 'R2', k: '浮着时的样子', v: '磨砂（我们自己算的背景模糊）+ 1 px 细线，不投影，离主窗口边 8 px。' },
+        { n: 'R3', k: '记住', v: '记住上次是展开还是收起；完成或失败都不会自己弹开。' },
+        { n: 'R4', k: '收起以后住哪', v: '已改：不再有计算自己的细轨，收起后回到右栏里（见 Coexist）。本板 03 的 28 宽细轨作废。' },
+        { n: '①', k: '在它下面的影像上操作时', v: '✓ 已定 A 不管，你自己收（2026-12-02）' },
+        { n: '②', k: '细轨和右栏的细轨同时出现时', v: '移到 Coexist：推荐只留一条轨，计算收起后成为右栏细轨底部的一段。' },
+        { n: '③', k: '收起的键', v: '✓ 已定 A 和打开同一个键（开关）（2026-12-02）' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
