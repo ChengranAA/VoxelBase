@@ -558,9 +558,14 @@ struct VoxelBase {
     image_rows: rows::RowLens<4>,
     /// The image card's inner width as last laid out (its rows fit it).
     image_card_w: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The header path's width as laid out (its end fades when it does
+    /// not fit).
+    crumbs_w: std::rc::Rc<std::cell::Cell<f32>>,
     /// The cursor card's readings glowing under the pointer: x, y, z,
     /// value, label (motion card `readout.glow`).
     readout_glow: [rows::Fold; 5],
+    /// The image card's full file name opening under its name (card.name).
+    name_reveal: rows::Fold,
     /// The header's layout bar opening under the pointer.
     layout_bar: rows::Fold,
     /// The image card's row details, for the open image (read once).
@@ -820,6 +825,9 @@ impl VoxelBase {
         }
         if let Some(p) = self.d3_fold.trace() {
             ui::probe_anim("d3-fold", &[("p", p)]);
+        }
+        if let Some(p) = self.name_reveal.trace() {
+            ui::probe_anim("card-name", &[("p", p)]);
         }
         if let Some(p) = self
             .readout_glow
@@ -3505,12 +3513,31 @@ impl VoxelBase {
             )
         });
         // The path, the image's name settling in when it has just arrived.
+        // Where it does not fit, its end fades into the ink instead of
+        // being cut against the grid beside it.
+        let need: f32 = parts
+            .iter()
+            .map(|p| ui::mono_width(cx, p, 11.0))
+            .sum::<f32>()
+            + n.saturating_sub(1) as f32 * (2.0 * 8.0 + ui::mono_width(cx, "/", 11.0));
+        let have = self.crumbs_w.get();
+        let clipped = have > 0.0 && need > have + 0.5;
+        let crumbs_w = self.crumbs_w.clone();
         let mut crumbs = ui::probe(div(), ui::Probe::Clip, "crumbs")
+            .relative()
             .flex()
             .items_center()
             .gap(px(8.0))
             .min_w_0()
-            .overflow_hidden();
+            .overflow_hidden()
+            .child(
+                canvas(
+                    move |bounds, _, _| crumbs_w.set(f32::from(bounds.size.width)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
         let mut at = 0usize;
         for (k, p) in parts.into_iter().enumerate() {
             if k > 0 {
@@ -3532,6 +3559,21 @@ impl VoxelBase {
                 }
                 (None, None) => ui::mono(p, 11.0).text_color(colour),
             });
+        }
+        if clipped {
+            crumbs = crumbs.child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(40.0))
+                    .bg(gpui::linear_gradient(
+                        90.0,
+                        gpui::linear_color_stop(ca(INK, 0.0), 0.0),
+                        gpui::linear_color_stop(ca(INK, 1.0), 1.0),
+                    )),
+            );
         }
         // (The title strips' runs keep redrawing while this settles.)
         ui::probe(div(), ui::Probe::Region, "workspace-header")
@@ -4773,8 +4815,10 @@ impl VoxelBase {
         const SLOTS: [f32; 4] = [16.0, 22.0, 16.0, 16.0];
         // The row under the pointer is drawn as large as its own text and
         // its detail let it, side by side within the card: its size comes
-        // from their measured widths (never beyond LIFT, smaller than at
-        // rest when the two would not fit otherwise).
+        // from their measured widths, never beyond LIFT and never below its
+        // size at rest; when the detail does not fit even then, the detail
+        // gives way (board NameRow, R1). The name row does not grow: its
+        // full name opens under it instead (NameRow A + M1).
         let mono_w = |t: &str, size: f32| ui::mono_width(cx, t, size);
         let measured = self.image_card_w.get();
         let room = if measured > 0.0 {
@@ -4790,12 +4834,32 @@ impl VoxelBase {
             mono_w(&grid, 10.0),
             mono_w("window", 10.0) + 8.0 + mono_w(&window_text, 10.0),
         ];
+        let own = [0, 1, 2, 3].map(|i| room - 10.0 - mono_w(&detail[i], 9.0));
+        let fits = [0, 1, 2, 3].map(|i| i != 1 && own[i] >= rest[i]);
         let target = [0, 1, 2, 3].map(|i| {
-            let own = room - 10.0 - mono_w(&detail[i], 9.0);
-            (own / rest[i].max(1.0)).min(1.0 + rows::LIFT)
+            if fits[i] {
+                (own[i] / rest[i].max(1.0)).min(1.0 + rows::LIFT)
+            } else {
+                1.0
+            }
         });
+        // The full file name, cut into lines that fill the card (one
+        // monospaced character is one fixed step).
+        const NAME_PX: f32 = 9.0;
+        const NAME_EM: f32 = 0.04;
+        const NAME_LINE: f32 = 13.0;
+        let step = ui::tracked_width(cx, "00", ui::MONO, NAME_PX, NAME_EM)
+            - ui::tracked_width(cx, "0", ui::MONO, NAME_PX, NAME_EM);
+        let per_line = ((room + NAME_PX * NAME_EM) / step.max(1.0)).floor().max(8.0) as usize;
+        let name_lines: Vec<String> = full
+            .chars()
+            .collect::<Vec<_>>()
+            .chunks(per_line)
+            .map(|c| c.iter().collect())
+            .collect();
+        let reveal = self.name_reveal.eased(reduced);
         let row = |i: usize, content: Div, cx: &mut Context<Self>| {
-            let d = lens.detail(i, reduced);
+            let d = if fits[i] { lens.detail(i, reduced) } else { 0.0 };
             div()
                 .id(("image-row", i))
                 .h(px(SLOTS[i]))
@@ -4816,7 +4880,12 @@ impl VoxelBase {
                     )
                 })
                 .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
-                    let changed = if *inside {
+                    let changed = if i == 1 {
+                        // The name: the rows rest; its full name opens on
+                        // the hover of the name and the full name together
+                        // (below), so moving onto it does not shut it.
+                        *inside && this.image_rows.set(None)
+                    } else if *inside {
                         this.image_rows.set(Some(i))
                     } else {
                         this.image_rows.leave(i)
@@ -4844,15 +4913,55 @@ impl VoxelBase {
                 .child(ui::mono(kind, 10.0 * s(0))),
             cx,
         );
+        // No tooltip in the card: the full name opens under the short one
+        // (board NameRow, R2).
         let r1 = row(
             1,
             div().flex().flex_initial().min_w_0().child(
-                ui::long_name("image-card-name", ui::short_name(&full), full.clone(), 38)
+                ui::probe(div(), ui::Probe::Clip, "image-card-name")
                     .flex_initial()
-                    .text_size(px(14.0 * s(1)))
-                    .text_color(c(TEXT)),
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(14.0))
+                    .text_color(c(TEXT))
+                    .child(ui::elide_middle(&ui::short_name(&full), 38)),
             ),
             cx,
+        );
+        // Room opens first (0…0.6 of the fold), the name settles into it
+        // from 4 px below (0.4…1); closing runs the other way round.
+        let room_p = (reveal / 0.6).min(1.0);
+        let text_p = ((reveal - 0.4) / 0.6).clamp(0.0, 1.0);
+        let name_h = 2.0 + NAME_LINE * name_lines.len() as f32;
+        let r1 = div()
+            .id("image-card-name-row")
+            .flex()
+            .flex_col()
+            .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                if this.name_reveal.set(*inside) {
+                    cx.notify();
+                }
+            }))
+            .child(r1)
+            .child(
+            div()
+                .id("image-card-full-name")
+                .h(px(name_h * room_p))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .pt(px(2.0 + 4.0 * (1.0 - text_p)))
+                        .opacity(text_p)
+                        .flex()
+                        .flex_col()
+                        .children(name_lines.into_iter().map(|line| {
+                            ui::tracked(line, ui::MONO, NAME_PX, NAME_EM)
+                                .h(px(NAME_LINE))
+                                .text_color(c(TEXT_3))
+                        })),
+                ),
         );
         let r2 = row(
             2,
@@ -5977,6 +6086,7 @@ impl Render for VoxelBase {
         if (self.image_rows.moving()
             || self.layout_bar.moving()
             || self.d3_fold.moving()
+            || self.name_reveal.moving()
             || self.readout_glow.iter().any(|g| g.moving())
             || swapping)
             && !self.motion.reduced
@@ -7639,10 +7749,13 @@ fn main() -> ExitCode {
                             brush_scale_hover: ui::DotHover::default(),
                             image_rows: rows::RowLens::default(),
                             image_card_w: std::rc::Rc::new(std::cell::Cell::new(0.0)),
+                            crumbs_w: std::rc::Rc::new(std::cell::Cell::new(0.0)),
                             readout_glow: std::array::from_fn(|_| {
                                 rows::Fold::new(&vb_app::motion::READOUT_GLOW)
                             }),
                             layout_bar: rows::Fold::new(&vb_app::motion::LAYOUT_BAR),
+                            name_reveal: rows::Fold::new(&vb_app::motion::CARD_NAME)
+                                .closing_faster(0.6),
                             image_detail: Default::default(),
                             brush_scale_drag: None,
                             compact: compact::Compact::default(),

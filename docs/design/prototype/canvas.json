@@ -513,6 +513,14 @@
       "h": 1900,
       "title": "Mosaic · 像看胶片一样看一整个序列（定稿：01 A、02 B、03 B、04 A、05 A，已实现）",
       "is_interactive": true
+    },
+    "NameRow.dc.html": {
+      "x": 32000,
+      "y": 18560,
+      "w": 1440,
+      "h": 1660,
+      "title": "NameRow · 名字行悬停（定稿：A 下方展开 + M1 让位后落下 + R1、R2（仅读数卡），已实现）",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -674,7 +682,8 @@
     "FolderRows.dc.html",
     "Folders.dc.html",
     "D3Reveal.dc.html",
-    "Mosaic.dc.html"
+    "Mosaic.dc.html",
+    "NameRow.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

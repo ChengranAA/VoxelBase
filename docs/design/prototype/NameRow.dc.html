@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>NameRow</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1660px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 28px">
+<style>
+  .cap { font-family: 'Geist Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: #858787; line-height:1.5 }
+  .tag { font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.1em; color: #F4F4F4; }
+  .card { display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 8px; background: #0A0A0A; border: 1px solid rgba(255,255,255,0.10); }
+  .card.rec { border-color: rgba(255,255,255,0.35); }
+  .note { font-size: 12px; line-height: 1.6; color: #B1B3B3; }
+  .stage { border-radius: 6px; background: #000; border: 1px solid rgba(255,255,255,0.08); padding: 26px 0; display:flex; justify-content:center; min-height: 190px; align-items:flex-start }
+  .row3 { display:grid; grid-template-columns: repeat(3, 1fr); gap: 20px }
+  .row4 { display:grid; grid-template-columns: repeat(4, 1fr); gap: 20px }
+  h2 { font-family:'Geist Mono',monospace; font-weight:400; font-size:13px; letter-spacing:.1em; color:#F4F4F4; margin:0 }
+  h1 { font-weight:500; font-size:26px; margin:0 }
+
+  .ic { position:relative; width:268px; padding:16px; border-radius:8px; border:1px solid rgba(255,255,255,.10); background:#040404; display:flex; flex-direction:column; gap:6px }
+  .ic .m { font-family:'Geist Mono',monospace; font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:#858787; height:16px; display:flex; align-items:center }
+  .ic .m.dim { color:#B1B3B3 } .ic .m b { font-weight:400; color:#B1B3B3; margin-left:8px }
+  .ic .nm { font-size:14px; color:#F4F4F4; min-height:22px; display:flex; align-items:center; white-space:nowrap; overflow:hidden }
+  .ic .full { font-family:'Geist Mono',monospace; font-size:9px; letter-spacing:.04em; line-height:14px; color:#9B9D9D; word-break:break-all }
+  .ic .full.static { margin:-2px 0 4px }
+  .tipbad { position:absolute; left:-34px; top:50px; background:#F4F4F4; color:#040404; border-radius:6px; padding:7px 10px; font-family:'Geist Mono',monospace; font-size:10px; letter-spacing:.08em }
+  .ptr { position:absolute; right:22px; top:58px; width:10px; height:10px; border-radius:50%; border:1.5px solid #F4F4F4; opacity:0 }
+
+  /* 5 s loop: rest → pointer arrives at 12 % → stays → leaves at 60 %.
+     One beat (625 ms) = 12.5 %. SETTLE ½ beat = 6.25 %, LEAVE ¼ = 3.1 %, GLIDE ⅜ = 4.7 %. */
+  .loop .ptr { animation: ptr 5s infinite }
+  @keyframes ptr { 0%,9%{opacity:0;transform:translate(18px,10px)} 12%,60%{opacity:1;transform:none} 63%,100%{opacity:0;transform:translate(18px,10px)} }
+
+  .fullwrap { overflow:hidden; height:0; margin-top:-6px }
+  .loop .fullwrap { animation: grow 5s infinite }
+  @keyframes grow {
+    0%,12% { height:0; margin-top:-6px; animation-timing-function: cubic-bezier(.16,1,.3,1) }
+    18.25%,63.1% { height:32px; margin-top:-2px; animation-timing-function: cubic-bezier(.65,0,.35,1) }
+    67.8%,100% { height:0; margin-top:-6px } }
+
+  /* M1: the full name settles in a quarter beat after the room opens */
+  .m1 .full { animation: m1in 5s infinite }
+  @keyframes m1in {
+    0%,15.1% { opacity:0; transform:translateY(4px); animation-timing-function: cubic-bezier(.16,1,.3,1) }
+    21.4%,60% { opacity:1; transform:none; animation-timing-function: cubic-bezier(.7,0,.84,0) }
+    63.1%,100% { opacity:0; transform:none } }
+
+  /* M2: each character comes up from a dim dot to paper white, 6 ms apart
+     (70 characters ≈ ⅔ beat); leaving, the line goes at once. */
+  .m2 .full { animation: m2line 5s infinite }
+  @keyframes m2line { 0%,60% { opacity:1; animation-timing-function: cubic-bezier(.7,0,.84,0) } 63.1%,99% { opacity:0 } 100% { opacity:1 } }
+  .m2 .ch { opacity:0; animation: m2ch 5s infinite; animation-delay: calc(var(--i) * 6ms) }
+  @keyframes m2ch {
+    0%,14% { opacity:0; color:#585A5A; text-shadow:none }
+    15.5% { opacity:1; color:#585A5A }
+    18.5% { opacity:1; color:#F4F4F4; text-shadow:0 0 6px rgba(244,244,244,.35) }
+    24%,99% { opacity:1; color:#9B9D9D; text-shadow:none }
+    100% { opacity:0 } }
+
+  /* M3: the short name rolls up and the full name rolls in under it,
+     like a departure board; the row grows from one line to two (GLIDE). */
+  .roll { overflow:hidden; height:22px; width:100%; white-space:normal }
+  .m3 .roll { animation: rollh 5s infinite }
+  @keyframes rollh {
+    0%,12% { height:22px; animation-timing-function: cubic-bezier(.65,0,.35,1) }
+    16.7%,60% { height:38px; animation-timing-function: cubic-bezier(.65,0,.35,1) }
+    64.7%,100% { height:22px } }
+  .roll .s1 { height:22px; line-height:22px }
+  .roll .s2 { font-family:'Geist Mono',monospace; font-size:10px; letter-spacing:.04em; line-height:19px; color:#F4F4F4; white-space:normal; word-break:break-all }
+  .m3 .stack { animation: roll 5s infinite }
+  @keyframes roll {
+    0%,12% { transform:translateY(0); animation-timing-function: cubic-bezier(.65,0,.35,1) }
+    16.7%,60% { transform:translateY(-22px); animation-timing-function: cubic-bezier(.65,0,.35,1) }
+    64.7%,100% { transform:translateY(0) } }
+  .m3 .s1 { animation: s1 5s infinite }
+  @keyframes s1 { 0%,12%{opacity:1} 15%,61%{opacity:0} 64.7%,100%{opacity:1} }
+
+  @media (prefers-reduced-motion: reduce) { .loop * { animation: none !important } }
+</style>
+
+<div style="display:flex;flex-direction:column;gap:8px">
+  <div class="cap">NAMEROW · 图像卡 · 2026-12-02</div>
+  <h1>名字行：悬停时怎样看见完整文件名</h1>
+  <div class="note" style="max-width:900px">现在悬停名字行，同一个名字出现三次：放大不下去反而缩小的短名、被截断的等宽全名、伸出卡片的白色浮窗。三种字号，没有一个是完整的。这张板先定布局（01），再定动效（02），最后是两条通用规则（03）。</div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:14px">
+  <h2>00 / 现在</h2>
+  <div class="row3">
+    <div class="card"><div class="stage"><div class="ic" style="position:relative">
+  <div class="m">image · zstat1</div>
+  <div class="nm" style="display:flex;gap:10px;align-items:center;white-space:nowrap;overflow:visible"><span style="font-size:10px">task-rest_acq-pref…ssFiltering_zstat</span><span class="m" style="font-size:9px;color:#858787">sub-01_ses-1_t…_zstat1.nii.gz</span></div>
+  <div class="tipbad">…g_zstat1.nii.gz</div>
+  <div class="m dim">0.75 mm · 64×64×38</div>
+  <div class="m dim">window <b>-6 … 6</b></div>
+</div></div>
+      <div class="note">悬停后：短名被挤到 10 px（行放大的倍率算出来小于 1），右边等宽全名中间省略，左边浮窗从卡片外伸进来。</div></div>
+  </div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:14px">
+  <h2>01 / 布局</h2>
+  <div class="row3">
+    <div class="card rec"><div class="tag">A · 全名在下面展开（推荐）</div><div class="stage"><div class="ic ">
+  <div class="m">image · zstat1</div>
+  <div class="nm"><span>task-rest_acq-prefrontal…zstat1</span></div>
+  <div class="full static">sub-01_ses-1_task-rest_acq-prefrontal_bold_hpssFiltering_zstat1.nii.gz</div>
+  <div class="m dim">0.75 mm · 64×64×38</div>
+  <div class="m dim">window <b>-6 … 6</b></div>
+  <i class="ptr"></i>
+</div></div>
+      <div class="note">短名不动、不放大。完整文件名用等宽小字在它下面展开一到两行，下面各行让出位置。名字只出现两次，各司其职：短名是“这是什么”，全名是“它叫什么”。</div></div>
+    <div class="card"><div class="tag">B · 原地换成全名</div><div class="stage"><div class="ic ">
+  <div class="m">image · zstat1</div>
+  <div class="nm"><span style="white-space:normal;word-break:break-all;line-height:20px">sub-01_ses-1_task-rest_acq-prefrontal_bold_hpssFiltering_zstat1.nii.gz</span></div>
+  
+  <div class="m dim">0.75 mm · 64×64×38</div>
+  <div class="m dim">window <b>-6 … 6</b></div>
+  <i class="ptr"></i>
+</div></div>
+      <div class="note">短名就地换成完整文件名，同一字号，折成两行。少一行字，但 14 px 的长文件名很重，卡片高度跳得也多。</div></div>
+    <div class="card"><div class="tag">C · 名字行不响应</div><div class="stage"><div class="ic ">
+  <div class="m">image · zstat1</div>
+  <div class="nm"><span>task-rest_acq-prefrontal…zstat1</span></div>
+  
+  <div class="m dim">0.75 mm · 64×64×38</div>
+  <div class="m dim">window <b>-6 … 6</b></div>
+  <i class="ptr"></i>
+</div></div>
+      <div class="note">悬停名字行什么都不发生；全名只在点开卡片后的详情页里。最安静，但要看全名多一步。</div></div>
+  </div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:14px">
+  <h2>02 / 动效（按 A；循环播放：指针进入 → 停留 → 离开）</h2>
+  <div class="row3">
+    <div class="card"><div class="tag">M1 · 让位后落下</div><div class="stage"><div class="ic loop m1">
+  <div class="m">image · zstat1</div>
+  <div class="nm"><span>task-rest_acq-prefrontal…zstat1</span></div>
+  <div class="fullwrap"><div class="full">sub-01_ses-1_task-rest_acq-prefrontal_bold_hpssFiltering_zstat1.nii.gz</div></div>
+  <div class="m dim">0.75 mm · 64×64×38</div>
+  <div class="m dim">window <b>-6 … 6</b></div>
+  <i class="ptr"></i>
+</div></div>
+      <div class="note">先让出位置（SETTLE ½ 拍），¼ 拍后全名从下方 4 px 淡入落定。离开时全名 ¼ 拍淡出（LEAVE），再收起高度（GLIDE）。最安静。</div></div>
+    <div class="card rec"><div class="tag">M2 · 逐字点亮（推荐）</div><div class="stage"><div class="ic loop m2">
+  <div class="m">image · zstat1</div>
+  <div class="nm"><span>task-rest_acq-prefrontal…zstat1</span></div>
+  <div class="fullwrap"><div class="full"><span class="ch" style="--i:0">s</span><span class="ch" style="--i:1">u</span><span class="ch" style="--i:2">b</span><span class="ch" style="--i:3">-</span><span class="ch" style="--i:4">0</span><span class="ch" style="--i:5">1</span><span class="ch" style="--i:6">_</span><span class="ch" style="--i:7">s</span><span class="ch" style="--i:8">e</span><span class="ch" style="--i:9">s</span><span class="ch" style="--i:10">-</span><span class="ch" style="--i:11">1</span><span class="ch" style="--i:12">_</span><span class="ch" style="--i:13">t</span><span class="ch" style="--i:14">a</span><span class="ch" style="--i:15">s</span><span class="ch" style="--i:16">k</span><span class="ch" style="--i:17">-</span><span class="ch" style="--i:18">r</span><span class="ch" style="--i:19">e</span><span class="ch" style="--i:20">s</span><span class="ch" style="--i:21">t</span><span class="ch" style="--i:22">_</span><span class="ch" style="--i:23">a</span><span class="ch" style="--i:24">c</span><span class="ch" style="--i:25">q</span><span class="ch" style="--i:26">-</span><span class="ch" style="--i:27">p</span><span class="ch" style="--i:28">r</span><span class="ch" style="--i:29">e</span><span class="ch" style="--i:30">f</span><span class="ch" style="--i:31">r</span><span class="ch" style="--i:32">o</span><span class="ch" style="--i:33">n</span><span class="ch" style="--i:34">t</span><span class="ch" style="--i:35">a</span><span class="ch" style="--i:36">l</span><span class="ch" style="--i:37">_</span><span class="ch" style="--i:38">b</span><span class="ch" style="--i:39">o</span><span class="ch" style="--i:40">l</span><span class="ch" style="--i:41">d</span><span class="ch" style="--i:42">_</span><span class="ch" style="--i:43">h</span><span class="ch" style="--i:44">p</span><span class="ch" style="--i:45">s</span><span class="ch" style="--i:46">s</span><span class="ch" style="--i:47">F</span><span class="ch" style="--i:48">i</span><span class="ch" style="--i:49">l</span><span class="ch" style="--i:50">t</span><span class="ch" style="--i:51">e</span><span class="ch" style="--i:52">r</span><span class="ch" style="--i:53">i</span><span class="ch" style="--i:54">n</span><span class="ch" style="--i:55">g</span><span class="ch" style="--i:56">_</span><span class="ch" style="--i:57">z</span><span class="ch" style="--i:58">s</span><span class="ch" style="--i:59">t</span><span class="ch" style="--i:60">a</span><span class="ch" style="--i:61">t</span><span class="ch" style="--i:62">1</span><span class="ch" style="--i:63">.</span><span class="ch" style="--i:64">n</span><span class="ch" style="--i:65">i</span><span class="ch" style="--i:66">i</span><span class="ch" style="--i:67">.</span><span class="ch" style="--i:68">g</span><span class="ch" style="--i:69">z</span></div></div>
+  <div class="m dim">0.75 mm · 64×64×38</div>
+  <div class="m dim">window <b>-6 … 6</b></div>
+  <i class="ptr"></i>
+</div></div>
+      <div class="note">让出位置的同时，全名一个字一个字从暗点亮起、短暂发亮后回到灰色，字与字相隔 6 ms，整行约 ⅔ 拍。像点阵屏刷新，是这门语言里“信息出现”的样子。离开时整行一起 ¼ 拍淡出，不倒放。</div></div>
+    <div class="card"><div class="tag">M3 · 翻牌</div><div class="stage"><div class="ic loop m3">
+  <div class="m">image · zstat1</div>
+  <div class="nm"><div class="roll"><div class="stack"><div class="s1">task-rest_acq-prefrontal…zstat1</div><div class="s2">sub-01_ses-1_task-rest_acq-prefrontal_bold_hpssFiltering_zstat1.nii.gz</div></div></div></div>
+  
+  <div class="m dim">0.75 mm · 64×64×38</div>
+  <div class="m dim">window <b>-6 … 6</b></div>
+  <i class="ptr"></i>
+</div></div>
+      <div class="note">短名向上翻走，全名从下面翻进来，行高从一行长到两行（GLIDE ⅜ 拍）。像车站翻牌，动感最强，但短名会离开，悬停时就看不到“这是什么”。</div></div>
+  </div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:14px">
+  <h2>03 / 两条规则（所有卡片的行放大）</h2>
+  <div class="row3">
+    <div class="card"><div class="tag">R1 · 字只会变大，不会变小</div>
+      <div class="note">行放大时，主文字最小就是平时的大小。旁边的细节放不下，就让细节让位（不显示），而不是把主文字缩小。现在名字行被缩到 10 px，就是这条没守住。</div></div>
+    <div class="card"><div class="tag">R2 · 卡片里不弹浮窗</div>
+      <div class="note">读数卡里的长名字不再用浮窗显示全文（ui::long_name 在卡片里不带 tooltip）；全文由行自己展开。浮窗只留给图标按钮的名字和键位。</div></div>
+    <div class="card"><div class="tag">节拍</div>
+      <div class="note">进入：½ 拍让位 + ⅔ 拍逐字（重叠，总长不到 1 拍）。离开：¼ 拍淡出 + ⅜ 拍收起。任何输入都让动画直接跳到终点；“减少动效”时直接显示终点。</div></div>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1660}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

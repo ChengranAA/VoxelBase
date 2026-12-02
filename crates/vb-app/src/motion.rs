@@ -486,6 +486,18 @@ pub const D3_FOLD: Spec = Spec {
     trigger: "3D turned on or off (S, or the switch on the 3D card)",
 };
 
+pub const CARD_NAME: Spec = Spec {
+    id: "card.name",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: SETTLE.beats,
+    looping: false,
+    props: "image card: room for the full file name opens under the name (first 0.6), then the name o 0>1, dy 4>0 px (from 0.4); closing faster, the name first",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "pointer over the image card's name (board NameRow, A + M1)",
+};
+
 pub const READOUT_GLOW: Spec = Spec {
     id: "readout.glow",
     role: Role::Respond,
@@ -531,6 +543,7 @@ pub const CATALOG: &[Spec] = &[
     SWAP_GLIDE,
     SWAP_RETURN,
     D3_FOLD,
+    CARD_NAME,
     READOUT_GLOW,
 ];
 
