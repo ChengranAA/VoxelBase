@@ -786,6 +786,11 @@ impl App {
         self.xdotool(&["click", "1"]);
     }
 
+    fn double_click(&self, x: f32, y: f32) {
+        self.move_to(x, y);
+        self.xdotool(&["click", "--repeat", "2", "--delay", "60", "1"]);
+    }
+
     /// `n` wheel steps down over (x, y).
     fn wheel_down(&self, x: f32, y: f32, n: u32) {
         self.move_to(x, y);
@@ -2071,6 +2076,7 @@ fn a_bids_folder_and_a_4d_run() {
         }
         // The segmentation dropdown under the open image (Picks 01):
         // candidates, LOAD and NEW; no "none" row.
+        open_subs(&app);
         if let Some(b) = app.settle().button("seg-pick").map(|p| p.b) {
             let (x, y) = b.centre();
             let m = app.after(|a| {
@@ -3420,6 +3426,19 @@ fn gallery() {
     }
 }
 
+/// Unfold the open row's sub-rows (SEG, coverage), folded by default
+/// (FilesPicks P3 A), unless they already show.
+fn open_subs(app: &App) {
+    let d = app.settle();
+    if d.button("seg-pick").is_some() {
+        return;
+    }
+    if let Some(b) = d.button("file-subs").map(|p| p.b) {
+        let (x, y) = b.centre();
+        app.after(|a| a.click(x, y));
+    }
+}
+
 /// The navigator's switches for what is laid on (board "Implicit"), in
 /// the order a test clicks them.
 const LAID: [&str; 5] = [
@@ -3460,6 +3479,34 @@ fn real_variants() {
             a.rest();
         });
         problems.extend(lint(&d, &format!("{ctx} · navigator")));
+        // For a person: the BIDS tree of many sources (VB_GALLERY).
+        if let Some(out) = std::env::var_os("VB_GALLERY").map(PathBuf::from) {
+            let _ = std::fs::create_dir_all(&out);
+            app.capture()
+                .save_png(out.join(format!("variants-{}x{}-{lang}.png", size.0, size.1)))
+                .unwrap();
+            // A row under the pointer: calm, its whole name in the tip.
+            let row = app
+                .settle()
+                .of("Button")
+                .filter(|p| {
+                    p.id.strip_prefix("file-")
+                        .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
+                })
+                .nth(1)
+                .map(|p| p.b);
+            if let Some(b) = row {
+                // Over the name (the tip answers only there).
+                let (x, y) = (b.x + 34.0, b.y + 16.0);
+                app.after(|a| a.move_to(x, y));
+                std::thread::sleep(Duration::from_millis(1200));
+                app.settle();
+                app.capture()
+                    .save_png(out.join(format!("variants-hover-{lang}.png")))
+                    .unwrap();
+            }
+        }
+        open_subs(&app);
         for id in LAID {
             // What can be laid on depends on the image the folder opened.
             let Some(b) = app.settle().button(id).map(|p| p.b) else {
@@ -3626,6 +3673,7 @@ fn walkthrough() {
             click(&app, r);
             app.after(|a| a.rest());
             save(&app, "anatomy-opened");
+            open_subs(&app);
             if let Some(b) = app.settle().button("laid-coverage").map(|p| p.b) {
                 click(&app, b);
                 save(&app, "coverage");
@@ -4237,6 +4285,8 @@ fn folders_gallery() {
     let qa = dir.join("format-qa");
     for f in [
         "T1w.nii.gz",
+        // A long name: it wraps after _ - . (FilesPicks P1 A).
+        "sub-03_ses-01_acq-mprage_run-02_desc-preproc_T1w.nii.gz",
         "compression/raw/raw_t1.nii.gz",
         "compression/rle/rle_t1.nii.gz",
         "reference/ax/axasc35/ax_t1.nii.gz",
@@ -4253,6 +4303,21 @@ fn folders_gallery() {
         let p = other.join(f);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         vb_core::nifti::write_volume(&p, &img).unwrap();
+    }
+    // A BIDS dataset: its head is a card under the study's name (P6 A).
+    let bids = dir.join("ds-gallery");
+    std::fs::create_dir_all(&bids).unwrap();
+    std::fs::write(
+        bids.join("dataset_description.json"),
+        r#"{"Name": "A high resolution 7-Tesla resting-state fMRI test-retest dataset with cognitive and physiological measures", "BIDSVersion": "1.8.0"}"#,
+    )
+    .unwrap();
+    for sub in ["01", "02", "03"] {
+        for ses in ["1", "2"] {
+            let p = bids.join(format!("sub-{sub}/ses-{ses}/anat/sub-{sub}_ses-{ses}_T1w.nii.gz"));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            vb_core::nifti::write_volume(&p, &img).unwrap();
+        }
     }
     for lang in ["zh", "en"] {
         let run = scratch_lang(&format!("gallery-folders-run-{lang}"), lang);
@@ -4272,7 +4337,7 @@ fn folders_gallery() {
             if app.settle().button("folder-1").is_some() {
                 break;
             }
-            if app.settle().button("nav-add-folder").is_none() {
+            if app.settle().button("nav-add").is_none() {
                 app.after(|a| a.key("grave"));
             }
         }
@@ -4284,13 +4349,96 @@ fn folders_gallery() {
                 app.after(|a| a.click(x, y));
             }
         };
-        open(&app, "grp-dicom");
-        open(&app, "grp-compression");
+        open(&app, "grp-fold-dicom");
+        open(&app, "grp-fold-compression");
         save(&app, "folders-tree");
-        open(&app, "folder-1");
+        // The open row's sub-rows, folded by default (P3 A), unfolded.
+        open(&app, "file-subs");
+        save(&app, "folders-subs");
+        open(&app, "file-subs");
+        open(&app, "folder-fold-1");
         save(&app, "folders-folded");
+        // Into a subfolder by a double click on its name, and back (02″
+        // A).
+        if let Some(b) = app.settle().button("grp-title-dicom").map(|p| p.b) {
+            let (x, y) = b.centre();
+            app.after(|a| a.double_click(x, y));
+        }
+        save(&app, "folders-inside");
+        open(&app, "nav-back");
         open(&app, "folder-unload-1");
         save(&app, "folders-unloaded");
+        drop(app);
+        let run = scratch_lang(&format!("gallery-folders-bids-{lang}"), lang);
+        let app = App::launch((1440, 900), &[bids.to_str().unwrap()], &run);
+        for _ in 0..20 {
+            if app.settle().button("folder-0").is_some() {
+                break;
+            }
+            app.after(|a| a.key("grave"));
+        }
+        save(&app, "folders-bids");
+        open(&app, "folder-fold-0");
+        save(&app, "folders-bids-folded");
+        open(&app, "folder-fold-0");
+        // The desk (FilesPicks P4 A, P4′ A, P5 A): the same file from
+        // every subject on it, its map at the top of FILES; a double
+        // click on a block shows that item alone in four views, Esc
+        // goes back.
+        let more = app
+            .settle()
+            .of("Button")
+            .find(|p| p.id.starts_with("file-more-"))
+            .map(|p| p.b);
+        if let Some(b) = more {
+            let (x, y) = b.centre();
+            app.after(|a| a.click(x, y));
+            open(&app, "fm-subjects");
+            for _ in 0..20 {
+                if app.settle().button("desk-1").is_some() {
+                    break;
+                }
+            }
+            save(&app, "desk-side");
+            if let Some(b) = app.settle().button("desk-1").map(|p| p.b) {
+                let (x, y) = b.centre();
+                app.after(|a| a.double_click(x, y));
+                save(&app, "desk-quad");
+                app.after(|a| a.key("Escape"));
+                save(&app, "desk-back");
+            }
+            // DeskAdd 02 A: ⌘A picks every image the list shows; the bar
+            // replaces the foot. Esc lets them go.
+            app.after(|a| a.key("ctrl+a"));
+            save(&app, "desk-picks");
+            app.after(|a| a.key("Escape"));
+            // 02 B: a row dragged onto ON SCREEN joins the desk; on the way
+            // the map holds a slot for it.
+            let d = app.settle();
+            let row = d
+                .of("Button")
+                .filter(|p| {
+                    p.id.strip_prefix("file-")
+                        .is_some_and(|t| t.chars().all(|c| c.is_ascii_digit()))
+                })
+                .last()
+                .map(|p| p.b);
+            let target = d.button("desk-0").map(|p| p.b);
+            if let (Some(row), Some(to)) = (row, target) {
+                let from = (row.x + 40.0, row.centre().1);
+                let to = to.centre();
+                app.move_to(from.0, from.1);
+                app.xdotool(&["mousedown", "1"]);
+                for k in 1..=10 {
+                    let t = k as f32 / 10.0;
+                    app.move_to(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                }
+                std::thread::sleep(Duration::from_millis(900));
+                save(&app, "desk-drag");
+                app.xdotool(&["mouseup", "1"]);
+                save(&app, "desk-dropped");
+            }
+        }
         drop(app);
     }
 }

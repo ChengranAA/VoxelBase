@@ -1174,6 +1174,61 @@ impl gpui::Render for Tip {
     }
 }
 
+/// A name in pieces a line may break between: after `_`, `-`, `.` or a
+/// space.
+fn name_pieces(name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for ch in name.chars() {
+        cur.push(ch);
+        if matches!(ch, '_' | '-' | '.' | ' ') {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// A paper tooltip for a whole name (a folded folder's head, a file
+/// row): body text in its own case, wrapping in a fixed measure, over
+/// its place in small mono when given.
+pub struct NameTip(pub SharedString, pub SharedString);
+
+impl gpui::Render for NameTip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        probe(div(), Probe::Tip, "tip")
+            .w(px(260.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .rounded(px(4.0))
+            .bg(c(TEXT))
+            .text_color(c(INK))
+            // Breaks after _ - . and spaces, so a file name wraps too.
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .children(name_pieces(&self.0).into_iter().map(|p| div().flex_none().child(p))),
+            )
+            .when(!self.1.is_empty(), |d| {
+                d.child(
+                    mono(self.1.clone(), 9.0)
+                        .opacity(0.6)
+                        .overflow_hidden()
+                        .whitespace_nowrap(),
+                )
+            })
+            .overflow_hidden()
+    }
+}
+
 /// The ink ground with a faint 24 px dot grid (drawn, not an image).
 /// `drift` (seconds of idleness) lets every dot breathe on its own seeded
 /// phase, 8 beats a cycle, between 60 % and 140 % of its brightness.

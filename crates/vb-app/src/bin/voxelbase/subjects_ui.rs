@@ -28,7 +28,7 @@ impl VoxelBase {
 
     /// The cell's name: the subject (and session), or the file for one
     /// that is not a subject's.
-    fn cell_name(e: &vb_app::files::Entry, with_file: bool) -> String {
+    pub(crate) fn cell_name(e: &vb_app::files::Entry, with_file: bool) -> String {
         let mut n = if e.subject.is_empty() {
             e.name.stem.clone()
         } else {
@@ -75,51 +75,6 @@ impl VoxelBase {
         self.subjects_changed(cx);
     }
 
-    /// ⌘-click on a navigator row: the file joins the grid (starting one
-    /// with the open image) or leaves it. Returns whether it was handled.
-    pub(crate) fn subjects_pick(&mut self, i: usize, cx: &mut Context<Self>) -> bool {
-        let Some(e) = self
-            .nav
-            .ws
-            .as_ref()
-            .and_then(|ws| ws.images.get(i))
-            .cloned()
-        else {
-            return false;
-        };
-        if !e.class.opens() || e.class == vb_app::files::Class::Series4d && e.dicom.is_some() {
-            return false;
-        }
-        if self.viewer.subjects.is_none() {
-            let Some(open) = self.image_path.clone() else {
-                return false;
-            };
-            if open == e.path {
-                return true;
-            }
-            let ws = self.nav.ws.as_ref().unwrap();
-            let name = ws.images.iter().find(|x| x.path == open).map_or_else(
-                || {
-                    open.file_name()
-                        .map_or_else(String::new, |n| n.to_string_lossy().to_string())
-                },
-                |x| Self::cell_name(x, true),
-            );
-            let first = Cell::open(name, open.clone(), self.viewer.image.clone());
-            self.viewer.subjects = Some(Subjects::new(vec![first], open, &*self.viewer.image));
-        }
-        let name = Self::cell_name(&e, true);
-        if let Some(s) = &mut self.viewer.subjects {
-            s.shown = true;
-            s.toggle(name, &e);
-            if s.cells.is_empty() {
-                self.viewer.subjects = None;
-            }
-        }
-        self.subjects_changed(cx);
-        true
-    }
-
     /// Leave the grid for another layout (kept for the SUBJECTS glyph).
     pub(crate) fn subjects_leave(&mut self) -> bool {
         match &mut self.viewer.subjects {
@@ -146,7 +101,7 @@ impl VoxelBase {
         self.subjects_changed(cx);
     }
 
-    fn subjects_changed(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn subjects_changed(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
         self.surface_dirty = true;
         cx.notify();
@@ -202,16 +157,16 @@ impl VoxelBase {
                         .hover(|st| st.text_color(c_(TEXT))),
                 )
                 .child(state)
+                // A click makes it the focus (the image edited), a double
+                // click shows it alone in four views, ⌘-click takes it off
+                // (FilesPicks P5 A).
                 .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                    if let Some(s) = &mut this.viewer.subjects {
-                        if ev.modifiers().platform {
-                            s.remove(i);
-                            if s.cells.is_empty() {
-                                this.viewer.subjects = None;
-                            }
-                        } else {
-                            s.focus = if s.focus == Some(i) { None } else { Some(i) };
-                        }
+                    if ev.modifiers().platform {
+                        this.desk_take_off(i, cx);
+                    } else if ev.click_count() >= 2 {
+                        this.desk_enter(i, cx);
+                    } else {
+                        this.desk_focus(i, cx);
                     }
                     this.subjects_changed(cx);
                 }));

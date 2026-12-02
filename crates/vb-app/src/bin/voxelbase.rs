@@ -17,6 +17,8 @@ mod corr_ui;
 mod depth_ui;
 #[path = "voxelbase/dot_preview.rs"]
 mod dot_preview;
+#[path = "voxelbase/desk.rs"]
+mod desk;
 #[path = "voxelbase/drawer.rs"]
 mod drawer;
 #[path = "voxelbase/file_menu.rs"]
@@ -405,6 +407,9 @@ struct VoxelBase {
     /// (undo, redo) depth at the last save: anything else is unsaved.
     saved_at: (usize, usize),
     saved_tip: Option<vb_app::OpId>,
+    /// One item of the desk shown alone in four views by a double click
+    /// (FilesPicks P5 A); Esc or another double click goes back.
+    desk_in: bool,
     saved_table: vb_app::LabelTable,
     /// Feedback toast and its serial (to restart the animation / timer).
     toast: Option<(String, bool, u64)>,
@@ -569,6 +574,10 @@ struct VoxelBase {
     /// The inspector column folded to its rail (1) or open (0), this
     /// window's own (board Column A, motion card `column.fold`).
     column: rows::Fold,
+    /// FILES stepping into a folder or out of it (folder.step), and where
+    /// it was last drawn.
+    folder_step: rows::Step,
+    folder_seen: Option<(PathBuf, Option<String>)>,
     /// The fold handle's dot glowing under the pointer (`column.handle`).
     column_handle: rows::Fold,
     /// The header's layout bar opening under the pointer.
@@ -1169,6 +1178,8 @@ impl VoxelBase {
                 self.saved_at = (self.viewer.seg.undo_depth(), self.viewer.seg.redo_depth());
                 self.saved_tip = self.viewer.seg.undo_tip();
                 self.saved_table = self.viewer.seg.table.clone();
+                // Its progress dot turns from red to white (P2 A).
+                self.nav.saved_pulse = Some(clock::Instant::now());
                 // Statuses change, and the saved file is now the one loaded.
                 self.labels_path = Some(self.save_path.clone());
                 let dicom = self.current_entry().is_some_and(|i| {
@@ -1263,11 +1274,35 @@ impl VoxelBase {
         {
             return true;
         }
+        // Rows picked (DeskAdd 02 A): ↵ puts them on screen, Esc lets
+        // them go.
+        if !self.nav.picked.is_empty() && !e.keystroke.modifiers.platform {
+            match e.keystroke.key.as_str() {
+                "enter" => {
+                    self.pick_place(false, cx);
+                    return true;
+                }
+                "escape" => {
+                    self.pick_clear();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if e.keystroke.key == "escape" && self.desk_back(cx) {
+            return true;
+        }
         if self.fourd_key(e, cx) {
             return true;
         }
         let m = &e.keystroke.modifiers;
         match (m.control || m.platform, e.keystroke.key.as_str()) {
+            // ⌘A with the list open: pick every image it shows (DeskAdd
+            // 02 A), e.g. after filtering for T1w.
+            (true, "a") if self.nav.open && self.nav.ws.is_some() && !m.shift => {
+                self.pick_all();
+                return true;
+            }
             (true, "k") => {
                 self.palette = Some(palette::Palette {
                     query: String::new(),
@@ -2784,6 +2819,15 @@ impl VoxelBase {
 
     /// Keys while the navigator's filter has the keyboard.
     fn filter_key(&mut self, e: &KeyDownEvent) -> bool {
+        // Out of a folder walked into (board FilesPanel 02″ A).
+        if self.nav.open
+            && e.keystroke.key == "escape"
+            && !self.nav.filtering
+            && self.nav.query.is_empty()
+            && self.nav.inside.take().is_some()
+        {
+            return true;
+        }
         if self.nav.open
             && e.keystroke.key == "escape"
             && (self.nav.filtering || !self.nav.query.is_empty())
@@ -4439,10 +4483,13 @@ impl VoxelBase {
             .then(|| v.label_table().get(e.label).map(|info| info.color))
             .flatten();
         let w = v.cursor;
+        // Each reading with the widest number it usually takes: its slot
+        // is at least that long, so the rail does not jump as the numbers
+        // change.
         let mut readings = vec![
-            ("X", format!("{:.2}", w[0])),
-            ("Y", format!("{:.2}", w[1])),
-            ("Z", format!("{:.2}", w[2])),
+            ("X", format!("{:.2}", w[0]), "-000.00"),
+            ("Y", format!("{:.2}", w[1]), "-000.00"),
+            ("Z", format!("{:.2}", w[2]), "-000.00"),
         ];
         if !v.mesh_only
             && let Some(p) = v.cursor_voxel()
@@ -4455,21 +4502,34 @@ impl VoxelBase {
                 } else {
                     format!("{value:.3}")
                 },
+                "-00.000",
             ));
         }
-        let turned = |runs: &[(&str, Ink)]| {
-            let rows = ui::turned_rows(runs);
-            let n = rows.len();
-            (ui::field(DotField::rows(&rows)).dot(1.9).gap(0.7), n as f32 * 2.6)
+        // Key and number together, aligned to the end of the slot (the
+        // bottom, as it reads): digits change in place, the key stays next
+        // to its number, and a shorter number leaves its room above the
+        // key, between it and the reading before.
+        let slot = |key: &str, value: &str, template: &str| {
+            let blank = || vec![Ink::Clear; 7];
+            let number = ui::turned_rows(&[(value, ON)]);
+            let want = ui::turned_rows(&[(template, ON)]).len();
+            let mut rows: Vec<Vec<Ink>> = (number.len()..want).map(|_| blank()).collect();
+            if !key.is_empty() {
+                rows.extend(ui::turned_rows(&[(key, DIM)]));
+                rows.extend((0..3).map(|_| blank()));
+            }
+            rows.extend(number);
+            let h = rows.len() as f32 * 2.6;
+            (ui::field(DotField::rows(&rows)).dot(1.9).gap(0.7), h)
         };
         // What is left under the pen for the readings.
         // Swatch, gap, radius, then the hairline with a gap either side.
-        let (radius, radius_h) = turned(&[(&format!("{:.1}", e.radius_mm), ON)]);
+        let (radius, radius_h) = slot("", &format!("{:.1}", e.radius_mm), "00.0");
         let pen_h = if pen { 10.0 + 8.0 + radius_h + 14.0 + 1.0 + 14.0 } else { 0.0 };
         let mut room = height - 20.0 - pen_h;
         let mut shown = Vec::new();
-        for (key, value) in &readings {
-            let (dots, h) = turned(&[(key, DIM), (value.as_str(), ON)]);
+        for (key, value, template) in &readings {
+            let (dots, h) = slot(key, value, template);
             if h > room {
                 break;
             }
@@ -6261,6 +6321,21 @@ impl Render for VoxelBase {
         } else {
             self.d3_fold.snap(self.viewer.surface.shown);
         }
+        self.desk_watch(window, cx);
+        // Into a folder or back out (folder.step): the list slides in
+        // from the side it is going to.
+        if self.nav.inside != self.folder_seen {
+            let depth = |i: &Option<(PathBuf, Option<String>)>| match i {
+                None => 0,
+                Some((_, None)) => 1,
+                Some((_, Some(_))) => 2,
+            };
+            let dir = if depth(&self.nav.inside) >= depth(&self.folder_seen) { 1.0 } else { -1.0 };
+            if self.motion.transitions() && self.nav.open {
+                self.folder_step.push(dir);
+            }
+            self.folder_seen = self.nav.inside.clone();
+        }
         let swapping = self.swap_tick();
         self.swap_trace();
         if (self.image_rows.moving()
@@ -6268,6 +6343,7 @@ impl Render for VoxelBase {
             || self.d3_fold.moving()
             || self.name_reveal.moving()
             || self.column_handle.moving()
+            || self.folder_step.moving()
             || self.readout_glow.iter().any(|g| g.moving())
             || swapping)
             && !self.motion.reduced
@@ -6722,6 +6798,23 @@ impl Render for VoxelBase {
                         this.set_arrangement(vb_app::Arrangement::Single, cx);
                         return;
                     }
+                    // A double click on a cell of the desk: that item alone
+                    // in four views; on an item shown so, back (P5 A).
+                    if e.click_count >= 2 {
+                        if this.desk_in && this.desk_back(cx) {
+                            return;
+                        }
+                        if let Some((_, r)) = layout.pane_at(x, y)
+                            && let Some((i, _, _)) = this
+                                .viewer
+                                .subject_tiles(r, layout.scale)
+                                .into_iter()
+                                .find(|(_, img, band)| img.contains(x, y) || band.contains(x, y))
+                        {
+                            this.desk_enter(i, cx);
+                            return;
+                        }
+                    }
                     if this
                         .viewer
                         .pointer_down_with(&layout, x, y, Button::Primary, mods)
@@ -6937,6 +7030,10 @@ impl Render for VoxelBase {
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
                 this.open_dropped(paths.paths(), cx);
             }))
+            // Rows dragged from the list onto the views: layers (09 A).
+            .on_drop(cx.listener(|this, d: &desk::DragFiles, window, cx| {
+                this.drop_on_views(d, window, cx);
+            }))
             .map(|root| {
                 self.probe_motion();
                 if let Some(background) = start_background {
@@ -6960,8 +7057,12 @@ impl Render for VoxelBase {
                     let panel = place(layout.drawer)
                         .opacity(opacity)
                         .top(px(layout.drawer.y as f32 / s + 6.0 * (1.0 - opacity)))
+                        // Floating, it stands over the dimmed views: a
+                        // click on its plain parts (a card's name, the
+                        // gaps) must not fall through to them and put
+                        // the drawer away.
                         .when(floats, |p| {
-                            p.rounded(px(6.0)).shadow(vec![gpui::BoxShadow {
+                            p.occlude().rounded(px(6.0)).shadow(vec![gpui::BoxShadow {
                                 color: ca(INK, 0.6).into(),
                                 offset: gpui::point(px(0.0), px(12.0)),
                                 blur_radius: px(40.0),
@@ -7856,6 +7957,7 @@ fn main() -> ExitCode {
                         let mut app = VoxelBase {
                             saved_at: (viewer.seg.undo_depth(), viewer.seg.redo_depth()),
                             saved_tip: viewer.seg.undo_tip(),
+                            desk_in: false,
                             saved_table: viewer.seg.table.clone(),
                             viewer,
                             backend,
@@ -7972,6 +8074,8 @@ fn main() -> ExitCode {
                             name_reveal: rows::Fold::new(&vb_app::motion::CARD_NAME)
                                 .closing_faster(0.6),
                             column: rows::Fold::new(&vb_app::motion::COLUMN_FOLD),
+                            folder_step: rows::Step::new(&vb_app::motion::FOLDER_STEP),
+                            folder_seen: None,
                             column_handle: rows::Fold::new(&vb_app::motion::COLUMN_HANDLE),
                             image_detail: Default::default(),
                             brush_scale_drag: None,

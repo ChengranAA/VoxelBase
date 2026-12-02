@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Share</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.frost{border-radius:6px;border:1px solid rgba(255,255,255,0.12);background:rgba(28,28,28,0.62)}
+.seg{display:flex;border-radius:5px;border:1px solid rgba(255,255,255,0.12);overflow:hidden}
+.seg span{flex:1;text-align:center;padding:5px 0;font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.08em;color:#858787}
+.btn{display:inline-flex;align-items:center;justify-content:center;border-radius:5px;border:1px solid rgba(255,255,255,0.18);padding:6px 12px;font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#F4F4F4;background:transparent}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2960px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 40px">
+
+  <!-- Statement -->
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SHARE · S1 本机分享的界面（Server 第二版 A 的落地）</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 880px">分享不新开窗口、不加常驻按钮：从 04 协作页开始，状态只在 Glyph 里，同事在起始页“附近”找到你。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">ALREADY DECIDED · 已定</span>
+      <span>同事的数据默认只放内存，一起改时可以允许留下（C）；跟随时自己一动就脱离，F 回来（A）；第一次来的设备要你点头，之后记住（B）。</span>
+      <span>下面每节一个界面；带 A / B 的是这一版要你挑的。</span>
+    </div>
+  </header>
+
+  <!-- 01 Start sharing (second take: the real 04 card, no empty-state poster) -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">开始分享 · 第二稿</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">第一稿是一张“空状态海报”：大字 SOLO、黑块垫字、两个框按钮、满屏点阵，丑，而且 Empty 03 已经定过“维持现状”，不该再搬出来。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">第二稿按检查器里真实的 04 卡画（328 宽、30 px 行、等宽小字）：没有空状态，只有行。分享和附近就是表里的两行。</span>
+      <span class="cap" style="margin-top: 6px">选一种（决定 4）· 实际尺寸</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, 328px); gap: 28px 48px; align-items: start">
+      <sc-for list="{{solo}}" as="o" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div style="border-radius: 8px; border: 1px solid {{o.bd}}; background: rgba(28,28,28,0.62); padding-bottom: 8px">
+            <div style="height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px">
+              <span class="mono" style="font-size: 10px; color: #9B9D9D">COLLAB</span>
+              <span class="mono" style="font-size: 10px; color: #585A5A">{{o.headr}}</span>
+            </div>
+            <sc-for list="{{o.rows}}" as="r" hint-placeholder-count="5">
+              <div style="height: {{r.h}}px; margin: 0 6px; padding: 0 8px; border-radius: 5px; display: flex; align-items: center; gap: 10px; background: {{r.bg}}">
+                <span style="flex: none; width: 7px; height: 7px; border-radius: 50%; background: {{r.dot}}; border: {{r.ring}}; box-sizing: border-box"></span>
+                <span class="mono" style="font-size: {{r.fs}}px; color: {{r.c}}; letter-spacing: 0.06em">{{r.t}}</span>
+                <span style="flex: 1"></span>
+                <span class="mono" style="font-size: 10px; color: {{r.rc}}; letter-spacing: 0.06em">{{r.r}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 Glyph -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">状态只在 Glyph 里</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">顶栏 3×8 点阵不改规则：第一行人数，第二行同步，第三行“给我的”（红）。只有前面的短状态换词。有人敲门算“给我的”，第三行亮红点。</span>
+      <span class="cap" style="margin-top: 6px">T0 · 顶栏右侧，布局条右边</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px">
+      <sc-for list="{{glyphs}}" as="g" hint-placeholder-count="8">
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
+          <div class="scr" style="height: 44px; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 0 12px">
+            <span class="mono" style="font-size: 10px; color: {{g.tc}}">{{g.text}}</span>
+            <div style="display: grid; grid-template-columns: repeat(8, 3px); gap: 2px">
+              <sc-for list="{{g.dots}}" as="d" hint-placeholder-count="24">
+                <span style="width: 3px; height: 3px; border-radius: 50%; background: {{d.c}}"></span>
+              </sc-for>
+            </div>
+          </div>
+          <span class="cap" style="color: #B1B3B3">{{g.who}}</span>
+          <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{g.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 Nearby -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr) 360px; gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">同事在“附近”找到你</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">起始页“最近打开”上面多一组 NEARBY，只在内网里有人分享时出现，没有就不占地方。工作中有人开始分享不提醒，不打断；⌘K“附近…”随时能看。</span>
+      <span class="cap" style="margin-top: 6px">T1 · 起始页 · T3 ⌘K</span>
+    </div>
+    <div class="scr" style="height: 330px; padding: 22px 28px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px">
+      <span class="cap" style="margin-bottom: 4px">NEARBY · 附近</span>
+      <sc-for list="{{nearby}}" as="n" hint-placeholder-count="2">
+        <div style="display: grid; grid-template-columns: 14px 64px minmax(0,1fr) 120px 190px; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 6px; background: {{n.bg}}">
+          <span style="width: 7px; height: 7px; border-radius: 50%; background: {{n.color}}"></span>
+          <span style="font-size: 13px">{{n.who}}</span>
+          <span class="mono" style="font-size: 11px; color: #D6D8D8">{{n.file}}</span>
+          <span class="mono" style="font-size: 9px; color: #858787">{{n.state}}</span>
+          <div style="display: flex; gap: 6px; justify-content: flex-end; opacity: {{n.hover}}">
+            <span class="btn" style="padding: 4px 8px">跟随 · FOLLOW</span>
+            <span class="btn" style="padding: 4px 8px; opacity: {{n.joinop}}">一起改</span>
+          </div>
+        </div>
+      </sc-for>
+      <span class="cap" style="margin: 14px 0 4px">RECENT · 最近打开</span>
+      <sc-for list="{{recent}}" as="r" hint-placeholder-count="3">
+        <div style="display: grid; grid-template-columns: 14px minmax(0,1fr) 120px; gap: 10px; align-items: center; padding: 6px 10px">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background: #585A5A"></span>
+          <span class="mono" style="font-size: 11px; color: #B1B3B3">{{r.f}}</span>
+          <span class="mono" style="font-size: 9px; color: #585A5A">{{r.t}}</span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 10px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">NOTES · 说明</span>
+      <span>一行一个分享：分享者颜色点（就是他的协作者颜色）、名字、文件、几个人在看。按钮只在指着这一行时出现。</span>
+      <span>“只看”的分享，“一起改”是暗的；指着它说一句“陈 只开了只看”。</span>
+      <span>第一次连这台设备：点下去行内变成“等 陈 同意”，点阵进度在等；同意后直接进工作区（ARRIVE）。被拒绝时这一行说一次“陈 没有同意”，三拍后恢复。</span>
+      <span>分享里的文件不进“最近打开”，因为数据不在你这里。</span>
+    </div>
+  </section>
+
+  <!-- 04 Knock -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">有人敲门</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">新设备来了，分享者要知道，但不能被拦住正在画的那一笔。</span>
+      <span class="cap" style="margin-top: 6px">选一种（决定 3）</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{knock}}" as="k" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{k.bd}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{k.tc}}">{{k.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{k.mark}}</span>
+          </div>
+          <div class="scr" style="height: 170px">
+            <div style="position: absolute; left: 0; right: 0; top: 0; height: 30px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 0 12px">
+              <span class="mono" style="font-size: 10px; color: #D6D8D8">SHARING · 2</span>
+              <div style="display: grid; grid-template-columns: repeat(8, 3px); gap: 2px">
+                <sc-for list="{{k.dots}}" as="d" hint-placeholder-count="24">
+                  <span style="width: 3px; height: 3px; border-radius: 50%; background: {{d.c}}"></span>
+                </sc-for>
+              </div>
+            </div>
+            <div style="position: absolute; left: 0; right: 0; top: 30px; bottom: 0; background-image: radial-gradient(ellipse 30% 38% at 40% 55%, rgba(255,255,255,0.10), transparent 70%)"></div>
+            <div class="frost" style="position: absolute; right: 12px; top: 40px; width: 250px; padding: 10px 12px; display: {{k.show}}; flex-direction: column; gap: 6px">
+              <span class="mono" style="font-size: 9px; color: #C8102E">KNOCK · 新设备</span>
+              <span style="font-size: 12px">李 想加入 · 李的 THINKPAD</span>
+              <div style="display: flex; gap: 6px; justify-content: flex-end">
+                <span class="btn" style="padding: 4px 8px; color: #B1B3B3">拒绝</span>
+                <span class="btn" style="padding: 4px 8px">只看</span>
+                <span class="btn" style="padding: 4px 8px; border-color: rgba(255,255,255,0.40)">可以改</span>
+              </div>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{k.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 Following -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">05</span>
+      <span style="font-size: 15px">跟随时</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">跟随者的工作区和平时一样。陈 的指针是他颜色的十字（已有的协作者十字），说“看这里”。陈 换文件，跟随者 ARRIVE 跟过去；跟随者自己滚轮，就脱离，F 用 GLIDE 滑回去。</span>
+      <span class="cap" style="margin-top: 6px">要不要多一个标识（决定 2）</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{follow}}" as="f" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{f.bd}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{f.tc}}">{{f.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{f.mark}}</span>
+          </div>
+          <div class="scr" style="height: 200px">
+            <div style="position: absolute; left: 0; right: 0; top: 0; height: 26px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: space-between; padding: 0 10px">
+              <span class="mono" style="font-size: 9px; color: #858787">SUB-07 · T1W</span>
+              <span class="mono" style="font-size: 9px; color: {{f.gc}}">{{f.gtext}}</span>
+            </div>
+            <div style="position: absolute; left: 8px; right: 8px; top: 34px; bottom: 8px; border-radius: 4px; border: {{f.edge}}; background-image: radial-gradient(ellipse 34% 42% at 50% 52%, rgba(255,255,255,0.16), transparent 72%)">
+              <div style="position: absolute; left: 58%; top: 40%; width: 18px; height: 18px; transform: translate(-50%,-50%)">
+                <span style="position: absolute; left: 8px; top: 0; width: 2px; height: 6px; background: #FF6B4A"></span>
+                <span style="position: absolute; left: 8px; bottom: 0; width: 2px; height: 6px; background: #FF6B4A"></span>
+                <span style="position: absolute; top: 8px; left: 0; height: 2px; width: 6px; background: #FF6B4A"></span>
+                <span style="position: absolute; top: 8px; right: 0; height: 2px; width: 6px; background: #FF6B4A"></span>
+              </div>
+              <span class="mono" style="position: absolute; left: calc(58% + 12px); top: calc(40% - 4px); font-size: 9px; color: #FF6B4A">陈</span>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{f.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 06 Members (second take: rows in the real 04 card) -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">06</span>
+      <span style="font-size: 15px">04 页：分享中的成员 · 第二稿</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">和 01 一样改成真实的 04 卡：一人一行，右边是状态；指着某一行时，状态换成这一行能做的事。没有框按钮，“停止分享 / 离开”也是一行空心点。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">状态词：FOLLOWING 跟着我 · ON OWN 自己看 · EDITING 一起改 · WAITING 敲门中（红）。任何人都可以被跟随；最后一行暗字是本机地址，自动发现不到时手动填。</span>
+      <span class="cap" style="margin-top: 6px">T2 · 04 COLLAB · 实际尺寸</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 328px); gap: 28px 24px; align-items: start">
+      <sc-for list="{{members}}" as="o" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{o.tag}}</span>
+          <div style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.10); background: rgba(28,28,28,0.62); padding-bottom: 8px">
+            <div style="height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px">
+              <span class="mono" style="font-size: 10px; color: #9B9D9D">COLLAB</span>
+              <span class="mono" style="font-size: 10px; color: #585A5A">{{o.headr}}</span>
+            </div>
+            <sc-for list="{{o.rows}}" as="r" hint-placeholder-count="7">
+              <div style="height: {{r.h}}px; margin: 0 6px; padding: 0 8px; border-radius: 5px; display: flex; align-items: center; gap: 10px; background: {{r.bg}}">
+                <span style="flex: none; width: 7px; height: 7px; border-radius: 50%; background: {{r.dot}}; border: {{r.ring}}; box-sizing: border-box"></span>
+                <span class="mono" style="font-size: {{r.fs}}px; color: {{r.c}}; letter-spacing: 0.06em">{{r.t}}</span>
+                <span style="flex: 1"></span>
+                <span class="mono" style="font-size: 10px; color: {{r.rc}}; letter-spacing: 0.06em">{{r.r}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 07 Leaving + decisions -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">07</span>
+      <span style="font-size: 15px">结束与离开</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">谁先走都不弄丢东西，也不突然黑屏。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{leave}}" as="l" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+          <span class="mono" style="font-size: 10px">{{l.k}}</span>
+          <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">{{l.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDE · 这一版要你挑的四件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="2">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2960}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const ON = '#F4F4F4', DIM = 'rgba(255,255,255,0.16)', MID = '#858787', RED = '#C8102E';
+    // 3 rows x 8: row 1 people, row 2 sync, row 3 for-me.
+    const G = (people, sync, forMe) => {
+      const r1 = Array.from({ length: 8 }, (_, i) => ({ c: i < people ? ON : DIM }));
+      const r2 = Array.from({ length: 8 }, (_, i) => ({ c: sync === 'ok' ? (i < 8 ? MID : DIM) : sync === 'wait' ? (i < 3 ? ON : DIM) : DIM }));
+      const r3 = Array.from({ length: 8 }, (_, i) => ({ c: forMe && i === 0 ? RED : DIM }));
+      return [...r1, ...r2, ...r3];
+    };
+    const glyphs = [
+      { text: 'SOLO', tc: '#B1B3B3', dots: G(1, 'ok', false), who: '谁都有', note: '没在分享、没在跟随。和现在一样。' },
+      { text: 'SHARING · 2', tc: '#F4F4F4', dots: G(3, 'ok', false), who: '分享者', note: '数字 = 连着我的人数。点它打开 04 页。' },
+      { text: 'SHARING · 2', tc: '#F4F4F4', dots: G(3, 'ok', true), who: '分享者 · 有人敲门', note: '第三行一个红点，和“@我”同一个位置、同一个意思。' },
+      { text: 'FOLLOW 陈', tc: '#F4F4F4', dots: G(3, 'ok', false), who: '跟随者', note: '正在跟着 陈 看。' },
+      { text: 'FOLLOW 陈 · F', tc: '#858787', dots: G(3, 'ok', false), who: '跟随者 · 已脱离', note: '自己动过了：字变暗，提示按 F 回去。' },
+      { text: '陈 · EDITING', tc: '#F4F4F4', dots: G(3, 'ok', false), who: '一起改', note: '和现在的协作短状态一样（BEN · SYNCED 那一套）。' },
+      { text: '陈 · RECONNECTING', tc: '#858787', dots: G(1, 'wait', false), who: '同事 · 断了', note: '影像停在最后一帧，自动重连。' },
+      { text: '陈 LEFT · 3 PENDING', tc: '#858787', dots: G(1, 'off', false), who: '同事 · 分享者走了', note: '3 笔改动留在我的 journal，下次补上。' },
+    ];
+    const R = (t, r, o = {}) => ({ t, r, h: o.h || 30, fs: o.fs || 11, c: o.c || '#F4F4F4', rc: o.rc || '#585A5A', dot: o.dot || 'transparent', ring: o.ring || 'none', bg: o.hover ? 'rgba(255,255,255,0.06)' : 'transparent' });
+    const me = R('陈 (ME)', '#3', { dot: '#4C9AFF' });
+    const hollow = '1px solid #585A5A';
+    const solo = [
+      { tag: 'A · 两行入口', mark: 'RECOMMENDED', tc: '#F4F4F4', bd: 'rgba(255,255,255,0.30)', headr: 'ONLY YOU',
+        rows: [me, R('分享这个被试', 'SHARE ›', { ring: hollow, c: '#B1B3B3', rc: '#D6D8D8', hover: true }), R('附近', '2 ›', { ring: hollow, c: '#B1B3B3' })],
+        text: '成员表只有我一行；下面两行和成员同一种行，只是点是空心的：分享、附近。指着时整行亮底（Views 01 的行放大），没有框按钮。' },
+      { tag: 'B · 附近直接列出', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', headr: 'ONLY YOU',
+        rows: [me, R('NEARBY', '', { h: 24, fs: 9, c: '#585A5A' }), R('陈 · SUB-07', 'FOLLOW ›', { dot: '#FF6B4A', c: '#B1B3B3', rc: '#D6D8D8', hover: true }), R('王 · SUB-12', 'EDIT', { dot: '#39C08A', c: '#B1B3B3' }), R('分享这个被试', 'SHARE ›', { ring: hollow, c: '#B1B3B3' })],
+        text: '附近的分享直接是表里的行，点就进；最后一行是分享我的。少一步，但没人分享时这页又只剩两行。' },
+      { tag: 'C · 只在表头', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', headr: 'SHARE · 2 NEARBY',
+        rows: [me],
+        text: '页里只有我一行；表头右边的暗字就是入口（SHARE、2 NEARBY），指着才变亮。最静，但入口太难发现。' },
+      { tag: '点了分享之后（接 A）', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', headr: 'SHARE',
+        rows: [me, R('范围', '整个被试 ›', { c: '#9B9D9D', rc: '#D6D8D8' }), R('权限', '只看 ›', { c: '#9B9D9D', rc: '#D6D8D8' }), R('留下数据', '不留', { c: '#585A5A', rc: '#585A5A' }), R('新设备', '要我点头 ›', { c: '#9B9D9D', rc: '#D6D8D8' }), R('开始分享', '↵', { ring: hollow, c: '#F4F4F4', rc: '#D6D8D8', hover: true })],
+        text: '设置也是行：左边是名字，右边是当前值，点值就在几个值之间换（和检查器其他页的写法一样）。“只看”时“留下数据”是暗的。最后一行开始，回车也行。' },
+    ];
+    const nearby = [
+      { color: '#FF6B4A', who: '陈', file: 'SUB-07 · 7 FILES', state: 'FOLLOW · 2 人在看', hover: 1, joinop: 0.35, bg: 'rgba(255,255,255,0.05)' },
+      { color: '#39C08A', who: '王', file: 'SUB-12 / T1W_SEG', state: 'EDITING · 1', hover: 0, joinop: 1, bg: 'transparent' },
+    ];
+    const recent = [
+      { f: 'SUB-03 / ANAT / SUB-03_T1W.NII.GZ', t: '今天 10:42' },
+      { f: 'SUB-03 / FUNC / BOLD_RUN-1.NII.GZ', t: '昨天' },
+      { f: 'PILOT / T2STAR_0P5.NII', t: '11-28' },
+    ];
+    const knockDots = G(3, 'ok', true);
+    const knock = [
+      { tag: 'A · 提示卡', mark: 'RECOMMENDED', tc: '#F4F4F4', bd: 'rgba(255,255,255,0.35)', show: 'flex', dots: knockDots,
+        text: '右上角浮一张提示卡（和“@我”同一个 NOTICE 动机），三个选择就在卡上。正在画时卡等笔抬起再出现；不处理它就一直在，不会自己消失替我拒绝。' },
+      { tag: 'B · 只亮红点', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', show: 'none', dots: knockDots,
+        text: 'Glyph 第三行亮一个红点，别的什么都不出现；我有空时点 Glyph 去 04 页处理。最安静，但演示时同事要等我发现。' },
+    ];
+    const follow = [
+      { tag: 'A · 只靠 GLYPH 和他的十字', mark: 'RECOMMENDED', tc: '#F4F4F4', bd: 'rgba(255,255,255,0.35)', gtext: 'FOLLOW 陈', gc: '#F4F4F4', edge: '1px solid transparent',
+        text: '不加任何东西。跟随状态在 Glyph；陈 指哪里，他颜色的十字就在哪里。最静。' },
+      { tag: 'B · 影像四周一圈他的颜色', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', gtext: 'FOLLOW 陈', gc: '#F4F4F4', edge: '1px solid rgba(255,107,74,0.55)',
+        text: '每格影像外一条 1 px 细边，用 陈 的颜色。一眼就知道“现在不是我在控制”，但颜色会出现在影像外面。' },
+      { tag: '脱离之后（A、B 都一样）', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', gtext: 'FOLLOW 陈 · F', gc: '#858787', edge: '1px solid transparent',
+        text: '自己滚轮或拖动后，Glyph 字变暗、提示 F；陈 的十字还在，告诉你他现在看哪里。按 F：切面、缩放、布局一起滑回他的位置（½ 拍 GLIDE）。' },
+    ];
+    const hollow2 = '1px solid #585A5A';
+    const gap = R('', '', { h: 8 });
+    const members = [
+      { tag: 'AS 陈 · 分享者，指着 李', headr: 'SHARING · SUB-07',
+        rows: [R('陈 (ME)', 'SHARING', { dot: '#4C9AFF', rc: '#9B9D9D' }), R('李', '可以改 · 移出', { dot: '#FF6B4A', rc: '#F4F4F4', hover: true }), R('王', 'ON OWN', { dot: '#39C08A', c: '#B1B3B3' }), gap, R('只看 · 不留 · 要我点头', '›', { h: 24, fs: 9, c: '#585A5A' }), R('停止分享', '', { ring: hollow2, c: '#B1B3B3' }), R('192.168.1.23:7878', '', { h: 24, fs: 9, c: '#585A5A' })],
+        text: '指着 李：FOLLOWING 换成两件事。第五行是这次分享的设置摘要，点开就是 01 的设置行。' },
+      { tag: 'AS 陈 · 有人敲门', headr: 'SHARING · SUB-07',
+        rows: [R('陈 (ME)', 'SHARING', { dot: '#4C9AFF', rc: '#9B9D9D' }), R('赵 · 新设备', 'WAITING', { ring: '1px solid #C8102E', c: '#F4F4F4', rc: '#C8102E' }), R('李', 'FOLLOWING', { dot: '#FF6B4A', c: '#B1B3B3' }), R('王', 'ON OWN', { dot: '#39C08A', c: '#B1B3B3' }), gap, R('只看 · 不留 · 要我点头', '›', { h: 24, fs: 9, c: '#585A5A' }), R('停止分享', '', { ring: hollow2, c: '#B1B3B3' })],
+        text: '等待的人排在我下面，红色空心点（还没有颜色，因为还没进来）；指着这一行出现“只看 · 可以改 · 拒绝”。和提示卡是同一件事的两个入口。' },
+      { tag: 'AS 李 · 同事', headr: '陈 SHARING · SUB-07',
+        rows: [R('陈', 'SHARING · 跟随', { dot: '#4C9AFF', c: '#B1B3B3', rc: '#9B9D9D' }), R('李 (ME)', 'FOLLOWING 陈', { dot: '#FF6B4A', rc: '#9B9D9D' }), R('王', 'ON OWN', { dot: '#39C08A', c: '#B1B3B3' }), gap, R('只看 · 影像只在内存里', '', { h: 24, fs: 9, c: '#585A5A' }), R('离开', '', { ring: hollow2, c: '#B1B3B3' })],
+        text: '同事看到同一张表。指着别人那一行就是“跟随”；我那一行在“跟随 / 自己看”之间换（可以改时多一个“一起改”）。' },
+    ];
+    const leave = [
+      { k: '分享者停止 / 合上电脑', v: '同事那边影像停在最后一帧，不黑屏；Glyph“陈 LEFT”。不留的数据在他们关掉这个文件时清掉，什么也没写到盘上。没发出的改动留在他们的 journal。' },
+      { k: '同事离开', v: '04 页点 LEAVE 或关掉文件：回到起始页，NEARBY 里那一行还在，可以再进。分享者那边这一行淡出，不提示。' },
+      { k: '再次分享同一被试', v: '同事上次没发出的改动自动送达，按现有规则合并；冲突在 Glyph 第三行亮红点，N 跳到下一处。' },
+    ];
+    const opt = (rec) => ({ dot: rec ? '#F4F4F4' : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '分享的范围', opts: [
+        { k: 'A', name: '只这个文件', text: '最小、最清楚；但演示时我换到统计图，跟随者跟不过来。', ...opt(false) },
+        { k: 'B', name: '整个被试', text: '同一被试下的文件（Formats 的被试视图）都可以看；我换文件，跟随者跟着换。别的被试不出去。', ...opt(true) },
+      ] },
+      { n: '2', title: '跟随时的标识', opts: [
+        { k: 'A', name: '只靠 Glyph 和他的十字', text: '不加东西，最静。', ...opt(true) },
+        { k: 'B', name: '影像四周一圈他的颜色', text: '更醒目，但影像外出现颜色。', ...opt(false) },
+      ] },
+      { n: '3', title: '有人敲门', opts: [
+        { k: 'A', name: '提示卡（NOTICE）', text: '等笔抬起再出现，卡上直接选；不处理不消失。', ...opt(true) },
+        { k: 'B', name: '只亮红点', text: '最安静，去 04 页处理。', ...opt(false) },
+      ] },
+      { n: '4', title: '04 页没在分享时', opts: [
+        { k: 'A', name: '两行入口', text: '和成员同一种行，空心点；指着亮底。', ...opt(true) },
+        { k: 'B', name: '附近直接列出', text: '少一步；行多时页变长。', ...opt(false) },
+        { k: 'C', name: '只在表头', text: '最静，难发现。', ...opt(false) },
+      ] },
+    ];
+    return { glyphs, solo, nearby, recent, knock, follow, members, leave, decisions };
+  }
+}
+</script>
+</body>
+</html>

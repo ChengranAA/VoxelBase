@@ -218,6 +218,9 @@ impl VoxelBase {
     /// Take a folder off the sidebar (05). Files on disk stay; what it
     /// remembers (looks, laid layers) is there when it comes back.
     pub(crate) fn unload_folder(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if self.nav.inside.as_ref().is_some_and(|(r, _)| *r == root) {
+            self.nav.inside = None;
+        }
         let active = self.nav.ws.as_ref().is_some_and(|w| w.root == root);
         if !active {
             self.nav.more.retain(|w| w.root != root);
@@ -252,39 +255,58 @@ impl VoxelBase {
 
     // --- Drawing --------------------------------------------------------------
 
-    /// A folder's section head while several are open: name, kind,
-    /// images, and a quiet × that unloads it.
+    /// A folder's head (boards FilesPanel 02 A, FilesPicks P2 A, P6 A):
+    /// every open folder has one, a single folder too. Folded, one line:
+    /// the folder, its name, its kind, how many, ×. Open, a plain folder
+    /// adds a row of progress dots and its filters; a BIDS dataset becomes
+    /// a card under its study's name.
     pub(crate) fn folder_head(
         &self,
         ws: &Workspace,
         slot: usize,
         active: bool,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Div {
         let root = ws.root.clone();
-        let folded = self.nav.folded.contains(&root);
-        let kind = match ws.kind {
-            vb_app::files::Kind::Bids { .. } => "bids",
-            vb_app::files::Kind::Dicom => "dicom",
-            vb_app::files::Kind::FreeSurfer => "fs",
-            vb_app::files::Kind::Folder => "folder",
-        };
-        let title = ws.title();
+        // Walked into (02″ A): ‹ instead of the chevron, never folded.
+        let here = self
+            .nav
+            .inside
+            .as_ref()
+            .is_some_and(|(r, k)| *r == root && k.is_none());
+        let alone = self.folders().len() < 2;
+        let folded = self.nav.folded.contains(&root) && !here;
+        let bids = ws.is_bids();
+        let work: Vec<&vb_app::files::Entry> = ws
+            .images
+            .iter()
+            .filter(|e| e.source.is_work() && e.class.opens())
+            .collect();
+        let states: Vec<(u8, bool)> = work
+            .iter()
+            .map(|e| {
+                (
+                    self.work_state(e),
+                    active && self.image_path.as_deref() == Some(e.path.as_path()),
+                )
+            })
+            .collect();
+        let count = |k: u8| states.iter().filter(|s| s.0 == k).count();
+        let (todo, edited, done) = (count(0), count(1), count(2));
+
         let full = short_path_of(&root);
-        let id = format!("folder-{slot}");
-        let (r1, r2) = (root.clone(), root);
-        ui::hit(SharedId(id))
-            .min_h(px(32.0))
-            .mt(px(4.0))
-            .px(px(6.0))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.0))
-            .rounded(px(4.0))
-            .cursor_pointer()
-            .hover(|s| s.bg(line(0.05)))
-            .child(ui::icon_rotated(
+        let (r1, r2, r3) = (root.clone(), root.clone(), root);
+        let chev = if here {
+            ui::hit("nav-back")
+                .child(ui::mono("‹", 13.0).text_color(c(TEXT)))
+                .tooltip(|_, cx| cx.new(|_| ui::Tip("back".into(), "ESC".into())).into())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.nav.inside = None;
+                    cx.notify();
+                }))
+        } else {
+            ui::hit(SharedId(format!("folder-fold-{slot}"))).child(ui::icon_rotated(
                 "chev",
                 10.0,
                 c(TEXT_3),
@@ -294,76 +316,323 @@ impl VoxelBase {
                     std::f32::consts::FRAC_PI_2
                 },
             ))
-            .child(
-                div()
-                    .id(SharedString::from(format!("folder-title-{slot}")))
+        };
+        let fold_root = r2.clone();
+        let chev = chev
+            .size(px(14.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .when(!here, |d| {
+                d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    if !this.nav.folded.remove(&fold_root) {
+                        this.nav.folded.insert(fold_root.clone());
+                    }
+                    cx.notify();
+                }))
+            });
+        let unload = unload_button(format!("folder-unload-{slot}")).on_click(cx.listener(
+            move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.unload_folder(r1.clone(), cx);
+            },
+        ));
+        let kind = |on: bool| match ws.kind {
+            vb_app::files::Kind::Bids { .. } => ui::mono("bids", 9.0)
+                .flex_none()
+                .px(px(5.0))
+                .py(px(1.0))
+                .rounded(px(3.0))
+                .when(on, |d| d.bg(c(TEXT)).text_color(c(INK)))
+                .when(!on, |d| d.border_1().border_color(line(0.24)).text_color(c(TEXT_3))),
+            vb_app::files::Kind::Dicom => ui::mono("dicom", 9.0).flex_none().text_color(c(TEXT_4)),
+            vb_app::files::Kind::FreeSurfer => ui::mono("fs", 9.0).flex_none().text_color(c(TEXT_4)),
+            vb_app::files::Kind::Folder => div(),
+        };
+        // A study's card only where it is the whole list: walked into, or
+        // the only folder open (P6 B, user 2026-12-02).
+        let card = bids && !folded && (here || alone);
+        let title = ws.title();
+        // The whole name, always (user 2026-12-02). A short one sits in
+        // the head's line; a long one, and a study's in its card, gets a
+        // line of its own under it, as wide as the head, aligned with the
+        // folder glyph, wrapping between words.
+        // Folded, the head stays one line (user 2026-12-02): a long name's
+        // end fades into the panel and the whole name is in the tip.
+        let chars = title.chars().count();
+        let long = chars > LINE_CHARS;
+        let below = card || (long && !folded);
+        let fade = long && folded;
+        let tip_name = title.clone();
+        let name = div()
+            .id(SharedString::from(format!("folder-title-{slot}")))
+            .min_w_0()
+            .when(!below, |d| {
+                d.relative()
                     .flex_1()
-                    .min_w_0()
                     .overflow_hidden()
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(c(if active { TEXT } else { TEXT_2 }))
-                            .child(ui::elide_middle(&title, 20)),
-                    )
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| ui::Tip(full.clone().into(), "".into())).into()
-                    }),
-            )
-            // The × alone says it (user 2026-12-01: no UNLOAD word).
-            .child(ui::mono(kind, 9.0).flex_none().text_color(c(TEXT_4)))
-            .child(
-                ui::mono(ws.images.len().to_string(), 10.0)
-                    .flex_none()
-                    .text_color(c(TEXT_3)),
-            )
-            .child(
-                unload_button(format!("folder-unload-{slot}")).on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
+                    .whitespace_nowrap()
+                    .text_size(px(13.0))
+                    .line_height(px(17.0))
+                    .text_color(c(if active { TEXT } else { TEXT_2 }))
+            })
+            .when(below && card, |d| {
+                let (size, lead) = if chars > CARD_CHARS {
+                    (14.0, 19.0)
+                } else {
+                    (15.0, 20.0)
+                };
+                d.text_size(px(size))
+                    .line_height(px(lead))
+                    .text_color(c(TEXT))
+            })
+            .when(below && !card, |d| {
+                d.text_size(px(13.0))
+                    .line_height(px(18.0))
+                    .text_color(c(if active { TEXT } else { TEXT_2 }))
+            })
+            .child(title)
+            .when(fade, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(48.0))
+                        .bg(gpui::linear_gradient(
+                            90.0,
+                            gpui::linear_color_stop(ca(ui::FROSTED, 0.0), 0.0),
+                            gpui::linear_color_stop(ca(ui::FROSTED, 1.0), 1.0),
+                        )),
+                )
+            })
+            // A click folds it like ›; a double click walks into it (02″
+            // A), where there is more than it.
+            .when(!alone && !here, |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.text_color(c(TEXT)))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.unload_folder(r1.clone(), cx);
-                    },
-                )),
-            )
+                        if ev.click_count() >= 2 {
+                            this.nav.inside = Some((r3.clone(), None));
+                            this.nav.folded.remove(&r3);
+                        } else if !this.nav.folded.remove(&r3) {
+                            this.nav.folded.insert(r3.clone());
+                        }
+                        cx.notify();
+                    }))
+            })
+            .tooltip(move |_, cx| {
+                if fade {
+                    cx.new(|_| ui::NameTip(tip_name.clone().into(), full.clone().into()))
+                        .into()
+                } else {
+                    cx.new(|_| ui::Tip(full.clone().into(), "".into())).into()
+                }
+            });
+        let top = div()
+            .min_h(px(32.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(chev)
+            .child(div().flex_none().child(ui::icon("folder", 13.0, c(TEXT_3))));
+        let (inline, under) = if below {
+            (None, Some(name))
+        } else {
+            (Some(name), None)
+        };
+        let top = top
+            .children(inline)
+            .child(kind(card))
+            .when(below, |d| d.child(div().flex_1()))
+            .when(!card, |d| {
+                d.child(
+                    ui::mono(ws.images.len().to_string(), 10.0)
+                        .flex_none()
+                        .text_color(c(TEXT_3)),
+                )
+            })
+            .child(unload);
+        let line_head = ui::hit(SharedId(format!("folder-{slot}")))
+            .px(px(6.0))
+            .flex()
+            .flex_col()
+            .flex_none()
+            .rounded(px(4.0))
+            .cursor_pointer()
+            .child(top)
+            .children(under.map(|name| {
+                div()
+                    .pl(px(NAME_INSET))
+                    .pb(px(if card { 6.0 } else { 8.0 }))
+                    .child(name)
+            }))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if here {
+                    return;
+                }
                 if !this.nav.folded.remove(&r2) {
                     this.nav.folded.insert(r2.clone());
                 }
                 cx.notify();
-            }))
-    }
-
-    /// The last row of the tree: another folder, or a file and its folder,
-    /// beside these.
-    pub(crate) fn add_rows(&self, cx: &mut Context<Self>) -> Div {
-        let add = |id: &'static str, word: &'static str| {
-            ui::hit(id)
-                .min_h(px(30.0))
-                .px(px(6.0))
-                .flex()
+            }));
+        let out = div().flex_none().mt(px(4.0)).flex().flex_col();
+        if folded || work.len() < 2 {
+            return out.child(line_head);
+        }
+        // Saved just now: the open file's dot blooms, then settles white.
+        let bloom = self
+            .nav
+            .saved_pulse
+            .filter(|_| active && self.motion.transitions())
+            .map(|t| {
+                let d = 2.0 * vb_app::rhythm::TEMPO.beat();
+                vb_app::ease::SETTLE.at((t.elapsed().as_secs_f64() / d).clamp(0.0, 1.0)) as f32
+            })
+            .filter(|p| *p < 1.0);
+        let dots = progress_dots(&states, bloom);
+        let pick = |k: u8| {
+            cx.listener(move |this: &mut VoxelBase, _: &ClickEvent, _, cx| {
+                this.nav.filter = if this.nav.filter == k { 0 } else { k };
+                cx.notify();
+            })
+        };
+        if !card {
+            // A plain folder: the dots, then the filters as quiet words.
+            let seg = |k: u8, word: &'static str, n: usize| {
+                let on = self.nav.filter == k;
+                ui::hit(SharedId(format!("nf-{word}-{slot}")))
+                    .flex_none()
+                    .px(px(6.0))
+                    .py(px(3.0))
+                    .rounded(px(3.0))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(c(TEXT)).text_color(c(INK)))
+                    .when(!on, |d| {
+                        d.text_color(c(if n == 0 { TEXT_4 } else { TEXT_3 }))
+                            .hover(|s| s.bg(line(0.08)))
+                    })
+                    .child(ui::mono(format!("{word} {n}"), 9.0))
+                    .on_click(pick(k))
+            };
+            return out.child(line_head).child(
+                div()
+                    .pl(px(24.0))
+                    .pr(px(6.0))
+                    .pt(px(2.0))
+                    .pb(px(8.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.0))
+                    .child(dots)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(seg(1, "todo", todo))
+                            .child(seg(2, "edited", edited))
+                            .child(seg(3, "done", done))
+                            .child(div().flex_1())
+                            .child(
+                                ui::mono(format!("{done}/{}", work.len()), 9.0)
+                                    .text_color(c(TEXT_4)),
+                            ),
+                    ),
+            );
+        }
+        // A BIDS dataset: a card under the study's name (P6 A).
+        let folder = ws
+            .root
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        let subjects = ws.subjects().len();
+        let mut sessions: Vec<&str> = ws
+            .images
+            .iter()
+            .map(|e| e.session.as_str())
+            .filter(|s| !s.is_empty())
+            .collect();
+        sessions.sort_unstable();
+        sessions.dedup();
+        let mut facts = Vec::new();
+        if !folder.is_empty() && folder != ws.title() {
+            facts.push(folder);
+        }
+        facts.push(format!("{subjects} subjects"));
+        if sessions.len() > 1 {
+            facts.push(format!("{} sessions", sessions.len()));
+        }
+        let figure = |k: u8, word: &'static str, n: usize| {
+            let on = self.nav.filter == k;
+            let dim = self.nav.filter != 0 && !on;
+            let ink = if n == 0 || dim { TEXT_4 } else { TEXT };
+            ui::hit(SharedId(format!("nf-{word}-{slot}")))
                 .flex_none()
-                .items_center()
-                .gap(px(8.0))
+                .flex()
+                .items_end()
+                .gap(px(5.0))
+                .px(px(4.0))
+                .py(px(2.0))
                 .rounded(px(4.0))
                 .cursor_pointer()
-                .text_color(c(TEXT_4))
-                .hover(|s| s.bg(line(0.05)).text_color(c(TEXT_2)))
-                .child(ui::mono("+", 12.0))
-                .child(ui::mono(word, 10.0))
+                .when(on, |d| d.bg(line(0.10)))
+                .hover(|s| s.bg(line(0.06)))
+                .child(ui::dots(format!("{n:02}"), 22.0).text_color(c(ink)))
+                .child(
+                    div()
+                        .pb(px(3.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        // Red only as a dot, never as words.
+                        .when(k == 2 && n > 0, |d| {
+                            d.child(
+                                ui::field(vb_app::dots::DotField::row([vb_app::dots::Ink::Live]))
+                                    .dot(4.0)
+                                    .size(4.0, 4.0),
+                            )
+                        })
+                        .child(ui::mono(word, 9.0).text_color(c(TEXT_3))),
+                )
+                .on_click(pick(k))
         };
-        div()
-            .flex_none()
-            .mt(px(4.0))
-            .flex()
-            .gap(px(4.0))
-            .child(
-                add("nav-add-folder", "add folder")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_folder(cx))),
-            )
-            .child(
-                add("nav-add-file", "add file")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.add_file(cx))),
-            )
+        out.child(
+            div()
+                .flex()
+                .flex_col()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(line(0.12))
+                .pb(px(10.0))
+                .child(line_head)
+                .child(
+                    div()
+                        .pl(px(6.0 + NAME_INSET))
+                        .pr(px(10.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(9.0))
+                        .child(
+                            ui::mono(facts.join(" · "), 9.0)
+                                .text_color(c(TEXT_4)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(6.0))
+                                .ml(px(-4.0))
+                                .child(figure(1, "todo", todo))
+                                .child(figure(2, "edited", edited))
+                                .child(figure(3, "done", done)),
+                        )
+                        .child(dots),
+                ),
+        )
     }
 
     /// Pick files: the folders holding them join the sidebar and the first
@@ -465,6 +734,40 @@ impl VoxelBase {
         self.node_rows(out, &at, &tree, 0, 0, cx)
     }
 
+    /// The rows of the tree folder `key` alone (02″ A), as if it were
+    /// the opened folder; None when it is gone.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn subtree_rows(
+        &self,
+        ws: &Workspace,
+        slot: usize,
+        active: bool,
+        key: &str,
+        visible: &BTreeSet<usize>,
+        current: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        fn find<'a>(n: &'a FolderNode, key: &str) -> Option<&'a FolderNode> {
+            if n.key == key {
+                return Some(n);
+            }
+            n.children.iter().find_map(|c| find(c, key))
+        }
+        let tree = ws.folder_tree();
+        let node = find(&tree, key)?;
+        let at = Rows {
+            ws,
+            slot,
+            active,
+            visible,
+            filtered: false,
+            open_all: node.images.is_empty() && node.children.len() == 1,
+            current,
+        };
+        let out = div().flex_none().flex().flex_col().gap(px(2.0));
+        Some(self.node_rows(out, &at, node, 0, 0, cx))
+    }
+
     fn node_rows(
         &self,
         mut out: Div,
@@ -489,6 +792,10 @@ impl VoxelBase {
             .collect();
         let mut last_study = None;
         let pad = indent(rows_level);
+        let prefix = super::nav::rows_prefix(ws, &shown);
+        if !prefix.is_empty() {
+            out = out.child(self.prefix_line(&prefix, pad + 24.0));
+        }
         for i in shown {
             let e = &ws.images[i];
             if studies.len() > 1
@@ -510,11 +817,11 @@ impl VoxelBase {
             let current = at.current == Some(i);
             out = out.child(
                 div()
-                    .pl(px(pad))
-                    .child(self.file_row(i, e, current, parked, cx)),
+                    .pl(px(pad + 18.0))
+                    .child(self.file_row(i, e, current, parked, &prefix, cx)),
             );
-            if current {
-                out = out.child(div().flex_none().pl(px(pad)).child(self.seg_choices(e, cx)));
+            if current && self.nav.subs_open.contains(&ws.root) {
+                out = out.child(div().flex_none().pl(px(pad + 18.0)).child(self.seg_choices(e, cx)));
             }
         }
         for child in &node.children {
@@ -576,6 +883,7 @@ impl VoxelBase {
         } else {
             format!("f{}-", at.slot)
         };
+        let into = (ws.root.clone(), node.key.clone());
         ui::hit(SharedId(format!("grp-{tag}{}", node.key)))
             .ml(px(indent(level)))
             .min_h(px(30.0))
@@ -588,19 +896,25 @@ impl VoxelBase {
             .rounded(px(4.0))
             .cursor_pointer()
             .hover(|s| s.bg(line(0.05)))
-            .child(ui::icon_rotated(
-                "chev",
-                10.0,
-                c(TEXT_3),
-                if expanded {
-                    std::f32::consts::FRAC_PI_2
-                } else {
-                    0.0
-                },
-            ))
             .child(
-                div()
-                    .id(SharedString::from(format!("grp-title-{tag}{}", node.key)))
+                ui::hit(SharedId(format!("grp-fold-{tag}{}", node.key))).child(ui::icon_rotated(
+                    "chev",
+                    10.0,
+                    c(TEXT_3),
+                    if expanded {
+                        std::f32::consts::FRAC_PI_2
+                    } else {
+                        0.0
+                    },
+                )),
+            )
+            .child(
+                ui::hit(SharedId(format!("grp-title-{tag}{}", node.key)))
+                    // Room round the name: it is a button (it walks in).
+                    .px(px(4.0))
+                    .ml(px(-4.0))
+                    .rounded(px(3.0))
+                    .hover(|s| s.bg(line(0.06)))
                     .flex_1()
                     .min_w_0()
                     .flex()
@@ -615,6 +929,22 @@ impl VoxelBase {
                     })
                     .tooltip(move |_, cx| {
                         cx.new(|_| ui::Tip(full.clone().into(), "".into())).into()
+                    })
+                    // A click folds it like its row; a double click walks
+                    // into it (02″ A), the first click's fold undone.
+                    .on_click({
+                        let k = key.clone();
+                        cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                            if ev.click_count() < 2 {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            if !this.nav.expanded.remove(&k) {
+                                this.nav.expanded.insert(k.clone());
+                            }
+                            this.nav.inside = Some((into.0.clone(), Some(into.1.clone())));
+                            cx.notify();
+                        })
                     }),
             )
             .child(
@@ -660,3 +990,68 @@ pub(crate) fn unload_button(id: String) -> Stateful<Div> {
 fn short_path_of(p: &Path) -> String {
     super::nav::short_path(p)
 }
+
+/// One dot a file (board FilesPicks P2 A), sorted done, edited, to do:
+/// done white and edited red, both glowing, to do faint; the open file
+/// ringed. Past [`PROGRESS_COLS`] files a dot stands for several, as
+/// bright as their share done.
+pub(crate) fn progress_dots(states: &[(u8, bool)], bloom: Option<f32>) -> ui::Dots {
+    use vb_app::dots::{DotField, Ink, OFF};
+    let mut sorted: Vec<(u8, bool)> = states.to_vec();
+    sorted.sort_by_key(|s| match s.0 {
+        2 => 0,
+        1 => 1,
+        _ => 2,
+    });
+    let n = sorted.len();
+    let cols = n.clamp(1, PROGRESS_COLS);
+    let mut ring = None;
+    let ink: Vec<Ink> = (0..cols)
+        .map(|k| {
+            let part = &sorted[k * n / cols..((k + 1) * n / cols).max(k * n / cols + 1).min(n)];
+            if part.iter().any(|s| s.1) {
+                ring = Some(k);
+            }
+            if part.iter().any(|s| s.0 == 1) {
+                Ink::Live
+            } else {
+                let done = part.iter().filter(|s| s.0 == 2).count() as f32 / part.len() as f32;
+                if done <= 0.0 {
+                    OFF
+                } else {
+                    Ink::Paper(0.45 + 0.55 * done)
+                }
+            }
+        })
+        .collect();
+    let dots = ui::field(DotField::row(ink).with_ring(ring).shaped(|k, _, i, f| {
+        // `bloom` (0 → 1): the open file's dot, just saved, swells with a
+        // wide glow and settles.
+        let b = match bloom {
+            Some(p) if Some(k) == ring => 1.0 - p,
+            _ => 0.0,
+        };
+        vb_app::dots::Form {
+            spread: if i.lit() { 1.6 + 3.4 * b } else { 0.0 },
+            size: 1.0 + 0.5 * b,
+            ..f
+        }
+    }))
+    .dot(5.0)
+    .gap(4.0);
+    if bloom.is_some() { dots.animate() } else { dots }
+}
+
+/// Characters of a folder's name that fit beside its kind, count and ×
+/// in the head's line; and of a study's name that keep 15 px in its card
+/// (longer, 14 px, three lines at most in the drawer).
+const LINE_CHARS: usize = 22;
+const CARD_CHARS: usize = 68;
+
+/// The folder glyph's left edge in a head: a name on a line of its own,
+/// and everything in a study's card, start there.
+const NAME_INSET: f32 = 18.0;
+
+/// Dots across the progress row: 5 px at a 9 px pitch, in the drawer's
+/// width.
+const PROGRESS_COLS: usize = 27;

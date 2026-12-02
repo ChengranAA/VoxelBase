@@ -412,6 +412,13 @@
       "h": 1500,
       "title": "Implicit · 看法是隐含的、可组合的"
     },
+    "Server.dc.html": {
+      "x": 0,
+      "y": 20640,
+      "w": 1440,
+      "h": 2480,
+      "title": "Server · 服务器（第二版：本机分享 / 实验室服务器）"
+    },
     "Views.dc.html": {
       "x": 7600,
       "y": 18560,
@@ -441,6 +448,13 @@
       "w": 1440,
       "h": 1300,
       "title": "MainView · 换主视图（定稿：B 拖标题条，已实现）"
+    },
+    "Share.dc.html": {
+      "x": 1520,
+      "y": 20640,
+      "w": 1440,
+      "h": 2960,
+      "title": "Share · S1 本机分享的界面"
     },
     "MeshAlone.dc.html": {
       "x": 3040,
@@ -506,6 +520,14 @@
       "title": "D3Reveal · 3D 开关的过渡（定稿：01 A、03 A，已实现）",
       "is_interactive": true
     },
+    "FilesFlow.dc.html": {
+      "x": 27360,
+      "y": 18560,
+      "w": 1440,
+      "h": 1640,
+      "title": "FilesFlow · 问题与用法（00、01）",
+      "is_interactive": true
+    },
     "Mosaic.dc.html": {
       "x": 28880,
       "y": 18560,
@@ -522,6 +544,38 @@
       "title": "NameRow · 名字行悬停（定稿：A 下方展开 + M1 让位后落下 + R1、R2（仅读数卡），已实现）",
       "is_interactive": true
     },
+    "FilesPanel.dc.html": {
+      "x": 27360,
+      "y": 20280,
+      "w": 1440,
+      "h": 6240,
+      "title": "FilesPanel · FILES 面板（已选：02 A、02′ B、02″ A、04 A、05 A，改动见 FilesPicks）",
+      "is_interactive": true
+    },
+    "FilesDesk.dc.html": {
+      "x": 27360,
+      "y": 26600,
+      "w": 1440,
+      "h": 5060,
+      "title": "FilesDesk · 主视图是操作台（已选：08–11 A，改动见 FilesPicks）",
+      "is_interactive": true
+    },
+    "FilesMotion.dc.html": {
+      "x": 27360,
+      "y": 31740,
+      "w": 1440,
+      "h": 5360,
+      "title": "FilesMotion · 每个变化的动效（F1–F6、D1–D5）",
+      "is_interactive": true
+    },
+    "FilesPicks.dc.html": {
+      "x": 30400,
+      "y": 18560,
+      "w": 1440,
+      "h": 8000,
+      "title": "FilesPicks · 定稿：P1 A+C、P2–P6 A、P4′ A（待实现）",
+      "is_interactive": true
+    },
     "Column.dc.html": {
       "x": 33520,
       "y": 18560,
@@ -536,6 +590,29 @@
       "w": 1440,
       "h": 3000,
       "title": "ColumnRail · 收起后的细轨（定稿：A″ 顺时针转 90° 的点阵读数，不要页签点，已实现）"
+    },
+    "DeskAdd.dc.html": {
+      "x": 36640,
+      "y": 18560,
+      "w": 1440,
+      "h": 2420,
+      "title": "DeskAdd · 印记的呼吸，和一次放几项上台（定稿：01 A、02 A + B，已实现）",
+      "is_interactive": true
+    },
+    "Workspace.dc.html": {
+      "x": 38160,
+      "y": 18560,
+      "w": 1440,
+      "h": 3140,
+      "title": "Workspace · 工作区里有什么，屏幕上并排哪几个，并排时换视图（待确认）",
+      "is_interactive": true
+    },
+    "Interactions.dc.html": {
+      "x": 39680,
+      "y": 18560,
+      "w": 1440,
+      "h": 2860,
+      "title": "Interactions · 每种文件 × 每个动作、文件之间的不同（待确认 Q1–Q7）"
     }
   },
   "createdOnFiles": {
@@ -626,6 +703,14 @@
       "w": 240,
       "x": 0,
       "y": 18300
+    },
+    "t11": {
+      "kind": "title1",
+      "maxW": 4480,
+      "text": "Server — share from my app, or work from the lab, even offline",
+      "w": 240,
+      "x": 0,
+      "y": 20460
     }
   },
   "order": [
@@ -684,10 +769,12 @@
     "Walk.dc.html",
     "Picks.dc.html",
     "Implicit.dc.html",
+    "Server.dc.html",
     "Views.dc.html",
     "LayoutBar.dc.html",
     "LayoutGlyphs.dc.html",
     "MainView.dc.html",
+    "Share.dc.html",
     "Volume3D.dc.html",
     "InstaCorr.dc.html",
     "SwapMotion.dc.html",
@@ -697,10 +784,18 @@
     "FolderRows.dc.html",
     "Folders.dc.html",
     "D3Reveal.dc.html",
+    "FilesFlow.dc.html",
+    "FilesPanel.dc.html",
+    "FilesDesk.dc.html",
+    "FilesMotion.dc.html",
+    "FilesPicks.dc.html",
     "Mosaic.dc.html",
     "NameRow.dc.html",
     "Column.dc.html",
-    "ColumnRail.dc.html"
+    "ColumnRail.dc.html",
+    "DeskAdd.dc.html",
+    "Workspace.dc.html",
+    "Interactions.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

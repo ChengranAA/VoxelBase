@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Server</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.node{position:absolute;box-sizing:border-box;border-radius:8px;border:1px solid rgba(255,255,255,0.14);background:#0A0A0A;padding:8px 10px;display:flex;flex-direction:column;gap:3px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2480px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 36px">
+
+  <!-- Statement -->
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SERVER · 第二版：一个服务器核心，两种跑法</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 880px">数据在我这里，就从我的应用直接分享，同事可以跟着看，也可以一起改。数据在服务器上，我照样可以带走、离线工作，回来时自动补齐。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">CHANGED · 和第一版比</span>
+      <span>第一版只有“实验室服务器”一种。现在同一个核心（vb-sync 加上砖流、跟随、身份）既能<b style="font-weight:500;color:#F4F4F4">嵌在应用里</b>（本机分享），也能<b style="font-weight:500;color:#F4F4F4">单独跑在实验室机器上</b>（数据服务器）。客户端分不出两者，协议也只有一套。</span>
+      <span>以后上互联网：在同一套协议外面包一层加密和中转，不另起一套。</span>
+    </div>
+  </header>
+
+  <!-- Two modes -->
+  <section style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 24px">
+    <sc-for list="{{modes}}" as="m" hint-placeholder-count="2">
+      <div class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 16px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <div style="display: flex; gap: 12px; align-items: baseline">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 26px">{{m.k}}</span>
+            <span class="mono" style="font-size: 13px">{{m.name}}</span>
+            <span style="font-size: 15px">{{m.cn}}</span>
+          </div>
+          <span class="mono" style="font-size: 9px; color: #858787">{{m.tag}}</span>
+        </div>
+        <span style="font-size: 13px; line-height: 1.6; color: #B1B3B3">{{m.lead}}</span>
+
+        <!-- mini diagram -->
+        <div style="position: relative; height: 200px; border-radius: 6px; background: #070707; border: 1px solid rgba(255,255,255,0.06)">
+          <svg width="100%" height="100%" viewBox="0 0 620 200" style="position: absolute; inset: 0" fill="none" aria-hidden="true">
+            <g stroke="rgba(255,255,255,0.35)" stroke-width="1">
+              <path d="{{m.p1}}"/><path d="{{m.p2}}"/><path d="{{m.p3}}" stroke-dasharray="{{m.dash3}}"/>
+            </g>
+          </svg>
+          <sc-for list="{{m.nodes}}" as="n" hint-placeholder-count="4">
+            <div class="node" style="left: {{n.x}}px; top: {{n.y}}px; width: {{n.w}}px; border-style: {{n.bs}}; border-color: {{n.bc}}">
+              <span class="mono" style="font-size: 10px; color: {{n.c}}">{{n.name}}</span>
+              <span style="font-size: 11px; line-height: 1.4; color: #9B9D9D">{{n.text}}</span>
+            </div>
+          </sc-for>
+          <sc-for list="{{m.labels}}" as="l" hint-placeholder-count="3">
+            <span class="mono" style="position: absolute; left: {{l.x}}px; top: {{l.y}}px; font-size: 9px; color: #858787">{{l.t}}</span>
+          </sc-for>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 0">
+          <sc-for list="{{m.facts}}" as="f" hint-placeholder-count="6">
+            <div style="display: grid; grid-template-columns: 116px minmax(0,1fr); gap: 12px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.06)">
+              <span class="cap" style="padding-top: 2px">{{f.k}}</span>
+              <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{f.v}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </sc-for>
+  </section>
+
+  <!-- Core + follow -->
+  <section style="display: flex; gap: 32px">
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+      <span class="cap" style="font-size: 11px; color: #9B9D9D">ONE CORE · 同一个核心，跑在两个地方</span>
+      <div class="card" style="padding: 18px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 10px">
+          <sc-for list="{{core}}" as="c" hint-placeholder-count="5">
+            <div style="border-radius: 6px; border: 1px solid rgba(255,255,255,0.10); border-style: {{c.bs}}; background: #111; padding: 10px; display: flex; flex-direction: column; gap: 4px; opacity: {{c.op}}">
+              <div style="display: flex; justify-content: space-between; align-items: baseline">
+                <span class="mono" style="font-size: 10px">{{c.name}}</span>
+                <span class="mono" style="font-size: 9px; color: #858787">{{c.ph}}</span>
+              </div>
+              <span style="font-size: 11px; line-height: 1.45; color: #B1B3B3">{{c.text}}</span>
+              <span class="mono" style="font-size: 9px; color: #858787; margin-top: 2px">{{c.where}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px">
+          <sc-for list="{{sources}}" as="s" hint-placeholder-count="3">
+            <div style="display: flex; flex-direction: column; gap: 3px; padding: 10px; border-radius: 6px; background: rgba(255,255,255,0.025)">
+              <span class="mono" style="font-size: 10px">{{s.name}}</span>
+              <span style="font-size: 11px; line-height: 1.45; color: #9B9D9D">{{s.text}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <span style="font-size: 12px; line-height: 1.55; color: #858787">Viewer 只认“砖来源”：本地文件、某人的应用、实验室服务器。三者给出同样的砖和同样的房间号，渲染、编辑、撤销、测试都只写一遍。</span>
+      </div>
+    </div>
+
+    <aside style="width: 420px; flex: none; display: flex; flex-direction: column; gap: 12px">
+      <span class="cap" style="font-size: 11px; color: #9B9D9D">FOLLOW · 跟着看</span>
+      <div style="display: flex; flex-direction: column; gap: 0">
+        <sc-for list="{{follow}}" as="f" hint-placeholder-count="6">
+          <div style="display: grid; grid-template-columns: 70px minmax(0,1fr); gap: 12px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.06)">
+            <span class="cap" style="padding-top: 2px; color: {{f.kc}}">{{f.k}}</span>
+            <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{f.v}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </aside>
+  </section>
+
+  <!-- Offline matrix -->
+  <section style="display: flex; flex-direction: column; gap: 6px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D; margin-bottom: 4px">WHEN THE LINE DROPS · 断开时各自怎样</span>
+    <div style="display: grid; grid-template-columns: 220px minmax(0,1fr) minmax(0,1fr); gap: 16px; padding: 0 12px 8px; border-bottom: 1px solid rgba(255,255,255,0.08)" class="cap">
+      <span>SITUATION · 情况</span><span>A · 本机分享</span><span>B · 实验室服务器</span>
+    </div>
+    <sc-for list="{{offline}}" as="o" hint-placeholder-count="5">
+      <div style="display: grid; grid-template-columns: 220px minmax(0,1fr) minmax(0,1fr); gap: 16px; align-items: baseline; padding: 8px 12px; border-radius: 6px; background: {{o.bg}}">
+        <span style="font-size: 13px">{{o.s}}</span>
+        <span style="font-size: 12px; line-height: 1.5; color: #D6D8D8">{{o.a}}</span>
+        <span style="font-size: 12px; line-height: 1.5; color: #D6D8D8">{{o.b}}</span>
+      </div>
+    </sc-for>
+  </section>
+
+  <!-- Decisions -->
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDE · 需要你定的四件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px; line-height: 1.4">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- Phases + in the app -->
+  <section style="display: flex; gap: 32px">
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+      <span class="cap" style="font-size: 11px; color: #9B9D9D">PHASES · 先做本机分享（每段单独可用）</span>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px">
+        <sc-for list="{{phases}}" as="p" hint-placeholder-count="6">
+          <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px; opacity: {{p.op}}">
+            <div style="display: flex; justify-content: space-between; align-items: baseline">
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">{{p.k}}</span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{p.state}}</span>
+            </div>
+            <span style="font-size: 14px">{{p.name}}</span>
+            <sc-for list="{{p.items}}" as="t" hint-placeholder-count="3">
+              <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3; display: flex; gap: 8px"><span style="flex: none; width: 4px; height: 4px; margin-top: 7px; border-radius: 50%; background: #858787"></span>{{t}}</span>
+            </sc-for>
+            <span class="mono" style="font-size: 9px; color: #858787; margin-top: auto">TEST · {{p.test}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+
+    <aside style="width: 380px; flex: none; display: flex; flex-direction: column; gap: 12px">
+      <span class="cap" style="font-size: 11px; color: #9B9D9D">IN THE APP · 在界面上出现的地方</span>
+      <sc-for list="{{app}}" as="a" hint-placeholder-count="6">
+        <div style="display: flex; gap: 12px; align-items: baseline">
+          <span class="mono" style="flex: none; width: 34px; font-size: 10px; color: #D6D8D8">{{a.tier}}</span>
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <span style="font-size: 13px">{{a.where}}</span>
+            <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{a.text}}</span>
+          </div>
+        </div>
+      </sc-for>
+      <span style="font-size: 12px; line-height: 1.55; color: #858787; margin-top: 4px">分享面板、附近的人、跟随状态这些界面，等架构定了再单独出画板。</span>
+    </aside>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2480}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const N = (name, text, x, y, w, o = {}) => ({ name, text, x, y, w, bs: o.dash ? 'dashed' : 'solid', bc: o.hi ? 'rgba(255,255,255,0.40)' : 'rgba(255,255,255,0.14)', c: o.dim ? '#9B9D9D' : '#F4F4F4' });
+    const modes = [
+      {
+        k: 'A', name: 'HOST', cn: '本机分享', tag: '先做 · 内网，以后互联网',
+        lead: '数据就在我的电脑上。我在应用里点“分享”，我的应用自己当服务器；同事在“附近”看见我，点一下加入。他们不用拷数据，砖从我这里按视野流过去。',
+        p1: 'M230 60 H330', p2: 'M230 100 C280 100 290 150 330 150', p3: 'M230 140 C270 140 260 40 330 40', dash3: '0',
+        nodes: [
+          N('MY APP · 我', '本地文件 + 内嵌服务器；我存盘，文件是我的', 20, 40, 210, { hi: true }),
+          N('COLLEAGUE 1 · FOLLOW', '跟着我看：切面、缩放、布局、图层都随我', 330, 20, 260),
+          N('COLLEAGUE 2 · TOGETHER', '自己走，一起改分割、写记录', 330, 110, 260),
+        ],
+        labels: [{ x: 244, y: 44, t: '砖 + 视图' }, { x: 244, y: 168, t: '砖 + 操作' }],
+        facts: [
+          { k: 'DATA · 数据', v: '只在我的盘上。同事那边的砖默认只放内存，离开即清（见决定 1）。' },
+          { k: 'JOIN · 加入', v: '内网自动发现（mDNS）：同事的起始页和导航器里出现“附近 · 陈 正在分享 sub-07”。我可以设为要我点头才进。' },
+          { k: 'TWO WAYS · 两种', v: 'FOLLOW 跟着看（演示、带学生）；TOGETHER 一起改（就是现有的协作房间）。同一个人随时切换。' },
+          { k: 'RIGHTS · 权限', v: '每次分享由我定：只能看 / 可以改。改动经我的应用排序，最后由我保存进我的文件。' },
+          { k: 'I LEAVE · 我走了', v: '同事看到“陈 已离开”；他们没发出的改动留在自己的 journal 里，我再分享时自动补上。' },
+          { k: 'LATER · 以后', v: '互联网：同一协议包一层加密，经中转连接（我不用开端口）。先不做，但协议现在就按“可以加密”设计。' },
+        ],
+      },
+      {
+        k: 'B', name: 'LAB', cn: '数据在服务器，也能离线', tag: '第二步',
+        lead: '数据放在实验室服务器上，按被试组织好。我打开时从服务器取砖，看过的都留在本机；要出门就把整个被试“带走”，离线照常看、照常改，回到内网自动补齐。',
+        p1: 'M230 60 H330', p2: 'M230 140 H330', p3: 'M590 60 H600', dash3: '3 4',
+        nodes: [
+          N('LAB SERVER · 服务器', '目录、金字塔、房间日志、保存与版本；原始数据只读', 20, 60, 210, { hi: true }),
+          N('ME · AT MY DESK', '在内网：按需取砖，看过的留在本机缓存', 330, 30, 260),
+          N('ME · ON THE TRAIN', '离线：用带走的被试继续看、改；改动进 journal', 330, 120, 260, { dash: true, dim: true }),
+        ],
+        labels: [{ x: 244, y: 44, t: '砖 + 操作' }, { x: 244, y: 124, t: '回来后补齐' }],
+        facts: [
+          { k: 'DATA · 数据', v: '服务器持有原始数据和金字塔。本机缓存按内容哈希存，永不过期，可随时清。' },
+          { k: 'TAKE · 带走', v: '对被试点“带走”：把它的全部砖（全分辨率）下到本机，点阵进度显示。看过的砖平时也自动留着（见决定 3）。' },
+          { k: 'OFFLINE · 离线', v: '打开、浏览、编辑、记录都照常；Glyph 显示“离线 · n 待同步”。和现在的离线优先一样，只是数据也在身边了。' },
+          { k: 'SAVE · 保存', v: '保存 = 让服务器把房间存到某一笔。离线时这条请求排队，连上后执行，并回一个版本号。' },
+          { k: 'CONFLICT · 冲突', v: '离线期间别人也改了：用现有的冲突检测与解决（下一处 / 保留我的 / 接受对方）。' },
+          { k: 'ALSO · 也可以', v: '在服务器的数据上也能用 A 的跟随：谁打开都能说“跟着我看”，服务器只负责转发视图。' },
+        ],
+      },
+    ];
+    const core = [
+      ['SYNC', 'S0 已有', '房间、权威 seq、补发、冲突、记录。', 'A · B', 1],
+      ['BRICKS', 'S1', '按 32³ 砖和金字塔层发影像；地址带内容哈希。', 'A · B', 1],
+      ['FOLLOW', 'S1', '转发“我现在在看什么”；不经日志，只留最后一次。', 'A · B', 1],
+      ['IDENTITY', 'S2', '名字 + 设备令牌；作者 ID 固定，颜色跟人走。', 'A · B', 1],
+      ['CATALOG', 'S3', '扫描实验室目录、按被试归组、入库建金字塔。', 'B', 1],
+    ].map(([name, ph, text, where, op]) => ({ name, ph, text, where: 'RUNS IN ' + where, op, bs: 'solid' }));
+    const sources = [
+      { name: 'LOCAL · 本地文件', text: '现在的样子：读文件，首次转 Zarr 缓存。' },
+      { name: 'PEER · 某人的应用', text: '本机分享：砖从分享者的应用来，默认只进内存。' },
+      { name: 'LAB · 实验室服务器', text: '砖从服务器来，进本机缓存；可整被试带走。' },
+    ];
+    const follow = [
+      { k: 'SENDS', kc: '#858787', v: '十字线与斜切、缩放与平移、布局与每格放什么、图层顺序 / 阈值 / 色图、4D 帧号、当前看法。' },
+      { k: 'KEEPS', kc: '#858787', v: '跟随者自己的窗口大小、侧栏开合、检查器在哪一页；屏幕不同也能对齐（按影像坐标，不按像素）。' },
+      { k: 'BREAK', kc: '#858787', v: '跟随者自己滚轮、拖动、换层 = 脱离跟随，不打断演示者；Glyph 里一个暗点 + “跟随 陈”，点一下或按 F 回来。' },
+      { k: 'POINTER', kc: '#858787', v: '演示者的指针在跟随者的影像上显示为他的颜色十字（已有的协作者十字），用来“看这里”。' },
+      { k: 'EDIT', kc: '#858787', v: '跟随时也能编辑，只要分享者给了“可以改”；编辑走 SYNC，和跟随互不干扰。' },
+      { k: 'SPEED', kc: '#858787', v: '视图消息每帧最多一条、只保留最新；跟随者先画最粗一层，细砖到了再补，十字线从不等网络。' },
+    ];
+    const offline = [
+      ['网络断了一会儿', '同事那边影像停在最后一帧，Glyph 显示重连；我的应用不受影响。恢复后补发改动、追上视图。', '我照常工作；没缓存的区域先显示粗层，Glyph“离线 · n 待同步”。'],
+      ['分享者 / 服务器关了', '同事看到“陈 已离开”；能看的只剩内存里的（或允许留下的）砖；改动留在 journal 等下次。', '带走的被试完全可用；没带走的只剩看过的砖。'],
+      ['我把电脑带走', '我就是数据的主人，什么都不变；分享自动停止。', '先“带走”要用的被试；路上看、改、写记录都照常。'],
+      ['回到内网', '再次分享时，同事 journal 里的改动自动进来，冲突按现有规则提示。', '自动连上、补发改动、排队的保存执行，回版本号。'],
+      ['两个人离线时改了同一处', '同上：LWW 收敛，冲突在 Glyph 第三行亮红点，N 跳到下一处。', '同左。'],
+    ].map(([s, a, b], i) => ({ s, a, b, bg: i % 2 ? 'transparent' : 'rgba(255,255,255,0.025)' }));
+    const opt = (rec) => ({ dot: rec ? '#F4F4F4' : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '本机分享时，同事那边留不留数据', opts: [
+        { k: 'A', name: '只放内存', text: '离开即清。演示最放心，但同事下次还得重新拉。', ...opt(false) },
+        { k: 'B', name: '和自己的文件一样缓存', text: '方便一起长期改，但数据就散到别人盘上了。', ...opt(false) },
+        { k: 'C', name: '每次分享由我选，默认 A', text: '“只看”默认不留；一起改时我可以勾“允许留下”。', ...opt(true) },
+      ] },
+      { n: '2', title: '跟随时同事能不能自己动', opts: [
+        { k: 'A', name: '动了就脱离，一键回来', text: '不打断任何人；脱离后 Glyph 提示，F 回来。', ...opt(true) },
+        { k: 'B', name: '跟随时视图锁住', text: '演示更“整齐”，但同事想多看一眼就得先退出。', ...opt(false) },
+      ] },
+      { n: '3', title: '实验室数据怎么带走', opts: [
+        { k: 'A', name: '看过的自动留 + 手动带走整被试', text: '平时零操作；出门前点一下拿全分辨率。', ...opt(true) },
+        { k: 'B', name: '只手动带走', text: '本机占用可控，但忘了带就只有粗层。', ...opt(false) },
+      ] },
+      { n: '4', title: '怎么认人', opts: [
+        { k: 'A', name: '只写名字', text: '最省事；@我、归属热图、QC 双盲都靠不住。', ...opt(false) },
+        { k: 'B', name: '名字 + 设备令牌', text: '第一次连上自报名字；分享者或管理员点头。不用密码。', ...opt(true) },
+      ] },
+    ];
+    const phases = [
+      { k: 'S0', state: 'DONE · 已有', name: '同步', items: ['房间、权威 seq、离线补发', '冲突检测与解决', '记录与 @我'], test: '真实 WebSocket 多客户端', op: 0.55 },
+      { k: 'S1', state: 'NEXT', name: '本机分享', items: ['应用内嵌服务器，点“分享”开始', '内网发现、加入、只看 / 可以改', '砖流（PEER 来源）+ FOLLOW'], test: '跟随者画面与演示者逐像素一致' },
+      { k: 'S2', state: '', name: '身份', items: ['名字 + 设备令牌', '作者 ID 由服务器发，颜色跟人走', '分享者点头才进'], test: '换机器同一作者 · 伪造被拒' },
+      { k: 'S3', state: '', name: '实验室服务器', items: ['同一核心单独运行 + 目录', '入库建金字塔，LAB 来源', '看过自动留、整被试带走'], test: '离线打开带走的被试与在线一致' },
+      { k: 'S4', state: '', name: '保存与版本', items: ['存到 seq N → derivatives', '离线保存排队', '版本列表与回看'], test: '重启后版本与文件一致' },
+      { k: 'S5', state: 'LATER', name: '互联网 · QC · 计算', items: ['加密 + 中转，跨网分享', '协作 QC（任务、双盲、κ）', '服务器上算分层、AI 笔刷'], test: '各自单独设计', op: 0.7 },
+    ].map((p) => ({ op: 1, ...p }));
+    const app = [
+      { tier: 'T0', where: '协作 Glyph', text: '分享中 / 跟随某人 / 离线待同步，都只在这里说；不加新的常驻元素。' },
+      { tier: 'T1', where: '起始页“附近”', text: '内网里正在分享的人和他们的文件，和最近打开放在一起。' },
+      { tier: 'T2', where: '04 协作页', text: '分享开关、只看 / 可以改、谁在跟随我、踢出；同事一行一个，带“跟随”。' },
+      { tier: 'T2', where: '导航器 LAB 来源', text: '和本地文件夹并列；被试上的“带走”与带走进度。' },
+      { tier: 'T3', where: '⌘K', text: '分享 / 停止分享、跟随某人、连接实验室服务器、带走这个被试。' },
+    ];
+    return { modes, core, sources, follow, offline, decisions, phases, app };
+  }
+}
+</script>
+</body>
+</html>

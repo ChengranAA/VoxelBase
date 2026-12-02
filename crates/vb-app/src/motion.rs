@@ -539,6 +539,21 @@ pub const READOUT_GLOW: Spec = Spec {
     trigger: "pointer over a reading of the cursor card (x, y, z, value, label)",
 };
 
+/// Walking into a folder or back out of it in FILES (board FilesPanel
+/// 02″ A): the list slides in from the side it is going to, on a spring,
+/// so a step back part-way turns round where it is.
+pub const FOLDER_STEP: Spec = Spec {
+    id: "folder.step",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: SETTLE.beats,
+    looping: false,
+    props: "FILES list: dx 24>0 px going in (-24>0 coming out), o 0.2>1",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "a double click on a folder's or a subject's name, ‹ or Esc",
+};
+
 /// Every animation in the interface.
 pub const CATALOG: &[Spec] = &[
     SCENE_ENTER,
@@ -576,6 +591,7 @@ pub const CATALOG: &[Spec] = &[
     COLUMN_HANDLE,
     CARD_NAME,
     READOUT_GLOW,
+    FOLDER_STEP,
 ];
 
 /// The card with this id.

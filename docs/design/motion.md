@@ -180,4 +180,5 @@
 | `column.handle` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | fold handle, five dots: colour 0.3>1 white, halo o 0>1 | pointer over the gap between the views and the inspector |
 | `card.name` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | image card: room for the full file name opens under the name (first 0.6), then the name o 0>1, dy 4>0 px (from 0.4); closing faster, the name first | pointer over the image card's name (board NameRow, A + M1) |
 | `readout.glow` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | cursor readout: the figure under the pointer brightens to white and a soft halo of its dots o 0>1; its key 0.4>0.7 | pointer over a reading of the cursor card (x, y, z, value, label) |
+| `folder.step` | Respond | FOLLOW | 0.5 | 312 | Reverse | End | FILES list: dx 24>0 px going in (-24>0 coming out), o 0.2>1 | a double click on a folder's or a subject's name, ‹ or Esc |
 <!-- /catalog -->

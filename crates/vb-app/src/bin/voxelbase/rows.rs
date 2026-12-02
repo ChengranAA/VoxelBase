@@ -254,6 +254,44 @@ impl Fold {
     }
 }
 
+/// A list stepping sideways (folder.step): an offset in steps that springs
+/// back to 0. A new step adds to wherever it is, keeping its speed, so a
+/// step back part-way turns round where it is.
+pub(super) struct Step {
+    spring: Spring,
+    w: f64,
+}
+
+impl Step {
+    pub(super) fn new(spec: &vb_app::motion::Spec) -> Self {
+        Self {
+            spring: Spring::rest(Instant::now()),
+            w: stiffness(spec.secs()),
+        }
+    }
+
+    /// One step in (+1: the new list comes from the right) or out (−1).
+    pub(super) fn push(&mut self, dir: f64) {
+        let now = Instant::now();
+        let (x, v) = self.spring.state(now, self.w);
+        self.spring = Spring {
+            x0: (x + dir).clamp(-1.0, 1.0),
+            v0: v,
+            at: now,
+            to: 0.0,
+        };
+    }
+
+    /// The offset now, in steps (0 at rest).
+    pub(super) fn offset(&self) -> f32 {
+        self.spring.value(Instant::now(), self.w)
+    }
+
+    pub(super) fn moving(&self) -> bool {
+        self.spring.moving(Instant::now(), self.w)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
