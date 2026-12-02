@@ -270,7 +270,7 @@ pub(crate) fn breaks(name: &str) -> Vec<String> {
 pub(crate) const SUB_G: f32 = 13.0;
 pub(crate) const SUB_K: f32 = 24.0;
 pub(crate) const SUB_N: f32 = 60.0;
-pub(crate) const SUB_R: f32 = 36.0;
+pub(crate) const SUB_R: f32 = 40.0;
 pub(crate) const SUB_LEAD: f32 = 17.0;
 
 /// A value longer than this breaks inside (at a capital) in a sub-row.
