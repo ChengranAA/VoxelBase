@@ -419,6 +419,10 @@ struct VoxelBase {
     composing: Option<String>,
     /// IME composition (preedit) text, shown but not yet committed.
     preedit: String,
+    /// Where the caret is in the text being typed: characters from its
+    /// end, and which text that is ([`Self::typing_id`]); another text
+    /// starts at its end.
+    caret: (usize, u32),
     /// Notes board filter: 0 open, 1 addressed to me, 2 resolved.
     note_filter: u8,
     /// "X asked you to look" card: note, author, text, serial.
@@ -592,6 +596,8 @@ struct VoxelBase {
     sides_menu: Option<(f32, f32)>,
     /// The dot strip under the pointer and its dot (board Look3D 01 A).
     scrub_hover: Option<(SharedString, usize)>,
+    /// The hovered strip's swell (the brush scale's hover).
+    scrub_dot: ui::DotHover,
     /// The dot strip being dragged.
     scrub_drag: Option<view3d_ui::ScrubDrag>,
     /// IN 3D: the segmentation's labels folded under its head.
@@ -1286,6 +1292,10 @@ impl VoxelBase {
             }
             return false;
         }
+        if self.caret_key(e) {
+            cx.notify();
+            return true;
+        }
         if self.palette_key(e, cx)
             || self.compose_key(e)
             || self.rename_key(e)
@@ -1668,7 +1678,7 @@ impl VoxelBase {
             .child(match typing {
                 Some(t) if !t.is_empty() || !self.preedit.is_empty() => div()
                     .text_color(c(TEXT))
-                    .child(format!("{t}{}▏", self.preedit)),
+                    .child(self.with_caret(t)),
                 Some(_) => div().text_color(c(TEXT_4)).child(self.tr(
                     "▏@名字 写下要同事看的地方…",
                     "▏@name Leave a note for a teammate…",
@@ -2561,8 +2571,11 @@ impl VoxelBase {
                     ))
             };
             let name: AnyElement = match renaming {
+                // One line inside the field, clipped at its edge; Enter
+                // (↵) at its end confirms, Esc leaves it as it was.
                 Some(t) => div()
                     .flex_1()
+                    .min_w_0()
                     .h(px(22.0))
                     .px(px(6.0))
                     .rounded(px(4.0))
@@ -2571,15 +2584,32 @@ impl VoxelBase {
                     .bg(c(SURFACE))
                     .flex()
                     .items_center()
-                    .child(if t.is_empty() {
-                        div().text_color(c(TEXT_3)).child(format!(
-                            "{}▏ {}",
-                            vb_app::i18n::label_name(&info.name),
-                            self.tr("输入新名称，回车确认", "type a new name, Enter to confirm")
-                        ))
-                    } else {
-                        div().child(format!("{t}{}▏", self.preedit))
-                    })
+                    .gap(px(6.0))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(if t.is_empty() && self.preedit.is_empty() {
+                                div().text_color(c(TEXT_3)).child(format!(
+                                    "▏{}",
+                                    vb_app::i18n::label_name(&info.name)
+                                ))
+                            } else {
+                                // The caret a hairline between the letters,
+                                // taking no room of its own.
+                                let (before, after) = self.caret_split(&t);
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .child(div().flex_none().child(before))
+                                    .child(div().flex_none().w(px(1.0)).h(px(14.0)).bg(c(TEXT)))
+                                    .child(div().flex_none().child(after))
+                            }),
+                    )
+                    .child(ui::mono("↵", 10.0).flex_none().text_color(c(TEXT_4)))
                     .into_any_element(),
                 None => div()
                     .flex_1()
@@ -2671,7 +2701,14 @@ impl VoxelBase {
                     // double click) renames it.
                     let selected = this.viewer.edit.label == id && !this.viewer.edit.erase;
                     if selected || ev.click_count() >= 2 {
-                        this.renaming = Some((id, String::new()));
+                        let name = this
+                            .viewer
+                            .label_table()
+                            .iter()
+                            .find(|(i, _)| *i == id)
+                            .map(|(_, l)| vb_app::i18n::label_name(&l.name).to_string())
+                            .unwrap_or_default();
+                        this.renaming = Some((id, name));
                     } else {
                         this.renaming = None;
                     }
@@ -3494,6 +3531,8 @@ impl VoxelBase {
                 mark: None,
                 follows,
                 dot: 3.0,
+                w: N as f32 * 8.0,
+                figure_w: 28.0,
             },
             value.map_or_else(|| "0".to_string(), |o| format!("{:.0}", o * 100.0)),
             |i| format!("{:.0}", (i + 1) as f32 / N as f32 * 100.0),
@@ -7647,6 +7686,116 @@ impl VoxelBase {
         }
     }
 
+    /// Which text is being typed: a note, a label's name, the palette or
+    /// the file filter (0 when none).
+    fn typing_id(&self) -> u32 {
+        if self.composing.is_some() {
+            1
+        } else if let Some((id, _)) = &self.renaming {
+            100 + *id as u32
+        } else if self.palette.is_some() {
+            2
+        } else if self.nav.filtering {
+            3
+        } else {
+            0
+        }
+    }
+
+    /// The caret, in characters from the end of the text being typed.
+    fn caret_back(&self) -> usize {
+        if self.caret.1 == self.typing_id() {
+            self.caret.0
+        } else {
+            0
+        }
+    }
+
+    /// `t` either side of the caret, the IME's text on its left.
+    fn caret_split(&self, t: &str) -> (String, String) {
+        let at = char_byte(t, t.chars().count().saturating_sub(self.caret_back()));
+        (format!("{}{}", &t[..at], self.preedit), t[at..].to_string())
+    }
+
+    /// `t` as the field shows it: the IME's text and the caret where the
+    /// caret is.
+    pub(crate) fn with_caret(&self, t: &str) -> String {
+        let at = char_byte(t, t.chars().count().saturating_sub(self.caret_back()));
+        format!("{}{}▏{}", &t[..at], self.preedit, &t[at..])
+    }
+
+    /// Moving and deleting inside the text being typed: ← →, ⌥ by word,
+    /// ⌘ (or Home / End) to an end; ⌫ and ⌦ before and after the caret,
+    /// ⌥ a word, ⌘⌫ to the start. Returns true if consumed.
+    fn caret_key(&mut self, e: &KeyDownEvent) -> bool {
+        let key = e.keystroke.key.as_str();
+        if !self.preedit.is_empty()
+            || !matches!(key, "left" | "right" | "home" | "end" | "backspace" | "delete")
+        {
+            return false;
+        }
+        let m = e.keystroke.modifiers;
+        let back = self.caret_back();
+        let id = self.typing_id();
+        let Some(t) = self.typing() else {
+            return false;
+        };
+        let mut chars: Vec<char> = t.chars().collect();
+        let n = chars.len();
+        let mut at = n - back.min(n);
+        let word = |c: char| c.is_alphanumeric();
+        let left_word = |chars: &[char], mut i: usize| {
+            while i > 0 && !word(chars[i - 1]) {
+                i -= 1;
+            }
+            while i > 0 && word(chars[i - 1]) {
+                i -= 1;
+            }
+            i
+        };
+        let right_word = |chars: &[char], mut i: usize| {
+            while i < chars.len() && !word(chars[i]) {
+                i += 1;
+            }
+            while i < chars.len() && word(chars[i]) {
+                i += 1;
+            }
+            i
+        };
+        match key {
+            "left" if m.platform => at = 0,
+            "left" if m.alt => at = left_word(&chars, at),
+            "left" => at = at.saturating_sub(1),
+            "right" if m.platform => at = n,
+            "right" if m.alt => at = right_word(&chars, at),
+            "right" => at = (at + 1).min(n),
+            "home" => at = 0,
+            "end" => at = n,
+            "backspace" => {
+                let from = if m.platform {
+                    0
+                } else if m.alt {
+                    left_word(&chars, at)
+                } else {
+                    at.saturating_sub(1)
+                };
+                chars.drain(from..at);
+                at = from;
+            }
+            _ => {
+                let to = if m.alt {
+                    right_word(&chars, at)
+                } else {
+                    (at + 1).min(n)
+                };
+                chars.drain(at..to);
+            }
+        }
+        *t = chars.iter().collect();
+        self.caret = (chars.len() - at, id);
+        true
+    }
+
     /// The text being typed (a note or a label name), if any.
     fn typing(&mut self) -> Option<&mut String> {
         match (&mut self.composing, &mut self.renaming) {
@@ -7704,6 +7853,11 @@ fn utf16_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
+/// The byte where the `n`-th character of `s` starts (its length past the end).
+fn char_byte(s: &str, n: usize) -> usize {
+    s.char_indices().nth(n).map_or(s.len(), |(i, _)| i)
+}
+
 impl gpui::EntityInputHandler for VoxelBase {
     fn text_for_range(
         &mut self,
@@ -7721,7 +7875,10 @@ impl gpui::EntityInputHandler for VoxelBase {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<gpui::UTF16Selection> {
-        let n = utf16_len(self.typing()?);
+        let back = self.caret_back();
+        let t = self.typing()?;
+        let at = char_byte(t, t.chars().count().saturating_sub(back));
+        let n = utf16_len(&t[..at]);
         Some(gpui::UTF16Selection {
             range: n..n,
             reversed: false,
@@ -7739,7 +7896,8 @@ impl gpui::EntityInputHandler for VoxelBase {
             .or(self.renaming.as_ref().map(|(_, t)| t))
             .or_else(|| self.nav.filtering.then_some(&self.nav.query))?;
         (!self.preedit.is_empty()).then(|| {
-            let n = utf16_len(base);
+            let at = char_byte(base, base.chars().count().saturating_sub(self.caret_back()));
+            let n = utf16_len(&base[..at]);
             n..n + utf16_len(&self.preedit)
         })
     }
@@ -7758,8 +7916,10 @@ impl gpui::EntityInputHandler for VoxelBase {
     ) {
         self.preedit.clear();
         let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        let back = self.caret_back();
         if let Some(t) = self.typing() {
-            t.push_str(&clean);
+            let at = char_byte(t, t.chars().count().saturating_sub(back));
+            t.insert_str(at, &clean);
         }
         cx.notify();
     }
@@ -8126,6 +8286,7 @@ fn main() -> ExitCode {
                             renaming: None,
                             composing: None,
                             preedit: String::new(),
+                            caret: (0, 0),
                             note_filter: 0,
                             ask: None,
                             quick: vb_app::quick::QuickMenu::load(
@@ -8232,6 +8393,7 @@ fn main() -> ExitCode {
                             light_drag: None,
                             sides_menu: None,
                             scrub_hover: None,
+                            scrub_dot: ui::DotHover::default(),
                             scrub_drag: None,
                             seg_folded: false,
                             compact: compact::Compact::default(),

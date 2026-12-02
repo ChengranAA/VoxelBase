@@ -4453,6 +4453,33 @@ fn folders_gallery() {
         save(&app, "subs-long-loaded");
         open(&app, "seg-show");
         save(&app, "subs-long-line");
+        // A label renamed: the field starts with its name, the caret
+        // moves with the arrows, and nothing is drawn past the field.
+        app.after(|a| a.key("b"));
+        open(&app, "page-2");
+        open(&app, "label-1");
+        open(&app, "label-1");
+        for k in ["Left"; 8] {
+            app.after(|a| a.key(k));
+        }
+        save(&app, "label-rename");
+        app.after(|a| a.key("Escape"));
+        // The 3D card's strips: one length, the number in its own
+        // column, the value's dot red; hovered like the brush scale.
+        open(&app, "page-5");
+        open(&app, "d3-show");
+        for _ in 0..30 {
+            app.settle();
+        }
+        save(&app, "d3-strips");
+        if let Some(b) = app.settle().button("d3-soft").map(|p| p.b) {
+            let (x, y) = b.centre();
+            app.after(|a| a.move_to(x + 30.0, y));
+            for _ in 0..10 {
+                app.settle();
+            }
+            save(&app, "d3-strips-hover");
+        }
         drop(app);
         let run = scratch_lang(&format!("gallery-folders-bids-{lang}"), lang);
         let app = App::launch((1440, 900), &[bids.to_str().unwrap()], &run);

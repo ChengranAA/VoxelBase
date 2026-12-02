@@ -10,10 +10,16 @@ use vb_app::volume3d::{Cut, Draw};
 
 /// The light ball's side (logical px).
 const BALL: f32 = 56.0;
-/// Dots of the OPACITY row.
-const OPACITY_DOTS: usize = 16;
-/// Dots of the LEVEL and DEPTH rows.
-const STRIP: usize = 28;
+/// Dots of the OPACITY row (5 % each).
+const OPACITY_DOTS: usize = 20;
+/// Dots of the LEVEL, DEPTH, SOFT and GLOSS rows (DEPTH's middle is one
+/// of them; SOFT and GLOSS go by 5 %).
+const STRIP: usize = 21;
+/// Every strip of the card is this long, whatever its number says.
+pub(crate) const STRIP_W: f32 = 152.0;
+/// The number after a strip of the card: a column this wide, the number
+/// at its right, so the strip never moves as the number grows.
+pub(crate) const FIGURE_W: f32 = 58.0;
 /// The name column of the card's rows.
 const NAME_W: f32 = 62.0;
 
@@ -86,17 +92,21 @@ pub(crate) struct Strip {
     /// The value follows the level above (board Look3D 04 A): drawn dim.
     pub follows: bool,
     pub dot: f32,
+    /// The strip's length, and the width of the number's column.
+    pub w: f32,
+    pub figure_w: f32,
 }
 
 use std::rc::Rc;
 use gpui::{Bounds, Pixels};
 
 impl VoxelBase {
-    /// A dot strip (board Look3D 01 A): the whole strip is the handle. On
-    /// hover the dot under the pointer gets a ring, the dots between the
-    /// value and it light half way, and `text` of it shows dim where the
-    /// value is; a press goes there and a drag keeps going; a double click
-    /// is `pick(…, true)`.
+    /// A dot strip: the brush scale's row of dots (the same hover that
+    /// swells the dot under the pointer and lights the way to it), the
+    /// value's dot red (board Look3D 01 A). The whole strip is the handle
+    /// and the pointer keeps its shape; a press goes there, a drag keeps
+    /// going, a double click is `pick(…, true)`. The strip is `w` long and
+    /// the number sits in a column of its own, so neither moves the other.
     pub(crate) fn scrub(
         &self,
         st: Strip,
@@ -106,6 +116,7 @@ impl VoxelBase {
         pick: impl Fn(&mut vb_app::Viewer, usize, bool) + 'static,
         cx: &mut Context<Self>,
     ) -> Div {
+        use vb_app::dots::{DotField, Ink, LIVE_RGB};
         let pick: Pick = Rc::new(pick);
         let dragging = self.scrub_drag.as_ref().is_some_and(|d| d.id == st.id);
         let hover = self
@@ -114,36 +125,42 @@ impl VoxelBase {
             .filter(|(id, _)| *id == st.id && !dragging)
             .map(|(_, i)| *i);
         let at = st.at;
-        let mut dots = div().relative().flex().flex_1().items_center().h(px(18.0));
-        for i in 0..st.n {
-            let between = |h: usize| match at {
-                Some(a) => i > a.min(h) && i < a.max(h),
-                None => i < h,
+        let marks = DotField::row((0..st.n).map(|i| {
+            let toward = |h: usize| match at {
+                Some(a) => i > a.min(h) && i <= a.max(h) && i != a,
+                None => i <= h,
             };
-            let (colour, ring) = match hover {
-                Some(h) if i == h => (c(TEXT), true),
-                Some(h) if between(h) => (
-                    ca(TEXT, if at.is_some_and(|a| h < a) { 0.32 } else { 0.5 }),
-                    false,
-                ),
-                _ if at == Some(i) => (if st.follows { ca(LIVE, 0.55) } else { c(LIVE) }, false),
-                _ if st.mark == Some(i) => (ca(TEXT, 0.6), false),
-                _ if st.mark.is_none() && at.is_some_and(|a| i < a) => {
-                    (if st.follows { ca(TEXT, 0.42) } else { c(TEXT) }, false)
+            match hover {
+                Some(h) if toward(h) => Ink::Faint(0.45),
+                _ if at == Some(i) => {
+                    if st.follows {
+                        Ink::Tint(LIVE_RGB, 0.55)
+                    } else {
+                        Ink::Live
+                    }
                 }
-                _ => (line(0.18), false),
-            };
-            dots = dots.child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        ui::dot(colour, st.dot)
-                            .when(ring, |d| d.border_2().border_color(ca(TEXT, 0.35))),
-                    ),
-            );
+                _ if st.mark == Some(i) => Ink::Paper(0.6),
+                _ if st.mark.is_none() && at.is_some_and(|a| i < a) => {
+                    Ink::Paper(if st.follows { 0.42 } else { 1.0 })
+                }
+                _ => Ink::Faint(0.16),
+            }
+        }));
+        let pitch = st.w / st.n.max(1) as f32;
+        let drawn = match hover {
+            Some(_) => self.scrub_dot.draw(marks, 2.25, self.motion.reduced),
+            None => ui::field(marks),
         }
+        .dot(st.dot)
+        .pitch(pitch);
+        let mut dots = div()
+            .relative()
+            .w(px(st.w))
+            .flex_none()
+            .h(px(18.0))
+            .flex()
+            .items_center()
+            .child(drawn);
         let bounds = Rc::new(std::cell::Cell::new(Bounds::default()));
         let measure = bounds.clone();
         dots = dots.child(
@@ -154,23 +171,24 @@ impl VoxelBase {
         let n = st.n;
         let (id1, id2, id3) = (st.id.clone(), st.id.clone(), st.id.clone());
         let (b1, b2) = (bounds.clone(), bounds);
-        let handle = div()
+        let handle = ui::probe_button(div(), st.id.to_string())
             .id(st.id.clone())
-            .flex_1()
+            .flex_none()
             .flex()
             .items_center()
-            .cursor(gpui::CursorStyle::ResizeLeftRight)
             .child(dots)
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
                 let i = scrub_index(e.position.x, b1.get(), n);
                 if this.scrub_hover.as_ref() != Some(&(id1.clone(), i)) {
                     this.scrub_hover = Some((id1.clone(), i));
+                    this.scrub_dot.set(Some(i));
                     cx.notify();
                 }
             }))
             .on_hover(cx.listener(move |this, on: &bool, _, cx| {
                 if !*on && this.scrub_hover.as_ref().is_some_and(|(id, _)| *id == id2) {
                     this.scrub_hover = None;
+                    this.scrub_dot.set(None);
                     cx.notify();
                 }
             }))
@@ -202,7 +220,14 @@ impl VoxelBase {
             .items_center()
             .gap(px(8.0))
             .child(handle)
-            .child(shown.when(st.follows, |d| d.opacity(0.45)))
+            .child(
+                div()
+                    .w(px(st.figure_w))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .child(shown.when(st.follows, |d| d.opacity(0.45))),
+            )
     }
 
     /// A strip drag under way: the dot under the pointer, when it changed.
@@ -280,6 +305,8 @@ impl VoxelBase {
                             mark: None,
                             follows: false,
                             dot: 4.0,
+                            w: STRIP_W,
+                            figure_w: FIGURE_W,
                         },
                         fmt(l),
                         move |i| fmt(lo + span * i as f32 / (STRIP - 1) as f32),
@@ -359,6 +386,8 @@ impl VoxelBase {
                 mark: Some(STRIP / 2),
                 follows: false,
                 dot: 4.0,
+                w: STRIP_W,
+                figure_w: FIGURE_W,
             },
             format!("{d:.0}"),
             move |i| format!("{:.0}", to_mm(i)),
@@ -494,10 +523,10 @@ impl VoxelBase {
             .child(toggle)
     }
 
-    /// SOFT or GLOSS: a strip of 16 dots, the value in per cent; a
+    /// SOFT or GLOSS: a strip of dots, 5 % each, the value in per cent; a
     /// double click goes back to the default (board Look3D 05 A).
     fn light_amount(&self, soft: bool, cx: &mut Context<Self>) -> Div {
-        const N: usize = 16;
+        const N: usize = STRIP;
         let l = self.viewer.solo().light;
         let v = if soft { l.soft } else { l.gloss };
         let at = (v * (N - 1) as f32).round() as usize;
@@ -510,6 +539,8 @@ impl VoxelBase {
                 mark: None,
                 follows: false,
                 dot: 4.0,
+                w: STRIP_W,
+                figure_w: FIGURE_W,
             },
             format!("{:.0}", v * 100.0),
             move |i| format!("{:.0}", value(i) * 100.0),
@@ -552,6 +583,8 @@ impl VoxelBase {
                 mark: None,
                 follows: false,
                 dot: 4.0,
+                w: STRIP_W,
+                figure_w: FIGURE_W,
             },
             format!("{:.0}", o * 100.0),
             move |i| format!("{:.0}", value(i) * 100.0),

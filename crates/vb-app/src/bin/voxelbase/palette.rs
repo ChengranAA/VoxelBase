@@ -465,7 +465,7 @@ impl VoxelBase {
                                     } else {
                                         div()
                                             .text_color(c(TEXT))
-                                            .child(format!("{}{}▏", p.query, self.preedit))
+                                            .child(self.with_caret(&p.query))
                                     },
                                 ))
                                 .child(ui::mono("esc", 10.0).text_color(c(TEXT_4))),

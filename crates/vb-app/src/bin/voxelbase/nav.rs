@@ -1577,16 +1577,11 @@ impl VoxelBase {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_color(c(TEXT))
-                    .child(format!(
-                        "{}{}{}",
-                        self.nav.query,
-                        if self.nav.filtering {
-                            &self.preedit
-                        } else {
-                            ""
-                        },
-                        if self.nav.filtering { "▏" } else { "" }
-                    ))
+                    .child(if self.nav.filtering {
+                        self.with_caret(&self.nav.query)
+                    } else {
+                        self.nav.query.clone()
+                    })
             })
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.nav.filtering = true;
