@@ -744,7 +744,11 @@ impl Viewer {
         button: Button,
         mods: crate::Mods,
     ) -> bool {
-        if self.surface_down(layout, x, y, mods.alt) {
+        let in_3d = self.surface_down(layout, x, y, button, mods);
+        if layout.pane_at(x, y).is_some() || in_3d {
+            self.surface.solo.focused = in_3d;
+        }
+        if in_3d {
             return false;
         }
         if button == Button::Primary && mods.alt {
@@ -793,6 +797,8 @@ impl Viewer {
         {
             return changed;
         }
+        // The knife's handles show near the crosshair (board Look3D 06 A).
+        let knife = held.is_none() && self.knife_hover(layout, x, y);
         let old_hover = self.hover;
         self.hover = layout.pane_at(x, y).map(|_| (x, y));
         let hover_changed = old_hover != self.hover
@@ -816,7 +822,7 @@ impl Viewer {
                 self.point(layout, x, y)
             }
             Some(Button::Secondary) => self.point(layout, x, y),
-            _ => hover_changed,
+            _ => hover_changed || knife,
         }
     }
 

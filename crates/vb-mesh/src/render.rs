@@ -79,12 +79,96 @@ impl Camera {
         self.radius *= factor;
     }
 
-    /// Rotate by a pointer drag of (`dx`, `dy`) pixels.
+    /// Rotate by a pointer drag of (`dx`, `dy`) pixels. The turn goes on
+    /// over the top of the head (pitch wraps round, the view comes back
+    /// upside down); a sideways drag always turns the surface the way the
+    /// hand goes.
     pub fn orbit(&mut self, dx: f64, dy: f64) {
-        self.yaw -= dx * 0.01;
-        self.pitch = (self.pitch + dy * 0.01).clamp(-1.55, 1.55);
+        let upright = self.pitch.cos() >= 0.0;
+        self.yaw -= if upright { dx } else { -dx } * 0.01;
+        self.pitch = wrap(self.pitch + dy * 0.01);
+    }
+
+    /// [`orbit`](Self::orbit) about `pivot`, which stays where it is on
+    /// screen (the 3D view turns about the crosshair).
+    pub fn orbit_about(&mut self, pivot: [f64; 3], dx: f64, dy: f64) {
+        let (r, u, f) = self.basis();
+        let d = sub(self.target, pivot);
+        let (a, b, c) = (dot(d, r), dot(d, u), dot(d, f));
+        self.orbit(dx, dy);
+        let (r, u, f) = self.basis();
+        for k in 0..3 {
+            self.target[k] = pivot[k] + a * r[k] + b * u[k] + c * f[k];
+        }
+    }
+
+    /// Move the view by a pointer drag of (`dx`, `dy`) pixels in a
+    /// `w`×`h` frame: what is under the pointer follows it.
+    pub fn pan(&mut self, dx: f64, dy: f64, w: u32, h: u32) {
+        let (r, u, _) = self.basis();
+        let s = self.scale(w, h);
+        for k in 0..3 {
+            self.target[k] += (-r[k] * dx + u[k] * dy) / s;
+        }
+    }
+
+    /// The view direction toward the eye (unit, world).
+    pub fn eye(&self) -> [f64; 3] {
+        let (_, _, f) = self.basis();
+        f.map(|x| -x)
+    }
+
+    /// Between `self` (t = 0) and `to` (t = 1): the target and the size in
+    /// a straight line, the turn the short way round.
+    pub fn lerp(&self, to: &Camera, t: f64) -> Camera {
+        let ang = |a: f64, b: f64| a + wrap(b - a) * t;
+        Camera {
+            target: [0, 1, 2].map(|k| self.target[k] + (to.target[k] - self.target[k]) * t),
+            yaw: ang(self.yaw, to.yaw),
+            pitch: wrap(ang(self.pitch, to.pitch)),
+            radius: self.radius * (to.radius / self.radius.max(1e-12)).powf(t),
+        }
     }
 }
+
+/// An angle in (−π, π].
+fn wrap(a: f64) -> f64 {
+    use std::f64::consts::{PI, TAU};
+    let a = a.rem_euclid(TAU);
+    if a > PI { a - TAU } else { a }
+}
+
+/// How surfaces are lit and how see-through they are.
+#[derive(Clone, Copy)]
+pub struct Look<'a> {
+    /// Toward the light (unit, world); None: a headlight, both sides lit
+    /// alike (the plain look).
+    pub light: Option<[f64; 3]>,
+    /// Opacity of a surface by its chunk's index and its label (0 =
+    /// gone, 1 = solid); None: all solid.
+    pub opacity: Option<&'a (dyn Fn(usize, u16) -> f32 + Sync)>,
+    /// How far the light wraps round (0 hard: a dark shadow side and a
+    /// sharp edge between; 1 soft).
+    pub soft: f32,
+    /// How bright and small the highlight is (0 matte).
+    pub gloss: f32,
+}
+
+/// The default softness and gloss.
+pub const SOFT: f32 = 0.35;
+pub const GLOSS: f32 = 0.3;
+
+impl Look<'_> {
+    pub const PLAIN: Look<'static> = Look {
+        light: None,
+        opacity: None,
+        soft: SOFT,
+        gloss: GLOSS,
+    };
+}
+
+/// Fragments kept per pixel when surfaces are see-through.
+const LAYERS: usize = 4;
 
 /// A rendered view.
 pub struct Frame {
@@ -163,6 +247,33 @@ pub fn render_clipped<'a>(
     color: impl Fn(usize, &Chunk, usize) -> [u8; 3] + Sync,
     clip: Option<ClipFn<'_>>,
 ) -> Frame {
+    render_with(
+        chunks,
+        camera,
+        width,
+        height,
+        background,
+        color,
+        clip,
+        Look::PLAIN,
+    )
+}
+
+/// [`render_clipped`] lit and see-through as `look` says. See-through
+/// surfaces keep the nearest few layers of each pixel and blend them
+/// front to back; the pixel's depth, position and label are those of the
+/// first layer that is at least half solid.
+#[allow(clippy::too_many_arguments)]
+pub fn render_with<'a>(
+    chunks: impl IntoIterator<Item = &'a Chunk>,
+    camera: &Camera,
+    width: u32,
+    height: u32,
+    background: [u8; 3],
+    color: impl Fn(usize, &Chunk, usize) -> [u8; 3] + Sync,
+    clip: Option<ClipFn<'_>>,
+    look: Look<'_>,
+) -> Frame {
     let chunks: Vec<&Chunk> = chunks.into_iter().collect();
     let (right, up, forward) = camera.basis();
     let s = camera.scale(width, height);
@@ -187,7 +298,17 @@ pub fn render_clipped<'a>(
             Projected { xy, z, rgb }
         })
         .collect();
-    let light = forward.map(|v| -v as f32);
+    let eye = forward.map(|v| -v as f32);
+    let light = look.light.map(|l| l.map(|v| v as f32));
+    // Half-way between the light and the eye (Blinn highlight).
+    let half = light.map(|l| {
+        let hv = [l[0] + eye[0], l[1] + eye[1], l[2] + eye[2]];
+        let n = (hv[0] * hv[0] + hv[1] * hv[1] + hv[2] * hv[2]).sqrt().max(1e-6);
+        hv.map(|v| v / n)
+    });
+    let opacity = look.opacity;
+    let (soft, gloss) = (look.soft.clamp(0.0, 1.0), look.gloss.clamp(0.0, 1.0));
+    let layers = if opacity.is_some() { LAYERS } else { 1 };
     let (w, h) = (width as usize, height as usize);
     let mut rgba = vec![0u8; 4 * w * h];
     let mut depth = vec![f32::INFINITY; w * h];
@@ -270,8 +391,9 @@ pub fn render_clipped<'a>(
             // normal, colour and position are worked out once per pixel
             // afterwards (hidden layers cost no shading).
             let n = w * (y1 - y0);
-            let mut hit = vec![(u32::MAX, 0u32); n];
-            let mut bary = vec![[0f32; 2]; n];
+            // Per pixel, the nearest `layers` fragments, nearest first:
+            // (depth, chunk, triangle, barycentrics).
+            let mut frags = vec![(f32::INFINITY, u32::MAX, 0u32, [0f32; 2]); n * layers];
             for (k, ((ch, pr), bins)) in chunks.iter().zip(&projected).zip(&bins).enumerate() {
                 for &ti in &bins[bi] {
                     let t = &ch.indices[3 * ti as usize..3 * ti as usize + 3];
@@ -316,10 +438,15 @@ pub fn render_clipped<'a>(
                                         !cut([0, 1, 2].map(|j| w0 * pa[j] + w1 * pb[j] + w2 * pc[j]))
                                     })
                                 };
-                                if z < depth[i] && kept() {
-                                    depth[i] = z;
-                                    hit[i] = (k as u32, ti);
-                                    bary[i] = [w0, w1];
+                                let slot = &mut frags[i * layers..(i + 1) * layers];
+                                if z < slot[layers - 1].0 && kept() {
+                                    // Insert in depth order, dropping the farthest.
+                                    let mut j = layers - 1;
+                                    while j > 0 && slot[j - 1].0 > z {
+                                        slot[j] = slot[j - 1];
+                                        j -= 1;
+                                    }
+                                    slot[j] = (z, k as u32, ti, [w0, w1]);
                                 }
                             }
                             w0 += dw0;
@@ -330,36 +457,91 @@ pub fn render_clipped<'a>(
             }
             for i in 0..n {
                 let px = &mut rgba[4 * i..4 * i + 4];
-                let (k, ti) = hit[i];
-                if k == u32::MAX {
+                let slot = &frags[i * layers..(i + 1) * layers];
+                // Front to back: colour so far, how much light still
+                // comes through.
+                let mut acc = [0f32; 3];
+                let mut through = 1.0f32;
+                let mut chosen = false;
+                for (fi, &(z, k, ti, [w0, w1])) in slot.iter().enumerate() {
+                    if k == u32::MAX {
+                        break;
+                    }
+                    let (ch, pr) = (chunks[k as usize], &projected[k as usize]);
+                    let t = &ch.indices[3 * ti as usize..3 * ti as usize + 3];
+                    let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
+                    let w2 = 1.0 - w0 - w1;
+                    let mix = |p: [f32; 3], q: [f32; 3], r: [f32; 3]| {
+                        [0, 1, 2].map(|j| w0 * p[j] + w1 * q[j] + w2 * r[j])
+                    };
+                    // The label of the nearest corner.
+                    let near = if w0 >= w1 && w0 >= w2 {
+                        a
+                    } else if w1 >= w2 {
+                        b
+                    } else {
+                        c
+                    };
+                    let lab = ch.labels.get(near).copied().unwrap_or(0);
+                    let alpha = opacity.map_or(1.0, |o| o(k as usize, lab).clamp(0.0, 1.0));
+                    if alpha <= 0.0 {
+                        continue;
+                    }
+                    let last = fi + 1 == layers || slot[fi + 1].1 == u32::MAX;
+                    if !chosen && (alpha >= 0.5 || last) {
+                        chosen = true;
+                        depth[i] = z;
+                        world[i] = mix(ch.positions[a], ch.positions[b], ch.positions[c]);
+                        label[i] = lab;
+                    }
+                    let nv = mix(ch.normals[a], ch.normals[b], ch.normals[c]);
+                    let len = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt().max(1e-6);
+                    let mut nn = nv.map(|v| v / len);
+                    let col = mix(pr.rgb[a], pr.rgb[b], pr.rgb[c]);
+                    let lit = match (light, half) {
+                        (Some(l), Some(hv)) => {
+                            // Turned toward the eye: the side we see.
+                            if nn[0] * eye[0] + nn[1] * eye[1] + nn[2] * eye[2] < 0.0 {
+                                nn = nn.map(|v| -v);
+                            }
+                            // Soft light wraps round past the edge.
+                            let wrap = soft * 1.1;
+                            let d = ((nn[0] * l[0] + nn[1] * l[1] + nn[2] * l[2] + wrap)
+                                / (1.0 + wrap))
+                                .max(0.0);
+                            // A weak fill from the eye keeps the shadowed
+                            // half readable.
+                            let fill = (nn[0] * eye[0] + nn[1] * eye[1] + nn[2] * eye[2]).max(0.0);
+                            let shade = 0.10 + 0.25 * soft + 0.70 * d + 0.10 * fill;
+                            let sp = (nn[0] * hv[0] + nn[1] * hv[1] + nn[2] * hv[2])
+                                .max(0.0)
+                                .powf(6.0 + 50.0 * gloss)
+                                * 0.6
+                                * gloss
+                                * 255.0;
+                            col.map(|v| v * shade + sp)
+                        }
+                        _ => {
+                            let lambert = (nn[0] * eye[0] + nn[1] * eye[1] + nn[2] * eye[2]).abs();
+                            col.map(|v| v * (0.22 + 0.78 * lambert))
+                        }
+                    };
+                    for j in 0..3 {
+                        acc[j] += through * alpha * lit[j];
+                    }
+                    through *= 1.0 - alpha;
+                    if through < 0.02 {
+                        break;
+                    }
+                }
+                if !chosen && slot[0].1 == u32::MAX {
                     px.copy_from_slice(&[background[0], background[1], background[2], 255]);
                     continue;
                 }
-                let (ch, pr) = (chunks[k as usize], &projected[k as usize]);
-                let t = &ch.indices[3 * ti as usize..3 * ti as usize + 3];
-                let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
-                let [w0, w1] = bary[i];
-                let w2 = 1.0 - w0 - w1;
-                let mix = |p: [f32; 3], q: [f32; 3], r: [f32; 3]| {
-                    [0, 1, 2].map(|j| w0 * p[j] + w1 * q[j] + w2 * r[j])
-                };
-                let n = mix(ch.normals[a], ch.normals[b], ch.normals[c]);
-                world[i] = mix(ch.positions[a], ch.positions[b], ch.positions[c]);
-                // The label of the nearest corner.
-                let near = if w0 >= w1 && w0 >= w2 {
-                    a
-                } else if w1 >= w2 {
-                    b
-                } else {
-                    c
-                };
-                label[i] = ch.labels.get(near).copied().unwrap_or(0);
-                let col = mix(pr.rgb[a], pr.rgb[b], pr.rgb[c]);
-                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
-                let lambert = ((n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / len).abs();
-                let shade = 0.22 + 0.78 * lambert;
                 for j in 0..3 {
-                    px[j] = (col[j] * shade).round().clamp(0.0, 255.0) as u8;
+                    px[j] = (acc[j] + through * background[j] as f32)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                 }
                 px[3] = 255;
             }

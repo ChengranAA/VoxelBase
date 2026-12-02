@@ -639,7 +639,7 @@ impl VoxelBase {
     }
 
     /// The navigator's CORR row (anatomical images with runs).
-    pub(crate) fn corr_nav_row(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(crate) fn corr_nav_row(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
         if !self.corr_offered() && !(self.corr.is_some() && !self.corr_on_self()) {
             return None;
         }
@@ -655,68 +655,39 @@ impl VoxelBase {
             .corr
             .as_ref()
             .and_then(|c| c.status().or_else(|| c.error.clone()));
-        let name = format!("instacorr · {}", status.unwrap_or(label)); // i18n: data
+        // CORR already says what it is (board SubRows 03 A): only the run.
+        let name = status.unwrap_or(label);
+        let under = (on && runs.len() > 1).then(|| {
+            ui::hit("laid-corr-run")
+                .mt(px(2.0))
+                .cursor_pointer()
+                .text_color(c_(TEXT_4))
+                .hover(|s| s.text_color(c_(TEXT_2)))
+                .child(ui::mono(self.tr("换一段 ▾", "next run ▾"), 9.0))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.next_corr_run(cx)
+                }))
+                .into_any_element()
+        });
+        let tip: SharedString = if on {
+            self.tr("拿下 InstaCorr", "Take InstaCorr off")
+        } else {
+            self.tr("叠上 InstaCorr", "Lay on InstaCorr")
+        }
+        .into();
         Some(
-            div().child(
-                div()
-                    .h(px(30.0))
-                    .px(px(8.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(line(if on { 0.24 } else { 0.08 }))
-                    .child(
-                        ui::mono("corr", 9.0)
-                            .w(px(30.0))
-                            .flex_none()
-                            .text_color(c_(TEXT_4)),
-                    )
-                    .child(
-                        ui::hit("laid-corr")
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .cursor_pointer()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(12.0))
-                                    .text_color(c_(if on { TEXT } else { TEXT_4 }))
-                                    .child(name),
-                            )
-                            .child(
-                                ui::mono(if on { "×" } else { "+" }, 10.0)
-                                    .flex_none()
-                                    .text_color(c_(TEXT_3)),
-                            )
-                            .on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_corr(cx)),
-                            ),
-                    )
-                    .when(on && runs.len() > 1, |d| {
-                        d.child(
-                            ui::hit("laid-corr-run")
-                                .size(px(20.0))
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(4.0))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(line(0.08)))
-                                .child(ui::mono("▾", 9.0).text_color(c_(TEXT_3)))
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.next_corr_run(cx)
-                                })),
-                        )
-                    }),
-            ),
+            super::nav::sub_row(
+                "laid-corr",
+                "corr",
+                super::nav::sub_words(&name)
+                    .text_color(c_(if on { TEXT } else { TEXT_3 }))
+                    .into_any_element(),
+                under,
+                Some(super::nav::layer_dot(on).into_any_element()),
+            )
+            .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone(), "".into())).into())
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_corr(cx))),
         )
     }
 }

@@ -369,13 +369,156 @@ fn orbiting_keeps_a_sphere_the_same_size() {
         let n = render(m.chunks(), &cam, 120, 120, [0; 3], |_, _, _| [255; 3]).covered() as f64;
         assert!((n / base - 1.0).abs() < 0.05);
     }
-    // Pitch is clamped short of the poles.
-    cam.orbit(0.0, 10_000.0);
-    assert!(cam.pitch < std::f64::consts::FRAC_PI_2);
-    let (r, u, f) = cam.basis();
-    for v in [r, u, f] {
-        assert!(((0..3).map(|a| v[a] * v[a]).sum::<f64>() - 1.0).abs() < 1e-9);
+    // The turn goes on over the top: pitch wraps, the basis stays whole.
+    for _ in 0..40 {
+        cam.orbit(0.0, 13.0);
+        assert!(cam.pitch.abs() <= std::f64::consts::PI);
+        let (r, u, f) = cam.basis();
+        for v in [r, u, f] {
+            assert!(((0..3).map(|a| v[a] * v[a]).sum::<f64>() - 1.0).abs() < 1e-9);
+        }
     }
+}
+
+#[test]
+fn turning_over_the_top_is_continuous() {
+    let (_, mut cam) = sphere_view();
+    cam.pitch = 1.5;
+    let mut eye = cam.eye();
+    for _ in 0..30 {
+        cam.orbit(0.0, 2.0);
+        let e = cam.eye();
+        let step: f64 = (0..3).map(|a| (e[a] - eye[a]).powi(2)).sum::<f64>().sqrt();
+        assert!(step < 0.03, "a 2 px drag moved the eye by {step}");
+        eye = e;
+    }
+    assert!(cam.pitch.cos() < 0.0, "past the pole: {}", cam.pitch);
+}
+
+#[test]
+fn orbiting_about_a_point_keeps_it_in_place_on_screen() {
+    let (_, mut cam) = sphere_view();
+    let pivot = [26.0, 17.0, 22.0];
+    let before = cam.project(pivot, 300, 200);
+    for (dx, dy) in [(40.0, 0.0), (-13.0, 31.0), (0.0, 200.0)] {
+        cam.orbit_about(pivot, dx, dy);
+        let after = cam.project(pivot, 300, 200);
+        assert!((after.0 - before.0).abs() < 1e-6 && (after.1 - before.1).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn panning_moves_the_point_under_the_pointer_with_it() {
+    let (_, mut cam) = sphere_view();
+    let p = [23.0, 18.0, 21.0];
+    let (x, y, _) = cam.project(p, 300, 200);
+    cam.pan(25.0, -10.0, 300, 200);
+    let (x2, y2, _) = cam.project(p, 300, 200);
+    assert!((x2 - x - 25.0).abs() < 1e-6 && (y2 - y + 10.0).abs() < 1e-6);
+}
+
+#[test]
+fn lerp_ends_where_it_should_and_turns_the_short_way() {
+    let (_, a) = sphere_view();
+    let b = Camera {
+        target: [0.0, 5.0, 9.0],
+        yaw: a.yaw + 6.0,
+        pitch: -0.2,
+        radius: 40.0,
+    };
+    assert_eq!(a.lerp(&b, 0.0).target, a.target);
+    let end = a.lerp(&b, 1.0);
+    assert!((end.radius - 40.0).abs() < 1e-9);
+    let e = |c: &Camera| c.eye();
+    let d: f64 = (0..3).map(|k| (e(&end)[k] - e(&b)[k]).abs()).sum();
+    assert!(d < 1e-9);
+    // 6 rad forward is 0.28 rad back: half-way is barely turned.
+    assert!((a.lerp(&b, 0.5).yaw - a.yaw).abs() < 0.2);
+}
+
+#[test]
+fn a_see_through_surface_shows_what_is_inside() {
+    // A small ball (label 2) inside a hollow one (label 1).
+    let l = volume([40, 40, 40], [1.0; 3], |p| {
+        if ball([20.0; 3], 5.0)(p) != 0 {
+            2
+        } else if ball([20.0; 3], 13.0)(p) != 0 && ball([20.0; 3], 10.0)(p) == 0 {
+            1
+        } else {
+            0
+        }
+    });
+    let m = mesher(&l, LabelSet::NonZero);
+    let cam = Camera {
+        target: [20.0; 3],
+        yaw: 0.3,
+        pitch: 0.2,
+        radius: 20.0,
+    };
+    let colours = |_: usize, c: &Chunk, i: usize| {
+        if c.labels[i] == 2 { [0, 0, 255] } else { [255, 0, 0] }
+    };
+    let centre = |f: &Frame| f.rgba[4 * (50 * 100 + 50)..][..3].to_vec();
+    let solid = render(m.chunks(), &cam, 100, 100, [0; 3], colours);
+    assert_eq!(centre(&solid)[2], 0, "solid: only the outer surface");
+    let glass = |_: usize, l: u16| if l == 1 { 0.3 } else { 1.0 };
+    let look = Look {
+        light: Some([0.0, 0.0, 1.0]),
+        opacity: Some(&glass),
+        ..Look::PLAIN
+    };
+    let f = render_with(m.chunks(), &cam, 100, 100, [0; 3], colours, None, look);
+    let c = centre(&f);
+    assert!(c[2] > 60 && c[0] > 0, "the inner ball through the outer: {c:?}");
+    // The pick goes through the glass to the solid ball.
+    let p = f.pick(50, 50).unwrap();
+    let r: f64 = (0..3).map(|a| (p[a] - 20.0).powi(2)).sum::<f64>().sqrt();
+    assert!(r < 7.0, "picked the inner ball ({r})");
+    // Gone: as if hidden.
+    let gone = |_: usize, l: u16| if l == 1 { 0.0 } else { 1.0 };
+    let look = Look {
+        light: None,
+        opacity: Some(&gone),
+        ..Look::PLAIN
+    };
+    let f = render_with(m.chunks(), &cam, 100, 100, [0; 3], colours, None, look);
+    assert_eq!(centre(&f)[0], 0);
+}
+
+#[test]
+fn a_light_from_one_side_shades_the_other_darker() {
+    let (m, cam) = sphere_view();
+    let (r, _, f) = cam.basis();
+    // From the right, a little in front.
+    let l = [0, 1, 2].map(|k| r[k] * 0.9 - f[k] * 0.44);
+    let look = Look {
+        light: Some(l),
+        ..Look::PLAIN
+    };
+    let fr = render_with(m.chunks(), &cam, 200, 160, [0; 3], |_, _, _| [200; 3], None, look);
+    let px = |x: u32| fr.rgba[(4 * (80 * 200 + x)) as usize];
+    assert!(px(130) > px(70) + 40, "right {} left {}", px(130), px(70));
+}
+
+#[test]
+fn a_soft_light_lifts_the_shadow_side_and_gloss_adds_a_highlight() {
+    let (m, cam) = sphere_view();
+    let (r, _, f) = cam.basis();
+    let l = [0, 1, 2].map(|k| r[k] * 0.9 - f[k] * 0.44);
+    let shot = |soft: f32, gloss: f32| {
+        let look = Look {
+            light: Some(l),
+            soft,
+            gloss,
+            ..Look::PLAIN
+        };
+        render_with(m.chunks(), &cam, 200, 160, [0; 3], |_, _, _| [160; 3], None, look)
+    };
+    let px = |fr: &Frame, x: u32| fr.rgba[(4 * (80 * 200 + x)) as usize];
+    let (hard, soft) = (shot(0.0, 0.0), shot(1.0, 0.0));
+    assert!(px(&soft, 70) > px(&hard, 70) + 20, "shadow side: hard {} soft {}", px(&hard, 70), px(&soft, 70));
+    let brightest = |fr: &Frame| fr.rgba.chunks(4).map(|p| p[0]).max().unwrap_or(0);
+    assert!(brightest(&shot(0.35, 1.0)) > brightest(&shot(0.35, 0.0)) + 20);
 }
 
 #[test]

@@ -124,6 +124,13 @@ fn subject_tkr_to_scanner(surface: &Path) -> Option<Affine> {
 }
 
 impl MeshLayer {
+    /// The file's name: the key of its 3D opacity (board Look3D 03 A).
+    pub fn file_name(&self) -> String {
+        self.path
+            .file_name()
+            .map_or_else(|| self.name.clone(), |n| n.to_string_lossy().to_string())
+    }
+
     fn build(
         name: String,
         path: &Path,

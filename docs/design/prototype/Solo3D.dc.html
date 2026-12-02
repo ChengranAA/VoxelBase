@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Solo3D</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+</style>
+</helmet>
+<div style="width:1440px;height:3060px;box-sizing:border-box;padding:40px 44px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:30px">
+<style>
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#858787}
+.tag{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em}
+.card{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.35)}
+.note{font-size:12px;line-height:1.6;color:#B1B3B3}
+.note b{color:#F4F4F4;font-weight:500}
+.stage{position:relative;border-radius:6px;background:#000;border:1px solid rgba(255,255,255,.08);height:250px;overflow:hidden;box-sizing:border-box}
+.mono{font-family:'Geist Mono',monospace}
+.lab{position:absolute;left:8px;bottom:6px;display:flex;gap:4px;align-items:center}
+.seg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#858787;padding:2px 6px;border-radius:3px}
+.seg.on{background:#F4F4F4;color:#040404}
+.brain{position:absolute;border-radius:48% 52% 46% 54%/56% 56% 44% 44%}
+.sec{display:grid;grid-template-columns:220px repeat(3,minmax(0,1fr));gap:16px}
+.head{display:flex;flex-direction:column;gap:8px}
+.num{font-family:'Doto',monospace;font-weight:700;font-size:20px}
+.row{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px;padding:0 10px}
+.rk{font-family:'Geist Mono',monospace;font-size:10px;color:#858787;width:62px;flex:none}
+.d{position:absolute;border-radius:50%;background:#F4F4F4}
+.pill{position:absolute;font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:.08em;color:#B1B3B3;padding:2px 6px;border:1px solid rgba(255,255,255,.16);border-radius:4px;background:#040404}
+.dotrow{display:flex;gap:3px;align-items:center;flex:1}
+.dotrow i{width:4px;height:4px;border-radius:50%}
+.sw{width:10px;height:10px;border-radius:3px;flex:none}
+.x{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px}
+.x:before,.x:after{content:'';position:absolute;background:#C8102E}
+.x:before{left:4px;top:0;width:1px;height:9px}.x:after{top:4px;left:0;height:1px;width:9px}
+.place{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:8px;border:1px solid rgba(255,255,255,.12)}
+.place h3{margin:0;font-family:'Geist Mono',monospace;font-weight:400;font-size:11px;letter-spacing:.1em}
+table.g{border-collapse:collapse;width:100%;font-size:12px;color:#D6D8D8}
+table.g td,table.g th{border-top:1px solid rgba(255,255,255,.08);padding:7px 10px;text-align:left;vertical-align:top}
+table.g th{font-family:'Geist Mono',monospace;font-weight:400;font-size:10px;letter-spacing:.08em;color:#858787}
+table.g td.k{font-family:'Geist Mono',monospace;font-size:11px;color:#F4F4F4;white-space:nowrap}
+table.g .new{color:#F4F4F4}
+table.g .old{color:#858787}
+</style>
+
+<header style="display:flex;gap:48px;align-items:flex-end">
+  <div style="flex:1;display:flex;flex-direction:column;gap:12px">
+    <span class="cap">SOLO 3D · 第二版 · 3D 单独时：移动、光照、切开、透明度 · 2026-12-02</span>
+    <span style="font-size:30px;line-height:1.35;max-width:920px">不加新键，不堆按钮。三个地方各管一种东西，十字线是一切的中心。</span>
+  </div>
+  <div style="width:440px" class="note">用户 2026-12-02：“还有更自由的移动，其余的我不想要用太多快捷键，但是我也不想要硬堆一堆按键，按键或者交互必须有道理，有条理。”第一版的 ⌥ 拖动打光、⌥ 滚轮推刀、L 手电、⌥ L 锁刀、三个光照预设、LOCK 全部去掉。“单独” = 用已有的切换占满：布局条选 1、或 SINGLE 标题条的视图点选 3D。</div>
+</header>
+
+<!-- 00 RULES -->
+<section style="display:grid;grid-template-columns:220px 1fr;gap:16px">
+  <div class="head"><span class="num">00</span><span style="font-size:15px">规矩</span><span class="note" style="color:#9B9D9D">先定规矩，下面每一节都只是规矩的一个用法。</span></div>
+  <div style="display:flex;flex-direction:column;gap:16px">
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px">
+      <div class="place"><h3>影像上 · 手 · 移动</h3><span class="note">指针在影像上只做一件事：<b>在空间里移动</b>（镜头、十字线）。它不改任何设置，所以不会误触改坏东西。普通拖动、右拖、滚轮、点、双击，和切片视图里的意思一一对应。</span></div>
+      <div class="place"><h3>标题条 · 眼睛 · 从哪里看</h3><span class="note">镜头的状态写在 3D 的标题条上：缩放倍数、<b>从哪一面看</b>（R L A P S I 六个字，悬停才亮）、RESET。和切片视图标题条的缩放数字是同一个位置。</span></div>
+      <div class="place"><h3>05 · 3D 卡 · 东西 · 画成什么样</h3><span class="note">场景的样子是<b>值</b>，值都看得见、都在卡里：DRAW、LEVEL、CUT、LIGHT、OPACITY。每行一个控件，没有弹出面板。LIGHT、OPACITY 在任何布局下都在（用户 2026-12-02 改）。</span></div>
+    </div>
+    <div class="card" style="gap:6px">
+      <span class="note"><b>十字线是中心。</b>镜头绕十字线转，刀过十字线，点一下表面十字线就到那里。切片视图里移十字线，3D 的转心和刀也跟着到；反过来也一样。于是“转到哪里”“切到哪里”都不需要新控件。</span>
+      <span class="note"><b>修饰键全应用一个意思，3D 里不另起。</b>⇧ 右拖 = 倾斜一个平面（切片里已经是倾斜切片，3D 里倾斜刀）；⌥ = 标签（切片里取标签，3D 里让一个结构让开）；\ = 把倾斜复原。<b>新增的键：0 个。</b></span>
+    </div>
+  </div>
+</section>
+
+<!-- 01 MOVE -->
+<section class="sec">
+  <div class="head"><span class="num">01</span><span style="font-size:15px">更自由的移动</span><span class="note" style="color:#9B9D9D">现在：拖动转（绕体积中心，转到头顶就卡住 ±89°），滚轮缩放到指针处，不能平移，不能换转心。</span></div>
+  <div class="card rec">
+    <div style="display:flex;justify-content:space-between"><span class="tag">A · 绕十字线转 · 右拖平移 · 双击换中心</span><span class="cap">RECOMMENDED</span></div>
+    <div class="stage">
+      <div class="brain" style="left:14%;top:12%;width:64%;height:68%;background:radial-gradient(ellipse at 34% 28%,#d4d4d4,#7a7a7a 45%,#262626 82%)"></div>
+      <i class="x" style="left:58%;top:40%"></i>
+      <div style="position:absolute;left:58%;top:40%;width:110px;height:46px;margin:-23px 0 0 -55px;border:1px dashed rgba(255,255,255,.35);border-radius:50%"></div>
+      <span class="pill" style="left:64%;top:58%">双击 → 转心移到这里</span>
+      <div style="position:absolute;right:10px;top:10px;display:flex;gap:6px;align-items:center"><span class="cap">1.6×</span><span class="cap" style="color:#F4F4F4">R</span><span class="cap">L A P</span><span class="cap" style="color:#F4F4F4">S</span><span class="cap">I</span><span class="cap">RESET</span></div>
+    </div>
+    <span class="note"><b>拖动</b> = 绕十字线转，经过头顶不卡住，一直翻过去（上下颠倒时标题条的 S/I 告诉你朝向）。<b>右拖</b> = 平移（切片里右拖是移十字线，3D 里十字线不动、画面跟手，都是“挪着看”）。<b>滚轮 / 捏合</b> = 缩放到指针处（照旧）。<b>点</b> = 十字线到表面那一点（照旧）。<b>双击</b> = 十字线到那点，并且画面平滑地把它带到中央，以后绕它转。<b>标题条</b>：R L A P S I 点一个就从那一面看（转过去，不跳），离当前最近的那面字亮；RESET 回到起始。</span>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 轨迹球，可以侧滚</span></div>
+    <div class="stage">
+      <div class="brain" style="left:18%;top:12%;width:62%;height:66%;background:radial-gradient(ellipse at 34% 28%,#d4d4d4,#7a7a7a 45%,#262626 82%);transform:rotate(-24deg)"></div>
+      <div style="position:absolute;left:50%;top:48%;width:170px;height:170px;margin:-85px;border:1px solid rgba(255,255,255,.12);border-radius:50%"></div>
+      <div class="lab"><span class="cap">拖圈外 = 侧滚</span></div>
+    </div>
+    <span class="note">像拿着一个球转：任何方向都能转，在圈外拖是绕视线侧滚。最自由，但转几下就不知道哪边是上，常常要 RESET；也多一个“圈外”的隐形区域要记。</span>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">C · 飞进去</span></div>
+    <div class="stage">
+      <div style="position:absolute;inset:0;background:radial-gradient(ellipse at 50% 50%,#1a1a1a,#3a3a3a 30%,#777 55%,#222 80%)"></div>
+      <div class="lab"><span class="cap">W A S D · 进入脑室</span></div>
+    </div>
+    <span class="note">透视镜头，可以飞进脑室、沟里。很酷，但要一组键（WASD 已被别的功能占着）、要透视渲染，和“不加新键”相反。不推荐，列在这里只为说明为什么不做。</span>
+  </div>
+</section>
+
+<!-- 02 LIGHT -->
+<section class="sec">
+  <div class="head"><span class="num">02</span><span style="font-size:15px">光照</span><span class="note" style="color:#9B9D9D">现在光永远从镜头打过去，正面一片平。光是“东西”，所以在卡里。</span></div>
+  <div class="card rec">
+    <div style="display:flex;justify-content:space-between"><span class="tag">A · 卡里一个点阵光球</span><span class="cap">RECOMMENDED</span></div>
+    <div class="stage">
+      <div class="brain" style="left:8%;top:12%;width:56%;height:66%;background:radial-gradient(ellipse at 26% 22%,#ececec,#8a8a8a 38%,#2a2a2a 70%,#0c0c0c 90%)"></div>
+      <div style="position:absolute;right:16px;top:40px;width:96px;height:96px">
+        <sc-for list="{{sphereA}}" as="p" hint-placeholder-count="200"><i class="d" style="left:{{p.x}}px;top:{{p.y}}px;width:{{p.s}}px;height:{{p.s}}px;opacity:{{p.o}}"></i></sc-for>
+        <i class="d" style="left:{{lightA.x}}px;top:{{lightA.y}}px;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;box-shadow:0 0 6px rgba(255,255,255,.8),0 0 14px rgba(255,255,255,.35)"></i>
+      </div>
+      <div style="position:absolute;right:16px;top:150px;display:flex;gap:6px;align-items:center"><i style="width:5px;height:5px;border-radius:50%;background:#F4F4F4"></i><span class="cap">WITH CAMERA</span></div>
+    </div>
+    <span class="note">光球就是一个缩小的被照亮的球：亮的一面是受光面，白点是光源。<b>拖白点</b>改方向（球背面也能拖过去，做逆光）；<b>双击球</b>回到默认（左上 45° 主光）。旁边一个点：<b>WITH CAMERA</b> 亮着时光跟镜头一起转，暗着时光留在头上（转过去看到背光面）。一个控件、一个开关，没有预设一排。</span>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 只有一行预设</span></div>
+    <div class="stage">
+      <div class="brain" style="left:18%;top:12%;width:62%;height:66%;background:radial-gradient(ellipse at 70% 30%,#e0e0e0,#808080 40%,#262626 75%)"></div>
+      <div class="lab"><span class="seg">HEAD</span><span class="seg">KEY</span><span class="seg on">RIM</span><span class="seg">TOP</span><span class="seg">FLAT</span></div>
+    </div>
+    <span class="note">五个字一行。好懂，但五个按钮正是“一堆按键”，而且光正好落到某个沟上时做不到。</span>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">C · 不能调，只换成好看的默认</span></div>
+    <div class="stage">
+      <div class="brain" style="left:18%;top:12%;width:62%;height:66%;background:radial-gradient(ellipse at 30% 26%,#e6e6e6,#868686 40%,#262626 78%)"></div>
+    </div>
+    <span class="note">什么控件都不加：头灯换成跟着镜头的左上主光 + 弱补光 + 一点高光。最安静，大多数时候也够；但不能为了看某处而调。可以先做 C，再做 A。</span>
+  </div>
+</section>
+
+<!-- 03 KNIFE -->
+<section class="sec">
+  <div class="head"><span class="num">03</span><span style="font-size:15px">更自由地切开</span><span class="note" style="color:#9B9D9D">刀过十字线（已有的规矩）。现在只有 CORNER / HALF，沿体素轴。</span></div>
+  <div class="card rec">
+    <div style="display:flex;justify-content:space-between"><span class="tag">A · PLANE：一把能倾斜的刀</span><span class="cap">RECOMMENDED</span></div>
+    <div class="stage">
+      <div class="brain" style="left:16%;top:12%;width:64%;height:68%;background:radial-gradient(ellipse at 34% 28%,#cfcfcf,#7a7a7a 45%,#262626 82%);clip-path:polygon(0 0,46% 0,72% 100%,0 100%)"></div>
+      <div class="brain" style="left:16%;top:12%;width:64%;height:68%;background:linear-gradient(120deg,#4a4a4a,#222 60%);clip-path:polygon(46% 0,100% 0,100% 100%,72% 100%)"></div>
+      <div style="position:absolute;left:52%;top:40%;width:12%;height:10%;border-radius:50%;background:rgba(255,120,60,.8)"></div>
+      <i class="x" style="left:54%;top:46%"></i>
+      <div class="lab"><span class="seg">CORNER</span><span class="seg">HALF</span><span class="seg on">PLANE</span><span class="cap">· ⇧ 右拖倾斜</span></div>
+    </div>
+    <span class="note">CUT 多一档 <b>PLANE</b>：选它的那一刻，刀取当时正对镜头的方向，过十字线，从此<b>固定在头上</b>（转过去就能看切面，不需要 LOCK）。想换角度：<b>⇧ 右拖</b>倾斜刀（和切片里倾斜切片同一个手势），<b>\</b> 复原（同切片）；或者转到想要的方向再点一次 PLANE。想切深一点：<b>移十字线</b>——卡里 PLANE 下面一行 DEPTH 点阵，就是沿刀的法向移十字线，切片视图同步走。切面画斜切片。</span>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · 刀跟着斜切片</span></div>
+    <div class="stage">
+      <div class="brain" style="left:16%;top:12%;width:64%;height:68%;background:radial-gradient(ellipse at 34% 28%,#cfcfcf,#7a7a7a 45%,#262626 82%);clip-path:polygon(0 0,100% 0,100% 30%,0 62%)"></div>
+      <div class="brain" style="left:16%;top:12%;width:64%;height:68%;background:linear-gradient(170deg,#4d4d4d,#1d1d1d);clip-path:polygon(0 62%,100% 30%,100% 100%,0 100%);opacity:.9"></div>
+      <div class="lab"><span class="seg on">HALF</span><span class="cap">· 沿 AXIAL（斜 15°）</span></div>
+    </div>
+    <span class="note">不加档：CORNER / HALF 用的三个平面就是三个切片的平面，切片倾斜了，刀也斜。规矩最少，切面和切片是同一张图；但 3D 单独时看不到切片，要先回三格去拖。A 本身就包含 B 的意思（同一个手势）。</span>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">C · 裁剪盒 BOX</span></div>
+    <div class="stage">
+      <div class="brain" style="left:16%;top:12%;width:64%;height:68%;background:radial-gradient(ellipse at 34% 28%,#cfcfcf,#7a7a7a 45%,#262626 82%);clip-path:inset(8% 12% 22% 26%)"></div>
+      <div style="position:absolute;left:32.6%;top:17.4%;width:41.4%;height:47.6%;border:1px solid rgba(232,232,232,.7)"></div>
+      <div class="lab"><span class="seg on">BOX</span></div>
+    </div>
+    <span class="note">六个面各一刀，悬停出手柄拖面。最自由，但手柄在影像上、改的是设置——违反“影像上只做移动”。不推荐。</span>
+  </div>
+</section>
+
+<!-- 04 OPACITY -->
+<section class="sec">
+  <div class="head"><span class="num">04</span><span style="font-size:15px">标签的透明度</span><span class="note" style="color:#9B9D9D">让外面的结构变透明，看到里面的。现在 ⌥ 点一个结构是把它从 3D 里剥掉（隐藏）。</span></div>
+  <div class="card rec">
+    <div style="display:flex;justify-content:space-between"><span class="tag">A · 一条 OPACITY + 每个标签自己的</span><span class="cap">RECOMMENDED</span></div>
+    <div class="stage">
+      <div class="brain" style="left:6%;top:12%;width:52%;height:68%;background:radial-gradient(ellipse at 40% 35%,rgba(120,170,230,.32),rgba(80,120,190,.18) 55%,rgba(40,60,110,.06) 82%);border:1px solid rgba(140,180,240,.25)"></div>
+      <div class="brain" style="left:22%;top:40%;width:16%;height:12%;background:radial-gradient(ellipse at 40% 35%,#ffd27a,#c08a28)"></div>
+      <div class="brain" style="left:26%;top:28%;width:12%;height:9%;background:radial-gradient(ellipse at 40% 35%,#9fe6c4,#3ba57a)"></div>
+      <div style="position:absolute;right:10px;top:12px;width:150px;display:flex;flex-direction:column;gap:2px">
+        <sc-for list="{{labels}}" as="l" hint-placeholder-count="4">
+        <div style="display:flex;align-items:center;gap:6px;height:20px"><i class="sw" style="background:{{l.c}}"></i><span style="font-size:10px;color:#D6D8D8;flex:1">{{l.n}}</span><span class="dotrow" style="flex:none"><sc-for list="{{l.dots}}" as="d" hint-placeholder-count="8"><i style="width:3px;height:3px;background:{{d}}"></i></sc-for></span></div>
+        </sc-for>
+      </div>
+      <div class="lab"><span class="cap">OPACITY</span><span class="dotrow" style="flex:none"><sc-for list="{{glass}}" as="d" hint-placeholder-count="16"><i style="background:{{d}}"></i></sc-for></span><span class="mono" style="font-size:10px">40%</span></div>
+    </div>
+    <span class="note">卡里一行 <b>OPACITY</b>（不叫 GLASS：DRAW 里已有 GLASS 体渲染），点阵滑条，管所有标签。标签表每行悬停时尾部出 8 个点，单独定这个标签（改过的行点保持亮）。不加手势：⌥ 点照旧是剥掉。</span>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">B · ⌥ 点 = 让它变透明，不是剥掉</span></div>
+    <div class="stage">
+      <div class="brain" style="left:18%;top:12%;width:60%;height:68%;background:radial-gradient(ellipse at 40% 35%,rgba(200,200,200,.18),rgba(120,120,120,.08) 55%,rgba(40,40,40,.02) 82%);border:1px solid rgba(255,255,255,.12)"></div>
+      <div class="brain" style="left:38%;top:42%;width:16%;height:12%;background:radial-gradient(ellipse at 40% 35%,#ffd27a,#c08a28)"></div>
+      <div class="lab"><span class="cap">⌥ 点 · 剥 → 透明 → 回来</span></div>
+    </div>
+    <span class="note">⌥ 点的意思还是“让开”，只是多一档：第一次变成 OPACITY 那一档的透明，第二次剥掉，第三次回来。不加新手势就有了逐个结构的透明；但一个手势三种结果，要看画面才知道现在是哪档。可以和 A 一起。</span>
+  </div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between"><span class="tag" style="color:#9B9D9D">C · 只有一条总的</span></div>
+    <div class="stage">
+      <div class="brain" style="left:18%;top:12%;width:60%;height:68%;background:radial-gradient(ellipse at 40% 35%,rgba(200,200,200,.35),rgba(120,120,120,.18) 55%,rgba(40,40,40,.06) 82%);border:1px solid rgba(255,255,255,.18)"></div>
+      <div class="brain" style="left:38%;top:42%;width:16%;height:12%;background:rgba(255,200,110,.45)"></div>
+      <div class="lab"><span class="cap">OPACITY</span><span class="dotrow" style="flex:none"><sc-for list="{{glass}}" as="d" hint-placeholder-count="16"><i style="background:{{d}}"></i></sc-for></span></div>
+    </div>
+    <span class="note">一条管全部。最简单，但里面的结构也一起变淡，层层叠起来一片灰。</span>
+  </div>
+</section>
+
+<!-- 05 TOGETHER -->
+<section style="display:grid;grid-template-columns:220px 1fr;gap:16px">
+  <div class="head"><span class="num">05</span><span style="font-size:15px">全按 A 合起来</span><span class="note" style="color:#9B9D9D">左：标题条和 05 · 3D 卡（实际宽 328）。右：3D 单独时所有输入的整张表。</span></div>
+  <div class="card" style="flex-direction:row;gap:28px;align-items:flex-start">
+    <div style="width:328px;flex:none;display:flex;flex-direction:column;gap:14px">
+      <div style="border:1px solid rgba(255,255,255,.12);border-radius:6px;height:30px;display:flex;align-items:center;gap:8px;padding:0 10px"><span class="cap" style="color:#D6D8D8">3D</span><span class="cap">SURFACE · PLANE</span><span style="flex:1"></span><span class="cap">1.6×</span><span class="cap" style="color:#F4F4F4">R</span><span class="cap">L A P</span><span class="cap" style="color:#F4F4F4">S</span><span class="cap">I</span></div>
+      <div style="border-radius:8px;border:1px solid rgba(255,255,255,.12);padding:10px 0;display:flex;flex-direction:column;gap:2px">
+        <div class="row"><span class="cap" style="color:#9B9D9D">05 · 3D</span></div>
+        <div class="row"><span class="rk">DRAW</span><span class="seg on">SEG</span><span class="seg">SURFACE</span><span class="seg">MIP</span><span class="seg">GLASS</span></div>
+        <div class="row"><span class="rk">LEVEL</span><span class="dotrow"><sc-for list="{{level}}" as="d" hint-placeholder-count="28"><i style="background:{{d}}"></i></sc-for></span><span style="font-family:'Doto',monospace;font-weight:700;font-size:13px">412</span></div>
+        <div class="row"><span class="rk">CUT</span><span class="seg">OFF</span><span class="seg">CORNER</span><span class="seg">HALF</span><span class="seg on">PLANE</span></div>
+        <div class="row"><span class="rk">DEPTH</span><span class="dotrow"><sc-for list="{{depth}}" as="d" hint-placeholder-count="28"><i style="background:{{d}}"></i></sc-for></span><span style="font-family:'Doto',monospace;font-weight:700;font-size:13px">-18</span><span class="cap">MM</span></div>
+        <div style="height:1px;background:rgba(255,255,255,.08);margin:6px 10px"></div>
+        <div class="row" style="align-items:flex-start;padding-top:4px"><span class="rk">LIGHT</span>
+          <div style="position:relative;width:56px;height:56px;flex:none">
+            <sc-for list="{{sphereB}}" as="p" hint-placeholder-count="120"><i class="d" style="left:{{p.x}}px;top:{{p.y}}px;width:{{p.s}}px;height:{{p.s}}px;opacity:{{p.o}}"></i></sc-for>
+            <i class="d" style="left:{{lightB.x}}px;top:{{lightB.y}}px;width:6px;height:6px;margin:-3px 0 0 -3px;box-shadow:0 0 5px rgba(255,255,255,.8)"></i>
+          </div>
+          <span class="cap" style="display:flex;gap:6px;align-items:center;margin:20px 0 0 8px"><i style="width:5px;height:5px;border-radius:50%;background:#F4F4F4"></i>WITH CAMERA</span>
+        </div>
+        <div class="row"><span class="rk">OPACITY</span><span class="dotrow"><sc-for list="{{glass}}" as="d" hint-placeholder-count="16"><i style="background:{{d}}"></i></sc-for></span><span style="font-family:'Doto',monospace;font-weight:700;font-size:13px">40</span><span class="cap">%</span></div>
+      </div>
+      <span class="note">DEPTH 只在 PLANE 时出现；OPACITY 只在画分割或网格时出现；LIGHT、OPACITY 在 3D 打开时就在，不论 3D 格是否占满（用户 2026-12-02 改）。都随文件记进 laid.txt。</span>
+    </div>
+    <div style="flex:1;display:flex;flex-direction:column;gap:10px">
+      <table class="g">
+        <tr><th>输入</th><th>切片视图里（已有）</th><th>3D 里</th><th>为什么是它</th></tr>
+        <tr><td class="k">拖动</td><td class="old">移十字线 / 画</td><td class="old">转（改为绕十字线、过头顶不卡）</td><td>主要的移动</td></tr>
+        <tr><td class="k">右拖</td><td class="old">移十字线</td><td class="new">平移</td><td>两边都是“挪着看”，不改东西</td></tr>
+        <tr><td class="k">滚轮 / 捏合</td><td class="old">翻层 · ⌃ 缩放</td><td class="old">缩放到指针处</td><td>不变</td></tr>
+        <tr><td class="k">点</td><td class="old">十字线到这里</td><td class="old">十字线到表面这一点</td><td>不变</td></tr>
+        <tr><td class="k">双击</td><td class="old">工作区并排时：这一项单独看；MOSAIC：去那一层</td><td class="new">十字线到这点并移到中央，以后绕它转</td><td>“到这里”的加重版</td></tr>
+        <tr><td class="k">⇧ 右拖</td><td class="old">倾斜切片</td><td class="new">倾斜刀（PLANE）</td><td>⇧ 右拖 = 倾斜一个平面</td></tr>
+        <tr><td class="k">\</td><td class="old">切片倾斜复原</td><td class="new">刀的倾斜复原</td><td>同上</td></tr>
+        <tr><td class="k">⌥ 点</td><td class="old">取标签</td><td class="old">把结构剥掉</td><td>⌥ = 标签</td></tr>
+        <tr><td class="k">R</td><td class="old">—</td><td class="old">镜头复原</td><td>不变</td></tr>
+        <tr><td class="k">标题条 R L A P S I</td><td class="old">—</td><td class="new">从这一面看（转过去）</td><td>眼睛的状态在标题条</td></tr>
+        <tr><td class="k">卡</td><td class="old">—</td><td class="new">CUT PLANE、DEPTH、LIGHT、OPACITY</td><td>场景的值在卡里</td></tr>
+      </table>
+      <span class="note"><b>新增的键：0。</b>新增的手势只有三个，每个都是已有意思的延伸：右拖（挪）、双击（到这里）、⇧ 右拖（倾斜平面）。⌘K 加“3D：从左 / 右 / 前 / 后 / 上 / 下看”“3D：用镜头方向切”“3D：光照复原”，给不想用指针的人。</span>
+      <span class="note" style="color:#9B9D9D"><b>双击不冲突</b>：占满靠布局条和视图点，双击从来不管占满。3D 里的双击在哪个布局都是“换中心”（三格里的 3D 也一样）；只有工作区并排的格子和 MOSAIC 的小格保留它们自己的双击。</span>
+      <span class="note" style="color:#9B9D9D"><b>实现代价</b>：绕十字线转 = 镜头 target 平滑移到十字线；过头顶不卡 = 俯仰不夹住、右方向按当前 up 算。光照换 Lambert 光向量 + 高光，便宜。PLANE 是任意法向的半空间 Clip，切面画斜切片（oblique 已有插值）。透明在 CPU 上做深度剥离（每像素 ≤ 4 层），比现在慢约 2–3 倍，只在 OPACITY &lt; 100% 时走。</span>
+    </div>
+  </div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3060}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const sphere = (size, pitch, lx, ly) => {
+      const r = size / 2, out = [];
+      const lz = Math.sqrt(Math.max(0, 1 - lx * lx - ly * ly));
+      for (let y = pitch / 2; y < size; y += pitch) {
+        for (let x = pitch / 2; x < size; x += pitch) {
+          const nx = (x - r) / r, ny = (y - r) / r, d = nx * nx + ny * ny;
+          if (d > 1) continue;
+          const nz = Math.sqrt(1 - d);
+          const lam = Math.max(0, nx * lx + ny * ly + nz * lz);
+          const s = 1.2 + 1.6 * lam;
+          out.push({ x: (x - s / 2).toFixed(1), y: (y - s / 2).toFixed(1), s: s.toFixed(1), o: (0.08 + 0.85 * lam).toFixed(2) });
+        }
+      }
+      return out;
+    };
+    const lx = -0.55, ly = -0.5;
+    const sphereA = sphere(96, 6, lx, ly);
+    const lightA = { x: 48 + lx * 48 * 0.82, y: 48 + ly * 48 * 0.82 };
+    const sphereB = sphere(56, 4.5, lx, ly);
+    const lightB = { x: 28 + lx * 28 * 0.82, y: 28 + ly * 28 * 0.82 };
+    const strip = (n, k) => Array.from({ length: n }, (_, i) => i === k ? '#C8102E' : i < k ? '#F4F4F4' : 'rgba(255,255,255,0.18)');
+    const level = strip(28, 12);
+    const depth = Array.from({ length: 28 }, (_, i) => i === 9 ? '#C8102E' : i === 14 ? 'rgba(255,255,255,0.6)' : 'rgba(255,255,255,0.18)');
+    const glass = strip(16, 6);
+    const labels = [
+      { n: 'Cortex', c: '#7FA8E0', k: 2 },
+      { n: 'Hippocampus', c: '#E8B04A', k: 7 },
+      { n: 'Amygdala', c: '#5FC79A', k: 7 },
+      { n: 'Ventricle', c: '#B07AD8', k: -1 },
+    ].map(l => ({ ...l, dots: l.k < 0 ? Array(8).fill('rgba(255,255,255,0.12)') : strip(8, l.k) }));
+    return { sphereA, lightA, sphereB, lightB, level, depth, glass, labels };
+  }
+}
+</script>
+</body>
+</html>

@@ -172,7 +172,7 @@ impl VoxelBase {
                 Some(vb_app::i18n::tr("需要另一个功能像", "Needs another run"))
             }
             ShellCmd::Subjects
-                if self.viewer.subjects.is_none()
+                if self.viewer.subjects.as_ref().is_none_or(|s| s.side.is_empty())
                     && !self
                         .current_entry()
                         .is_some_and(|i| self.subjects_offered(i)) =>
@@ -291,6 +291,7 @@ impl VoxelBase {
             coverage: self.coverage_laid(),
             drawer: self.fourd.as_ref().is_some_and(|f| f.drawer.page.is_some()),
             corr: self.corr.as_ref().map(|c| c.memory()),
+            view3d: self.viewer.memory_3d(),
         }
     }
 
@@ -342,6 +343,7 @@ impl VoxelBase {
         if let Some(words) = &want.corr {
             self.restore_corr(words, cx);
         }
+        self.viewer.restore_3d(want.view3d.as_deref());
         self.laid_root = Some(root);
     }
 

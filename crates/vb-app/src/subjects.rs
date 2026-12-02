@@ -16,7 +16,8 @@ use vb_core::IntensitySource;
 use vb_mesh::{Camera, SurfaceMesher};
 use vb_render::{Image, Plane, View};
 
-use crate::files::Entry;
+use crate::files::{Class, Entry};
+use crate::meshes::MeshLayer;
 use crate::layout::Rect;
 use crate::viewer::Viewer;
 use crate::volume3d::{Clip, Cut, Draw, Grid};
@@ -30,6 +31,10 @@ pub const CAPTION: f64 = 20.0;
 const GAP: f64 = 6.0;
 
 type Loaded = Result<Arc<dyn IntensitySource>, String>;
+type LoadedMesh = Result<MeshLayer, String>;
+
+/// A surface or mesh cell's grey (as the 3D cells' iso-surfaces).
+const MESH_GREY: [u8; 3] = [200, 200, 196];
 
 /// One cell: a file and what is loaded of it.
 pub struct Cell {
@@ -38,7 +43,15 @@ pub struct Cell {
     pub path: PathBuf,
     pub source: Option<Arc<dyn IntensitySource>>,
     pub error: Option<String>,
+    /// Put in the workspace on purpose (picked, dragged, ⌘-clicked, side
+    /// by side). An item only opened is a preview: opening another file
+    /// takes its place (board Workspace R2).
+    pub kept: bool,
     job: Option<Receiver<Loaded>>,
+    /// A surface or a mesh (Interactions Q1, Q6): always drawn in 3D,
+    /// with the one camera, whatever the view dots show.
+    pub mesh: Option<Arc<MeshLayer>>,
+    mesh_job: Option<Receiver<LoadedMesh>>,
     /// 99th percentile of the non-zero values: windows scale by it.
     pub p99: f32,
     grid: Option<Arc<Grid>>,
@@ -48,8 +61,11 @@ pub struct Cell {
 }
 
 impl Cell {
-    /// Start loading `entry` (its first frame).
+    /// Start loading `entry` (its first frame; a surface or mesh whole).
     pub fn load(name: String, entry: &Entry) -> Cell {
+        if matches!(entry.class, Class::Surface | Class::Mesh) {
+            return Cell::load_mesh(name, &entry.path);
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let path = entry.path.clone();
         let dicom = entry.dicom.clone();
@@ -65,7 +81,10 @@ impl Cell {
             path: entry.path.clone(),
             source: None,
             error: None,
+            kept: true,
             job: Some(rx),
+            mesh: None,
+            mesh_job: None,
             p99: 0.0,
             grid: None,
             grid_job: None,
@@ -82,7 +101,41 @@ impl Cell {
             p99: p99(&*source),
             source: Some(source),
             error: None,
+            kept: false,
             job: None,
+            mesh: None,
+            mesh_job: None,
+            grid: None,
+            grid_job: None,
+            iso: None,
+            iso_job: None,
+        }
+    }
+
+    /// Start loading a surface or mesh. One without coordinates is taken
+    /// as millimetres (Interactions Q6).
+    pub fn load_mesh(name: String, path: &Path) -> Cell {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = path.to_path_buf();
+        std::thread::spawn(move || {
+            let m = MeshLayer::open(&p).map(|mut m| {
+                if !m.placed() {
+                    m.set_align(crate::meshes::Align::File, &vb_core::Affine::IDENTITY);
+                }
+                m
+            });
+            let _ = tx.send(m);
+        });
+        Cell {
+            name,
+            path: path.to_path_buf(),
+            source: None,
+            error: None,
+            kept: true,
+            job: None,
+            mesh: None,
+            mesh_job: Some(rx),
+            p99: 1.0,
             grid: None,
             grid_job: None,
             iso: None,
@@ -91,11 +144,16 @@ impl Cell {
     }
 
     pub fn loading(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.mesh_job.is_some()
+    }
+
+    /// A surface or mesh (loaded or on its way).
+    pub fn is_mesh(&self) -> bool {
+        self.mesh.is_some() || self.mesh_job.is_some()
     }
 
     fn busy(&self) -> bool {
-        self.job.is_some() || self.grid_job.is_some() || self.iso_job.is_some()
+        self.loading() || self.grid_job.is_some() || self.iso_job.is_some()
     }
 }
 
@@ -122,9 +180,17 @@ fn p99(s: &dyn IntensitySource) -> f32 {
     v.select_nth_unstable_by(k, f32::total_cmp).1.max(1e-6)
 }
 
-/// Every subject's cell, side by side.
+/// The workspace (board Workspace 01 A): every item kept at hand, and
+/// the few of them side by side on screen.
 pub struct Subjects {
+    /// Everything in the workspace, in the order it came.
     pub cells: Vec<Cell>,
+    /// The items side by side, in the order of their cells on screen.
+    /// Fewer than two: the open image alone.
+    pub side: Vec<PathBuf>,
+    /// The last group that was side by side: ⌘-clicking one of it while
+    /// one item is shown alone brings the whole group back.
+    pub last: Vec<PathBuf>,
     /// Shown in the view area (else only kept for the layout bar's
     /// SUBJECTS glyph).
     pub shown: bool,
@@ -146,8 +212,11 @@ impl Subjects {
         let name = open
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        let side = cells.iter().map(|c| c.path.clone()).collect();
         Subjects {
             cells,
+            side,
+            last: Vec::new(),
             shown: true,
             focus: None,
             statistic: crate::laid::is_statistic(&name),
@@ -175,7 +244,12 @@ impl Subjects {
 
     pub fn remove(&mut self, i: usize) {
         if i < self.cells.len() {
-            self.cells.remove(i);
+            let gone = self.cells.remove(i).path;
+            self.side.retain(|p| *p != gone);
+            self.last.retain(|p| *p != gone);
+            if self.side.len() < 2 {
+                self.side.clear();
+            }
         }
         self.focus = match self.focus {
             Some(f) if f == i => None,
@@ -190,6 +264,33 @@ impl Subjects {
 
     pub fn contains(&self, path: &Path) -> bool {
         self.cells.iter().any(|c| c.path == path)
+    }
+
+    pub fn index(&self, path: &Path) -> Option<usize> {
+        self.cells.iter().position(|c| c.path == path)
+    }
+
+    /// The cells side by side, in screen order; empty when one item is
+    /// shown alone.
+    pub fn on_screen(&self) -> Vec<usize> {
+        let v: Vec<usize> = self.side.iter().filter_map(|p| self.index(p)).collect();
+        if v.len() < 2 { Vec::new() } else { v }
+    }
+
+    /// Show `paths` side by side (fewer than two: none). The group shown
+    /// before is remembered.
+    pub fn set_side(&mut self, paths: Vec<PathBuf>) {
+        if self.side.len() >= 2 {
+            self.last = std::mem::take(&mut self.side);
+        }
+        let mut v: Vec<PathBuf> = Vec::new();
+        for p in paths {
+            if self.contains(&p) && !v.contains(&p) {
+                v.push(p);
+            }
+        }
+        self.side = if v.len() < 2 { Vec::new() } else { v };
+        self.focus = None;
     }
 }
 
@@ -274,7 +375,9 @@ pub fn tiles(n: usize, focus: Option<usize>, r: Rect, scale: f64) -> Vec<(Rect, 
 impl Viewer {
     /// The subjects shown side by side, if they are.
     pub fn subjects_shown(&self) -> Option<&Subjects> {
-        self.subjects.as_ref().filter(|s| s.shown)
+        self.subjects
+            .as_ref()
+            .filter(|s| s.shown && !s.on_screen().is_empty())
     }
 
     /// Per cell: its index, image rect and caption band in pane `r`.
@@ -283,10 +386,11 @@ impl Viewer {
             return Vec::new();
         };
         s.scale.set(scale);
-        tiles(s.cells.len(), s.focus, r, scale)
+        let on = s.on_screen();
+        tiles(on.len(), s.focus, r, scale)
             .into_iter()
-            .enumerate()
-            .map(|(i, (img, band))| (i, img, band))
+            .zip(on)
+            .map(|((img, band), i)| (i, img, band))
             .collect()
     }
 
@@ -308,17 +412,24 @@ impl Viewer {
             rgba: crate::BACKGROUND.repeat((r.w * r.h) as usize),
         };
         let empty = vb_render::Palette::default();
-        for (i, (img_r, _)) in tiles(s.cells.len(), s.focus, r, s.scale.get())
+        let on = s.on_screen();
+        for ((img_r, _), i) in tiles(on.len(), s.focus, r, s.scale.get())
             .into_iter()
-            .enumerate()
+            .zip(on)
         {
             let c = &s.cells[i];
-            let Some(src) = &c.source else {
-                continue;
-            };
             if img_r.w == 0 || img_r.h == 0 {
                 continue;
             }
+            // A surface stays 3D whatever the views show (Q1).
+            if let Some(m) = &c.mesh {
+                let bg = [crate::BACKGROUND[0], crate::BACKGROUND[1], crate::BACKGROUND[2]];
+                blit(&mut out, r, img_r, &mesh_image(m, &self.surface.camera, img_r, bg));
+                continue;
+            }
+            let Some(src) = &c.source else {
+                continue;
+            };
             let mut view: View = self.view(plane, img_r);
             view.window = self.cell_window(s, c);
             view.label_opacity = 0.0;
@@ -337,9 +448,15 @@ impl Viewer {
         y: f64,
     ) -> Option<[f64; 3]> {
         let s = self.subjects_shown()?;
-        let (img_r, _) = tiles(s.cells.len(), s.focus, r, s.scale.get())
+        let on = s.on_screen();
+        let ((img_r, _), i) = tiles(on.len(), s.focus, r, s.scale.get())
             .into_iter()
-            .find(|(t, _)| t.contains(x, y))?;
+            .zip(on)
+            .find(|((t, _), _)| t.contains(x, y))?;
+        // A surface's cell has no slice under the pointer.
+        if s.cells[i].is_mesh() {
+            return None;
+        }
         let view = self.view(plane, img_r);
         Some(view.pixel_to_world((x - img_r.x as f64).floor(), (y - img_r.y as f64).floor()))
     }
@@ -359,7 +476,25 @@ impl Viewer {
             return false;
         };
         let mut changed = false;
-        for c in &mut s.cells {
+        let on = s.on_screen();
+        for (k, c) in s.cells.iter_mut().enumerate() {
+            if let Some(rx) = &c.mesh_job {
+                match rx.try_recv() {
+                    Ok(Ok(m)) => {
+                        c.mesh = Some(Arc::new(m));
+                        c.mesh_job = None;
+                        changed = true;
+                    }
+                    Ok(Err(e)) => {
+                        c.error = Some(e);
+                        c.mesh_job = None;
+                        changed = true;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => c.mesh_job = None,
+                }
+                continue;
+            }
             if let Some(rx) = &c.job {
                 match rx.try_recv() {
                     Ok(Ok(src)) => {
@@ -377,7 +512,7 @@ impl Viewer {
                     Err(TryRecvError::Disconnected) => c.job = None,
                 }
             }
-            if !s.shown || !three_d {
+            if !s.shown || !three_d || !on.contains(&k) {
                 continue;
             }
             let Some(src) = c.source.clone() else {
@@ -460,19 +595,24 @@ impl Viewer {
             d => d,
         };
         let camera: Camera = self.surface.camera;
-        for (i, (img_r, _)) in tiles(s.cells.len(), s.focus, r, s.scale.get())
+        let on = s.on_screen();
+        for ((img_r, _), i) in tiles(on.len(), s.focus, r, s.scale.get())
             .into_iter()
-            .enumerate()
+            .zip(on)
         {
             let c = &s.cells[i];
             if img_r.w == 0 || img_r.h == 0 {
+                continue;
+            }
+            if let Some(m) = &c.mesh {
+                blit(&mut out, r, img_r, &mesh_image(m, &camera, img_r, background));
                 continue;
             }
             let Some(g) = &c.grid else {
                 continue;
             };
             let cut = self.cut_3d();
-            let clip = Clip::new(cut, self.cursor, &camera, 2);
+            let clip = Clip::new(cut, self.cursor, &camera, 2).with_normal(self.knife());
             let removed = move |p: [f32; 3]| clip.removed(p.map(|v| v as f64));
             let clip_fn: Option<vb_mesh::ClipFn<'_>> =
                 (cut != Cut::Off).then_some(&removed as &(dyn Fn([f32; 3]) -> bool + Sync));
@@ -510,6 +650,24 @@ impl Viewer {
             blit(&mut out, r, img_r, &img);
         }
         out
+    }
+}
+
+/// A surface or mesh drawn with `camera` for a cell of `r`.
+fn mesh_image(m: &MeshLayer, camera: &Camera, r: Rect, background: [u8; 3]) -> Image {
+    let f = vb_mesh::render_clipped(
+        std::iter::once(&m.chunk),
+        camera,
+        r.w,
+        r.h,
+        background,
+        |_, _, _| MESH_GREY,
+        None,
+    );
+    Image {
+        width: f.width,
+        height: f.height,
+        rgba: f.rgba,
     }
 }
 
@@ -609,6 +767,32 @@ mod tests {
             class: crate::files::Class::Volume,
             unreadable: None,
         }
+    }
+
+    #[test]
+    fn the_workspace_keeps_items_at_hand_and_a_few_side_by_side() {
+        let v = crate::viewer::tests::viewer();
+        let img = v.image.clone();
+        let p = |k: usize| PathBuf::from(format!("/d/{k}"));
+        let cells = (0..4)
+            .map(|k| Cell::open(format!("{k}"), p(k), img.clone()))
+            .collect();
+        let mut s = Subjects::new(cells, p(0), &*img);
+        assert_eq!(s.on_screen(), [0, 1, 2, 3]);
+        // Two side by side, in the order asked; the four before are kept.
+        s.set_side(vec![p(2), p(0), p(2)]);
+        assert_eq!(s.on_screen(), [2, 0]);
+        assert_eq!(s.last.len(), 4);
+        // One is no side by side; the pair is remembered.
+        s.set_side(vec![p(1)]);
+        assert!(s.on_screen().is_empty());
+        assert_eq!(s.last, [p(2), p(0)]);
+        // Taking one out of the workspace closes up the screen.
+        s.set_side(vec![p(1), p(2), p(3)]);
+        s.remove(2);
+        assert_eq!(s.on_screen(), [1, 2]);
+        s.remove(1);
+        assert!(s.on_screen().is_empty() && s.side.is_empty());
     }
 
     #[test]

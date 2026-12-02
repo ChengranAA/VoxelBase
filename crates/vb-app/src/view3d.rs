@@ -102,10 +102,6 @@ impl Viewer {
         self.surface.vol.grid()
     }
 
-    pub fn set_cut_3d(&mut self, c: Cut) {
-        self.surface.vol.cut = c;
-    }
-
     /// The SURFACE / GLASS level now.
     pub fn level_3d(&self) -> Option<f32> {
         let g = self.surface.vol.grid()?;
@@ -126,6 +122,17 @@ impl Viewer {
         let now = self.surface.vol.level.unwrap_or(g.auto_level);
         let lo = g.range.0.min(g.auto_level);
         self.surface.vol.level = Some((now + step * steps as f32).clamp(lo, g.range.1.max(lo)));
+    }
+
+    /// Put the level at `frac` (0..1) of the image's range: a dot of the
+    /// LEVEL strip.
+    pub fn set_level_3d_frac(&mut self, frac: f32) {
+        let Some(g) = self.surface.vol.grid() else {
+            return;
+        };
+        let lo = g.range.0.min(g.auto_level);
+        let l = g.range.0 + (g.range.1 - g.range.0) * frac.clamp(0.0, 1.0);
+        self.surface.vol.level = Some(l.clamp(lo, g.range.1.max(lo)));
     }
 
     /// The level is the automatic one.
@@ -283,7 +290,7 @@ impl Viewer {
         let axis = (0..3)
             .max_by(|&a, &b| f[a].abs().total_cmp(&f[b].abs()))
             .unwrap_or(2);
-        Some(Clip::new(cut, self.cursor, camera, axis))
+        Some(Clip::new(cut, self.cursor, camera, axis).with_normal(self.knife()))
     }
 
     /// Draw the 3D frame for the drawing modes that come from the image,
@@ -345,7 +352,8 @@ impl Viewer {
                         *cache = Some((ck, cols));
                     }
                     let cols = &cache.as_ref().unwrap().1;
-                    vb_mesh::render_clipped(
+                    let solid = |_: usize, _: u16| 1.0;
+                    vb_mesh::render_with(
                         iso.chunks(),
                         camera,
                         w,
@@ -353,6 +361,7 @@ impl Viewer {
                         background,
                         |k: usize, _: &vb_mesh::Chunk, i: usize| cols[k][i],
                         clip_fn,
+                        self.mesh_look(camera, &solid),
                     )
                 }
                 None => empty(),

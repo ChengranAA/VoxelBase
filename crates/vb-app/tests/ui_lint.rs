@@ -3442,9 +3442,9 @@ fn open_subs(app: &App) {
 /// The navigator's switches for what is laid on (board "Implicit"), in
 /// the order a test clicks them.
 const LAID: [&str; 5] = [
-    "seg-line",
-    "seg-off",
-    "seg-fill",
+    "seg-show",
+    "seg-show",
+    "seg-show",
     "laid-coverage",
     "laid-coverage",
 ];
@@ -4092,32 +4092,30 @@ fn the_same_file_in_every_subject() {
                     .unwrap();
             }
         }
-        // Another layout leaves the grid; its glyph brings it back.
-        // (The bar opens as it is hovered: a click can land before it has.)
-        let mut q = app.settle();
-        for _ in 0..3 {
-            if !app.pick_layout("2×2") {
-                problems.push(format!("{ctx}: no 2×2 in the layout bar"));
-                break;
+        // Side by side, the layout bar offers no other layout; the view
+        // dots change every cell together (Workspace 03 A).
+        if app.pick_layout("2×2") {
+            problems.push(format!("{ctx}: the layout bar offered 2×2 side by side"));
+        }
+        let mut back = app.after(|a| a.rest());
+        if let Some(b) = back.button("view-dot-coronal").map(|p| p.b) {
+            let (x, y) = b.centre();
+            back = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+            if back.button("subject-0").is_none() {
+                problems.push(format!("{ctx}: a view dot left side by side"));
             }
-            q = app.after(|a| a.rest());
-            if q.button("subject-0").is_none() {
-                break;
+            if let Some(out) = &gallery {
+                app.capture()
+                    .save_png(out.join(format!("subjects-coronal-{}x{}-{lang}.png", size.0, size.1)))
+                    .unwrap();
             }
+        } else {
+            problems.push(format!("{ctx}: no view dots side by side"));
         }
-        if q.button("subject-0").is_some() {
-            problems.push(format!("{ctx}: the grid stayed after choosing 2×2"));
-        }
-        if !app.pick_layout("subjects") {
-            problems.push(format!("{ctx}: no SUBJECTS glyph after leaving the grid"));
-        }
-        let back = app.after(|a| a.rest());
-        if back.button("subject-0").is_none() {
-            problems.push(format!(
-                "{ctx}: the SUBJECTS glyph did not bring the grid back"
-            ));
-        }
-        // × closes it and the glyph goes.
+        // × leaves side by side (the workspace stays) and the glyph goes.
         if let Some(b) = back.button("subjects-close").map(|p| p.b) {
             let (x, y) = b.centre();
             let c = app.after(|a| {
@@ -4304,6 +4302,34 @@ fn folders_gallery() {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         vb_core::nifti::write_volume(&p, &img).unwrap();
     }
+    // A surface beside them: it can go into the workspace (Interactions
+    // Q1), drawn in 3D whatever the views show.
+    let d = img.dims.0.map(|n| (n as f64 - 1.0) / 2.0);
+    write_sphere(&other.join("lh.pial.obj"), img.affine.apply(d), 14.0);
+    // One of them saved by us: the folder shows its progress (FilesTree
+    // 02 A; a folder with none of ours shows none).
+    let ws = vb_app::files::Workspace::scan(&other);
+    if let Some(i) = ws.images.iter().position(|e| e.path.ends_with("sub-02_T1w.nii.gz")) {
+        let seg = ws.save_target(i);
+        std::fs::create_dir_all(seg.parent().unwrap()).unwrap();
+        vb_core::nifti::write_volume(&seg, &img).unwrap();
+    }
+    // Long BIDS names (board SubRows 03 A): an image and two fmriprep
+    // segmentations of it, named as fmriprep names them.
+    let long = dir.join("ds-long");
+    let anat = "sub-CC110033/ses-01/anat";
+    let stem = "sub-CC110033_ses-01_acq-mprage_rec-norm";
+    let long_t1 = long.join(format!("{anat}/{stem}_T1w.nii.gz"));
+    std::fs::create_dir_all(long_t1.parent().unwrap()).unwrap();
+    std::fs::write(long.join("dataset_description.json"), r#"{"Name": "Long names", "BIDSVersion": "1.8.0"}"#).unwrap();
+    vb_core::nifti::write_volume(&long_t1, &img).unwrap();
+    for desc in ["aparcaseg", "aseg"] {
+        let p = long.join(format!(
+            "derivatives/fmriprep/{anat}/{stem}_space-MNI152NLin2009cAsym_res-2_desc-{desc}_dseg.nii.gz"
+        ));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        vb_core::nifti::write_volume(&p, &img).unwrap();
+    }
     // A BIDS dataset: its head is a card under the study's name (P6 A).
     let bids = dir.join("ds-gallery");
     std::fs::create_dir_all(&bids).unwrap();
@@ -4355,6 +4381,10 @@ fn folders_gallery() {
         // The open row's sub-rows, folded by default (P3 A), unfolded.
         open(&app, "file-subs");
         save(&app, "folders-subs");
+        // Its segmentation list (board SubRows A).
+        open(&app, "seg-pick");
+        save(&app, "folders-subs-list");
+        open(&app, "seg-pick");
         open(&app, "file-subs");
         open(&app, "folder-fold-1");
         save(&app, "folders-folded");
@@ -4368,6 +4398,59 @@ fn folders_gallery() {
         open(&app, "nav-back");
         open(&app, "folder-unload-1");
         save(&app, "folders-unloaded");
+        drop(app);
+        // A surface in the workspace (Interactions Q1): study-b's two
+        // images and lh.pial side by side; the surface's cell stays 3D
+        // while the slices change, and turns with the 3D cells.
+        let run = scratch_lang(&format!("gallery-folders-mesh-{lang}"), lang);
+        let app = App::launch((1440, 900), &[other.to_str().unwrap()], &run);
+        for _ in 0..20 {
+            if app.settle().button("folder-0").is_some() {
+                break;
+            }
+            app.after(|a| a.key("grave"));
+        }
+        app.after(|a| a.key("ctrl+a"));
+        save(&app, "mesh-picks");
+        open(&app, "pick-side");
+        for _ in 0..30 {
+            app.settle();
+        }
+        save(&app, "mesh-side");
+        open(&app, "view-dot-coronal");
+        save(&app, "mesh-side-coronal");
+        // 3D on (S), then its dot: every cell in 3D, one camera.
+        app.after(|a| a.key("s"));
+        open(&app, "view-dot-3d");
+        for _ in 0..30 {
+            app.settle();
+        }
+        save(&app, "mesh-side-3d");
+        drop(app);
+        // The open row's sub-rows with long names (SubRows A, 03 A).
+        let run = scratch_lang(&format!("gallery-folders-long-{lang}"), lang);
+        let app = App::launch((1440, 900), &[long_t1.to_str().unwrap()], &run);
+        for _ in 0..20 {
+            if app.settle().button("folder-0").is_some() {
+                break;
+            }
+            app.after(|a| a.key("grave"));
+        }
+        for _ in 0..20 {
+            app.settle();
+        }
+        open_subs(&app);
+        save(&app, "subs-long");
+        open(&app, "seg-pick");
+        save(&app, "subs-long-list");
+        // One of them loaded: how it is drawn on the right, then the next.
+        open(&app, "seg-0");
+        for _ in 0..20 {
+            app.settle();
+        }
+        save(&app, "subs-long-loaded");
+        open(&app, "seg-show");
+        save(&app, "subs-long-line");
         drop(app);
         let run = scratch_lang(&format!("gallery-folders-bids-{lang}"), lang);
         let app = App::launch((1440, 900), &[bids.to_str().unwrap()], &run);
@@ -4437,6 +4520,39 @@ fn folders_gallery() {
                 save(&app, "desk-drag");
                 app.xdotool(&["mouseup", "1"]);
                 save(&app, "desk-dropped");
+            }
+            // Workspace 01 A: a click on a block shows only it, ⌘-click
+            // puts another beside it.
+            if let Some(b) = app.settle().button("desk-0").map(|p| p.b) {
+                let (x, y) = b.centre();
+                app.after(|a| a.click(x, y));
+                save(&app, "desk-only");
+            }
+            if let Some(b) = app.settle().button("desk-2").map(|p| p.b) {
+                let (x, y) = b.centre();
+                // ⌘ is the platform key: Super under X.
+                app.after(|a| {
+                    a.xdotool(&["keydown", "super"]);
+                    a.click(x, y);
+                    a.xdotool(&["keyup", "super"]);
+                });
+                save(&app, "desk-pair");
+            }
+            // Everything the list shows side by side, the surface too
+            // (out of the BIDS folder first: every folder's rows).
+            if let Some(b) = app.settle().button("nav-back").map(|p| p.b) {
+                let (x, y) = b.centre();
+                app.after(|a| a.click(x, y));
+            }
+            app.after(|a| a.key("ctrl+a"));
+            save(&app, "desk-all-picks");
+            if let Some(b) = app.settle().button("pick-side").map(|p| p.b) {
+                let (x, y) = b.centre();
+                app.after(|a| a.click(x, y));
+                for _ in 0..20 {
+                    app.settle();
+                }
+                save(&app, "desk-all-side");
             }
         }
         drop(app);

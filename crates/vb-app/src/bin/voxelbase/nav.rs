@@ -98,8 +98,13 @@ pub(crate) struct Nav {
     pub picked: Vec<PathBuf>,
     /// Where a ⇧ click's range starts.
     pub pick_anchor: Option<PathBuf>,
-    /// Picked with no image open: put on screen once the first opens.
+    /// Picked with no image open: put on screen once the first opens
+    /// (side by side when asked so).
     pub desk_pending: Vec<PathBuf>,
+    pub desk_pending_side: bool,
+    /// Opened from the list: shown alone once it is open (board
+    /// Workspace R2).
+    pub open_alone: bool,
     /// The desk as last drawn, when each item came on it, and when the
     /// ON SCREEN map last came into view (its arrival).
     pub desk_seen: Vec<PathBuf>,
@@ -256,6 +261,142 @@ pub(crate) fn breaks(name: &str) -> Vec<String> {
         parts.push(cur);
     }
     parts
+}
+
+/// The grid every row hung under the open file shares (board SubRows
+/// 02), from the row's left edge: the guide under the open row's dot, the
+/// key, the name (each of its lines, and the line under it), and the
+/// state's column on the right; key and state sit on the name's first line.
+pub(crate) const SUB_G: f32 = 13.0;
+pub(crate) const SUB_K: f32 = 24.0;
+pub(crate) const SUB_N: f32 = 60.0;
+pub(crate) const SUB_R: f32 = 36.0;
+pub(crate) const SUB_LEAD: f32 = 17.0;
+
+/// A value longer than this breaks inside (at a capital) in a sub-row.
+const SUB_LONG: usize = 16;
+
+/// Words that wrap between them, whole; a long one breaks at a capital
+/// (03 A). Flat, so it is measured at the width it is drawn at.
+pub(crate) fn sub_words(text: &str) -> Div {
+    let words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
+    let mut items = Vec::new();
+    for w in words {
+        let parts = if w.chars().count() > SUB_LONG {
+            breaks(w)
+        } else {
+            vec![w.to_string()]
+        };
+        let last = parts.len() - 1;
+        for (k, p) in parts.into_iter().enumerate() {
+            items.push(div().flex_none().when(k == last, |d| d.mr(px(5.0))).child(p));
+        }
+    }
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_wrap()
+        .text_size(px(12.0))
+        .line_height(px(SUB_LEAD))
+        .children(items)
+}
+
+/// One row hung under the open file (board SubRows A): key, name (and a
+/// small line under it), state.
+pub(crate) fn sub_row(
+    id: &'static str,
+    key: &'static str,
+    name: AnyElement,
+    under: Option<AnyElement>,
+    state: Option<AnyElement>,
+) -> gpui::Stateful<Div> {
+    ui::hit(id)
+        .flex()
+        .py(px(5.0))
+        .pr(px(4.0))
+        .rounded(px(4.0))
+        .cursor_pointer()
+        .hover(|s| s.bg(line(0.05)))
+        .child(div().w(px(SUB_K)).flex_none())
+        .child(
+            div()
+                .w(px(SUB_N - SUB_K))
+                .h(px(SUB_LEAD))
+                .flex_none()
+                .flex()
+                .items_center()
+                .child(ui::mono(key, 9.0).text_color(c(TEXT_4))),
+        )
+        .child(div().flex_1().min_w_0().flex().flex_col().child(name).children(under))
+        .child(
+            div()
+                .w(px(SUB_R))
+                .h(px(SUB_LEAD))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(state),
+        )
+}
+
+/// A layer's state: lit when it is laid on, a hollow ring when it can be.
+pub(crate) fn layer_dot(on: bool) -> Div {
+    if on {
+        ui::dot(c(TEXT), 6.0)
+    } else {
+        div()
+            .size(px(6.0))
+            .flex_none()
+            .rounded(px(3.0))
+            .border_1()
+            .border_color(line(0.35))
+    }
+}
+
+/// The rows under the open file, on a hairline under its dot.
+pub(crate) fn hung_subs(rows: Vec<AnyElement>) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .mb(px(4.0))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .absolute()
+                .left(px(SUB_G))
+                .top_0()
+                .bottom(px(6.0))
+                .w(px(1.0))
+                .bg(line(0.14)),
+        )
+        .children(rows)
+}
+
+/// A segmentation's name without what the open row already says (board
+/// SubRows 03 A): the entities it shares with the image, and `desc-`
+/// before its value; the pipeline comes back apart.
+pub(crate) fn seg_short(label: &str, image: &Path) -> (String, String) {
+    let (pipe, stem) = label.split_once(" / ").unwrap_or(("", label));
+    let img = image
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let shared: Vec<&str> = img.split('.').next().unwrap_or("").split('_').collect();
+    let words: Vec<&str> = stem
+        .split('_')
+        .filter(|p| !(p.contains('-') && shared.contains(p)))
+        .map(|p| p.strip_prefix("desc-").unwrap_or(p))
+        .filter(|p| !p.is_empty())
+        .collect();
+    let name = if words.is_empty() {
+        stem.to_string()
+    } else {
+        words.join(" ")
+    };
+    (pipe.to_string(), name)
 }
 
 /// What the names of a folder's rows all start with, up to and with a
@@ -721,8 +862,10 @@ impl VoxelBase {
         self.saved_at = (viewer.seg.undo_depth(), viewer.seg.redo_depth());
         self.saved_tip = viewer.seg.undo_tip();
         self.saved_table = viewer.seg.table.clone();
-        // The desk stays (FilesFlow 09 A): an image already on it becomes
-        // the focus; another takes the focus's cell.
+        // The workspace stays (FilesFlow 09 A, Workspace R2): an image
+        // already in it becomes the focus; another takes the place of the
+        // focus when that was only opened (a preview), else joins it.
+        // Opened from the list, it is shown alone.
         let desk = if start {
             None
         } else {
@@ -738,11 +881,22 @@ impl VoxelBase {
                     .as_ref()
                     .and_then(|ws| ws.images.iter().find(|e| e.path == new))
                     .map_or_else(|| super::desk::stem_of(&new), |e| Self::cell_name(e, true));
-                let cell = vb_app::subjects::Cell::open(name, new.clone(), self.viewer.image.clone());
-                match s.cells.iter().position(|c| Some(&c.path) == old.as_ref()) {
+                let cell = super::desk::open_cell_of(self, name, &new);
+                let preview = s.cells.iter().position(|c| {
+                    Some(&c.path) == old.as_ref()
+                        && !c.kept
+                        && !s.side.contains(&c.path)
+                        && !s.last.contains(&c.path)
+                });
+                match preview {
                     Some(k) => s.cells[k] = cell,
                     None => s.cells.push(cell),
                 }
+            }
+            if std::mem::take(&mut self.nav.open_alone) {
+                s.set_side(Vec::new());
+                s.shown = true;
+                self.desk_in = false;
             }
             self.viewer.subjects = Some(s);
         }
@@ -786,7 +940,12 @@ impl VoxelBase {
         {
             let mut rest = std::mem::take(&mut self.nav.desk_pending);
             rest.insert(0, first);
-            self.desk_put(rest, super::desk::Put::Only, cx);
+            let mode = if std::mem::take(&mut self.nav.desk_pending_side) {
+                super::desk::Put::Side
+            } else {
+                super::desk::Put::Add
+            };
+            self.desk_put(rest, mode, cx);
         }
         self.workspace_menu_open = false;
         self.workspace_menu_hover = None;
@@ -1197,11 +1356,12 @@ impl VoxelBase {
             if self.nav.folded.contains(&fws.root) && !filtered && inside.is_none() {
                 continue;
             }
-            tree = tree.child(if fws.is_tree() {
+            let rows = if fws.is_tree() {
                 self.tree_rows(fws, slot, active, &vis, filtered, cur, cx)
             } else {
                 self.flat_rows(fws, slot, active, &vis, filtered, cur, elapsed, cx)
-            });
+            };
+            tree = tree.child(super::folders::hang(rows, 0.0));
         }
         // A single file (board Empty, 02 A): say why, under its row.
         if ws.images.len() == 1 && !filtered && !several {
@@ -2137,6 +2297,7 @@ impl VoxelBase {
                 // Each entity whole; one too long for a line breaks inside
                 // (at - or a capital). The gap sits only between words, so
                 // a wrapped line starts flush.
+                let alone = detail.split(' ').all(|w| w.is_empty());
                 let words = detail.split(' ').filter(|w| !w.is_empty()).map(|w| {
                     if w.chars().count() > LONG_WORD {
                         breaks(w)
@@ -2153,7 +2314,10 @@ impl VoxelBase {
                     .items_start()
                     .gap_x(px(7.0))
                     .line_height(px(NAME_LEAD))
-                    .child(name_el(&title))
+                    // The name alone takes the line's width, so it is
+                    // measured at the width it is drawn at (else it breaks
+                    // at every _ - . and its second line is cut off).
+                    .child(name_el(&title).when(alone, |d| d.w_full()))
                     .children(words.map(|parts| {
                         let word = div()
                             .font_family(ui::MONO)
@@ -2373,6 +2537,7 @@ impl VoxelBase {
             _ => row,
         };
         let opens = e.class.opens();
+        let puts = super::desk::puttable(e);
         let table = e.class == vb_app::files::Class::Table;
         row.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
             // In another open folder: it opens, and that folder becomes
@@ -2386,7 +2551,7 @@ impl VoxelBase {
             // ⌘ / ⇧ click picks rows to put on screen together (DeskAdd
             // 02 A); a plain click lets the picks go.
             let m = ev.modifiers();
-            if (m.platform || m.shift) && opens {
+            if (m.platform || m.shift) && puts {
                 if m.shift {
                     this.pick_range(&path);
                 } else {
@@ -2412,7 +2577,16 @@ impl VoxelBase {
                 return;
             }
             if this.image_path.as_deref() != Some(path.as_path()) {
+                this.nav.open_alone = this.viewer.subjects.is_some();
                 this.request_open(path.clone(), SegChoice::Default, cx);
+            } else if let Some(s) = &mut this.viewer.subjects
+                && !s.side.is_empty()
+            {
+                // Already open: alone now (Workspace R2).
+                s.set_side(Vec::new());
+                s.shown = true;
+                this.desk_in = false;
+                this.subjects_changed(cx);
             }
             // Floating over the views (board Narrow A), the drawer goes
             // once a file is chosen: the views come back.
@@ -2424,10 +2598,10 @@ impl VoxelBase {
     }
 
     /// Under the open image: which segmentation is loaded, and the others.
-    /// The open image's segmentation (board Picks 01 A): one row with the
-    /// current one's name ("not loaded" when none), and under it, when
-    /// opened, the candidates (✓ current, × takes one off), then "load
-    /// another…" and "new blank".
+    /// One quiet row on the sub-row grid (board SubRows A): SEG, its name
+    /// without what the open row already says (03 A), the pipeline and
+    /// how many there are to choose under it (a click opens the list),
+    /// and on the right how it is drawn (a click takes the next, A′).
     pub(crate) fn seg_choices(&self, e: &Entry, cx: &mut Context<Self>) -> Div {
         // (name, source tag, path)
         let mut options: Vec<(String, String, PathBuf)> = e
@@ -2467,8 +2641,12 @@ impl VoxelBase {
             .as_ref()
             .and_then(|l| options.iter().find(|o| &o.2 == l));
         let unsaved = self.unsaved();
-        let (shown, full, meta, lit) = match current {
-            Some((name, meta, _)) => (name.clone(), name.clone(), meta.clone(), true),
+        let (shown, full, source, lit) = match current {
+            Some((name, meta, _)) => {
+                let (pipe, short) = seg_short(name, &e.path);
+                let source = if pipe.is_empty() { meta.clone() } else { pipe };
+                (short, name.clone(), source, true)
+            }
             None if unsaved => {
                 let t = self.tr("新分割 · 未保存", "New · unsaved").to_string();
                 (t.clone(), t, "new".into(), true)
@@ -2479,65 +2657,107 @@ impl VoxelBase {
             }
         };
         let open = self.nav.seg_menu;
-        let head = ui::hit("seg-pick")
-            .h(px(30.0))
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .rounded(px(4.0))
-            .border_1()
-            .border_color(line(if open { 0.24 } else { 0.12 }))
-            .cursor_pointer()
-            .hover(|s| s.bg(line(0.04)))
-            .child(
-                ui::mono("seg", 9.0)
-                    .w(px(30.0))
-                    .flex_none()
-                    .text_color(c(TEXT_4)),
-            )
-            .child(
-                div().flex_1().min_w_0().flex().child(
-                    ui::long_name("seg-current", &shown, full, 28)
-                        .text_size(px(12.0))
-                        .text_color(c(if lit { TEXT } else { TEXT_4 })),
-                ),
-            )
-            .child(ui::mono(meta, 9.0).flex_none().text_color(c(TEXT_4)))
-            .child(
-                ui::mono(if open { "▴" } else { "▾" }, 10.0)
-                    .flex_none()
-                    .text_color(c(TEXT_3)),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.nav.seg_menu = !this.nav.seg_menu;
-                cx.notify();
-            }));
-        let mut card = div()
-            .mt(px(4.0))
-            .mb(px(6.0))
-            .flex()
-            .flex_none()
-            .flex_col()
-            .gap(px(4.0))
-            .child(head);
-        let laid = self.laid_rows(!options.is_empty(), cx);
-        if !open {
-            return card.children(laid);
+        let n = options.len();
+        let mut under: Vec<String> = Vec::new();
+        if !source.is_empty() {
+            under.push(source);
         }
+        if n > 1 {
+            under.push(match self.preferences.language {
+                super::workspace_menu::Language::Chinese => format!("{n} 个可选"), // i18n: pair
+                super::workspace_menu::Language::English => format!("{n} to choose"),
+            });
+        }
+        if under.is_empty() {
+            // Nothing loaded and nothing found: the list still loads one
+            // or starts a new one.
+            under.push(self.tr("载入或新建", "load or new").into());
+        }
+        under.push(if open { "▴" } else { "▾" }.into());
+        let full: SharedString = full.into();
+        let name = div()
+            .id("seg-current")
+            .w_full()
+            .min_w_0()
+            .tooltip(move |_, cx| cx.new(|_| ui::Tip(full.clone(), "".into())).into())
+            .child(sub_words(&shown).text_color(c(if lit { TEXT } else { TEXT_3 })));
+        let state = self.has_labels().then(|| {
+            use vb_app::laid::SegShow;
+            let word = match self.seg_show() {
+                SegShow::Fill => self.tr("填色", "fill"),
+                SegShow::Outline => self.tr("轮廓", "line"),
+                SegShow::Off => self.tr("隐藏", "off"),
+            };
+            let tip: SharedString = self.tr("填色 → 轮廓 → 隐藏", "fill → line → off").into();
+            ui::hit("seg-show")
+                .px(px(4.0))
+                .py(px(1.0))
+                .rounded(px(3.0))
+                .cursor_pointer()
+                .text_color(c(TEXT_2))
+                .group_hover("seg-row", |s| s.bg(line(0.10)).text_color(c(TEXT)))
+                .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone(), "L".into())).into())
+                .child(ui::mono(word, 9.0))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.cycle_seg_show(cx);
+                }))
+                .into_any_element()
+        });
+        let head = sub_row(
+            "seg-pick",
+            "seg",
+            name.into_any_element(),
+            Some(
+                ui::mono(under.join(" · "), 9.0)
+                    .mt(px(2.0))
+                    .text_color(c(TEXT_4))
+                    .into_any_element(),
+            ),
+            state,
+        )
+        .group("seg-row")
+        .when(open, |d| d.bg(line(0.05)))
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.nav.seg_menu = !this.nav.seg_menu;
+            cx.notify();
+        }));
+        let laid = self.laid_rows(cx);
+        let mut rows = vec![head.into_any_element()];
+        if open {
+            rows.push(self.seg_list(e, options, cx).into_any_element());
+        }
+        rows.extend(laid.into_iter().map(|r| r.into_any_element()));
+        hung_subs(rows)
+    }
+
+    /// The open SEG row's list: every candidate (✓ current, × takes one
+    /// off), then "load another…" and "new blank"; names as short as the
+    /// row's, starting on the name line.
+    fn seg_list(
+        &self,
+        e: &Entry,
+        options: Vec<(String, String, PathBuf)>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let path = e.path.clone();
         let row = |id: String| {
             ui::hit(SharedId(id))
                 .min_h(px(28.0))
                 .px(px(6.0))
+                .py(px(4.0))
                 .flex()
-                .items_center()
+                .items_start()
                 .gap(px(8.0))
                 .rounded(px(4.0))
                 .cursor_pointer()
                 .hover(|s| s.bg(line(0.06)))
         };
+        let lead = |d: Div| d.h(px(SUB_LEAD)).flex().items_center().flex_none();
         let mut list = div()
+            .ml(px(SUB_K))
+            .mt(px(2.0))
+            .mb(px(4.0))
             .p(px(4.0))
             .flex()
             .flex_col()
@@ -2549,28 +2769,30 @@ impl VoxelBase {
             let on = self.labels_path.as_ref() == Some(&seg);
             let (pick_path, pick_seg) = (path.clone(), seg.clone());
             let (drop_path, drop_seg) = (path.clone(), seg.clone());
+            let (pipe, short) = seg_short(&name, &e.path);
+            let full: SharedString = name.clone().into();
             list = list.child(
                 row(format!("seg-{k}"))
                     .when(on, |d| d.bg(line(0.06)))
+                    .child(lead(ui::mono(if on { "✓" } else { "" }, 10.0).w(px(10.0))).text_color(c(TEXT)))
                     .child(
-                        ui::mono(if on { "✓" } else { "" }, 10.0)
-                            .w(px(10.0))
-                            .flex_none()
-                            .text_color(c(TEXT)),
+                        div()
+                            .id(SharedId(format!("seg-name-{k}")))
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .tooltip(move |_, cx| cx.new(|_| ui::Tip(full.clone(), "".into())).into())
+                            .child(sub_words(&short).text_color(c(if on { TEXT } else { TEXT_2 })))
+                            .child(
+                                ui::mono(if pipe.is_empty() { meta } else { pipe }, 9.0)
+                                    .text_color(c(TEXT_4)),
+                            ),
                     )
-                    .child(
-                        div().flex_1().min_w_0().flex().child(
-                            ui::long_name(format!("seg-name-{k}"), &name, name.clone(), 26)
-                                .text_size(px(12.0))
-                                .text_color(c(if on { TEXT } else { TEXT_2 })),
-                        ),
-                    )
-                    .child(ui::mono(meta, 9.0).flex_none().text_color(c(TEXT_4)))
-                    .child(
+                    .child(lead(div().child(
                         ui::hit(SharedId(format!("seg-x-{k}")))
                             .size(px(18.0))
                             .flex()
-                            .flex_none()
                             .items_center()
                             .justify_center()
                             .rounded(px(3.0))
@@ -2602,7 +2824,7 @@ impl VoxelBase {
                                 }
                                 cx.notify();
                             })),
-                    )
+                    )))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if !on {
                             this.pick_segmentation(
@@ -2618,20 +2840,15 @@ impl VoxelBase {
         }
         let load_path = path.clone();
         let new_path = path.clone();
-        list = list
-            .child(div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(line(0.08)))
+        list.child(div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(line(0.08)))
             .child(
                 row("seg-load".into())
-                    .child(
-                        ui::mono("+", 10.0)
-                            .w(px(10.0))
-                            .flex_none()
-                            .text_color(c(TEXT_3)),
-                    )
+                    .child(lead(ui::mono("+", 10.0).w(px(10.0))).text_color(c(TEXT_3)))
                     .child(
                         div()
                             .flex_1()
                             .text_size(px(12.0))
+                            .line_height(px(SUB_LEAD))
                             .text_color(c(TEXT_2))
                             .child(self.tr("载入其他分割…", "Load another segmentation…")),
                     )
@@ -2642,16 +2859,12 @@ impl VoxelBase {
             )
             .child(
                 row("seg-new".into())
-                    .child(
-                        ui::mono("+", 10.0)
-                            .w(px(10.0))
-                            .flex_none()
-                            .text_color(c(TEXT_3)),
-                    )
+                    .child(lead(ui::mono("+", 10.0).w(px(10.0))).text_color(c(TEXT_3)))
                     .child(
                         div()
                             .flex_1()
                             .text_size(px(12.0))
+                            .line_height(px(SUB_LEAD))
                             .text_color(c(TEXT_2))
                             .child(self.tr("新建空白分割", "New blank segmentation")),
                     )
@@ -2661,88 +2874,38 @@ impl VoxelBase {
                         this.viewer.edit.tool = vb_app::Tool::Paint(vb_app::BrushKind::Sphere);
                         cx.notify();
                     })),
-            );
-        card = card.child(list);
-        card.children(laid)
+            )
     }
 
-    /// Under the SEG row (board "Implicit"): how it is drawn, three
-    /// switches (L cycles them); and the runs' coverage, a layer laid on
-    /// with a click. Each stands alone and they combine.
-    fn laid_rows(&self, candidates: bool, cx: &mut Context<Self>) -> Vec<Div> {
-        use vb_app::laid::SegShow;
+    /// Under the SEG row: the runs' coverage and InstaCorr, layers laid on
+    /// with a click (board SubRows A): what they are, and a dot that says
+    /// whether they are on.
+    fn laid_rows(&self, cx: &mut Context<Self>) -> Vec<gpui::Stateful<Div>> {
         let mut rows = Vec::new();
-        if self.has_labels() || candidates {
-            let now = self.seg_show();
-            let mut row = div().flex().items_center().gap(px(2.0)).pl(px(38.0));
-            for show in SegShow::ALL {
-                let (id, name) = match show {
-                    SegShow::Fill => ("seg-fill", self.tr("填色", "fill")),
-                    SegShow::Outline => ("seg-line", self.tr("轮廓", "line")),
-                    SegShow::Off => ("seg-off", self.tr("隐藏", "off")),
-                };
-                let on = self.has_labels() && now == show;
-                row = row.child(
-                    ui::hit(id)
-                        .h(px(22.0))
-                        .px(px(6.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .when(on, |d| d.bg(line(0.08)))
-                        .hover(|s| s.bg(line(0.06)))
-                        .child(ui::mono(name, 9.0).text_color(c(if on { TEXT } else { TEXT_4 })))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.set_seg_show(show, cx);
-                        })),
-                );
-            }
-            rows.push(
-                row.child(div().flex_1())
-                    .child(ui::mono("L", 9.0).text_color(c(TEXT_4)).pr(px(8.0))),
-            );
-        }
         if self.coverage_offered() || self.coverage_laid() {
             let on = self.coverage_laid();
             let n = self.run_count();
-            let name = format!("coverage · {n} run{}", if n == 1 { "" } else { "s" }); // i18n: data
+            let name = format!("{n} run{}", if n == 1 { "" } else { "s" }); // i18n: data
+            let tip: SharedString = if on {
+                self.tr("拿下运动覆盖", "Take the coverage off")
+            } else {
+                self.tr("叠上各 run 的运动覆盖", "Lay on the runs' coverage")
+            }
+            .into();
             rows.push(
-                div().child(
-                    ui::hit("laid-coverage")
-                        .h(px(30.0))
-                        .px(px(8.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(line(if on { 0.24 } else { 0.08 }))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(line(0.04)))
-                        .child(
-                            ui::mono("cov", 9.0)
-                                .w(px(30.0))
-                                .flex_none()
-                                .text_color(c(TEXT_4)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(12.0))
-                                .text_color(c(if on { TEXT } else { TEXT_4 }))
-                                .child(name),
-                        )
-                        .child(
-                            ui::mono(if on { "×" } else { "+" }, 10.0)
-                                .flex_none()
-                                .text_color(c(TEXT_3)),
-                        )
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.toggle_coverage(cx);
-                        })),
-                ),
+                sub_row(
+                    "laid-coverage",
+                    "cov",
+                    sub_words(&name)
+                        .text_color(c(if on { TEXT } else { TEXT_3 }))
+                        .into_any_element(),
+                    None,
+                    Some(layer_dot(on).into_any_element()),
+                )
+                .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone(), "".into())).into())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.toggle_coverage(cx);
+                })),
             );
         }
         rows.extend(self.corr_nav_row(cx));

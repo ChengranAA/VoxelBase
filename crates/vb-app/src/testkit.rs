@@ -338,8 +338,9 @@ impl Harness {
         if !(finite3(cam.target) && cam.yaw.is_finite() && cam.pitch.is_finite()) {
             return Err(format!("3D camera not finite: {cam:?}"));
         }
-        if cam.pitch.abs() >= std::f64::consts::FRAC_PI_2 {
-            return Err(format!("3D camera pitch {} past the pole", cam.pitch));
+        // The view turns on over the top: pitch wraps in (−π, π].
+        if cam.pitch.abs() > std::f64::consts::PI + 1e-9 {
+            return Err(format!("3D camera pitch {} not wrapped", cam.pitch));
         }
         if !(cam.radius.is_finite()
             && cam.radius >= e / CAMERA_RANGE

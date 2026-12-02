@@ -55,7 +55,7 @@ pub struct Surface {
     /// Label bricks changed since the mesh was last updated.
     pending: BTreeSet<BrickCoord>,
     /// Pointer press in the pane.
-    drag: Option<Drag>,
+    pub(crate) drag: Option<Drag>,
     /// The pane's rect at that press.
     drag_rect: Rect,
     /// Pointer movement (px) of the last orbit step (tests check that the
@@ -89,6 +89,8 @@ pub struct Surface {
     drag_alt: bool,
     /// What else 3D draws, and the cut (board Volume3D).
     pub(crate) vol: crate::view3d::Vol3d,
+    /// Light, knife, opacity, the camera's glide (board Solo3D).
+    pub(crate) solo: crate::solo3d::Solo,
 }
 
 /// Zoom steps of the 3D view (× its home size).
@@ -137,6 +139,7 @@ impl Surface {
             hidden_3d: Vec::new(),
             drag_alt: false,
             vol: Default::default(),
+            solo: Default::default(),
         }
     }
 
@@ -441,7 +444,11 @@ impl Viewer {
             ],
             size: (rect.w, rect.h),
             cursor: self.cursor,
-            vol: self.key_3d(),
+            vol: {
+                let mut k = self.key_3d();
+                k[5] ^= self.key_solo();
+                k
+            },
         };
         let mut last = s.last.borrow_mut();
         if last.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -468,11 +475,28 @@ impl Viewer {
                 let meshes: Vec<&crate::meshes::MeshLayer> = self
                     .meshes
                     .iter()
-                    .filter(|m| m.visible && m.placed())
+                    .filter(|m| m.visible && m.placed() && !s.solo.mesh_hidden.contains(&m.file_name()))
                     .collect();
-                let n = cols.len();
-                vb_mesh::render_clipped(
-                    s.mesher.chunks().chain(meshes.iter().map(|m| &m.chunk)),
+                let solo = &s.solo;
+                // The segmentation's surface left out (its swatch, board
+                // Look3D 02 A): only the meshes.
+                let seg: Vec<&vb_mesh::Chunk> = if solo.seg_hidden {
+                    Vec::new()
+                } else {
+                    s.mesher.chunks().collect()
+                };
+                let n = seg.len();
+                let names: Vec<String> = meshes.iter().map(|m| m.file_name()).collect();
+                let opacity = |k: usize, l: u16| {
+                    if k < n {
+                        solo.opacity_of(l)
+                    } else {
+                        solo.mesh_opacity_of(&names[k - n])
+                    }
+                };
+                let look = self.mesh_look(&c, &opacity);
+                vb_mesh::render_with(
+                    seg.into_iter().chain(meshes.iter().map(|m| &m.chunk)),
                     &c,
                     rect.w,
                     rect.h,
@@ -485,6 +509,7 @@ impl Viewer {
                         }
                     },
                     clip,
+                    look,
                 )
             });
             *last = Some((key, frame));
@@ -517,20 +542,67 @@ impl Viewer {
                 img.rgba[4 * i..4 * i + 3].copy_from_slice(&col);
             }
         }
+        // The knife's handles, while the pointer is near or one is held;
+        // the one under the pointer (or held) lit (board Look3D 06 A).
+        let held = self.knife_held();
+        if self.knife_handles_on() && (s.solo.knife_near || held.is_some()) {
+            let hd = self.knife_handles(rect.w, rect.h);
+            let lit = held.or(s.solo.knife_over);
+            let at = (
+                s.solo.knife_pointer.0 * rect.w as f64,
+                s.solo.knife_pointer.1 * rect.h as f64,
+            );
+            draw_handles(&mut img, &hd, rect.w.min(rect.h) as f64, lit, at);
+        }
         self.draw_issue_markers(&c, frame, &mut img);
         self.draw_notes_3d(&c, frame, &mut img);
         Some(img)
     }
 
     /// Pointer pressed over the 3D pane. Returns false if not over it.
-    pub(crate) fn surface_down(&mut self, layout: &Layout, x: f64, y: f64, alt: bool) -> bool {
+    /// The primary button turns the view about the crosshair (a click puts
+    /// the crosshair on the surface, ⌥ click peels it); the secondary one
+    /// moves the view, or with ⇧ tilts the PLANE knife (board Solo3D).
+    pub(crate) fn surface_down(
+        &mut self,
+        layout: &Layout,
+        x: f64,
+        y: f64,
+        button: crate::Button,
+        mods: crate::Mods,
+    ) -> bool {
         if !self.surface.shown || !layout.surface.contains(x, y) {
             return false;
         }
+        self.finish_camera_glide();
+        use crate::solo3d::Grip;
+        let grip = match (button, mods.shift) {
+            // The knife's handles (board Look3D 06 A).
+            (crate::Button::Primary, _) => match self.knife_hit(layout, x, y) {
+                Some(crate::knife::KnifeHit::Ring) => Grip::Tilt,
+                Some(crate::knife::KnifeHit::Needle) => Grip::Push,
+                None => Grip::Turn,
+            },
+            (_, true) if self.surface.vol.cut == crate::volume3d::Cut::Plane => Grip::Tilt,
+            _ => Grip::Pan,
+        };
+        self.surface.solo.grip = grip;
         self.surface.drag = Some(((x, y), (x, y), false));
-        self.surface.drag_alt = alt;
+        self.surface.drag_alt = mods.alt && grip == Grip::Turn;
         self.surface.drag_rect = layout.surface;
         true
+    }
+
+    /// The surface point under (`x`, `y`) in the last frame drawn into `r`.
+    pub(crate) fn last_frame_pick(&self, r: Rect, x: f64, y: f64) -> Option<[f64; 3]> {
+        self.surface.last.borrow().as_ref().and_then(|(_, f)| {
+            let k = f.width as f64 / r.w.max(1) as f64;
+            let (px, py) = ((x - r.x as f64) * k, (y - r.y as f64) * k);
+            if px < 0.0 || py < 0.0 {
+                return None;
+            }
+            f.pick(px as u32, py as u32)
+        })
     }
 
     /// Pointer moved with a button held. Returns whether the view changed.
@@ -539,8 +611,25 @@ impl Viewer {
         let moved = moved || (x - start.0).hypot(y - start.1) > 3.0;
         self.surface.drag = Some((start, (x, y), moved));
         if moved {
-            self.surface.last_delta = (x - last.0, y - last.1);
-            self.surface.camera.orbit(x - last.0, y - last.1);
+            let (dx, dy) = (x - last.0, y - last.1);
+            self.surface.last_delta = (dx, dy);
+            use crate::solo3d::Grip;
+            match self.surface.solo.grip {
+                // About the crosshair: it stays where it is on screen.
+                Grip::Turn => {
+                    let pivot = self.cursor;
+                    self.surface.camera.orbit_about(pivot, dx, dy);
+                }
+                Grip::Pan => {
+                    let r = self.surface.drag_rect;
+                    self.surface.camera.pan(dx, dy, r.w, r.h);
+                }
+                Grip::Tilt => self.tilt_knife(dx, dy),
+                Grip::Push => {
+                    let r = self.surface.drag_rect;
+                    self.push_knife(r, dx, dy);
+                }
+            }
         }
         Some(moved)
     }
@@ -551,6 +640,9 @@ impl Viewer {
         let (start, _, moved) = self.surface.drag.take()?;
         if moved {
             return Some(true);
+        }
+        if self.surface.solo.grip != crate::solo3d::Grip::Turn {
+            return Some(false);
         }
         if self.subjects_shown().is_some() {
             // The cells are not picked.
@@ -598,6 +690,7 @@ impl Viewer {
         if !self.surface.shown || !layout.surface.contains(x, y) {
             return false;
         }
+        self.finish_camera_glide();
         // About the pointer, as in the slice views. Bounded: from a
         // close-up of a few voxels to the whole volume small.
         let home = self.surface.home.radius;
@@ -762,7 +855,7 @@ mod tests {
         assert_eq!(v.update_surface(), 0);
         // The pane is inert while hidden.
         let (x, y) = centre(l.surface);
-        assert!(!v.surface_down(&l, x, y, false));
+        assert!(!v.surface_down(&l, x, y, crate::Button::Primary, crate::Mods::default()));
     }
 
     #[test]
@@ -971,7 +1064,7 @@ mod peel {
         assert_ne!(label, 0);
         let (px, py) = ((r.x + x) as f64, (r.y + y) as f64);
         let cursor = v.cursor;
-        assert!(v.surface_down(&l, px, py, true));
+        assert!(v.surface_down(&l, px, py, crate::Button::Primary, crate::Mods { alt: true, shift: false }));
         assert_eq!(v.surface_up(), Some(true));
         assert!(v.surface.hidden_in_3d(label));
         assert_eq!(v.cursor, cursor, "a peel does not move the crosshair");
@@ -1005,7 +1098,7 @@ mod smooth {
         assert_eq!((full.width, full.height), (r.w, r.h));
         v.surface.slow.set(true);
         let (x, y) = ((r.x + r.w / 2) as f64, (r.y + r.h / 2) as f64);
-        assert!(v.surface_down(&l, x, y, false));
+        assert!(v.surface_down(&l, x, y, crate::Button::Primary, crate::Mods::default()));
         v.surface_drag(x + 30.0, y);
         let turning = v.surface_image(r).unwrap();
         assert_eq!(
@@ -1057,5 +1150,84 @@ mod bench {
             v.surface.triangle_count(),
             t.elapsed().as_secs_f64() * 1000.0 / 30.0
         );
+    }
+}
+
+/// The knife's ring (dots), needle (a line) and the needle's head (a disc)
+/// over the 3D frame, in white. `lit`: the handle under the pointer or
+/// held, drawn larger and brighter with a halo (at the ring's dot nearest
+/// `at`, or round the head), the other one dimmed, as a dot strip lights
+/// the dot under the pointer.
+fn draw_handles(
+    img: &mut Image,
+    hd: &crate::knife::Handles,
+    side: f64,
+    lit: Option<crate::knife::KnifeHit>,
+    at: (f64, f64),
+) {
+    use crate::knife::KnifeHit;
+    let (w, h) = (img.width as i64, img.height as i64);
+    let mut put = |x: f64, y: f64, a: f32| {
+        let (x, y) = (x.round() as i64, y.round() as i64);
+        if x < 0 || y < 0 || x >= w || y >= h || a <= 0.0 {
+            return;
+        }
+        let i = 4 * (y * w + x) as usize;
+        for k in 0..3 {
+            let v = img.rgba[i + k] as f32;
+            img.rgba[i + k] = (v + (244.0 - v) * a.min(1.0)) as u8;
+        }
+    };
+    // A disc of radius `r`, or with `ring` a circle line `ring` px wide.
+    let shape = |put: &mut dyn FnMut(f64, f64, f32), cx: f64, cy: f64, r: f64, ring: Option<f64>, a: f32| {
+        let n = r.ceil() as i64 + 2;
+        for dy in -n..=n {
+            for dx in -n..=n {
+                let d = ((dx * dx + dy * dy) as f64).sqrt();
+                let cover = match ring {
+                    None => (r + 0.5 - d).clamp(0.0, 1.0),
+                    Some(t) => (t / 2.0 + 0.5 - (d - r).abs()).clamp(0.0, 1.0),
+                };
+                if cover > 0.0 {
+                    put(cx + dx as f64, cy + dy as f64, cover as f32 * a);
+                }
+            }
+        }
+    };
+    let dot = (side / 260.0).clamp(1.0, 2.5);
+    let (ring_a, needle_a) = match lit {
+        Some(KnifeHit::Ring) => (1.0, 0.35),
+        Some(KnifeHit::Needle) => (0.35, 1.0),
+        None => (0.75, 0.8),
+    };
+    let ring_dot = if lit == Some(KnifeHit::Ring) { dot * 1.5 } else { dot };
+    for &(x, y) in &hd.ring {
+        shape(&mut put, x, y, ring_dot, None, ring_a);
+    }
+    let (c, t) = (hd.centre, hd.head);
+    let len = (t.0 - c.0).hypot(t.1 - c.1);
+    let steps = len.ceil() as usize;
+    for k in 0..steps {
+        let f = k as f64 / steps.max(1) as f64;
+        put(c.0 + (t.0 - c.0) * f, c.1 + (t.1 - c.1) * f, needle_a);
+    }
+    let head = if lit == Some(KnifeHit::Needle) { dot * 2.6 } else { dot * 2.0 };
+    shape(&mut put, t.0, t.1, head, None, needle_a);
+    // The halo: round the ring's dot nearest the pointer, or the head.
+    let halo = match lit {
+        Some(KnifeHit::Ring) => hd
+            .ring
+            .iter()
+            .copied()
+            .min_by(|p, q| {
+                let d = |p: (f64, f64)| (p.0 - at.0).hypot(p.1 - at.1);
+                d(*p).total_cmp(&d(*q))
+            })
+            .map(|p| (p, ring_dot * 3.0)),
+        Some(KnifeHit::Needle) => Some((t, head * 2.0)),
+        None => None,
+    };
+    if let Some((p, r)) = halo {
+        shape(&mut put, p.0, p.1, r, Some(dot.max(1.5)), 0.35);
     }
 }

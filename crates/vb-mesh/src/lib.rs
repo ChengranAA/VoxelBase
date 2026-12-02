@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rayon::prelude::*;
 use vb_core::{Affine, BRICK_SIZE, BrickCoord, BrickGrid, Dims, LabelSource};
 
-pub use render::{Camera, ClipFn, Frame, render, render_clipped};
+pub use render::{Camera, ClipFn, Frame, Look, render, render_clipped, render_with};
 pub use topology::{Component, Issue, IssueKind, Topology};
 
 /// Which labels count as inside.

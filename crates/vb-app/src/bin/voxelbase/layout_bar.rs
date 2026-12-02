@@ -98,7 +98,14 @@ impl VoxelBase {
         let p = self.layout_bar.eased(self.motion.reduced);
         let current = self.arrangement;
         // SUBJECTS: only once the grid was used; current while shown.
-        let subjects = self.viewer.subjects.as_ref().map(|s| s.shown);
+        // Side by side is left from the workspace, not from here (Workspace
+        // 03 A): while it shows, the bar offers no other layout.
+        let subjects = self
+            .viewer
+            .subjects
+            .as_ref()
+            .filter(|s| !s.on_screen().is_empty())
+            .map(|s| s.shown);
         let mut bar = ui::hit("layout-bar")
             .flex()
             .items_center()
@@ -138,7 +145,7 @@ impl VoxelBase {
             }
             for a in vb_app::Arrangement::ALL
                 .into_iter()
-                .filter(|a| *a != current || subjects == Some(true))
+                .filter(|a| *a != current && subjects != Some(true))
             {
                 bar = bar.child(
                     div()

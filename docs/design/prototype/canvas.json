@@ -604,7 +604,7 @@
       "y": 18560,
       "w": 1440,
       "h": 3140,
-      "title": "Workspace · 工作区里有什么，屏幕上并排哪几个，并排时换视图（待确认）",
+      "title": "Workspace · 工作区里有什么，屏幕上并排哪几个，并排时换视图（定稿：01 A、03 A，已实现）",
       "is_interactive": true
     },
     "Interactions.dc.html": {
@@ -612,7 +612,36 @@
       "y": 18560,
       "w": 1440,
       "h": 2860,
-      "title": "Interactions · 每种文件 × 每个动作、文件之间的不同（待确认 Q1–Q7）"
+      "title": "Interactions · 每种文件 × 每个动作、文件之间的不同（定稿：Q1–Q7 与 03 红点按推荐）"
+    },
+    "Solo3D.dc.html": {
+      "x": 41200,
+      "y": 18560,
+      "w": 1440,
+      "h": 3060,
+      "title": "Solo3D · 3D 单独时：移动、光照、切开、透明度（定稿：全部 A，已实现）",
+      "is_interactive": true
+    },
+    "FilesTree.dc.html": {
+      "x": 42720,
+      "y": 18560,
+      "w": 1440,
+      "h": 2120,
+      "title": "FilesTree · FILES 里谁在谁里面、进度点放哪（定稿：01 A、02 A + C，没有我们的分割不显示进度，已实现）"
+    },
+    "Look3D.dc.html": {
+      "x": 44240,
+      "y": 18560,
+      "w": 1440,
+      "h": 4800,
+      "title": "Look3D · 透明度条、隐藏 = 0、按文件分组、总的与单独、光的软硬和光泽、切面把手、从哪面看（定稿：01–05 A、06 A + B、07 C，已实现）"
+    },
+    "SubRows.dc.html": {
+      "x": 45760,
+      "y": 18560,
+      "w": 1440,
+      "h": 3600,
+      "title": "SubRows · 当前文件下挂的东西：排法、对齐、超长名字（待确认）"
     }
   },
   "createdOnFiles": {
@@ -795,7 +824,11 @@
     "ColumnRail.dc.html",
     "DeskAdd.dc.html",
     "Workspace.dc.html",
-    "Interactions.dc.html"
+    "Interactions.dc.html",
+    "Solo3D.dc.html",
+    "FilesTree.dc.html",
+    "Look3D.dc.html",
+    "SubRows.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

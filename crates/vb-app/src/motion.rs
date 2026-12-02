@@ -515,6 +515,19 @@ pub const COLUMN_HANDLE: Spec = Spec {
     trigger: "pointer over the gap between the views and the inspector",
 };
 
+/// The 3D camera on its way to a new view (board Solo3D 01 A).
+pub const VIEW3D_GLIDE: Spec = Spec {
+    id: "view3d.glide",
+    role: Role::Move,
+    shape: Shape::Curve(GLIDE),
+    beats: GLIDE.beats,
+    looping: false,
+    props: "3D camera: what is in the middle, the size and the turn, from where they are to the new view, the turn the short way round",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a double click on the 3D surface; R L A P S I or FIT on the 3D strip",
+};
+
 pub const CARD_NAME: Spec = Spec {
     id: "card.name",
     role: Role::Respond,
@@ -589,6 +602,7 @@ pub const CATALOG: &[Spec] = &[
     D3_FOLD,
     COLUMN_FOLD,
     COLUMN_HANDLE,
+    VIEW3D_GLIDE,
     CARD_NAME,
     READOUT_GLOW,
     FOLDER_STEP,

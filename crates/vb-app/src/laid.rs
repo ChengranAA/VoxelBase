@@ -72,6 +72,9 @@ pub struct Laid {
     pub drawer: bool,
     /// InstaCorr: `run file|x,y,z|radius|cleaning` (shell-encoded).
     pub corr: Option<String>,
+    /// The 3D view's cut, light and opacity (board Solo3D;
+    /// [`crate::solo3d`] encodes it).
+    pub view3d: Option<String>,
 }
 
 impl Laid {
@@ -92,6 +95,9 @@ impl Laid {
         if let Some(c) = &self.corr {
             w.push(format!("corr={c}"));
         }
+        if let Some(c) = &self.view3d {
+            w.push(format!("d3={c}"));
+        }
         w
     }
 
@@ -105,6 +111,7 @@ impl Laid {
                 "coverage" => l.coverage = true,
                 "drawer" => l.drawer = true,
                 w if w.starts_with("corr=") => l.corr = Some(w["corr=".len()..].to_string()),
+                w if w.starts_with("d3=") => l.view3d = Some(w["d3=".len()..].to_string()),
                 _ => {}
             }
         }
@@ -233,6 +240,7 @@ mod tests {
             coverage: true,
             drawer: false,
             corr: Some("sub-01_task-rest_bold.nii.gz|1.0,-2.5,30.0|3|gs,band".into()),
+            view3d: Some("C:plane;K:0.10,0.20,0.97;O:0.40".into()),
         };
         let time = Laid {
             drawer: true,

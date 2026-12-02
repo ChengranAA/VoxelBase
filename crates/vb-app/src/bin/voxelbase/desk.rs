@@ -1,12 +1,14 @@
-//! The desk (boards FilesFlow 07–11, FilesPicks P4 A, P4′ A, P5 A): what
-//! is on screen. Several images side by side are the subjects grid
-//! (`viewer.subjects`): ⌘-click in the list puts a file on the desk or
-//! takes it off. At the top of the FILES drawer, ON SCREEN is a small map
-//! of the desk: a block per item, laid out as the views are, each with a
-//! dot mark of two letters that tell it from the others. A click on a
-//! block (or a cell's name) makes it the focus, the image the inspector
-//! edits; a double click on a block, a cell or its name shows that item
-//! alone in four views (2×2), Esc or another double click goes back.
+//! The workspace (boards FilesFlow 07–11, FilesPicks P4 A, P4′ A, P5 A,
+//! DeskAdd, Workspace 01 A): the items kept at hand (`viewer.subjects`),
+//! and the few of them side by side on screen. At the top of the FILES
+//! drawer, WORKSPACE is a small map of it: a block per item, each with a
+//! dot mark of two letters that tell it from the others; the items on
+//! screen are drawn bright (numbered by their cell when side by side), the
+//! ones at hand a step down. A click on a block shows only that item,
+//! ⌘-click puts it side by side or takes it away, ⇧-click puts the run
+//! from the focus to it side by side; a double click on a block, a cell
+//! or its name shows that item alone in four views (2×2), Esc or another
+//! double click goes back.
 
 use super::*;
 use vb_app::files::Entry;
@@ -43,7 +45,19 @@ impl VoxelBase {
         if self.image_path.as_deref() != Some(path.as_path()) {
             self.request_open(path, nav::SegChoice::Default, cx);
         }
-        let shown = self.viewer.subjects.as_ref().is_some_and(|s| s.shown);
+        // A double click on a block: its first click showed the item alone
+        // and remembered the group; Esc brings that group back.
+        if let Some(s) = &mut self.viewer.subjects
+            && s.side.is_empty()
+            && s.last.len() >= 2
+        {
+            s.side = s.last.clone();
+        }
+        let shown = self
+            .viewer
+            .subjects
+            .as_ref()
+            .is_some_and(|s| s.shown && !s.on_screen().is_empty());
         // Another layout leaves the grid (set_arrangement); already 2×2,
         // leave it here.
         self.set_arrangement(vb_app::Arrangement::Quad, cx);
@@ -72,6 +86,9 @@ impl VoxelBase {
             .subjects
             .as_ref()
             .and_then(|s| s.cells.get(i))
+            // Side by side, a surface's cell does not take the focus from
+            // an image (Q1): it has no window or slices to edit.
+            .filter(|c| !c.is_mesh() || self.viewer.subjects_shown().is_none())
             .map(|c| c.path.clone())
         else {
             return;
@@ -81,15 +98,136 @@ impl VoxelBase {
         }
     }
 
-    /// Take cell `i` off the desk (the file stays). One item left is the
-    /// ordinary view again.
-    pub(crate) fn desk_take_off(&mut self, i: usize, cx: &mut Context<Self>) {
+    /// A block clicked (Workspace 01 A): only this item on screen; the
+    /// group side by side before is remembered.
+    pub(crate) fn desk_only(&mut self, i: usize, cx: &mut Context<Self>) {
         if let Some(s) = &mut self.viewer.subjects {
+            s.set_side(Vec::new());
+            s.shown = true;
+        }
+        self.desk_in = false;
+        self.desk_focus(i, cx);
+        self.subjects_changed(cx);
+    }
+
+    /// ⌘-click on a block or a cell's name (Workspace 01 A): into the
+    /// items side by side, or out of them. With one item alone, ⌘-click
+    /// on one of the group last side by side brings the group back.
+    pub(crate) fn desk_side_toggle(&mut self, i: usize, cx: &mut Context<Self>) {
+        let open = self.image_path.clone();
+        let Some(s) = &mut self.viewer.subjects else {
+            return;
+        };
+        let Some(path) = s.cells.get(i).map(|c| c.path.clone()) else {
+            return;
+        };
+        s.cells[i].kept = true;
+        let mut side = if s.shown { s.on_screen() } else { Vec::new() }
+            .into_iter()
+            .map(|k| s.cells[k].path.clone())
+            .collect::<Vec<_>>();
+        if side.is_empty() {
+            side = if s.last.contains(&path) {
+                s.last.clone()
+            } else {
+                open.iter().filter(|p| s.contains(p)).cloned().chain([path.clone()]).collect()
+            };
+        } else if let Some(k) = side.iter().position(|p| *p == path) {
+            side.remove(k);
+        } else {
+            side.push(path.clone());
+        }
+        for p in &side {
+            if let Some(k) = s.index(p) {
+                s.cells[k].kept = true;
+            }
+        }
+        s.set_side(side.clone());
+        s.shown = true;
+        self.desk_in = false;
+        if side.len() == 1 {
+            // One left: it alone.
+            if open.as_ref() != side.first() {
+                self.request_open(side[0].clone(), nav::SegChoice::Default, cx);
+            }
+        } else {
+            self.desk_keep_focus(cx);
+        }
+        self.subjects_changed(cx);
+    }
+
+    /// Side by side, the focus is one of the cells and, when there is one,
+    /// an image (a surface cannot carry the window or the slices: Q1).
+    pub(crate) fn desk_keep_focus(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &self.viewer.subjects else {
+            return;
+        };
+        let on = s.on_screen();
+        if on.is_empty() {
+            return;
+        }
+        let open = self.image_path.as_deref().and_then(|p| s.index(p));
+        let image = |k: &usize| !s.cells[*k].is_mesh();
+        let fine = open.is_some_and(|o| on.contains(&o) && (image(&o) || !on.iter().any(image)));
+        if fine {
+            return;
+        }
+        let pick = on.iter().copied().find(image).unwrap_or(on[0]);
+        let path = s.cells[pick].path.clone();
+        self.request_open(path, nav::SegChoice::Default, cx);
+    }
+
+    /// ⇧-click on a block: every item from the focus to it, side by side.
+    pub(crate) fn desk_side_range(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.viewer.subjects else {
+            return;
+        };
+        let a = self
+            .image_path
+            .as_deref()
+            .and_then(|p| s.index(p))
+            .unwrap_or(0);
+        if a == i || i >= s.cells.len() {
+            return;
+        }
+        let side: Vec<PathBuf> = (a.min(i)..=a.max(i))
+            .map(|k| {
+                s.cells[k].kept = true;
+                s.cells[k].path.clone()
+            })
+            .collect();
+        s.set_side(side);
+        s.shown = true;
+        self.desk_in = false;
+        self.desk_keep_focus(cx);
+        self.subjects_changed(cx);
+    }
+
+    /// Take cell `i` out of the workspace (the file stays). The others on
+    /// screen close up; one item left is the ordinary view again.
+    pub(crate) fn desk_take_off(&mut self, i: usize, cx: &mut Context<Self>) {
+        let mut next = None;
+        if let Some(s) = &mut self.viewer.subjects {
+            let was_open = s
+                .cells
+                .get(i)
+                .is_some_and(|c| self.image_path.as_deref() == Some(c.path.as_path()));
             s.remove(i);
+            if was_open {
+                next = s
+                    .on_screen()
+                    .first()
+                    .or(Some(&0))
+                    .and_then(|&k| s.cells.get(k))
+                    .map(|c| c.path.clone());
+            }
             if s.cells.len() < 2 {
                 self.viewer.subjects = None;
                 self.desk_in = false;
             }
+        }
+        if let Some(p) = next {
+            self.request_open(p, nav::SegChoice::Default, cx);
         }
         self.dirty = true;
         self.surface_dirty = true;
@@ -112,6 +250,12 @@ impl VoxelBase {
             return None;
         }
         let shown = self.viewer.subjects.as_ref().is_none_or(|s| s.shown);
+        // Which items are on screen, in their cells' order (Workspace 01
+        // A): side by side, or the focus alone.
+        let side: Vec<PathBuf> = match &self.viewer.subjects {
+            Some(s) if s.shown => s.on_screen().into_iter().map(|k| s.cells[k].path.clone()).collect(),
+            _ => Vec::new(),
+        };
         let names: Vec<String> = items.iter().map(|(p, _)| stem_of(p)).collect();
         let marks = tokens(&names);
         let focus = items
@@ -134,6 +278,9 @@ impl VoxelBase {
         let mut grid = div().flex().flex_wrap().gap(px(10.0));
         for (i, (path, loading)) in items.iter().enumerate() {
             let on = focus == Some(i);
+            let order = side.iter().position(|p| p == path);
+            // At hand only: drawn a step down.
+            let at_hand = if side.is_empty() { !on } else { order.is_none() };
             let token = &marks[i];
             let seed = vb_app::dots::seed_of(&path.to_string_lossy());
             // Arriving: a quarter beat apart when several come at once.
@@ -156,6 +303,14 @@ impl VoxelBase {
             if arrive.is_some() {
                 face = face.animate();
             }
+            // Its cell's number when several are side by side.
+            let number = order.map(|k| {
+                div()
+                    .absolute()
+                    .left(px(6.0))
+                    .top(px(4.0))
+                    .child(ui::mono(format!("{}", k + 1), 9.0).text_color(c_(if on { TEXT } else { TEXT_2 })))
+            });
             let block = ui::hit(SharedString::from(format!("desk-{i}")))
                 .group(SharedString::from(format!("desk-{i}")))
                 .relative()
@@ -166,11 +321,20 @@ impl VoxelBase {
                 .cursor_pointer()
                 .child(
                     div()
+                        .relative()
                         .p(px(4.0))
                         .rounded(px(4.0))
                         .border_1()
-                        .border_color(if on { ca(TEXT, 0.85) } else { line(0.10) })
-                        .child(face),
+                        .border_color(if on {
+                            ca(TEXT, 0.85)
+                        } else if order.is_some() {
+                            line(0.30)
+                        } else {
+                            line(0.10)
+                        })
+                        .when(at_hand, |d| d.opacity(0.45))
+                        .child(face)
+                        .children(number),
                 )
                 // A definite width, so the wrapped name is measured at the
                 // width it is drawn at (not one piece a line).
@@ -209,13 +373,22 @@ impl VoxelBase {
                                 this.desk_take_off(i, cx);
                             })),
                     )
+                    // Workspace 01 A: a click shows only it, ⌘-click puts it
+                    // side by side or takes it away, ⇧-click puts the run
+                    // from the focus to it side by side; a double click
+                    // shows it in four views (P5 A).
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                        if ev.click_count() >= 2 {
+                        let m = ev.modifiers();
+                        if m.platform {
+                            this.desk_side_toggle(i, cx);
+                        } else if m.shift {
+                            this.desk_side_range(i, cx);
+                        } else if ev.click_count() >= 2 {
                             if !this.desk_back(cx) {
                                 this.desk_enter(i, cx);
                             }
                         } else {
-                            this.desk_focus(i, cx);
+                            this.desk_only(i, cx);
                         }
                     }))
             } else {
@@ -409,22 +582,18 @@ impl VoxelBase {
         self.nav.pick_anchor = None;
     }
 
-    /// ↵ or the bar's button: on screen go the picks, alone while the desk
-    /// is empty, added to it otherwise.
-    pub(crate) fn pick_place(&mut self, only: bool, cx: &mut Context<Self>) {
+    /// ↵ or the bar's buttons (Workspace R1): the picks go into the
+    /// workspace; `side` also shows them side by side, in place of what
+    /// is on screen.
+    pub(crate) fn pick_place(&mut self, side: bool, cx: &mut Context<Self>) {
         let picks = std::mem::take(&mut self.nav.picked);
         self.nav.pick_anchor = None;
-        let mode = if only || self.viewer.subjects.is_none() {
-            Put::Only
-        } else {
-            Put::Add
-        };
-        self.desk_put(picks, mode, cx);
+        self.desk_put(picks, if side { Put::Side } else { Put::Add }, cx);
     }
 
-    /// Put files on the desk: `Only` makes the desk exactly these, `Add`
-    /// puts them beside what is there (the open image first when there was
-    /// no desk). The first of them is the focus when the desk is new.
+    /// Put files in the workspace (the open image with them when there was
+    /// none): `Add` only keeps them at hand, the screen stays; `Side`
+    /// shows exactly these side by side (one: alone).
     pub(crate) fn desk_put(&mut self, paths: Vec<PathBuf>, mode: Put, cx: &mut Context<Self>) {
         let Some(ws) = self.nav.ws.as_ref() else {
             return;
@@ -442,6 +611,7 @@ impl VoxelBase {
         // Nothing open yet: the first opens, the rest follow once it has.
         let Some(open) = self.image_path.clone() else {
             self.nav.desk_pending = entries.iter().skip(1).map(|e| e.path.clone()).collect();
+            self.nav.desk_pending_side = mode == Put::Side;
             self.request_open(first, nav::SegChoice::Default, cx);
             return;
         };
@@ -453,47 +623,38 @@ impl VoxelBase {
                 .as_ref()
                 .and_then(|ws| ws.images.iter().find(|x| x.path == open))
                 .map_or_else(|| stem_of(&open), name_of);
-            Cell::open(name, open.clone(), this.viewer.image.clone())
+            open_cell_of(this, name, &open)
         };
-        match mode {
-            Put::Only => {
-                if entries.len() == 1 {
-                    self.viewer.subjects = None;
-                } else {
-                    let cells: Vec<Cell> = entries
-                        .iter()
-                        .map(|e| {
-                            if e.path == open {
-                                open_cell(self)
-                            } else {
-                                Cell::load(name_of(e), e)
-                            }
-                        })
-                        .collect();
-                    self.viewer.subjects =
-                        Some(Subjects::new(cells, open.clone(), &*self.viewer.image));
+        if self.viewer.subjects.is_none() {
+            let cell = open_cell(self);
+            let mut s = Subjects::new(vec![cell], open.clone(), &*self.viewer.image);
+            s.side.clear();
+            self.viewer.subjects = Some(s);
+        }
+        let mut side = false;
+        if let Some(s) = &mut self.viewer.subjects {
+            for e in &entries {
+                match s.index(&e.path) {
+                    Some(k) => s.cells[k].kept = true,
+                    None => s.cells.push(Cell::load(name_of(e), e)),
                 }
+            }
+            if mode == Put::Side {
+                s.set_side(entries.iter().map(|e| e.path.clone()).collect());
+                s.shown = true;
+                side = true;
+            }
+            if s.cells.len() < 2 {
+                self.viewer.subjects = None;
+            }
+        }
+        if side {
+            if entries.len() == 1 {
                 if first != open {
                     self.request_open(first, nav::SegChoice::Default, cx);
                 }
-            }
-            Put::Add => {
-                if self.viewer.subjects.is_none() {
-                    let cell = open_cell(self);
-                    self.viewer.subjects =
-                        Some(Subjects::new(vec![cell], open.clone(), &*self.viewer.image));
-                }
-                if let Some(s) = &mut self.viewer.subjects {
-                    for e in &entries {
-                        if !s.contains(&e.path) {
-                            s.cells.push(Cell::load(name_of(e), e));
-                        }
-                    }
-                    s.shown = true;
-                    if s.cells.len() < 2 {
-                        self.viewer.subjects = None;
-                    }
-                }
+            } else {
+                self.desk_keep_focus(cx);
             }
         }
         self.subjects_changed(cx);
@@ -529,12 +690,7 @@ impl VoxelBase {
     /// (DeskAdd 02 A): how many, and the button that puts them on screen.
     pub(crate) fn pick_bar(&self, cx: &mut Context<Self>) -> Div {
         let n = self.nav.picked.len();
-        let desk = self.viewer.subjects.is_some();
-        let primary = if desk {
-            self.tr("加上台", "Add to screen")
-        } else {
-            self.tr("并排看", "Side by side")
-        };
+        let primary = self.tr("加入工作区", "Add to workspace");
         let button = |id: &'static str, label: &str, lit: bool| {
             ui::hit(id)
                 .flex_none()
@@ -567,9 +723,9 @@ impl VoxelBase {
             .child(ui::dots(format!("{n:02}"), 13.0))
             .child(ui::mono(self.tr("已选", "picked"), 10.0).text_color(c_(TEXT_3)))
             .child(div().flex_1())
-            .when(desk, |d| {
+            .when(n >= 2, |d| {
                 d.child(
-                    button("pick-only", self.tr("只看这些", "Only these"), false).on_click(
+                    button("pick-side", self.tr("并排看", "Side by side"), false).on_click(
                         cx.listener(|this, _: &ClickEvent, _, cx| this.pick_place(true, cx)),
                     ),
                 )
@@ -596,8 +752,10 @@ impl VoxelBase {
 /// How `desk_put` places files.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Put {
-    Only,
+    /// Into the workspace, at hand.
     Add,
+    /// Into the workspace and side by side on screen.
+    Side,
 }
 
 /// Files being dragged from the list.
@@ -627,9 +785,22 @@ impl Render for DragGhost {
     }
 }
 
-/// A file the desk can hold: an image that opens (not a 4D DICOM series).
-fn puttable(e: &Entry) -> bool {
-    e.class.opens() && !(e.class == vb_app::files::Class::Series4d && e.dicom.is_some())
+/// A file the workspace can hold: an image that opens (not a 4D DICOM
+/// series), a surface or a mesh (Interactions Q1, Q6).
+pub(crate) fn puttable(e: &Entry) -> bool {
+    use vb_app::files::Class;
+    matches!(e.class, Class::Surface | Class::Mesh)
+        || e.class.opens() && !(e.class == Class::Series4d && e.dicom.is_some())
+}
+
+/// The cell for the open document: a surface or mesh loads as one (a
+/// document of meshes alone), an image is the open image itself.
+pub(crate) fn open_cell_of(this: &VoxelBase, name: String, path: &std::path::Path) -> Cell {
+    if this.viewer.mesh_only {
+        Cell::load_mesh(name, path)
+    } else {
+        Cell::open(name, path.to_path_buf(), this.viewer.image.clone())
+    }
 }
 
 /// Seconds on the marks' own clock (DeskAdd 01 A).
@@ -643,15 +814,16 @@ pub(crate) fn stem_of(p: &std::path::Path) -> String {
     let n = p
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().to_string());
-    for ext in [".nii.gz", ".nii", ".mgz", ".mgh", ".gii", ".dcm"] {
+    for ext in [
+        ".nii.gz", ".nii", ".mgz", ".mgh", ".surf.gii", ".func.gii", ".shape.gii", ".gii", ".dcm",
+        ".obj", ".stl", ".ply", ".srf", ".vtk", ".img", ".hdr", ".nrrd", ".mnc", ".mha", ".mhd",
+    ] {
         if let Some(s) = n.strip_suffix(ext) {
             return s.to_string();
         }
     }
-    match n.rsplit_once('.') {
-        Some((s, _)) if !s.is_empty() => s.to_string(),
-        _ => n,
-    }
+    // FreeSurfer surfaces (`lh.pial`) are named by what follows the dot.
+    n
 }
 
 /// Two characters for each name on the desk that tell it from the others

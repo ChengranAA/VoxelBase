@@ -54,16 +54,20 @@ pub enum Cut {
     Corner,
     /// The half in front of the main plane.
     Half,
+    /// A knife at any angle through the crosshair, set from the camera
+    /// and then held by the head (board Solo3D 03 A).
+    Plane,
 }
 
 impl Cut {
-    pub const ALL: [Cut; 3] = [Cut::Off, Cut::Corner, Cut::Half];
+    pub const ALL: [Cut; 4] = [Cut::Off, Cut::Corner, Cut::Half, Cut::Plane];
 
     pub fn word(self) -> &'static str {
         match self {
             Cut::Off => "OFF",
             Cut::Corner => "CORNER",
             Cut::Half => "HALF",
+            Cut::Plane => "PLANE",
         }
     }
 }
@@ -301,6 +305,9 @@ pub struct Clip {
     pub away: [f64; 3],
     /// HALF: the axis normal to the main plane.
     pub axis: usize,
+    /// PLANE: the knife's normal (unit, world), toward the side taken
+    /// away.
+    pub normal: [f64; 3],
 }
 
 impl Clip {
@@ -313,7 +320,17 @@ impl Clip {
             at,
             away,
             axis: axis.min(2),
+            normal: f.map(|x| -x),
         }
+    }
+
+    /// The PLANE knife's normal (toward the side taken away).
+    pub fn with_normal(mut self, n: [f64; 3]) -> Clip {
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if l > 1e-12 {
+            self.normal = n.map(|x| x / l);
+        }
+        self
     }
 
     #[inline]
@@ -323,12 +340,16 @@ impl Clip {
             Cut::Off => false,
             Cut::Corner => side(0) && side(1) && side(2),
             Cut::Half => side(self.axis),
+            Cut::Plane => {
+                let n = self.normal;
+                (0..3).map(|a| (p[a] - self.at[a]) * n[a]).sum::<f64>() > 0.0
+            }
         }
     }
 
     fn faces(&self) -> &'static [usize] {
         match (self.cut, self.axis) {
-            (Cut::Off, _) => &[],
+            (Cut::Off | Cut::Plane, _) => &[],
             (Cut::Corner, _) => &[0, 1, 2],
             (Cut::Half, 0) => &[0],
             (Cut::Half, 1) => &[1],
@@ -341,7 +362,7 @@ impl Clip {
             Cut::Corner => (0..3)
                 .filter(|&b| b != axis)
                 .all(|b| (p[b] - self.at[b]) * self.away[b] >= 0.0),
-            Cut::Half => true,
+            Cut::Half | Cut::Plane => true,
             Cut::Off => false,
         }
     }
@@ -371,7 +392,8 @@ pub fn paint_faces(
     color: impl Fn([f64; 3]) -> [u8; 3] + Sync,
 ) {
     let faces = clip.faces();
-    if faces.is_empty() {
+    let plane = clip.cut == Cut::Plane;
+    if faces.is_empty() && !plane {
         return;
     }
     let (w, h) = (frame.width, frame.height);
@@ -388,6 +410,17 @@ pub fn paint_faces(
             for x in 0..w as usize {
                 let o = origin(x as u32, y as u32);
                 let mut best: Option<(f64, [f64; 3])> = None;
+                if plane {
+                    let n = clip.normal;
+                    let fn_: f64 = (0..3).map(|k| f[k] * n[k]).sum();
+                    if fn_.abs() > 1e-9 {
+                        let t = (0..3).map(|k| (clip.at[k] - o[k]) * n[k]).sum::<f64>() / fn_;
+                        let p = [0, 1, 2].map(|k| o[k] + f[k] * t);
+                        if inside(p) {
+                            best = Some((t, p));
+                        }
+                    }
+                }
                 for &a in faces {
                     if f[a].abs() < 1e-9 {
                         continue;

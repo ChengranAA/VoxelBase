@@ -585,6 +585,17 @@ struct VoxelBase {
     /// The image card's row details, for the open image (read once).
     image_detail: std::cell::RefCell<Option<(std::path::PathBuf, [String; 4])>>,
     brush_scale_drag: Option<gpui::Pixels>,
+    /// A drag on the 3D card's light ball (its bounds at the press).
+    light_drag: Option<gpui::Bounds<gpui::Pixels>>,
+    /// The six sides offered under the 3D strip's word (board Look3D
+    /// 07 C): where it opened.
+    sides_menu: Option<(f32, f32)>,
+    /// The dot strip under the pointer and its dot (board Look3D 01 A).
+    scrub_hover: Option<(SharedString, usize)>,
+    /// The dot strip being dragged.
+    scrub_drag: Option<view3d_ui::ScrubDrag>,
+    /// IN 3D: the segmentation's labels folded under its head.
+    seg_folded: bool,
     compact: compact::Compact,
     /// The workspace ⇄ compact screen fold.
     fold: transition::Fold,
@@ -997,7 +1008,7 @@ impl VoxelBase {
     /// else the current slice; in MONTAGE and PAIR the current slice.
     fn layout_main(&self) -> vb_app::MainView {
         use vb_app::{Arrangement::*, MainView};
-        match (self.arrangement, self.main_drawn()) {
+        match (self.shown_arrangement(), self.main_drawn()) {
             (Quad | Main, m) => m,
             (Single, MainView::Surface) => MainView::Surface,
             _ => MainView::Slice(self.viewer.active_plane),
@@ -1259,6 +1270,14 @@ impl VoxelBase {
             }
             return false;
         }
+        if self.sides_menu.is_some() {
+            if e.keystroke.key == "escape" {
+                self.sides_menu = None;
+                cx.notify();
+                return true;
+            }
+            return false;
+        }
         if self.nav.file_menu.is_some() {
             if e.keystroke.key == "escape" {
                 self.close_file_menu();
@@ -1426,8 +1445,14 @@ impl VoxelBase {
             (_, _, "-") => v.zoom_step(-1),
             (_, _, "0") => v.reset_view(),
             (_, _, "\\") => {
-                let p = v.active_plane;
-                v.reset_tilt(p);
+                // The knife when 3D was the last view pressed, else the
+                // slice (one key: the tilt back).
+                if v.solo().focused && v.cut_3d() == vb_app::volume3d::Cut::Plane {
+                    v.reset_knife();
+                } else {
+                    let p = v.active_plane;
+                    v.reset_tilt(p);
+                }
             }
             (_, shift, k @ ("left" | "right" | "up" | "down")) if !m.alt => {
                 let (dx, dy) = match k {
@@ -2880,8 +2905,7 @@ impl VoxelBase {
         true
     }
 
-    /// 05 · 3D QC: surface colouring with legend, topology check and issues.
-    /// 08 FILE: what the open file is (formats.md §4C). Fixed fields in a
+        /// 08 FILE: what the open file is (formats.md §4C). Fixed fields in a
     /// fixed order; PATIENT is always HIDDEN for DICOM.
     fn file_card(&self, cx: &mut Context<Self>) -> Div {
         let Some(info) = &self.file_info else {
@@ -3032,7 +3056,7 @@ impl VoxelBase {
         let v = &self.viewer;
         // The card's options open and close on a spring (D3Reveal 01 A).
         let seg_drawn = v.draw_3d() == vb_app::volume3d::Draw::Seg;
-        let head = ui::section_head(if seg_drawn { "surface qc" } else { "3d" }, None);
+        let head = ui::section_head("3d", None);
         let reduced = self.motion.reduced;
         let p = self.d3_fold.eased(reduced);
         let moving = !reduced && self.d3_fold.moving();
@@ -3313,77 +3337,97 @@ impl VoxelBase {
         items.push(self.surface_labels(cx).into_any_element());
     }
 
-    /// IN 3D: which labels the 3D view shows (Surface3D2 board, option B).
-    /// Affects the 3D view only; the slices follow the label table's eye.
+    /// IN 3D (board Look3D 02 A, 03 A, 04 A): one group per file, the
+    /// segmentation's labels under its head. Every row: a swatch, the one
+    /// switch (out of 3D and back); a name; eight dots and the opacity as
+    /// it shows, dim while it follows the level above. 3D view only; the
+    /// slices follow the label table's eye.
     fn surface_labels(&self, cx: &mut Context<Self>) -> Div {
         let v = &self.viewer;
+        let solo = v.solo();
         let rgb = |c: [u8; 3]| ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | c[2] as u32;
         let entries: Vec<(u16, vb_app::LabelInfo)> = v
             .label_table()
             .iter()
             .map(|(id, i)| (id, i.clone()))
             .collect();
-        let shown = entries
+        let has_seg = !entries.is_empty() && !v.mesh_only;
+        let meshes: Vec<String> = v
+            .meshes
             .iter()
-            .filter(|(id, i)| i.visible && !v.surface.hidden_in_3d(*id))
-            .count();
+            .filter(|m| m.placed())
+            .map(|m| m.file_name())
+            .collect();
+        let files = has_seg as usize + meshes.len();
         let mut rows = div().flex().flex_col().gap(px(1.0));
-        for (id, info) in &entries {
-            let id = *id;
-            let in_3d = !v.surface.hidden_in_3d(id);
-            // Hidden by the eye: shown dim, not a 3D choice.
-            let eye_off = !info.visible;
-            let on = in_3d && !eye_off;
-            let colour = rgb(info.color);
-            rows = rows.child(
-                ui::hit(SharedId(format!("in3d-{id}")))
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(line(0.06)))
-                    .text_size(px(12.0))
-                    .text_color(c(if on { TEXT } else { TEXT_4 }))
-                    .child(
-                        div()
-                            .w(px(18.0))
-                            .flex_none()
-                            .font_family(ui::MONO)
-                            .text_size(px(10.0))
-                            .text_color(c(TEXT_4))
-                            .child(format!("{id:02}")),
-                    )
-                    .child(
-                        div()
-                            .size(px(8.0))
-                            .flex_none()
-                            .rounded(px(2.0))
-                            .border_1()
-                            .border_color(c(colour))
-                            .when(on, |d| d.bg(c(colour))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(vb_app::i18n::clip(
-                                &vb_app::i18n::label_name(&info.name),
-                                22,
-                            )),
-                    )
-                    .when(!on, |d| {
-                        d.child(
-                            ui::mono(if eye_off { "eye off" } else { "hidden" }, 9.0)
-                                .flex_none()
-                                .text_color(c(TEXT_4)),
-                        )
-                    })
-                    .on_click(Self::act(cx, move |v| v.surface.toggle_3d(id))),
-            );
+        if has_seg {
+            let open = !self.seg_folded;
+            let shown = !solo.seg_hidden;
+            rows = rows.child(self.in3d_row(
+                "in3d-seg".into(),
+                Some(open),
+                None,
+                0xD6D8D8,
+                shown,
+                div().font_family(ui::MONO).text_size(px(10.0)).child("SEG"),
+                shown.then(|| solo.seg_opacity_of()),
+                solo.seg_opacity.is_none(),
+                0.0,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.seg_folded = !this.seg_folded;
+                    cx.notify();
+                }),
+                Self::act(cx, |v| v.toggle_seg_3d()),
+                |v, o| v.set_seg_opacity(o),
+                cx,
+            ));
+            if open {
+                for (id, info) in &entries {
+                    let id = *id;
+                    let eye_off = !info.visible;
+                    let shown = shown && !v.surface.hidden_in_3d(id) && !eye_off;
+                    let name = vb_app::i18n::clip(&vb_app::i18n::label_name(&info.name), 22);
+                    rows = rows.child(self.in3d_row(
+                        SharedString::from(format!("in3d-{id}")),
+                        None,
+                        Some(id),
+                        rgb(info.color),
+                        shown,
+                        div().child(name),
+                        shown.then(|| solo.opacity_of(id)),
+                        !solo.label_opacity.contains_key(&id),
+                        12.0,
+                        |_, _, _| {},
+                        Self::act(cx, move |v| v.surface.toggle_3d(id)),
+                        move |v, o| {
+                            if v.surface.hidden_in_3d(id) {
+                                v.surface.toggle_3d(id);
+                            }
+                            v.set_label_opacity(id, o);
+                        },
+                        cx,
+                    ));
+                }
+            }
+        }
+        for m in meshes {
+            let shown = !solo.mesh_hidden.contains(&m);
+            let (a, b) = (m.clone(), m.clone());
+            rows = rows.child(self.in3d_row(
+                SharedString::from(format!("in3d-mesh-{m}")),
+                None,
+                None,
+                0xD6D8D8,
+                shown,
+                div().font_family(ui::MONO).text_size(px(10.0)).child(m.to_uppercase()),
+                shown.then(|| solo.mesh_opacity_of(&m)),
+                !solo.mesh_opacity.contains_key(&m),
+                0.0,
+                |_, _, _| {},
+                Self::act(cx, move |v| v.toggle_mesh_3d(&a)),
+                move |v, o| v.set_mesh_opacity(&b, o),
+                cx,
+            ));
         }
         div()
             .flex()
@@ -3396,8 +3440,15 @@ impl VoxelBase {
                     .child(ui::caption("in 3d"))
                     .child(div().flex_1())
                     .child(
-                        ui::mono(format!("{shown} / {}", entries.len()), 10.0)
-                            .text_color(c(TEXT_4)),
+                        ui::mono(
+                            if vb_app::i18n::english() {
+                                format!("{files} FILES")
+                            } else {
+                                format!("{files} 个文件")
+                            },
+                            10.0,
+                        )
+                        .text_color(c(TEXT_4)),
                     ),
             )
             .child(rows)
@@ -3406,10 +3457,93 @@ impl VoxelBase {
                     .text_size(px(11.0))
                     .text_color(c(TEXT_4))
                     .child(ui::prose(self.tr(
-                        "只影响 3D 视图；在 3D 里按住 ⌥ 点击表面也能隐藏。",
-                        "3D view only. ⌥-click a surface in 3D to hide it too.",
+                        "只影响 3D。色块是开关；双击一条点，回到跟着上一层。",
+                        "3D only. The swatch is the switch; double-click a row of dots to follow the level above again.",
                     ))),
             )
+    }
+
+    /// One row of IN 3D: a group head (`open`: Some, with its fold) or a
+    /// label (`label`: Some, indented by `indent`).
+    #[allow(clippy::too_many_arguments)]
+    fn in3d_row(
+        &self,
+        id: SharedString,
+        open: Option<bool>,
+        label: Option<u16>,
+        colour: u32,
+        shown: bool,
+        name: Div,
+        value: Option<f32>,
+        follows: bool,
+        indent: f32,
+        fold: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        switch: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        set: impl Fn(&mut vb_app::Viewer, Option<f32>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        const N: usize = 8;
+        let at = value.map(|o| ((o * N as f32).round() as usize).clamp(1, N) - 1);
+        let num = label.map(|l| format!("{l:02}"));
+        let arrow = open.map(|o| if o { "⌄" } else { "›" });
+        let strip = self.scrub(
+            view3d_ui::Strip {
+                id: SharedString::from(format!("{id}-o")),
+                n: N,
+                at,
+                mark: None,
+                follows,
+                dot: 3.0,
+            },
+            value.map_or_else(|| "0".to_string(), |o| format!("{:.0}", o * 100.0)),
+            |i| format!("{:.0}", (i + 1) as f32 / N as f32 * 100.0),
+            None,
+            move |v, i, twice| set(v, (!twice).then_some((i + 1) as f32 / N as f32)),
+            cx,
+        );
+        div()
+            .h(px(26.0))
+            .pl(px(4.0 + indent))
+            .pr(px(4.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .rounded(px(4.0))
+            .hover(|s| s.bg(line(0.05)))
+            .text_size(px(12.0))
+            .text_color(c(if shown { TEXT } else { TEXT_4 }))
+            .child(
+                ui::hit(SharedString::from(format!("{id}-fold")))
+                    .w(px(14.0))
+                    .flex_none()
+                    .font_family(ui::MONO)
+                    .text_size(px(10.0))
+                    .text_color(c(TEXT_4))
+                    .when(arrow.is_some(), |d| d.cursor_pointer().on_click(fold))
+                    .children(arrow.map(|a| a.to_string()).or(num)),
+            )
+            .child(
+                ui::hit(id)
+                    .size(px(16.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(3.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(line(0.10)))
+                    .child(
+                        div()
+                            .size(px(8.0))
+                            .rounded(px(2.0))
+                            .border_1()
+                            .border_color(c(colour))
+                            .when(shown, |d| d.bg(c(colour))),
+                    )
+                    .on_click(switch),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(div().w(px(110.0)).flex_none().flex().child(strip))
     }
 
     /// Concurrent overwrites: count, jump, keep mine / accept theirs.
@@ -4455,7 +4589,7 @@ impl VoxelBase {
             pages.extend([
                 (2, "tool", false),
                 (3, "cortex", false),
-                (5, "qc", qc_alert),
+                (5, "3d", qc_alert),
                 (6, "notes", notes_alert),
                 (4, "collab", collab_alert),
                 (8, "file", false),
@@ -5647,9 +5781,24 @@ impl VoxelBase {
                 .when(!visible, |i| i.opacity(0.0))
                 .into_any_element()
         };
+        // Over the knife's handles a hand, closed while one is held.
+        let hand = if self.viewer.knife_held().is_some() {
+            Some(gpui::CursorStyle::ClosedHand)
+        } else {
+            self.viewer
+                .solo()
+                .knife_over
+                .map(|_| gpui::CursorStyle::OpenHand)
+        };
         self.surface
             .iter()
-            .map(|(r, i)| one(3, r, i))
+            .map(|(r, i)| {
+                let e = one(3, r, i);
+                match hand {
+                    Some(h) => div().cursor(h).child(e).into_any_element(),
+                    None => e,
+                }
+            })
             .chain(self.panes.iter().map(|(p, r, i)| one(*p as usize, r, i)))
             .collect()
     }
@@ -5785,34 +5934,6 @@ impl VoxelBase {
                         .get(self.viewer.current_overlay)
                         .map_or_else(String::new, |l| l.name.clone()),
                 },
-                None if self.viewer.surface.shown
-                    && (self.viewer.mesh_only
-                        || self.viewer.draw_3d() != vb_app::volume3d::Draw::Seg) =>
-                {
-                    self.view3d_head()
-                }
-                None if self.viewer.surface.shown => {
-                    let t = self.viewer.surface.triangle_count();
-                    let which = match self.viewer.surface.label_set() {
-                        vb_app::LabelSet::NonZero => "all labels".to_string(),
-                        vb_app::LabelSet::Except(v) => format!("{} hidden", v.len()),
-                        vb_app::LabelSet::Only(v) if v.len() == 1 => self.viewer.label_name(v[0]),
-                        vb_app::LabelSet::Only(v) => format!("labels {v:?}"),
-                    };
-                    let t = if t >= 1_000_000 {
-                        format!("{:.2}M", t as f64 / 1e6)
-                    } else if t >= 10_000 {
-                        format!("{}k", t / 1000)
-                    } else {
-                        t.to_string()
-                    };
-                    // Resolution only when it is reduced.
-                    if self.viewer.surface.full_detail() {
-                        format!("{which} · {t} tri")
-                    } else {
-                        format!("{which} · {t} tri · half")
-                    }
-                }
                 None => String::new(),
             };
             let busy = match plane {
@@ -5828,8 +5949,6 @@ impl VoxelBase {
             } else {
                 plane.is_some() && (self.viewer.zoom - 1.0).abs() > 1e-6
             };
-            // Labels hidden in 3D only: one word brings them back.
-            let show_all = three_d && !self.viewer.surface.hidden_3d().is_empty();
             let tilt = plane
                 .filter(|p| self.viewer.is_oblique(*p))
                 .map(|p| format!("{:.0}°", self.viewer.tilt_degrees(p)));
@@ -5842,9 +5961,6 @@ impl VoxelBase {
             let mut room = fw - 20.0 - 5.0 - 8.0 - name_w - 8.0;
             if let Some(t) = &tilt {
                 room -= 8.0 + 9.0 * t.chars().count() as f32;
-            }
-            if show_all {
-                room -= 8.0 + 58.0;
             }
             // The zoom number goes when the name leaves it no room (a
             // narrow side pane).
@@ -5866,6 +5982,13 @@ impl VoxelBase {
             let show_pos = !pos.is_empty() && fits(7.0 * pos.chars().count() as f32);
             let show_scale = (plane.is_some() || three_d) && fits(64.0);
             let show_fit = (plane.is_some() || three_d) && fits(28.0);
+            // 3D: one word, the side it is seen from; a click offers the
+            // six (board Look3D 07 C). It stays at rest.
+            let from = three_d.then(|| {
+                let (zh, en) = vb_app::solo3d::Side::nearest(&self.viewer.surface.camera).words();
+                self.tr(zh, en)
+            });
+            let show_from = from.is_some_and(|w| fits(7.0 * w.chars().count() as f32));
             let group = SharedString::from(format!("pane-{i}"));
             let on_hover = |d: Div| {
                 let g = group.clone();
@@ -5959,22 +6082,7 @@ impl VoxelBase {
                             .child(pos.to_uppercase()),
                     )
                 })
-                .when(show_all, |d| {
-                    d.child(
-                        ui::hit("show-all-3d")
-                            .flex_none()
-                            .h(px(16.0))
-                            .px(px(5.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(3.0))
-                            .cursor_pointer()
-                            .text_color(c(TEXT))
-                            .hover(|s| s.bg(line(0.08)))
-                            .child(ui::mono("show all", 9.0))
-                            .on_click(Self::act(cx, |v| v.surface.show_all_3d())),
-                    )
-                })
+                .when(show_from, |d| d.children(from.map(|w| self.view3d_from(w, cx))))
                 .child(div().flex_1())
                 .when(show_scale, |d| {
                     d.child(on_hover(self.zoom_scale(i, three_d, cx)))
@@ -6060,10 +6168,7 @@ impl VoxelBase {
                                 .text_color(c(TEXT_2))
                                 .child(self.tr("3D 表面已关闭", "3D surface off")),
                         )
-                        .child(
-                            ui::mono("S · open · incremental surface nets", 10.0)
-                                .text_color(c(TEXT_4)),
-                        ),
+                        .child(ui::mono("S", 10.0).text_color(c(TEXT_4))),
                 );
             }
             out.push(self.stage.frames.on(frame).into_any_element());
@@ -6188,7 +6293,7 @@ impl VoxelBase {
             .child(ui::mono("fit", 9.0))
             .on_click(Self::act(cx, move |v| {
                 if three_d {
-                    v.surface.reset_camera()
+                    v.home_3d(false)
                 } else {
                     v.reset_view()
                 }
@@ -6619,6 +6724,10 @@ impl Render for VoxelBase {
         if self.page_rise() < 1.0 {
             window.request_animation_frame();
         }
+        // The 3D camera on its way to a new view.
+        if self.viewer.step_camera_glide() {
+            window.request_animation_frame();
+        }
         if self.tab_run.is_some_and(|r| r.done()) {
             self.tab_run = None;
         }
@@ -6814,6 +6923,18 @@ impl Render for VoxelBase {
                             this.desk_enter(i, cx);
                             return;
                         }
+                        // A double click on the 3D surface: the crosshair
+                        // there, in the middle of the view (board Solo3D).
+                        // On the knife's ring: the knife faces the camera.
+                        if this.viewer.knife_double(&layout, x, y) {
+                            this.changed(cx);
+                            return;
+                        }
+                        let reduced = this.motion.reduced;
+                        if this.viewer.recenter_3d(&layout, x, y, reduced) {
+                            this.changed(cx);
+                            return;
+                        }
                     }
                     if this
                         .viewer
@@ -6848,6 +6969,10 @@ impl Render for VoxelBase {
                 MouseButton::Right,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
                     this.viewer.end_tilt();
+                    // A right drag in 3D moved the view (or tilted the knife).
+                    if this.viewer.surface_dragging() {
+                        this.viewer.pointer_up();
+                    }
                     cx.notify();
                 }),
             )
@@ -6857,6 +6982,8 @@ impl Render for VoxelBase {
                     this.minimap_drag = false;
                     this.corr_drag = false;
                     this.brush_scale_drag = None;
+                    this.light_drag = None;
+                    this.scrub_drag = None;
                     this.strip_released(cx);
                     // Also ends 3D drags and picks, which commit nothing.
                     this.viewer.pointer_up();
@@ -6869,6 +6996,8 @@ impl Render for VoxelBase {
                     this.minimap_drag = false;
                     this.corr_drag = false;
                     this.brush_scale_drag = None;
+                    this.light_drag = None;
+                    this.scrub_drag = None;
                     this.strip_released(cx);
                     // Also ends 3D drags and picks, which commit nothing.
                     this.viewer.pointer_up();
@@ -6922,6 +7051,23 @@ impl Render for VoxelBase {
                 );
                 if this.workspace_modal() {
                     return;
+                }
+                if this.scrub_drag.is_some() {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        if this.scrub_move(e.position.x) {
+                            this.changed(cx);
+                        }
+                        return;
+                    }
+                    this.scrub_drag = None;
+                }
+                if let Some(b) = this.light_drag {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        this.light_to(e.position, b);
+                        this.changed(cx);
+                        return;
+                    }
+                    this.light_drag = None;
                 }
                 if let Some(left) = this.brush_scale_drag.take()
                     && e.pressed_button == Some(MouseButton::Left)
@@ -7151,6 +7297,7 @@ impl Render for VoxelBase {
             .children(self.ask_card(cx))
             .children(self.workspace_menu_panel(&layout, cx))
             .children(self.file_menu_panel(cx))
+            .children(self.sides_menu_panel(cx))
             .when(matches!(self.nav.guard, Some(nav::Guard::Start)), |d| {
                 d.child(div().absolute().inset_0().occlude().bg(ca(INK, 0.24)))
             })
@@ -8079,6 +8226,11 @@ fn main() -> ExitCode {
                             column_handle: rows::Fold::new(&vb_app::motion::COLUMN_HANDLE),
                             image_detail: Default::default(),
                             brush_scale_drag: None,
+                            light_drag: None,
+                            sides_menu: None,
+                            scrub_hover: None,
+                            scrub_drag: None,
+                            seg_folded: false,
                             compact: compact::Compact::default(),
                             fold: transition::Fold::default(),
                             warming_start_backend: false,

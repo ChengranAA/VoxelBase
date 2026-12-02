@@ -6,7 +6,7 @@
 //! brings it back); × or ⌘K closes it and unloads every cell.
 
 use super::*;
-use vb_app::subjects::{self, Cell, Subjects};
+use vb_app::subjects;
 
 impl VoxelBase {
     /// The arrangement drawn: SINGLE while the subjects are shown.
@@ -57,22 +57,10 @@ impl VoxelBase {
             self.show_toast(t.into(), false, cx);
             return;
         }
-        let open = self.image_path.clone();
-        let cells: Vec<Cell> = found
-            .iter()
-            .map(|&j| {
-                let e = &ws.images[j];
-                let name = Self::cell_name(e, false);
-                if open.as_deref() == Some(e.path.as_path()) {
-                    Cell::open(name, e.path.clone(), self.viewer.image.clone())
-                } else {
-                    Cell::load(name, e)
-                }
-            })
-            .collect();
-        let at = ws.images[i].path.clone();
-        self.viewer.subjects = Some(Subjects::new(cells, at, &*self.viewer.image));
-        self.subjects_changed(cx);
+        // All into the workspace and side by side (Workspace R4); ⌘-click
+        // takes away the ones not wanted.
+        let paths = found.iter().map(|&j| ws.images[j].path.clone()).collect();
+        self.desk_put(paths, super::desk::Put::Side, cx);
     }
 
     /// Leave the grid for another layout (kept for the SUBJECTS glyph).
@@ -162,7 +150,7 @@ impl VoxelBase {
                 // (FilesPicks P5 A).
                 .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                     if ev.modifiers().platform {
-                        this.desk_take_off(i, cx);
+                        this.desk_side_toggle(i, cx);
                     } else if ev.click_count() >= 2 {
                         this.desk_enter(i, cx);
                     } else {
@@ -181,9 +169,14 @@ impl VoxelBase {
                         .cursor_pointer()
                         .hover(|st| st.bg(line(0.08)))
                         .child(ui::mono("×", 11.0).text_color(c_(TEXT_3)))
+                        // Leaves side by side: the focus alone, the
+                        // workspace kept (Workspace 01 A).
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            this.subjects_close(cx);
+                            if let Some(s) = &mut this.viewer.subjects {
+                                s.set_side(Vec::new());
+                            }
+                            this.subjects_changed(cx);
                         })),
                 );
             }

@@ -177,8 +177,13 @@ impl VoxelBase {
                 ShellCmd::Draw3d(d) => v.set_draw_3d(d),
                 ShellCmd::Cut3d(k) => v.set_cut_3d(k),
                 ShellCmd::Level3dAuto => v.nudge_level_3d(0),
+                ShellCmd::LookFrom(side) => {
+                    let reduced = self.motion.reduced;
+                    self.viewer.look_from(side, reduced);
+                }
+                ShellCmd::Light3dReset => v.solo_mut().light = Default::default(),
                 ShellCmd::Subjects => {
-                    if self.viewer.subjects.is_some() {
+                    if self.viewer.subjects.as_ref().is_some_and(|s| !s.side.is_empty()) {
                         return self.subjects_show(cx);
                     }
                     if let Some(i) = self.current_entry() {

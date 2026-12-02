@@ -37,6 +37,8 @@ pub mod recent;
 pub mod recipe;
 pub mod rhythm;
 pub mod series;
+pub mod solo3d;
+pub mod knife;
 mod session;
 pub mod subjects;
 mod surface;

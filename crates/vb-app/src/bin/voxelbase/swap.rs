@@ -517,7 +517,9 @@ impl VoxelBase {
     /// one shown lit; a click shows that view; the name of the dot under
     /// the pointer is written to its left.
     pub(crate) fn view_dots(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.arrangement != vb_app::Arrangement::Single {
+        // Side by side is drawn as SINGLE: the dots change every cell
+        // together (Workspace 03 A).
+        if self.shown_arrangement() != vb_app::Arrangement::Single {
             return None;
         }
         let shown = self.layout_main();

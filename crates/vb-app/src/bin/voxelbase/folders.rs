@@ -18,6 +18,40 @@ pub(crate) fn fold_key(root: &Path, key: &str) -> String {
     format!("{}\u{1f}{key}", root.display())
 }
 
+/// A folder's rows under its head (board FilesTree 01 A): one step in,
+/// hung on a thin line under the head's chevron, so a subfolder or a
+/// subject reads as inside the folder, not beside it.
+pub(crate) fn hang(rows: Div, at: f32) -> Div {
+    div()
+        .flex_none()
+        .relative()
+        .pl(px(HANG))
+        .child(rows)
+        .child(guide(at + CHEV_MID))
+}
+
+/// Rows hung on a line at `x` (their own indent stays).
+fn hang_at(rows: Div, x: f32) -> Div {
+    div().flex_none().relative().child(rows).child(guide(x))
+}
+
+fn guide(x: f32) -> Div {
+    div()
+        .absolute()
+        .left(px(x))
+        .top(px(2.0))
+        .bottom(px(6.0))
+        .w(px(1.0))
+        .bg(line(0.14))
+}
+
+/// One step of hanging, and the middle of a row's chevron from its left
+/// edge (6 px padding, a 14 px chevron).
+const HANG: f32 = 14.0;
+const CHEV_MID: f32 = 13.0;
+/// A folder row's chevron middle (6 px padding, a 10 px chevron).
+const ROW_CHEV_MID: f32 = 11.0;
+
 /// Characters of a folder row's name at the first level.
 const TREE_CHARS: usize = 28;
 
@@ -484,6 +518,11 @@ impl VoxelBase {
         if folded || work.len() < 2 {
             return out.child(line_head);
         }
+        // A plain folder shows progress only once we have saved (or are
+        // editing) a segmentation in it (user 2026-12-02).
+        if !card && done + edited == 0 {
+            return out.child(line_head);
+        }
         // Saved just now: the open file's dot blooms, then settles white.
         let bloom = self
             .nav
@@ -495,6 +534,8 @@ impl VoxelBase {
             })
             .filter(|p| *p < 1.0);
         let dots = progress_dots(&states, bloom);
+        // Many files: smaller dots that wrap (FilesTree 02 C).
+        let many = states.len() > FEW_DOTS;
         let pick = |k: u8| {
             cx.listener(move |this: &mut VoxelBase, _: &ClickEvent, _, cx| {
                 this.nav.filter = if this.nav.filter == k { 0 } else { k };
@@ -519,30 +560,27 @@ impl VoxelBase {
                     .child(ui::mono(format!("{word} {n}"), 9.0))
                     .on_click(pick(k))
             };
+            // One line (FilesTree 02 A): the dots, then the filters; the
+            // dots are the count, so no `done/total`.
+            let dots = if many {
+                progress_dots_sized(&states, bloom, 3.0, 3.0, MANY_COLS)
+            } else {
+                dots
+            };
             return out.child(line_head).child(
                 div()
-                    .pl(px(24.0))
+                    .pl(px(6.0 + NAME_INSET))
                     .pr(px(6.0))
-                    .pt(px(2.0))
                     .pb(px(8.0))
                     .flex()
-                    .flex_col()
-                    .gap(px(7.0))
-                    .child(dots)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(seg(1, "todo", todo))
-                            .child(seg(2, "edited", edited))
-                            .child(seg(3, "done", done))
-                            .child(div().flex_1())
-                            .child(
-                                ui::mono(format!("{done}/{}", work.len()), 9.0)
-                                    .text_color(c(TEXT_4)),
-                            ),
-                    ),
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(px(4.0))
+                    .gap_y(px(6.0))
+                    .child(div().flex_none().mr(px(6.0)).child(dots))
+                    .child(seg(1, "todo", todo))
+                    .child(seg(2, "edited", edited))
+                    .child(seg(3, "done", done)),
             );
         }
         // A BIDS dataset: a card under the study's name (P6 A).
@@ -833,7 +871,10 @@ impl VoxelBase {
             let expanded = at.open_all || at.filtered || self.nav.expanded.contains(&key);
             out = out.child(self.folder_row(at, child, kids_level, expanded, count, key, cx));
             if expanded {
-                out = self.node_rows(out, at, child, kids_level, kids_level + 1, cx);
+                // Its rows hang on a line under its chevron (FilesTree 01 A).
+                let inner = div().flex_none().flex().flex_col().gap(px(2.0));
+                let inner = self.node_rows(inner, at, child, kids_level, kids_level + 1, cx);
+                out = out.child(hang_at(inner, indent(kids_level) + ROW_CHEV_MID));
             }
         }
         out
@@ -996,6 +1037,17 @@ fn short_path_of(p: &Path) -> String {
 /// ringed. Past [`PROGRESS_COLS`] files a dot stands for several, as
 /// bright as their share done.
 pub(crate) fn progress_dots(states: &[(u8, bool)], bloom: Option<f32>) -> ui::Dots {
+    progress_dots_sized(states, bloom, 5.0, 4.0, PROGRESS_COLS)
+}
+
+/// [`progress_dots`] at another dot size, gap and number of dots.
+pub(crate) fn progress_dots_sized(
+    states: &[(u8, bool)],
+    bloom: Option<f32>,
+    dot: f32,
+    gap: f32,
+    max_cols: usize,
+) -> ui::Dots {
     use vb_app::dots::{DotField, Ink, OFF};
     let mut sorted: Vec<(u8, bool)> = states.to_vec();
     sorted.sort_by_key(|s| match s.0 {
@@ -1004,7 +1056,7 @@ pub(crate) fn progress_dots(states: &[(u8, bool)], bloom: Option<f32>) -> ui::Do
         _ => 2,
     });
     let n = sorted.len();
-    let cols = n.clamp(1, PROGRESS_COLS);
+    let cols = n.clamp(1, max_cols);
     let mut ring = None;
     let ink: Vec<Ink> = (0..cols)
         .map(|k| {
@@ -1037,8 +1089,8 @@ pub(crate) fn progress_dots(states: &[(u8, bool)], bloom: Option<f32>) -> ui::Do
             ..f
         }
     }))
-    .dot(5.0)
-    .gap(4.0);
+    .dot(dot)
+    .gap(gap);
     if bloom.is_some() { dots.animate() } else { dots }
 }
 
@@ -1055,3 +1107,7 @@ const NAME_INSET: f32 = 18.0;
 /// Dots across the progress row: 5 px at a 9 px pitch, in the drawer's
 /// width.
 const PROGRESS_COLS: usize = 27;
+/// Past this many files a plain folder's dots are 3 px (FilesTree 02 C),
+/// at most this many in the row.
+const FEW_DOTS: usize = 14;
+const MANY_COLS: usize = 40;

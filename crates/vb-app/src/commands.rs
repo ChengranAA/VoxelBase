@@ -73,6 +73,10 @@ pub enum ShellCmd {
     Cut3d(crate::volume3d::Cut),
     /// The 3D surface's level back to automatic.
     Level3dAuto,
+    /// Look at the 3D view from a side (board Solo3D 01 A).
+    LookFrom(crate::solo3d::Side),
+    /// The 3D light back to the key light, held by the camera.
+    Light3dReset,
     /// The open file from every subject, side by side (board Volume3D 03).
     Subjects,
     /// Close that grid and unload it.
@@ -519,11 +523,75 @@ pub fn all() -> Vec<Command> {
             "",
         ),
         c(
+            s(S::Cut3d(crate::volume3d::Cut::Plane)),
+            "3D",
+            "3D：用镜头方向切",
+            "3D: Cut along the view",
+            "cut plane knife camera view angle free oblique",
+            "",
+        ),
+        c(
             s(S::Cut3d(crate::volume3d::Cut::Off)),
             "3D",
             "3D：不切",
             "3D: Uncut",
             "cut off close whole uncut",
+            "",
+        ),
+        c(
+            s(S::LookFrom(crate::solo3d::Side::R)),
+            "3D",
+            "3D：从右看",
+            "3D: Look from the right",
+            "view side look from right r",
+            "",
+        ),
+        c(
+            s(S::LookFrom(crate::solo3d::Side::L)),
+            "3D",
+            "3D：从左看",
+            "3D: Look from the left",
+            "view side look from left l",
+            "",
+        ),
+        c(
+            s(S::LookFrom(crate::solo3d::Side::A)),
+            "3D",
+            "3D：从前看",
+            "3D: Look from the front",
+            "view side look from anterior front a",
+            "",
+        ),
+        c(
+            s(S::LookFrom(crate::solo3d::Side::P)),
+            "3D",
+            "3D：从后看",
+            "3D: Look from the back",
+            "view side look from posterior back p",
+            "",
+        ),
+        c(
+            s(S::LookFrom(crate::solo3d::Side::S)),
+            "3D",
+            "3D：从上看",
+            "3D: Look from above",
+            "view side look from superior top s",
+            "",
+        ),
+        c(
+            s(S::LookFrom(crate::solo3d::Side::I)),
+            "3D",
+            "3D：从下看",
+            "3D: Look from below",
+            "view side look from inferior bottom i",
+            "",
+        ),
+        c(
+            s(S::Light3dReset),
+            "3D",
+            "3D：光照复原",
+            "3D: Light back to default",
+            "light lighting lamp reset key",
             "",
         ),
         c(
@@ -536,7 +604,7 @@ pub fn all() -> Vec<Command> {
         ),
         c(
             s(S::CycleColoring),
-            "QC",
+            "3D",
             "着色：标签 / 厚度 / 曲率",
             "Color by label / thickness / curvature",
             "coloring thickness curvature qc",
@@ -544,7 +612,7 @@ pub fn all() -> Vec<Command> {
         ),
         c(
             q(Q::TopologyCheck),
-            "QC",
+            "3D",
             "拓扑检查 / 下一处",
             "Topology check / next issue",
             "topology check genus holes",
