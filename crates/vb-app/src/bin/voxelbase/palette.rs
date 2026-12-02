@@ -480,6 +480,7 @@ impl VoxelBase {
                                 .border_t_1()
                                 .border_color(line(0.08))
                                 .child(hint("↵", "run"))
+                                .when(nr > 0, |d| d.child(hint("⇧↵", "other side")))
                                 .child(hint("⌥↵", "pin to tool card"))
                                 .child(hint("↑↓", "choose")),
                         ),

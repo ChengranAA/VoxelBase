@@ -27,6 +27,8 @@ mod file_menu;
 mod folders;
 #[path = "voxelbase/fourd.rs"]
 mod fourd;
+#[path = "voxelbase/idle.rs"]
+mod idle;
 #[path = "voxelbase/laid_ui.rs"]
 mod laid_ui;
 #[path = "voxelbase/layers_ui.rs"]
@@ -4306,31 +4308,7 @@ impl VoxelBase {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .when_some(self.layers_progress(), |d, p| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.0))
-                                // 18 × 5 px: leaves room for "100%" in the card.
-                                .child(ui::dot_bar(p, 18, 5.0))
-                                .child(div().flex_1())
-                                .child(
-                                    ui::dots(format!("{:.0}%", p * 100.0), 16.0)
-                                        .text_color(c(TEXT)),
-                                ),
-                        )
-                        .child(
-                            ui::mono("depth · all cores · keep editing", 10.0)
-                                .text_color(c(TEXT_4)),
-                        ),
-                )
-            })
+            .when(self.has_labels(), |d| d.child(self.cortex_rows(cx)))
             .child(
                 div()
                     .flex()
@@ -4676,6 +4654,11 @@ impl VoxelBase {
                 (4, "collab", collab_alert),
                 (8, "file", false),
             ]);
+            // CORTEX only when there is something to layer (board
+            // SegLayer 02 A + C), after TOOL.
+            if self.has_labels() && vb_app::cortex::layerable(&self.cortex_present()) {
+                pages.insert(pages.len() - 5, (3, "cortex", false));
+            }
         }
         if sample {
             pages.push((9, "course", false));
@@ -7466,6 +7449,7 @@ impl Render for VoxelBase {
             .children(self.ask_card(cx))
             .children(self.workspace_menu_panel(&layout, cx))
             .children(self.file_menu_panel(cx))
+            .children(self.recent_menu_panel(cx))
             .children(self.sides_menu_panel(cx))
             .when(matches!(self.nav.guard, Some(nav::Guard::Start)), |d| {
                 d.child(div().absolute().inset_0().occlude().bg(ca(INK, 0.24)))
@@ -7476,6 +7460,7 @@ impl Render for VoxelBase {
             .children(self.text_input(cx))
             .children(self.wordmark_glide(&layout))
             .when(ui::probing(), |d| d.child(ui::probe_flush()))
+            .when(frames::on(), |d| d.child(frames::end()))
             .into_any_element()
     }
 }
@@ -7520,17 +7505,10 @@ impl VoxelBase {
         self.scene.is_some() || self.fold.moving()
     }
 
-    /// The inspector's pages in the order of their tabs.
+    /// The pages in the order their tabs are drawn (the tab highlight
+    /// glides between these places, so it is the drawn list itself).
     fn page_order(&self) -> Vec<u8> {
-        let mut order = vec![11];
-        if !self.viewer.overlays.is_empty() {
-            order.push(12);
-        }
-        order.extend([2, 3, 5, 6, 4, 8]);
-        if self.fourd.as_ref().is_some_and(|f| f.sample_mode) {
-            order.extend([9, 10]);
-        }
-        order
+        self.inspector_pages().into_iter().map(|(n, _, _)| n).collect()
     }
 
     /// During a scene change the wordmark glides between its place on the
@@ -8584,6 +8562,9 @@ fn main() -> ExitCode {
                         }
                         if let Some((p, labels)) = &initial {
                             let seg = labels.clone().map(SegChoice::File);
+                            // Named on the command line (a script, the
+                            // tests): a folder still opens on an image.
+                            app.nav.pick_first = true;
                             app.open_path_with(p, seg, cx);
                         }
                         app.nav.joining = folders.clone();

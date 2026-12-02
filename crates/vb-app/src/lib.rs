@@ -33,6 +33,7 @@ mod notes;
 mod oblique;
 pub mod open;
 pub mod overlays;
+pub mod peek;
 mod qc;
 pub mod quick;
 pub mod recent;

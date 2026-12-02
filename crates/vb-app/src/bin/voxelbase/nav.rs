@@ -36,6 +36,9 @@ pub(crate) struct Opening {
 struct OpenedWorkspace {
     document: Result<(Opened, Backend), String>,
     workspace: Option<Workspace>,
+    /// A folder never opened before, of several images: it opens with no
+    /// image (board Idle 01).
+    idle: bool,
 }
 
 #[derive(Default)]
@@ -661,6 +664,8 @@ impl VoxelBase {
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, cache, prog) = (path.clone(), self.cache.clone(), progress.clone());
         let force_cpu = self.force_cpu;
+        let memory = self.laid_memory.clone();
+        let may_idle = !std::mem::take(&mut self.nav.pick_first);
         // A mesh opens on its own (board MeshAlone), with any others
         // dropped beside it.
         let meshes = vb_app::watch::is_mesh_file(&path).then(|| {
@@ -680,12 +685,35 @@ impl VoxelBase {
                     return Ok(OpenedWorkspace {
                         document,
                         workspace,
+                        idle: false,
                     });
                 }
                 let (workspace, target) = if let Some(e) = &entry {
                     (None, e.path.clone())
                 } else {
-                    let (ws, target) = Workspace::for_input(&p)?;
+                    let (ws, mut target) = Workspace::for_input(&p)?;
+                    // A folder opens where it was left; one never opened
+                    // (or left long ago) with more than one image opens
+                    // idle, with none chosen for it (board Idle R1, Q1).
+                    if p.is_dir() {
+                        let last = memory.get(&ws.root).last.filter(|l| ws.find(l).is_some());
+                        let images = ws
+                            .images
+                            .iter()
+                            .filter(|e| e.issue().is_none() && e.class.opens())
+                            .count();
+                        match last {
+                            Some(l) => target = l,
+                            None if may_idle && images > 1 => {
+                                return Ok(OpenedWorkspace {
+                                    document: Err(String::new()),
+                                    workspace: Some(ws),
+                                    idle: true,
+                                });
+                            }
+                            None => {}
+                        }
+                    }
                     (Some(ws), target)
                 };
                 let selected = entry.as_ref().or_else(|| {
@@ -716,6 +744,7 @@ impl VoxelBase {
                 Ok(OpenedWorkspace {
                     document,
                     workspace,
+                    idle: false,
                 })
             })();
             let _ = tx.send(result);
@@ -745,10 +774,14 @@ impl VoxelBase {
             Ok(result) => {
                 let requested = o.path.clone();
                 self.nav.opening = None;
-                let (document, workspace) = match result {
-                    Ok(opened) => (opened.document, opened.workspace),
-                    Err(error) => (Err(error), None),
+                let (document, workspace, idle) = match result {
+                    Ok(opened) => (opened.document, opened.workspace, opened.idle),
+                    Err(error) => (Err(error), None, false),
                 };
+                if idle && let Some(ws) = workspace {
+                    self.enter_idle(ws, cx);
+                    return false;
+                }
                 let new_workspace = workspace.is_some();
                 if let Some(ws) = workspace
                     && (document.is_ok() || self.start)
@@ -961,6 +994,15 @@ impl VoxelBase {
         };
         if let Some(p) = remembered.or(self.image_path.clone()) {
             self.remember(&p)
+        }
+        // Opening is using: both of the folder's clocks start again
+        // (board Idle 04 B).
+        if let Some(root) = self.nav.ws.as_ref().map(|w| w.root.clone()) {
+            let _ = self.laid_memory.touch(
+                &vb_app::laid::Memory::default_path(),
+                &root,
+                vb_app::now_secs(),
+            );
         }
         let (title, geometry) = describe(&self.viewer, self.image_path.as_deref());
         self.title = self
@@ -2192,6 +2234,7 @@ impl VoxelBase {
         // Picked with ⌘ / ⇧ (DeskAdd 02 A): a ring for its dot, a lighter
         // ground; it is not opened.
         let picked = parked.is_none() && self.nav.picked.contains(&e.path);
+        let peek_path = e.path.clone();
         let mut row = ui::hit(SharedId(format!("file-{tag}")))
             .group(SharedString::from(format!("file-{tag}")))
             .min_h(px(32.0))

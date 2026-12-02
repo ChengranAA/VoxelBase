@@ -588,6 +588,29 @@ impl VoxelBase {
             let p = r.path.clone();
             list = list.child(
                 ui::hit(SharedId(format!("recent-{k}")))
+                    .opacity(match fade {
+                        0 => 1.0,
+                        1 => 0.72,
+                        _ => 0.45,
+                    })
+                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                        if *over {
+                            this.nav.recent_hover = Some(k);
+                        } else if this.nav.recent_hover == Some(k) {
+                            this.nav.recent_hover = None;
+                        }
+                        cx.notify();
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            this.nav.recent_menu = Some((
+                                k,
+                                (f32::from(ev.position.x) + 2.0, f32::from(ev.position.y) + 2.0),
+                            ));
+                            cx.notify();
+                        }),
+                    )
                     .p(px(12.0))
                     .flex()
                     .flex_col()
@@ -650,7 +673,7 @@ impl VoxelBase {
                                 .into_any_element(),
                             })
                             .child(div().flex_1())
-                            .child(ui::mono(ago_short(r.when, now), 10.0).text_color(c(TEXT_3))),
+                            .child(ui::mono(when, 10.0).text_color(c(TEXT_3))),
                     )
                     .on_click(
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.open_path(&p, cx)),

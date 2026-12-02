@@ -148,12 +148,28 @@ pub fn probe<E: ParentElement>(el: E, kind: Probe, id: impl Into<String>) -> E {
             move |bounds, _, window, _| {
                 if let Some(log) = probe_log() {
                     let mask = window.content_mask().bounds;
-                    log.lock().unwrap().frame.push(Probed {
+                    let p = Probed {
                         kind,
                         id: id.clone(),
                         bounds,
                         mask,
-                    });
+                    };
+                    let mut log = log.lock().unwrap();
+                    // A tooltip paints after the root, so after this
+                    // frame's flush, and a still window draws no next
+                    // frame: its line goes into the written frame now.
+                    if matches!(kind, Probe::Tip) {
+                        let line = probe_line(&p);
+                        if !log.last.contains(&line) {
+                            let out = format!("{}{line}", log.last);
+                            let tmp = log.path.with_extension("tmp");
+                            if std::fs::write(&tmp, &out).is_ok() {
+                                let _ = std::fs::rename(&tmp, &log.path);
+                            }
+                            log.last = out;
+                        }
+                    }
+                    log.frame.push(p);
                 }
             },
         )
@@ -229,6 +245,25 @@ pub fn hit(id: impl Into<ElementId>) -> Stateful<Div> {
     probe_button(div(), name).id(id)
 }
 
+/// One probe as a line of the dump.
+fn probe_line(p: &Probed) -> String {
+    let f = |p: gpui::Pixels| f32::from(p);
+    let (b, m) = (p.bounds, p.mask);
+    format!(
+        "{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+        p.kind,
+        p.id.replace(['\t', '\n'], " "),
+        f(b.origin.x),
+        f(b.origin.y),
+        f(b.size.width),
+        f(b.size.height),
+        f(m.origin.x),
+        f(m.origin.y),
+        f(m.size.width),
+        f(m.size.height)
+    )
+}
+
 /// Paint last in the root: writes the frame's probes when they changed.
 pub fn probe_flush() -> impl IntoElement {
     canvas(
@@ -240,20 +275,7 @@ pub fn probe_flush() -> impl IntoElement {
             let f = |p: gpui::Pixels| f32::from(p);
             let mut out = format!("window\t{}\t{}\n", f(size.width), f(size.height));
             for p in &log.frame {
-                let (b, m) = (p.bounds, p.mask);
-                out.push_str(&format!(
-                    "{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-                    p.kind,
-                    p.id.replace(['\t', '\n'], " "),
-                    f(b.origin.x),
-                    f(b.origin.y),
-                    f(b.size.width),
-                    f(b.size.height),
-                    f(m.origin.x),
-                    f(m.origin.y),
-                    f(m.size.width),
-                    f(m.size.height)
-                ));
+                out.push_str(&probe_line(p));
             }
             for (id, n) in &log.clicks {
                 out.push_str(&format!("click\t{id}\t{n}\n"));

@@ -343,7 +343,14 @@ impl VoxelBase {
                         .w(px(BLOCK_W))
                         .text_color(c_(if on { TEXT } else { TEXT_3 }))
                         .opacity(arrive.unwrap_or(1.0))
-                        .child(super::nav::wrapped(&names[i], 10.0).w(px(BLOCK_W))),
+                        .child(super::nav::wrapped(&names[i], 10.0).w(px(BLOCK_W)))
+                        .when(held[i] > 0, |d| {
+                            d.child(
+                                ui::mono(format!("+ {}", held[i]), 9.0)
+                                    .text_color(c_(TEXT_4))
+                                    .pt(px(1.0)),
+                            )
+                        }),
                 )
                 .tooltip(move |_, cx| cx.new(|_| ui::Tip(from.clone().into(), "".into())).into());
             // Only items on the desk come off it or take the focus there.
@@ -453,7 +460,8 @@ impl VoxelBase {
                 let n = items.len() + usize::from(dragging);
                 let rows = n.div_ceil(DESK_COLS);
                 let lines = names.iter().map(|n| n.chars().count().div_ceil(13)).max().unwrap_or(1);
-                let block_h = MARK_H + 10.0 + 5.0 + lines as f32 * 14.0;
+                let plus = if held.iter().any(|n| *n > 0) { 13.0 } else { 0.0 };
+                let block_h = MARK_H + 10.0 + 5.0 + lines as f32 * 14.0 + plus;
                 let full = 10.0 + 14.0 + 10.0 + rows as f32 * block_h + (rows - 1) as f32 * 10.0 + 13.0;
                 div()
                     .flex_none()
@@ -598,11 +606,17 @@ impl VoxelBase {
         let Some(ws) = self.nav.ws.as_ref() else {
             return;
         };
+        // A file from outside the folder (dropped) is an item too.
         let entries: Vec<Entry> = paths
             .iter()
-            .filter_map(|p| ws.images.iter().find(|e| &e.path == p))
-            .filter(|e| puttable(e))
-            .cloned()
+            .map(|p| {
+                ws.images
+                    .iter()
+                    .find(|e| &e.path == p)
+                    .cloned()
+                    .unwrap_or_else(|| Entry::loose(p))
+            })
+            .filter(puttable)
             .collect();
         let Some(first) = entries.first().map(|e| e.path.clone()) else {
             return;

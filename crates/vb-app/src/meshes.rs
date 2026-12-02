@@ -445,7 +445,19 @@ impl MeshLayer {
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());
-        self.map = Some(VertexMap {
+        let geometry = crate::source3d::is_geometry_map(&name);
+        let peak = sorted
+            .first()
+            .map_or(0.0, |v| v.abs())
+            .max(sorted.last().map_or(0.0, |v| v.abs()));
+        let threshold = if name.to_ascii_lowercase().contains("sig") {
+            // −log10(p): p < 0.01.
+            2.0f32.min(peak * 0.5)
+        } else {
+            let range = (sorted.first().copied().unwrap_or(0.0), sorted.last().copied().unwrap_or(0.0));
+            crate::overlays::automatic_threshold(&name, range)
+        };
+        let map = VertexMap {
             name,
             range: (at(0.02), at(0.98)),
             values,

@@ -102,17 +102,12 @@ impl VoxelBase {
                 .flex_col()
                 .gap(px(4.0))
                 .child(
-                    ui::probe_button(ui::switch("surface-on", on), "surface-on").on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.on_surface = !this.on_surface;
-                            cx.notify();
-                        }),
-                    ),
-                )
-                .child(div().flex_1())
-                .when(paired, |d| {
-                    d.child(small("surface-deeper", "−", -step))
+                    div()
+                        .h(px(24.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(key("surface"))
                         .child(
                             ui::probe_button(ui::switch("surface-on", on), "surface-on")
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -121,11 +116,20 @@ impl VoxelBase {
                                     cx.notify();
                                 })),
                         )
-                        .child(small("surface-shallower", "+", step))
-                })
-                .when(!paired, |d| {
-                    d.child(ui::mono("on the surface", 10.0).text_color(c(TEXT_3)))
-                }),
+                        .child(div().flex_1())
+                        .when(!paired, |d| {
+                            d.child(ui::mono("on the surface", 10.0).text_color(c(TEXT_3)))
+                        }),
+                )
+                .children(depth.map(|strip| {
+                    div()
+                        .h(px(24.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(key("depth"))
+                        .child(strip)
+                })),
         )
     }
 

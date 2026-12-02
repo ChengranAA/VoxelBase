@@ -187,10 +187,30 @@ impl Memory {
         Self {
             map: crate::config::load(file, legacy).unwrap_or_default(),
         }
+        m
+    }
+
+    /// Run the clocks (board Idle 04 B); whether anything changed.
+    fn decay(&mut self, now: u64) -> bool {
+        let before = self.map.clone();
+        self.map.retain(|_, k| {
+            if k.when == 0 {
+                k.when = now;
+            }
+            let idle = now.saturating_sub(k.when);
+            if idle > PASSING_DAYS * DAY {
+                k.laid.forget_passing();
+            }
+            idle <= KEPT_DAYS * DAY && k.laid != Laid::default()
+        });
+        self.map != before
     }
 
     pub fn get(&self, folder: &Path) -> Laid {
-        self.map.get(folder).cloned().unwrap_or_default()
+        self.map
+            .get(folder)
+            .map(|k| k.laid.clone())
+            .unwrap_or_default()
     }
 
     /// Remember `laid` for `folder`; nothing laid on is forgotten.
@@ -201,9 +221,32 @@ impl Memory {
         if *laid == Laid::default() {
             self.map.remove(folder);
         } else {
-            self.map.insert(folder.to_path_buf(), laid.clone());
+            let k = self.map.entry(folder.to_path_buf()).or_default();
+            k.laid = laid.clone();
+            if k.when == 0 {
+                k.when = crate::now_secs();
+            }
         }
         crate::config::save(file, &self.map)
+    }
+
+    /// The folder was opened: both clocks start again.
+    pub fn touch(&mut self, file: &Path, folder: &Path, now: u64) -> std::io::Result<()> {
+        match self.map.get_mut(folder) {
+            Some(k) if k.when != now => {
+                k.when = now;
+                crate::config::save(file, &self.map)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Forget everything about `folder` (board Idle 02 B, “forget”).
+    pub fn forget(&mut self, file: &Path, folder: &Path) -> std::io::Result<()> {
+        if self.map.remove(folder).is_some() {
+            crate::config::save(file, &self.map)?;
+        }
+        Ok(())
     }
 }
 

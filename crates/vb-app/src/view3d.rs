@@ -80,15 +80,17 @@ impl Viewer {
         if self.mesh_only {
             return Draw::Seg;
         }
-        self.surface.vol.draw.unwrap_or(
-            if self.seg.labels.allocated_bricks() > 0 || !self.meshes.is_empty() {
-                Draw::Seg
-            } else {
-                Draw::Surface
-            },
-        )
+        // The image's own way when it is the source (board Source3D);
+        // the surfaces of everything else otherwise.
+        if self.sources_3d().has(crate::source3d::Source::Image) {
+            self.surface.vol.draw.filter(|d| *d != Draw::Seg).unwrap_or(Draw::Surface)
+        } else {
+            Draw::Seg
+        }
     }
 
+    /// SEG draws the surfaces (the segmentation's when there is one);
+    /// SURFACE, MIP and GLASS draw the image.
     pub fn set_draw_3d(&mut self, d: Draw) {
         use crate::source3d::Source;
         if d == Draw::Seg {

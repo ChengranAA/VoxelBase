@@ -270,18 +270,18 @@ impl VoxelBase {
     pub(crate) fn view3d_rows(&self, cx: &mut Context<Self>) -> Div {
         let v = &self.viewer;
         let draw = v.draw_3d();
-        // SEG only when there is something to draw from it.
-        let has_seg = v.seg.labels.allocated_bricks() > 0 || !v.meshes.is_empty();
-        let mut draws = div().flex().items_center().gap(px(2.0));
-        for d in Draw::ALL {
-            if d == Draw::Seg && !has_seg {
-                continue;
-            }
-            draws = draws.child(
+        // SOURCE: what is drawn, only the sources that are open, ⌘ for a
+        // second beside it (board Source3D 01 A); under it, how.
+        use vb_app::source3d::{FsColor, FsSurface, Hemi, Source};
+        let open = v.sources_open();
+        let sources = v.sources_3d();
+        let mut source_row = div().flex().items_center().gap(px(2.0));
+        for s in Source::ALL.into_iter().filter(|s| open.has(*s)) {
+            source_row = source_row.child(
                 seg(
-                    SharedString::from(format!("d3-draw-{}", d.word().to_lowercase())),
-                    d.word(),
-                    draw == d,
+                    SharedString::from(format!("d3-source-{}", s.word().to_lowercase())),
+                    s.word(),
+                    sources.has(s),
                 )
                 .on_click(Self::act(cx, move |v| v.set_draw_3d(d))),
             );
@@ -351,7 +351,12 @@ impl VoxelBase {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .when(!v.mesh_only, |d| d.child(row("DRAW").child(draws)));
+            .when(open.len() > 1, |d| {
+                d.child(row(self.tr("来源", "SOURCE")).child(source_row))
+            })
+            .when(sources.has(Source::Image), |d| d.child(row("DRAW").child(draws)))
+            .children(fs_rows)
+            .children(mesh_files);
         if matches!(draw, Draw::Surface | Draw::Glass) {
             let level = match (v.level_3d(), v.grid_3d()) {
                 (Some(l), Some(g)) => {

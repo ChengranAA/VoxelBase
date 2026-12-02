@@ -3435,7 +3435,17 @@ fn open_subs(app: &App) {
     if d.button("seg-pick").is_some() {
         return;
     }
-    if let Some(b) = d.button("file-subs").map(|p| p.b) {
+    // The page button folds an open page: only when LAYERS is not open.
+    if d.button("layer-under").is_none()
+        && let Some(b) = d.button("page-11").map(|p| p.b)
+    {
+        let (x, y) = b.centre();
+        app.after(|a| a.click(x, y));
+    }
+    let d = app.settle();
+    if d.button("seg-pick").is_none()
+        && let Some(b) = d.button("stack-head").map(|p| p.b)
+    {
         let (x, y) = b.centre();
         app.after(|a| a.click(x, y));
     }
@@ -3733,12 +3743,19 @@ fn depth_profile_on_the_cortex_page() {
         }
         // The crosshair onto the phantom's cortex (the ring left of the
         // centre in the axial pane).
-        if let Some(f) = app
-            .settle()
-            .of("Panel")
-            .find(|p| p.id == "frame-0")
-            .map(|p| p.b)
-        {
+        // The frames may still be gliding into place (layers on, a busy
+        // machine): click once frame-0 holds still.
+        let frame0 = |d: &Dump| d.of("Panel").find(|p| p.id == "frame-0").map(|p| p.b);
+        let mut last = frame0(&app.settle());
+        for _ in 0..20 {
+            let now = frame0(&app.after(|a| a.rest()));
+            let still = matches!((last, now), (Some(a), Some(b)) if (a.x, a.y, a.w, a.h) == (b.x, b.y, b.w, b.h));
+            last = now;
+            if still {
+                break;
+            }
+        }
+        if let Some(f) = last {
             let (cx_, cy_) = f.centre();
             app.after(|a| {
                 a.click(cx_ - 0.215 * f.w, cy_);
@@ -3757,7 +3774,8 @@ fn depth_profile_on_the_cortex_page() {
         // Under load the layers may still be computing: wait for the
         // block to come.
         let mut d = d;
-        for _ in 0..30 {
+        // Under a full parallel run the layers can take a while.
+        for _ in 0..90 {
             if d.of("Region").any(|p| p.id == "depth-plot") || d.button("depth-r5").is_some() {
                 break;
             }
