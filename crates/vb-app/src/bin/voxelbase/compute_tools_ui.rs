@@ -93,13 +93,10 @@ fn subject_of(p: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `…_bold.nii.gz` → its `…_events.tsv`, when there is one.
+/// `…_bold.nii.gz` → its events, beside it or (a derivative) in the raw
+/// BIDS tree, by BIDS inheritance (issue #8).
 fn events_of(p: &Path) -> Option<PathBuf> {
-    let name = p.file_name()?.to_str()?;
-    let stem = name.strip_suffix(".nii.gz").or_else(|| name.strip_suffix(".nii"))?;
-    let base = stem.rsplit_once('_').map_or(stem, |(b, _)| b);
-    let ev = p.with_file_name(format!("{base}_events.tsv"));
-    ev.is_file().then_some(ev)
+    vb_app::tables::events_file(p)
 }
 
 /// The sidecar's RepetitionTime.

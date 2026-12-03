@@ -349,9 +349,13 @@ impl VoxelBase {
         Some(body)
     }
 
-    /// The profile as CSV beside where edits are saved; never overwrites.
+    /// The profile as CSV beside where edits are saved, with its settings
+    /// in a JSON of the same name (issue #12); never overwrites.
     fn export_depth_csv(&mut self, cx: &mut Context<Self>) {
-        let Some((_, series)) = self.depth_profiles() else {
+        let Some((region, series)) = self.depth_profiles() else {
+            return;
+        };
+        let Some(params) = self.viewer.layer_field().map(|f| f.params()) else {
             return;
         };
         let dir = self
@@ -374,12 +378,35 @@ impl VoxelBase {
             .unwrap_or_else(|| "phantom".into());
         let mut path = dir.join(format!("{stem}_depth-profile.csv"));
         let mut k = 2;
-        while path.exists() {
+        while path.exists() || path.with_extension("json").exists() {
             path = dir.join(format!("{stem}_depth-profile-{k}.csv"));
             k += 1;
         }
-        let result =
-            std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, depth::csv(&series)));
+        let files: Vec<(String, Option<PathBuf>)> = series
+            .iter()
+            .map(|(name, _)| {
+                let file = self
+                    .viewer
+                    .overlays
+                    .iter()
+                    .find(|l| &l.name == name)
+                    .and_then(|l| l.path.clone())
+                    .or_else(|| self.image_path.clone());
+                (name.clone(), file)
+            })
+            .collect();
+        let settings = depth::sidecar(&depth::Settings {
+            image: self.image_path.as_deref(),
+            labels: self.labels_path.as_deref(),
+            params,
+            region: &region,
+            seed: self.viewer.cursor,
+            series: files,
+        });
+        let json = serde_json::to_string_pretty(&settings).unwrap_or_default();
+        let result = std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(&path, depth::csv(&series)))
+            .and_then(|_| std::fs::write(path.with_extension("json"), json + "\n"));
         match result {
             Ok(()) => {
                 let name = path

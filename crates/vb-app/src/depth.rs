@@ -225,6 +225,48 @@ pub fn csv(series: &[(String, Vec<Bin>)]) -> String {
     out
 }
 
+/// How a profile was taken, for the JSON beside its CSV (issue #12): the
+/// CSV alone cannot tell two profiles apart.
+pub struct Settings<'a> {
+    pub image: Option<&'a std::path::Path>,
+    /// The segmentation the layers come from.
+    pub labels: Option<&'a std::path::Path>,
+    pub params: vb_layers::LayerParams,
+    pub region: &'a Region,
+    /// The crosshair, scanner mm.
+    pub seed: [f64; 3],
+    /// Each series: its name and the file it was read from.
+    pub series: Vec<(String, Option<std::path::PathBuf>)>,
+}
+
+/// The settings as JSON.
+pub fn sidecar(s: &Settings) -> serde_json::Value {
+    use serde_json::json;
+    let path = |p: Option<&std::path::Path>| p.map(|p| p.to_string_lossy().to_string());
+    let region = match s.region {
+        Region::Roi { name, value } => json!({ "kind": "roi", "mask": name, "value": value }),
+        Region::Patch { radius_mm } => json!({ "kind": "patch", "radius_mm": radius_mm }),
+    };
+    let method = match s.params.method {
+        vb_layers::Method::Equidistant => "equidistant",
+        vb_layers::Method::Equivolume => "equivolume",
+    };
+    json!({
+        "image": path(s.image),
+        "coordinate_space": "scanner RAS mm of the image (its NIfTI sform/qform)",
+        "seed_mm": s.seed,
+        "region": region,
+        "layers": {
+            "method": method,
+            "count": s.params.layers,
+            "max_thickness_mm": s.params.max_thickness_mm,
+            "segmentation": path(s.labels),
+        },
+        "series": s.series.iter().map(|(n, f)| json!({ "name": n, "file": path(f.as_deref()) })).collect::<Vec<_>>(),
+        "columns": "series, layer (1 next to the WM border), depth (0 WM … 1 CSF), mean, se, n (voxels)",
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +344,20 @@ mod tests {
         assert!(!roi.is_empty() && roi.iter().all(|v| v[1] < 6));
         let text = csv(&[("z".into(), p)]);
         assert!(text.starts_with("series,layer,depth,mean,se,n\nz,1,"));
+        // The settings beside it tell two profiles apart (issue #12).
+        let params = vb_layers::LayerParams { layers: 6, method: vb_layers::Method::Equivolume, ..field.params() };
+        let j = sidecar(&Settings {
+            image: Some(std::path::Path::new("/d/sub-01_T1w.nii.gz")),
+            labels: Some(std::path::Path::new("/d/rim.nii.gz")),
+            params,
+            region: &Region::Patch { radius_mm: 10.0 },
+            seed: [1.0, 2.0, 3.0],
+            series: vec![("z".into(), Some("/d/z.nii.gz".into()))],
+        });
+        assert_eq!(j["layers"]["method"], "equivolume");
+        assert_eq!(j["layers"]["count"], 6);
+        assert_eq!(j["region"]["radius_mm"], 10.0);
+        assert_eq!(j["seed_mm"][2], 3.0);
+        assert_eq!(j["layers"]["segmentation"], "/d/rim.nii.gz");
     }
 }

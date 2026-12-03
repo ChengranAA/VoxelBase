@@ -47,8 +47,24 @@ impl VoxelBase {
             .collect()
     }
 
+    /// The session's acquisitions, each once (issue #6): a run's raw
+    /// file and its derivatives are one acquisition, the raw one kept
+    /// when there is one.
+    pub(crate) fn acquisitions(&self) -> Vec<usize> {
+        let Some(ws) = self.nav.ws.as_ref() else {
+            return Vec::new();
+        };
+        vb_app::tables::one_per_acquisition(
+            &self
+                .session_runs()
+                .into_iter()
+                .map(|i| (i, ws.images[i].path.as_path()))
+                .collect::<Vec<_>>(),
+        )
+    }
+
     pub(crate) fn run_count(&self) -> usize {
-        self.session_runs().len()
+        self.acquisitions().len()
     }
 
     /// A segmentation is under the image (loaded, or drawn and unsaved).
@@ -203,7 +219,7 @@ impl VoxelBase {
             return;
         };
         let runs: Vec<vb_app::coverage::Fov> = self
-            .session_runs()
+            .acquisitions()
             .into_iter()
             .filter_map(|i| vb_core::nifti::read_header(&ws.images[i].path).ok())
             .map(|h| vb_app::coverage::Fov {

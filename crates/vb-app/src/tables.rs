@@ -85,8 +85,13 @@ pub const CONDITION_COLORS: [u32; 4] = [0x4492F6, 0xEE5C3B, 0x17AC77, 0xB46AEA];
 pub struct RunTables {
     /// Condition names in order of first onset.
     pub conditions: Vec<String>,
-    /// Per frame: 0 outside any event, else 1 + condition index.
+    /// Per frame: 0 outside any event, else 1 + condition index (the
+    /// event that covers most of the frame; any overlap counts, so a
+    /// short event never falls between two frame centres: issue #9).
     pub events: Option<Vec<u8>>,
+    /// The events file read, when there is one (a derivative's may be in
+    /// the raw BIDS tree: issue #8).
+    pub events_from: Option<std::path::PathBuf>,
     /// Per frame: framewise displacement, mm.
     pub fd: Option<Vec<f32>>,
     /// Where the FD came from: `confounds` (fMRIPrep) or `proc` (PROC's
@@ -96,22 +101,135 @@ pub struct RunTables {
     pub motion: Vec<Vec<f32>>,
 }
 
-/// The BIDS entities of a run file name, without its suffix and
-/// extension (`sub-01_task-motor_run-1`).
-fn run_key(file: &str) -> Option<String> {
-    let stem = file.split('.').next()?;
-    let parts: Vec<&str> = stem.split('_').filter(|p| p.contains('-')).collect();
-    let keep: Vec<&str> = parts
-        .into_iter()
-        .filter(|p| {
-            let k = p.split('-').next().unwrap_or("");
+/// The acquisition's BIDS entities of a file name (no space, desc, suffix
+/// or extension), numbers as numbers (`run-02` is `run-2`).
+fn entities(file: &str) -> Vec<(String, String)> {
+    let stem = file.split('.').next().unwrap_or("");
+    stem.split('_')
+        .filter_map(|p| p.split_once('-'))
+        .filter(|(k, _)| {
             matches!(
-                k,
+                *k,
                 "sub" | "ses" | "task" | "acq" | "ce" | "dir" | "rec" | "run" | "echo"
             )
         })
-        .collect();
-    (!keep.is_empty()).then(|| keep.join("_"))
+        .map(|(k, v)| {
+            let v = match (k, v.parse::<u64>()) {
+                ("run" | "echo", Ok(n)) => n.to_string(),
+                _ => v.to_string(),
+            };
+            (k.to_string(), v)
+        })
+        .collect()
+}
+
+/// The BIDS entities of a run file name, without its suffix and
+/// extension (`sub-01_task-motor_run-1`), numbers normalised.
+fn run_key(file: &str) -> Option<String> {
+    let e = entities(file);
+    (!e.is_empty()).then(|| {
+        e.iter()
+            .map(|(k, v)| format!("{k}-{v}"))
+            .collect::<Vec<_>>()
+            .join("_")
+    })
+}
+
+/// Of `runs` (an id and its file), one per acquisition (its BIDS
+/// entities, `run-02` = `run-2`): the raw file when there is one, else the
+/// first; files without entities each stand alone. Order kept.
+pub fn one_per_acquisition<T: Copy>(runs: &[(T, &Path)]) -> Vec<T> {
+    let derived = |p: &Path| p.components().any(|c| c.as_os_str() == "derivatives");
+    let key = |p: &Path| p.file_name().and_then(|n| run_key(&n.to_string_lossy()));
+    let mut out: Vec<(Option<String>, T, bool)> = Vec::new();
+    for &(id, p) in runs {
+        let k = key(p);
+        match out.iter_mut().find(|(o, _, _)| o.is_some() && *o == k) {
+            Some(slot) if slot.2 && !derived(p) => {
+                slot.1 = id;
+                slot.2 = false;
+            }
+            Some(_) => {}
+            None => out.push((k, id, derived(p))),
+        }
+    }
+    out.into_iter().map(|(_, id, _)| id).collect()
+}
+
+/// The events of `image`, by BIDS inheritance: beside it first, then, for a
+/// derivative (`…/derivatives/<pipeline>/…`), in the raw tree at the same
+/// place and the folders above it. A file applies when every entity it
+/// names is the image's (an echo the events leave out included); the most
+/// specific one wins, and on a tie the nearest.
+pub fn events_file(image: &Path) -> Option<std::path::PathBuf> {
+    let file = image.file_name()?.to_string_lossy().to_string();
+    let want = entities(&file);
+    let dir = image.parent()?;
+    let mut dirs = vec![dir.to_path_buf()];
+    // The raw tree: the folder above `derivatives`, with the path below
+    // the pipeline's folder.
+    let comps: Vec<_> = dir.components().collect();
+    if let Some(d) = comps.iter().rposition(|c| c.as_os_str() == "derivatives")
+        && d + 1 < comps.len()
+    {
+        let raw: std::path::PathBuf = comps[..d].iter().collect();
+        let rel: std::path::PathBuf = comps[d + 2..].iter().collect();
+        let mut at = raw.join(&rel);
+        loop {
+            dirs.push(at.clone());
+            if at == raw || !at.pop() {
+                break;
+            }
+        }
+    }
+    let mut best: Option<(usize, usize, std::path::PathBuf)> = None;
+    for (rank, d) in dirs.iter().enumerate() {
+        let Ok(rd) = std::fs::read_dir(d) else { continue };
+        let mut names: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        names.sort();
+        for p in names {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if !n.ends_with("_events.tsv") {
+                continue;
+            }
+            let has = entities(&n);
+            if has.is_empty() || !has.iter().all(|e| want.contains(e)) {
+                continue;
+            }
+            let better = match &best {
+                None => true,
+                Some((k, r, _)) => has.len() > *k || (has.len() == *k && rank < *r),
+            };
+            if better {
+                best = Some((has.len(), rank, p));
+            }
+        }
+    }
+    best.map(|(_, _, p)| p)
+}
+
+/// Per frame of `frames` at `tr` s: 1 + the condition of the event that
+/// covers most of the frame, 0 for none. An event of no duration marks
+/// the frame it falls in.
+fn events_per_frame(ev: &[(f32, f32, String)], conditions: &[String], frames: usize, tr: f64) -> Vec<u8> {
+    (0..frames)
+        .map(|k| {
+            let (a, b) = (k as f64 * tr, (k + 1) as f64 * tr);
+            let mut pick: Option<(f64, &String)> = None;
+            for (on, dur, c) in ev {
+                let (on, dur) = (*on as f64, dur.max(0.0) as f64);
+                let cover = if dur == 0.0 {
+                    if on >= a && on < b { 1e-9 } else { 0.0 }
+                } else {
+                    (b.min(on + dur) - a.max(on)).max(0.0)
+                };
+                if cover > 0.0 && pick.is_none_or(|(c0, _)| cover > c0) {
+                    pick = Some((cover, c));
+                }
+            }
+            pick.map_or(0, |(_, c)| 1 + conditions.iter().position(|x| x == c).unwrap_or(0) as u8)
+        })
+        .collect()
 }
 
 /// Find the events beside a 4D run and the fMRIPrep confounds of the same
@@ -135,12 +253,11 @@ pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
             .map(|rd| rd.flatten().map(|e| e.path()).collect())
             .unwrap_or_default()
     };
-    if let Some(dir) = image.parent()
-        && let Some(ev) = list(dir)
-            .into_iter()
-            .find(|p| p.to_string_lossy().ends_with("_events.tsv") && same(p))
-            .and_then(|p| Table::read(&p).ok())
-            .and_then(|t| t.events())
+    let from = events_file(image);
+    if let Some(ev) = from
+        .as_deref()
+        .and_then(|p| Table::read(p).ok())
+        .and_then(|t| t.events())
     {
         let mut conditions: Vec<String> = Vec::new();
         for (_, _, c) in &ev {
@@ -148,18 +265,9 @@ pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
                 conditions.push(c.clone());
             }
         }
-        let per = (0..frames)
-            .map(|k| {
-                let t = (k as f64 + 0.5) * tr;
-                ev.iter()
-                    .find(|(on, dur, _)| t >= *on as f64 && t < (*on + dur.max(0.0)) as f64)
-                    .map_or(0, |(_, _, c)| {
-                        1 + conditions.iter().position(|x| x == c).unwrap_or(0) as u8
-                    })
-            })
-            .collect();
+        out.events = Some(events_per_frame(&ev, &conditions, frames, tr));
         out.conditions = conditions;
-        out.events = Some(per);
+        out.events_from = from;
     }
     // fMRIPrep: <dataset>/derivatives/<pipeline>/sub-XX/[ses-YY/]func/.
     let root = image
@@ -457,6 +565,62 @@ mod tests {
         assert_eq!(bold_of(&root, "sub-01", &runs[1]), Some(bold.clone()));
         assert_eq!(bold_of(&root, "sub-01", &runs[0]), None, "run 1 not on disk here");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_derivative_finds_its_raw_events() {
+        // Issue #8: fMRIPrep's run in derivatives, the events in raw BIDS.
+        let root = std::env::temp_dir().join(format!("vb-deriv-events-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let func = root.join("sub-01/func");
+        let prep = root.join("derivatives/fmriprep/sub-01/func");
+        std::fs::create_dir_all(&func).unwrap();
+        std::fs::create_dir_all(&prep).unwrap();
+        std::fs::write(root.join("task-flanker_events.tsv"), "onset\tduration\ttrial_type\n0\t2\tall\n").unwrap();
+        let raw = func.join("sub-01_task-flanker_run-02_events.tsv");
+        std::fs::write(&raw, "onset\tduration\ttrial_type\n2\t2\tcong\n").unwrap();
+        std::fs::write(
+            func.join("sub-01_task-flanker_run-1_events.tsv"),
+            "onset\tduration\ttrial_type\n0\t2\tother\n",
+        )
+        .unwrap();
+        let bold = prep.join("sub-01_task-flanker_run-2_space-T1w_desc-preproc_bold.nii.gz");
+        std::fs::write(&bold, b"x").unwrap();
+        let t = for_run(&bold, 3, 2.0);
+        assert_eq!(t.events_from.as_deref(), Some(raw.as_path()), "run-02 is run-2; the specific file wins");
+        assert_eq!(t.conditions, ["cong"]);
+        assert_eq!(t.events.unwrap(), [0, 1, 0]);
+        // Only the dataset-wide file: inherited.
+        std::fs::remove_file(&raw).unwrap();
+        let t = for_run(&bold, 3, 2.0);
+        assert_eq!(t.events_from, Some(root.join("task-flanker_events.tsv")));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_raw_run_and_its_derivative_are_one_acquisition() {
+        // Issue #6: two raw runs plus their fMRIPrep copies are 2 runs.
+        let p = |s: &'static str| Path::new(s);
+        let runs = [
+            (0, p("/d/derivatives/fmriprep/sub-01/func/sub-01_task-flanker_run-1_space-T1w_desc-preproc_bold.nii.gz")),
+            (1, p("/d/sub-01/func/sub-01_task-flanker_run-01_bold.nii.gz")),
+            (2, p("/d/sub-01/func/sub-01_task-flanker_run-2_bold.nii.gz")),
+            (3, p("/d/derivatives/fmriprep/sub-01/func/sub-01_task-flanker_run-2_space-T1w_desc-preproc_bold.nii.gz")),
+            (4, p("/d/derivatives/fmriprep/sub-01/func/sub-01_task-rest_bold.nii.gz")),
+        ];
+        assert_eq!(one_per_acquisition(&runs), [1, 2, 4], "the raw copies, rest only derived");
+    }
+
+    #[test]
+    fn short_events_never_fall_between_frame_centres() {
+        // Issue #9: TR 2 s, 0.772 s events off the centres (1, 3, 5 s).
+        let ev = vec![
+            (0.1, 0.772, "a".to_string()),
+            (2.0, 0.772, "b".to_string()),
+            (4.9, 0.0, "a".to_string()),
+        ];
+        let c = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(events_per_frame(&ev, &c, 4, 2.0), [1, 2, 1, 0]);
     }
 
     #[test]

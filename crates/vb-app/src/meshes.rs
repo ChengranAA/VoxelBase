@@ -743,20 +743,42 @@ pub fn map_groups(meshes: &[MeshLayer]) -> Vec<MapGroup> {
 
 /// Hemisphere and kind of a FreeSurfer surface name (`lh.white` →
 /// ("lh", "white")).
-fn hemi_kind(name: &str) -> Option<(&str, &str)> {
-    let (hemi, kind) = name.split_once('.')?;
-    matches!(hemi, "lh" | "rh").then_some((hemi, kind))
+/// A mesh's hemisphere, kind and the rest of its name, from FreeSurfer's
+/// `lh.pial` or a BIDS/fMRIPrep `sub-01_hemi-L_smoothwm.surf.gii`
+/// (smoothwm is the white surface; issue #10).
+fn hemi_kind(m: &MeshLayer) -> Option<(String, String, String)> {
+    let file = m.file_name();
+    if let Some((hemi, kind)) = file.split_once('.')
+        && matches!(hemi, "lh" | "rh")
+    {
+        return Some((hemi.into(), kind.into(), String::new()));
+    }
+    let stem = file.split('.').next()?;
+    let parts: Vec<&str> = stem.split('_').collect();
+    let (suffix, rest) = parts.split_last()?;
+    let hemi = match rest.iter().find_map(|p| p.strip_prefix("hemi-"))? {
+        "L" | "l" => "lh",
+        "R" | "r" => "rh",
+        _ => return None,
+    };
+    let kind = match *suffix {
+        "smoothwm" => "white",
+        k => k,
+    };
+    let rest: Vec<&str> = rest.iter().copied().filter(|p| !p.starts_with("hemi-")).collect();
+    Some((hemi.into(), kind.into(), rest.join("_")))
 }
 
-/// For mesh `k`, its white and pial pair (same hemisphere, same vertices),
-/// as indices into `meshes`.
+/// For mesh `k`, its white and pial pair (same hemisphere and name
+/// otherwise, same vertices and triangles), as indices into `meshes`.
 pub fn white_pial(meshes: &[MeshLayer], k: usize) -> Option<(usize, usize)> {
-    let (hemi, _) = hemi_kind(&meshes[k].name)?;
-    let n = meshes[k].vertices();
+    let (hemi, _, rest) = hemi_kind(&meshes[k])?;
+    let me = &meshes[k].chunk;
     let find = |want: &str| {
         meshes.iter().position(|m| {
-            hemi_kind(&m.name).is_some_and(|(h, kind)| h == hemi && kind.starts_with(want))
-                && m.vertices() == n
+            hemi_kind(m).is_some_and(|(h, kind, r)| h == hemi && r == rest && kind.starts_with(want))
+                && m.vertices() == me.positions.len()
+                && m.chunk.indices == me.indices
                 && m.placed()
         })
     };
@@ -1017,6 +1039,17 @@ mod tests {
         let (pts, between) = sample_points(&meshes, 0, 0.5);
         assert!(between);
         assert_eq!(pts[0], [0.0, 0.0, 1.0]);
+        // fMRIPrep's GIFTI names: smoothwm is the white (issue #10); the
+        // other hemisphere or another subject is no pair.
+        let gifti = vec![
+            tetra("sub-01_hemi-L_pial.surf.gii", 2.0),
+            tetra("sub-01_hemi-L_smoothwm.surf.gii", 0.0),
+            tetra("sub-02_hemi-L_smoothwm.surf.gii", 0.0),
+            tetra("sub-01_hemi-R_smoothwm.surf.gii", 0.0),
+        ];
+        assert_eq!(white_pial(&gifti, 0), Some((1, 0)));
+        assert_eq!(white_pial(&gifti, 2), None);
+        assert_eq!(white_pial(&gifti, 3), None);
         let (pts, between) = sample_points(&meshes, 2, 0.5);
         assert!(!between);
         assert_eq!(pts[0], [0.0, 0.0, 9.0]);
