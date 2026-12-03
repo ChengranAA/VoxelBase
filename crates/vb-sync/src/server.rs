@@ -2,7 +2,8 @@
 //!
 //! Rooms are keyed by the content hash of the image and initial labels
 //! (see [`crate::room_id`]), so only people looking at the same data share
-//! edits. The server never sees image data. It numbers every op in arrival
+//! edits. A lab server never sees image data (a share serves the image
+//! its owner offers, S2d). It numbers every op in arrival
 //! order — that sequence *is* the authoritative version of the room —,
 //! deduplicates resent ops, acknowledges them, and on (re)join sends each
 //! client exactly the ops its version vector lacks.
@@ -215,6 +216,8 @@ struct Rooms {
     rooms: HashMap<String, Room>,
     data_dir: Option<PathBuf>,
     gate: Option<Gate>,
+    /// On a share: the image each room shares (S2d).
+    offers: HashMap<String, Arc<crate::image::Offer>>,
 }
 
 /// Room names are hex digests; anything else could escape the data directory.
@@ -392,12 +395,16 @@ type Shared = Arc<Mutex<Rooms>>;
 /// With `owner`, the server is a share: only that device is let in freely
 /// and decides about everyone else.
 pub async fn serve(
-    mut listener: Listener,
+    listener: Listener,
     data_dir: Option<PathBuf>,
     owner: Option<PublicKey>,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
-    let state: Shared = Arc::new(Mutex::new(Rooms {
+    serve_state(listener, new_state(data_dir, owner), shutdown).await
+}
+
+fn new_state(data_dir: Option<PathBuf>, owner: Option<PublicKey>) -> Shared {
+    Arc::new(Mutex::new(Rooms {
         rooms: HashMap::new(),
         data_dir,
         gate: owner.map(|owner| Gate {
@@ -406,7 +413,15 @@ pub async fn serve(
             refused: HashSet::new(),
             waiting: HashMap::new(),
         }),
-    }));
+        offers: HashMap::new(),
+    }))
+}
+
+async fn serve_state(
+    mut listener: Listener,
+    state: Shared,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> io::Result<()> {
     let mut sessions = tokio::task::JoinSet::new();
     tokio::pin!(shutdown);
     loop {
@@ -654,6 +669,40 @@ async fn session(link: Link, state: Shared) {
             }
             continue;
         }
+        // The shared image: anyone let in may look at it.
+        if matches!(msg, ClientMsg::Image | ClientMsg::Bricks { .. }) {
+            let Some(tx) = rooms
+                .rooms
+                .get(&room)
+                .and_then(|r| r.peers.get(&me))
+                .map(|p| p.tx.clone())
+            else {
+                break;
+            };
+            let offer = rooms.offers.get(&room).cloned();
+            drop(rooms);
+            match (msg, offer) {
+                (ClientMsg::Image, offer) => {
+                    let _ = tx.send(ServerMsg::Image(offer.map(|o| Box::new(o.wire.clone()))));
+                }
+                (ClientMsg::Bricks { level, coords }, Some(offer)) => {
+                    // Reading may touch the disk: off the async threads.
+                    tokio::task::spawn_blocking(move || {
+                        for c in coords {
+                            if !offer.has(level, c) {
+                                continue;
+                            }
+                            let data = offer.image.brick(level, vb_core::BrickCoord(c)).to_vec();
+                            if tx.send(ServerMsg::Brick { level, coord: c, data }).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+                _ => {}
+            }
+            continue;
+        }
         let Some(r) = rooms.rooms.get_mut(&room) else {
             break;
         };
@@ -741,6 +790,7 @@ async fn session(link: Link, state: Shared) {
             ClientMsg::View(view) => {
                 r.broadcast(me, &ServerMsg::View { author: me, view });
             }
+            ClientMsg::Image | ClientMsg::Bricks { .. } => {}
             ClientMsg::Join { .. } | ClientMsg::Admit { .. } => {}
         }
     }
@@ -763,6 +813,7 @@ pub struct ServerHandle {
     pub addr: SocketAddr,
     /// The server's device key (what clients pin).
     pub key: PublicKey,
+    state: Shared,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -802,14 +853,17 @@ impl ServerHandle {
         let listener = rt.block_on(Listener::bind(addr, &key))?;
         let addr = listener.addr;
         let (stop, stop_rx) = oneshot::channel::<()>();
+        let state = new_state(data_dir, owner);
+        let st = state.clone();
         let thread = std::thread::spawn(move || {
-            let _ = rt.block_on(serve(listener, data_dir, owner, async {
+            let _ = rt.block_on(serve_state(listener, st, async {
                 let _ = stop_rx.await;
             }));
         });
         Ok(Self {
             addr,
             key: key.public(),
+            state,
             stop: Some(stop),
             thread: Some(thread),
         })
@@ -817,6 +871,15 @@ impl ServerHandle {
 
     pub fn url(&self) -> String {
         format!("vb://{}", self.addr)
+    }
+
+    /// On a share: serve `offer` as `room`'s image, to those let in.
+    pub fn offer(&self, room: &str, offer: crate::image::Offer) {
+        self.state
+            .lock()
+            .unwrap()
+            .offers
+            .insert(room.to_string(), Arc::new(offer));
     }
 }
 

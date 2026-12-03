@@ -599,6 +599,11 @@ struct VoxelBase {
     share: Option<vb_app::share::Sharing>,
     /// The name of whoever's share this device joined.
     joined: Option<String>,
+    /// Knocking on a share whose file is not here, then fetching its
+    /// image (S2d); with the sharer's name.
+    fetching: Option<(vb_app::share::Fetch, String)>,
+    /// The title of an image opened from a share (it has no path here).
+    remote_title: Option<String>,
     /// Shares heard on the network, while the 04 page is open.
     nearby: Option<vb_app::share::Nearby>,
     /// The 04 page shows the nearby shares instead of its rows.
@@ -4615,6 +4620,7 @@ impl VoxelBase {
         // 04 Collaboration
         let collab_body = match (&self.devices, &self.session) {
             (Some(view), _) => self.devices_body(view, cx),
+            (None, None) if self.fetching.is_some() => self.fetch_body(cx),
             (None, None) if self.nearby_open => self.nearby_body(cx),
             (None, None) => div()
                 .px(px(14.0))
@@ -8918,6 +8924,8 @@ fn main() -> ExitCode {
                             image_source,
                             share: None,
                             joined: None,
+                            fetching: None,
+                            remote_title: None,
                             nearby: None,
                             nearby_open: false,
                             share_error: None,

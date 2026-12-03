@@ -86,6 +86,9 @@ pub struct Session {
     last_view: Option<ViewWire>,
     /// On a share: the sharer's author id (the server's key is theirs).
     sharer: Option<u32>,
+    /// Events that came before this session existed (a joiner without
+    /// the file, while its image was fetched).
+    backlog: Vec<Event>,
 }
 
 fn view_of(v: &Viewer) -> ViewWire {
@@ -302,6 +305,60 @@ impl Session {
             applied: None,
             last_view: None,
             sharer: opts.server_key.map(|k| vb_sync::identity::author_of(&k)),
+            backlog: Vec::new(),
+        })
+    }
+
+    /// The room this session is in.
+    pub fn room(image: &dyn BrickSource, viewer: &Viewer) -> String {
+        vb_sync::room_id(image, &viewer.seg.labels)
+    }
+
+    /// A joiner without the file (S2d): take over the connection that
+    /// fetched the image, with what it heard meanwhile. The journal is
+    /// fresh (a share is temporary, ShareFlow 10).
+    pub fn with_client(
+        opts: &SessionOptions,
+        room: &str,
+        client: SyncClient,
+        backlog: Vec<Event>,
+        viewer: &mut Viewer,
+    ) -> Result<Self, String> {
+        let dir = opts
+            .journal_dir
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("voxelbase-joined"));
+        let path = dir.join(format!("{room}-{:08x}.journal", fnv(&opts.url) as u32));
+        let _ = std::fs::remove_file(&path);
+        let (journal, _) = Journal::open(&path, Some(client.author()))
+            .map_err(|e| format!("journal {}: {e}", path.display()))?;
+        if !viewer.join_session(client.author(), &[], std::iter::empty()) {
+            return Err("join before editing".into());
+        }
+        viewer.user_name = opts.name.clone();
+        Ok(Self {
+            client,
+            journal,
+            last_cursor: None,
+            link: Link::Connecting,
+            error: None,
+            url: opts.url.clone(),
+            known_server: true,
+            own_device: false,
+            changed_key: None,
+            role: None,
+            knocking: None,
+            refused: false,
+            knocks: Vec::new(),
+            roles: BTreeMap::new(),
+            keys: BTreeMap::new(),
+            views: BTreeMap::new(),
+            following: None,
+            detached: false,
+            applied: None,
+            last_view: None,
+            sharer: opts.server_key.map(|k| vb_sync::identity::author_of(&k)),
+            backlog,
         })
     }
 
@@ -461,7 +518,9 @@ impl Session {
 
     fn pump_events(&mut self, viewer: &mut Viewer) -> bool {
         let mut changed = false;
-        for ev in self.client.poll() {
+        let mut events = std::mem::take(&mut self.backlog);
+        events.extend(self.client.poll());
+        for ev in events {
             changed = true;
             match ev {
                 Event::Op { op, seq } => {
@@ -555,6 +614,8 @@ impl Session {
                 Event::View { author, view } => {
                     self.views.insert(author, view);
                 }
+                // Asked for only while a joiner fetches (share::Fetch).
+                Event::Image(_) => {}
                 Event::Role { author, role } => {
                     if author == self.client.author() {
                         self.role = Some(role);

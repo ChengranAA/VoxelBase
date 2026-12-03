@@ -74,6 +74,9 @@ pub enum Event {
         author: u32,
         view: ViewWire,
     },
+    /// On a share: its image (None: it shares none). Answer to
+    /// [`SyncClient::ask_image`].
+    Image(Option<Box<crate::protocol::ImageWire>>),
     /// Someone's role changed (ours included).
     Role {
         author: u32,
@@ -171,6 +174,8 @@ struct Shared {
     keys: HashMap<u32, PublicKey>,
     /// The last op whose place in the history hash we know.
     chain: Option<(u64, [u8; 32])>,
+    /// Image bricks that came in (a share's image, S2d).
+    inbox: Arc<crate::image::Inbox>,
 }
 
 enum Cmd {
@@ -181,6 +186,8 @@ enum Cmd {
     Trust(PublicKey),
     Admit(PublicKey, Option<Role>),
     View(ViewWire),
+    Image,
+    Bricks(u32, Vec<[u32; 3]>),
 }
 
 pub struct SyncClient {
@@ -209,6 +216,7 @@ impl SyncClient {
             head: 0,
             keys: HashMap::new(),
             chain: None,
+            inbox: Default::default(),
         }));
         let (event_tx, events) = mpsc::channel::<Event>();
         let (cmd, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<Cmd>();
@@ -277,6 +285,29 @@ impl SyncClient {
     }
 
     /// Share where we look, for followers (dropped while offline).
+    /// On a share: ask for its image ([`Event::Image`] answers).
+    pub fn ask_image(&self) {
+        let _ = self.cmd.send(Cmd::Image);
+    }
+
+    /// The image `wire` describes, read brick by brick over this
+    /// connection as it is needed (S2d).
+    pub fn remote_image(&self, wire: &crate::protocol::ImageWire) -> crate::image::RemoteImage {
+        let inbox = self.shared.lock().unwrap().inbox.clone();
+        // Weak: the image may outlive the connection (the client's thread
+        // ends when the client is dropped; reads then come back empty).
+        let cmd = self.cmd.downgrade();
+        crate::image::RemoteImage::new(
+            wire,
+            inbox,
+            Box::new(move |level, coords| {
+                if let Some(cmd) = cmd.upgrade() {
+                    let _ = cmd.send(Cmd::Bricks(level, coords));
+                }
+            }),
+        )
+    }
+
     pub fn send_view(&self, view: ViewWire) {
         let _ = self.cmd.send(Cmd::View(view));
     }
@@ -628,6 +659,12 @@ async fn connected(
                 Some(Cmd::Admit(key, role)) => {
                     put(&mut sink, &ClientMsg::Admit { key, role }).await?;
                 }
+                Some(Cmd::Image) => {
+                    put(&mut sink, &ClientMsg::Image).await?;
+                }
+                Some(Cmd::Bricks(level, coords)) => {
+                    put(&mut sink, &ClientMsg::Bricks { level, coords }).await?;
+                }
             },
             m = stream.recv() => match m {
                 Some(Ok(b)) => {
@@ -662,6 +699,12 @@ async fn connected(
                         Ok(ServerMsg::KnockGone { key }) => Event::KnockGone { key },
                         Ok(ServerMsg::Role { author, role }) => Event::Role { author, role },
                         Ok(ServerMsg::View { author, view }) => Event::View { author, view },
+                        Ok(ServerMsg::Image(w)) => Event::Image(w),
+                        Ok(ServerMsg::Brick { level, coord, data }) => {
+                            let inbox = shared.lock().unwrap().inbox.clone();
+                            inbox.put(level, coord, data);
+                            continue;
+                        }
                         Ok(ServerMsg::Refused) => return Ok(Stop::Refused),
                         Ok(ServerMsg::Waiting) => continue,
                         Ok(ServerMsg::PeerLeft { author }) => Event::PeerLeft { author },

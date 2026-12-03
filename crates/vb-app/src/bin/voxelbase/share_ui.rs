@@ -93,12 +93,14 @@ impl VoxelBase {
                     if let Some(n) = &mut this.nearby {
                         changed |= n.poll();
                     }
+                    changed |= this.poll_fetch(cx);
                     if changed {
                         this.dirty = true;
                         cx.notify();
                     }
                     let needed = this.share.is_some()
                         || this.joined.is_some()
+                        || this.fetching.is_some()
                         || this.nearby.is_some();
                     if !needed {
                         this.pumping = false;
@@ -135,7 +137,8 @@ impl VoxelBase {
         };
         let subject = self.breadcrumb_parts().pop().unwrap_or_default();
         let name = self.my_name.clone();
-        let result = vb_app::share::Sharing::start(&name, &subject).and_then(|share| {
+        let result = vb_app::share::Sharing::start(&name, &subject, source.clone(), &self.viewer)
+            .and_then(|share| {
             let opts = share.own_session(&name);
             Session::start(&opts, &*source, &mut self.viewer).map(|s| (share, s))
         });
@@ -154,7 +157,24 @@ impl VoxelBase {
     }
 
     fn join_share(&mut self, share: vb_app::share::Share, cx: &mut Context<Self>) {
-        let Some(source) = self.image_source.clone() else {
+        // The same data open here: join with it. Otherwise knock, then
+        // take the sharer's image (S2d).
+        let Some(source) = self
+            .image_source
+            .clone()
+            .filter(|s| vb_sync::room_id(&**s, &self.viewer.seg.labels) == share.room)
+        else {
+            match vb_app::share::Fetch::start(&share, &self.my_name) {
+                Ok(f) => {
+                    self.fetching = Some((f, share.name.clone()));
+                    self.nearby = None;
+                    self.nearby_open = false;
+                    self.share_error = None;
+                    self.ensure_pump(cx);
+                }
+                Err(e) => self.share_error = Some(e),
+            }
+            cx.notify();
             return;
         };
         let Some(mut opts) = vb_app::share::join_options(&share, &self.my_name) else {
@@ -177,8 +197,65 @@ impl VoxelBase {
         cx.notify();
     }
 
+    /// Knocking, then fetching: when the image is here, open it as the
+    /// document with the session that fetched it.
+    fn poll_fetch(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((f, _)) = &mut self.fetching else {
+            return false;
+        };
+        let knocking = f.knocking.clone();
+        match f.poll() {
+            vb_app::share::Fetched::Waiting => f.knocking != knocking,
+            vb_app::share::Fetched::Failed(e) => {
+                self.fetching = None;
+                self.share_error = Some(e);
+                true
+            }
+            vb_app::share::Fetched::Ready(j) => {
+                let who = self.fetching.take().map(|f| f.1).unwrap_or_default();
+                let j = *j;
+                // Not the lab server's: this image's session is the share's.
+                let lab = self.session_opts.take();
+                self.remote_title = Some(j.name);
+                self.install_document(j.opened, None, false, cx);
+                self.session_opts = lab;
+                self.session = Some(j.session);
+                self.joined = Some(who);
+                self.dirty = true;
+                true
+            }
+        }
+    }
+
+    /// While knocking on (or fetching from) a share whose file is not here.
+    pub(crate) fn fetch_body(&self, cx: &mut Context<Self>) -> Div {
+        let who = self.fetching.as_ref().map(|f| f.1.clone()).unwrap_or_default();
+        let card = match self.fetching.as_ref().and_then(|f| f.0.knocking.clone()) {
+            Some(code) => self.wait_card(code, who, cx),
+            None => Self::notice_card()
+                .child(ui::mono(self.tr("CONNECTING · 正在连接", "CONNECTING"), 9.0).text_color(c(TEXT_3)))
+                .child(
+                    ui::prose(if vb_app::i18n::english() {
+                        format!("Reaching {who}; the image comes from their device.")
+                    } else {
+                        format!("正在连 {who}，影像从对方那边传过来。")
+                    })
+                    .text_size(px(12.0))
+                    .text_color(c(TEXT)),
+                )
+                .child(
+                    div().flex().justify_end().child(
+                        self.small_button("fetch-leave", self.tr("不等了", "Give up"), false)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.end_share(cx))),
+                    ),
+                ),
+        };
+        div().px(px(14.0)).pb(px(12.0)).child(card)
+    }
+
     /// Stop sharing, or leave the share joined.
     pub(crate) fn end_share(&mut self, cx: &mut Context<Self>) {
+        self.fetching = None;
         if self.share.is_some() || self.joined.is_some() {
             self.session = None;
             self.viewer.peers.clear();
@@ -263,7 +340,6 @@ impl VoxelBase {
                 .text_color(c(TEXT_4)),
             );
         }
-        let can = self.image_source.is_some() && !self.idle();
         for (i, s) in shares.into_iter().enumerate() {
             let label = format!("{} · {}", s.name, s.subject);
             let share = s.clone();
@@ -280,22 +356,20 @@ impl VoxelBase {
                 )
                 .child(
                     ui::mono(self.tr("敲门 ›", "Knock ›"), 10.0)
-                        .text_color(c(if can { TEXT_2 } else { 0x585A5A })),
+                        .text_color(c(TEXT_2)),
                 );
-            list = list.child(if can {
+            list = list.child(
                 r.cursor_pointer()
                     .hover(|st| st.bg(line(0.06)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.join_share(share.clone(), cx)
-                    }))
-            } else {
-                r
-            });
+                    })),
+            );
         }
         list.child(
             ui::prose(self.tr(
-                "先打开同一个文件再敲门：现在只能一起看两边都有的数据。",
-                "Open the same file first, then knock: for now only data both sides have can be shared.",
+                "没有这个文件也能敲门：进去后影像从对方那边传过来，看到哪里传哪里。",
+                "No need to have the file: once in, the image comes from their device as you look.",
             ))
             .pt(px(8.0))
             .text_size(px(11.0))
@@ -411,7 +485,12 @@ impl VoxelBase {
         let s = self.session.as_ref()?;
         let code = s.knocking.clone()?;
         let who = self.joined.clone().unwrap_or_default();
-        Some(
+        Some(self.wait_card(code, who, cx))
+    }
+
+    /// KNOCKING: whom we wait for and the code to compare.
+    fn wait_card(&self, code: String, who: String, cx: &mut Context<Self>) -> Div {
+        {
             Self::notice_card()
                 .child(ui::mono(self.tr("KNOCKING · 等对方让你进", "KNOCKING"), 9.0).text_color(c(TEXT_3)))
                 .child(
@@ -444,8 +523,8 @@ impl VoxelBase {
                         self.small_button("knocking-leave", self.tr("不等了", "Give up"), false)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.end_share(cx))),
                     ),
-                ),
-        )
+                )
+        }
     }
 
     /// The role word at the end of a person's row: the sharer clicks it

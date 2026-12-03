@@ -17,7 +17,7 @@ use vb_seg::{OpId, StrokeOp};
 use crate::identity::{DeviceKey, PublicKey};
 
 /// Bump when messages change incompatibly.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 
 /// What a person in a room may do (board ShareRoles 03). On a server
 /// without a gate everyone may edit; on a share the sharer gives each
@@ -321,6 +321,39 @@ pub enum ClientMsg {
         key: PublicKey,
         role: Option<Role>,
     },
+    /// On a share: ask for the shared image (its geometry, the labels and
+    /// label table at share start), so a device without the file can
+    /// open it. Answered with `ServerMsg::Image`.
+    Image,
+    /// On a share: ask for image bricks of one pyramid level; each comes
+    /// back as its own `ServerMsg::Brick`.
+    Bricks { level: u32, coords: Vec<[u32; 3]> },
+}
+
+/// What a share tells a joiner about its image (board ShareFlow 05:
+/// voxels travel on demand, labels as they were when the share began;
+/// no patient details and no paths).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImageWire {
+    /// The file's name, for the joiner's title (no folders).
+    pub name: String,
+    pub dims: [u32; 3],
+    pub affine: [[f64; 4]; 4],
+    /// Pyramid levels (level 0 is full resolution).
+    pub levels: u32,
+    /// The sharer's display window.
+    pub window: (f32, f32),
+    /// The labels when the share began: non-empty bricks.
+    pub labels: Vec<LabelBrick>,
+    /// The label table, ITK-SNAP text.
+    pub table: String,
+}
+
+/// One label brick (x fastest), run-length coded as (label, run).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabelBrick {
+    pub coord: [u32; 3],
+    pub runs: Vec<(u16, u32)>,
 }
 
 /// What a follower copies: the crosshair (which picks the slices), the
@@ -414,6 +447,14 @@ pub enum ServerMsg {
         author: u32,
     },
     Error(String),
+    /// Reply to `ClientMsg::Image` (None: this room shares no image).
+    Image(Option<Box<ImageWire>>),
+    /// One brick of the shared image (x fastest, zero outside it).
+    Brick {
+        level: u32,
+        coord: [u32; 3],
+        data: Vec<f32>,
+    },
 }
 
 pub fn encode<T: Serialize>(msg: &T) -> Vec<u8> {

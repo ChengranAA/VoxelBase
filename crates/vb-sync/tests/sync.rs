@@ -947,3 +947,70 @@ fn a_lab_server_has_no_gate() {
         vb_sync::Role::Edit
     );
 }
+
+/// A small image whose voxels say where they are.
+struct Ramp(vb_core::Dims);
+
+impl vb_core::BrickSource for Ramp {
+    fn level_count(&self) -> u32 {
+        2
+    }
+    fn base_dims(&self) -> vb_core::Dims {
+        self.0
+    }
+    fn base_affine(&self) -> vb_core::Affine {
+        vb_core::Affine::from_spacing([1.0, 1.0, 2.0])
+    }
+    fn brick(&self, level: u32, c: vb_core::BrickCoord) -> Arc<[f32]> {
+        let o = c.origin();
+        let s = vb_core::BRICK_SIZE;
+        (0..vb_core::BRICK_VOXELS as u32)
+            .map(|i| {
+                let v = [o[0] + i % s, o[1] + (i / s) % s, o[2] + i / (s * s)];
+                (level * 1000 + v[0] + 100 * v[1] + 10000 * v[2]) as f32
+            })
+            .collect::<Vec<_>>()
+            .into()
+    }
+}
+
+#[test]
+fn a_share_serves_its_image_to_those_let_in() {
+    use vb_core::{BrickCoord, BrickSource, IntensitySource};
+    use vb_sync::Role;
+    let server = ServerHandle::spawn_share("127.0.0.1:0", DeviceKey::test_device(1)).unwrap();
+    let dims = vb_core::Dims([40, 33, 5]);
+    let mut labels = vb_core::Volume::filled(dims, vb_core::Affine::from_spacing([1.0; 3]), 0u16);
+    labels.set([39, 32, 4], 7);
+    let image: Arc<dyn BrickSource> = Arc::new(Ramp(dims));
+    server.offer(
+        "01",
+        vb_sync::Offer::new("t1.nii.gz", image.clone(), (0.0, 9.0), &labels, "x".into()),
+    );
+    let url = server.url();
+    let a = SyncClient::start(ClientOptions::new(&url, "01", "ana", key(1)), [], Vec::new());
+    wait_for(&a, |e| matches!(e, Event::Online { .. }).then_some(()));
+    let b = SyncClient::start(ClientOptions::new(&url, "01", "ben", key(2)), [], Vec::new());
+    let who = wait_for(&a, |e| match e {
+        Event::Knock { key, .. } => Some(key),
+        _ => None,
+    });
+    a.admit(who, Some(Role::Follow));
+    wait_for(&b, |e| matches!(e, Event::Online { .. }).then_some(()));
+
+    b.ask_image();
+    let wire = wait_for(&b, |e| match e {
+        Event::Image(w) => Some(w.expect("the room shares an image")),
+        _ => None,
+    });
+    assert_eq!((wire.name.as_str(), wire.dims, wire.levels), ("t1.nii.gz", dims.0, 2));
+    assert_eq!(vb_sync::image::labels_volume(&wire).data, labels.data);
+
+    let remote = b.remote_image(&wire);
+    assert!(remote.fetch_level(1, Duration::from_secs(10)));
+    for c in [[0, 0, 0], [1, 1, 0]] {
+        assert_eq!(remote.brick(0, BrickCoord(c)), image.brick(0, BrickCoord(c)));
+    }
+    assert_eq!(remote.value([39, 32, 4]), 39.0 + 3200.0 + 40000.0);
+    assert_eq!(remote.base_affine(), image.base_affine());
+}

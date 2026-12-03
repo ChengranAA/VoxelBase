@@ -1155,6 +1155,10 @@ impl VoxelBase {
             })
             .map_or(title, |s| s.title.clone());
         self.geometry = geometry;
+        // Opened from a share: the sharer's file name.
+        if let Some(t) = self.remote_title.take() {
+            self.title = t;
+        }
         let _ = frames;
         self.refresh_file_info();
         // GPU images of the old file are dropped at the next frame.

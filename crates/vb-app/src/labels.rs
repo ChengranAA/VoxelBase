@@ -169,9 +169,15 @@ impl Viewer {
     /// sent, and any shared change wins over it).
     pub fn load_initial_label_table(&mut self, path: &Path) -> Result<usize, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let entries = LabelTable::parse_itksnap(&text)
-            .or_else(|e| LabelTable::parse_freesurfer(&text).map_err(|_| e))
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        self.load_initial_label_text(&text)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// The same from a table's text (ITK-SNAP or FreeSurfer).
+    pub fn load_initial_label_text(&mut self, text: &str) -> Result<usize, String> {
+        let entries = LabelTable::parse_itksnap(text)
+            .or_else(|e| LabelTable::parse_freesurfer(text).map_err(|_| e))
+            .map_err(|e| e.to_string())?;
         let n = entries.len();
         for (id, info) in entries {
             self.seg.table.set_initial(id, info);

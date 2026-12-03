@@ -31,6 +31,8 @@ pub struct Announce {
     pub key: PublicKey,
     /// The embedded server's port (QUIC and TCP).
     pub port: u16,
+    /// The room shared (a joiner without the file joins it by this).
+    pub room: String,
 }
 
 /// A share heard on the network.
@@ -40,6 +42,8 @@ pub struct Share {
     pub subject: String,
     pub author: u32,
     pub key: PublicKey,
+    /// The room shared.
+    pub room: String,
     /// Where it answers (IPv4 first, loopback last).
     pub addrs: Vec<SocketAddr>,
 }
@@ -82,6 +86,7 @@ impl Advertiser {
             ("a", a.author.to_string()),
             ("k", hex(&a.key)),
             ("v", PROTOCOL.to_string()),
+            ("r", a.room.clone()),
         ];
         let info = ServiceInfo::new(SERVICE, &instance, &host, "", a.port, &props[..])
             .map_err(|e| e.to_string())?
@@ -148,6 +153,7 @@ impl Nearby {
                         subject: get("s").unwrap_or_default(),
                         author: get("a").and_then(|a| a.parse().ok()).unwrap_or(0),
                         key,
+                        room: get("r").unwrap_or_default(),
                         addrs: ips
                             .into_iter()
                             .map(|ip| SocketAddr::new(ip, port))
@@ -203,6 +209,7 @@ mod tests {
             author: 9,
             key,
             port: 7999,
+            room: "0123abcd".into(),
         })
         .unwrap();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(8);

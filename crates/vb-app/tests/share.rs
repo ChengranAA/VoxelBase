@@ -16,6 +16,10 @@ fn open() -> (Arc<MemoryPyramid>, Viewer) {
     (p.clone(), Viewer::with_source(p, window, Some(lab)))
 }
 
+/// The tests share one process-wide settings directory (this device's
+/// key lives there): one at a time.
+static CONFIG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn settle(
     a: (&mut Session, &mut Viewer),
     b: (&mut Session, &mut Viewer),
@@ -36,12 +40,13 @@ fn settle(
 #[test]
 fn a_colleague_joins_a_share_and_sees_the_sharers_strokes() {
     // This device's key goes to a scratch settings directory, not the keychain.
+    let _one = CONFIG.lock().unwrap_or_else(|e| e.into_inner());
     let root = std::env::temp_dir().join(format!("vb-share-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     unsafe { std::env::set_var("VOXELBASE_CONFIG", root.join("config")) };
 
-    let share = Sharing::start("陈", "SUB-07").unwrap();
     let (src_a, mut va) = open();
+    let share = Sharing::start("陈", "SUB-07", src_a.clone(), &va).unwrap();
     let mut own = share.own_session("陈");
     own.journal_dir = Some(root.join("a"));
     let mut sa = Session::start(&own, &*src_a, &mut va).unwrap();
@@ -107,4 +112,70 @@ fn a_colleague_joins_a_share_and_sees_the_sharers_strokes() {
     // Nothing about this share was written to the list of known servers.
     assert!(vb_app::known_server_list().is_empty());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_colleague_without_the_file_gets_it_from_the_sharer() {
+    use vb_core::{BrickCoord, BrickSource};
+    let _one = CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+    let root = std::env::temp_dir().join(format!("vb-fetch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    unsafe { std::env::set_var("VOXELBASE_CONFIG", root.join("config")) };
+
+    let (src_a, mut va) = open();
+    let share = Sharing::start("陈", "SUB-07", src_a.clone(), &va).unwrap();
+    let mut own = share.own_session("陈");
+    own.journal_dir = Some(root.join("a"));
+    let mut sa = Session::start(&own, &*src_a, &mut va).unwrap();
+
+    // What the network announced, as the colleague heard it.
+    let heard = vb_app::share::Share {
+        name: "陈".into(),
+        subject: "SUB-07".into(),
+        author: 0,
+        key: own.server_key.unwrap(),
+        room: vb_sync::room_id(&*src_a, &va.seg.labels),
+        addrs: vec![format!("127.0.0.1:{}", share.port()).parse().unwrap()],
+    };
+    let mut fetch = vb_app::share::Fetch::with_key(
+        &heard,
+        "李",
+        Some(Arc::new(vb_sync::DeviceKey::test_device(2))),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let joined = loop {
+        sa.pump(&mut va);
+        match fetch.poll() {
+            vb_app::share::Fetched::Ready(j) => break *j,
+            vb_app::share::Fetched::Failed(e) => panic!("{e}"),
+            vb_app::share::Fetched::Waiting => {}
+        }
+        // Both screens show the code: the sharer lets it in.
+        if let (Some(k), Some(code)) = (sa.knocks.first().cloned(), fetch.knocking.clone()) {
+            assert_eq!(k.code, code);
+            sa.admit(k.key, Some(vb_sync::Role::Edit));
+        }
+        assert!(Instant::now() < deadline, "the image did not come");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(joined.name, "SUB-07");
+    let vol = &joined.opened.source;
+    assert_eq!(vol.base_dims(), src_a.base_dims());
+    let c = BrickCoord([2, 2, 2]);
+    assert_eq!(vol.brick(0, c), src_a.brick(0, c), "voxels come on demand");
+    let mut vb = joined.opened.viewer;
+    let mut sb = joined.session;
+    let probe = [60, 70, 50];
+    assert_eq!(vb.seg.labels.get(probe), va.seg.labels.get(probe), "labels as shared");
+
+    // Then it is an ordinary share: the sharer's stroke reaches it.
+    let l = Layout::new(1200, 900);
+    va.edit.tool = Tool::Paint(BrushKind::Sphere);
+    va.edit.label = 7;
+    va.pointer_down(&l, 300.0, 280.0, Button::Primary);
+    va.pointer_up().unwrap();
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |_, va, _, vb| {
+        va.seg.labels.to_dense().data == vb.seg.labels.to_dense().data
+    });
 }
