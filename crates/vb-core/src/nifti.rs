@@ -554,10 +554,107 @@ element!(i16, DataType::I16);
 element!(u16, DataType::U16);
 element!(f32, DataType::F32);
 
+/// What space a file's transforms say they are in: the NIfTI qform and
+/// sform codes (1 scanner, 2 aligned, 3 Talairach, 4 MNI, 5 template).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Forms {
+    pub qform: i32,
+    pub sform: i32,
+}
+
+impl Default for Forms {
+    /// Nothing known: the affine is the scanner's, sform only.
+    fn default() -> Forms {
+        Forms { qform: 0, sform: 1 }
+    }
+}
+
+impl Forms {
+    /// The codes of the file at `path`, when its header reads.
+    pub fn of(path: impl AsRef<Path>) -> Option<Forms> {
+        let h = read_header(path).ok()?;
+        Some(Forms {
+            qform: h.qform_code,
+            sform: h.sform_code,
+        })
+    }
+}
+
 /// Write a 3D volume as NIfTI-1 with optional gzip or Zstandard compression.
-/// Both sform and qform-less: sform carries the affine.
+/// The sform carries the affine, as scanner coordinates.
 pub fn write_volume<T: NiftiElement>(path: impl AsRef<Path>, vol: &Volume<T>) -> Result<()> {
-    write_frames(path, &[vol], 1.0)
+    write_frames(path, &[vol], 1.0, Forms::default())
+}
+
+/// Write a 3D volume keeping the space its source said it was in (an edit
+/// on the same grid, issue #14): the sform with the source's code (its
+/// qform's, when it had only that), and the qform too, with its code, when
+/// the affine is a rotation and scaling; else the qform is left unset
+/// rather than saying a space it does not hold.
+pub fn write_volume_in<T: NiftiElement>(path: impl AsRef<Path>, vol: &Volume<T>, forms: Forms) -> Result<()> {
+    write_frames(path, &[vol], 1.0, forms)
+}
+
+/// The quaternion of `a` (b, c, d), its offset and qfac, when its 3×3 part
+/// is a rotation times spacing (NIfTI's qform can hold nothing else).
+fn quatern_of(a: &Affine) -> Option<([f64; 3], [f64; 3], f64)> {
+    let sp = a.spacing();
+    if sp.iter().any(|s| *s <= 0.0) {
+        return None;
+    }
+    let mut r: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| a.0[i][j] / sp[j]));
+    let det = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1])
+        - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
+        + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
+    let qfac = if det < 0.0 { -1.0 } else { 1.0 };
+    for row in &mut r {
+        row[2] *= qfac;
+    }
+    for i in 0..3 {
+        for j in 0..3 {
+            let dot: f64 = (0..3).map(|k| r[k][i] * r[k][j]).sum();
+            if (dot - if i == j { 1.0 } else { 0.0 }).abs() > 1e-4 {
+                return None;
+            }
+        }
+    }
+    let (r11, r12, r13) = (r[0][0], r[0][1], r[0][2]);
+    let (r21, r22, r23) = (r[1][0], r[1][1], r[1][2]);
+    let (r31, r32, r33) = (r[2][0], r[2][1], r[2][2]);
+    let t = r11 + r22 + r33 + 1.0;
+    let (mut qa, mut b, mut c, mut d);
+    if t > 0.5 {
+        qa = 0.5 * t.sqrt();
+        b = 0.25 * (r32 - r23) / qa;
+        c = 0.25 * (r13 - r31) / qa;
+        d = 0.25 * (r21 - r12) / qa;
+    } else {
+        let xd = 1.0 + r11 - (r22 + r33);
+        let yd = 1.0 + r22 - (r11 + r33);
+        let zd = 1.0 + r33 - (r11 + r22);
+        if xd > 1.0 {
+            b = 0.5 * xd.sqrt();
+            c = 0.25 * (r12 + r21) / b;
+            d = 0.25 * (r13 + r31) / b;
+            qa = 0.25 * (r32 - r23) / b;
+        } else if yd > 1.0 {
+            c = 0.5 * yd.sqrt();
+            b = 0.25 * (r12 + r21) / c;
+            d = 0.25 * (r23 + r32) / c;
+            qa = 0.25 * (r13 - r31) / c;
+        } else {
+            d = 0.5 * zd.sqrt();
+            b = 0.25 * (r13 + r31) / d;
+            c = 0.25 * (r23 + r32) / d;
+            qa = 0.25 * (r21 - r12) / d;
+        }
+        if qa < 0.0 {
+            (b, c, d) = (-b, -c, -d);
+            qa = -qa;
+        }
+    }
+    let _ = qa;
+    Some(([b, c, d], [a.0[0][3], a.0[1][3], a.0[2][3]], qfac))
 }
 
 /// Write a 4D series (frames on one grid, `tr` seconds apart).
@@ -567,13 +664,14 @@ pub fn write_series<T: NiftiElement>(
     tr: f64,
 ) -> Result<()> {
     let refs: Vec<&Volume<T>> = frames.iter().collect();
-    write_frames(path, &refs, tr)
+    write_frames(path, &refs, tr, Forms::default())
 }
 
 fn write_frames<T: NiftiElement>(
     path: impl AsRef<Path>,
     frames: &[&Volume<T>],
     tr: f64,
+    forms: Forms,
 ) -> Result<()> {
     let path = path.as_ref();
     let vol = frames[0];
@@ -621,7 +719,20 @@ fn write_frames<T: NiftiElement>(
     put(&mut h, 108, &352f32.to_le_bytes());
     put(&mut h, 112, &1f32.to_le_bytes());
     put(&mut h, 123, &[2u8 | 8]); // xyzt_units: mm, s
-    put(&mut h, 254, &1i16.to_le_bytes()); // sform_code: scanner
+    // The sform carries the affine, in the space its source said (its
+    // qform's code when it had only that); the qform, with its code, only
+    // where it can hold the same affine.
+    let scode = if forms.sform > 0 { forms.sform } else if forms.qform > 0 { forms.qform } else { 1 };
+    put(&mut h, 254, &(scode as i16).to_le_bytes());
+    if forms.qform > 0
+        && let Some((q, off, qfac)) = quatern_of(&vol.affine)
+    {
+        put(&mut h, 252, &(forms.qform as i16).to_le_bytes());
+        put(&mut h, 76, &(qfac as f32).to_le_bytes());
+        for (i, v) in q.iter().chain(off.iter()).enumerate() {
+            put(&mut h, 256 + 4 * i, &(*v as f32).to_le_bytes());
+        }
+    }
     for r in 0..3 {
         for c in 0..4 {
             put(
@@ -676,6 +787,41 @@ mod tests {
         affine.0[0][3] = -100.0;
         let data = (0..dims.len()).map(|i| i as f32 * 0.5).collect();
         Volume { dims, affine, data }
+    }
+
+    #[test]
+    fn an_edit_keeps_its_space() {
+        // Issue #14: an MNI file (sform 4, qform 4) saved again stays MNI,
+        // and its qform alone gives the same affine.
+        let mut v = sample();
+        // A rotation about z and an LR flip, as real headers have.
+        let (cz, sz) = (0.3f64.cos(), 0.3f64.sin());
+        v.affine.0[0][0] = -0.8 * cz;
+        v.affine.0[0][1] = -0.8 * sz;
+        v.affine.0[1][0] = -0.8 * sz;
+        v.affine.0[1][1] = 0.8 * cz;
+        let p = tmp("mni.nii");
+        write_volume_in(&p, &v, Forms { qform: 4, sform: 4 }).unwrap();
+        let h = read_header(&p).unwrap();
+        assert_eq!((h.qform_code, h.sform_code), (4, 4));
+        let mut bytes = std::fs::read(&p).unwrap();
+        bytes[254..256].copy_from_slice(&0i16.to_le_bytes());
+        std::fs::write(&p, &bytes).unwrap();
+        let q = read_header(&p).unwrap().affine;
+        for r in 0..3 {
+            for c in 0..4 {
+                assert!((q.0[r][c] - v.affine.0[r][c]).abs() < 1e-4, "{r},{c}: {:?} vs {:?}", q.0, v.affine.0);
+            }
+        }
+        // Only an sform said MNI: the qform stays unset.
+        write_volume_in(&p, &v, Forms { qform: 0, sform: 4 }).unwrap();
+        let h = read_header(&p).unwrap();
+        assert_eq!((h.qform_code, h.sform_code), (0, 4));
+        // A shear has no qform: unset, not a wrong space.
+        v.affine.0[0][1] += 0.3;
+        write_volume_in(&p, &v, Forms { qform: 4, sform: 4 }).unwrap();
+        let h = read_header(&p).unwrap();
+        assert_eq!((h.qform_code, h.sform_code), (0, 4));
     }
 
     #[test]

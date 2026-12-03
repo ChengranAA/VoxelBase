@@ -1338,9 +1338,10 @@ impl VoxelBase {
             self.show_toast(format!("{prefix}: {e}"), false, cx);
             return;
         }
+        let forms = vb_app::forms_for(self.labels_path.as_deref(), self.image_path.as_deref());
         let result = self
             .viewer
-            .save_labels(&self.save_path)
+            .save_labels(&self.save_path, forms)
             .map_err(|e| e.to_string())
             .and_then(|()| {
                 self.viewer

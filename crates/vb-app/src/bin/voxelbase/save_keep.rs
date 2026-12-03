@@ -185,7 +185,8 @@ impl VoxelBase {
             }
             vb_app::files::ensure_derivative_description(&p.save_path)
                 .map_err(|e| e.to_string())?;
-            vb_core::nifti::write_volume(&p.save_path, &p.seg.labels.to_dense())
+            let forms = vb_app::forms_for(p.labels_path.as_deref(), Some(image));
+            vb_core::nifti::write_volume_in(&p.save_path, &p.seg.labels.to_dense(), forms)
                 .map_err(|e| e.to_string())?;
             std::fs::write(
                 vb_app::label_table_path(&p.save_path),

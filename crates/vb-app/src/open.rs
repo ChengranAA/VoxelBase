@@ -97,29 +97,16 @@ pub fn open_entry(
         }
         let mut used = None;
         let segmentation = labels.and_then(|p| match vb_core::nifti::read_labels(p) {
-            Ok(label)
-                if label.dims == image.dims
-                    && label
-                        .affine
-                        .0
-                        .iter()
-                        .flatten()
-                        .zip(image.affine.0.iter().flatten())
-                        .all(|(a, b)| (a - b).abs() < 1e-3) =>
-            {
-                used = Some(p.to_path_buf());
-                Some(label)
-            }
-            Ok(_) => {
-                warnings.push(
-                    crate::i18n::tr(
-                        "分割在另一个网格上，已跳过。",
-                        "Segmentation skipped because it is on another grid.",
-                    )
-                    .to_owned(),
-                );
-                None
-            }
+            Ok(label) => match fits(&label, image.dims, &image.affine) {
+                Ok(()) => {
+                    used = Some(p.to_path_buf());
+                    Some(label)
+                }
+                Err(e) => {
+                    warnings.push(e);
+                    None
+                }
+            },
             Err(e) => {
                 warnings.push(format!("{}: {e}", p.display()));
                 None
@@ -207,19 +194,22 @@ pub fn open(
         .map_err(|e| format!("{}: {e}", path.display()))?;
     progress(1.0);
     let store = Arc::new(store);
-    let dims = store.base().dims;
+    let (dims, affine) = (store.base().dims, store.base().affine);
     let mut warnings = Vec::new();
     let mut used = None;
     let lab = match labels {
+        // The same check as picking one in LAYERS (issue #13).
         Some(p) => match vb_core::nifti::read_labels(p) {
-            Ok(l) if l.dims == dims => {
-                used = Some(p.to_path_buf());
-                Some(l)
-            }
-            Ok(l) => {
-                warnings.push(grid_mismatch(l.dims.0, dims.0));
-                None
-            }
+            Ok(l) => match fits(&l, dims, &affine) {
+                Ok(()) => {
+                    used = Some(p.to_path_buf());
+                    Some(l)
+                }
+                Err(e) => {
+                    warnings.push(e);
+                    None
+                }
+            },
             Err(e) => {
                 warnings.push(format!("{}: {e}", p.display()));
                 None
@@ -257,17 +247,7 @@ fn load_label_table(viewer: &mut Viewer, used: Option<&Path>, warnings: &mut Vec
 pub fn load_labels_into(viewer: &mut Viewer, path: &Path) -> Result<Vec<String>, String> {
     let labels =
         vb_core::nifti::read_labels(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let (dims, affine) = (viewer.image.dims(), viewer.image.affine());
-    let same = labels
-        .affine
-        .0
-        .iter()
-        .flatten()
-        .zip(affine.0.iter().flatten())
-        .all(|(a, b)| (a - b).abs() < 1e-3);
-    if labels.dims != dims || !same {
-        return Err(grid_mismatch(labels.dims.0, dims.0));
-    }
+    fits(&labels, viewer.image.dims(), &viewer.image.affine())?;
     viewer.replace_labels(Some(labels))?;
     let mut warnings = Vec::new();
     load_label_table(viewer, Some(path), &mut warnings);
@@ -279,17 +259,7 @@ pub fn load_labels_into(viewer: &mut Viewer, path: &Path) -> Result<Vec<String>,
 pub fn swap_labels_shared(viewer: &mut Viewer, path: &Path) -> Result<usize, String> {
     let labels =
         vb_core::nifti::read_labels(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let affine = viewer.image.affine();
-    let same = labels
-        .affine
-        .0
-        .iter()
-        .flatten()
-        .zip(affine.0.iter().flatten())
-        .all(|(a, b)| (a - b).abs() < 1e-3);
-    if labels.dims != viewer.image.dims() || !same {
-        return Err(grid_mismatch(labels.dims.0, viewer.image.dims().0));
-    }
+    fits(&labels, viewer.image.dims(), &viewer.image.affine())?;
     let table = std::fs::read_to_string(crate::label_table_path(path)).ok();
     viewer.swap_labels_shared(&labels, table.as_deref())
 }
@@ -395,15 +365,18 @@ pub fn first_fitting(image: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
 fn labels_for(
     labels: Option<&Path>,
     dims: vb_core::Dims,
+    affine: &vb_core::Affine,
     warnings: &mut Vec<String>,
 ) -> (Option<vb_core::Volume<u16>>, Option<PathBuf>) {
     let Some(p) = labels else { return (None, None) };
     match vb_core::nifti::read_labels(p) {
-        Ok(l) if l.dims == dims => (Some(l), Some(p.to_path_buf())),
-        Ok(l) => {
-            warnings.push(grid_mismatch(l.dims.0, dims.0));
-            (None, None)
-        }
+        Ok(l) => match fits(&l, dims, affine) {
+            Ok(()) => (Some(l), Some(p.to_path_buf())),
+            Err(e) => {
+                warnings.push(e);
+                (None, None)
+            }
+        },
         Err(e) => {
             warnings.push(format!("{}: {e}", p.display()));
             (None, None)
@@ -430,7 +403,7 @@ fn series_document(
     labels: Option<&Path>,
     warnings: &mut Vec<String>,
 ) -> Opened {
-    let (lab, used) = labels_for(labels, series.dims, warnings);
+    let (lab, used) = labels_for(labels, series.dims, &series.affine, warnings);
     let window = crate::auto_window(&series.mean);
     let pyramid = Arc::new(MemoryPyramid::from_volume(series.mean.clone()));
     let mut viewer = Viewer::with_source(pyramid.clone(), window, lab);
@@ -453,14 +426,39 @@ fn series_document(
 }
 
 /// The warning when a segmentation does not fit its image.
-fn grid_mismatch(seg: [u32; 3], image: [u32; 3]) -> String {
-    if crate::i18n::english() {
-        format!(
-            "Segmentation grid {seg:?} does not match the image {image:?}; opened the image only"
-        )
-    } else {
-        format!("分割 {seg:?} 与图像 {image:?} 网格不一致，只打开了图像")
+/// Whether a segmentation sits on the image's grid: the same dimensions
+/// and the same voxel-to-world matrix (to 1e-3), at every way in (issue
+/// #13). The message says which differs, and by how much where it is the
+/// position.
+pub fn fits(labels: &vb_core::Volume<u16>, dims: vb_core::Dims, affine: &vb_core::Affine) -> Result<(), String> {
+    let (seg, image) = (labels.dims.0, dims.0);
+    if labels.dims != dims {
+        return Err(if crate::i18n::english() {
+            format!("Segmentation grid {seg:?} does not match the image {image:?}; opened the image only")
+        } else {
+            format!("分割 {seg:?} 与图像 {image:?} 网格不一致，只打开了图像")
+        });
     }
+    let worst = labels
+        .affine
+        .0
+        .iter()
+        .flatten()
+        .zip(affine.0.iter().flatten())
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f64, f64::max);
+    if worst >= 1e-3 {
+        let shift: Vec<f64> = (0..3).map(|r| labels.affine.0[r][3] - affine.0[r][3]).collect();
+        let at = format!("{:+.1}, {:+.1}, {:+.1} mm", shift[0], shift[1], shift[2]);
+        return Err(if crate::i18n::english() {
+            format!(
+                "The segmentation has the image's grid {seg:?} but sits elsewhere in space (origin {at}, or turned); opened the image only. Resample or register it onto the image first."
+            )
+        } else {
+            format!("分割与图像网格 {seg:?} 相同，但在空间里的位置不同（原点 {at}，或有旋转），只打开了图像。先把它重采样或配准到这张图像上。")
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -495,6 +493,16 @@ mod tests {
         let o = open(Some(&ip), Some(&good), Some(&cache), |_| {}).unwrap();
         assert_eq!(o.labels.as_deref(), Some(good.as_path()));
         assert!(o.warnings.is_empty());
+        // Issue #13: the same grid 12 mm to the side is refused at start
+        // too, and the message says it is the position.
+        let mut shifted = lab.clone();
+        shifted.affine.0[0][3] += 12.0;
+        let moved = dir.join("moved_dseg.nii.gz");
+        vb_core::nifti::write_volume(&moved, &shifted).unwrap();
+        let o = open(Some(&ip), Some(&moved), Some(&cache), |_| {}).unwrap();
+        assert!(o.labels.is_none());
+        assert_eq!(o.warnings.len(), 1);
+        assert!(o.warnings[0].contains("+12.0") && !o.warnings[0].contains("does not match"), "{}", o.warnings[0]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

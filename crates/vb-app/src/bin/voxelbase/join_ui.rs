@@ -596,9 +596,11 @@ impl VoxelBase {
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
             let Ok(Ok(Some(path))) = rx.await else { return };
             let _ = this.update(cx, |this: &mut VoxelBase, cx| {
+                let forms =
+                    vb_app::forms_for(this.labels_path.as_deref(), this.image_path.as_deref());
                 let done = this
                     .viewer
-                    .save_labels(&path)
+                    .save_labels(&path, forms)
                     .map_err(|e| e.to_string())
                     .and_then(|()| {
                         this.viewer

@@ -411,8 +411,13 @@ impl Viewer {
         true
     }
 
-    pub fn save_labels(&self, path: impl AsRef<Path>) -> Result<(), vb_core::nifti::NiftiError> {
-        vb_core::nifti::write_volume(path, &self.seg.labels.to_dense())
+    /// Save the labels in the space their source said (`forms`, issue #14).
+    pub fn save_labels(
+        &self,
+        path: impl AsRef<Path>,
+        forms: vb_core::nifti::Forms,
+    ) -> Result<(), vb_core::nifti::NiftiError> {
+        vb_core::nifti::write_volume_in(path, &self.seg.labels.to_dense(), forms)
     }
 
     /// Apply the active tool once at world point `w`. Returns whether the

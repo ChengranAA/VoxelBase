@@ -8,6 +8,16 @@ use vb_seg::{LabelDef, LabelInfo, LabelTable};
 
 use crate::viewer::Viewer;
 
+/// The space codes a saved segmentation keeps (issue #14): those of the
+/// segmentation it was loaded from, else of the image it is drawn on;
+/// scanner when neither says.
+pub fn forms_for(labels: Option<&Path>, image: Option<&Path>) -> vb_core::nifti::Forms {
+    labels
+        .and_then(vb_core::nifti::Forms::of)
+        .or_else(|| image.and_then(vb_core::nifti::Forms::of))
+        .unwrap_or_default()
+}
+
 /// Sidecar table next to a label image: `rim.nii.gz` → `rim.labels.txt`.
 pub fn label_table_path(labels: &Path) -> PathBuf {
     let name = labels
