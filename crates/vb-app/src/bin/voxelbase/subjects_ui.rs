@@ -145,6 +145,16 @@ impl VoxelBase {
                         .hover(|st| st.text_color(c_(TEXT))),
                 )
                 .child(state)
+                // A colleague's: a dot in their colour (ShareJoin J3).
+                .when(c.theirs.is_some(), |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .size(px(5.0))
+                            .rounded_full()
+                            .bg(c_(self.their_colour().unwrap_or(TEXT))),
+                    )
+                })
                 // A click makes it the focus (the image edited), a double
                 // click shows it alone in four views, ⌘-click takes it off
                 // (FilesPicks P5 A).

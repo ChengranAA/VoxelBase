@@ -124,8 +124,7 @@ impl VoxelBase {
     }
 
     /// The file open here came into the scope while the share went on in
-    /// the background: share it, the background one rests (its edits stay
-    /// kept).
+    /// the background: share it too.
     fn share_here(&mut self) {
         let (Some(sh), Some(p), Some(src)) = (
             self.share.as_mut(),
@@ -134,14 +133,13 @@ impl VoxelBase {
         ) else {
             return;
         };
-        if self.share_bg.is_none() || !sh.covers(&p) {
+        if self.session.is_some() || !sh.covers(&p) {
             return;
         }
         let room = sh.offer_file(&p, src.clone(), &self.viewer);
         let opts = sh.own_session(&self.my_name);
         if let Ok(s) = Session::start_in(&opts, Some(&room), &*src, &mut self.viewer) {
             sh.pin(&p);
-            self.share_bg = None;
             self.session = Some(s);
         }
     }
@@ -212,14 +210,22 @@ impl VoxelBase {
                 .map(|e| e.room.clone())
         };
         if !scope.entries.iter().any(|e| e.room == here) {
-            // No longer given (Z4): leave, and say so.
+            // No longer given (Z4): another of theirs if there is one,
+            // else leave; and say so.
             let who = self.joined.clone().unwrap_or_default();
-            self.end_share(cx);
+            let next = scope.entries.iter().find(|e| !e.room.is_empty()).map(|e| e.room.clone());
             let text = if vb_app::i18n::english() {
                 format!("{who} no longer shares this file.")
             } else {
                 format!("{who} 不再分享这个文件。")
             };
+            match next {
+                Some(room) => {
+                    self.their_target = self.their_cell(&room);
+                    self.go_room(room, cx);
+                }
+                None => self.end_share(cx),
+            }
             self.show_toast(text, true, cx);
             return true;
         }
@@ -244,12 +250,71 @@ impl VoxelBase {
         if self.session.as_ref().is_some_and(|s| s.room_name() == room) {
             return;
         }
+        if self.their_target.is_none() {
+            self.their_target = self.their_cell(&room);
+        }
         share.room = room;
         match vb_app::share::Fetch::start(&share, &self.my_name) {
             Ok(f) => self.fetching = Some((f, share.name.clone())),
             Err(e) => self.share_error = Some(e),
         }
         cx.notify();
+    }
+
+    /// As the sharer of a workspace: blocks kept since, asking whether
+    /// they go out too (ShareFlow 2 B). Nothing goes until “share”.
+    pub(crate) fn block_ask_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let sh = self.share.as_ref()?;
+        if sh.asking_files.is_empty() {
+            return None;
+        }
+        let en = vb_app::i18n::english();
+        let mut card = Self::notice_card().child(
+            ui::mono(self.tr("ALSO SHARE · 新留下的块", "ALSO SHARE · NEW BLOCKS"), 9.0)
+                .text_color(c(LIVE)),
+        );
+        card = card.child(
+            ui::prose(if en {
+                format!("{} do not have these yet.", self.others())
+            } else {
+                format!("{} 那边还没有这些。", self.others())
+            })
+            .text_size(px(12.0))
+            .text_color(c(TEXT)),
+        );
+        for (i, f) in sh.asking_files.iter().enumerate() {
+            let answer = |yes: bool| {
+                let path = f.path.clone();
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(sh) = &mut this.share {
+                        sh.answer_file(&path, yes);
+                    }
+                    cx.notify();
+                })
+            };
+            card = card.child(
+                div()
+                    .h(px(26.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        ui::mono(format!("{} · {}", f.name, size(f.bytes)), 11.0)
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_color(c(TEXT_2)),
+                    )
+                    .child(
+                        self.row_word(SharedString::from(format!("block-no-{i}")), self.tr("不", "No"), false)
+                            .on_click(answer(false)),
+                    )
+                    .child(
+                        self.row_word(SharedString::from(format!("block-yes-{i}")), self.tr("分享", "Share"), true)
+                            .on_click(answer(true)),
+                    ),
+            );
+        }
+        Some(card)
     }
 
     /// The 04 page's SCOPE rows (ShareScope 02): a word starts the share
@@ -358,61 +423,8 @@ impl VoxelBase {
             }
             return Some(d);
         }
-        self.joined.as_ref()?;
-        let s = self.session.as_ref()?;
-        let scope = s.scope.as_ref().filter(|sc| sc.entries.len() > 1)?;
-        let here = s.room_name().to_string();
-        let mut d = div().flex().flex_col().child(
-            ui::mono(
-                format!("{} · {}", scope.title.to_uppercase(), scope.entries.len()),
-                9.0,
-            )
-            .mt(px(6.0))
-            .mb(px(2.0))
-            .text_color(c(TEXT_4)),
-        );
-        let going = self.fetching.is_some();
-        for (i, e) in scope.entries.iter().enumerate() {
-            let on = e.room == here;
-            let wanted = self.want_entry.as_deref() == Some(e.name.as_str());
-            let right = if on {
-                self.tr("在这里", "Here").to_string()
-            } else if wanted || (going && e.room.is_empty()) {
-                "…".to_string()
-            } else {
-                size(e.bytes)
-            };
-            let r = row(SharedString::from(format!("scope-entry-{i}")))
-                .child(if on { ui::dot(c(TEXT), 7.0) } else { hollow() })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(ui::mono(e.name.clone(), 11.0).text_color(c(if on { TEXT } else { TEXT_3 }))),
-                )
-                .child(ui::mono(right, 10.0).text_color(c(TEXT_4)));
-            d = d.child(if on {
-                r
-            } else {
-                let (name, room) = (e.name.clone(), e.room.clone());
-                r.cursor_pointer()
-                    .hover(|s| s.bg(line(0.06)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if room.is_empty() {
-                            if let Some(s) = &this.session {
-                                s.ask_open(&name);
-                            }
-                            this.want_entry = Some(name.clone());
-                            cx.notify();
-                        } else {
-                            this.go_room(room.clone(), cx);
-                        }
-                    }))
-            });
-        }
-        Some(d)
+        // A colleague's view of the scope is WORKSPACE and FILES now
+        // (ShareJoin J1–J2), not a list here.
+        None
     }
 }

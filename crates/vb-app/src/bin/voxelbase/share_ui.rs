@@ -87,19 +87,30 @@ impl VoxelBase {
     pub(crate) fn share_session(&self) -> Option<&Session> {
         self.session
             .as_ref()
-            .or(self.share_bg.as_ref().map(|b| &b.session))
+            .or(self.share_bg.first().map(|b| &b.session))
     }
 
     pub(crate) fn share_session_mut(&mut self) -> Option<&mut Session> {
         match &mut self.session {
             Some(s) => Some(s),
-            None => self.share_bg.as_mut().map(|b| &mut b.session),
+            None => self.share_bg.first_mut().map(|b| &mut b.session),
         }
     }
 
     /// The viewer the share's people are on.
     pub(crate) fn share_viewer(&self) -> &Viewer {
-        self.share_bg.as_ref().map_or(&self.viewer, |b| &b.viewer)
+        match self.share_bg.first() {
+            Some(b) if self.session.is_none() => &b.viewer,
+            _ => &self.viewer,
+        }
+    }
+
+    /// Whether the file open here is one the share gives.
+    pub(crate) fn in_share(&self) -> bool {
+        self.share
+            .as_ref()
+            .zip(self.image_path.as_ref())
+            .is_some_and(|(sh, p)| sh.covers(p))
     }
 
     /// Run the collaboration pump while a share, a joined share or the
@@ -129,20 +140,37 @@ impl VoxelBase {
                     if let Some(n) = &mut this.nearby {
                         changed |= n.poll();
                     }
-                    // The shared file in the background (ShareScope Z1): its
-                    // session works on its kept segmentation.
-                    if let Some(bg) = &mut this.share_bg
-                        && let Some(p) = this.parked.get_mut(&bg.path)
-                    {
-                        std::mem::swap(&mut bg.viewer.seg, &mut p.seg);
-                        changed |= bg.session.pump(&mut bg.viewer);
-                        std::mem::swap(&mut bg.viewer.seg, &mut p.seg);
+                    // The shared files in the background (ShareScope Z1): each
+                    // session works on its kept segmentation, and tells its
+                    // followers which room we are in (or that we look
+                    // elsewhere).
+                    let here = this
+                        .in_share()
+                        .then(|| this.session.as_ref().map(|s| s.room_name().to_string()))
+                        .flatten();
+                    for bg in &mut this.share_bg {
+                        bg.session.away = here.is_none();
+                        bg.session.looking_at = here.clone();
+                        if let Some(p) = this.parked.get_mut(&bg.path) {
+                            std::mem::swap(&mut bg.viewer.seg, &mut p.seg);
+                            changed |= bg.session.pump(&mut bg.viewer);
+                            std::mem::swap(&mut bg.viewer.seg, &mut p.seg);
+                        }
                     }
-                    // Its layers are asked about while it is open.
-                    if let Some(sh) = &mut this.share
-                        && this.share_bg.is_none()
-                    {
-                        changed |= sh.notice(&this.viewer);
+                    // The open file's layers are asked about; a workspace
+                    // share asks about blocks newly kept (ShareFlow 2 B).
+                    if here.is_some() {
+                        let blocks = this.share.as_ref().and_then(|sh| {
+                            (sh.scope == vb_app::share::Scope::Workspace)
+                                .then(|| this.scope_files(sh.scope))
+                                .flatten()
+                        });
+                        if let Some(sh) = &mut this.share {
+                            changed |= sh.notice(&this.viewer);
+                            if let Some((_, files)) = blocks {
+                                changed |= sh.notice_blocks(files);
+                            }
+                        }
                     }
                     let news = this
                         .session
@@ -161,6 +189,7 @@ impl VoxelBase {
                         changed = true;
                     }
                     changed |= this.poll_scope(cx);
+                    changed |= this.poll_theirs(cx);
                     changed |= this.poll_fetch(cx);
                     if changed {
                         this.dirty = true;
@@ -287,24 +316,14 @@ impl VoxelBase {
             vb_app::share::Fetched::Ready(j) => {
                 let who = self.fetching.take().map(|f| f.1).unwrap_or_default();
                 let j = *j;
-                // Not the lab server's: this image's session is the share's.
-                let lab = self.session_opts.take();
-                // Another room of the same share (ShareScope Z2): still
-                // following whoever was followed.
-                let following = self.session.as_ref().and_then(|s| s.following);
-                let share = self.joined_share.take();
-                self.remote_title = Some(j.name);
-                self.install_document(j.opened, None, false, cx);
-                self.session_opts = lab;
-                self.joined_share = share;
-                let mut session = j.session;
-                if following.is_some() {
-                    session.follow(following);
+                // A block of theirs takes the focus; a file of a shared
+                // subject or folder goes into the browse slot (ShareJoin).
+                if let Some(id) = self.their_target.take() {
+                    self.nav.open_target = Some(super::desk::Target::Block(id));
+                } else if self.joined.is_some() {
+                    self.nav.open_target = Some(super::desk::Target::Browse);
                 }
-                self.session = Some(session);
-                self.remote = Some(j.remote);
-                self.joined = Some(who);
-                self.dirty = true;
+                self.enter_joined(j.opened, j.session, j.remote, j.name, who, cx);
                 true
             }
         }
@@ -339,7 +358,8 @@ impl VoxelBase {
     /// Stop sharing, or leave the share joined.
     pub(crate) fn end_share(&mut self, cx: &mut Context<Self>) {
         self.fetching = None;
-        self.share_bg = None;
+        self.share_bg.clear();
+        self.drop_theirs();
         if self.share.is_some() || self.joined.is_some() {
             self.session = None;
             self.viewer.peers.clear();
@@ -490,7 +510,7 @@ impl VoxelBase {
             })))
     }
 
-    fn notice_card() -> Div {
+    pub(super) fn notice_card() -> Div {
         div()
             .mb(px(8.0))
             .p(px(12.0))
@@ -758,7 +778,7 @@ impl VoxelBase {
     }
 
     /// The others in a share, by name (for the ask card).
-    fn others(&self) -> String {
+    pub(super) fn others(&self) -> String {
         let names: Vec<String> = self.viewer.peers.values().map(|p| p.name.clone()).collect();
         if names.is_empty() {
             self.tr("对方", "The others").to_string()
@@ -768,7 +788,7 @@ impl VoxelBase {
     }
 
     /// A word to click inside a list row.
-    fn row_word(&self, id: impl Into<gpui::ElementId>, label: &str, strong: bool) -> Stateful<Div> {
+    pub(super) fn row_word(&self, id: impl Into<gpui::ElementId>, label: &str, strong: bool) -> Stateful<Div> {
         ui::hit(id)
             .px(px(4.0))
             .cursor_pointer()

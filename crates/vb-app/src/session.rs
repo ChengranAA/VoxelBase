@@ -134,6 +134,9 @@ pub struct Session {
     pub followed_block: Option<String>,
     /// The room last handed to the app that way.
     asked_block: String,
+    /// As the sharer, in the background: the share's room actually
+    /// looked at (followers here go there, ShareScope Z2).
+    pub looking_at: Option<String>,
 }
 
 /// How long a follower glides to a new place.
@@ -396,6 +399,7 @@ impl Session {
             scope: None,
             followed_block: None,
             asked_block: String::new(),
+            looking_at: None,
         })
     }
 
@@ -461,6 +465,7 @@ impl Session {
             scope: None,
             followed_block: None,
             asked_block: String::new(),
+            looking_at: None,
         })
     }
 
@@ -630,7 +635,7 @@ impl Session {
         now.away = self.away;
         now.look = self.view_look.clone();
         if !self.away {
-            now.block = self.room.clone();
+            now.block = self.looking_at.clone().unwrap_or_else(|| self.room.clone());
         }
         if self.last_view.as_ref().is_none_or(|l| {
             !near(l, &now) || l.away != now.away || l.look != now.look || l.block != now.block

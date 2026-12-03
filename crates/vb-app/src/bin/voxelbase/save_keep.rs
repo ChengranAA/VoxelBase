@@ -197,7 +197,7 @@ impl VoxelBase {
             Ok(()) => {
                 let saved = p.save_path.clone();
                 // The shared file's segmentation stays: its session goes on.
-                if self.share_bg.as_ref().is_some_and(|b| b.path == image) {
+                if self.share_bg.iter().any(|b| b.path == image) {
                     p.saved_at = (p.seg.undo_depth(), p.seg.redo_depth());
                     p.saved_tip = p.seg.undo_tip();
                     p.saved_table = p.seg.table.clone();
@@ -232,7 +232,7 @@ impl VoxelBase {
         self.save_ui.drafted.remove(image);
         if self.image_path.as_deref() != Some(image) {
             // The shared file's edits are in the share too: they stay.
-            if self.share_bg.as_ref().is_none_or(|b| b.path != image) {
+            if !self.share_bg.iter().any(|b| b.path == image) {
                 self.parked.remove(image);
             }
             return;

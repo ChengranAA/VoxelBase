@@ -33,6 +33,8 @@ mod share_ui;
 mod follow_ui;
 #[path = "voxelbase/scope_ui.rs"]
 mod scope_ui;
+#[path = "voxelbase/join_ui.rs"]
+mod join_ui;
 #[path = "voxelbase/dot_preview.rs"]
 mod dot_preview;
 #[path = "voxelbase/desk.rs"]
@@ -603,7 +605,7 @@ struct VoxelBase {
     share: Option<vb_app::share::Sharing>,
     /// Sharing, while another file is open: the shared one's session goes
     /// on in the background (ShareScope Z1: the file is pinned).
-    share_bg: Option<share_ui::ShareBg>,
+    share_bg: Vec<share_ui::ShareBg>,
     /// The name of whoever's share this device joined.
     joined: Option<String>,
     /// Knocking on a share whose file is not here, then fetching its
@@ -635,6 +637,16 @@ struct VoxelBase {
     want_entry: Option<String>,
     /// As the sharer: files colleagues asked for, being read.
     opening: Vec<scope_ui::Opening>,
+    /// Joined: the block of theirs the image being fetched is for.
+    their_target: Option<u64>,
+    /// Joined: their blocks on screen besides the focus, connected (J3).
+    their_bg: Vec<join_ui::TheirBg>,
+    /// …and those still coming.
+    their_fetch: Vec<(u64, vb_app::share::Fetch)>,
+    /// Joined: what the share gives, as last heard.
+    their_scope: Option<vb_sync::ScopeWire>,
+    /// Joined: the ⋯ of their file open, where (J3).
+    their_menu: Option<(f32, f32)>,
     share_error: Option<String>,
     /// The collaboration pump runs.
     pumping: bool,
@@ -1445,6 +1457,11 @@ impl VoxelBase {
                 return true;
             }
             return false;
+        }
+        if self.their_menu.is_some() && e.keystroke.key == "escape" {
+            self.their_menu = None;
+            cx.notify();
+            return true;
         }
         if self.nav.file_menu.is_some() {
             if e.keystroke.key == "escape" {
@@ -3281,6 +3298,7 @@ impl VoxelBase {
                     ),
             );
         }
+        let theirs_more = self.their_more(cx);
         let more = self.current_entry().map(|i| {
             ui::probe_button(div(), "file-more")
                 .id("file-more")
@@ -3311,6 +3329,7 @@ impl VoxelBase {
                         .gap(px(10.0))
                         .child(ui::mono(info.class, 10.0).text_color(c(TEXT)))
                         .children(more)
+                        .children(theirs_more)
                         .into_any_element(),
                 ),
             ))
@@ -3989,7 +4008,10 @@ impl VoxelBase {
         let key_changed = s.changed_server().is_some();
         let knocks = if self.share.is_some() { s.knocks.len() } else { 0 };
         // Layers waiting for the sharer's yes (ShareFiles 03′: lit until answered).
-        let asking = self.share.as_ref().map_or(0, |sh| sh.asking.len());
+        let asking = self
+            .share
+            .as_ref()
+            .map_or(0, |sh| sh.asking.len() + sh.asking_files.len());
         for slot in rows[2]
             .iter_mut()
             .take((for_me + conflicts + key_changed as usize + knocks + asking).min(8))
@@ -4675,6 +4697,7 @@ impl VoxelBase {
                 .child(
                     div().text_size(px(12.0)).text_color(c(TEXT_3)).child(self.tr("未连接", "Offline")),
                 )
+                .children(self.joined_idle_row(cx))
                 .when(self.open_section == 4, |d| {
                     d.child(self.share_entries(cx)).child(self.devices_entry(cx))
                 }),
@@ -4689,6 +4712,7 @@ impl VoxelBase {
                     .children(self.changed_server_card(cx))
                     .children(self.knock_cards(cx))
                     .children(self.also_share_card(cx))
+                    .children(self.block_ask_card(cx))
                     .children(self.knocking_card(cx));
                 // The people of the shared file, also while it is in the
                 // background (ShareScope Z1).
@@ -7895,6 +7919,7 @@ impl Render for VoxelBase {
             .children(self.compute_panel(&layout, cx))
             .children(self.workspace_menu_panel(&layout, cx))
             .children(self.file_menu_panel(cx))
+            .children(self.their_menu_panel(cx))
             .children(self.recent_menu_panel(cx))
             .children(self.sides_menu_panel(cx))
             .children(self.save_more_card(&layout, cx))
@@ -8974,7 +8999,7 @@ fn main() -> ExitCode {
                             devices: None,
                             image_source,
                             share: None,
-                            share_bg: None,
+                            share_bg: Vec::new(),
                             joined: None,
                             fetching: None,
                             remote_title: None,
@@ -8988,6 +9013,11 @@ fn main() -> ExitCode {
                             scope_confirm: None,
                             want_entry: None,
                             opening: Vec::new(),
+                            their_target: None,
+                            their_bg: Vec::new(),
+                            their_fetch: Vec::new(),
+                            their_scope: None,
+                            their_menu: None,
                             share_error: None,
                             pumping,
                             my_name: my_name.clone(),

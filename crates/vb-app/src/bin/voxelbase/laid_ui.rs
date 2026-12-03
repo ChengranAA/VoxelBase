@@ -306,7 +306,14 @@ impl VoxelBase {
                 .viewer
                 .subjects
                 .as_ref()
-                .and_then(|s| s.at.and_then(|id| s.cells.iter().position(|c| c.id == id))),
+                .and_then(|s| {
+                    s.at.and_then(|id| {
+                        s.cells
+                            .iter()
+                            .filter(|c| c.theirs.is_none())
+                            .position(|c| c.id == id)
+                    })
+                }),
             looks: self
                 .viewer
                 .overlays
@@ -364,8 +371,10 @@ impl VoxelBase {
         let Some(s) = &self.viewer.subjects else {
             return Vec::new();
         };
+        // A colleague's blocks are not this folder's (ShareJoin 01).
         s.cells
             .iter()
+            .filter(|c| c.theirs.is_none())
             .map(|c| vb_app::laid::Block {
                 base: c.path.clone(),
                 items: if s.at == Some(c.id) {

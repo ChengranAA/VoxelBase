@@ -1663,7 +1663,7 @@ impl Viewer {
 
     /// A cross per collaborator: solid on the slice they are on, dimmed
     /// when they are on another slice.
-    fn draw_peer_cursors(&self, plane: Plane, view: &View, img: &mut Image) {
+    pub(crate) fn draw_peer_cursors(&self, plane: Plane, view: &View, img: &mut Image) {
         for (&author, peer) in &self.peers {
             let Some(p) = peer.cursor else { continue };
             let color = peer_color(author);

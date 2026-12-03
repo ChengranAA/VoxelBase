@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ShareJoin</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.row{height:30px;display:flex;align-items:center;gap:10px;padding:0 8px;margin:0 -8px;border-radius:5px}
+.hol{flex:none;width:7px;height:7px;border-radius:50%;border:1px solid #585A5A;box-sizing:border-box}
+.blk{position:relative;flex:none;width:54px;height:40px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-family:'Doto',monospace;font-weight:700;font-size:15px;letter-spacing:0.06em;box-sizing:border-box}
+.pip{position:absolute;top:4px;left:4px;width:4px;height:4px;border-radius:50%}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+@keyframes lit{0%,100%{opacity:0.35}50%{opacity:1}}
+.live{animation:lit 2.4s ease-in-out infinite}
+@keyframes fade{0%,20%{opacity:1}60%,100%{opacity:0.12}}
+.gone{animation:fade 3.2s ease-in-out infinite}
+@keyframes breathe{0%,100%{box-shadow:0 0 0 rgba(76,154,255,0)}50%{box-shadow:0 0 8px rgba(76,154,255,0.7)}}
+.new{animation:breathe 2.4s ease-in-out infinite}
+@keyframes arrive{0%,15%{transform:translateX(0);opacity:1}35%{transform:translateX(-14px);opacity:0}36%{transform:translateX(14px);opacity:0}60%,100%{transform:translateX(0);opacity:1}}
+.arrive{animation:arrive 3.2s cubic-bezier(.2,.7,.2,1) infinite}
+@keyframes hop{0%,40%{left:6px}55%,100%{left:68px}}
+.hop{position:absolute;bottom:-9px;width:42px;height:2px;background:#F4F4F4;animation:hop 3.2s cubic-bezier(.2,.7,.2,1) infinite alternate}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3300px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SHARE JOIN · 分享来的东西在我这边放哪 · 定稿</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">陈 分享出来的块，在 李 的工作区里是一组；陈 的被试和文件夹，在 李 的 FILES 里是一个来源。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · ShareScope 实现时简化掉的一处</span>
+      <span>ShareFlow 04 定了 A（李 的 WORKSPACE 里多一组），06 定了被试 / 文件夹是 FILES 里的一个来源。ShareScope Z2–Z3 先用 04 页上一列文件顶着：能换房间，但不在工作区里、不能和自己的块并排。这张画清楚“陈 的块”在 李 这边是什么、连着几块、点开的文件放哪、怎么存。</span>
+    </div>
+  </header>
+
+  <!-- 00 Now and wanted -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">现在和要的</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">左边是 ShareScope 之后 李 看到的；右边是 ShareFlow 04 A、06 要的。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 360px minmax(0,1fr); gap: 16px">
+      <div class="card" style="padding: 12px 16px; display: flex; flex-direction: column">
+        <span class="cap">现在 · 04 页 · 成员下面</span>
+        <div style="height: 8px"></div>
+        <span class="mono" style="font-size: 9px; color: #858787; margin: 4px 0 2px">工作区 · 3</span>
+        <sc-for list="{{nowList}}" as="n" hint-placeholder-count="3">
+          <div class="row">
+            <span style="flex: none; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1px solid {{n.bd}}; background: {{n.dot}}"></span>
+            <span class="mono" style="font-size: 11px; color: {{n.c}}">{{n.name}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 10px; color: #585A5A">{{n.right}}</span>
+          </div>
+        </sc-for>
+        <div style="height: 10px"></div>
+        <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">点一行就换进那个房间，整个台面跟着换；陈 的块和 李 自己的不能同时在屏幕上。</span>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px">
+        <sc-for list="{{wanted}}" as="w" hint-placeholder-count="2">
+          <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+            <span class="mono" style="font-size: 10px; color: #D6D8D8">{{w.k}}</span>
+            <span style="font-size: 14px">{{w.name}}</span>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{w.text}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 01 The group -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">陈 的一组，在 李 的 WORKSPACE 里</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">组名是 陈 的颜色，排在 李 自己的块后面。块的样子照 FilesOnly：两个点阵字 + 按名字磨损的点；陈 的块角上一个 陈 颜色的小点。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 520px minmax(0,1fr); gap: 16px">
+      <div class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+        <span class="cap">李 · WORKSPACE</span>
+        <div class="scr" style="padding: 14px; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <span class="mono" style="font-size: 9px; color: #858787">李 · 自己的</span>
+            <div style="display: flex; gap: 6px">
+              <span class="blk" style="border: 1px solid rgba(255,255,255,0.35); color: #D6D8D8">03</span>
+              <span class="blk" style="border: 1px dashed rgba(255,255,255,0.22); color: #858787">浏览</span>
+            </div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <span class="mono" style="font-size: 9px; color: #4C9AFF">陈 · SHARING · 3</span>
+            <div style="position: relative; display: flex; gap: 6px">
+              <sc-for list="{{theirs}}" as="b" hint-placeholder-count="3">
+                <span class="blk {{b.cls}}" style="border: 1px solid {{b.bd}}; color: {{b.c}}; background: {{b.bg}}">{{b.t}}<span class="pip" style="background: #4C9AFF"></span></span>
+              </sc-for>
+              <span class="hop"></span>
+            </div>
+          </div>
+        </div>
+        <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">白线是焦点：李 在 陈 的 T1 和 FL 之间换，ARRIVE。SG 在发亮：陈 刚加进来的（04）。</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <sc-for list="{{rules}}" as="r" hint-placeholder-count="5">
+          <div style="display: flex; gap: 12px">
+            <span class="mono" style="flex: none; width: 92px; font-size: 10px; color: #858787; padding-top: 2px">{{r.k}}</span>
+            <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">{{r.v}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 How many are live -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">陈 的块，几块连着</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">“连着” = 进了那块的房间：看得到别人的十字、改动实时来回。没连着的块只有名字和大小，影像不拉。</span>
+      <span class="cap" style="margin-top: 6px">决定 1</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{live}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 12px; border-color: {{o.bd}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div class="scr" style="padding: 12px; display: flex; gap: 6px">
+            <sc-for list="{{o.blocks}}" as="b" hint-placeholder-count="3">
+              <span class="blk {{b.cls}}" style="border: 1px solid {{b.bd}}; color: {{b.c}}">{{b.t}}<span class="pip" style="background: #4C9AFF"></span></span>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 Sources in FILES -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">被试、文件夹：FILES 里的一个来源</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">ShareFlow 06 已定是来源。这里定的是：李 点开一个文件，它放到哪。</span>
+      <span class="cap" style="margin-top: 6px">决定 2</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 340px minmax(0,1fr); gap: 16px">
+      <div class="card" style="padding: 12px 16px; display: flex; flex-direction: column">
+        <span class="cap">李 · FILES</span>
+        <div style="height: 8px"></div>
+        <div class="row"><span class="hol"></span><span class="mono" style="font-size: 11px; color: #9B9D9D">my-study</span><span style="flex: 1"></span><span class="mono" style="font-size: 10px; color: #585A5A">自己的</span></div>
+        <div class="row" style="background: rgba(255,255,255,0.04)"><span style="flex: none; width: 7px; height: 7px; border-radius: 50%; background: #4C9AFF"></span><span class="mono" style="font-size: 11px; color: #F4F4F4">陈 · SUB-07</span><span style="flex: 1"></span><span class="mono" style="font-size: 10px; color: #858787">5 · 410 MB</span></div>
+        <sc-for list="{{files}}" as="f" hint-placeholder-count="5">
+          <div class="row" style="padding-left: 26px; background: {{f.bg}}">
+            <span class="{{f.cls}}" style="flex: none; width: 5px; height: 5px; border-radius: 50%; background: {{f.dot}}"></span>
+            <span class="mono" style="font-size: 11px; color: {{f.c}}">{{f.n}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 10px; color: #585A5A">{{f.s}}</span>
+          </div>
+        </sc-for>
+        <div style="height: 8px"></div>
+        <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">蓝点：陈 那边已经开着（有人在看）；发亮：李 刚点、陈 那边在读盘（QuietProgress 的点阵，不推排版）。</span>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px">
+        <sc-for list="{{opens}}" as="o" hint-placeholder-count="2">
+          <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+            <div style="display: flex; justify-content: space-between; align-items: baseline">
+              <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+            </div>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+            <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{o.cost}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 When the share changes -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">陈 那边变了，李 这边怎么动</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">动效都是已有的：DeskAdd 的呼吸、ShareFiles 的淡出、ShareScope 05 的 ARRIVE。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{changes}}" as="c" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{c.k}}</span>
+          <div class="scr" style="padding: 10px; display: flex; gap: 6px">
+            <sc-for list="{{c.blocks}}" as="b" hint-placeholder-count="3">
+              <span class="blk {{b.cls}}" style="border: 1px solid {{b.bd}}; color: {{b.c}}">{{b.t}}<span class="pip" style="background: #4C9AFF"></span></span>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{c.text}}</span>
+          <span class="mono" style="font-size: 10px; color: #858787">{{c.toast}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 Saving -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">李 在 陈 的块上改了，能不能存</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">ShareFlow 决定 10：本机分享是临时的，改动属于 陈 的那份；陈 存。问题只是 李 想自己留一份时。</span>
+      <span class="cap" style="margin-top: 6px">决定 3</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{saves}}" as="o" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 06 Steps -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">06</span>
+      <span style="font-size: 15px">分几步做</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">按推荐的选项写；每步做完都能用。04 页那一列文件在 J1 之后去掉。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{steps}}" as="s" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="doto" style="font-size: 18px">{{s.k}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{s.size}}</span>
+          </div>
+          <span style="font-size: 14px">{{s.name}}</span>
+          <sc-for list="{{s.items}}" as="i" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">· {{i}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 10px; line-height: 1.5; color: #858787">TEST · {{s.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDED · 1–3 全按推荐（2026-12-03）</span>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3300}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4', G = '#858787', D = '#585A5A';
+    // A block of 陈's: focus (white border, live), open (connected), idle (names only), new (breathing), gone (fading).
+    const B = (t, s = 'idle') => ({
+      t,
+      bd: s === 'focus' ? W : s === 'open' ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.14)',
+      c: s === 'focus' ? W : s === 'open' ? '#D6D8D8' : G,
+      bg: s === 'focus' ? 'rgba(255,255,255,0.05)' : 'transparent',
+      cls: s === 'new' ? 'new' : s === 'gone' ? 'gone' : s === 'arrive' ? 'arrive' : '',
+    });
+    const nowList = [
+      { name: 'T1', right: '在这里', c: W, dot: W, bd: W },
+      { name: 'FLAIR', right: '38 MB', c: '#9B9D9D', dot: 'transparent', bd: D },
+      { name: 'aseg', right: '18 MB', c: '#9B9D9D', dot: 'transparent', bd: D },
+    ];
+    const wanted = [
+      { k: 'A · 文件 / 工作区 → WORKSPACE 里一组', name: '陈 的块排在 李 自己的后面',
+        text: '一块是一块，和 李 自己的块一样能聚焦、能并排（同被试时十字照 Interactions Q7 连）。离开分享，这一组整个淡出（ShareFlow 04 A）。' },
+      { k: 'B · 被试 / 文件夹 → FILES 里一个来源', name: '“陈 · SUB-07”像打开了一个文件夹',
+        text: '只有相对路径和大小，点开才在 陈 那边读盘开房间（ShareScope 03）。点开后放哪见 03。' },
+    ];
+    const theirs = [B('T1', 'focus'), B('FL', 'idle'), B('SG', 'new')];
+    const rules = [
+      { k: '名字', v: '块的短名照 names.md，是 陈 那边的名字；路径不来。DICOM 用序列标题。' },
+      { k: '点一下', v: '聚焦：进那块的房间（门已敲过，ShareScope 01 A），影像按需拉，ARRIVE。' },
+      { k: '并排', v: '可以把 李 自己的 03 和 陈 的 T1 并排；陈 的那格标题条末尾是 陈 颜色的点。' },
+      { k: '拖进拖出', v: '陈 的块不能拖进 李 自己那组，李 的块也不能拖进 陈 的组：组是谁的就是谁的。组内的顺序跟 陈 那边。' },
+      { k: '右键 / ⋯', v: '只有“跟随 陈”“离开分享”和决定 3 的那一项；没有“去掉”“改名”。' },
+      { k: '跟随', v: '陈 换块，李 的焦点跟着换进 陈 那组的同一块（ShareScope 05 A：ARRIVE）。陈 在组外的块上是“在看别的”。' },
+    ];
+    const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const live = [
+      { tag: 'A · 屏幕上的连着', mark: '已定', tc: W, bd: 'rgba(255,255,255,0.30)',
+        blocks: [B('T1', 'focus'), B('FL', 'open'), B('SG', 'idle')],
+        text: '焦点那块和并排在屏幕上的那几块连着；不在屏幕上的放掉连接，只留名字。点到哪块连哪块。',
+        cost: '和看到的东西一致；内存只花在屏幕上的。要让一个视图窗口里有几个会话，代码改动中等。' },
+      { tag: 'B · 只有焦点那块连着', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)',
+        blocks: [B('T1', 'focus'), B('FL', 'idle'), B('SG', 'idle')],
+        text: '和现在一样一次一个房间；并排的 陈 的块只显示影像，看不到别人的十字和改动，聚焦后才实时。',
+        cost: '最省事；但并排时两块看起来一样、一块会动一块不会，容易误会。' },
+      { tag: 'C · 全部连着', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)',
+        blocks: [B('T1', 'focus'), B('FL', 'open'), B('SG', 'open')],
+        text: '进分享就进每一块的房间；换块不用等。',
+        cost: '工作区大时连接、内存都多；陈 那边 04 页的“在看几个”也就没意义了。' },
+    ];
+    const files = [
+      { n: 'anat/T1w', s: '42 MB', c: W, dot: '#4C9AFF', cls: '', bg: 'rgba(255,255,255,0.04)' },
+      { n: 'anat/FLAIR', s: '38 MB', c: '#D6D8D8', dot: '#4C9AFF', cls: 'live', bg: 'transparent' },
+      { n: 'anat/aseg', s: '18 MB', c: '#D6D8D8', dot: 'transparent', cls: '', bg: 'transparent' },
+      { n: 'func/rest_bold', s: '290 MB', c: '#D6D8D8', dot: 'transparent', cls: '', bg: 'transparent' },
+      { n: 'dwi/dwi', s: '22 MB', c: '#D6D8D8', dot: 'transparent', cls: '', bg: 'transparent' },
+    ];
+    const opens = [
+      { tag: 'A · 进浏览位，留下才进 陈 那组', mark: '已定', tc: W, bd: 'rgba(255,255,255,0.30)',
+        text: '和 李 点自己文件夹里的文件一样（BrowseKeep 01 A）：在浏览位看；拖进 WORKSPACE 或 ⌘ 点，才成 陈 那组的一块。换看别的，陈 那边那个房间收起。',
+        cost: '一种规矩管所有来源。陈 那组里只放 李 想留的。' },
+      { tag: 'B · 点开直接成 陈 那组的一块', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)',
+        text: '点哪个哪个就进组，像文件 / 工作区的分享一样；组越点越长，要自己去掉。',
+        cost: '少一步；但和 李 自己的来源规矩不一样，翻十几个文件后工作区满是 陈 的块。' },
+    ];
+    const changes = [
+      { k: '陈 加了一块', blocks: [B('T1', 'open'), B('FL', 'idle'), B('SG', 'new')], text: '新块排到组尾，呼吸三次（DeskAdd）。李 不跟随时不抢焦点。', toast: '吐司 · 陈 分享了 SG' },
+      { k: '陈 收回一块', blocks: [B('T1', 'open'), B('FL', 'gone'), B('SG', 'idle')], text: '那块淡出、内存放掉；李 正聚焦在它上面时焦点回到组里的前一块。', toast: '吐司 · 陈 收回了 FL' },
+      { k: '陈 换了块（李 跟随）', blocks: [B('T1', 'idle'), B('FL', 'arrive'), B('SG', 'idle')], text: '李 的焦点 ARRIVE 进同一块；减少动效时直接到。', toast: 'Glyph · FOLLOW 陈' },
+      { k: '分享停了 / 李 离开', blocks: [B('T1', 'gone'), B('FL', 'gone'), B('SG', 'gone')], text: '整组淡出；FILES 里的来源一起去掉。李 自己的块不动。', toast: '吐司 · 陈 停止了分享' },
+    ];
+    const saves = [
+      { tag: 'A · ⋯ 里“另存一份我的”', mark: '已定', tc: W, bd: 'rgba(255,255,255,0.30)',
+        text: 'SAVE 列表里没有 陈 的块（不是 李 的文件）。⋯ 里一项“另存一份我的”：把这一刻的分割和标签表存到 李 选的地方，之后和 陈 那份无关。影像永远不存，陈 的 KEEP 只放内存时也一样。',
+        cost: '守住“本机分享是临时的”，又不让 李 白改；分割是 李 自己动手的那部分。' },
+      { tag: 'B · 不能存', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)',
+        text: '陈 的块上改的只在 陈 那份里；李 要留，请 陈 存了发给他。',
+        cost: '最简单，规矩最清楚；QC、带新人时 李 常常想留一份自己的。' },
+    ];
+    const steps = [
+      { k: 'J1', name: 'WORKSPACE 里 陈 那一组', size: '大', items: ['工作区的块多一种“陈 的块”：名字、大小、房间号，影像在聚焦时才拉', '聚焦 = 进那个房间；跟随换块跟着换', '加块呼吸、收回淡出、离开整组淡出；04 页那一列去掉'], test: '三块一组 · 收回一块另两块不动 · 离开后自己的块原样' },
+      { k: 'J2', name: 'FILES 里 陈 的来源', size: '中', items: ['被试 / 文件夹的范围在 FILES 多一个来源', '点开进浏览位（决定 2 A），留下进 陈 那组', '读盘时 QuietProgress 点阵'], test: '没点开的不读盘 · 浏览位换走房间收起' },
+      { k: 'J3', name: '并排和另存', size: '中', items: ['屏幕上的 陈 的块都连着（决定 1 A）', '陈 的格标题条末尾 陈 颜色的点', '⋯ 另存一份我的（决定 3 A）'], test: '并排两块都看得到 陈 的十字 · 另存后和 陈 的改动无关' },
+    ];
+    const decisions = [
+      { n: '1', title: '陈 的块几块连着（02）', opts: [
+        { k: 'A', name: '屏幕上的连着', text: '焦点和并排的都实时，看不到的放掉。', ...opt(true) },
+        { k: 'B', name: '只有焦点那块', text: '最省事，并排时一块动一块不动。', ...opt(false) },
+        { k: 'C', name: '全部连着', text: '换块不等，工作区大时贵。', ...opt(false) },
+      ] },
+      { n: '2', title: '来源里点开的文件放哪（03）', opts: [
+        { k: 'A', name: '浏览位，留下才进 陈 那组', text: '和自己的来源一个规矩。', ...opt(true) },
+        { k: 'B', name: '直接进 陈 那组', text: '少一步，组会越点越长。', ...opt(false) },
+      ] },
+      { n: '3', title: '李 能不能留一份（05）', opts: [
+        { k: 'A', name: '⋯ 里“另存一份我的”', text: '只存分割和标签表；KEEP 只放内存时也能存分割，影像永远不存。', ...opt(true) },
+        { k: 'B', name: '不能存', text: '规矩最清楚，李 改了白改。', ...opt(false) },
+      ] },
+    ];
+    return { nowList, wanted, theirs, rules, live, files, opens, changes, saves, steps, decisions };
+  }
+}
+</script>
+</body>
+</html>

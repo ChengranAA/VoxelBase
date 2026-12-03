@@ -941,36 +941,43 @@ impl VoxelBase {
         start: bool,
         cx: &mut Context<Self>,
     ) {
-        // Sharing and leaving the share's files (ShareScope Z1): the one
-        // left is pinned; its segmentation is kept and its session goes on
-        // in the background. Within the scope, each file has its room.
+        // Leaving a colleague's block that stays on screen: it stays
+        // connected (ShareJoin J3).
+        if !start {
+            self.rest_their_block(self.nav.open_target);
+        }
+        // Sharing and leaving one of the share's files (ShareScope Z1): it
+        // is pinned; its segmentation is kept and its session goes on in
+        // the background, each file in its own room. Coming back to one,
+        // its session comes back.
         let covers = |p: Option<&PathBuf>| {
             p.is_some_and(|p| self.share.as_ref().is_some_and(|sh| sh.covers(p)))
         };
         let next_in = !start && covers(o.image.as_ref());
         let now_in = covers(self.image_path.as_ref());
-        let leaving_share = self
+        let leaving = self
             .image_path
             .clone()
-            .filter(|_| self.share_bg.is_none() && now_in && !next_in && !start);
-        // Back into the scope: the session comes back from the background
-        // (another of its files: that file's room instead).
-        let back = if next_in { self.share_bg.take() } else { None }
-            .filter(|b| o.image.as_ref() == Some(&b.path));
+            .filter(|p| now_in && !start && o.image.as_ref() != Some(p));
+        let back = if next_in {
+            self.share_bg
+                .iter()
+                .position(|b| o.image.as_ref() == Some(&b.path))
+                .map(|i| self.share_bg.remove(i))
+        } else {
+            None
+        };
         // The open file's unsaved edits stay in memory (SaveKeep 02 A);
         // a shared file's always (its room may change it meanwhile).
-        self.park_open_edits(
-            o.image.as_deref(),
-            leaving_share.is_some() || (now_in && self.share_bg.is_none()),
-        );
-        if let Some(path) = leaving_share
+        self.park_open_edits(o.image.as_deref(), leaving.is_some());
+        if let Some(path) = leaving
             && let Some(mut session) = self.session.take()
         {
             let mut bg = Viewer::with_source(self.viewer.image.clone(), self.viewer.window, None);
             bg.peers = std::mem::take(&mut self.viewer.peers);
             bg.user_name = self.viewer.user_name.clone();
-            session.away = true;
-            self.share_bg = Some(super::share_ui::ShareBg {
+            session.away = !next_in;
+            self.share_bg.push(super::share_ui::ShareBg {
                 path,
                 viewer: bg,
                 session,
@@ -1028,6 +1035,7 @@ impl VoxelBase {
         let session = if let Some(b) = back {
             let mut s = b.session;
             s.away = false;
+            s.looking_at = None;
             Some(s)
         } else if let Some((room, opts)) = scope_room {
             match Session::start_in(&opts, Some(&room), &*o.source, &mut viewer) {
@@ -1141,10 +1149,18 @@ impl VoxelBase {
         // same file opened again, ends it. Another file leaves a share
         // joined.
         let reloaded = self.share.is_some() && same && back_peers.is_none();
-        if start || reloaded || self.joined.is_some() {
-            self.share_bg = None;
+        if start || reloaded {
+            self.share_bg.clear();
             self.share = None;
+        }
+        // A joined share stays joined over another file (ShareJoin J1):
+        // their blocks stay in WORKSPACE; only the start page leaves it.
+        if start && self.joined.is_some() {
+            self.drop_theirs();
             self.joined = None;
+            self.joined_share = None;
+        }
+        if start || reloaded || self.joined.is_some() {
             self.viewer.peers.clear();
             self.viewer.read_only = false;
             self.viewer.no_notes = false;
@@ -1191,6 +1207,9 @@ impl VoxelBase {
         if let Some(p) = &self.image_path {
             self.motion
                 .queue_arrive(vb_app::dots::seed_of(&p.to_string_lossy()));
+        } else if let Some(t) = &self.remote_title {
+            // A colleague's file (ShareJoin 01: moving between theirs).
+            self.motion.queue_arrive(vb_app::dots::seed_of(t));
         }
         self.save_override = self.initial_save.take();
         self.save_path = self.compute_save_path();
@@ -1584,7 +1603,12 @@ impl VoxelBase {
             .flex_col()
             .overflow_hidden();
         let Some(ws) = &self.nav.ws else {
-            return panel.child(self.nav_empty(cx));
+            // Joined without a folder of our own: their group and source
+            // above the empty page (ShareJoin J1–J2).
+            return panel
+                .children(self.desk_map(cx))
+                .children(self.their_source(cx))
+                .child(self.nav_empty(cx));
         };
         // Folders dropped on the sidebar join it (board Folders 04); files
         // open as anywhere else.
@@ -1762,6 +1786,7 @@ impl VoxelBase {
         panel
             .child(head)
             .children(self.desk_map(cx))
+            .children(self.their_source(cx))
             .child(tree)
             // Rows picked: the foot gives way to the bar that puts them on
             // screen (DeskAdd 02 A).

@@ -76,6 +76,22 @@ pub struct Cell {
     /// Items the folder remembers for this block, read when it first
     /// takes the focus (R5).
     pub pending: Vec<crate::laid::Item>,
+    /// One of the blocks a colleague shares (board ShareJoin 01): not a
+    /// file here; its image comes from their device while it is on
+    /// screen.
+    pub theirs: Option<Theirs>,
+    /// A shared block on screen and connected, not the focus: what its
+    /// session keeps current (segmentation, the people in its room), for
+    /// side by side to draw (ShareJoin J3).
+    pub live: Option<Box<Viewer>>,
+}
+
+/// A shared block: its name on the sharer's device and its room (empty
+/// until the sharer opened it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Theirs {
+    pub name: String,
+    pub room: String,
 }
 
 impl Cell {
@@ -113,6 +129,8 @@ impl Cell {
             meshes: Vec::new(),
             current_layer: 0,
             pending: Vec::new(),
+            theirs: None,
+            live: None,
         }
     }
 
@@ -137,7 +155,50 @@ impl Cell {
             meshes: Vec::new(),
             current_layer: 0,
             pending: Vec::new(),
+            theirs: None,
+            live: None,
         }
+    }
+
+    /// A block a colleague shares (ShareJoin 01): only its name until it
+    /// is looked at. Its path is not a file (`share/<name>`).
+    pub fn theirs(name: String, room: String) -> Cell {
+        let mut c = Cell::open_empty(PathBuf::from("share").join(&name));
+        c.name = name.clone();
+        c.kept = true;
+        c.theirs = Some(Theirs { name, room });
+        c
+    }
+
+    fn open_empty(path: PathBuf) -> Cell {
+        Cell {
+            id: next_id(),
+            name: String::new(),
+            path,
+            p99: 0.0,
+            source: None,
+            error: None,
+            kept: false,
+            job: None,
+            mesh: None,
+            mesh_job: None,
+            grid: None,
+            grid_job: None,
+            iso: None,
+            iso_job: None,
+            layers: Vec::new(),
+            meshes: Vec::new(),
+            current_layer: 0,
+            pending: Vec::new(),
+            theirs: None,
+            live: None,
+        }
+    }
+
+    /// The image came (a shared block, when first looked at).
+    pub fn set_source(&mut self, source: Arc<dyn IntensitySource>) {
+        self.p99 = p99(&*source);
+        self.source = Some(source);
     }
 
     /// Start loading a surface or mesh. One without coordinates is taken
@@ -173,6 +234,8 @@ impl Cell {
             meshes: Vec::new(),
             current_layer: 0,
             pending: Vec::new(),
+            theirs: None,
+            live: None,
         }
     }
 
@@ -508,8 +571,29 @@ impl Viewer {
             };
             let mut view: View = self.view(plane, img_r);
             view.window = self.cell_window(s, c);
-            view.label_opacity = 0.0;
-            let img = vb_render::render_cpu_palette(&**src, None, &view, &empty);
+            // A colleague's block shows their segmentation and crosshair
+            // (ShareJoin J3): its own session's, or the open one's.
+            let live: Option<&Viewer> = match &c.live {
+                Some(v) => Some(v),
+                None if c.theirs.is_some() && s.at == Some(c.id) => Some(self),
+                None => None,
+            };
+            let img = match live.filter(|v| v.seg.labels.dims() == src.dims()) {
+                Some(v) => {
+                    let mut img = vb_render::render_cpu_palette(
+                        &**src,
+                        Some(&v.seg.labels),
+                        &view,
+                        &v.palette,
+                    );
+                    v.draw_peer_cursors(plane, &view, &mut img);
+                    img
+                }
+                None => {
+                    view.label_opacity = 0.0;
+                    vb_render::render_cpu_palette(&**src, None, &view, &empty)
+                }
+            };
             blit(&mut out, r, img_r, &img);
         }
         out

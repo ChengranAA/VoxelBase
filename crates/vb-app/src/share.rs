@@ -57,6 +57,26 @@ pub struct Sharing {
     pub title: String,
     /// Each file's room once offered.
     rooms: std::collections::HashMap<std::path::PathBuf, String>,
+    /// Blocks kept in the workspace during a workspace share, waiting for
+    /// the sharer's answer (ShareFlow 2 B), oldest first.
+    pub asking_files: Vec<ScopeFile>,
+    /// Blocks met so far (asked once per share).
+    seen_files: std::collections::HashSet<std::path::PathBuf>,
+    /// The layers of the files not open now, by room: given there they
+    /// stay given there (ShareScope, given layers per file).
+    elsewhere: std::collections::HashMap<String, Layers>,
+    /// The open file's room was just entered: the layers there now were
+    /// there before, kept rather than asked about.
+    fresh: bool,
+}
+
+/// What a share did with one file's layers.
+#[derive(Default)]
+struct Layers {
+    asking: Vec<Item>,
+    out: Vec<Given>,
+    kept: Vec<Item>,
+    seen: std::collections::HashSet<u64>,
 }
 
 /// What a share gives (ShareScope 02).
@@ -188,6 +208,10 @@ impl Sharing {
             files: Vec::new(),
             title: String::new(),
             rooms: std::collections::HashMap::new(),
+            asking_files: Vec::new(),
+            seen_files: std::collections::HashSet::new(),
+            elsewhere: std::collections::HashMap::new(),
+            fresh: false,
         })
     }
 
@@ -205,14 +229,26 @@ impl Sharing {
         }
         let first = self.room.clone();
         let room = self.rooms.entry(path.to_path_buf()).or_insert(first).clone();
-        // Layers given belong to the file they were laid on: another file,
-        // they are taken back there (and kept, 04 page).
+        // Layers given belong to the file they were laid on: they stay
+        // given in its room while another file is open, and the asking
+        // goes on where it was when that file comes back.
         if room != self.room {
-            for g in std::mem::take(&mut self.out) {
-                self.server.set_item(&self.room, g.id, None);
-                self.kept.push(g.item);
+            let here = Layers {
+                asking: std::mem::take(&mut self.asking),
+                out: std::mem::take(&mut self.out),
+                kept: std::mem::take(&mut self.kept),
+                seen: std::mem::take(&mut self.seen),
+            };
+            self.elsewhere.insert(std::mem::replace(&mut self.room, room.clone()), here);
+            match self.elsewhere.remove(&room) {
+                Some(l) => {
+                    self.asking = l.asking;
+                    self.out = l.out;
+                    self.kept = l.kept;
+                    self.seen = l.seen;
+                }
+                None => self.fresh = true,
             }
-            self.room = room;
         }
         self.publish();
     }
@@ -267,12 +303,63 @@ impl Sharing {
         for p in gone {
             if let Some(r) = self.rooms.remove(&p) {
                 self.server.withdraw(&r);
+                self.elsewhere.remove(&r);
             }
         }
+        self.asking_files.retain(|f| keep.contains(&f.path));
+        self.seen_files = keep;
         self.scope = scope;
         self.title = title;
         self.files = files;
         self.publish();
+    }
+
+    /// A workspace share follows the blocks kept (ShareFlow 2 B): one
+    /// newly kept is asked about; one no longer kept stops being given at
+    /// once. `kept`: the workspace's blocks now. Whether anything changed.
+    pub fn notice_blocks(&mut self, kept: Vec<ScopeFile>) -> bool {
+        let mut changed = false;
+        for f in &kept {
+            if self.seen_files.insert(f.path.clone()) {
+                self.asking_files.push(f.clone());
+                changed = true;
+            }
+        }
+        let n = self.asking_files.len();
+        self.asking_files.retain(|f| kept.iter().any(|k| k.path == f.path));
+        changed |= n != self.asking_files.len();
+        let pinned = self.path.clone();
+        let files: Vec<ScopeFile> = self
+            .files
+            .iter()
+            .filter(|f| Some(&f.path) == pinned.as_ref() || kept.iter().any(|k| k.path == f.path))
+            .cloned()
+            .collect();
+        if files.len() != self.files.len() {
+            self.seen_files = self.seen_files.iter().filter(|p| kept.iter().any(|k| &k.path == *p)).cloned().collect();
+            let (scope, title) = (self.scope, self.title.clone());
+            let asking = std::mem::take(&mut self.asking_files);
+            self.set_scope(scope, title, files);
+            self.asking_files = asking;
+            for f in &kept {
+                self.seen_files.insert(f.path.clone());
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// The sharer's answer about block `path` (asked when kept): yes, it
+    /// joins the scope; no, it stays the sharer's own this share.
+    pub fn answer_file(&mut self, path: &std::path::Path, give: bool) {
+        let Some(i) = self.asking_files.iter().position(|f| f.path == path) else {
+            return;
+        };
+        let f = self.asking_files.remove(i);
+        if give && !self.covers(&f.path) {
+            self.files.push(f);
+            self.publish();
+        }
     }
 
     /// Files of the scope that would stop being given by `files`, and are
@@ -320,6 +407,15 @@ impl Sharing {
         let layers = &viewer.overlays;
         let here = |uid: u64| layers.iter().any(|l| l.uid == uid);
         let mut changed = false;
+        // A file just come to: what is on it was there before.
+        if std::mem::take(&mut self.fresh) {
+            for l in layers.iter().filter(|l| !l.missing && l.given.is_none()) {
+                if self.seen.insert(l.uid) {
+                    self.kept.push(item_of(l));
+                    changed = true;
+                }
+            }
+        }
         for l in layers {
             if l.missing || l.given.is_some() || !self.seen.insert(l.uid) {
                 continue;

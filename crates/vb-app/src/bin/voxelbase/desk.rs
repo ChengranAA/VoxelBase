@@ -52,7 +52,7 @@ impl VoxelBase {
 
     /// An empty workspace around the open document: no blocks, the browse
     /// slot current.
-    fn new_subjects(&self) -> Subjects {
+    pub(crate) fn new_subjects(&self) -> Subjects {
         let mut s = Subjects::new(
             Vec::new(),
             self.image_path.clone().unwrap_or_default(),
@@ -141,6 +141,16 @@ impl VoxelBase {
     /// Block `id` takes the focus: its base opens (unless it is open) and
     /// its items are laid on.
     pub(crate) fn open_block(&mut self, id: u64, cx: &mut Context<Self>) {
+        // A block of the colleague's: into its room (ShareJoin J1).
+        if let Some(t) = self
+            .viewer
+            .subjects
+            .as_ref()
+            .and_then(|s| s.by_id(id).and_then(|k| s.cells[k].theirs.clone()))
+        {
+            self.open_their_block(id, t, cx);
+            return;
+        }
         let Some(path) = self
             .viewer
             .subjects
@@ -237,7 +247,11 @@ impl VoxelBase {
     /// (BrowseKeep 01 A).
     fn browse_unload(&mut self, cx: &mut Context<Self>) {
         let desk = self.viewer.subjects.take();
+        // A joined share stays joined (ShareJoin J1): only the browse
+        // slot's file goes.
+        let joined = (self.joined.take(), self.joined_share.take());
         self.install_document(vb_app::open::empty(), None, true, cx);
+        (self.joined, self.joined_share) = joined;
         self.viewer.subjects = desk.filter(|s| !s.cells.is_empty()).map(|mut s| {
             s.at = None;
             s.side.clear();
@@ -252,6 +266,11 @@ impl VoxelBase {
     /// looks at, with all that is laid on it, becomes a new block with the
     /// focus; the slot is IDLE again.
     pub(crate) fn keep_browse(&mut self, cx: &mut Context<Self>) {
+        // Their file in the browse slot joins their group (ShareJoin 03 A).
+        if self.keep_their_browse() {
+            self.subjects_changed(cx);
+            return;
+        }
         let Some(path) = self.browse_path() else {
             return;
         };
@@ -576,10 +595,18 @@ impl VoxelBase {
     /// line; anything dragged opens it again while it is carried. The
     /// browse slot dropped into the row is kept as a new block (02 C).
     pub(crate) fn desk_map(&self, cx: &mut Context<Self>) -> Option<Div> {
-        self.nav.ws.as_ref()?;
         let dragging = cx.has_active_drag();
         let subjects = self.viewer.subjects.as_ref();
         let cells: &[Cell] = subjects.map_or(&[], |s| s.cells.as_slice());
+        // A colleague's blocks are a group after ours (ShareJoin J1),
+        // there with or without a folder of our own.
+        let their_n = cells.iter().filter(|c| c.theirs.is_some()).count();
+        if self.nav.ws.is_none() && their_n == 0 {
+            return None;
+        }
+        let their_colour = self.their_colour().unwrap_or(TEXT);
+        let who = self.joined.clone().unwrap_or_default();
+        let mut their_grid = div().flex().flex_wrap().gap(px(10.0));
         let at = subjects.and_then(|s| s.at);
         let browsing = at.is_none();
         let shown = subjects.is_none_or(|s| s.shown);
@@ -644,7 +671,11 @@ impl VoxelBase {
             .collect();
         let marks = tokens(&names);
         let browse = self.browse_path();
-        let browse_name = browse.as_deref().map(stem_of);
+        // A colleague's file in the browse slot goes by its name (J2).
+        let browse_name = browse.as_deref().map(stem_of).or_else(|| {
+            (browsing && self.remote.is_some() && self.image_path.is_none())
+                .then(|| self.title.clone())
+        });
         let focus_name = match at.and_then(|id| cells.iter().position(|c| c.id == id)) {
             Some(k) => names[k].clone(),
             None => browse_name.clone().unwrap_or_else(|| "IDLE".into()),
@@ -804,11 +835,19 @@ impl VoxelBase {
                     vb_app::ease::SETTLE.at(x.clamp(0.0, 1.0)) as f32
                 })
                 .filter(|p| *p < 1.0);
-            let from = c
-                .path
-                .parent()
-                .map(super::nav::short_path)
-                .unwrap_or_default();
+            let theirs = c.theirs.is_some();
+            let from = if theirs {
+                if vb_app::i18n::english() {
+                    format!("{who} shares this")
+                } else {
+                    format!("{who} 分享的")
+                }
+            } else {
+                c.path
+                    .parent()
+                    .map(super::nav::short_path)
+                    .unwrap_or_default()
+            };
             let mut face = mark(token, seed, on, c.loading(), breath, arrive);
             if arrive.is_some() {
                 face = face.animate();
@@ -863,6 +902,18 @@ impl VoxelBase {
                         .when(at_hand, |d| d.opacity(0.45))
                         .child(face)
                         .children(number)
+                        // Theirs: a pip in the sharer's colour.
+                        .when(theirs, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(4.0))
+                                    .left(px(4.0))
+                                    .size(px(4.0))
+                                    .rounded_full()
+                                    .bg(c_(their_colour)),
+                            )
+                        })
                         // Its file has unsaved edits (SaveKeep 02 A).
                         .children(
                             self.edit_dot(&c.path, 5.0)
@@ -886,19 +937,22 @@ impl VoxelBase {
                         }),
                 )
                 .tooltip(move |_, cx| cx.new(|_| ui::Tip(from.clone().into(), "".into())).into())
-                // × on hover takes it off the desk.
-                .child(
-                    off_button(
-                        SharedString::from(format!("desk-off-{i}")),
-                        SharedString::from(format!("desk-{i}")),
+                // × on hover takes it off the desk (not theirs: their
+                // group is what they share).
+                .when(!theirs, |d| {
+                    d.child(
+                        off_button(
+                            SharedString::from(format!("desk-off-{i}")),
+                            SharedString::from(format!("desk-{i}")),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.desk_take_off(i, cx);
+                            },
+                        )),
                     )
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.desk_take_off(i, cx);
-                        },
-                    )),
-                )
+                })
                 // Workspace 01 A: a click shows only it, ⌘-click puts it
                 // side by side or takes it away, ⇧-click puts the run
                 // from the focus to it side by side; a double click
@@ -917,7 +971,11 @@ impl VoxelBase {
                         this.desk_only(i, cx);
                     }
                 }));
-            grid = grid.child(block);
+            if theirs {
+                their_grid = their_grid.child(block);
+            } else {
+                grid = grid.child(block);
+            }
         }
         // While dragging: where the files (or the browse slot) go.
         if dragging {
@@ -945,9 +1003,24 @@ impl VoxelBase {
         // Folding open under the title the way the threshold's details
         // do (06 A, ThreshMore 05 A): the height grows with the spring,
         // the blocks fade in dropping 4 px.
-        let grid = div().pt(px(10.0)).child(grid.max_w(px(
-            BLOCK_W * DESK_COLS as f32 + 10.0 * (DESK_COLS - 1) as f32
-        )));
+        let max_w = BLOCK_W * DESK_COLS as f32 + 10.0 * (DESK_COLS - 1) as f32;
+        let grid = div()
+            .pt(px(10.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .when(their_n > 0, |d| {
+                d.child(ui::mono(self.tr("自己的", "Mine"), 9.0).text_color(c_(TEXT_3)))
+            })
+            .child(grid.max_w(px(max_w)))
+            .when(their_n > 0, |d| {
+                d.child(
+                    ui::mono(format!("{} · SHARING · {their_n}", who.to_uppercase()), 9.0)
+                        .pt(px(6.0))
+                        .text_color(c_(their_colour)),
+                )
+                .child(their_grid.max_w(px(max_w)))
+            });
         let still = p >= 0.999 && !moving;
         let a = ((p - 0.3) / 0.45).clamp(0.0, 1.0);
         let heights = self.desk_heights.clone();
