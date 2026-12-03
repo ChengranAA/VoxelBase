@@ -1,4 +1,4 @@
-//! WebSocket sync server: the authority of a room.
+//! Sync server: the authority of a room.
 //!
 //! Rooms are keyed by the content hash of the image and initial labels
 //! (see [`crate::room_id`]), so only people looking at the same data share
@@ -6,43 +6,52 @@
 //! order — that sequence *is* the authoritative version of the room —,
 //! deduplicates resent ops, acknowledges them, and on (re)join sends each
 //! client exactly the ops its version vector lacks.
+//!
+//! Since protocol 5 (board ServerSecure, S1):
+//! * every client connects over TLS 1.3 with its device key
+//!   ([`crate::transport`]); the connection may only write as the author
+//!   id of that key;
+//! * every op, label and note change must carry its author's signature
+//!   for this room, or it is refused;
+//! * ops are linked into a hash chain (`SeqOp::chain`), and every author's
+//!   key is kept with the room so later joiners can check signatures too.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use axum::Router;
-use axum::extract::State;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::response::Response;
-use axum::routing::get;
-use futures_util::{SinkExt, StreamExt};
-use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::identity::{self, DeviceKey, PublicKey};
 use crate::protocol::{
-    ClientMsg, LabelWire, NoteWire, PROTOCOL, PeerInfo, SeqOp, ServerMsg, StrokeWire, decode,
-    encode,
+    ClientMsg, LabelWire, NoteWire, PROTOCOL, PeerInfo, SeqOp, ServerMsg, Signed, StrokeWire,
+    chain_next, decode, encode,
 };
+use crate::transport::{self, Link, Listener};
 
 struct Peer {
     name: String,
+    key: PublicKey,
     cursor: Option<[f64; 3]>,
     tx: mpsc::UnboundedSender<ServerMsg>,
 }
 
 struct Room {
     /// Op `seq` is `log[seq - 1]`.
-    log: Vec<StrokeWire>,
+    log: Vec<Signed<StrokeWire>>,
+    /// The history hash after each op (`chain[seq - 1]`).
+    chain: Vec<[u8; 32]>,
     /// (author, lamport) → seq, for deduplication.
     index: HashMap<(u32, u64), u64>,
     /// The label table: latest def per label id.
-    table: std::collections::BTreeMap<u16, LabelWire>,
+    table: BTreeMap<u16, Signed<LabelWire>>,
     /// The notes board: latest state per note.
-    notes: std::collections::BTreeMap<(u32, u64), NoteWire>,
+    notes: BTreeMap<(u32, u64), Signed<NoteWire>>,
+    /// Every author's device key, as proved when they connected.
+    keys: BTreeMap<u32, PublicKey>,
     peers: HashMap<u32, Peer>,
     file: Option<File>,
 }
@@ -50,9 +59,10 @@ struct Room {
 /// What a room's log file holds.
 #[derive(serde::Serialize, serde::Deserialize)]
 enum Record {
-    Op(StrokeWire),
-    Label(LabelWire),
-    Note(NoteWire),
+    Op(Signed<StrokeWire>),
+    Label(Signed<LabelWire>),
+    Note(Signed<NoteWire>),
+    Key(u32, PublicKey),
 }
 
 impl Room {
@@ -64,22 +74,43 @@ impl Room {
         }
     }
 
+    fn to_all(&self, msg: &ServerMsg) {
+        for p in self.peers.values() {
+            let _ = p.tx.send(msg.clone());
+        }
+    }
+
     fn head(&self) -> u64 {
         self.log.len() as u64
     }
 
+    fn head_chain(&self) -> [u8; 32] {
+        self.chain.last().copied().unwrap_or([0; 32])
+    }
+
+    fn seq_op(&self, seq: u64) -> SeqOp {
+        let s = &self.log[seq as usize - 1];
+        SeqOp {
+            seq,
+            op: s.body.clone(),
+            sig: s.sig.clone(),
+            chain: self.chain[seq as usize - 1],
+        }
+    }
+
     /// Store `op` unless already stored. Returns its seq and whether it is new.
-    fn store(&mut self, op: StrokeWire) -> (u64, bool) {
-        if let Some(&seq) = self.index.get(&(op.author, op.lamport)) {
+    fn store(&mut self, op: Signed<StrokeWire>) -> (u64, bool) {
+        if let Some(&seq) = self.index.get(&(op.body.author, op.body.lamport)) {
             return (seq, false);
         }
-        let op = self.persist(Record::Op(op));
-        let Record::Op(op) = op else { unreachable!() };
+        let Record::Op(op) = self.persist(Record::Op(op)) else {
+            unreachable!()
+        };
+        let next = chain_next(&self.head_chain(), &op.body, &op.sig);
+        self.index.insert((op.body.author, op.body.lamport), self.head() + 1);
         self.log.push(op);
-        let seq = self.head();
-        let op = &self.log[seq as usize - 1];
-        self.index.insert((op.author, op.lamport), seq);
-        (seq, true)
+        self.chain.push(next);
+        (self.head(), true)
     }
 
     fn persist(&mut self, r: Record) -> Record {
@@ -96,38 +127,54 @@ impl Room {
         r
     }
 
+    /// Remember an author's key (once).
+    fn store_key(&mut self, author: u32, key: PublicKey) {
+        if self.keys.get(&author) != Some(&key) {
+            self.persist(Record::Key(author, key));
+            self.keys.insert(author, key);
+        }
+    }
+
     /// Store a label def if it is newer than the table's. Returns whether it was.
-    fn store_label(&mut self, l: LabelWire) -> bool {
-        if self.table.get(&l.id).is_some_and(|cur| !l.newer_than(cur)) {
+    fn store_label(&mut self, l: Signed<LabelWire>) -> bool {
+        if self
+            .table
+            .get(&l.body.id)
+            .is_some_and(|cur| !l.body.newer_than(&cur.body))
+        {
             return false;
         }
-        let r = self.persist(Record::Label(l));
-        let Record::Label(l) = r else { unreachable!() };
-        self.table.insert(l.id, l);
+        let Record::Label(l) = self.persist(Record::Label(l)) else {
+            unreachable!()
+        };
+        self.table.insert(l.body.id, l);
         true
     }
 
     /// Store a note change if newer than what the board has.
-    fn store_note(&mut self, n: NoteWire) -> bool {
-        if self.notes.get(&n.id).is_some_and(|cur| !n.newer_than(cur)) {
+    fn store_note(&mut self, n: Signed<NoteWire>) -> bool {
+        if self
+            .notes
+            .get(&n.body.id)
+            .is_some_and(|cur| !n.body.newer_than(&cur.body))
+        {
             return false;
         }
-        let r = self.persist(Record::Note(n));
-        let Record::Note(n) = r else { unreachable!() };
-        self.notes.insert(n.id, n);
+        let Record::Note(n) = self.persist(Record::Note(n)) else {
+            unreachable!()
+        };
+        self.notes.insert(n.body.id, n);
         true
     }
 
     /// Ops a client with version vector `have` lacks, in sequence order.
     fn missing(&self, have: &HashMap<u32, u64>) -> Vec<SeqOp> {
-        self.log
-            .iter()
-            .enumerate()
-            .filter(|(_, op)| op.lamport > have.get(&op.author).copied().unwrap_or(0))
-            .map(|(i, op)| SeqOp {
-                seq: i as u64 + 1,
-                op: op.clone(),
+        (1..=self.head())
+            .filter(|&seq| {
+                let op = &self.log[seq as usize - 1].body;
+                op.lamport > have.get(&op.author).copied().unwrap_or(0)
             })
+            .map(|seq| self.seq_op(seq))
             .collect()
     }
 }
@@ -173,9 +220,11 @@ impl Rooms {
         if !self.rooms.contains_key(name) {
             let mut room = Room {
                 log: Vec::new(),
+                chain: Vec::new(),
                 index: HashMap::new(),
-                table: Default::default(),
-                notes: Default::default(),
+                table: BTreeMap::new(),
+                notes: BTreeMap::new(),
+                keys: BTreeMap::new(),
                 peers: HashMap::new(),
                 file: None,
             };
@@ -193,15 +242,18 @@ impl Rooms {
                         Record::Note(n) => {
                             room.store_note(n);
                         }
+                        Record::Key(a, k) => {
+                            room.keys.insert(a, k);
+                        }
                     }
                 }
                 // Rewrite cleanly so a truncated tail or duplicates do not linger.
                 let mut f = File::create(&path)?;
                 let records = room
-                    .log
+                    .keys
                     .iter()
-                    .cloned()
-                    .map(Record::Op)
+                    .map(|(a, k)| Record::Key(*a, *k))
+                    .chain(room.log.iter().cloned().map(Record::Op))
                     .chain(room.table.values().cloned().map(Record::Label))
                     .chain(room.notes.values().cloned().map(Record::Note));
                 for r in records {
@@ -223,7 +275,7 @@ type Shared = Arc<Mutex<Rooms>>;
 /// Serve on `listener` until `shutdown` resolves. With `data_dir`, op logs
 /// persist across restarts.
 pub async fn serve(
-    listener: TcpListener,
+    mut listener: Listener,
     data_dir: Option<PathBuf>,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
@@ -231,62 +283,74 @@ pub async fn serve(
         rooms: HashMap::new(),
         data_dir,
     }));
-    let app = Router::new().route("/", get(upgrade)).with_state(state);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await
+    let mut sessions = tokio::task::JoinSet::new();
+    tokio::pin!(shutdown);
+    loop {
+        tokio::select! {
+            link = listener.accept() => match link {
+                Some(link) => {
+                    sessions.spawn(session(link, state.clone()));
+                }
+                None => break,
+            },
+            _ = &mut shutdown => break,
+        }
+    }
+    sessions.abort_all();
+    while sessions.join_next().await.is_some() {}
+    listener.close().await;
+    Ok(())
 }
 
-async fn upgrade(ws: WebSocketUpgrade, State(state): State<Shared>) -> Response {
-    ws.max_message_size(256 << 20)
-        .on_upgrade(move |socket| session(socket, state))
+async fn send(w: &mut transport::Writer, msg: &ServerMsg) -> io::Result<()> {
+    transport::write_frame(w, &encode(msg)).await
 }
 
-async fn session(socket: WebSocket, state: Shared) {
-    let (mut sink, mut stream) = socket.split();
-    let send = |msg: &ServerMsg| Message::Binary(encode(msg).into());
+async fn session(link: Link, state: Shared) {
+    let Link {
+        mut reader,
+        mut writer,
+        peer: key,
+        hold,
+        ..
+    } = link;
+    let _hold = hold;
+    // The only author this connection may write as.
+    let me = identity::author_of(&key);
 
     // Join handshake.
-    let (room, name, author, have) = loop {
-        match stream.next().await {
-            Some(Ok(Message::Binary(b))) => match decode::<ClientMsg>(&b) {
-                Ok(ClientMsg::Join {
-                    room,
-                    name,
-                    protocol,
-                    author,
-                    have,
-                }) => {
-                    let err = if protocol != PROTOCOL {
-                        Some(format!("protocol {protocol}, server speaks {PROTOCOL}"))
-                    } else if !valid_room(&room) {
-                        Some("invalid room".to_string())
-                    } else if author == 0 {
-                        Some("author 0 is reserved".to_string())
-                    } else {
-                        None
-                    };
-                    if let Some(e) = err {
-                        let _ = sink.send(send(&ServerMsg::Error(e))).await;
-                        return;
-                    }
-                    break (
-                        room,
-                        name,
-                        author,
-                        have.into_iter().collect::<HashMap<u32, u64>>(),
-                    );
-                }
-                _ => {
-                    let _ = sink
-                        .send(send(&ServerMsg::Error("expected Join".into())))
-                        .await;
+    let (room, name, have) = match transport::read_frame(&mut reader).await {
+        Ok(Some(b)) => match decode::<ClientMsg>(&b) {
+            Ok(ClientMsg::Join {
+                room,
+                name,
+                protocol,
+                author,
+                have,
+            }) => {
+                let err = if protocol != PROTOCOL {
+                    Some(format!("protocol {protocol}, server speaks {PROTOCOL}"))
+                } else if !valid_room(&room) {
+                    Some("invalid room".to_string())
+                } else if author != me {
+                    Some(format!(
+                        "author {author} is not the one this device key signs for"
+                    ))
+                } else {
+                    None
+                };
+                if let Some(e) = err {
+                    let _ = send(&mut writer, &ServerMsg::Error(e)).await;
                     return;
                 }
-            },
-            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-            _ => return,
-        }
+                (room, name, have.into_iter().collect::<HashMap<u32, u64>>())
+            }
+            _ => {
+                let _ = send(&mut writer, &ServerMsg::Error("expected Join".into())).await;
+                return;
+            }
+        },
+        _ => return,
     };
 
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerMsg>();
@@ -295,80 +359,78 @@ async fn session(socket: WebSocket, state: Shared) {
         let r = rooms
             .room(&room)
             .map_err(|e| format!("room unavailable: {e}"))?;
-        if r.peers.contains_key(&author) {
-            return Err(format!(
-                "identity {author} is already connected to this room"
-            ));
+        if r.peers.contains_key(&me) {
+            return Err(format!("identity {me} is already connected to this room"));
         }
+        r.store_key(me, key);
         let peers = r
             .peers
             .iter()
             .map(|(a, p)| PeerInfo {
                 author: *a,
+                key: p.key,
                 name: p.name.clone(),
                 cursor: p.cursor,
             })
             .collect();
         r.broadcast(
-            author,
+            me,
             &ServerMsg::PeerJoined {
-                author,
+                author: me,
+                key,
                 name: name.clone(),
             },
         );
         r.peers.insert(
-            author,
+            me,
             Peer {
                 name: name.clone(),
+                key,
                 cursor: None,
                 tx,
             },
         );
         Ok(ServerMsg::Welcome {
-            author,
+            author: me,
             head: r.head(),
             missing: r.missing(&have),
             peers,
             labels: r.table.values().cloned().collect(),
             notes: r.notes.values().cloned().collect(),
+            keys: r.keys.iter().map(|(a, k)| (*a, *k)).collect(),
+            chain: r.head_chain(),
         })
     })();
     let welcome = match welcome {
         Ok(w) => w,
         Err(e) => {
-            let _ = sink.send(send(&ServerMsg::Error(e))).await;
+            let _ = send(&mut writer, &ServerMsg::Error(e)).await;
             return;
         }
     };
-    if sink.send(send(&welcome)).await.is_err() {
-        leave(&state, &room, author);
+    if send(&mut writer, &welcome).await.is_err() {
+        leave(&state, &room, me);
         return;
     }
 
     // Writer: everything queued for this peer, in order.
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
-    let writer = tokio::spawn(async move {
+    let writer_task = tokio::spawn(async move {
         let mut stop_rx = stop_rx;
         loop {
             tokio::select! {
                 msg = rx.recv() => match msg {
-                    Some(m) => if sink.send(Message::Binary(encode(&m).into())).await.is_err() { break },
+                    Some(m) => if send(&mut writer, &m).await.is_err() { break },
                     None => break,
                 },
                 _ = &mut stop_rx => break,
             }
         }
-        let _ = sink.close().await;
+        let _ = tokio::io::AsyncWriteExt::shutdown(&mut writer).await;
     });
 
     // Reader: ops and cursors from this peer.
-    while let Some(Ok(msg)) = stream.next().await {
-        let Message::Binary(b) = msg else {
-            if matches!(msg, Message::Close(_)) {
-                break;
-            }
-            continue;
-        };
+    while let Ok(Some(b)) = transport::read_frame(&mut reader).await {
         let Ok(msg) = decode::<ClientMsg>(&b) else {
             break;
         };
@@ -376,78 +438,77 @@ async fn session(socket: WebSocket, state: Shared) {
         let Some(r) = rooms.rooms.get_mut(&room) else {
             break;
         };
+        let refuse = |r: &Room, why: &str| {
+            if let Some(p) = r.peers.get(&me) {
+                let _ = p.tx.send(ServerMsg::Error(why.into()));
+            }
+        };
         match msg {
             ClientMsg::Op(op) => {
-                if op.author != author {
-                    if let Some(p) = r.peers.get(&author) {
-                        let _ = p.tx.send(ServerMsg::Error(
-                            "op author does not match connection".into(),
-                        ));
-                    }
+                if op.body.author != me {
+                    refuse(r, "op author does not match connection");
                     continue;
                 }
-                let lamport = op.lamport;
+                if !op.verify(&room, &key) {
+                    refuse(r, "op signature does not verify");
+                    continue;
+                }
+                let lamport = op.body.lamport;
                 let (seq, new) = r.store(op);
                 if new {
-                    let stored = r.log[seq as usize - 1].clone();
-                    r.broadcast(author, &ServerMsg::Op(SeqOp { seq, op: stored }));
+                    let stored = r.seq_op(seq);
+                    r.broadcast(me, &ServerMsg::Op(stored));
                 }
-                if let Some(p) = r.peers.get(&author) {
+                if let Some(p) = r.peers.get(&me) {
                     let _ = p.tx.send(ServerMsg::Ack { lamport, seq });
                 }
             }
             ClientMsg::Label(l) => {
-                if l.author != author {
-                    if let Some(p) = r.peers.get(&author) {
-                        let _ = p.tx.send(ServerMsg::Error(
-                            "label author does not match connection".into(),
-                        ));
-                    }
+                if l.body.author != me {
+                    refuse(r, "label author does not match connection");
                     continue;
                 }
-                let id = l.id;
+                if !l.verify(&room, &key) {
+                    refuse(r, "label signature does not verify");
+                    continue;
+                }
+                let id = l.body.id;
                 if r.store_label(l) {
                     // To everyone, the sender included (its acknowledgement).
-                    let msg = ServerMsg::Label(r.table[&id].clone());
-                    for p in r.peers.values() {
-                        let _ = p.tx.send(msg.clone());
-                    }
-                } else if let (Some(p), Some(cur)) = (r.peers.get(&author), r.table.get(&id)) {
+                    r.to_all(&ServerMsg::Label(r.table[&id].clone()));
+                } else if let (Some(p), Some(cur)) = (r.peers.get(&me), r.table.get(&id)) {
                     // Superseded: tell the sender what won.
                     let _ = p.tx.send(ServerMsg::Label(cur.clone()));
                 }
             }
             ClientMsg::Note(n) => {
-                if n.author != author {
-                    if let Some(p) = r.peers.get(&author) {
-                        let _ = p.tx.send(ServerMsg::Error(
-                            "note author does not match connection".into(),
-                        ));
-                    }
+                if n.body.author != me {
+                    refuse(r, "note author does not match connection");
                     continue;
                 }
-                let id = n.id;
+                if !n.verify(&room, &key) {
+                    refuse(r, "note signature does not verify");
+                    continue;
+                }
+                let id = n.body.id;
                 if r.store_note(n) {
-                    let msg = ServerMsg::Note(r.notes[&id].clone());
-                    for p in r.peers.values() {
-                        let _ = p.tx.send(msg.clone());
-                    }
-                } else if let (Some(p), Some(cur)) = (r.peers.get(&author), r.notes.get(&id)) {
+                    r.to_all(&ServerMsg::Note(r.notes[&id].clone()));
+                } else if let (Some(p), Some(cur)) = (r.peers.get(&me), r.notes.get(&id)) {
                     let _ = p.tx.send(ServerMsg::Note(cur.clone()));
                 }
             }
             ClientMsg::Cursor { world } => {
-                if let Some(p) = r.peers.get_mut(&author) {
+                if let Some(p) = r.peers.get_mut(&me) {
                     p.cursor = Some(world);
                 }
-                r.broadcast(author, &ServerMsg::Cursor { author, world });
+                r.broadcast(me, &ServerMsg::Cursor { author: me, world });
             }
             ClientMsg::Join { .. } => {}
         }
     }
-    leave(&state, &room, author);
+    leave(&state, &room, me);
     let _ = stop_tx.send(());
-    let _ = writer.await;
+    let _ = writer_task.await;
 }
 
 fn leave(state: &Shared, room: &str, author: u32) {
@@ -461,19 +522,30 @@ fn leave(state: &Shared, room: &str, author: u32) {
 /// A server running on its own thread (for tests and embedding). Stops when dropped.
 pub struct ServerHandle {
     pub addr: SocketAddr,
+    /// The server's device key (what clients pin).
+    pub key: PublicKey,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl ServerHandle {
-    /// Start on `addr` (port 0 picks a free port).
+    /// Start on `addr` (port 0 picks a free port) with a fresh key.
     pub fn spawn(addr: &str, data_dir: Option<PathBuf>) -> io::Result<Self> {
+        Self::spawn_with_key(addr, data_dir, DeviceKey::generate())
+    }
+
+    /// Start on `addr` as `key`.
+    pub fn spawn_with_key(
+        addr: &str,
+        data_dir: Option<PathBuf>,
+        key: DeviceKey,
+    ) -> io::Result<Self> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()?;
-        let listener = rt.block_on(TcpListener::bind(addr))?;
-        let addr = listener.local_addr()?;
+        let listener = rt.block_on(Listener::bind(addr, &key))?;
+        let addr = listener.addr;
         let (stop, stop_rx) = oneshot::channel::<()>();
         let thread = std::thread::spawn(move || {
             let _ = rt.block_on(serve(listener, data_dir, async {
@@ -482,13 +554,14 @@ impl ServerHandle {
         });
         Ok(Self {
             addr,
+            key: key.public(),
             stop: Some(stop),
             thread: Some(thread),
         })
     }
 
     pub fn url(&self) -> String {
-        format!("ws://{}/", self.addr)
+        format!("vb://{}", self.addr)
     }
 }
 

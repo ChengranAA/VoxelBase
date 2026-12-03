@@ -2662,15 +2662,26 @@ impl VoxelBase {
                             )),
                     );
             } else {
-                let label = format!("{} · {}", self.tr("删除计算环境", "Delete the compute environment"), size.unwrap_or_default());
+                // The name, then its size at the far end (as 图谱 › has
+                // its count), so a long name in English stays in the menu.
+                let name = self.tr("删除计算环境", "Delete the compute environment");
+                let need = ui::need_plain(name, ui::SANS, 12.0);
                 out = out.child(
                     self.menu_control("wm-compute-delete", cx)
                         .h(px(30.0))
+                        .pr(px(4.0))
                         .flex()
                         .items_center()
                         .gap(px(10.0))
                         .child(self.menu_dots("wm-compute-delete", 3, false))
-                        .child(div().text_size(px(12.0)).child(label))
+                        .child(div().flex_1().min_w_0().child(ui::cut(
+                            div().text_size(px(12.0)).child(name),
+                            need,
+                            c(ui::FROSTED),
+                        )))
+                        .children(size.map(|z| {
+                            div().flex_none().text_size(px(11.0)).text_color(c(TEXT_4)).child(z)
+                        }))
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.compute.asking_delete = true;
                             cx.notify();

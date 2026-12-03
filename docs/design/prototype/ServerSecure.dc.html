@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ServerSecure</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.node{position:absolute;box-sizing:border-box;border-radius:8px;border:1px solid rgba(255,255,255,0.14);background:#0A0A0A;padding:8px 10px;display:flex;flex-direction:column;gap:3px}
+.sec{font-size:11px;color:#9B9D9D}
+@keyframes ride{0%{offset-distance:0%;opacity:0}8%{opacity:1}92%{opacity:1}100%{offset-distance:100%;opacity:0}}
+.pkt{position:absolute;left:0;top:0;width:6px;height:6px;border-radius:50%;background:#F4F4F4;box-shadow:0 0 8px rgba(255,255,255,0.6);animation:ride 2.5s cubic-bezier(.4,0,.2,1) infinite}
+@keyframes step{0%,100%{background:rgba(255,255,255,0.02);border-color:rgba(255,255,255,0.08)}6%,16%{background:rgba(255,255,255,0.07);border-color:rgba(255,255,255,0.35)}}
+.jstep{animation:step 5s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){.pkt,.jstep{animation:none}}
+</style>
+</helmet>
+<div style="width: 1440px; height: {{H}}px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 40px">
+
+  <!-- Statement -->
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SERVER · 第三版：安全、历史、权限，放进同一条日志</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 880px">像在线文档那样：离线照常改，连上就合并，能跟着看，每一笔都查得到是谁画的，谁能做什么写得清清楚楚。安全由应用自己负责，不靠再开一层 VPN。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">CHANGED · 和第二版比</span>
+      <span>第二版的两种跑法（本机分享 / 实验室服务器）和四个决定都不变。这一版补上第二版没回答的：<b style="font-weight:500;color:#F4F4F4">连接怎么加密、怎么认人、谁能做什么、改动怎么回看</b>。</span>
+      <span>合并方式不换：现有的逐体素“后写者胜”本来就是一种 CRDT，只是给每一笔加上签名，让权限也成为日志里的一笔。</span>
+    </div>
+  </header>
+
+  <!-- 00 why not VPN -->
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <span class="cap sec">00 · WHY NOT A VPN · 为什么不再套一层 VPN</span>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 24px">
+      <sc-for list="{{tunnels}}" as="t" hint-placeholder-count="2">
+        <div class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 14px; border-color: {{t.bd}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <div style="display: flex; gap: 12px; align-items: baseline">
+              <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 26px; color: {{t.kc}}">{{t.k}}</span>
+              <span style="font-size: 15px">{{t.name}}</span>
+            </div>
+            <span class="mono" style="font-size: 9px; color: #858787">{{t.tag}}</span>
+          </div>
+          <div style="position: relative; height: 170px; border-radius: 6px; background: #070707; border: 1px solid rgba(255,255,255,0.06); overflow: hidden">
+            <sc-for list="{{t.pipes}}" as="p" hint-placeholder-count="2">
+              <div style="position: absolute; left: {{p.x}}px; top: {{p.y}}px; width: {{p.w}}px; height: {{p.h}}px; border-radius: {{p.r}}px; border: 1px {{p.bs}} {{p.bc}}; box-sizing: border-box"></div>
+              <span class="mono" style="position: absolute; left: {{p.lx}}px; top: {{p.ly}}px; font-size: 9px; color: {{p.lc}}">{{p.label}}</span>
+            </sc-for>
+            <sc-for list="{{t.ends}}" as="e" hint-placeholder-count="2">
+              <div class="node" style="left: {{e.x}}px; top: 55px; width: 92px; height: 60px; justify-content: center">
+                <span class="mono" style="font-size: 10px">{{e.name}}</span>
+                <span style="font-size: 10px; color: #9B9D9D">{{e.text}}</span>
+              </div>
+            </sc-for>
+            <div class="pkt" style="offset-path: path('M112 85 H508'); animation-duration: {{t.speed}}s"></div>
+            <sc-for list="{{t.marks}}" as="m" hint-placeholder-count="2">
+              <span class="mono" style="position: absolute; left: {{m.x}}px; top: {{m.y}}px; font-size: 9px; color: #E5484D">{{m.t}}</span>
+            </sc-for>
+          </div>
+          <div style="display: flex; flex-direction: column">
+            <sc-for list="{{t.facts}}" as="f" hint-placeholder-count="4">
+              <div style="display: grid; grid-template-columns: 96px minmax(0,1fr); gap: 12px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.06)">
+                <span class="cap" style="padding-top: 2px">{{f.k}}</span>
+                <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{f.v}}</span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 have / missing -->
+  <section style="display: flex; gap: 32px">
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+      <span class="cap sec" style="margin-bottom: 8px">01 · WHAT WE HAVE · 现在有什么、缺什么</span>
+      <div class="cap" style="display: grid; grid-template-columns: 150px 70px minmax(0,1fr); gap: 16px; padding: 0 12px 8px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+        <span>NEED · 要的</span><span>NOW</span><span>现状</span>
+      </div>
+      <sc-for list="{{have}}" as="h" hint-placeholder-count="7">
+        <div style="display: grid; grid-template-columns: 150px 70px minmax(0,1fr); gap: 16px; align-items: baseline; padding: 8px 12px; border-radius: 6px; background: {{h.bg}}">
+          <span style="font-size: 13px">{{h.need}}</span>
+          <span style="display: flex; gap: 6px; align-items: center"><span style="width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1px solid {{h.dc}}; background: {{h.df}}"></span><span class="mono" style="font-size: 9px; color: {{h.dc}}">{{h.s}}</span></span>
+          <span style="font-size: 12px; line-height: 1.5; color: #D6D8D8">{{h.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+    <aside style="width: 380px; flex: none; display: flex; flex-direction: column; gap: 10px; padding-top: 26px">
+      <span class="cap">CRDT · 为什么不换合并方式</span>
+      <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">一张分割是上千万个体素。通用的 CRDT 库（Automerge、Yjs）为文字和 JSON 设计，每个元素带元数据，放到体素上太重。</span>
+      <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">我们现在的做法是：<b style="font-weight:500;color:#F4F4F4">每个体素一个“后写者胜”寄存器</b>，笔画按游程编码。这本身就是 CRDT，任何顺序到达都收敛。服务器给的 seq 只用来排出“权威版本”和历史，不是合并所必需。</span>
+      <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">记录板和标签表也已经是按条“后写者胜”。这一版只在外面加：签名、哈希链、权限操作。</span>
+    </aside>
+  </section>
+
+  <!-- 02 six layers -->
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <span class="cap sec">02 · SIX LAYERS · 一个核心，从下到上六层</span>
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <sc-for list="{{layers}}" as="l" hint-placeholder-count="6">
+        <div class="card" style="display: grid; grid-template-columns: 44px 170px minmax(0,1fr) 300px; gap: 20px; align-items: start; padding: 14px 18px">
+          <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px; color: #858787">{{l.n}}</span>
+          <div style="display: flex; flex-direction: column; gap: 3px">
+            <span class="mono" style="font-size: 11px">{{l.name}}</span>
+            <span style="font-size: 13px">{{l.cn}}</span>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px">
+            <sc-for list="{{l.items}}" as="t" hint-placeholder-count="3">
+              <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8; display: flex; gap: 8px"><span style="flex: none; width: 4px; height: 4px; margin-top: 7px; border-radius: 50%; background: #858787"></span>{{t}}</span>
+            </sc-for>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 3px; padding-left: 16px; border-left: 1px solid rgba(255,255,255,0.08)">
+            <span class="cap">LIKE · 类似</span>
+            <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{l.like}}</span>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 an edit's journey -->
+  <section style="display: flex; flex-direction: column; gap: 14px">
+    <span class="cap sec">03 · ONE STROKE · 一笔从我的笔尖到同事屏幕</span>
+    <div style="display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 8px">
+      <sc-for list="{{journey}}" as="j" hint-placeholder-count="7">
+        <div class="jstep" style="border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); padding: 12px; display: flex; flex-direction: column; gap: 6px; animation-delay: {{j.delay}}s">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px; color: #858787">{{j.n}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{j.who}}</span>
+          </div>
+          <span style="font-size: 13px">{{j.name}}</span>
+          <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">{{j.text}}</span>
+          <span class="mono" style="font-size: 9px; color: {{j.oc}}; margin-top: auto">{{j.off}}</span>
+        </div>
+      </sc-for>
+    </div>
+    <span style="font-size: 12px; line-height: 1.55; color: #858787">离线时停在 3：笔画签好名、加密存在 journal 里，照常显示；连上后从 4 接着走。被服务器拒收的（比如离线期间被收回了权限）不会消失，见 06。</span>
+  </section>
+
+  <!-- 04 roles -->
+  <section style="display: flex; gap: 32px">
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+      <span class="cap sec" style="margin-bottom: 8px">04 · RIGHTS · 五种角色（每个房间 = 每个被试分别给）</span>
+      <div class="cap" style="display: grid; grid-template-columns: 200px repeat(5, minmax(0,1fr)); gap: 8px; padding: 0 12px 8px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+        <span>CAN · 能做</span>
+        <sc-for list="{{roles}}" as="r" hint-placeholder-count="5"><span style="text-align: center; color: #D6D8D8">{{r}}</span></sc-for>
+      </div>
+      <sc-for list="{{matrix}}" as="m" hint-placeholder-count="8">
+        <div style="display: grid; grid-template-columns: 200px repeat(5, minmax(0,1fr)); gap: 8px; align-items: center; padding: 7px 12px; border-radius: 6px; background: {{m.bg}}">
+          <span style="font-size: 12px">{{m.what}}</span>
+          <sc-for list="{{m.cells}}" as="c" hint-placeholder-count="5">
+            <span style="display: flex; justify-content: center"><span style="width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; border: 1px solid {{c.b}}; background: {{c.f}}"></span></span>
+          </sc-for>
+        </div>
+      </sc-for>
+      <div style="display: flex; gap: 18px; padding: 10px 12px 0" class="cap">
+        <span style="display: flex; gap: 6px; align-items: center"><span style="width: 8px; height: 8px; border-radius: 50%; background: #F4F4F4"></span>能</span>
+        <span style="display: flex; gap: 6px; align-items: center"><span style="width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; border: 1px solid #9B9D9D"></span>OWNER 勾了才能</span>
+        <span style="display: flex; gap: 6px; align-items: center"><span style="width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; border: 1px solid rgba(255,255,255,0.12)"></span>不能</span>
+      </div>
+    </div>
+    <aside style="width: 400px; flex: none; display: flex; flex-direction: column; gap: 0; padding-top: 26px">
+      <sc-for list="{{rightsNotes}}" as="f" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 80px minmax(0,1fr); gap: 12px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.06)">
+          <span class="cap" style="padding-top: 2px">{{f.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{f.v}}</span>
+        </div>
+      </sc-for>
+    </aside>
+  </section>
+
+  <!-- 05 history -->
+  <section style="display: flex; gap: 32px">
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+      <span class="cap sec">05 · HISTORY · 回看、追溯、命名版本（04 协作页里的一行，⌘K 也能到）</span>
+      <div class="card" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; background: #0A0A0A">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">HISTORY · SUB-07 · ASEG</span>
+          <span class="mono" style="font-size: 10px; color: #858787">SEQ 1 284 · 拖动回看，影像跟着变</span>
+        </div>
+        <!-- timeline -->
+        <div style="position: relative; height: 74px">
+          <div style="position: absolute; left: 0; right: 0; top: 30px; height: 1px; background: rgba(255,255,255,0.10)"></div>
+          <sc-for list="{{ticks}}" as="t" hint-placeholder-count="40">
+            <span style="position: absolute; left: {{t.x}}%; top: {{t.y}}px; width: 4px; height: 4px; border-radius: 50%; background: {{t.c}}; opacity: {{t.o}}"></span>
+          </sc-for>
+          <sc-for list="{{versions}}" as="v" hint-placeholder-count="3">
+            <div style="position: absolute; left: {{v.x}}%; top: 0; height: 74px; display: flex; flex-direction: column; align-items: flex-start; transform: translateX(-4px)">
+              <span style="width: 9px; height: 9px; margin-top: 26px; border-radius: 50%; box-sizing: border-box; border: 1px solid #F4F4F4; background: #040404"></span>
+              <span class="mono" style="font-size: 9px; color: #D6D8D8; margin-top: 8px; white-space: nowrap">{{v.t}}</span>
+            </div>
+          </sc-for>
+          <div style="position: absolute; left: 71%; top: 6px; height: 50px; width: 1px; background: #F4F4F4"></div>
+          <span class="mono" style="position: absolute; left: 71%; top: -6px; transform: translateX(-50%); font-size: 9px; color: #F4F4F4; white-space: nowrap">周二 15:42</span>
+        </div>
+        <div style="display: flex; gap: 18px" class="cap">
+          <sc-for list="{{people}}" as="p" hint-placeholder-count="3">
+            <span style="display: flex; gap: 6px; align-items: center"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{p.c}}"></span>{{p.n}}</span>
+          </sc-for>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px">
+          <sc-for list="{{histActs}}" as="a" hint-placeholder-count="3">
+            <div style="padding: 10px; border-radius: 6px; background: rgba(255,255,255,0.025); display: flex; flex-direction: column; gap: 3px">
+              <span class="mono" style="font-size: 10px">{{a.k}}</span>
+              <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">{{a.v}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+    <aside style="width: 400px; flex: none; display: flex; flex-direction: column; gap: 0; padding-top: 26px">
+      <sc-for list="{{histNotes}}" as="f" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 80px minmax(0,1fr); gap: 12px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.06)">
+          <span class="cap" style="padding-top: 2px">{{f.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{f.v}}</span>
+        </div>
+      </sc-for>
+    </aside>
+  </section>
+
+  <!-- 06 who sees what + edge cases -->
+  <section style="display: flex; gap: 32px">
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+      <span class="cap sec" style="margin-bottom: 8px">06 · WHO SEES WHAT · 谁能看到明文（说实话的一张表）</span>
+      <div class="cap" style="display: grid; grid-template-columns: 170px repeat(4, minmax(0,1fr)); gap: 12px; padding: 0 12px 8px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+        <span></span><span>影像砖</span><span>分割与笔画</span><span>记录板</span><span>跟随视图</span>
+      </div>
+      <sc-for list="{{sees}}" as="s" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 170px repeat(4, minmax(0,1fr)); gap: 12px; align-items: baseline; padding: 8px 12px; border-radius: 6px; background: {{s.bg}}">
+          <span style="font-size: 13px">{{s.who}}</span>
+          <sc-for list="{{s.cells}}" as="c" hint-placeholder-count="4">
+            <span style="font-size: 12px; line-height: 1.45; color: {{c.c}}">{{c.t}}</span>
+          </sc-for>
+        </div>
+      </sc-for>
+      <span style="font-size: 12px; line-height: 1.55; color: #858787; padding: 10px 12px 0">实验室服务器要读数据才能出金字塔、做计算，所以它是被信任的一方，和现在把数据放在实验室盘上一样。真正“谁都看不到”的端到端只用在互联网中转上。DICOM 里的病人信息在任何一层都不发出去。</span>
+    </div>
+    <aside style="width: 400px; flex: none; display: flex; flex-direction: column; gap: 12px">
+      <span class="cap sec">EDGES · 几个难的情形</span>
+      <sc-for list="{{edges}}" as="e" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: 6px; background: rgba(255,255,255,0.025)">
+          <span style="font-size: 13px">{{e.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{e.v}}</span>
+        </div>
+      </sc-for>
+    </aside>
+  </section>
+
+  <!-- 07 everything in blocks -->
+  <section style="display: flex; gap: 32px">
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+      <span class="cap sec" style="margin-bottom: 8px">07 · ALL IN BLOCKS · 进应用的数据都变成块（砖流、带走、历史快照都靠它）</span>
+      <div class="cap" style="display: grid; grid-template-columns: 150px 60px minmax(0,1fr) minmax(0,1fr); gap: 14px; padding: 0 12px 8px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+        <span>INPUT · 进来的</span><span>NOW</span><span>现在</span><span>改成</span>
+      </div>
+      <sc-for list="{{blocks}}" as="b" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 150px 60px minmax(0,1fr) minmax(0,1fr); gap: 14px; align-items: baseline; padding: 8px 12px; border-radius: 6px; background: {{b.bg}}">
+          <span style="font-size: 13px">{{b.what}}</span>
+          <span style="display: flex; gap: 6px; align-items: center"><span style="width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1px solid {{b.dc}}; background: {{b.df}}"></span><span class="mono" style="font-size: 9px; color: {{b.dc}}">{{b.s}}</span></span>
+          <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{b.now}}</span>
+          <span style="font-size: 12px; line-height: 1.5; color: #D6D8D8">{{b.then}}</span>
+        </div>
+      </sc-for>
+    </div>
+    <aside style="width: 400px; flex: none; display: flex; flex-direction: column; gap: 12px; padding-top: 26px">
+      <span class="cap">ONE DOOR · 一个入口</span>
+      <!-- funnel -->
+      <div style="position: relative; height: 196px; border-radius: 6px; background: #070707; border: 1px solid rgba(255,255,255,0.06)">
+        <sc-for list="{{funnelIn}}" as="f" hint-placeholder-count="6">
+          <span class="mono" style="position: absolute; left: 12px; top: {{f.y}}px; font-size: 9px; color: #9B9D9D">{{f.t}}</span>
+        </sc-for>
+        <svg width="400" height="196" viewBox="0 0 400 196" style="position: absolute; inset: 0" fill="none" aria-hidden="true">
+          <g stroke="rgba(255,255,255,0.22)"><path d="M116 20 C150 20 150 98 176 98"/><path d="M116 50 C150 50 150 98 176 98"/><path d="M116 80 C150 80 150 98 176 98"/><path d="M116 110 C150 110 150 98 176 98"/><path d="M116 140 C150 140 150 98 176 98"/><path d="M116 170 C150 170 150 98 176 98"/></g>
+          <path d="M262 98 H286" stroke="rgba(255,255,255,0.5)"/>
+        </svg>
+        <div class="node" style="left: 176px; top: 74px; width: 86px; height: 48px; justify-content: center; border-color: rgba(255,255,255,0.40)">
+          <span class="mono" style="font-size: 10px">CONVERT</span>
+          <span style="font-size: 10px; color: #9B9D9D">按层读，边读边写</span>
+        </div>
+        <div style="position: absolute; left: 290px; top: 62px; display: grid; grid-template-columns: repeat(6, 14px); gap: 3px">
+          <sc-for list="{{cubes}}" as="c" hint-placeholder-count="24">
+            <span style="width: 14px; height: 14px; border-radius: 2px; border: 1px solid rgba(255,255,255,0.30); box-sizing: border-box; background: {{c}}"></span>
+          </sc-for>
+        </div>
+        <span class="mono" style="position: absolute; left: 290px; top: 140px; font-size: 9px; color: #D6D8D8">ZARR · 32³ · 哈希</span>
+      </div>
+      <sc-for list="{{blockNotes}}" as="f" hint-placeholder-count="4">
+        <div style="display: grid; grid-template-columns: 80px minmax(0,1fr); gap: 12px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.06)">
+          <span class="cap" style="padding-top: 2px">{{f.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{f.v}}</span>
+        </div>
+      </sc-for>
+    </aside>
+  </section>
+
+  <!-- Decisions -->
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap sec">DECIDE · 需要你定的六件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="5">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px; line-height: 1.4">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- Phases -->
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap sec">PHASES · 安全提到分享之前（第二版的 S0–S5 重排）</span>
+    <div style="display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 10px">
+      <sc-for list="{{phases}}" as="p" hint-placeholder-count="6">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px; opacity: {{p.op}}; border-color: {{p.bd}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">{{p.k}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{p.state}}</span>
+          </div>
+          <span style="font-size: 14px">{{p.name}}</span>
+          <sc-for list="{{p.items}}" as="t" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3; display: flex; gap: 8px"><span style="flex: none; width: 4px; height: 4px; margin-top: 7px; border-radius: 50%; background: #858787"></span>{{t}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 9px; line-height: 1.5; color: #858787; margin-top: auto">TEST · {{p.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":5000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const H = 5000;
+    const ends = (a, b) => [{ x: 20, name: a[0], text: a[1] }, { x: 508, name: b[0], text: b[1] }];
+    const tunnels = [
+      {
+        k: '✕', kc: '#858787', name: 'VPN 套 VPN', tag: '现在可能遇到的', bd: 'rgba(255,255,255,0.10)', speed: 4.2,
+        ends: ends(['MY MAC', '学校 VPN + 我们的 VPN'], ['SERVER', '另一端']),
+        pipes: [
+          { x: 112, y: 38, w: 396, h: 94, r: 47, bs: 'solid', bc: 'rgba(255,255,255,0.22)', lx: 124, ly: 24, lc: '#858787', label: '学校 VPN 隧道' },
+          { x: 132, y: 58, w: 356, h: 54, r: 27, bs: 'dashed', bc: 'rgba(255,255,255,0.30)', lx: 152, ly: 140, lc: '#858787', label: '我们的 VPN 隧道（套在里面）' },
+        ],
+        marks: [{ x: 300, y: 120, t: 'MTU ↓ 碎包' }, { x: 410, y: 24, t: '抢默认路由' }],
+        facts: [
+          { k: 'ROUTE · 路由', v: '两个 VPN 都想接管默认路由和 DNS，后开的那个把前一个的流量吞掉，或者干脆连不上。' },
+          { k: 'MTU · 包长', v: '每套一层就多一圈包头，包超过 MTU 被切碎，大块影像传着传着就卡住。' },
+          { k: 'POLICY · 规定', v: '学校的 VPN 客户端常常不许再开虚拟网卡；还要管理员装驱动、配网段。' },
+          { k: 'SCOPE · 范围', v: 'VPN 保护的是“整台机器进网”，同事一旦连上，能碰到的远不止这一个被试。' },
+        ],
+      },
+      {
+        k: '●', kc: '#F4F4F4', name: '应用自己加密：一条连接', tag: '推荐', bd: 'rgba(255,255,255,0.24)', speed: 2.5,
+        ends: ends(['VOXELBASE', '设备密钥'], ['VOXELBASE', '对方 / 服务器']),
+        pipes: [
+          { x: 112, y: 38, w: 396, h: 94, r: 47, bs: 'dashed', bc: 'rgba(255,255,255,0.12)', lx: 124, ly: 24, lc: '#5F6161', label: '有学校 VPN 就走里面，没有就直连（都行）' },
+          { x: 112, y: 78, w: 396, h: 14, r: 7, bs: 'solid', bc: 'rgba(255,255,255,0.55)', lx: 196, ly: 104, lc: '#D6D8D8', label: 'QUIC + 双向 TLS 1.3 · 一个端口' },
+        ],
+        marks: [],
+        facts: [
+          { k: 'NO TUNNEL', v: '不开虚拟网卡、不改路由和 DNS。对学校 VPN 来说它只是一条普通连接，所以不会互相干扰。' },
+          { k: 'QUIC', v: '一个 UDP 端口；换 Wi-Fi 不断线；一条连接里分几路：编辑、影像砖、跟随视图互不堵。' },
+          { k: 'FALLBACK', v: 'UDP 被封时自动退回 TCP 443 上的 WSS，协议一样，只是慢一点。' },
+          { k: 'SCOPE · 范围', v: '连接只通到“这个房间”。对方拿到的是你给的角色，不是你机器所在的网。' },
+        ],
+      },
+    ];
+    const D = (s) => s === 'y' ? { s: 'HAVE', dc: '#D6D8D8', df: '#D6D8D8' } : s === 'p' ? { s: 'PART', dc: '#9B9D9D', df: 'transparent' } : { s: 'NONE', dc: '#E5484D', df: 'transparent' };
+    const have = [
+      ['离线 + 在线', 'y', '已有。改动先进本地 journal，断线照常改，重连按版本向量补发。'],
+      ['自动合并', 'y', '已有。逐体素后写者胜，任意顺序收敛；并发改同一处会标成冲突，可逐处解决。'],
+      ['实时跟随', 'p', '第二版已设计 FOLLOW，还没做。'],
+      ['修改记录', 'p', '服务器日志里每一笔都在，但没有回看的界面，也证明不了是谁画的。'],
+      ['连接加密', 'n', '现在是明文 WebSocket，同一网段的人都能看到笔画。'],
+      ['认人', 'n', '作者 ID 由客户端自己随机选，换个 ID 就能冒充别人。'],
+      ['权限', 'n', '知道房间号就能进，进来就能改。'],
+    ].map(([need, s, v], i) => ({ need, v, ...D(s), bg: i % 2 ? 'transparent' : 'rgba(255,255,255,0.025)' }));
+    const layers = [
+      { n: '6', name: 'AT REST', cn: '本机存的也加密', items: ['缓存的砖、journal、“带走”的被试用本机密钥加密，密钥在钥匙串里', '权限被收回：下次连上时自动清掉这个房间在本机的一切', '离线的机器清不掉，这点做不到，界面上要照实说'], like: 'FileVault 之上再分房间；1Password 的本地库' },
+      { n: '5', name: 'HISTORY', cn: '历史与版本', items: ['日志本身就是历史：每一笔有作者、时间、seq', '保存 = 一个有名字的版本（第二版 S4）', '回到某个版本 = 再画一笔新的，不改写过去'], like: 'Google Docs 的版本记录；git 的 revert' },
+      { n: '4', name: 'RIGHTS', cn: '权限也是一笔操作', items: ['“给 李 编辑权”是 OWNER 签名的一笔，跟着日志同步', '服务器收笔画时查：这一笔的作者在这个 seq 上有没有这个权', '客户端也查一遍，所以服务器或中转作不了假'], like: 'Matrix 的 power levels；Ink & Switch 的 Keyhive' },
+      { n: '3', name: 'SIGNED LOG', cn: '签名的日志', items: ['每一笔带作者签名；日志按 seq 用哈希串起来', '合并照旧：体素后写者胜、记录板按条后写者胜', '谁画的、什么时候画的，可以对外证明（QC 双盲也靠它）'], like: 'Git 的提交链；Certificate Transparency' },
+      { n: '2', name: 'IDENTITY', cn: '设备密钥认人', items: ['每台设备第一次启动生成 Ed25519 密钥，私钥在钥匙串', '第一次连接双方看 6 位短码确认，之后自动认得', '一个人多台设备：已认的设备给新设备签个名就行'], like: 'Syncthing 的设备 ID；Signal 的安全码' },
+      { n: '1', name: 'TRANSPORT', cn: '加密连接', items: ['QUIC + 双向 TLS 1.3，证书就是设备密钥，不找 CA', '退路：TCP 443 上的 WSS', '以后上互联网：加一个只转发密文的中转，我们不用开端口'], like: 'Tailscale 的 DERP 中转（但不建网）' },
+    ];
+    const journey = [
+      ['1', 'ME', '画一笔', '笔画按游程编码，附上 lamport 和我见过的 seq。', '离线也行'],
+      ['2', 'ME', '签名', '用我的设备私钥签。改不了、赖不掉。', '离线也行'],
+      ['3', 'ME', '进 journal', '加密写入本机日志，屏幕立刻显示。', '离线停在这里'],
+      ['4', 'WIRE', '发出', '走 QUIC 的“编辑”这一路，和影像砖互不堵。', '连上才走'],
+      ['5', 'SERVER', '查权、排序', '验签名、查我在这个 seq 上有没有 EDIT；给 seq，写进链。', '拒收会回原因'],
+      ['6', 'OTHERS', '验了再画', '同事的应用再验签名和权限，然后合并到自己的分割。', ''],
+      ['7', 'ALL', '进历史', '时间轴上多一个点，归在我的颜色下。', ''],
+    ].map(([n, who, name, text, off], i) => ({ n, who, name, text, off, oc: off.includes('停') || off.includes('拒') ? '#D6D8D8' : '#858787', delay: (i * 0.7).toFixed(1) }));
+    const roles = ['OWNER', 'EDIT', 'NOTE', 'VIEW', 'FOLLOW'];
+    const Y = { f: '#F4F4F4', b: '#F4F4F4' }, O = { f: 'transparent', b: '#9B9D9D' }, N = { f: 'transparent', b: 'rgba(255,255,255,0.12)' };
+    const matrix = [
+      ['跟着别人看', [Y, Y, Y, Y, Y]],
+      ['自己走、换视图、改阈值', [Y, Y, Y, Y, N]],
+      ['写记录、@人', [Y, Y, Y, N, N]],
+      ['改分割、改标签表', [Y, Y, N, N, N]],
+      ['回看历史', [Y, Y, Y, O, N]],
+      ['保存版本、恢复到旧版本', [Y, O, N, N, N]],
+      ['数据留在本机 / 带走', [Y, O, O, O, N]],
+      ['给人权限、收回、踢出', [Y, N, N, N, N]],
+    ].map(([what, cells], i) => ({ what, cells, bg: i % 2 ? 'transparent' : 'rgba(255,255,255,0.025)' }));
+    const rightsNotes = [
+      { k: 'DEFAULT', v: '本机分享时，我是 OWNER；同事进来默认 VIEW，我在 04 页上一行一行改。和第二版的“只看 / 可以改”对上：只看 = VIEW，可以改 = EDIT。' },
+      { k: 'FOLLOW', v: 'FOLLOW 只拿得到分享者正在看的那几块砖，适合给不该看到整个被试的人演示（比如外部会议）。' },
+      { k: 'NOTE', v: '只能写记录：适合 QC 审核人，指出问题但不动分割。' },
+      { k: 'LAB', v: '实验室服务器上按项目给默认角色；单个被试可以再收紧。管理员 = 服务器上的 OWNER。' },
+      { k: 'REVOKE', v: '收回是日志里的一笔：之后到达的笔画一律拒收；已经进日志的不删，历史照实保留。' },
+    ];
+    const people = [{ n: '陈 · 我', c: '#F4F4F4' }, { n: '李', c: '#7FB3FF' }, { n: '王', c: '#F2B65E' }];
+    const pc = ['#F4F4F4', '#7FB3FF', '#F2B65E'];
+    const ticks = [];
+    let seed = 7;
+    const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    for (let i = 0; i < 64; i++) {
+      const x = 1 + i * 1.53 + rnd() * 0.6;
+      const who = rnd() < 0.5 ? 0 : rnd() < 0.6 ? 1 : 2;
+      ticks.push({ x: x.toFixed(2), y: 14 + who * 14 - (who === 0 ? 0 : 0), c: pc[who], o: x > 71 ? 0.25 : 0.85 });
+    }
+    const versions = [{ x: 18, t: 'V1 · 初稿' }, { x: 46, t: 'V2 · 海马修完' }, { x: 88, t: 'V3 · QC 后' }];
+    const histActs = [
+      { k: 'WHO · 这片谁画的', v: '在影像上按住 ⌥ 指一块：按作者颜色淡淡地铺出来，读数里写“李 · 周二 15:40 · 3 笔”。' },
+      { k: 'DIFF · 和版本比', v: '选两个点：多出来的、少掉的体素用两种斜纹叠在切片上，3D 里也一样。' },
+      { k: 'RESTORE · 回到这里', v: '恢复 = 新的一笔，盖回那时的样子；可以只恢复一个标签或十字线附近一块。' },
+    ];
+    const histNotes = [
+      { k: 'KEEP', v: '每一笔都留。笔画按游程编码，一个被试改一整天也就几 MB。' },
+      { k: 'COMPACT', v: '老于最早版本的笔画可以压成一张快照，签名链保留首尾，仍然证明得了。' },
+      { k: 'VERSION', v: '保存时写一句话就是版本名；不写就用日期。版本是房间里所有人的，不是某人的。' },
+      { k: 'SCRUB', v: '拖时间轴时影像实时回放（按 32³ 砖重算，十字线不动）；松手回到现在。' },
+      { k: 'TRUST', v: '历史里每一点都带签名，审稿或交接时可以导出“这份分割是谁、何时、怎么改出来的”。' },
+    ];
+    const C = (t, lvl) => ({ t, c: lvl === 2 ? '#F4F4F4' : lvl === 1 ? '#9B9D9D' : '#5F6161' });
+    const sees = [
+      ['我（OWNER）', [C('全部', 2), C('全部', 2), C('全部', 2), C('全部', 2)]],
+      ['同事（按角色）', [C('VIEW 以上：整个房间；FOLLOW：只有我在看的块', 1), C('VIEW 以上', 1), C('NOTE 以上', 1), C('全部', 2)]],
+      ['实验室服务器', [C('看得到（它存着、算着）', 1), C('看得到', 1), C('看得到', 1), C('只转发，不存', 1)]],
+      ['互联网中转', [C('看不到 · 只有密文', 0), C('看不到', 0), C('看不到', 0), C('看不到', 0)]],
+      ['同一网段的旁人', [C('看不到', 0), C('看不到', 0), C('看不到', 0), C('看不到', 0)]],
+    ].map(([who, cells], i) => ({ who, cells, bg: i % 2 ? 'transparent' : 'rgba(255,255,255,0.025)' }));
+    const edges = [
+      { k: '离线期间被收回了权限', v: '连上后服务器拒收这段时间的笔画。它们不丢：留在我这里，变成一份“我的草稿”分割，Glyph 第三行红点说明原因，可以另存或请 OWNER 合进去。' },
+      { k: '设备丢了', v: '在另一台已认的设备上把它除名（也是一笔操作）；它本机的缓存是加密的，钥匙串不解锁就打不开。' },
+      { k: '服务器被人动了', v: '它伪造不了笔画（没有私钥），也藏不住：客户端发现哈希链断了，立刻停同步并提示。' },
+      { k: 'VPN 正连着', v: '什么都不用做：我们的连接在学校 VPN 里面也是一条普通的加密连接。' },
+    ];
+    const blocks = [
+      ['3D NIfTI 影像', 'y', '第一次打开边读边写进 Zarr v3：32³ 一块、zstd、全零不写、带金字塔。', '不变，它就是样板。'],
+      ['DICOM、MGH、NRRD、MHA、Analyze、AFNI、MRtrix', 'p', '整个读进内存，在内存里切块（MemoryPyramid）；盘上没有，传不了。', '走同一个转换器落盘成 Zarr。只存像素和几何，DICOM 头里的病人信息不进块。'],
+      ['4D（BOLD）', 'p', '自己的 frames.f32，一帧接一帧；平均像在内存里。', '4D Zarr：空间 32³ × 一段时间一块（见决定 6），帧和时间曲线都按块取。'],
+      ['统计图等叠加层', 'n', '整个体积在内存里，逐像素重采样，不进块池。', '也是块来源，进块池；远程时只取看得到的块。'],
+      ['分割', 'p', '内存里是稀疏 32³ 块；保存写整块 NIfTI；协作传笔画。', '保存时也写成带哈希的块；同事加入拿“块快照 + 之后的笔画”，不从第一笔重放。NIfTI 只作导出。'],
+      ['网格、表面、CIFTI、表格', 'n', '整个文件读进来。', '太小不切块：整个文件按内容哈希当一块传、缓存、带走。'],
+    ].map(([what, s, now, then], i) => ({ what, now, then, ...D(s), bg: i % 2 ? 'transparent' : 'rgba(255,255,255,0.025)' }));
+    const funnelIn = ['NIFTI', 'DICOM', 'MGZ · NRRD …', '4D BOLD', 'STAT MAP', 'LABELS'].map((t, i) => ({ t, y: 14 + i * 30 }));
+    const cubes = Array.from({ length: 24 }, (_, i) => [3, 8, 9, 14, 20].includes(i) ? 'transparent' : i % 5 === 1 ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.14)');
+    const blockNotes = [
+      { k: 'ADDRESS', v: '每块的地址 = 内容哈希。本机、同事、实验室服务器拿到同一块就是同一份，缓存和去重都靠它。' },
+      { k: 'STREAM', v: '同事和实验室来源只按视野和缩放取块，先粗层后细层；十字线从不等网络。' },
+      { k: 'TAKE', v: '“带走”= 把这个被试的所有块拷到本机加密缓存；回来后只补缺的哈希。' },
+      { k: 'HISTORY', v: '命名版本存一份分割块快照，回放从最近的快照起算，不从头重放。' },
+    ];
+    const opt = (rec) => ({ dot: rec ? '#F4F4F4' : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '连接怎么加密', opts: [
+        { k: 'A', name: 'QUIC + 双向 TLS，退路 WSS', text: '应用自己加密，不开隧道；和学校 VPN 共存。', ...opt(true) },
+        { k: 'B', name: '应用里嵌用户态 WireGuard', text: '还是隧道，只是不占系统网卡；多一层，收益不大。', ...opt(false) },
+        { k: 'C', name: '只靠学校 VPN', text: '最省事；出了内网就没有保护，也分不了权限。', ...opt(false) },
+      ] },
+      { n: '2', title: '怎么认人', opts: [
+        { k: 'A', name: '设备密钥 + 短码，服务器作保', text: '第二版决定 4 B 的“设备令牌”换成密钥；不用密码。', ...opt(true) },
+        { k: 'B', name: '服务器账号 + 密码', text: '熟悉，但要管密码，本机分享时没有服务器。', ...opt(false) },
+        { k: 'C', name: '学校统一登录', text: '以后在 A 上加，用来给设备作保。', ...opt(false) },
+      ] },
+      { n: '3', title: '离线时被收回权限，期间的改动', opts: [
+        { k: 'A', name: '拒收，留成我的草稿', text: '权限说了算；改动不丢，看得见原因。', ...opt(true) },
+        { k: 'B', name: '按改动时间算', text: '收回前画的照收。要信本机时钟，不可靠。', ...opt(false) },
+      ] },
+      { n: '4', title: '历史留多细', opts: [
+        { k: 'A', name: '每一笔都留，保存点有名字', text: '能追到每个体素是谁画的；占地很小。', ...opt(true) },
+        { k: 'B', name: '只留保存点', text: '更省，但“这片谁画的”只能答到版本。', ...opt(false) },
+      ] },
+      { n: '5', title: '本机缓存要不要加密', opts: [
+        { k: 'A', name: '加密，收回即清', text: '密钥在钥匙串；对速度影响很小（砖本来就要解压）。', ...opt(true) },
+        { k: 'B', name: '不加密，靠 FileVault', text: '简单；但收回权限后数据还在别人盘上可读。', ...opt(false) },
+      ] },
+      { n: '6', title: '4D 的块怎么切', opts: [
+        { k: 'A', name: '32³ × 16 帧一块', text: '看一帧多读一些，取时间曲线快 16 倍；两种读法都过得去。', ...opt(true) },
+        { k: 'B', name: '32³ × 1 帧', text: '翻帧最快；取一个体素的时间曲线要读几百块。', ...opt(false) },
+        { k: 'C', name: '两份：按帧一份、按时间一份', text: '两种都最快，占两倍空间，写入也慢一倍。', ...opt(false) },
+      ] },
+    ];
+    const phases = [
+      { k: 'S0', state: 'DONE · 已有', name: '同步', items: ['房间、seq、离线补发', '冲突检测与解决', '记录与 @我'], test: '真实多客户端', op: 0.55 },
+      { k: 'S1', state: 'NEXT', name: '加密连接 + 设备密钥', items: ['QUIC + 双向 TLS，退路 WSS', '设备密钥、短码配对', '笔画签名，日志成链'], test: '抓包看不到明文 · 伪造签名被拒', bd: 'rgba(255,255,255,0.28)' },
+      { k: 'S2', state: '', name: '本机分享 + 角色', items: ['所有输入统一成 Zarr 块（07）', '第二版的 S1：本机分享、砖流', '五种角色；FOLLOW 只给在看的砖'], test: 'VIEW 发笔画被拒 · 跟随逐像素一致' },
+      { k: 'S3', state: '', name: '实验室服务器', items: ['同一核心单独运行 + 目录', '服务器作保、项目默认角色', '带走的被试加密存'], test: '收回后本机自动清' },
+      { k: 'S4', state: '', name: '历史与版本', items: ['时间轴回放、这片谁画的', '命名版本、对比、恢复', '导出可证明的修改记录'], test: '回放与当时逐体素一致' },
+      { k: 'S5', state: 'LATER', name: '互联网', items: ['只转发密文的中转', '学校统一登录作保', '协作 QC、服务器计算'], test: '中转上看不到明文', op: 0.7 },
+    ].map((p) => ({ op: 1, bd: 'rgba(255,255,255,0.10)', ...p }));
+    return { H, blocks, funnelIn, cubes, blockNotes, tunnels, have, layers, journey, roles, matrix, rightsNotes, people, ticks, versions, histActs, histNotes, sees, edges, decisions, phases };
+  }
+}
+</script>
+</body>
+</html>

@@ -41,6 +41,15 @@ struct Session {
     _xvfb: Kill,
 }
 
+/// The author id of test device `n` (what `--author n` signs as).
+fn tid(n: u32) -> u32 {
+    vb_sync::DeviceKey::test_device(n).author()
+}
+
+fn key(n: u32) -> std::sync::Arc<vb_sync::DeviceKey> {
+    std::sync::Arc::new(vb_sync::DeviceKey::test_device(n))
+}
+
 fn run(cmd: &mut Command) -> String {
     let out = cmd.output().unwrap_or_else(|e| panic!("{cmd:?}: {e}"));
     assert!(
@@ -499,7 +508,7 @@ fn two_windows_collaborate() {
         &j,
     ]);
 
-    // Models of both windows: ana is author 1, ben 2;
+    // Models of both windows: ana is test device 1, ben 2;
     // both start with the crosshair in the same place and announce it.
     let model = || {
         let (img, lab) = mp2rage_phantom();
@@ -511,8 +520,8 @@ fn two_windows_collaborate() {
         name: name.into(),
         cursor: Some(start),
     };
-    assert!(ma.join_session(1, &[], [(2, peer("ben"))]));
-    assert!(mb.join_session(2, &[], [(1, peer("ana"))]));
+    assert!(ma.join_session(tid(1), &[], [(tid(2), peer("ben"))]));
+    assert!(mb.join_session(tid(2), &[], [(tid(1), peer("ana"))]));
     a.capture_matching("collab_a_start", &ma.compose_cpu(W, H));
     b.capture_matching("collab_b_start", &mb.compose_cpu(W, H));
 
@@ -573,15 +582,15 @@ fn conflict_review() {
     let room = {
         let (img, _) = mp2rage_phantom();
         let p = vb_store::MemoryPyramid::from_volume(img);
-        vb_sync::room_id(&p, &model(9).seg.labels)
+        vb_sync::room_id(&p, &model(tid(9)).seg.labels)
     };
 
     // Ben paints label 5 and it reaches the server.
-    let mut mb = model(2);
+    let mut mb = model(tid(2));
     let op_b = paint(&mut mb, 5);
     {
         let ben = vb_sync::SyncClient::start(
-            vb_sync::ClientOptions::new(&url, &room, "ben", 2),
+            vb_sync::ClientOptions::new(&url, &room, "ben", key(2)),
             [],
             Vec::new(),
         );
@@ -598,7 +607,7 @@ fn conflict_review() {
     }
 
     // Ana painted label 3 on the same spot while offline (in her journal).
-    let mut ma = model(1);
+    let mut ma = model(tid(1));
     let op_a = paint(&mut ma, 3);
     let dir = std::env::temp_dir().join(format!("vb-gui-conflict-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -607,14 +616,16 @@ fn conflict_review() {
     }) as u32;
     {
         let (mut j, _) =
-            vb_sync::Journal::open(&dir.join(format!("{room}-{fnv:08x}.journal")), Some(1))
+            vb_sync::Journal::open(&dir.join(format!("{room}-{fnv:08x}.journal")), Some(tid(1)))
                 .unwrap();
         j.record_op(&op_a, None);
     }
 
     // Her window comes online: gets ben's op (seq 1), sends hers (seq 2).
     let j = dir.to_string_lossy().to_string();
-    let a = Session::start_with(&["--join", &url, "--name", "ana", "--journal", &j]);
+    let a = Session::start_with(&[
+        "--join", &url, "--name", "ana", "--author", "1", "--journal", &j,
+    ]);
     ma.apply_remote(&op_b, 1);
     ma.acknowledge(op_a.id, 2);
     assert_eq!(
@@ -636,9 +647,9 @@ fn conflict_review() {
     a.capture_matching("conflict_kept_mine", &ma.compose_cpu(W, H));
 
     // The resolution reached the server: a newcomer sees ana's label.
-    let mut late = model(3);
+    let mut late = model(tid(3));
     let cai = vb_sync::SyncClient::start(
-        vb_sync::ClientOptions::new(&url, &room, "cai", 3),
+        vb_sync::ClientOptions::new(&url, &room, "cai", key(3)),
         [],
         Vec::new(),
     );
@@ -1048,7 +1059,10 @@ fn notes_reach_a_colleague() {
         ));
         v
     };
-    let (mut ma, mut mb) = (model(1, (2, "ben")), model(2, (1, "ana")));
+    let (mut ma, mut mb) = (
+        model(tid(1), (tid(2), "ben")),
+        model(tid(2), (tid(1), "ana")),
+    );
     a.capture_matching("notes_a_start", &ma.compose_cpu(W, H));
 
     a.key("semicolon");

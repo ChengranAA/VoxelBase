@@ -1,4 +1,5 @@
-//! End-to-end sync over real WebSockets: convergence, catch-up by version
+//! End-to-end sync over real encrypted connections (QUIC, or TLS on TCP):
+//! signatures and device keys, convergence, catch-up by version
 //! vector, cursors and presence, persistence, offline editing with resend
 //! after reconnect, journal restore, and refusal of bad input.
 
@@ -6,7 +7,19 @@ use std::time::{Duration, Instant};
 
 use vb_core::{Affine, Dims};
 use vb_seg::{LabelVolume, OpId, Replica, StrokeOp, brush};
-use vb_sync::{ClientOptions, Event, Journal, ServerHandle, SyncClient};
+use std::sync::Arc;
+
+use vb_sync::{ClientOptions, DeviceKey, Event, Journal, ServerHandle, SyncClient};
+
+/// Test device `n`'s key (the same every time).
+fn key(n: u32) -> Arc<DeviceKey> {
+    Arc::new(DeviceKey::test_device(n))
+}
+
+/// The author id test device `n` signs for.
+fn id(n: u32) -> u32 {
+    key(n).author()
+}
 
 const T: Duration = Duration::from_secs(10);
 const DIMS: Dims = Dims([48, 40, 36]);
@@ -48,12 +61,12 @@ struct Member {
 }
 
 impl Member {
-    fn start(url: &str, room: &str, name: &str, author: u32) -> Self {
+    fn start(url: &str, room: &str, name: &str, device: u32) -> Self {
         let rep = Replica::new(
-            author,
+            id(device),
             LabelVolume::new(DIMS, Affine::from_spacing([0.8; 3])),
         );
-        let client = SyncClient::start(ClientOptions::new(url, room, name, author), [], Vec::new());
+        let client = SyncClient::start(ClientOptions::new(url, room, name, key(device)), [], Vec::new());
         Member {
             client,
             rep,
@@ -64,7 +77,9 @@ impl Member {
 
     /// Start from a journal: restored labels, version vector and pending ops.
     fn resume(url: &str, room: &str, name: &str, path: &std::path::Path) -> Self {
-        let (journal, restored) = Journal::open(path, None).unwrap();
+        // The device's key lives next to its journal: same key, same author.
+        let device = Arc::new(DeviceKey::load_or_create(&path.with_extension("key")).unwrap());
+        let (journal, restored) = Journal::open(path, Some(device.author())).unwrap();
         let mut rep = Replica::new(
             restored.author,
             LabelVolume::new(DIMS, Affine::from_spacing([0.8; 3])),
@@ -79,7 +94,7 @@ impl Member {
                 None => rep.receive(op),
             }
         }
-        let mut opts = ClientOptions::new(url, room, name, restored.author);
+        let mut opts = ClientOptions::new(url, room, name, device);
         opts.max_backoff = Duration::from_millis(200);
         let client = SyncClient::start(opts, restored.have(), restored.pending());
         Member {
@@ -207,9 +222,9 @@ fn three_editors_converge_and_late_joiner_catches_up() {
 fn cursors_and_presence_are_relayed() {
     let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
     let url = server.url();
-    let a = SyncClient::start(ClientOptions::new(&url, "01", "ana", 1), [], Vec::new());
+    let a = SyncClient::start(ClientOptions::new(&url, "01", "ana", key(1)), [], Vec::new());
     assert!(matches!(a.wait(T), Some(Event::Online { .. })));
-    let b = SyncClient::start(ClientOptions::new(&url, "01", "ben", 2), [], Vec::new());
+    let b = SyncClient::start(ClientOptions::new(&url, "01", "ben", key(2)), [], Vec::new());
     match b.wait(T) {
         Some(Event::Online { peers, .. }) => {
             assert_eq!((peers.len(), peers[0].name.as_str()), (1, "ana"))
@@ -217,20 +232,20 @@ fn cursors_and_presence_are_relayed() {
         e => panic!("{e:?}"),
     }
     match a.wait(T) {
-        Some(Event::PeerJoined { author, name }) => assert_eq!((author, name.as_str()), (2, "ben")),
+        Some(Event::PeerJoined { author, name }) => assert_eq!((author, name.as_str()), (id(2), "ben")),
         e => panic!("{e:?}"),
     }
     a.send_cursor([1.0, 2.5, -3.0]);
     match b.wait(T) {
-        Some(Event::Cursor { author, world }) => assert_eq!((author, world), (1, [1.0, 2.5, -3.0])),
+        Some(Event::Cursor { author, world }) => assert_eq!((author, world), (id(1), [1.0, 2.5, -3.0])),
         e => panic!("{e:?}"),
     }
     // A newcomer sees the last cursor of everyone present.
-    let c = SyncClient::start(ClientOptions::new(&url, "01", "cai", 3), [], Vec::new());
+    let c = SyncClient::start(ClientOptions::new(&url, "01", "cai", key(3)), [], Vec::new());
     match c.wait(T) {
         Some(Event::Online { peers, .. }) => {
             assert_eq!(
-                peers.iter().find(|p| p.author == 1).unwrap().cursor,
+                peers.iter().find(|p| p.author == id(1)).unwrap().cursor,
                 Some([1.0, 2.5, -3.0])
             )
         }
@@ -240,7 +255,7 @@ fn cursors_and_presence_are_relayed() {
     let deadline = Instant::now() + T;
     loop {
         match b.wait(deadline.saturating_duration_since(Instant::now())) {
-            Some(Event::PeerLeft { author: 1 }) => break,
+            Some(Event::PeerLeft { author }) if author == id(1) => break,
             Some(_) => continue,
             None => panic!("no PeerLeft"),
         }
@@ -273,7 +288,9 @@ fn history_persists_across_server_restarts() {
 #[test]
 fn edits_made_offline_reach_everyone_after_reconnect() {
     // Bind a port, then free it, so the "network" can come and go on one address.
-    let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    // The server keeps its key across the restart (clients pinned it).
+    let server_key = || DeviceKey::from_seed([9; 32]);
+    let server = ServerHandle::spawn_with_key("127.0.0.1:0", None, server_key()).unwrap();
     let addr = server.addr;
     let url = server.url();
     let dir = tmp("offline");
@@ -299,7 +316,7 @@ fn edits_made_offline_reach_everyone_after_reconnect() {
     assert_ne!(a.snapshot(), b.snapshot());
 
     // It comes back on the same address: pending ops are resent, then exchanged.
-    let server = ServerHandle::spawn(&addr.to_string(), None).unwrap();
+    let server = ServerHandle::spawn_with_key(&addr.to_string(), None, server_key()).unwrap();
     // A fresh server knows nothing: clients' version vectors are ahead of it, so
     // everything they hold with a seq is older history this server lacks — only
     // the pending ops travel. Check the two still converge on those.
@@ -331,7 +348,12 @@ fn a_restart_resumes_from_the_journal_without_duplicates() {
         drop(std::mem::replace(
             &mut a.client,
             SyncClient::start(
-                ClientOptions::new("ws://127.0.0.1:1/", "d00d", "ana", author),
+                ClientOptions::new(
+                    "vb://127.0.0.1:1",
+                    "d00d",
+                    "ana",
+                    Arc::new(DeviceKey::load_or_create(&path.with_extension("key")).unwrap()),
+                ),
                 [],
                 Vec::new(),
             ),
@@ -362,22 +384,22 @@ fn a_restart_resumes_from_the_journal_without_duplicates() {
 fn duplicate_identities_and_forged_authors_are_refused() {
     let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
     let url = server.url();
-    let a = SyncClient::start(ClientOptions::new(&url, "02", "ana", 5), [], Vec::new());
+    let a = SyncClient::start(ClientOptions::new(&url, "02", "ana", key(5)), [], Vec::new());
     assert!(matches!(a.wait(T), Some(Event::Online { .. })));
-    let twin = SyncClient::start(ClientOptions::new(&url, "02", "ana2", 5), [], Vec::new());
+    let twin = SyncClient::start(ClientOptions::new(&url, "02", "ana2", key(5)), [], Vec::new());
     match twin.wait(T) {
         Some(Event::Error(e)) => assert!(e.contains("already connected"), "{e}"),
         e => panic!("{e:?}"),
     }
     drop(twin);
 
-    let b = SyncClient::start(ClientOptions::new(&url, "02", "ben", 6), [], Vec::new());
+    let b = SyncClient::start(ClientOptions::new(&url, "02", "ben", key(6)), [], Vec::new());
     assert!(matches!(b.wait(T), Some(Event::Online { .. })));
     let _ = a.wait(T); // PeerJoined(ben)
     let forged = StrokeOp {
         id: OpId {
             lamport: 99,
-            author: 6,
+            author: id(6),
         },
         base: 0,
         writes: vec![([1, 1, 1], 5)],
@@ -400,31 +422,138 @@ fn duplicate_identities_and_forged_authors_are_refused() {
 }
 
 #[test]
-fn bad_rooms_and_author_zero_are_refused() {
+fn bad_rooms_are_refused() {
     let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
-    for (room, author, msg) in [("../etc", 1, "invalid room"), ("ab", 0, "author 0")] {
-        let c = SyncClient::start(
-            ClientOptions::new(&server.url(), room, "x", author),
-            [],
-            Vec::new(),
-        );
+    let c = SyncClient::start(
+        ClientOptions::new(&server.url(), "../etc", "x", key(1)),
+        [],
+        Vec::new(),
+    );
+    loop {
+        match c.wait(T) {
+            Some(Event::Error(e)) => {
+                assert!(e.contains("invalid room"), "{e}");
+                break;
+            }
+            Some(Event::Offline { .. }) => continue,
+            e => panic!("{e:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_server_with_another_key_is_refused() {
+    let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let mut opts = ClientOptions::new(&server.url(), "aa", "x", key(1));
+    // The device knew another key for this address.
+    opts.server_key = Some(DeviceKey::from_seed([1; 32]).public());
+    let c = SyncClient::start(opts, [], Vec::new());
+    match c.wait(T) {
+        Some(Event::Offline { reason }) => assert!(reason.contains("another key"), "{reason}"),
+        e => panic!("{e:?}"),
+    }
+    assert!(!c.online());
+    // With the right one it connects, and reports the key it proved.
+    let mut opts = ClientOptions::new(&server.url(), "aa", "x", key(2));
+    opts.server_key = Some(server.key);
+    let c = SyncClient::start(opts, [], Vec::new());
+    match c.wait(T) {
+        Some(Event::Online { server: k, .. }) => assert_eq!(k, server.key),
+        e => panic!("{e:?}"),
+    }
+}
+
+/// A raw connection as device `n`, for sending what the client never would.
+fn raw(server: &ServerHandle, n: u32) -> (tokio::runtime::Runtime, vb_sync::transport::Link) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let link = rt
+        .block_on(vb_sync::transport::connect(
+            &server.url(),
+            &key(n),
+            Some(server.key),
+            Duration::from_secs(2),
+        ))
+        .unwrap();
+    (rt, link)
+}
+
+fn errors_until_refused(
+    rt: &tokio::runtime::Runtime,
+    link: &mut vb_sync::transport::Link,
+    msg: vb_sync::protocol::ClientMsg,
+) -> String {
+    use vb_sync::protocol::{ServerMsg, decode, encode};
+    use vb_sync::transport::{read_frame, write_frame};
+    rt.block_on(async {
+        write_frame(&mut link.writer, &encode(&msg)).await.unwrap();
         loop {
-            match c.wait(T) {
-                Some(Event::Error(e)) => {
-                    assert!(e.contains(msg), "{e}");
-                    break;
-                }
-                Some(Event::Offline { .. }) => continue,
-                e => panic!("{e:?}"),
+            let b = tokio::time::timeout(T, read_frame(&mut link.reader))
+                .await
+                .expect("an answer")
+                .unwrap()
+                .expect("open");
+            if let ServerMsg::Error(e) = decode::<ServerMsg>(&b).unwrap() {
+                return e;
             }
         }
+    })
+}
+
+#[test]
+fn unsigned_or_misplaced_ops_and_borrowed_identities_are_refused() {
+    use vb_sync::protocol::{ClientMsg, PROTOCOL, Signed, StrokeWire};
+    let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let join = |author: u32| ClientMsg::Join {
+        room: "0a".into(),
+        name: "mallory".into(),
+        protocol: PROTOCOL,
+        author,
+        have: vec![],
+    };
+    // Claiming someone else's author id: refused at the door.
+    let (rt, mut link) = raw(&server, 7);
+    let e = errors_until_refused(&rt, &mut link, join(id(8)));
+    assert!(e.contains("not the one this device key signs for"), "{e}");
+
+    // In the room, as itself: an op signed for another room, then one
+    // whose stroke was changed after signing.
+    let (rt, mut link) = raw(&server, 7);
+    rt.block_on(vb_sync::transport::write_frame(
+        &mut link.writer,
+        &vb_sync::protocol::encode(&join(id(7))),
+    ))
+    .unwrap();
+    let op = StrokeWire::encode(&StrokeOp {
+        id: OpId {
+            lamport: 1,
+            author: id(7),
+        },
+        base: 0,
+        writes: vec![([1, 1, 1], 3)],
+    });
+    let elsewhere = Signed::sign(op.clone(), "0b", &key(7));
+    let e = errors_until_refused(&rt, &mut link, ClientMsg::Op(elsewhere));
+    assert!(e.contains("signature"), "{e}");
+    let mut altered = Signed::sign(op, "0a", &key(7));
+    altered.body.runs[0].label = 9;
+    let e = errors_until_refused(&rt, &mut link, ClientMsg::Op(altered));
+    assert!(e.contains("signature"), "{e}");
+
+    // Nothing of it reached the room.
+    let b = SyncClient::start(ClientOptions::new(&server.url(), "0a", "ben", key(9)), [], Vec::new());
+    match b.wait(T) {
+        Some(Event::Online { head, .. }) => assert_eq!(head, 0),
+        e => panic!("{e:?}"),
     }
 }
 
 #[test]
 fn an_unreachable_server_means_offline_not_an_error() {
     let c = SyncClient::start(
-        ClientOptions::new("ws://127.0.0.1:1/", "aa", "x", 1),
+        ClientOptions::new("vb://127.0.0.1:1", "aa", "x", key(1)),
         [],
         Vec::new(),
     );
@@ -433,7 +562,7 @@ fn an_unreachable_server_means_offline_not_an_error() {
     c.send_op(&StrokeOp {
         id: OpId {
             lamport: 1,
-            author: 1,
+            author: id(1),
         },
         base: 0,
         writes: vec![],
@@ -495,7 +624,8 @@ fn label_tables_converge_persist_and_survive_offline_edits() {
         std::thread::sleep(Duration::from_millis(5));
     }
     // Same lamport: the higher author wins.
-    assert_eq!(a.rep.table.get(4).unwrap().name, "amygdala");
+    let winner = if id(2) > id(1) { "amygdala" } else { "hippocampus" };
+    assert_eq!(a.rep.table.get(4).unwrap().name, winner);
     assert!(a.rep.table.is_locked(6));
 
     // A late joiner gets the table with its welcome.
@@ -511,7 +641,7 @@ fn label_tables_converge_persist_and_survive_offline_edits() {
     let table = a.rep.table.clone();
     drop((a, b, c));
     drop(server);
-    let mut off = Member::start("ws://127.0.0.1:1/", "1abe1", "ana", 1);
+    let mut off = Member::start("vb://127.0.0.1:1", "1abe1", "ana", 1);
     for d in table.defs() {
         off.rep.receive_label(&d);
     }
@@ -544,7 +674,7 @@ fn label_tables_converge_persist_and_survive_offline_edits() {
     }
     assert_eq!(
         d.rep.table.get(4).unwrap().name,
-        "amygdala",
+        winner,
         "table persisted across restart"
     );
 }
@@ -553,7 +683,7 @@ fn label_tables_converge_persist_and_survive_offline_edits() {
 fn label_changes_with_a_foreign_author_are_refused() {
     let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
     let a = SyncClient::start(
-        ClientOptions::new(&server.url(), "77", "ana", 5),
+        ClientOptions::new(&server.url(), "77", "ana", key(5)),
         [],
         Vec::new(),
     );
@@ -562,7 +692,7 @@ fn label_changes_with_a_foreign_author_are_refused() {
         id: 9,
         stamp: OpId {
             lamport: 3,
-            author: 6,
+            author: id(6),
         },
         info: None,
     });

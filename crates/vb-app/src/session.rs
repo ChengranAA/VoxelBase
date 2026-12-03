@@ -4,11 +4,18 @@
 //! journal first, so edits made offline (or before a crash) survive a
 //! restart and are sent once the server is reachable; the server's sequence
 //! numbers — the room's authoritative version — are journalled as they arrive.
+//!
+//! Identity (board ServerSecure S1): this device's key lives in the
+//! settings directory (`device.key`, readable by the user alone) and its
+//! author id is who we are in every room. The key of each server met is
+//! remembered (`servers.json`, by address) and pinned from then on.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use vb_core::BrickSource;
-use vb_sync::{ClientOptions, Event, Journal, SyncClient};
+use vb_sync::{ClientOptions, DeviceKey, Event, Journal, PublicKey, SyncClient};
 
 use crate::viewer::{Peer, Viewer};
 
@@ -16,8 +23,9 @@ use crate::viewer::{Peer, Viewer};
 pub struct SessionOptions {
     pub url: String,
     pub name: String,
-    /// Fixed identity (tests); otherwise the journal's, or a new random one.
-    pub author: Option<u32>,
+    /// A fixed device key (tests); otherwise this device's own. Only this
+    /// device's own key remembers the servers it met (`servers.json`).
+    pub key: Option<Arc<DeviceKey>>,
     /// Journal directory (default: `<cache>/sessions`).
     pub journal_dir: Option<PathBuf>,
 }
@@ -38,6 +46,43 @@ pub struct Session {
     pub link: Link,
     /// Last error the server reported.
     pub error: Option<String>,
+    url: String,
+    /// Whether the server's key was pinned before this session.
+    known_server: bool,
+}
+
+/// This device's key (`device.key` in the settings directory, made on
+/// first use).
+pub fn device_key() -> Result<Arc<DeviceKey>, String> {
+    let file = crate::config::path("device.key");
+    DeviceKey::load_or_create(&file)
+        .map(Arc::new)
+        .map_err(|e| format!("device key {}: {e}", file.display()))
+}
+
+fn servers_file() -> PathBuf {
+    crate::config::path("servers.json")
+}
+
+/// Server keys this device has met, by address (hex).
+fn known_servers() -> BTreeMap<String, String> {
+    crate::config::load(&servers_file(), |_| BTreeMap::new()).unwrap_or_default()
+}
+
+fn hex(k: &PublicKey) -> String {
+    k.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<PublicKey> {
+    let v: Option<Vec<u8>> = (0..s.len())
+        .step_by(2)
+        .map(|i| s.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok()))
+        .collect();
+    v?.try_into().ok()
+}
+
+fn server_address(url: &str) -> String {
+    vb_sync::transport::parse_addr(url).to_string()
 }
 
 fn fnv(s: &str) -> u64 {
@@ -61,7 +106,13 @@ impl Session {
             .clone()
             .unwrap_or_else(|| vb_store::default_cache_dir().join("sessions"));
         let path = dir.join(format!("{room}-{:08x}.journal", fnv(&opts.url) as u32));
-        let (journal, restored) = Journal::open(&path, opts.author)
+        let key = match &opts.key {
+            Some(k) => k.clone(),
+            None => device_key()?,
+        };
+        // The journal's identity is the key's: edits an earlier identity
+        // left unsent there now count as someone else's.
+        let (journal, restored) = Journal::open(&path, Some(key.author()))
             .map_err(|e| format!("journal {}: {e}", path.display()))?;
         if !viewer.join_session(restored.author, &restored.ops, std::iter::empty()) {
             return Err("join before editing".into());
@@ -73,11 +124,16 @@ impl Session {
             viewer.apply_note_def(d, true);
         }
         viewer.user_name = opts.name.clone();
-        let client = SyncClient::start(
-            ClientOptions::new(&opts.url, &room, &opts.name, restored.author),
-            restored.have(),
-            restored.pending(),
-        );
+        let own_device = opts.key.is_none();
+        let mut client_opts = ClientOptions::new(&opts.url, &room, &opts.name, key);
+        if own_device {
+            client_opts.server_key = known_servers()
+                .get(&server_address(&opts.url))
+                .and_then(|k| unhex(k));
+        }
+        // A test key pins the server for this session only.
+        let known_server = !own_device || client_opts.server_key.is_some();
+        let client = SyncClient::start(client_opts, restored.have(), restored.pending());
         // Own table changes: the server keeps whichever is newest.
         for d in restored.own_labels() {
             client.send_label(&d);
@@ -91,6 +147,8 @@ impl Session {
             last_cursor: None,
             link: Link::Connecting,
             error: None,
+            url: opts.url.clone(),
+            known_server,
         })
     }
 
@@ -141,9 +199,18 @@ impl Session {
                     self.journal.record_ack(id, seq);
                     viewer.acknowledge(id, seq);
                 }
-                Event::Online { peers, .. } => {
+                Event::Online { peers, server, .. } => {
                     self.link = Link::Online;
                     self.error = None;
+                    if !self.known_server {
+                        // First meeting: remember it (pinned from now on).
+                        self.known_server = true;
+                        let mut known = known_servers();
+                        known.insert(server_address(&self.url), hex(&server));
+                        if let Err(e) = crate::config::save(&servers_file(), &known) {
+                            self.error = Some(format!("servers.json: {e}"));
+                        }
+                    }
                     viewer.peers = peers
                         .into_iter()
                         .map(|p| {

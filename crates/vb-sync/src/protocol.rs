@@ -1,4 +1,11 @@
-//! Wire protocol. Messages are postcard-encoded in binary WebSocket frames.
+//! Wire protocol. Messages are postcard-encoded frames on an encrypted
+//! connection (see [`crate::transport`]).
+//!
+//! Every op, label change and note change travels signed by its author's
+//! device key ([`Signed`]), bound to the room, so neither the server nor
+//! anyone on the way can forge or move one. The server numbers ops and
+//! links them into a hash chain ([`chain_next`]): a history that was
+//! rewritten afterwards no longer adds up.
 //!
 //! Strokes travel as runs along x (`StrokeWire`): a brush stroke is a few
 //! hundred to a few thousand voxels that are mostly contiguous, so runs plus
@@ -7,8 +14,10 @@
 use serde::{Deserialize, Serialize};
 use vb_seg::{OpId, StrokeOp};
 
+use crate::identity::{DeviceKey, PublicKey};
+
 /// Bump when messages change incompatibly.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// `len` voxels starting at `(x, y, z)` along +x, all set to `label`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,11 +38,62 @@ pub struct StrokeWire {
     pub runs: Vec<Run>,
 }
 
-/// An op with the authoritative sequence number the server gave it.
+/// An op with the authoritative sequence number the server gave it, its
+/// author's signature and the room's history hash up to and including it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeqOp {
     pub seq: u64,
     pub op: StrokeWire,
+    pub sig: Vec<u8>,
+    pub chain: [u8; 32],
+}
+
+/// What a signature covers, per kind of message (so a signed label change
+/// can never be passed off as a stroke).
+pub trait Kind: Serialize {
+    const TAG: &'static str;
+}
+
+impl Kind for StrokeWire {
+    const TAG: &'static str = "voxelbase stroke v5";
+}
+impl Kind for LabelWire {
+    const TAG: &'static str = "voxelbase label v5";
+}
+impl Kind for NoteWire {
+    const TAG: &'static str = "voxelbase note v5";
+}
+
+/// `body` with its author's signature over (kind, room, body).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Signed<T> {
+    pub body: T,
+    pub sig: Vec<u8>,
+}
+
+fn signing_bytes<T: Kind>(room: &str, body: &T) -> Vec<u8> {
+    encode(&(T::TAG, room, body))
+}
+
+impl<T: Kind> Signed<T> {
+    pub fn sign(body: T, room: &str, key: &DeviceKey) -> Self {
+        let sig = key.sign(&signing_bytes(room, &body));
+        Self { body, sig }
+    }
+
+    /// Whether `key` signed this for `room`.
+    pub fn verify(&self, room: &str, key: &PublicKey) -> bool {
+        crate::identity::verify(key, &signing_bytes(room, &self.body), &self.sig)
+    }
+}
+
+/// The history hash after `op` (signature included) follows `prev`
+/// (all zeros before the first op).
+pub fn chain_next(prev: &[u8; 32], op: &StrokeWire, sig: &[u8]) -> [u8; 32] {
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    ctx.update(prev);
+    ctx.update(&encode(&(op, sig)));
+    ctx.finish().as_ref().try_into().unwrap()
 }
 
 impl StrokeWire {
@@ -208,8 +268,9 @@ impl NoteWire {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMsg {
     /// First message on a connection. `author` is the client's own,
-    /// persistent identity (so it can edit offline and keep its id across
-    /// reconnects); `have` is its version vector: per author, the highest
+    /// persistent identity: the author id of the device key the connection
+    /// proved (so it can edit offline and keep its id across reconnects);
+    /// `have` is its version vector: per author, the highest
     /// lamport of that author's ops it already has *with* their sequence.
     Join {
         room: String,
@@ -218,11 +279,11 @@ pub enum ClientMsg {
         author: u32,
         have: Vec<(u32, u64)>,
     },
-    Op(StrokeWire),
+    Op(Signed<StrokeWire>),
     /// A change to the label table.
-    Label(LabelWire),
+    Label(Signed<LabelWire>),
     /// A change to the notes board.
-    Note(NoteWire),
+    Note(Signed<NoteWire>),
     /// The sender's crosshair, world mm. Not stored.
     Cursor {
         world: [f64; 3],
@@ -232,6 +293,7 @@ pub enum ClientMsg {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PeerInfo {
     pub author: u32,
+    pub key: PublicKey,
     pub name: String,
     pub cursor: Option<[f64; 3]>,
 }
@@ -247,15 +309,20 @@ pub enum ServerMsg {
         missing: Vec<SeqOp>,
         peers: Vec<PeerInfo>,
         /// The room's label table (every entry's latest def).
-        labels: Vec<LabelWire>,
+        labels: Vec<Signed<LabelWire>>,
         /// The notes board (every note's latest state).
-        notes: Vec<NoteWire>,
+        notes: Vec<Signed<NoteWire>>,
+        /// The device key of every author whose signature the client may
+        /// meet in this room.
+        keys: Vec<(u32, PublicKey)>,
+        /// The room's history hash at `head`.
+        chain: [u8; 32],
     },
     /// A notes-board change, to everyone (the sender included).
-    Note(NoteWire),
+    Note(Signed<NoteWire>),
     /// A label table change, to everyone (the sender included, as its
     /// acknowledgement).
-    Label(LabelWire),
+    Label(Signed<LabelWire>),
     /// A collaborator's op, numbered.
     Op(SeqOp),
     /// The sender's op `lamport` is stored as `seq` (also for resends).
@@ -269,6 +336,7 @@ pub enum ServerMsg {
     },
     PeerJoined {
         author: u32,
+        key: PublicKey,
         name: String,
     },
     PeerLeft {
@@ -317,11 +385,50 @@ mod tests {
             want.entry(*v).or_insert(*l);
         }
         assert_eq!(got, want.into_iter().collect::<Vec<_>>());
-        let bytes = encode(&ClientMsg::Op(wire));
-        assert!(bytes.len() < 120, "{} bytes for 352 voxels", bytes.len());
-        assert_eq!(
-            decode::<ClientMsg>(&bytes).unwrap(),
-            ClientMsg::Op(StrokeWire::encode(&op))
-        );
+        let key = DeviceKey::generate();
+        let signed = Signed::sign(wire, "ab", &key);
+        let bytes = encode(&ClientMsg::Op(signed.clone()));
+        // The runs, plus 64 bytes of signature.
+        assert!(bytes.len() < 190, "{} bytes for 352 voxels", bytes.len());
+        assert_eq!(decode::<ClientMsg>(&bytes).unwrap(), ClientMsg::Op(signed));
+    }
+
+    #[test]
+    fn a_signature_holds_for_its_room_key_and_body_only() {
+        let key = DeviceKey::generate();
+        let op = StrokeOp {
+            base: 0,
+            id: OpId {
+                lamport: 1,
+                author: key.author(),
+            },
+            writes: vec![([1, 2, 3], 4)],
+        };
+        let s = Signed::sign(StrokeWire::encode(&op), "aa", &key);
+        assert!(s.verify("aa", &key.public()));
+        assert!(!s.verify("bb", &key.public()), "moved to another room");
+        assert!(!s.verify("aa", &DeviceKey::generate().public()), "another key");
+        let mut changed = s.clone();
+        changed.body.runs[0].label = 5;
+        assert!(!changed.verify("aa", &key.public()), "altered stroke");
+    }
+
+    #[test]
+    fn the_chain_depends_on_every_op_before() {
+        let key = DeviceKey::generate();
+        let op = |l: u64| {
+            let w = StrokeWire {
+                lamport: l,
+                author: key.author(),
+                base: 0,
+                runs: vec![],
+            };
+            Signed::sign(w, "aa", &key)
+        };
+        let (a, b) = (op(1), op(2));
+        let h1 = chain_next(&[0; 32], &a.body, &a.sig);
+        let h2 = chain_next(&h1, &b.body, &b.sig);
+        let h1x = chain_next(&[0; 32], &b.body, &b.sig);
+        assert_ne!(chain_next(&h1x, &a.body, &a.sig), h2);
     }
 }

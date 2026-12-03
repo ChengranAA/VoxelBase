@@ -3764,14 +3764,16 @@ fn a_note_for_me_plays_notice() {
         );
         sleep(Duration::from_millis(100));
     };
+    let ben_key = std::sync::Arc::new(vb_sync::DeviceKey::test_device(77));
+    let ben_id = ben_key.author();
     let ben = vb_sync::SyncClient::start(
-        vb_sync::ClientOptions::new(&url, &room, "ben", 77),
+        vb_sync::ClientOptions::new(&url, &room, "ben", ben_key),
         std::iter::empty(),
         Vec::new(),
     );
     let id = vb_seg::OpId {
         lamport: 1,
-        author: 77,
+        author: ben_id,
     };
     ben.send_note(&vb_seg::NoteDef {
         id,

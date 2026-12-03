@@ -877,6 +877,13 @@
       "h": 4960,
       "title": "Compute · TOOLS 单个工具（ffs 的 95 个命令；定稿：①–⑥ 全按推荐，待实现）",
       "is_interactive": false
+    },
+    "ServerSecure.dc.html": {
+      "x": 4560,
+      "y": 20640,
+      "w": 1440,
+      "h": 5000,
+      "title": "Server · 第三版：安全、历史、权限（应用自己加密，不套 VPN；待确认）"
     }
   },
   "createdOnFiles": {
@@ -1103,7 +1110,8 @@
     "ComputeClose.dc.html",
     "BrowseKeep.dc.html",
     "SaveKeep.dc.html",
-    "ComputeTools.dc.html"
+    "ComputeTools.dc.html",
+    "ServerSecure.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

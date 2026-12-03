@@ -142,11 +142,11 @@ options:
       --size WxH         window / screenshot size in pixels (default 1200x900)
       --cache DIR        brick cache directory (default: $VOXELBASE_CACHE,
                          $XDG_CACHE_HOME/voxelbase or ~/.cache/voxelbase)
-      --join URL         edit together via a voxelbase-server (ws://host:7878/);
+      --join URL         edit together via a voxelbase-server (vb://host:7878);
                          everyone who opened the same image + labels shares a room
       --name NAME        name shown to collaborators (default: $USER)
       --journal DIR      where offline edits are kept (default: <cache>/sessions)
-      --author N         fixed collaborator id (default: kept in the journal)
+      --author N         test device N (a fixed, public key: tests only; default: this device's key)
       --label-table FILE label names / colours (ITK-SNAP or FreeSurfer LUT;
                          default: <labels>.labels.txt next to the labels)
       --save FILE        where ctrl+s writes the labels (and the table)
@@ -3957,7 +3957,12 @@ impl VoxelBase {
             parts = vec![file];
         }
         let n = parts.len();
-        let mut grid = self.geometry.clone();
+        // No image yet: no grid to describe.
+        let mut grid = if self.idle() {
+            String::new()
+        } else {
+            self.geometry.clone()
+        };
         if let Some(f) = &self.fourd {
             grid = format!("{grid} · {} vol · tr {:.1} s", f.series.frames, f.series.tr);
         }
@@ -4053,7 +4058,7 @@ impl VoxelBase {
             .child(self.wordmark(cx))
             .child(div().w(px(1.0)).h(px(16.0)).bg(line(0.16)).flex_none())
             .child(crumbs)
-            .when(!narrow, |d| {
+            .when(!narrow && !grid.is_empty(), |d| {
                 d.child(
                     ui::mono(grid, 10.0)
                         .text_color(c(TEXT_4))
@@ -4545,8 +4550,8 @@ impl VoxelBase {
                 .text_size(px(12.0))
                 .text_color(c(TEXT_3))
                 .child(self.tr(
-                    "未连接 · 启动时加 --join ws://服务器:7878/",
-                    "Offline · launch with --join ws://server:7878/",
+                    "未连接 · 启动时加 --join vb://服务器:7878",
+                    "Offline · launch with --join vb://server:7878",
                 )),
             Some(s) => {
                 let mut list = div()
@@ -7786,6 +7791,13 @@ impl VoxelBase {
                 }
                 parts.push(e.name.stem.clone());
             }
+        } else if let Some(ws) = self.nav.ws.as_ref().filter(|_| self.idle()) {
+            // A folder open with no image yet: the header names the folder.
+            parts.push(
+                ws.root
+                    .file_name()
+                    .map_or_else(|| ws.title(), |n| n.to_string_lossy().to_string()),
+            );
         } else {
             parts.push(if self.image_path.is_none() {
                 self.tr("合成 MP2RAGE 体模", "Synthetic MP2RAGE phantom")
@@ -8407,6 +8419,11 @@ fn mosaic_plane(entry: Option<&vb_app::files::Entry>, viewer: &vb_app::Viewer) -
     (viewer.image.dims().0[2] >= MOSAIC_MIN_SLICES).then_some(plane)
 }
 
+/// `--author N` (GUI tests): test device N's key, the same in every run.
+fn test_device(n: u32) -> std::sync::Arc<vb_sync::DeviceKey> {
+    std::sync::Arc::new(vb_sync::DeviceKey::test_device(n))
+}
+
 fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let args = match parse_args() {
@@ -8482,7 +8499,10 @@ fn main() -> ExitCode {
                 &mut progress,
             )
         }
-        None => vb_app::open::open(None, None, args.cache.as_deref(), &mut progress),
+        // The phantom only for the GUI and rendering tests; behind the start
+        // screen nothing is open.
+        None if args.phantom => vb_app::open::open(None, None, args.cache.as_deref(), &mut progress),
+        None => Ok(vb_app::open::empty()),
     };
     if last >= 0 {
         eprintln!();
@@ -8550,7 +8570,7 @@ fn main() -> ExitCode {
     let session_opts = args.join.as_ref().map(|url| vb_app::SessionOptions {
         url: url.clone(),
         name: args.name.clone(),
-        author: args.author,
+        key: args.author.map(test_device),
         journal_dir: args
             .journal
             .clone()
@@ -8563,7 +8583,7 @@ fn main() -> ExitCode {
             let opts = vb_app::SessionOptions {
                 url: url.clone(),
                 name: args.name.clone(),
-                author: args.author,
+                key: args.author.map(test_device),
                 journal_dir: args
                     .journal
                     .clone()

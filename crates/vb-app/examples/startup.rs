@@ -243,7 +243,7 @@ fn main() {
     let opts = SessionOptions {
         url: server.url(),
         name: "bench".into(),
-        author: Some(1),
+        key: Some(std::sync::Arc::new(vb_sync::DeviceKey::test_device(1))),
         journal_dir: Some(jdir),
     };
     let mut session = Session::start(&opts, &*store, &mut viewer).unwrap();

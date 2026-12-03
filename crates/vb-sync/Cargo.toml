@@ -1,6 +1,6 @@
 [package]
 name = "vb-sync"
-description = "Collaborative segmentation: wire protocol, WebSocket server and client"
+description = "Collaborative segmentation: wire protocol, encrypted server and client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,9 +12,10 @@ thiserror.workspace = true
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["use-std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "rt", "net", "sync", "macros", "time", "io-util", "fs", "signal"] }
-axum = { version = "0.8", features = ["ws"] }
-tokio-tungstenite = "0.30"
-futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ring = "0.17"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 
 [[bin]]
 name = "voxelbase-server"

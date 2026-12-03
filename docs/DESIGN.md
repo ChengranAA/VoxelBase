@@ -40,7 +40,7 @@ crates/
 ├── vb-mesh     增量 Surface Nets（按 brick、无缝、平滑）+ CPU 渲染与拾取（已实现）；(计划) 厚度/曲率/拓扑
 ├── vb-store    Zarr v3 多分辨率 brick 缓存（已实现）
 ├── vb-render   wgpu 无头切片渲染 + CPU 参考实现 + 视觉回归；(计划) brick 缓存、网格显示
-├── vb-sync     协作协议、WebSocket 服务器与客户端（已实现）
+├── vb-sync     协作协议、加密的服务器与客户端（QUIC / TLS，设备密钥，签名；已实现）
 ├── vb-layers   皮层深度与分层（等距/等体积，增量计算，已实现）
 └── vb-app      Viewer 状态（布局/交互，无 UI 依赖）+ GPUI 外壳
 ```
@@ -318,11 +318,13 @@ StrokeOp {
 ## 13. 协作（已实现，离线优先）
 
 - **房间**：图像几何 + 最粗金字塔层 + 初始标签的内容哈希。只有打开同一份数据的人进入同一房间；服务器不接收任何影像数据
-- **身份**：客户端自选的随机非零作者 ID，保存在本地 journal 里，重启不变；服务器拒绝 0 和同一房间里已在线的同一 ID
+- **连接**（协议 v5，画板 ServerSecure S1）：不用 VPN，应用自己加密。先走 QUIC（UDP），2 秒没回应退到 TCP 上的 TLS 1.3，同一个端口号、同样的帧（4 字节长度 + postcard）。两端都用 TLS 1.3 的裸公钥（RFC 7250）出示自己的 Ed25519 设备密钥，不经证书机构（`vb_sync::tls`、`transport`）。客户端记住第一次见到的服务器密钥并钉住，之后服务器换了密钥就拒绝连接（应用存在设置目录的 `servers.json`，按地址）。地址写 `vb://host:port`
+- **身份**：每台设备一把 Ed25519 密钥（设置目录的 `device.key`，只有本人可读；以后移进钥匙串），作者 ID = 公钥 SHA-256 的前 4 字节，所以作者 ID 不能再自己挑。服务器只让一条连接以它密钥对应的作者写入；同一房间同一作者不能同时在线两次。`identity::short_code` 由双方公钥算出 6 位数，供第一次配对时核对（界面还没做）
+- **签名与历史链**：每笔、每个标签表改动、每条记录改动都由作者签名（`Signed<T>`，签的是 种类 + 房间 + 内容，换房间、改一个体素都会失效）。服务器验签后才收；客户端用房间里每位作者的密钥再验一遍才应用。服务器把操作按 seq 串成哈希链（`SeqOp::chain`），客户端在连续收到时核对，对不上报“历史对不上”
 - **权威版本**：服务器按到达顺序给每个操作编号 `seq`，这个序列就是房间的权威版本。客户端的 `head` 只在连续的 seq 上前进
-- **协议 v2**（postcard，WebSocket）：
+- **消息**（postcard，加密连接上的帧）：
   - `Join{room, name, author, have}`，其中 `have` 是版本向量：每位作者已拿到 seq 的最大 lamport
-  - `Welcome{head, missing, peers}`：只发客户端缺的操作
+  - `Welcome{head, missing, peers, labels, notes, keys, chain}`：只发客户端缺的操作，另带每位作者的密钥和当前链头
   - `Op(SeqOp)`、`Ack{lamport, seq}`、`Cursor`、`PeerJoined/Left`、`Error`
   - 笔画按 x 方向游程编码
 - **离线优先**：

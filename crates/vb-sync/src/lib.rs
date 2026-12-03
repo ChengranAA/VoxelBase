@@ -1,4 +1,4 @@
-//! Collaborative segmentation over WebSocket.
+//! Collaborative segmentation over encrypted connections (QUIC, or TLS on TCP).
 //!
 //! * [`protocol`]: messages; strokes travel as x-runs
 //! * [`server`]: rooms keyed by data content, author ids, op log (optionally
@@ -7,17 +7,23 @@
 //!   vector, resends unacknowledged ops
 //! * [`journal`]: local log so offline edits survive restarts
 //! * [`room_id`]: content hash that decides who shares a room
+//! * [`identity`]: device keys, author ids, the six-digit pairing code
+//! * [`tls`], [`transport`]: TLS 1.3 with device keys, over QUIC or TCP
 //!
 //! Convergence comes from the segmentation model itself (`vb-seg`:
 //! per-voxel last-writer-wins on Lamport ids), so the server needs no
 //! ordering guarantees beyond delivering every op to everyone.
 
 pub mod client;
+pub mod identity;
 pub mod journal;
 pub mod protocol;
 pub mod server;
+pub mod tls;
+pub mod transport;
 
 pub use client::{ClientOptions, Event, SyncClient, SyncError};
+pub use identity::{DeviceKey, PublicKey};
 pub use journal::{Journal, Restored, random_author};
 pub use protocol::PeerInfo;
 pub use server::ServerHandle;

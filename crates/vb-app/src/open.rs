@@ -154,6 +154,28 @@ pub fn open_entry(
     open(Some(path), labels.or(matched.as_deref()), cache, progress)
 }
 
+/// The document while nothing is open (a folder in Idle, after the open
+/// file is unloaded, behind the start screen): one empty brick, no labels.
+/// The views never show it (Idle covers them), so it holds no image of its
+/// own to name or describe.
+pub fn empty() -> Opened {
+    let volume = vb_core::Volume::filled(
+        vb_core::Dims([2, 2, 2]),
+        vb_core::Affine::IDENTITY,
+        0f32,
+    );
+    let source = Arc::new(MemoryPyramid::from_volume(volume));
+    let viewer = Viewer::with_source(source.clone(), (0.0, 1.0), None);
+    Opened {
+        source,
+        viewer,
+        image: None,
+        labels: None,
+        warnings: Vec::new(),
+        series: None,
+    }
+}
+
 /// Open `image` (None: the synthetic phantom) with `labels`, converting it
 /// into the brick cache the first time; `progress` gets 0..1 while that
 /// happens. A segmentation on another grid is skipped with a warning

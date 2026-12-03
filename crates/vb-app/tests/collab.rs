@@ -32,7 +32,7 @@ fn join(
     let opts = SessionOptions {
         url: url.into(),
         name: name.into(),
-        author: Some(author),
+        key: Some(std::sync::Arc::new(vb_sync::DeviceKey::test_device(author))),
         journal_dir: Some(dir.to_path_buf()),
     };
     Session::start(&opts, src, v).unwrap()
@@ -167,7 +167,7 @@ fn starting_never_waits_for_the_server() {
     let (src, mut v) = open();
     let dir = journal_dir("nowait");
     let t = Instant::now();
-    let mut s = join("ws://127.0.0.1:1/", "ana", 1, &dir, &*src, &mut v);
+    let mut s = join("vb://127.0.0.1:1", "ana", 1, &dir, &*src, &mut v);
     assert!(
         // Far below the 5 s connect timeout: starting does not wait for the
         // network (the margin absorbs a busy test machine).
@@ -195,7 +195,7 @@ fn offline_edits_survive_a_restart_and_sync_later() {
     // Edit with no server reachable, then quit.
     let painted = {
         let (src, mut v) = open();
-        let mut s = join("ws://127.0.0.1:1/", "ana", 1, &dir, &*src, &mut v);
+        let mut s = join("vb://127.0.0.1:1", "ana", 1, &dir, &*src, &mut v);
         v.edit.tool = Tool::Paint(BrushKind::Sphere);
         v.edit.label = 6;
         v.pointer_down(&l, 273.0, 270.0, Button::Primary);
@@ -261,6 +261,10 @@ fn concurrent_overwrites_are_flagged_and_resolved_over_the_network() {
     assert!(sa.pending() == 0 && sb.pending() == 0);
 
     // Whoever lost keeps theirs; both sides end up agreeing, conflict-free.
+    // (Which side lost depends on the author ids, which come from the
+    // device keys; the phantom has label 3 elsewhere, so look only at the
+    // contested voxels.)
+    let contested = va.conflict_groups()[0].voxels.clone();
     let loser_is_a = !va.conflict_groups()[0].mine_won;
     let (lv, ls) = if loser_is_a {
         (&mut va, 3u16)
@@ -273,8 +277,7 @@ fn concurrent_overwrites_are_flagged_and_resolved_over_the_network() {
         a.seg.labels.to_dense().data == b.seg.labels.to_dense().data
             && a.conflict_count() == 0
             && b.conflict_count() == 0
-            && a.seg.labels.to_dense().data.contains(&ls)
-            && !a.seg.labels.to_dense().data.contains(&(8 - ls))
+            && contested.iter().all(|&v| a.seg.labels.get(v) == ls)
     });
 }
 

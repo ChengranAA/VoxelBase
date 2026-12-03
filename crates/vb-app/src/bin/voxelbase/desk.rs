@@ -237,14 +237,7 @@ impl VoxelBase {
     /// (BrowseKeep 01 A).
     fn browse_unload(&mut self, cx: &mut Context<Self>) {
         let desk = self.viewer.subjects.take();
-        match vb_app::open::open(None, None, None, |_| {}) {
-            Ok(empty) => self.install_document(empty, None, true, cx),
-            Err(error) => {
-                self.viewer.subjects = desk;
-                self.show_toast(error, false, cx);
-                return;
-            }
-        }
+        self.install_document(vb_app::open::empty(), None, true, cx);
         self.viewer.subjects = desk.filter(|s| !s.cells.is_empty()).map(|mut s| {
             s.at = None;
             s.side.clear();

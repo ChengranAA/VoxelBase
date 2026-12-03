@@ -645,15 +645,8 @@ impl VoxelBase {
     }
 
     pub(super) fn return_to_start(&mut self, cx: &mut Context<Self>) {
-        let opened = match vb_app::open::open(None, None, None, |_| {}) {
-            Ok(opened) => opened,
-            Err(error) => {
-                self.show_toast(error, false, cx);
-                return;
-            }
-        };
         self.nav = Nav::default();
-        self.install_document(opened, None, true, cx);
+        self.install_document(vb_app::open::empty(), None, true, cx);
         // The sheet saved or dropped them all (SaveKeep 05 A).
         self.parked.clear();
         self.toast = None;
@@ -910,13 +903,7 @@ impl VoxelBase {
     /// views wait, and the file under the pointer shows its card.
     fn enter_idle(&mut self, ws: Workspace, cx: &mut Context<Self>) {
         if !self.start {
-            match vb_app::open::open(None, None, None, |_| {}) {
-                Ok(empty) => self.install_document(empty, None, true, cx),
-                Err(error) => {
-                    self.show_toast(error, false, cx);
-                    return;
-                }
-            }
+            self.install_document(vb_app::open::empty(), None, true, cx);
         }
         let root = ws.root.clone();
         self.take_workspace(ws);
