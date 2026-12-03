@@ -218,6 +218,22 @@ struct Rooms {
     gate: Option<Gate>,
     /// On a share: the image each room shares (S2d).
     offers: HashMap<String, Arc<crate::image::Offer>>,
+    /// On a share: what each room gives beyond its image, by item id
+    /// (layers the sharer said yes to, ShareFiles 02–04).
+    items: HashMap<String, std::collections::BTreeMap<u32, Arc<crate::image::Offer>>>,
+}
+
+impl Rooms {
+    fn items_msg(&self, room: &str) -> ServerMsg {
+        ServerMsg::Items(
+            self.items
+                .get(room)
+                .into_iter()
+                .flatten()
+                .map(|(id, o)| (*id, o.wire.clone()))
+                .collect(),
+        )
+    }
 }
 
 /// Room names are hex digests; anything else could escape the data directory.
@@ -414,6 +430,7 @@ fn new_state(data_dir: Option<PathBuf>, owner: Option<PublicKey>) -> Shared {
             waiting: HashMap::new(),
         }),
         offers: HashMap::new(),
+        items: HashMap::new(),
     }))
 }
 
@@ -615,7 +632,7 @@ async fn session(link: Link, state: Shared) {
                 tx,
             },
         );
-        Ok(ServerMsg::Welcome {
+        let welcome = ServerMsg::Welcome {
             author: me,
             head: r.head(),
             missing: r.missing(&have),
@@ -625,7 +642,15 @@ async fn session(link: Link, state: Shared) {
             keys: r.keys.iter().map(|(a, k)| (*a, *k)).collect(),
             chain: r.head_chain(),
             role,
-        })
+        };
+        // Sent after the welcome (the writer drains the queue after it).
+        if rooms.items.get(&room).is_some_and(|m| !m.is_empty()) {
+            let msg = rooms.items_msg(&room);
+            if let Some(p) = rooms.rooms.get(&room).and_then(|r| r.peers.get(&me)) {
+                let _ = p.tx.send(msg);
+            }
+        }
+        Ok(welcome)
     })();
     let welcome = match welcome {
         Ok(w) => w,
@@ -679,13 +704,18 @@ async fn session(link: Link, state: Shared) {
             else {
                 break;
             };
-            let offer = rooms.offers.get(&room).cloned();
+            let offer = match &msg {
+                ClientMsg::Bricks { item, .. } if *item != 0 => {
+                    rooms.items.get(&room).and_then(|m| m.get(item)).cloned()
+                }
+                _ => rooms.offers.get(&room).cloned(),
+            };
             drop(rooms);
             match (msg, offer) {
                 (ClientMsg::Image, offer) => {
                     let _ = tx.send(ServerMsg::Image(offer.map(|o| Box::new(o.wire.clone()))));
                 }
-                (ClientMsg::Bricks { level, coords }, Some(offer)) => {
+                (ClientMsg::Bricks { item, level, coords }, Some(offer)) => {
                     // Reading may touch the disk: off the async threads.
                     tokio::task::spawn_blocking(move || {
                         for c in coords {
@@ -693,7 +723,13 @@ async fn session(link: Link, state: Shared) {
                                 continue;
                             }
                             let data = offer.image.brick(level, vb_core::BrickCoord(c)).to_vec();
-                            if tx.send(ServerMsg::Brick { level, coord: c, data }).is_err() {
+                            let msg = ServerMsg::Brick {
+                                item,
+                                level,
+                                coord: c,
+                                data,
+                            };
+                            if tx.send(msg).is_err() {
                                 break;
                             }
                         }
@@ -880,6 +916,26 @@ impl ServerHandle {
             .unwrap()
             .offers
             .insert(room.to_string(), Arc::new(offer));
+    }
+
+    /// On a share: also give `offer` to those in `room` as item `id`
+    /// (not 0), or (`None`) take item `id` back. Everyone in the room
+    /// hears the new list.
+    pub fn set_item(&self, room: &str, id: u32, offer: Option<crate::image::Offer>) {
+        let mut rooms = self.state.lock().unwrap();
+        let items = rooms.items.entry(room.to_string()).or_default();
+        match offer {
+            Some(o) if id != 0 => {
+                items.insert(id, Arc::new(o));
+            }
+            _ => {
+                items.remove(&id);
+            }
+        }
+        let msg = rooms.items_msg(room);
+        if let Some(r) = rooms.rooms.get(room) {
+            r.to_all(&msg);
+        }
     }
 }
 

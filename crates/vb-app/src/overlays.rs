@@ -291,6 +291,17 @@ pub struct Layer {
     /// as `mix` goes 0 → 1.
     pub was: Option<Drawn>,
     pub mix: f32,
+    /// This layer's own number in this run (a copy gets a new one): what
+    /// a share asks about and gives (ShareFiles 02).
+    pub uid: u64,
+    /// On a joined share: the item it came in as (taken back with it).
+    pub given: Option<u32>,
+}
+
+/// The next layer's `uid`.
+fn next_uid() -> u64 {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Layer {
@@ -349,6 +360,8 @@ impl Layer {
             follows: true,
             was: None,
             mix: 1.0,
+            uid: next_uid(),
+            given: None,
         }
     }
 

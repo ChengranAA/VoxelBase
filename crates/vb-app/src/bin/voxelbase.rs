@@ -604,6 +604,12 @@ struct VoxelBase {
     fetching: Option<(vb_app::share::Fetch, String)>,
     /// The title of an image opened from a share (it has no path here).
     remote_title: Option<String>,
+    /// An image opened from a share (its cache row on the 04 page).
+    remote: Option<Arc<vb_sync::RemoteImage>>,
+    /// That row is open (sizes, clear).
+    cache_open: bool,
+    /// The 04 page's “given” list is open (ShareFiles 04).
+    given_open: bool,
     /// Shares heard on the network, while the 04 page is open.
     nearby: Option<vb_app::share::Nearby>,
     /// The 04 page shows the nearby shares instead of its rows.
@@ -1369,7 +1375,7 @@ impl VoxelBase {
     }
 
     /// A short message in the corner.
-    fn show_toast(&mut self, text: String, ok: bool, cx: &mut Context<Self>) {
+    pub(crate) fn show_toast(&mut self, text: String, ok: bool, cx: &mut Context<Self>) {
         self.toast_serial += 1;
         let serial = self.toast_serial;
         self.toast = Some((text, ok, serial));
@@ -3955,9 +3961,11 @@ impl VoxelBase {
         }
         let key_changed = s.changed_server().is_some();
         let knocks = if self.share.is_some() { s.knocks.len() } else { 0 };
+        // Layers waiting for the sharer's yes (ShareFiles 03′: lit until answered).
+        let asking = self.share.as_ref().map_or(0, |sh| sh.asking.len());
         for slot in rows[2]
             .iter_mut()
-            .take((for_me + conflicts + key_changed as usize + knocks).min(8))
+            .take((for_me + conflicts + key_changed as usize + knocks + asking).min(8))
         {
             *slot = Ink::Live;
         }
@@ -3998,6 +4006,9 @@ impl VoxelBase {
         }
         if knocks > 0 {
             words.push(format!("{knocks} KNOCKING"));
+        }
+        if asking > 0 {
+            words.push(format!("ALSO SHARE · {asking}"));
         }
         if let Some(a) = s.following
             && let Some(p) = self.viewer.peers.get(&a)
@@ -4644,6 +4655,7 @@ impl VoxelBase {
                     .text_size(px(13.0))
                     .children(self.changed_server_card(cx))
                     .children(self.knock_cards(cx))
+                    .children(self.also_share_card(cx))
                     .children(self.knocking_card(cx));
                 let me = vb_app::peer_color(s.author());
                 list = list.child(
@@ -4723,6 +4735,8 @@ impl VoxelBase {
                     );
                 }
                 list.children(self.follow_row(cx))
+                    .children(self.given_rows(cx))
+                    .children(self.cache_row(cx))
                     .children(self.share_end_row(cx))
                     .when(self.open_section == 4, |l| l.child(self.devices_entry(cx)))
                     .child(self.conflict_panel(cx))
@@ -8926,6 +8940,9 @@ fn main() -> ExitCode {
                             joined: None,
                             fetching: None,
                             remote_title: None,
+                            remote: None,
+                            cache_open: false,
+                            given_open: false,
                             nearby: None,
                             nearby_open: false,
                             share_error: None,

@@ -93,6 +93,25 @@ impl VoxelBase {
                     if let Some(n) = &mut this.nearby {
                         changed |= n.poll();
                     }
+                    if let Some(sh) = &mut this.share {
+                        changed |= sh.notice(&this.viewer);
+                    }
+                    let news = this
+                        .session
+                        .as_mut()
+                        .map(|s| std::mem::take(&mut s.given_news))
+                        .unwrap_or_default();
+                    if let Some((name, given)) = news.into_iter().last() {
+                        let who = this.joined.clone().unwrap_or_default();
+                        let text = match (vb_app::i18n::english(), given) {
+                            (true, true) => format!("{who} shared {name}."),
+                            (true, false) => format!("{who} took back {name}."),
+                            (false, true) => format!("{who} 分享了 {name}。"),
+                            (false, false) => format!("{who} 收回了 {name}。"),
+                        };
+                        this.show_toast(text, true, cx);
+                        changed = true;
+                    }
                     changed |= this.poll_fetch(cx);
                     if changed {
                         this.dirty = true;
@@ -220,6 +239,7 @@ impl VoxelBase {
                 self.install_document(j.opened, None, false, cx);
                 self.session_opts = lab;
                 self.session = Some(j.session);
+                self.remote = Some(j.remote);
                 self.joined = Some(who);
                 self.dirty = true;
                 true
@@ -608,6 +628,306 @@ impl VoxelBase {
         )
     }
 
+    /// A share's image kept here (ShareFiles 01, 1 B): used / limit;
+    /// open, the sizes to pick and “clear”.
+    pub(crate) fn cache_row(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let r = self.remote.as_ref()?;
+        let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
+        let words = format!("{:.1} / {:.0} GB ›", gb(r.used()), gb(r.limit()));
+        let head = row("share-cache")
+            .cursor_pointer()
+            .hover(|s| s.bg(line(0.06)))
+            .child(hollow())
+            .child(ui::mono(self.tr("分享来的影像", "Shared image"), 11.0).text_color(c(TEXT_3)))
+            .child(div().flex_1())
+            .child(ui::mono(words, 10.0).text_color(c(TEXT_2)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.cache_open = !this.cache_open;
+                cx.notify();
+            }));
+        let mut d = div().flex().flex_col().child(head);
+        if self.cache_open {
+            let now = vb_app::share::cache_limit_setting();
+            let mut sizes = div().flex().flex_wrap().gap(px(6.0)).py(px(6.0));
+            for (i, pick) in [None, Some(1), Some(2), Some(4), Some(8)].into_iter().enumerate() {
+                let label = match pick {
+                    None => self.tr("自动", "Auto").to_string(),
+                    Some(n) => format!("{n} GB"),
+                };
+                sizes = sizes.child(
+                    self.small_button(SharedString::from(format!("cache-{i}")), &label, now == pick)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if let Err(e) = vb_app::share::set_cache_limit(pick) {
+                                this.share_error = Some(e.to_string());
+                            }
+                            if let Some(r) = &this.remote {
+                                r.set_limit(vb_app::share::cache_limit_bytes());
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            sizes = sizes.child(div().flex_1()).child(
+                self.small_button("cache-clear", self.tr("清空", "Clear"), false)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        if let Some(r) = &this.remote {
+                            r.clear();
+                        }
+                        this.dirty = true;
+                        cx.notify();
+                    })),
+            );
+            d = d.child(sizes);
+        }
+        Some(d)
+    }
+
+    /// The others in a share, by name (for the ask card).
+    fn others(&self) -> String {
+        let names: Vec<String> = self.viewer.peers.values().map(|p| p.name.clone()).collect();
+        if names.is_empty() {
+            self.tr("对方", "The others").to_string()
+        } else {
+            names.join(if vb_app::i18n::english() { ", " } else { "、" })
+        }
+    }
+
+    /// A word to click inside a list row.
+    fn row_word(&self, id: impl Into<gpui::ElementId>, label: &str, strong: bool) -> Stateful<Div> {
+        ui::hit(id)
+            .px(px(4.0))
+            .cursor_pointer()
+            .child(ui::mono(label.to_string(), 10.0).text_color(c(if strong { TEXT } else { TEXT_3 })))
+    }
+
+    /// As the sharer: the layers opened during the share, asking whether
+    /// they go too (ShareFiles 03 / 03′): one card, however many wait; it
+    /// stays until answered and never blocks the pen.
+    pub(crate) fn also_share_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let sh = self.share.as_ref()?;
+        let n = sh.asking.len();
+        if n == 0 {
+            return None;
+        }
+        let give = |uid: u64, yes: bool| {
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if let Some(sh) = &mut this.share {
+                    sh.answer(uid, yes, &this.viewer);
+                }
+                cx.notify();
+            })
+        };
+        let mut card = Self::notice_card();
+        if n == 1 {
+            let it = &sh.asking[0];
+            card = card
+                .child(ui::mono(self.tr("ALSO SHARE · 也分享？", "ALSO SHARE"), 9.0).text_color(c(LIVE)))
+                .child(
+                    ui::prose(if vb_app::i18n::english() {
+                        format!("{} do not have {} yet.", self.others(), it.name)
+                    } else {
+                        format!("{} 那边还没有 {}。", self.others(), it.name)
+                    })
+                    .text_size(px(12.0))
+                    .text_color(c(TEXT)),
+                )
+                .child(
+                    ui::prose(if vb_app::i18n::english() {
+                        format!("Layer · {} · kept in their memory only", size(it.bytes))
+                    } else {
+                        format!("图层 · {} · 只放对方的内存里", size(it.bytes))
+                    })
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(6.0))
+                        .child(
+                            self.small_button("ask-no", self.tr("不", "No"), false)
+                                .on_click(give(it.uid, false)),
+                        )
+                        .child(
+                            self.small_button("ask-yes", self.tr("分享", "Share"), true)
+                                .on_click(give(it.uid, true)),
+                        ),
+                );
+            return Some(card);
+        }
+        card = card.child(
+            ui::mono(
+                if vb_app::i18n::english() {
+                    format!("ALSO SHARE · {n} WAITING")
+                } else {
+                    format!("ALSO SHARE · {n} 个等你决定")
+                },
+                9.0,
+            )
+            .text_color(c(LIVE)),
+        );
+        for (i, it) in sh.asking.iter().enumerate() {
+            card = card.child(
+                div()
+                    .h(px(26.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        ui::mono(it.name.clone(), 11.0)
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_color(c(TEXT_2)),
+                    )
+                    .child(
+                        self.row_word(SharedString::from(format!("ask-no-{i}")), self.tr("不", "No"), false)
+                            .on_click(give(it.uid, false)),
+                    )
+                    .child(
+                        self.row_word(SharedString::from(format!("ask-yes-{i}")), self.tr("分享", "Share"), true)
+                            .on_click(give(it.uid, true)),
+                    ),
+            );
+        }
+        card = card.child(
+            div().flex().justify_end().child(
+                self.small_button("ask-all", self.tr("全部分享", "Share all"), true).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        if let Some(sh) = &mut this.share {
+                            sh.answer_all(&this.viewer);
+                        }
+                        cx.notify();
+                    },
+                )),
+            ),
+        );
+        Some(card)
+    }
+
+    /// As the sharer: what went out (ShareFiles 04 A), under the people:
+    /// “given · N ›”; open, what waits for an answer, what went (the
+    /// file itself, the scope, cannot be taken back alone; each layer
+    /// can) and the layers here not given.
+    pub(crate) fn given_rows(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let sh = self.share.as_ref()?;
+        let n = 1 + sh.out.len();
+        let head = row("share-given")
+            .cursor_pointer()
+            .hover(|s| s.bg(line(0.06)))
+            .child(hollow())
+            .child(ui::mono(self.tr("分享出去的", "Shared out"), 11.0).text_color(c(TEXT_3)))
+            .child(div().flex_1())
+            .child(ui::mono(format!("{n} ›"), 10.0).text_color(c(TEXT_2)))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.given_open = !this.given_open;
+                cx.notify();
+            }));
+        let mut d = div().flex().flex_col().child(head);
+        if !self.given_open {
+            return Some(d);
+        }
+        let section = |label: String, colour: u32| {
+            ui::mono(label, 9.0).mt(px(6.0)).mb(px(2.0)).text_color(c(colour))
+        };
+        let ring = |colour: u32| {
+            div()
+                .flex_none()
+                .size(px(7.0))
+                .rounded_full()
+                .border_1()
+                .border_color(c(colour))
+        };
+        let mut list = div().pl(px(8.0)).flex().flex_col();
+        if !sh.asking.is_empty() {
+            list = list.child(section(
+                format!("{} · {}", self.tr("等你决定", "WAITING FOR YOU"), sh.asking.len()),
+                LIVE,
+            ));
+            for (i, it) in sh.asking.iter().enumerate() {
+                let uid = it.uid;
+                list = list.child(
+                    row(SharedString::from(format!("given-ask-{i}")))
+                        .child(ring(LIVE))
+                        .child(ui::mono(it.name.clone(), 11.0).text_color(c(TEXT_3)))
+                        .child(div().flex_1())
+                        .child(
+                            self.row_word(SharedString::from(format!("given-ask-yes-{i}")), self.tr("分享", "Share"), true)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    if let Some(sh) = &mut this.share {
+                                        sh.answer(uid, true, &this.viewer);
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            self.row_word(SharedString::from(format!("given-ask-no-{i}")), self.tr("不", "No"), false)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    if let Some(sh) = &mut this.share {
+                                        sh.answer(uid, false, &this.viewer);
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+        }
+        list = list.child(section(format!("{} · {n}", self.tr("已出去", "OUT")), TEXT_4)).child(
+            row("given-scope")
+                .child(ui::dot(c(TEXT), 7.0))
+                .child(
+                    ui::mono(format!("{} · {}", self.tr("文件", "File"), sh.subject), 11.0)
+                        .text_color(c(TEXT_2)),
+                )
+                .child(div().flex_1())
+                .child(ui::mono(self.tr("范围", "SCOPE"), 10.0).text_color(c(TEXT_4))),
+        );
+        for (i, g) in sh.out.iter().enumerate() {
+            let uid = g.item.uid;
+            list = list.child(
+                row(SharedString::from(format!("given-out-{i}")))
+                    .child(ui::dot(c(TEXT), 7.0))
+                    .child(ui::mono(g.item.name.clone(), 11.0).text_color(c(TEXT_2)))
+                    .child(div().flex_1())
+                    .child(
+                        self.row_word(SharedString::from(format!("given-back-{i}")), self.tr("收回", "Take back"), false)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                if let Some(sh) = &mut this.share {
+                                    sh.take_back(uid);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        if !sh.kept.is_empty() {
+            list = list.child(section(
+                format!("{} · {}", self.tr("没给的", "NOT GIVEN"), sh.kept.len()),
+                TEXT_4,
+            ));
+            for (i, it) in sh.kept.iter().enumerate() {
+                let uid = it.uid;
+                list = list.child(
+                    row(SharedString::from(format!("given-kept-{i}")))
+                        .child(hollow())
+                        .child(ui::mono(it.name.clone(), 11.0).text_color(c(TEXT_3)))
+                        .child(div().flex_1())
+                        .child(
+                            self.row_word(SharedString::from(format!("given-kept-yes-{i}")), self.tr("也分享", "Share too"), false)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    if let Some(sh) = &mut this.share {
+                                        sh.answer(uid, true, &this.viewer);
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+        }
+        d = d.child(list);
+        Some(d)
+    }
+
     /// Stop sharing / leave, under the people.
     pub(crate) fn share_end_row(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let label = if self.share.is_some() {
@@ -626,5 +946,15 @@ impl VoxelBase {
                 .child(ui::mono(label, 11.0).text_color(c(TEXT_3)))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.end_share(cx))),
         )
+    }
+}
+
+/// A size for people: MB below a GB.
+fn size(bytes: u64) -> String {
+    let mb = bytes as f64 / (1u64 << 20) as f64;
+    if mb < 1024.0 {
+        format!("{} MB", mb.ceil() as u64)
+    } else {
+        format!("{:.1} GB", mb / 1024.0)
     }
 }

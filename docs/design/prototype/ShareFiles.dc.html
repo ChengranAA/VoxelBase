@@ -24,11 +24,11 @@ body{margin:0;background:#040404}
 .gone{animation:fade 3.2s ease-in-out infinite}
 </style>
 </helmet>
-<div style="width: 1440px; height: 3000px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+<div style="width: 1440px; height: 3480px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
 
   <header style="display: flex; gap: 48px; align-items: flex-end">
     <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
-      <span class="mono" style="font-size: 11px; color: #9B9D9D">SHARE FILES · 分享之后的文件 · 待选</span>
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SHARE FILES · 分享之后的文件 · 定稿</span>
       <span style="font-size: 30px; line-height: 1.35; max-width: 900px">同事那边留多少、留多久；分享开始以后才打开的东西，谁说了算。</span>
     </div>
     <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
@@ -169,6 +169,49 @@ body{margin:0;background:#040404}
     </div>
   </section>
 
+  <!-- 03' Not answered -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03′</span>
+      <span style="font-size: 15px">没来得及点</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">不点 = 还没给：什么都不会自己出去。卡不超时、不挡笔，Glyph 红点一直亮；几个堆起来合成一张；关掉的也在 04 页“等你决定”里能补。分享结束时没答的按“不”算。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span class="cap">陈 · 三个堆在一起</span>
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+          <span class="mono" style="font-size: 9px; color: #FF6B4A">ALSO SHARE · 3 个等你决定</span>
+          <sc-for list="{{pend}}" as="p" hint-placeholder-count="3">
+            <div style="display: flex; align-items: center; gap: 8px; height: 26px">
+              <span class="mono" style="font-size: 11px; color: #D6D8D8; flex: 1">{{p}}</span>
+              <span class="mono" style="font-size: 10px; color: #858787">不</span>
+              <span class="mono" style="font-size: 10px; color: #F4F4F4">分享</span>
+            </div>
+          </sc-for>
+          <div style="display: flex; justify-content: flex-end"><span class="btn" style="color: #F4F4F4; border-color: rgba(255,255,255,0.4)">全部分享</span></div>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span class="cap">陈 · 04 页 · 分享出去的</span>
+        <div class="card" style="padding: 12px 16px">
+          <span class="mono" style="font-size: 9px; color: #FF6B4A">等你决定 · 3</span>
+          <sc-for list="{{pend}}" as="p" hint-placeholder-count="3">
+            <div class="row"><span style="flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1px solid #FF6B4A; box-sizing: border-box"></span><span class="mono" style="font-size: 11px; color: #B1B3B3">{{p}}</span><span style="flex: 1"></span><span class="mono" style="font-size: 10px; color: #9B9D9D">分享 · 不</span></div>
+          </sc-for>
+          <span class="mono" style="display: block; margin-top: 8px; font-size: 9px; color: #858787">已出去 · 2</span>
+          <div class="row"><span style="flex: none; width: 7px; height: 7px; border-radius: 50%; background: #F4F4F4"></span><span class="mono" style="font-size: 11px; color: #D6D8D8">文件 · sub-07_T1w</span><span style="flex: 1"></span><span class="mono" style="font-size: 10px; color: #858787">范围</span></div>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <span class="cap">李 · 这段时间</span>
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">只看到“在看别的”（ShareFlow 4 A），连文件名也不出去：没同意的，名字也不该出去。</span>
+          <span style="font-size: 11px; line-height: 1.5; color: #858787">陈 一点“分享”，马上过去，李 那边一句吐司。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- 04 What went out -->
   <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
     <div style="display: flex; flex-direction: column; gap: 8px">
@@ -203,7 +246,7 @@ body{margin:0;background:#040404}
   </section>
 
   <section style="display: flex; flex-direction: column; gap: 12px">
-    <span class="cap" style="font-size: 11px; color: #9B9D9D">TO PICK · ● 推荐</span>
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDED · 1 B · 2–5 A · 没来得及点：不点 = 还没给（2026-12-03）</span>
     <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
       <sc-for list="{{decisions}}" as="q" hint-placeholder-count="4">
         <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
@@ -226,7 +269,7 @@ body{margin:0;background:#040404}
   </section>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3000}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3480}}'>
 class Component extends DCLogic {
   renderVals() {
     const W = '#F4F4F4', R = '#FF6B4A', G = '#858787';
@@ -234,10 +277,10 @@ class Component extends DCLogic {
       { k: '1 · 工具', name: '工具在没到的块上等', state: '已改', sc: W, bd: 'rgba(255,255,255,0.22)',
         now: '自适应笔刷、几何笔刷、填充、强度窗口读体素前，先把要读的那一片的块一次要齐（一来一回），不再一块等一次。',
         then: '屏幕上在看的切片，渲染线程会先把它要的那一级拉来，放大到一个体素一个像素时就是最细一级，所以在看的地方下笔一般不等；3D 填充跨得远时会等一下，最多 10 秒，没到的当 0。' },
-      { k: '2 · 缓存', name: '同事这边留多少', state: '待选 1', sc: R, bd: 'rgba(255,107,74,0.35)',
+      { k: '2 · 缓存', name: '同事这边留多少', state: '定 1 B', sc: W, bd: 'rgba(255,255,255,0.22)',
         now: '现在：到了的块全放内存，不限大小，分享结束一起没了。',
         then: '要：有上限，满了放掉最久没看的；能不能留在对方磁盘上由分享的人定。' },
-      { k: '3 · 之后加载', name: '分享开始以后才打开的', state: '待选 2–5', sc: R, bd: 'rgba(255,107,74,0.35)',
+      { k: '3 · 之后加载', name: '分享开始以后才打开的', state: '定 2–5 A', sc: W, bd: 'rgba(255,255,255,0.22)',
         now: '现在：只发开始那一刻的影像、分割、标签表。之后换分割、读标签表文件、加图层，对方都看不到（笔画和标签改动本来就同步）。',
         then: '要：按范围自动过去，范围外问分享的人；出去了什么看得见、收得回。' },
     ];
@@ -270,28 +313,29 @@ class Component extends DCLogic {
     const decisions = [
       { n: '1', title: '同事这边的内存上限', opts: [
         { k: 'A', name: '自动，不给设置', text: '本机内存的四分之一；最粗一级常驻，满了放最久没看的。最安静，但内存小的机器没法调。', ...opt(false) },
-        { k: 'B', name: '自动 + 04 页一行能改', text: '“分享来的影像 · 1.2 / 4 GB ›”，只在有分享来的东西时出现；点开改上限、清空。平时不用看。', ...opt(true) },
+        { k: 'B', name: '自动 + 04 页一行能改（已定）', text: '“分享来的影像 · 1.2 / 4 GB ›”，只在有分享来的东西时出现；点开改上限、清空。平时不用看。', ...opt(true) },
         { k: 'C', name: '每次进来问', text: '最明白，但每次多一步。', ...opt(false) },
       ] },
       { n: '2', title: '分享开始以后打开的东西', opts: [
-        { k: 'A', name: '范围里自动，范围外问一句', text: '02 节的表。和新留下的块每次问（ShareFlow 2 B）是同一个规矩。', ...opt(true) },
+        { k: 'A', name: '范围里自动，范围外问一句（已定）', text: '02 节的表。和新留下的块每次问（ShareFlow 2 B）是同一个规矩。', ...opt(true) },
         { k: 'B', name: '一律问', text: '最稳；换个分割也要点一下，演示时打断。', ...opt(false) },
         { k: 'C', name: '一律不过去', text: '开始时的就是全部；要给新的，停了重开。', ...opt(false) },
       ] },
       { n: '3', title: '问在哪里', opts: [
-        { k: 'A', name: '分享的人那边一张 NOTICE 卡', text: '和敲门卡一样：笔抬起才出现，不处理不消失，Glyph 红点。', ...opt(true) },
+        { k: 'A', name: '分享的人那边一张 NOTICE 卡（已定）', text: '和敲门卡一样：笔抬起才出现，不处理不消失，Glyph 红点。', ...opt(true) },
         { k: 'B', name: '文件行旁边一句小字', text: '不打断；但容易没看见，对方一直等。', ...opt(false) },
       ] },
       { n: '4', title: '出去了的能不能收回', opts: [
-        { k: 'A', name: '04 页“分享出去的 · N ›”，指着出“收回”', text: '看得见出去了什么；收回时对方那边淡出、内存里放掉。范围本身不能单独收，要收就停止分享。', ...opt(true) },
+        { k: 'A', name: '04 页“分享出去的 · N ›”，指着出“收回”（已定）', text: '看得见出去了什么；收回时对方那边淡出、内存里放掉。范围本身不能单独收，要收就停止分享。', ...opt(true) },
         { k: 'B', name: '不能收回，只能停止分享', text: '少一层；但给错了一个文件只能整个停掉。', ...opt(false) },
       ] },
       { n: '5', title: '换了分割，怎么到对方那边', opts: [
-        { k: 'A', name: '当成一笔大改动发过去', text: '和别人画的一样进记录、能撤销；房间不变，对方不用重进。大分割第一笔会慢一点。', ...opt(true) },
+        { k: 'A', name: '当成一笔大改动发过去（已定）', text: '和别人画的一样进记录、能撤销；房间不变，对方不用重进。大分割第一笔会慢一点。', ...opt(true) },
         { k: 'B', name: '换一个房间', text: '对方那边整层换掉、重新进门；干净，但在场的人都断一下。', ...opt(false) },
       ] },
     ];
-    return { gaps, tiers, keepRows, cases, outs, decisions };
+    const pend = ['sub-07_aseg', 'sub-07_FLAIR', 'sub-08_T1w'];
+    return { gaps, tiers, keepRows, cases, outs, decisions, pend };
   }
 }
 </script>

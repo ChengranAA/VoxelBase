@@ -124,6 +124,64 @@ impl Viewer {
         changed
     }
 
+    /// In a session (board ShareFiles, decision 5 A): the segmentation
+    /// becomes `labels` as one op that everyone receives and that undoes
+    /// like a stroke; the room stays. Table entries come from `table`
+    /// (ITK-SNAP or FreeSurfer text), and every label present gets one,
+    /// shared like any table change. Returns how many voxels changed.
+    pub fn swap_labels_shared(
+        &mut self,
+        labels: &vb_core::Volume<u16>,
+        table: Option<&str>,
+    ) -> Result<usize, String> {
+        let dims = self.image.dims();
+        if labels.dims != dims {
+            return Err(format!("{:?} ≠ {:?}", labels.dims.0, dims.0)); // i18n: data
+        }
+        self.cancel_stroke();
+        let [nx, ny, nz] = dims.0;
+        let mut writes = Vec::new();
+        let mut seen = vec![false; vb_seg::MAX_LABEL as usize + 1];
+        for z in 0..nz {
+            for y in 0..ny {
+                for x in 0..nx {
+                    let v = [x, y, z];
+                    let new = labels.get(v);
+                    if let Some(s) = seen.get_mut(new as usize) {
+                        *s = true;
+                    }
+                    if self.seg.labels.get(v) != new {
+                        writes.push((v, new));
+                    }
+                }
+            }
+        }
+        let n = writes.len();
+        if n > 0 {
+            self.mark_dirty(writes.iter().map(|&(v, _)| vb_core::BrickCoord::of(v)));
+            let op = self.seg.commit(writes);
+            self.outbox.push(op);
+        }
+        let entries = table
+            .and_then(|t| {
+                LabelTable::parse_itksnap(t)
+                    .or_else(|_| LabelTable::parse_freesurfer(t))
+                    .ok()
+            })
+            .unwrap_or_default();
+        for (id, info) in entries {
+            self.edit_label(id, |i| *i = info);
+        }
+        for id in 1..=vb_seg::MAX_LABEL {
+            if seen[id as usize] && self.seg.table.get(id).is_none() {
+                self.edit_label(id, |_| {});
+            }
+        }
+        self.surface.rebuild();
+        self.display_generation += 1;
+        Ok(n)
+    }
+
     /// Table changes not yet sent to collaborators.
     pub fn take_label_outbox(&mut self) -> Vec<LabelDef> {
         std::mem::take(&mut self.label_outbox)

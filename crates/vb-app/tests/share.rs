@@ -178,4 +178,34 @@ fn a_colleague_without_the_file_gets_it_from_the_sharer() {
     settle((&mut sa, &mut va), (&mut sb, &mut vb), |_, va, _, vb| {
         va.seg.labels.to_dense().data == vb.seg.labels.to_dense().data
     });
+
+    // A layer opened during the share is outside its scope: asked
+    // about, and nothing goes until “share” (ShareFiles 02–03′).
+    let mut share = share;
+    let (map, _) = mp2rage_phantom();
+    va.overlays
+        .push(vb_app::overlays::Layer::new("t-map".into(), None, map.clone()));
+    assert!(share.notice(&va));
+    assert_eq!(share.asking.len(), 1);
+    assert!(!share.notice(&va), "asked once");
+    sb.pump(&mut vb);
+    assert!(vb.overlays.is_empty(), "not given yet");
+    let uid = share.asking[0].uid;
+    share.answer(uid, true, &va);
+    assert!(share.asking.is_empty());
+    assert_eq!(share.out.len(), 1);
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |_, _, _, vb| {
+        vb.overlays.iter().any(|l| l.given.is_some())
+    });
+    assert_eq!(vb.overlays[0].volume.data, map.data, "the layer, whole");
+    assert_eq!(sb.given_news, vec![("t-map".to_string(), true)]);
+    sb.given_news.clear();
+
+    // Taken back (04 A): it goes from the colleague's side.
+    share.take_back(uid);
+    assert_eq!(share.kept.len(), 1);
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |_, _, _, vb| {
+        vb.overlays.is_empty()
+    });
+    assert_eq!(sb.given_news, vec![("t-map".to_string(), false)]);
 }

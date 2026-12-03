@@ -1088,6 +1088,9 @@ impl VoxelBase {
             self.viewer.read_only = false;
         }
         self.session = session;
+        self.remote = None;
+        self.cache_open = false;
+        self.given_open = false;
         // The old file name leaves the header as the new one comes (LEAVE).
         if !start && self.image_path.is_some() && self.image_path != o.image {
             let name = self.breadcrumb_parts().pop().unwrap_or_default();
@@ -1269,6 +1272,32 @@ impl VoxelBase {
     /// brush starts a new one rather than bringing the saved one in).
     pub(crate) fn use_labels(&mut self, choice: SegChoice) {
         self.labels_offered = true;
+        // In a session (a share, a lab server) the room stays: the new
+        // segmentation goes to everyone as one op (ShareFiles 5 A).
+        if self.session.is_some() {
+            let empty = || {
+                vb_core::Volume::filled(self.viewer.image.dims(), self.viewer.image.affine(), 0u16)
+            };
+            let done = match &choice {
+                SegChoice::File(path) => vb_app::open::swap_labels_shared(&mut self.viewer, path),
+                SegChoice::Default | SegChoice::Empty => {
+                    let e = empty();
+                    self.viewer.swap_labels_shared(&e, None)
+                }
+            };
+            match done {
+                Ok(_) => {
+                    self.labels_path = match choice {
+                        SegChoice::File(p) => Some(p),
+                        _ => None,
+                    };
+                }
+                Err(e) => self.viewer.notice = Some(e),
+            }
+            self.save_path = self.compute_save_path();
+            self.dirty = true;
+            return;
+        }
         match choice {
             SegChoice::File(path) => {
                 match vb_app::open::load_labels_into(&mut self.viewer, &path) {

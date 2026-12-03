@@ -17,7 +17,7 @@ use vb_seg::{OpId, StrokeOp};
 use crate::identity::{DeviceKey, PublicKey};
 
 /// Bump when messages change incompatibly.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// What a person in a room may do (board ShareRoles 03). On a server
 /// without a gate everyone may edit; on a share the sharer gives each
@@ -325,9 +325,14 @@ pub enum ClientMsg {
     /// label table at share start), so a device without the file can
     /// open it. Answered with `ServerMsg::Image`.
     Image,
-    /// On a share: ask for image bricks of one pyramid level; each comes
-    /// back as its own `ServerMsg::Brick`.
-    Bricks { level: u32, coords: Vec<[u32; 3]> },
+    /// On a share: ask for bricks of one pyramid level of `item` (0: the
+    /// shared image; otherwise one of `ServerMsg::Items`); each comes back
+    /// as its own `ServerMsg::Brick`.
+    Bricks {
+        item: u32,
+        level: u32,
+        coords: Vec<[u32; 3]>,
+    },
 }
 
 /// What a share tells a joiner about its image (board ShareFlow 05:
@@ -447,10 +452,16 @@ pub enum ServerMsg {
         author: u32,
     },
     Error(String),
+    /// On a share: what the sharer also gave beyond its image (layers it
+    /// said yes to, board ShareFiles 02–04), by item id; the whole list,
+    /// after `Welcome` and whenever it changes (an id gone: taken back).
+    Items(Vec<(u32, ImageWire)>),
     /// Reply to `ClientMsg::Image` (None: this room shares no image).
     Image(Option<Box<ImageWire>>),
-    /// One brick of the shared image (x fastest, zero outside it).
+    /// One brick of the shared image or of an item (x fastest, zero
+    /// outside it).
     Brick {
+        item: u32,
         level: u32,
         coord: [u32; 3],
         data: Vec<f32>,

@@ -45,6 +45,9 @@ pub enum Link {
     Offline(String),
 }
 
+/// A layer given by the sharer, coming in whole (None: it did not).
+type Incoming = std::sync::mpsc::Receiver<Option<vb_core::Volume<f32>>>;
+
 /// A collaboration session for one viewer.
 pub struct Session {
     client: SyncClient,
@@ -89,6 +92,12 @@ pub struct Session {
     /// Events that came before this session existed (a joiner without
     /// the file, while its image was fetched).
     backlog: Vec<Event>,
+    /// On a joined share: layers the sharer gave, coming in (item id,
+    /// name, the whole volume when here).
+    incoming: Vec<(u32, String, Incoming)>,
+    /// What the sharer gave or took back since the UI last looked: (file
+    /// name, given), for a toast (ShareFiles 03, 04).
+    pub given_news: Vec<(String, bool)>,
 }
 
 fn view_of(v: &Viewer) -> ViewWire {
@@ -306,6 +315,8 @@ impl Session {
             last_view: None,
             sharer: opts.server_key.map(|k| vb_sync::identity::author_of(&k)),
             backlog: Vec::new(),
+            incoming: Vec::new(),
+            given_news: Vec::new(),
         })
     }
 
@@ -359,6 +370,8 @@ impl Session {
             last_view: None,
             sharer: opts.server_key.map(|k| vb_sync::identity::author_of(&k)),
             backlog,
+            incoming: Vec::new(),
+            given_news: Vec::new(),
         })
     }
 
@@ -495,6 +508,7 @@ impl Session {
             self.client.send_view(now);
         }
         let changed_role = self.pump_events(viewer);
+        changed |= self.take_arrived(viewer);
         // Copy where the person followed looks.
         if let Some(a) = self.following
             && !self.detached
@@ -514,6 +528,75 @@ impl Session {
             changed = true;
         }
         changed || changed_role
+    }
+
+    /// The sharer's list of what it gives beyond the image: fetch what is
+    /// new (whole, in the background), drop what was taken back.
+    fn take_items(&mut self, list: Vec<(u32, vb_sync::ImageWire)>, viewer: &mut Viewer) {
+        if self.sharer.is_none() || self.sharer == Some(self.client.author()) {
+            return;
+        }
+        let listed = |id: u32| list.iter().any(|(i, _)| *i == id);
+        // Taken back: fades from here, and its voxels are let go.
+        let before = viewer.overlays.len();
+        let mut gone = Vec::new();
+        viewer.overlays.retain(|l| match l.given {
+            Some(id) if !listed(id) => {
+                gone.push(l.name.clone());
+                false
+            }
+            _ => true,
+        });
+        if viewer.overlays.len() != before {
+            viewer.current_overlay = viewer
+                .current_overlay
+                .min(viewer.overlays.len().saturating_sub(1));
+        }
+        self.incoming.retain(|(id, _, _)| listed(*id));
+        self.given_news.extend(gone.into_iter().map(|n| (n, false)));
+        for (id, wire) in list {
+            let have = viewer.overlays.iter().any(|l| l.given == Some(id))
+                || self.incoming.iter().any(|(i, _, _)| *i == id);
+            if have {
+                continue;
+            }
+            let remote = self.client.remote_item(id, &wire);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(remote.whole(std::time::Duration::from_secs(120)));
+            });
+            self.incoming.push((id, wire.name, rx));
+        }
+    }
+
+    /// Layers that came in whole: on as layers.
+    fn take_arrived(&mut self, viewer: &mut Viewer) -> bool {
+        let mut changed = false;
+        let mut i = 0;
+        while i < self.incoming.len() {
+            let got = match self.incoming[i].2.try_recv() {
+                Ok(v) => Some(v),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+            };
+            let Some(got) = got else {
+                i += 1;
+                continue;
+            };
+            let (id, name, _) = self.incoming.remove(i);
+            if let Some(vol) = got {
+                let stem = vb_core::nifti::file_stem(&name)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| name.clone());
+                let mut l = crate::overlays::Layer::new(stem, None, vol);
+                l.given = Some(id);
+                viewer.overlays.push(l);
+                viewer.current_overlay = viewer.overlays.len() - 1;
+                self.given_news.push((name, true));
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn pump_events(&mut self, viewer: &mut Viewer) -> bool {
@@ -616,6 +699,7 @@ impl Session {
                 }
                 // Asked for only while a joiner fetches (share::Fetch).
                 Event::Image(_) => {}
+                Event::Items(list) => self.take_items(list, viewer),
                 Event::Role { author, role } => {
                     if author == self.client.author() {
                         self.role = Some(role);

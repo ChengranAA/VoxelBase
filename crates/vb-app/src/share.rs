@@ -28,6 +28,61 @@ pub struct Sharing {
     server: vb_sync::ServerHandle,
     _announce: Advertiser,
     key: PublicKey,
+    room: String,
+    /// The file shared (the scope, ShareFiles 04: not taken back alone).
+    pub subject: String,
+    /// When it began (seconds since the epoch).
+    pub since: u64,
+    /// Layers added during the share, waiting for the sharer's answer
+    /// (ShareFiles 02–03′: nothing goes until “share”), oldest first.
+    pub asking: Vec<Item>,
+    /// Layers given, in the order given.
+    pub out: Vec<Given>,
+    /// Layers here but not given: open before the share, said no to, or
+    /// taken back (04 page: “share” gives them after all).
+    pub kept: Vec<Item>,
+    /// Every layer met so far (asked once per share).
+    seen: std::collections::HashSet<u64>,
+    next: u32,
+}
+
+/// A layer the share could give: its `Layer::uid`, its name and size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub uid: u64,
+    /// A file name, no folders.
+    pub name: String,
+    pub bytes: u64,
+}
+
+/// A layer given.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Given {
+    pub item: Item,
+    /// When (seconds since the epoch).
+    pub at: u64,
+    id: u32,
+    /// The voxels given (another frame shown: given again).
+    volume: usize,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn item_of(l: &crate::overlays::Layer) -> Item {
+    let name = l
+        .path
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map_or_else(|| l.name.clone(), |n| n.to_string_lossy().to_string());
+    Item {
+        uid: l.uid,
+        name,
+        bytes: l.volume.data.len() as u64 * 4,
+    }
 }
 
 impl Sharing {
@@ -60,13 +115,121 @@ impl Sharing {
             author: key.author(),
             key: key.public(),
             port: server.addr.port(),
-            room,
+            room: room.clone(),
         })?;
+        // Layers open now are outside the scope too, but were there when
+        // the scope was chosen: not asked about, kept (04 page).
+        let kept: Vec<Item> = viewer
+            .overlays
+            .iter()
+            .filter(|l| !l.missing && l.given.is_none())
+            .map(item_of)
+            .collect();
         Ok(Self {
             server,
             _announce: announce,
             key: key.public(),
+            room,
+            subject: subject.to_string(),
+            since: now(),
+            asking: Vec::new(),
+            out: Vec::new(),
+            seen: kept.iter().map(|i| i.uid).collect(),
+            kept,
+            next: 1,
         })
+    }
+
+    /// Follow the viewer's layers: a new one is asked about (ShareFiles
+    /// 02 A); one gone is forgotten, and taken back if given; one given
+    /// that shows another frame now is given again. Whether anything
+    /// changed.
+    pub fn notice(&mut self, viewer: &Viewer) -> bool {
+        let layers = &viewer.overlays;
+        let here = |uid: u64| layers.iter().any(|l| l.uid == uid);
+        let mut changed = false;
+        for l in layers {
+            if l.missing || l.given.is_some() || !self.seen.insert(l.uid) {
+                continue;
+            }
+            self.asking.push(item_of(l));
+            changed = true;
+        }
+        let (a, k) = (self.asking.len(), self.kept.len());
+        self.asking.retain(|i| here(i.uid));
+        self.kept.retain(|i| here(i.uid));
+        changed |= a != self.asking.len() || k != self.kept.len();
+        for g in std::mem::take(&mut self.out) {
+            match layers.iter().find(|l| l.uid == g.item.uid) {
+                None => {
+                    self.server.set_item(&self.room, g.id, None);
+                    changed = true;
+                }
+                Some(l) if Arc::as_ptr(&l.volume) as usize != g.volume => {
+                    self.server.set_item(&self.room, g.id, None);
+                    self.give_layer(l);
+                    changed = true;
+                }
+                Some(_) => self.out.push(g),
+            }
+        }
+        changed
+    }
+
+    /// The sharer's answer about layer `uid` (asked, or kept: “share” on
+    /// the 04 page). No: kept here, not asked again this share.
+    pub fn answer(&mut self, uid: u64, give: bool, viewer: &Viewer) {
+        let item = self
+            .asking
+            .iter()
+            .chain(&self.kept)
+            .find(|i| i.uid == uid)
+            .cloned();
+        self.asking.retain(|i| i.uid != uid);
+        self.kept.retain(|i| i.uid != uid);
+        let Some(item) = item else {
+            return;
+        };
+        match viewer.overlays.iter().find(|l| l.uid == uid) {
+            Some(l) if give => self.give_layer(l),
+            Some(_) => self.kept.push(item),
+            None => {}
+        }
+    }
+
+    /// Give every layer asked about (“share all”).
+    pub fn answer_all(&mut self, viewer: &Viewer) {
+        for uid in self.asking.iter().map(|i| i.uid).collect::<Vec<_>>() {
+            self.answer(uid, true, viewer);
+        }
+    }
+
+    /// Take layer `uid` back (ShareFiles 04 A): it fades on the others'
+    /// side and their copy is let go; kept here.
+    pub fn take_back(&mut self, uid: u64) {
+        if let Some(k) = self.out.iter().position(|g| g.item.uid == uid) {
+            let g = self.out.remove(k);
+            self.server.set_item(&self.room, g.id, None);
+            self.kept.push(g.item);
+        }
+    }
+
+    fn give_layer(&mut self, l: &crate::overlays::Layer) {
+        let id = self.next;
+        self.next += 1;
+        let item = item_of(l);
+        let image = Arc::new(vb_store::MemoryPyramid::from_volume((*l.volume).clone()));
+        self.server.set_item(
+            &self.room,
+            id,
+            Some(vb_sync::Offer::item(&item.name, image, l.range)),
+        );
+        self.out.push(Given {
+            item,
+            at: now(),
+            id,
+            volume: Arc::as_ptr(&l.volume) as usize,
+        });
     }
 
     /// The port it answers on (every interface).
@@ -98,6 +261,59 @@ pub fn join_options(share: &Share, name: &str) -> Option<SessionOptions> {
     })
 }
 
+/// How much of a share's image a joiner keeps in memory (board ShareFiles
+/// 01, decision 1 B): automatic (a quarter of this machine's memory) unless
+/// the user picked a size on the 04 page.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct CacheSetting {
+    /// GB; None = automatic.
+    limit_gb: Option<u32>,
+}
+
+fn cache_file() -> std::path::PathBuf {
+    crate::config::path("share-cache.json")
+}
+
+/// The size picked, in GB (None: automatic).
+pub fn cache_limit_setting() -> Option<u32> {
+    crate::config::load(&cache_file(), |_| CacheSetting::default()).and_then(|s| s.limit_gb)
+}
+
+pub fn set_cache_limit(gb: Option<u32>) -> std::io::Result<()> {
+    crate::config::save(&cache_file(), &CacheSetting { limit_gb: gb })
+}
+
+/// The limit in bytes.
+pub fn cache_limit_bytes() -> u64 {
+    cache_limit_setting().map_or_else(|| memory() / 4, |gb| u64::from(gb) << 30)
+}
+
+/// This machine's memory (16 GB when it cannot be read).
+fn memory() -> u64 {
+    const FALLBACK: u64 = 16 << 30;
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(FALLBACK)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|m| {
+                m.lines()
+                    .find(|l| l.starts_with("MemTotal:"))
+                    .and_then(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+            })
+            .map_or(FALLBACK, |kb| kb * 1024)
+    }
+}
+
 /// Joining a share whose file is not on this device (board ShareFlow 05,
 /// S2d): knock on the room the share announced; once let in, take its
 /// image (read brick by brick as it is looked at), its labels and its
@@ -124,6 +340,8 @@ pub enum Fetched {
 /// A share opened from the network.
 pub struct Joined {
     pub opened: Opened,
+    /// The image, for its cache row on the 04 page.
+    pub remote: Arc<RemoteImage>,
     pub session: Session,
     /// The file's name on the sharer's device.
     pub name: String,
@@ -196,6 +414,7 @@ impl Fetch {
                 Event::Image(Some(wire)) => {
                     // The coarsest level first: every pixel's fallback.
                     let remote = Arc::new(client.remote_image(&wire));
+                    remote.set_limit(cache_limit_bytes());
                     let (tx, rx) = mpsc::channel();
                     let r = remote.clone();
                     std::thread::spawn(move || {
@@ -227,6 +446,7 @@ impl Fetch {
         let client = self.client.take().ok_or("no connection")?;
         let labels = vb_sync::image::labels_volume(&wire);
         let mut viewer = Viewer::with_source(remote.clone(), wire.window, Some(labels));
+        let image = remote.clone();
         if !wire.table.is_empty() {
             let _ = viewer.load_initial_label_text(&wire.table);
         }
@@ -238,6 +458,7 @@ impl Fetch {
             &mut viewer,
         )?;
         Ok(Joined {
+            remote: image,
             opened: Opened {
                 source: remote,
                 viewer,

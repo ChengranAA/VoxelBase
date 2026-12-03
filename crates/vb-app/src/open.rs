@@ -274,6 +274,26 @@ pub fn load_labels_into(viewer: &mut Viewer, path: &Path) -> Result<Vec<String>,
     Ok(warnings)
 }
 
+/// The same in a session (board ShareFiles 5 A): the segmentation at
+/// `path` replaces the one shown as one shared op, with its table.
+pub fn swap_labels_shared(viewer: &mut Viewer, path: &Path) -> Result<usize, String> {
+    let labels =
+        vb_core::nifti::read_labels(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let affine = viewer.image.affine();
+    let same = labels
+        .affine
+        .0
+        .iter()
+        .flatten()
+        .zip(affine.0.iter().flatten())
+        .all(|(a, b)| (a - b).abs() < 1e-3);
+    if labels.dims != viewer.image.dims() || !same {
+        return Err(grid_mismatch(labels.dims.0, viewer.image.dims().0));
+    }
+    let table = std::fs::read_to_string(crate::label_table_path(path)).ok();
+    viewer.swap_labels_shared(&labels, table.as_deref())
+}
+
 /// Meshes opened on their own (board MeshAlone 01 A, 03 A): an empty
 /// grid around them stands in for the image, so the slices show only where
 /// they cut and the crosshair has somewhere to be. A mesh without

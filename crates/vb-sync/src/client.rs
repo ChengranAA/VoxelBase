@@ -77,6 +77,10 @@ pub enum Event {
     /// On a share: its image (None: it shares none). Answer to
     /// [`SyncClient::ask_image`].
     Image(Option<Box<crate::protocol::ImageWire>>),
+    /// On a share: what the sharer also gives beyond its image, by item
+    /// id (the whole list; an id gone was taken back). Read one with
+    /// [`SyncClient::remote_item`].
+    Items(Vec<(u32, crate::protocol::ImageWire)>),
     /// Someone's role changed (ours included).
     Role {
         author: u32,
@@ -174,8 +178,8 @@ struct Shared {
     keys: HashMap<u32, PublicKey>,
     /// The last op whose place in the history hash we know.
     chain: Option<(u64, [u8; 32])>,
-    /// Image bricks that came in (a share's image, S2d).
-    inbox: Arc<crate::image::Inbox>,
+    /// Image bricks that came in, per item (0: a share's image, S2d).
+    inboxes: HashMap<u32, Arc<crate::image::Inbox>>,
 }
 
 enum Cmd {
@@ -187,7 +191,7 @@ enum Cmd {
     Admit(PublicKey, Option<Role>),
     View(ViewWire),
     Image,
-    Bricks(u32, Vec<[u32; 3]>),
+    Bricks(u32, u32, Vec<[u32; 3]>),
 }
 
 pub struct SyncClient {
@@ -216,7 +220,7 @@ impl SyncClient {
             head: 0,
             keys: HashMap::new(),
             chain: None,
-            inbox: Default::default(),
+            inboxes: HashMap::new(),
         }));
         let (event_tx, events) = mpsc::channel::<Event>();
         let (cmd, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<Cmd>();
@@ -293,7 +297,23 @@ impl SyncClient {
     /// The image `wire` describes, read brick by brick over this
     /// connection as it is needed (S2d).
     pub fn remote_image(&self, wire: &crate::protocol::ImageWire) -> crate::image::RemoteImage {
-        let inbox = self.shared.lock().unwrap().inbox.clone();
+        self.remote_item(0, wire)
+    }
+
+    /// Item `item` of [`Event::Items`] (0: the shared image), read brick
+    /// by brick over this connection.
+    pub fn remote_item(
+        &self,
+        item: u32,
+        wire: &crate::protocol::ImageWire,
+    ) -> crate::image::RemoteImage {
+        // A new inbox each time: an item given again starts empty.
+        let inbox: Arc<crate::image::Inbox> = Default::default();
+        self.shared
+            .lock()
+            .unwrap()
+            .inboxes
+            .insert(item, inbox.clone());
         // Weak: the image may outlive the connection (the client's thread
         // ends when the client is dropped; reads then come back empty).
         let cmd = self.cmd.downgrade();
@@ -302,7 +322,7 @@ impl SyncClient {
             inbox,
             Box::new(move |level, coords| {
                 if let Some(cmd) = cmd.upgrade() {
-                    let _ = cmd.send(Cmd::Bricks(level, coords));
+                    let _ = cmd.send(Cmd::Bricks(item, level, coords));
                 }
             }),
         )
@@ -662,8 +682,8 @@ async fn connected(
                 Some(Cmd::Image) => {
                     put(&mut sink, &ClientMsg::Image).await?;
                 }
-                Some(Cmd::Bricks(level, coords)) => {
-                    put(&mut sink, &ClientMsg::Bricks { level, coords }).await?;
+                Some(Cmd::Bricks(item, level, coords)) => {
+                    put(&mut sink, &ClientMsg::Bricks { item, level, coords }).await?;
                 }
             },
             m = stream.recv() => match m {
@@ -700,10 +720,20 @@ async fn connected(
                         Ok(ServerMsg::Role { author, role }) => Event::Role { author, role },
                         Ok(ServerMsg::View { author, view }) => Event::View { author, view },
                         Ok(ServerMsg::Image(w)) => Event::Image(w),
-                        Ok(ServerMsg::Brick { level, coord, data }) => {
-                            let inbox = shared.lock().unwrap().inbox.clone();
-                            inbox.put(level, coord, data);
+                        Ok(ServerMsg::Brick { item, level, coord, data }) => {
+                            let inbox = shared.lock().unwrap().inboxes.get(&item).cloned();
+                            if let Some(inbox) = inbox {
+                                inbox.put(level, coord, data);
+                            }
                             continue;
+                        }
+                        Ok(ServerMsg::Items(list)) => {
+                            // Taken back: its bricks are let go here (the
+                            // image itself goes when its last reader does).
+                            shared.lock().unwrap().inboxes.retain(|id, _| {
+                                *id == 0 || list.iter().any(|(i, _)| i == id)
+                            });
+                            Event::Items(list)
                         }
                         Ok(ServerMsg::Refused) => return Ok(Stop::Refused),
                         Ok(ServerMsg::Waiting) => continue,
