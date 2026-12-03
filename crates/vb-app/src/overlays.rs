@@ -29,19 +29,20 @@ pub enum Stat {
 }
 
 impl Stat {
-    /// Guess from the file name (`zstat1`, `tstat`, `_corr`) and the range.
+    /// Guess from the file name (`zstat1`, `tstat`, `spmT_0001`, `_corr`)
+    /// and the range. A name that says no statistic is plain values, even
+    /// with "stat" in it or values below zero (issue #4: a tSNR
+    /// `…_statmap` is not a Z): no p, no q.
     pub fn guess(name: &str, range: (f32, f32)) -> Stat {
         let n = name.to_ascii_lowercase();
         if n.contains("zstat") || n.contains("zscore") || n.contains("_z.") || n.ends_with("_z") {
             Stat::Z
-        } else if n.contains("tstat") || n.contains("_t.") {
+        } else if n.contains("tstat") || n.contains("_t.") || n.starts_with("spmt_") {
             Stat::T
-        } else if n.contains("fstat") || n.contains("_f.") {
+        } else if n.contains("fstat") || n.contains("_f.") || n.starts_with("spmf_") {
             Stat::F
         } else if n.contains("corr") || (range.0 >= -1.0 && range.1 <= 1.0) {
             Stat::R
-        } else if n.contains("stat") || range.0 < 0.0 {
-            Stat::Z
         } else {
             Stat::Plain
         }
@@ -710,6 +711,47 @@ impl Layer {
         }
         out.push(now);
         out
+    }
+
+    /// The colour at world position `p` where the slices would show it,
+    /// for the surfaces (ON SURFACE): this layer's value past its own
+    /// threshold, inside the region when a hanging layer limits it; where
+    /// one cuts, on its colours from 0 wherever the hanging one passes
+    /// (issue #3). Only big enough clusters with MIN.
+    pub fn surface_color(&self, p: [f64; 3]) -> Option<[u8; 3]> {
+        let x = self.value_at(p).filter(|x| *x != 0.0)?;
+        let colour = match self.on.as_deref() {
+            Some(on) if !self.limit => {
+                let c = on.sample_mm(p)?;
+                if !(on.supra(c) && on.kept_at(p)) {
+                    return None;
+                }
+                let s = OverlayStyle {
+                    threshold: 0.0,
+                    floor: Some(self.style.floor.unwrap_or(0.0)),
+                    ..self.style
+                };
+                return vb_render::supra_color(x, &s);
+            }
+            Some(on) => {
+                if !on.sample_mm(p).is_some_and(|c| on.supra(c)) {
+                    return None;
+                }
+                vb_render::supra_color(x, &self.style)
+            }
+            None => vb_render::supra_color(x, &self.style),
+        }?;
+        self.kept_at(p).then_some(colour)
+    }
+
+    /// What, besides its own volume and look, changes where it shows on
+    /// the surfaces: the hanging layer, cutting or limiting, and MIN.
+    pub fn surface_key(&self) -> String {
+        let on = self
+            .on
+            .as_deref()
+            .map(|o| format!("{:p}|{:?}|{}", Arc::as_ptr(&o.volume), o.style, o.min_cluster));
+        format!("{on:?}|{}|{}", self.limit, self.min_cluster)
     }
 
     /// Value at world position `p` (nearest voxel), if inside the grid.
@@ -1426,6 +1468,55 @@ mod tests {
         assert!(!l.has_p());
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn the_surfaces_follow_a_limiting_mask() {
+        // Issue #3: the negative blob (x 10–11) is outside the mask (x < 8).
+        let dims = Dims([20, 20, 10]);
+        let mut mask = Volume {
+            dims,
+            affine: Affine::IDENTITY,
+            data: vec![0.0; dims.len()],
+        };
+        for z in 0..10 {
+            for y in 0..20 {
+                for x in 0..8 {
+                    mask.set([x, y, z], 1.0);
+                }
+            }
+        }
+        let mut list = vec![
+            Layer::new("zstat1".into(), None, blobs()),
+            Layer::new("full_mask".into(), None, mask),
+        ];
+        list[0].style.threshold = 3.0;
+        list[0].style.sign = Sign::Both;
+        let (pos, neg) = ([3.0, 3.0, 3.0], [10.0, 10.0, 5.0]);
+        assert!(list[0].surface_color(pos).is_some());
+        assert!(list[0].surface_color(neg).is_some());
+        let before = list[0].surface_key();
+        assert_eq!(hang(&mut list, 1, 0, false), Some(0));
+        assert!(list[0].limited());
+        assert_ne!(list[0].surface_key(), before, "hanging it refreshes the surfaces");
+        assert!(list[0].surface_color(pos).is_some(), "inside, past the threshold");
+        assert_eq!(list[0].surface_color(neg), None, "outside the mask");
+        // The stat's own threshold still holds inside.
+        assert_eq!(list[0].surface_color([6.0, 15.0, 8.0]), None);
+        // Cutting: the mask decides, on the stat's colours from 0.
+        list[0].set_limit(false);
+        assert!(list[0].surface_color([6.0, 15.0, 8.0]).is_some());
+        assert_eq!(list[0].surface_color(neg), None);
+    }
+
+    #[test]
+    fn a_name_with_stat_but_no_statistic_is_plain() {
+        // Issue #4: tSNR saved as …_statmap, intent 0: no Z, no p or q.
+        assert_eq!(Stat::guess("sub-01_desc-run1TemporalSNR_statmap", (0.0, 180.0)), Stat::Plain);
+        assert_eq!(Stat::guess("beta_0001", (-4.0, 5.0)), Stat::Plain);
+        assert_eq!(Stat::guess("zstat1", (-4.0, 5.0)), Stat::Z);
+        assert_eq!(Stat::guess("spmT_0001", (-4.0, 5.0)), Stat::T);
+        assert_eq!(Stat::guess("spmF_0002", (0.0, 20.0)), Stat::F);
+    }
+
     #[test]
     fn a_hung_mask_limits_and_keeps_the_threshold() {
         // The stat: blobs (+ at x 2–4, − at x 10–11); the mask: x < 8.

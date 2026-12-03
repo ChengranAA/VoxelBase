@@ -18,7 +18,8 @@ const ROWS: usize = 13;
 impl VoxelBase {
     /// ON SURFACE: colour the surfaces with the current layer, sampled at
     /// `surface_depth` between white and pial (or on the surface itself),
-    /// in the slices' colours and threshold; only when something changed.
+    /// in the slices' colours and threshold, a hanging layer cutting or
+    /// limiting as on the slices; only when something changed.
     pub(crate) fn sync_on_surface(&mut self) {
         let v = &self.viewer;
         let layer = v
@@ -32,9 +33,10 @@ impl VoxelBase {
                 .map(|m| format!("{}:{}:{}", m.name, m.vertices(), m.placed()))
                 .collect();
             format!(
-                "{:p}|{:?}|{:.3}|{}",
+                "{:p}|{:?}|{}|{:.3}|{}",
                 Arc::as_ptr(&l.volume),
                 l.style,
+                l.surface_key(),
                 self.surface_depth,
                 meshes.join(",")
             )
@@ -51,10 +53,7 @@ impl VoxelBase {
                     Some(
                         points
                             .iter()
-                            .map(|p| {
-                                l.value_at(*p)
-                                    .and_then(|x| vb_render::supra_color(x, &l.style))
-                            })
+                            .map(|p| l.surface_color(*p))
                             .collect(),
                     )
                 })

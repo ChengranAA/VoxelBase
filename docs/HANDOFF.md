@@ -1281,6 +1281,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
 ### 7.53 UI lint 变轻（2026-12-03，用户：“把动效轨迹单独拿出来。每个用例都开一个真的 App 有点浪费时间，有些可以一起测”）
 
 - **动效测试单独跑**：`run.sh --motion` 只跑四个动效测试；`--all`、`--quick` 和日常的 `run.sh` 都跳过它们。日常模式只在动效代码（`motion.rs`、`bin/voxelbase/motion.rs`、`tests/motion/`）改了时才挑上（`pick.py` 的 `MOTION_TESTS`）。pre-push（2026-12-03 起）：只跑推送的提交碰到的测试（`pick.py` 按推送的提交挑，读提交里的版本而非工作区），最小尺寸、两种语言；挂了的测试单独在同一尺寸重跑一次，还挂才拦下；推送的提交碰了动效代码时先加跑 `--motion`。全套 `--all` 改成想要完整检查时手动跑。
+- **GitHub issue #3、#4**（2026-12-03）：#3 ON SURFACE 原来只按图层自己的阈值上色，现在走 `Layer::surface_color`，和切片一样认挂着的层（限：只在掩膜内且过自己的阈值；切：挂着的层过阈值处按 0 起的颜色），MIN 也算；挂上、换、拿走都会刷新（`surface_key`）。#4 `Stat::guess` 不再因为名字里有 "stat" 或有负值就猜 Z：没认出统计量的名字一律当普通值（不显示 p/q）；新认 SPM 的 `spmT_`/`spmF_`。文件自带 intent 或 AFNI 扩展的照旧。
 - **lint 的等待**（2026-12-03）：`App::settle` 记住上次静止时的 dump 和开始静止的时刻；其间没有任何输入（xdotool、`after`）且 dump 没变时，接着算静止时间，不再重新等 400 ms。`check` 原来每个检查点连等三次（`after` 一次、截图前后各一次），现在只等一次。`a_bids_folder_and_a_4d_run` 最小尺寸从 179 s 降到 112 s。`VB_LINT_TIMING=1 tools/ui-lint/run.sh --quick 测试名` 打印每次 settle、启动、截图的用时（同时让测试输出不被吞）。剩下的时间主要是每次输入后真实的 400 ms 静止窗口和等后台计算的轮询，没再压。
 - **同一个窗口测几种尺寸**：新的 `App::resize_to` 把窗口改到那个尺寸，记下新尺寸、指针移到新的空处、等画面到位；不必为每个尺寸重开应用。
   - `every_state_at_every_size` 换成 `the_phantom_window_zh` / `_en`：每种语言开一次体模窗口，依次改到五种尺寸各扫一遍。中文那个窗口接着做原来三个单独测试的检查：半屏（`macos_half_tile_size_keeps_the_workspace`）、缩放按钮不动（`zoom_controls_stay_put`）、按钮都有反应、开关按两下复原（`buttons_answer_and_toggles_come_back`）。这三个现在是普通函数。
