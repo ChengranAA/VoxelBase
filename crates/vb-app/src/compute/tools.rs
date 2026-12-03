@@ -642,8 +642,19 @@ pub fn tool_dim(tool: &Tool, cx: &Context) -> Option<(&'static str, &'static str
     if p.wants == Wants::Pair && cx.base.is_none() {
         return Some(("要一个底：把它叠在一块上", "Needs a base: lay it on a block")); // i18n: pair
     }
+    // Several inputs are echoes of one acquisition to MOCO (issue #18):
+    // separate runs go one at a time.
+    if ECHO_INPUTS.contains(&p.cmd) && cx.inputs().len() > 1 && !crate::tables::echoes_of_one(&cx.inputs()) {
+        return Some((
+            "各 run 是分开的采集：范围选跟随，一个一个做", // i18n: pair
+            "The runs are separate acquisitions: use the Follow scope, one run at a time",
+        ));
+    }
     None
 }
+
+/// Picks whose several inputs are the echoes of one acquisition.
+const ECHO_INPUTS: &[&str] = &["moco"];
 
 /// What was set on a card, kept beside the data (05 A): the values that
 /// differ, the arguments the interface did not know, and the ffs commit.
@@ -1083,5 +1094,18 @@ mod tests {
         assert!(tool_dim(&reml, &cx).is_none());
         // A tool that is not picked is never dimmed.
         assert!(tool_dim(&Tool { name: "sauna".into(), ..Tool::default() }, &Context::default()).is_none());
+        // Issue #18: MOCO on a subject's separate runs waits for Follow;
+        // the echoes of one run go together.
+        let moco = Tool { name: "moco".into(), ..Tool::default() };
+        let runs = |names: &[&str]| Context {
+            left: Left::Func,
+            scope: Scope::Subject,
+            file: Some(names[0].into()),
+            runs: names.iter().map(|n| n.into()).collect(),
+            ..Context::default()
+        };
+        assert!(tool_dim(&moco, &runs(&["sub-01_task-f_run-1_bold.nii.gz", "sub-01_task-f_run-2_bold.nii.gz"])).is_some());
+        assert!(tool_dim(&moco, &runs(&["sub-01_task-f_echo-1_bold.nii.gz", "sub-01_task-f_echo-2_bold.nii.gz"])).is_none());
+        assert!(tool_dim(&moco, &runs(&["sub-01_task-f_run-1_bold.nii.gz"])).is_none());
     }
 }

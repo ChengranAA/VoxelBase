@@ -538,6 +538,9 @@ struct VoxelBase {
     /// Whether picking up a tool already tried to bring this image's
     /// segmentation in (once per image; Flows A).
     labels_offered: bool,
+    /// The file compared side by side (PAIR) and the image it was beside:
+    /// reopening that image brings it back (issue #19).
+    pair_file: Option<(PathBuf, PathBuf, String)>,
     /// DEPTH: the patch radius around the crosshair, mm (3, 5 or 10).
     depth_radius: f64,
     /// ON SURFACE: the current layer coloured onto the surfaces.
@@ -8984,6 +8987,7 @@ fn main() -> ExitCode {
                             file_info: None,
                             labels_path,
                             labels_offered: false,
+                            pair_file: None,
                             depth_radius: 5.0,
                             on_surface: false,
                             fit_slab_pending: true,

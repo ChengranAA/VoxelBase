@@ -104,11 +104,11 @@ pub fn export(
                 progress(0.95 * (k + 1) as f64 / n as f64);
             }
             tr = m.tr_seconds();
-            write(&out, &frames, tr.unwrap_or(1.0))?;
+            write(&out, &frames, tr.unwrap_or(1.0), Default::default())?;
         }
         Some(s) => {
             let v = crate::dicom::read(s, |p| progress(0.9 * p))?;
-            write(&out, std::slice::from_ref(&v), 1.0)?;
+            write(&out, std::slice::from_ref(&v), 1.0, Default::default())?;
         }
         None if crate::volumes::is_other_volume(&e.path) => {
             let n = crate::volumes::frames(&e.path).unwrap_or(1).max(1);
@@ -117,7 +117,7 @@ pub fn export(
                 frames.push(crate::volumes::read_frame(&e.path, k)?);
                 progress(0.95 * (k + 1) as f64 / n as f64);
             }
-            write(&out, &frames, 1.0)?;
+            write(&out, &frames, 1.0, Default::default())?;
         }
         None => {
             let h = vb_core::nifti::read_header(&e.path).map_err(|err| err.to_string())?;
@@ -135,7 +135,11 @@ pub fn export(
             if n > 1 {
                 tr = Some(secs);
             }
-            write(&out, &frames, secs.max(f64::MIN_POSITIVE))?;
+            let forms = vb_core::nifti::Forms {
+                qform: h.qform_code,
+                sform: h.sform_code,
+            };
+            write(&out, &frames, secs.max(f64::MIN_POSITIVE), forms)?;
         }
     }
     if format == Format::GzipJson {
@@ -154,11 +158,13 @@ pub fn export(
     Ok(out)
 }
 
-fn write(path: &Path, frames: &[Volume<f32>], tr: f64) -> Result<(), String> {
+/// Write `frames` in the space `forms` says (a NIfTI source's own codes,
+/// issue #17; scanner for DICOM and other formats).
+fn write(path: &Path, frames: &[Volume<f32>], tr: f64, forms: vb_core::nifti::Forms) -> Result<(), String> {
     if frames.len() == 1 {
-        vb_core::nifti::write_volume(path, &frames[0])
+        vb_core::nifti::write_volume_in(path, &frames[0], forms)
     } else {
-        vb_core::nifti::write_series(path, frames, tr)
+        vb_core::nifti::write_series_in(path, frames, tr, forms)
     }
     .map_err(|err| err.to_string())
 }
@@ -316,7 +322,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (img, _) = vb_core::synthetic::mp2rage_phantom();
         let src = dir.join("T1w.nii.gz");
-        vb_core::nifti::write_volume(&src, &img).unwrap();
+        // An MNI file (issue #17): the export says MNI too.
+        let mni = vb_core::nifti::Forms { qform: 4, sform: 4 };
+        vb_core::nifti::write_volume_in(&src, &img, mni).unwrap();
         let before = std::fs::read(&src).unwrap();
         let ws = Workspace::scan(&dir);
         let out = export(&ws, 0, Format::Gzip, |_| {}).unwrap();
@@ -325,6 +333,8 @@ mod tests {
         let zst = export(&ws, 0, Format::Zstd, |_| {}).unwrap();
         assert_eq!(zst, dir.join("T1w.nii.zst"));
         assert_eq!(vb_core::nifti::read_volume(&zst).unwrap().data, img.data);
+        assert_eq!(vb_core::nifti::Forms::of(&zst), Some(mni));
+        assert_eq!(vb_core::nifti::Forms::of(&out), Some(mni));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

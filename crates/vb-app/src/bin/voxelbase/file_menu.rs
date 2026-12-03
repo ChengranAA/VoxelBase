@@ -462,6 +462,10 @@ impl VoxelBase {
         };
         match volume {
             Ok(v) => {
+                self.pair_file = match (&e.dicom, &self.image_path) {
+                    (None, Some(image)) => Some((image.clone(), e.path.clone(), e.name.stem.clone())),
+                    _ => None,
+                };
                 self.viewer.pair = Some((e.name.stem.clone(), std::sync::Arc::new(v)));
                 self.set_arrangement(vb_app::Arrangement::Pair, cx);
                 self.dirty = true;

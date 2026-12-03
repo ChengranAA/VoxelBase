@@ -687,8 +687,18 @@ pub fn write_series<T: NiftiElement>(
     frames: &[Volume<T>],
     tr: f64,
 ) -> Result<()> {
+    write_series_in(path, frames, tr, Forms::default())
+}
+
+/// A 4D series keeping the space its source said it was in (issue #17).
+pub fn write_series_in<T: NiftiElement>(
+    path: impl AsRef<Path>,
+    frames: &[Volume<T>],
+    tr: f64,
+    forms: Forms,
+) -> Result<()> {
     let refs: Vec<&Volume<T>> = frames.iter().collect();
-    write_frames(path, &refs, tr, Forms::default())
+    write_frames(path, &refs, tr, forms)
 }
 
 fn write_frames<T: NiftiElement>(

@@ -151,6 +151,19 @@ fn run_key(file: &str) -> Option<String> {
     })
 }
 
+/// Whether `files` are the echoes of one acquisition: the same BIDS
+/// entities but for `echo`, and each with one (issue #18).
+pub fn echoes_of_one(files: &[std::path::PathBuf]) -> bool {
+    let of = |p: &std::path::PathBuf| {
+        let e = p.file_name().map(|n| entities(&n.to_string_lossy())).unwrap_or_default();
+        let echo = e.iter().any(|(k, _)| k == "echo");
+        let rest: Vec<_> = e.into_iter().filter(|(k, _)| k != "echo").collect();
+        (echo, rest)
+    };
+    let all: Vec<_> = files.iter().map(of).collect();
+    all.iter().all(|(echo, rest)| *echo && !rest.is_empty() && *rest == all[0].1)
+}
+
 /// Of `runs` (an id and its file), one per acquisition (its BIDS
 /// entities, `run-02` = `run-2`): the raw file when there is one, else the
 /// first; files without entities each stand alone. Order kept.
@@ -636,6 +649,14 @@ mod tests {
             (4, p("/d/derivatives/fmriprep/sub-01/func/sub-01_task-rest_bold.nii.gz")),
         ];
         assert_eq!(one_per_acquisition(&runs), [1, 2, 4], "the raw copies, rest only derived");
+    }
+
+    #[test]
+    fn echoes_are_one_acquisition_and_runs_are_not() {
+        let f = |n: &str| std::path::PathBuf::from(n);
+        assert!(echoes_of_one(&[f("sub-01_task-a_run-1_echo-1_bold.nii.gz"), f("sub-01_task-a_run-1_echo-2_bold.nii.gz")]));
+        assert!(!echoes_of_one(&[f("sub-01_task-a_run-1_bold.nii.gz"), f("sub-01_task-a_run-2_bold.nii.gz")]));
+        assert!(!echoes_of_one(&[f("sub-01_task-a_run-1_echo-1_bold.nii.gz"), f("sub-01_task-a_run-2_echo-1_bold.nii.gz")]));
     }
 
     #[test]

@@ -518,6 +518,25 @@ fn find_glyph(colour: gpui::Rgba) -> impl IntoElement {
 }
 
 impl VoxelBase {
+    /// PAIR after a document is installed (issue #19): the file compared
+    /// beside this image comes back; with nothing to show beside it (no
+    /// such file, no layer), the four views instead of an empty pane.
+    pub(crate) fn restore_pair(&mut self) {
+        if self.arrangement != vb_app::Arrangement::Pair || self.viewer.pair.is_some() {
+            return;
+        }
+        if let Some((image, file, name)) = &self.pair_file
+            && self.image_path.as_ref() == Some(image)
+            && let Ok(v) = vb_app::volumes::read_frame(file, 0)
+        {
+            self.viewer.pair = Some((name.clone(), std::sync::Arc::new(v)));
+            return;
+        }
+        if self.viewer.overlays.is_empty() {
+            self.arrangement = vb_app::Arrangement::Quad;
+        }
+    }
+
     /// The open image's index in the workspace.
     pub(crate) fn current_entry(&self) -> Option<usize> {
         let ws = self.nav.ws.as_ref()?;
@@ -1213,6 +1232,7 @@ impl VoxelBase {
         }
         self.fit_slab_pending = !start;
         self.labels_offered = false;
+        self.restore_pair();
         // Around the new image (never on it), the interface plays ARRIVE.
         if let Some(p) = &self.image_path {
             self.motion

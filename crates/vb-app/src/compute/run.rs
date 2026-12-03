@@ -189,12 +189,23 @@ impl Handle {
     }
 }
 
+/// The line that says why ffs stopped: an ERROR line, else one that
+/// reads like a diagnostic (issue #18: "multiple -input files require
+/// -reg_echo", not the last settings line), else the last line.
 pub fn first_error(out: &str) -> Option<String> {
+    let said = |l: &&str| {
+        let t = l.trim_start();
+        t.starts_with("ERROR") || t.starts_with("error") || t.starts_with("ffs_autoproc:")
+    };
+    let reads_like = |l: &&str| {
+        let t = l.to_ascii_lowercase();
+        ["error", "require", "cannot", "can't", "failed", "fatal", "not found", "no such", "invalid", "usage"]
+            .iter()
+            .any(|w| t.contains(w))
+    };
     out.lines()
-        .find(|l| {
-            let t = l.trim_start();
-            t.starts_with("ERROR") || t.starts_with("error") || t.starts_with("ffs_autoproc:")
-        })
+        .find(said)
+        .or_else(|| out.lines().find(reads_like))
         .or_else(|| out.lines().rev().find(|l| !l.trim().is_empty()))
         .map(|l| l.trim().to_string())
 }
@@ -358,6 +369,11 @@ mod tests {
         assert_eq!(stage_of("== QC report ==").unwrap().0, "QC");
         assert_eq!(stage_of("echo == stage02"), None);
         assert_eq!(first_error("wrote x\nERROR task-a: bad\n"), Some("ERROR task-a: bad".into()));
+        // Issue #18: the diagnostic, not the settings printed after it.
+        assert_eq!(
+            first_error("ffs_moco: multiple -input files require -reg_echo N|mean\nfinal data resampling: wsinc5\n"),
+            Some("ffs_moco: multiple -input files require -reg_echo N|mean".into())
+        );
     }
 
     #[test]
