@@ -305,7 +305,7 @@ class Component extends DCLogic {
       { k: 'BARE_BONES', now: '默认配方的 GLM 没有运动回归、没有 EPI mask。', why: 'autoproc 梯子的第一级本来就这样；界面上没说。' },
     ];
     // A 26 × 10 slice: T blobs (one inside the mask, one at its edge, one outside), the mask an ellipse.
-    const cols = 26, rows = 10;
+    const cols = 26, sliceRows = 10;
     const inMask = (x, y) => ((x - 12.5) / 10.5) ** 2 + ((y - 4.5) / 4.6) ** 2 <= 1;
     const tval = (x, y) => {
       const b = (cx, cy, r, a) => a * Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * r * r));
@@ -314,7 +314,7 @@ class Component extends DCLogic {
     const hot = (v) => v > 5 ? '#FFE36B' : v > 4 ? '#FFB23B' : v > 3 ? '#F2702A' : v > 1.5 ? '#C0391A' : '#8A1C00';
     const slice = (mode) => {
       const out = [];
-      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+      for (let y = 0; y < sliceRows; y++) for (let x = 0; x < cols; x++) {
         const t = tval(x, y), m = inMask(x, y);
         let show = false;
         if (mode === 'cut') show = m && t > 0;
