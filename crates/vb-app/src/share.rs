@@ -4,10 +4,10 @@
 //!
 //! The embedded server is the same one a lab runs (QUIC / TLS with this
 //! device's key, signed and chained ops); it keeps the room in memory
-//! only: the sharer's own journal is what persists. Admission (knocking,
-//! the six-digit code) and roles come with S2b / S2c; until then a share
-//! is open to whoever on the network connects, so nothing in the
-//! interface starts one yet.
+//! only: the sharer's own journal is what persists. It is gated: the
+//! sharer's own sessions are in, every other device knocks and waits for
+//! the sharer's answer and role ([`crate::Session::knocks`],
+//! [`crate::Session::admit`]; board ShareRoles 01 A, S2b).
 
 use vb_sync::PublicKey;
 use vb_sync::discovery::{Advertiser, Announce};
@@ -27,7 +27,7 @@ impl Sharing {
     /// Start serving and announce `subject` as shared by `name`.
     pub fn start(name: &str, subject: &str) -> Result<Self, String> {
         let key = device_key()?;
-        let server = vb_sync::ServerHandle::spawn_with_key("0.0.0.0:0", None, (*key).clone())
+        let server = vb_sync::ServerHandle::spawn_share("0.0.0.0:0", (*key).clone())
             .map_err(|e| format!("share: {e}"))?;
         let announce = Advertiser::start(&Announce {
             name: name.to_string(),

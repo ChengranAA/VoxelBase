@@ -22,8 +22,8 @@ use vb_seg::{OpId, StrokeOp};
 
 use crate::identity::{self, DeviceKey, PublicKey};
 use crate::protocol::{
-    ClientMsg, LabelWire, NoteWire, PROTOCOL, PeerInfo, SeqOp, ServerMsg, Signed, StrokeWire,
-    chain_next, decode, encode,
+    ClientMsg, LabelWire, NoteWire, PROTOCOL, PeerInfo, Role, SeqOp, ServerMsg, Signed,
+    StrokeWire, ViewWire, chain_next, decode, encode,
 };
 use crate::transport::{self, Reader, Writer};
 
@@ -48,6 +48,36 @@ pub enum Event {
         head: u64,
         peers: Vec<PeerInfo>,
         server: PublicKey,
+        /// What this device may do in the room.
+        role: Role,
+    },
+    /// The server is a share and this device is not let in yet: the
+    /// sharer is asked. `code` is what both screens show (ShareRoles 01 A).
+    Knocking {
+        code: String,
+    },
+    /// The sharer said no or sent this device away: nothing more is
+    /// tried until the client is dropped.
+    Refused,
+    /// To the sharer: a device knocks; `code` is what its screen shows.
+    Knock {
+        key: PublicKey,
+        name: String,
+        code: String,
+    },
+    /// To the sharer: a knocking device gave up.
+    KnockGone {
+        key: PublicKey,
+    },
+    /// Where a collaborator is looking.
+    View {
+        author: u32,
+        view: ViewWire,
+    },
+    /// Someone's role changed (ours included).
+    Role {
+        author: u32,
+        role: Role,
     },
     /// The link is down (or could not be made); edits keep queueing.
     Offline {
@@ -73,7 +103,9 @@ pub enum Event {
     },
     PeerJoined {
         author: u32,
+        key: PublicKey,
         name: String,
+        role: Role,
     },
     PeerLeft {
         author: u32,
@@ -147,6 +179,8 @@ enum Cmd {
     Note,
     Cursor([f64; 3]),
     Trust(PublicKey),
+    Admit(PublicKey, Option<Role>),
+    View(ViewWire),
 }
 
 pub struct SyncClient {
@@ -236,6 +270,17 @@ impl SyncClient {
         let _ = self.cmd.send(Cmd::Trust(key));
     }
 
+    /// As the sharer: let a knocking device in with `role`, change the
+    /// role of one already in, or (`None`) refuse / send it away.
+    pub fn admit(&self, key: PublicKey, role: Option<Role>) {
+        let _ = self.cmd.send(Cmd::Admit(key, role));
+    }
+
+    /// Share where we look, for followers (dropped while offline).
+    pub fn send_view(&self, view: ViewWire) {
+        let _ = self.cmd.send(Cmd::View(view));
+    }
+
     /// Share our crosshair (dropped while offline).
     pub fn send_cursor(&self, world: [f64; 3]) {
         let _ = self.cmd.send(Cmd::Cursor(world));
@@ -311,6 +356,14 @@ async fn run(
                         hold.close().await;
                         return;
                     }
+                    Ok(Stop::Refused) => {
+                        shared.lock().unwrap().online = false;
+                        let _ = events.send(Event::Refused);
+                        hold.close().await;
+                        // Knocking again would only ask the same person.
+                        while cmds.recv().await.is_some() {}
+                        return;
+                    }
                     Ok(Stop::Lost(r)) | Err(r) => r,
                 }
             }
@@ -359,6 +412,7 @@ async fn run(
 
 enum Stop {
     Shutdown,
+    Refused,
     Lost(String),
 }
 
@@ -417,22 +471,42 @@ async fn connected(
     };
     put(&mut sink, &join).await?;
 
-    // Welcome: catch up, then resend what the server still lacks.
-    let welcome = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            match stream.recv().await {
-                Some(Ok(b)) => match decode::<ServerMsg>(&b) {
-                    Ok(m @ (ServerMsg::Welcome { .. } | ServerMsg::Error(_))) => return Ok(m),
-                    _ => continue,
+    // Welcome (after knocking, on a share): catch up, then resend what the
+    // server still lacks. While knocking there is no time limit; commands
+    // only mark queued work, which goes out after the welcome.
+    let mut knocking = false;
+    let welcome = loop {
+        let next = if knocking {
+            tokio::select! {
+                m = stream.recv() => m,
+                c = cmds.recv() => match c {
+                    None => return Ok(Stop::Shutdown),
+                    Some(_) => continue,
                 },
-                Some(Err(e)) => return Err(e),
-                None => return Err("closed during join".to_string()),
             }
+        } else {
+            tokio::time::timeout(Duration::from_secs(10), stream.recv())
+                .await
+                .map_err(|_| "join timed out".to_string())?
+        };
+        match next {
+            Some(Ok(b)) => match decode::<ServerMsg>(&b) {
+                Ok(m @ (ServerMsg::Welcome { .. } | ServerMsg::Error(_))) => break m,
+                Ok(ServerMsg::Waiting) if !knocking => {
+                    knocking = true;
+                    let code = identity::knock_code(&server, &key.public());
+                    if events.send(Event::Knocking { code }).is_err() {
+                        return Ok(Stop::Shutdown);
+                    }
+                }
+                Ok(ServerMsg::Refused) => return Ok(Stop::Refused),
+                _ => continue,
+            },
+            Some(Err(e)) => return Err(e),
+            None => return Err("closed during join".to_string()),
         }
-    })
-    .await
-    .map_err(|_| "join timed out".to_string())??;
-    let (head, missing, peers, labels, notes, keys, chain) = match welcome {
+    };
+    let (head, missing, peers, labels, notes, keys, chain, role) = match welcome {
         ServerMsg::Welcome {
             head,
             missing,
@@ -441,8 +515,9 @@ async fn connected(
             notes,
             keys,
             chain,
+            role,
             ..
-        } => (head, missing, peers, labels, notes, keys, chain),
+        } => (head, missing, peers, labels, notes, keys, chain, role),
         ServerMsg::Error(e) => {
             let _ = events.send(Event::Error(e.clone()));
             return Err(e);
@@ -488,6 +563,7 @@ async fn connected(
         head,
         peers,
         server,
+        role,
     });
     let label = |d: &vb_seg::LabelDef| ClientMsg::Label(Signed::sign(LabelWire::encode(d), room, key));
     let note = |d: &vb_seg::NoteDef| ClientMsg::Note(Signed::sign(NoteWire::encode(d), room, key));
@@ -546,6 +622,12 @@ async fn connected(
                 }
                 // Already connected with a key that was accepted.
                 Some(Cmd::Trust(_)) => {}
+                Some(Cmd::View(view)) => {
+                    put(&mut sink, &ClientMsg::View(view)).await?;
+                }
+                Some(Cmd::Admit(key, role)) => {
+                    put(&mut sink, &ClientMsg::Admit { key, role }).await?;
+                }
             },
             m = stream.recv() => match m {
                 Some(Ok(b)) => {
@@ -568,10 +650,20 @@ async fn connected(
                             continue;
                         }
                         Ok(ServerMsg::Cursor { author, world }) => Event::Cursor { author, world },
-                        Ok(ServerMsg::PeerJoined { author, key, name }) => {
+                        Ok(ServerMsg::PeerJoined { author, key, name, role }) => {
                             shared.lock().unwrap().keys.insert(author, key);
-                            Event::PeerJoined { author, name }
+                            Event::PeerJoined { author, key, name, role }
                         }
+                        Ok(ServerMsg::Knock { key: who, name }) => Event::Knock {
+                            code: identity::knock_code(&server, &who),
+                            key: who,
+                            name,
+                        },
+                        Ok(ServerMsg::KnockGone { key }) => Event::KnockGone { key },
+                        Ok(ServerMsg::Role { author, role }) => Event::Role { author, role },
+                        Ok(ServerMsg::View { author, view }) => Event::View { author, view },
+                        Ok(ServerMsg::Refused) => return Ok(Stop::Refused),
+                        Ok(ServerMsg::Waiting) => continue,
                         Ok(ServerMsg::PeerLeft { author }) => Event::PeerLeft { author },
                         Ok(ServerMsg::Error(e)) => Event::Error(e),
                         Ok(ServerMsg::Welcome { .. }) => continue,

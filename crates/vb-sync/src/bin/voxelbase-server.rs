@@ -64,7 +64,7 @@ fn main() -> ExitCode {
             data.as_ref()
                 .map_or("memory only".into(), |d| d.display().to_string())
         );
-        vb_sync::server::serve(listener, data, async {
+        vb_sync::server::serve(listener, data, None, async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await

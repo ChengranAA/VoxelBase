@@ -27,6 +27,8 @@ mod corr_ui;
 mod depth_ui;
 #[path = "voxelbase/devices_ui.rs"]
 mod devices_ui;
+#[path = "voxelbase/share_ui.rs"]
+mod share_ui;
 #[path = "voxelbase/dot_preview.rs"]
 mod dot_preview;
 #[path = "voxelbase/desk.rs"]
@@ -591,6 +593,21 @@ struct VoxelBase {
     open_section: u8,
     /// The 04 page shows the known devices instead of its rows.
     devices: Option<devices_ui::DevicesView>,
+    /// The image in focus, for starting a share session on it.
+    image_source: Option<Arc<dyn vb_core::BrickSource>>,
+    /// A share this device runs (its session is `session`).
+    share: Option<vb_app::share::Sharing>,
+    /// The name of whoever's share this device joined.
+    joined: Option<String>,
+    /// Shares heard on the network, while the 04 page is open.
+    nearby: Option<vb_app::share::Nearby>,
+    /// The 04 page shows the nearby shares instead of its rows.
+    nearby_open: bool,
+    share_error: Option<String>,
+    /// The collaboration pump runs.
+    pumping: bool,
+    /// The name shown to others.
+    my_name: String,
     inspector_scroll: gpui::ScrollHandle,
     /// The navigator's tree and the start page's recent list (their edge
     /// fades read where they are scrolled to).
@@ -1599,6 +1616,17 @@ impl VoxelBase {
         }
         let m = &e.keystroke.modifiers;
         let cmd = m.control || m.platform;
+        // Following but moved away: F goes back to where they look.
+        if !cmd
+            && !m.shift
+            && e.keystroke.key == "f"
+            && let Some(s) = self.session.as_mut()
+            && s.following.is_some()
+            && s.detached
+        {
+            s.come_back();
+            return true;
+        }
         let v = &mut self.viewer;
         match (cmd, m.shift, e.keystroke.key.as_str()) {
             (true, true, "up" | "down") => {
@@ -3921,9 +3949,10 @@ impl VoxelBase {
             *slot = Ink::Paper(1.0 - 0.2 * k as f32);
         }
         let key_changed = s.changed_server().is_some();
+        let knocks = if self.share.is_some() { s.knocks.len() } else { 0 };
         for slot in rows[2]
             .iter_mut()
-            .take((for_me + conflicts + key_changed as usize).min(8))
+            .take((for_me + conflicts + key_changed as usize + knocks).min(8))
         {
             *slot = Ink::Live;
         }
@@ -3934,7 +3963,14 @@ impl VoxelBase {
             .values()
             .map(|p| p.name.to_uppercase())
             .collect();
-        words.push(if names.is_empty() {
+        words.push(if self.share.is_some() {
+            format!("SHARING · {}", names.len())
+        } else if s.knocking.is_some() {
+            format!(
+                "KNOCKING {}",
+                self.joined.as_deref().unwrap_or_default().to_uppercase()
+            )
+        } else if names.is_empty() {
             "ONLY YOU".into()
         } else {
             format!("{} HERE", names.join(" · "))
@@ -3954,6 +3990,19 @@ impl VoxelBase {
         }
         if key_changed {
             words.push("SERVER KEY CHANGED".into());
+        }
+        if knocks > 0 {
+            words.push(format!("{knocks} KNOCKING"));
+        }
+        if let Some(a) = s.following
+            && let Some(p) = self.viewer.peers.get(&a)
+        {
+            let name = p.name.to_uppercase();
+            words.push(if s.detached {
+                format!("FOLLOW {name} · F")
+            } else {
+                format!("FOLLOW {name}")
+            });
         }
         (rows, words.join(" · "), live)
     }
@@ -4102,6 +4151,7 @@ impl VoxelBase {
                     )
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.open_section = if this.open_section == 4 { 0 } else { 4 };
+                        this.listen_nearby(cx);
                         cx.notify();
                     })),
             )
@@ -4152,16 +4202,25 @@ impl VoxelBase {
                 rail = rail.child(div().w(px(20.0)).h(px(1.0)).my(px(4.0)).bg(line(0.12)));
             }
             let name = self.quick_name(vb_app::quick::QuickAction::Tool(tool));
-            rail = rail.child(
-                ui::tool(id, icon, e.tool == tool)
-                    .tooltip(move |_, cx| cx.new(|_| ui::Tip(name.into(), key.into())).into())
-                    .on_click(Self::act(cx, move |v| v.edit.tool = tool)),
-            );
+            // A share role that may not paint: the brushes stay, dimmed
+            // and inert (ShareRoles 04 B).
+            let locked = i > 0 && self.viewer.read_only;
+            let t = ui::tool(id, icon, e.tool == tool && !locked)
+                .tooltip(move |_, cx| cx.new(|_| ui::Tip(name.into(), key.into())).into());
+            rail = rail.child(if locked {
+                t.opacity(0.3)
+            } else {
+                t.on_click(Self::act(cx, move |v| v.edit.tool = tool))
+            });
         }
         let erasing = e.erase && matches!(e.tool, Tool::Paint(_));
         let ring_tip = self.tr("快捷环", "Quick ring");
         let ring_open = self.menu.is_some();
-        rail.when(paints, |r| {
+        let locked = self.viewer.read_only;
+        rail.when(paints && locked, |r| {
+            r.child(ui::tool("t-erase", "erase", false).opacity(0.3))
+        })
+        .when(paints && !locked, |r| {
             r.child(
                 ui::tool("t-erase", "erase", erasing)
                     .tooltip(tip(self.tr("擦除", "Erase"), "E"))
@@ -4556,6 +4615,7 @@ impl VoxelBase {
         // 04 Collaboration
         let collab_body = match (&self.devices, &self.session) {
             (Some(view), _) => self.devices_body(view, cx),
+            (None, None) if self.nearby_open => self.nearby_body(cx),
             (None, None) => div()
                 .px(px(14.0))
                 .pb(px(12.0))
@@ -4563,12 +4623,11 @@ impl VoxelBase {
                 .flex_col()
                 .gap(px(6.0))
                 .child(
-                    div().text_size(px(12.0)).text_color(c(TEXT_3)).child(self.tr(
-                        "未连接 · 启动时加 --join vb://服务器:7878",
-                        "Offline · launch with --join vb://server:7878",
-                    )),
+                    div().text_size(px(12.0)).text_color(c(TEXT_3)).child(self.tr("未连接", "Offline")),
                 )
-                .when(self.open_section == 4, |d| d.child(self.devices_entry(cx))),
+                .when(self.open_section == 4, |d| {
+                    d.child(self.share_entries(cx)).child(self.devices_entry(cx))
+                }),
             (None, Some(s)) => {
                 let mut list = div()
                     .px(px(14.0))
@@ -4577,7 +4636,9 @@ impl VoxelBase {
                     .flex_col()
                     .gap(px(2.0))
                     .text_size(px(13.0))
-                    .children(self.changed_server_card(cx));
+                    .children(self.changed_server_card(cx))
+                    .children(self.knock_cards(cx))
+                    .children(self.knocking_card(cx));
                 let me = vb_app::peer_color(s.author());
                 list = list.child(
                     div()
@@ -4596,9 +4657,11 @@ impl VoxelBase {
                 for (a, p) in &v.peers {
                     let col = vb_app::peer_color(*a);
                     let same = p.cursor.is_some_and(|q| (q[2] - v.cursor[2]).abs() < 0.5);
+                    let role = self.role_cell(*a, cx);
                     list =
                         list.child(
                             div()
+                                .group(SharedString::from(format!("peer-{a}")))
                                 .h(px(30.0))
                                 .flex()
                                 .items_center()
@@ -4611,21 +4674,20 @@ impl VoxelBase {
                                 ))
                                 .child(ui::mono(p.name.clone(), 11.0).text_color(c(TEXT)))
                                 .child(div().flex_1())
-                                .child(
-                                    ui::mono(
-                                        if same {
-                                            "same slice".to_string()
-                                        } else {
-                                            format!("#{a}")
-                                        },
-                                        10.0,
+                                .when(role.is_none(), |d| {
+                                    d.child(
+                                        ui::mono(
+                                            if same {
+                                                "same slice".to_string()
+                                            } else {
+                                                format!("#{a}")
+                                            },
+                                            10.0,
+                                        )
+                                        .text_color(c(if same { TEXT_2 } else { TEXT_4 })),
                                     )
-                                    .text_color(c(if same {
-                                        TEXT_2
-                                    } else {
-                                        TEXT_4
-                                    })),
-                                ),
+                                })
+                                .children(role),
                         );
                 }
                 if let vb_app::Link::Offline(why) = &s.link {
@@ -4654,7 +4716,9 @@ impl VoxelBase {
                             .child(format!("{}{e}", self.tr("服务器：", "Server: "))),
                     );
                 }
-                list.when(self.open_section == 4, |l| l.child(self.devices_entry(cx)))
+                list.children(self.follow_row(cx))
+                    .children(self.share_end_row(cx))
+                    .when(self.open_section == 4, |l| l.child(self.devices_entry(cx)))
                     .child(self.conflict_panel(cx))
             }
         };
@@ -4788,6 +4852,7 @@ impl VoxelBase {
                             return this.toggle_compute(cx);
                         }
                         this.open_section = if this.open_section == n { 0 } else { n };
+                        this.listen_nearby(cx);
                         cx.notify();
                     }))
             }));
@@ -8630,6 +8695,8 @@ fn main() -> ExitCode {
         }
         None => None,
     };
+    let image_source = (!start_screen).then(|| source.clone());
+    let my_name = args.name.clone();
     let mut backend = Backend::new(source, &viewer, args.cpu);
 
     if let Some(out) = &args.screenshot
@@ -8715,6 +8782,7 @@ fn main() -> ExitCode {
                             me.update(cx, |this: &mut VoxelBase, cx| this.may_close(cx))
                                 .unwrap_or(true)
                         });
+                        let pumping = session_opts.is_some();
                         if session_opts.is_some() {
                             // Apply what collaborators send, ~30 times a second.
                             cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
@@ -8847,6 +8915,14 @@ fn main() -> ExitCode {
                             pins: palette::load_pins(),
                             open_section: 0,
                             devices: None,
+                            image_source,
+                            share: None,
+                            joined: None,
+                            nearby: None,
+                            nearby_open: false,
+                            share_error: None,
+                            pumping,
+                            my_name: my_name.clone(),
                             inspector_scroll: gpui::ScrollHandle::new(),
                             nav_scroll: gpui::ScrollHandle::new(),
                             start_scroll: gpui::ScrollHandle::new(),

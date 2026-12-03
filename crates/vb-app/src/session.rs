@@ -17,7 +17,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use vb_core::BrickSource;
-use vb_sync::{ClientOptions, DeviceKey, Event, Journal, KeyPlace, PublicKey, SyncClient};
+use vb_sync::{
+    ClientOptions, DeviceKey, Event, Journal, KeyPlace, PublicKey, Role, SyncClient, ViewWire,
+};
 
 use crate::viewer::{Peer, Viewer};
 
@@ -59,6 +61,54 @@ pub struct Session {
     /// The server showed another key than the pinned one: what it showed,
     /// waiting for the user.
     changed_key: Option<PublicKey>,
+    /// What this device may do in the room (known once in).
+    pub role: Option<Role>,
+    /// Knocking on a share: the code both screens show, until let in.
+    pub knocking: Option<String>,
+    /// The sharer said no (or sent this device away).
+    pub refused: bool,
+    /// As the sharer: devices knocking, oldest first.
+    pub knocks: Vec<Knock>,
+    /// Everyone else's role, by author.
+    pub roles: BTreeMap<u32, Role>,
+    /// Everyone else's device key, by author (to change their role).
+    keys: BTreeMap<u32, PublicKey>,
+    /// Where each collaborator last said they look.
+    views: BTreeMap<u32, ViewWire>,
+    /// Who this device follows (board Share 05): their crosshair, centre
+    /// and zoom are copied here as they move.
+    pub following: Option<u32>,
+    /// Moved on our own while following: copying waits for `come_back`.
+    pub detached: bool,
+    /// The view last copied in (to notice our own moves).
+    applied: Option<ViewWire>,
+    /// The view last sent.
+    last_view: Option<ViewWire>,
+    /// On a share: the sharer's author id (the server's key is theirs).
+    sharer: Option<u32>,
+}
+
+fn view_of(v: &Viewer) -> ViewWire {
+    ViewWire {
+        cursor: v.cursor,
+        pan: v.pan,
+        zoom: v.zoom,
+    }
+}
+
+fn near(a: &ViewWire, b: &ViewWire) -> bool {
+    let close = |x: f64, y: f64| (x - y).abs() < 1e-6;
+    (0..3).all(|i| close(a.cursor[i], b.cursor[i]) && close(a.pan[i], b.pan[i]))
+        && close(a.zoom, b.zoom)
+}
+
+/// A device knocking on this device's share (board ShareRoles 01 A).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Knock {
+    pub key: PublicKey,
+    pub name: String,
+    /// Six digits its screen shows too.
+    pub code: String,
 }
 
 /// A server whose key differs from the one this device knew.
@@ -240,6 +290,18 @@ impl Session {
             known_server,
             own_device,
             changed_key: None,
+            role: None,
+            knocking: None,
+            refused: false,
+            knocks: Vec::new(),
+            roles: BTreeMap::new(),
+            keys: BTreeMap::new(),
+            views: BTreeMap::new(),
+            following: None,
+            detached: false,
+            applied: None,
+            last_view: None,
+            sharer: opts.server_key.map(|k| vb_sync::identity::author_of(&k)),
         })
     }
 
@@ -285,6 +347,51 @@ impl Session {
         self.client.author()
     }
 
+    /// As the sharer: let `key` in with `role`, change its role, or (None)
+    /// refuse it / send it away.
+    pub fn admit(&mut self, key: PublicKey, role: Option<Role>) {
+        self.knocks.retain(|k| k.key != key);
+        if role.is_none() {
+            self.roles.remove(&vb_sync::identity::author_of(&key));
+        }
+        self.client.admit(key, role);
+    }
+
+    /// On a share: who shares it.
+    pub fn sharer(&self) -> Option<u32> {
+        self.sharer.filter(|&a| a != self.client.author())
+    }
+
+    /// Follow `author` (or stop following).
+    pub fn follow(&mut self, author: Option<u32>) {
+        self.following = author;
+        self.detached = false;
+        self.applied = None;
+    }
+
+    /// Back to where the person followed looks (F after moving away).
+    pub fn come_back(&mut self) {
+        self.detached = false;
+        self.applied = None;
+    }
+
+    /// As the sharer: send the person `author` away (they cannot knock
+    /// again while this share lasts).
+    pub fn send_away(&mut self, author: u32) {
+        if let Some(k) = self.keys.remove(&author) {
+            self.roles.remove(&author);
+            self.client.admit(k, None);
+        }
+    }
+
+    /// As the sharer: give the person `author` another role.
+    pub fn set_role(&mut self, author: u32, role: Role) {
+        if let Some(k) = self.keys.get(&author).copied() {
+            self.roles.insert(author, role);
+            self.client.admit(k, Some(role));
+        }
+    }
+
     /// Own edits (strokes and label changes) the server has not acknowledged yet.
     pub fn pending(&self) -> usize {
         self.client.pending() + self.client.pending_labels() + self.client.pending_notes()
@@ -317,6 +424,43 @@ impl Session {
             self.last_cursor = Some(viewer.cursor);
             self.client.send_cursor(viewer.cursor);
         }
+        // Our own move while following: stop copying until F.
+        let now = view_of(viewer);
+        if self.following.is_some()
+            && !self.detached
+            && self.applied.is_some_and(|a| !near(&a, &now))
+        {
+            self.detached = true;
+            changed = true;
+        }
+        if self.last_view.is_none_or(|l| !near(&l, &now)) {
+            self.last_view = Some(now);
+            self.client.send_view(now);
+        }
+        let changed_role = self.pump_events(viewer);
+        // Copy where the person followed looks.
+        if let Some(a) = self.following
+            && !self.detached
+            && let Some(v) = self.views.get(&a).copied()
+            && self.applied.is_none_or(|p| !near(&p, &v))
+        {
+            viewer.cursor = v.cursor;
+            viewer.pan = v.pan;
+            viewer.zoom = v.zoom;
+            self.applied = Some(view_of(viewer));
+            changed = true;
+        }
+        // A role that may not paint makes every tool only point (04 B).
+        let read_only = self.role.is_some_and(|r| !r.can_edit());
+        if viewer.read_only != read_only {
+            viewer.read_only = read_only;
+            changed = true;
+        }
+        changed || changed_role
+    }
+
+    fn pump_events(&mut self, viewer: &mut Viewer) -> bool {
+        let mut changed = false;
         for ev in self.client.poll() {
             changed = true;
             match ev {
@@ -328,9 +472,18 @@ impl Session {
                     self.journal.record_ack(id, seq);
                     viewer.acknowledge(id, seq);
                 }
-                Event::Online { peers, server, .. } => {
+                Event::Online {
+                    peers,
+                    server,
+                    role,
+                    ..
+                } => {
                     self.link = Link::Online;
                     self.error = None;
+                    self.role = Some(role);
+                    self.knocking = None;
+                    self.roles = peers.iter().map(|p| (p.author, p.role)).collect();
+                    self.keys = peers.iter().map(|p| (p.author, p.key)).collect();
                     if !self.known_server {
                         // First meeting: remember it (pinned from now on).
                         self.known_server = true;
@@ -354,14 +507,64 @@ impl Session {
                         .collect();
                     // Re-announce where we are.
                     self.client.send_cursor(viewer.cursor);
+                    self.last_view = None;
+                    // Following is the role's point (ShareRoles 03).
+                    if role == Role::Follow && self.following.is_none() {
+                        self.follow(self.sharer());
+                    }
                 }
                 Event::Offline { reason } => {
                     self.link = Link::Offline(reason);
                     viewer.peers.clear();
                 }
                 Event::Cursor { author, world } => viewer.peer_cursor(author, world),
-                Event::PeerJoined { author, name } => viewer.peer_joined(author, name),
-                Event::PeerLeft { author } => viewer.peer_left(author),
+                Event::PeerJoined {
+                    author,
+                    key,
+                    name,
+                    role,
+                } => {
+                    self.roles.insert(author, role);
+                    self.keys.insert(author, key);
+                    viewer.peer_joined(author, name)
+                }
+                Event::PeerLeft { author } => {
+                    self.roles.remove(&author);
+                    viewer.peer_left(author)
+                }
+                Event::Knocking { code } => {
+                    self.knocking = Some(code);
+                    self.link = Link::Connecting;
+                }
+                Event::Refused => {
+                    self.refused = true;
+                    self.knocking = None;
+                    self.role = None;
+                    self.link = Link::Offline(
+                        crate::i18n::tr("分享的人没有让你进", "the sharer did not let you in")
+                            .to_string(),
+                    );
+                    viewer.peers.clear();
+                }
+                Event::Knock { key, name, code } => {
+                    if !self.knocks.iter().any(|k| k.key == key) {
+                        self.knocks.push(Knock { key, name, code });
+                    }
+                }
+                Event::KnockGone { key } => self.knocks.retain(|k| k.key != key),
+                Event::View { author, view } => {
+                    self.views.insert(author, view);
+                }
+                Event::Role { author, role } => {
+                    if author == self.client.author() {
+                        self.role = Some(role);
+                        if role == Role::Follow && self.following.is_none() {
+                            self.follow(self.sharer());
+                        }
+                    } else {
+                        self.roles.insert(author, role);
+                    }
+                }
                 Event::Note(d) => {
                     self.journal.record_note(&d);
                     viewer.apply_note_def(&d, false);

@@ -254,6 +254,19 @@ pub fn server_code(key: &PublicKey) -> String {
     format!("{:03} {:03}", n / 1000, n % 1000)
 }
 
+/// Six digits both ends of a knock show (board ShareRoles 01 A): the
+/// sharer's server key and the knocking device's key go into it, so a
+/// device in the middle that swapped either key shows other digits.
+pub fn knock_code(server: &PublicKey, device: &PublicKey) -> String {
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    ctx.update(b"voxelbase knock v1");
+    ctx.update(server);
+    ctx.update(device);
+    let d = ctx.finish();
+    let n = u32::from_le_bytes(d.as_ref()[..4].try_into().unwrap()) % 1_000_000;
+    format!("{:03} {:03}", n / 1000, n % 1000)
+}
+
 /// The DER SubjectPublicKeyInfo of `key` (what TLS sends).
 pub fn spki(key: &PublicKey) -> Vec<u8> {
     let mut v = SPKI_PREFIX.to_vec();

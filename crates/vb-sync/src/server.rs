@@ -15,8 +15,16 @@
 //!   for this room, or it is refused;
 //! * ops are linked into a hash chain (`SeqOp::chain`), and every author's
 //!   key is kept with the room so later joiners can check signatures too.
+//!
+//! Since protocol 6 (board ShareRoles, S2b): a server a person runs to
+//! share from their own device has a *gate*. Its owner (the device whose
+//! key the server uses) is always in; any other device knocks, waits
+//! (`Waiting`), and comes in with the role the owner gives it, or is
+//! refused. Roles are enforced here: only `Edit` may paint or change the
+//! label table, `Note` and up may leave notes. A lab server has no gate
+//! and lets every device edit.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::SocketAddr;
@@ -27,16 +35,39 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::identity::{self, DeviceKey, PublicKey};
 use crate::protocol::{
-    ClientMsg, LabelWire, NoteWire, PROTOCOL, PeerInfo, SeqOp, ServerMsg, Signed, StrokeWire,
-    chain_next, decode, encode,
+    ClientMsg, LabelWire, NoteWire, PROTOCOL, PeerInfo, Role, SeqOp, ServerMsg, Signed,
+    StrokeWire, chain_next, decode, encode,
 };
+
+/// The version in room log file names: the records have not changed since
+/// protocol 5, so logs written then still load.
+const LOG_VERSION: u32 = 5;
 use crate::transport::{self, Link, Listener};
 
 struct Peer {
     name: String,
     key: PublicKey,
     cursor: Option<[f64; 3]>,
+    role: Role,
     tx: mpsc::UnboundedSender<ServerMsg>,
+}
+
+/// Who may come in to a share.
+struct Gate {
+    /// The sharer's device key: always in, the only one who admits.
+    owner: PublicKey,
+    /// Devices let in, with their roles.
+    members: HashMap<PublicKey, Role>,
+    /// Devices told no (or sent away): refused at once while this lasts.
+    refused: HashSet<PublicKey>,
+    /// Devices knocking: their name and every connection waiting for the
+    /// answer (one per room they asked for).
+    waiting: HashMap<PublicKey, Waiter>,
+}
+
+struct Waiter {
+    name: String,
+    answer: Vec<oneshot::Sender<Option<Role>>>,
 }
 
 struct Room {
@@ -183,6 +214,7 @@ impl Room {
 struct Rooms {
     rooms: HashMap<String, Room>,
     data_dir: Option<PathBuf>,
+    gate: Option<Gate>,
 }
 
 /// Room names are hex digests; anything else could escape the data directory.
@@ -230,7 +262,7 @@ impl Rooms {
             };
             if let Some(dir) = &self.data_dir {
                 std::fs::create_dir_all(dir)?;
-                let path = dir.join(format!("{name}.v{PROTOCOL}.log"));
+                let path = dir.join(format!("{name}.v{LOG_VERSION}.log"));
                 for r in read_records::<Record>(&path)? {
                     match r {
                         Record::Op(op) => {
@@ -268,20 +300,112 @@ impl Rooms {
         }
         Ok(self.rooms.get_mut(name).unwrap())
     }
+
+    /// To every connection of the share's owner.
+    fn to_owner(&self, msg: &ServerMsg) {
+        let Some(g) = &self.gate else { return };
+        for r in self.rooms.values() {
+            for p in r.peers.values() {
+                if p.key == g.owner {
+                    let _ = p.tx.send(msg.clone());
+                }
+            }
+        }
+    }
+
+    /// The owner's answer about `who`: let in, change its role, or (None)
+    /// refuse / send away.
+    fn admit(&mut self, who: PublicKey, role: Option<Role>) {
+        let Some(g) = &mut self.gate else { return };
+        if who == g.owner {
+            return;
+        }
+        if let Some(w) = g.waiting.remove(&who) {
+            match role {
+                Some(r) => {
+                    g.members.insert(who, r);
+                }
+                None => {
+                    g.refused.insert(who);
+                }
+            }
+            for a in w.answer {
+                let _ = a.send(role);
+            }
+            return;
+        }
+        let author = identity::author_of(&who);
+        match role {
+            Some(r) if g.members.contains_key(&who) => {
+                g.members.insert(who, r);
+                for room in self.rooms.values_mut() {
+                    if let Some(p) = room.peers.get_mut(&author) {
+                        p.role = r;
+                        room.to_all(&ServerMsg::Role { author, role: r });
+                    }
+                }
+            }
+            None if g.members.remove(&who).is_some() => {
+                g.refused.insert(who);
+                for room in self.rooms.values_mut() {
+                    // Dropping its sender ends that connection's writer
+                    // once `Refused` is out; its reader stops next frame.
+                    if let Some(p) = room.peers.remove(&author) {
+                        let _ = p.tx.send(ServerMsg::Refused);
+                        room.broadcast(author, &ServerMsg::PeerLeft { author });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A knocking connection went away: drop its wait; when it was the
+    /// device's last, tell the owner.
+    fn forget_knock(&mut self, who: PublicKey) {
+        let Some(g) = &mut self.gate else { return };
+        let gone = match g.waiting.get_mut(&who) {
+            Some(w) => {
+                w.answer.retain(|a| !a.is_closed());
+                w.answer.is_empty()
+            }
+            None => false,
+        };
+        if gone {
+            g.waiting.remove(&who);
+            self.to_owner(&ServerMsg::KnockGone { key: who });
+        }
+    }
+}
+
+/// How a connection gets in.
+enum Entry {
+    In(Role),
+    Wait(oneshot::Receiver<Option<Role>>),
+    Out,
 }
 
 type Shared = Arc<Mutex<Rooms>>;
 
 /// Serve on `listener` until `shutdown` resolves. With `data_dir`, op logs
 /// persist across restarts.
+/// With `owner`, the server is a share: only that device is let in freely
+/// and decides about everyone else.
 pub async fn serve(
     mut listener: Listener,
     data_dir: Option<PathBuf>,
+    owner: Option<PublicKey>,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     let state: Shared = Arc::new(Mutex::new(Rooms {
         rooms: HashMap::new(),
         data_dir,
+        gate: owner.map(|owner| Gate {
+            owner,
+            members: HashMap::new(),
+            refused: HashSet::new(),
+            waiting: HashMap::new(),
+        }),
     }));
     let mut sessions = tokio::task::JoinSet::new();
     tokio::pin!(shutdown);
@@ -353,9 +477,92 @@ async fn session(link: Link, state: Shared) {
         _ => return,
     };
 
+    // The gate: in, wait for the owner, or refused.
+    let entry = {
+        let mut rooms = state.lock().unwrap();
+        let (entry, knock) = match &mut rooms.gate {
+            None => (Entry::In(Role::Edit), false),
+            Some(g) if g.owner == key => (Entry::In(Role::Edit), false),
+            Some(g) if g.refused.contains(&key) => (Entry::Out, false),
+            Some(g) => match g.members.get(&key) {
+                Some(r) => (Entry::In(*r), false),
+                None => {
+                    let (tx, rx) = oneshot::channel();
+                    let first = !g.waiting.contains_key(&key);
+                    g.waiting
+                        .entry(key)
+                        .or_insert_with(|| Waiter {
+                            name: name.clone(),
+                            answer: Vec::new(),
+                        })
+                        .answer
+                        .push(tx);
+                    (Entry::Wait(rx), first)
+                }
+            },
+        };
+        if knock {
+            rooms.to_owner(&ServerMsg::Knock {
+                key,
+                name: name.clone(),
+            });
+        }
+        entry
+    };
+    let role = match entry {
+        Entry::In(r) => r,
+        Entry::Out => {
+            let _ = send(&mut writer, &ServerMsg::Refused).await;
+            return;
+        }
+        Entry::Wait(mut rx) => {
+            if send(&mut writer, &ServerMsg::Waiting).await.is_err() {
+                drop(rx);
+                state.lock().unwrap().forget_knock(key);
+                return;
+            }
+            // A knocking client sends nothing until it is let in, so the
+            // read cancelled by the answer never holds half a frame.
+            let answer = tokio::select! {
+                a = &mut rx => a.ok().flatten(),
+                _ = transport::read_frame(&mut reader) => None,
+            };
+            match answer {
+                Some(r) => r,
+                None => {
+                    drop(rx);
+                    let refused = {
+                        let mut rooms = state.lock().unwrap();
+                        rooms.forget_knock(key);
+                        rooms.gate.as_ref().is_some_and(|g| g.refused.contains(&key))
+                    };
+                    if refused {
+                        let _ = send(&mut writer, &ServerMsg::Refused).await;
+                    }
+                    return;
+                }
+            }
+        }
+    };
+
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerMsg>();
     let welcome: Result<ServerMsg, String> = (|| {
         let mut rooms = state.lock().unwrap();
+        // Knocks the owner has not answered yet, for its new connection.
+        let knocks: Vec<ServerMsg> = rooms
+            .gate
+            .iter()
+            .filter(|g| g.owner == key)
+            .flat_map(|g| {
+                g.waiting.iter().map(|(k, w)| ServerMsg::Knock {
+                    key: *k,
+                    name: w.name.clone(),
+                })
+            })
+            .collect();
+        for k in knocks {
+            let _ = tx.send(k);
+        }
         let r = rooms
             .room(&room)
             .map_err(|e| format!("room unavailable: {e}"))?;
@@ -371,6 +578,7 @@ async fn session(link: Link, state: Shared) {
                 key: p.key,
                 name: p.name.clone(),
                 cursor: p.cursor,
+                role: p.role,
             })
             .collect();
         r.broadcast(
@@ -379,6 +587,7 @@ async fn session(link: Link, state: Shared) {
                 author: me,
                 key,
                 name: name.clone(),
+                role,
             },
         );
         r.peers.insert(
@@ -387,6 +596,7 @@ async fn session(link: Link, state: Shared) {
                 name: name.clone(),
                 key,
                 cursor: None,
+                role,
                 tx,
             },
         );
@@ -399,6 +609,7 @@ async fn session(link: Link, state: Shared) {
             notes: r.notes.values().cloned().collect(),
             keys: r.keys.iter().map(|(a, k)| (*a, *k)).collect(),
             chain: r.head_chain(),
+            role,
         })
     })();
     let welcome = match welcome {
@@ -435,7 +646,19 @@ async fn session(link: Link, state: Shared) {
             break;
         };
         let mut rooms = state.lock().unwrap();
+        if let ClientMsg::Admit { key: who, role } = &msg {
+            if rooms.gate.as_ref().is_some_and(|g| g.owner == key) {
+                rooms.admit(*who, *role);
+            } else if let Some(p) = rooms.rooms.get(&room).and_then(|r| r.peers.get(&me)) {
+                let _ = p.tx.send(ServerMsg::Error("only the sharer lets people in".into()));
+            }
+            continue;
+        }
         let Some(r) = rooms.rooms.get_mut(&room) else {
+            break;
+        };
+        // Sent away: nothing more from this connection counts.
+        let Some(role) = r.peers.get(&me).map(|p| p.role) else {
             break;
         };
         let refuse = |r: &Room, why: &str| {
@@ -445,6 +668,10 @@ async fn session(link: Link, state: Shared) {
         };
         match msg {
             ClientMsg::Op(op) => {
+                if !role.can_edit() {
+                    refuse(r, "your role does not allow painting");
+                    continue;
+                }
                 if op.body.author != me {
                     refuse(r, "op author does not match connection");
                     continue;
@@ -464,6 +691,10 @@ async fn session(link: Link, state: Shared) {
                 }
             }
             ClientMsg::Label(l) => {
+                if !role.can_edit() {
+                    refuse(r, "your role does not allow changing labels");
+                    continue;
+                }
                 if l.body.author != me {
                     refuse(r, "label author does not match connection");
                     continue;
@@ -482,6 +713,10 @@ async fn session(link: Link, state: Shared) {
                 }
             }
             ClientMsg::Note(n) => {
+                if !role.can_note() {
+                    refuse(r, "your role does not allow notes");
+                    continue;
+                }
                 if n.body.author != me {
                     refuse(r, "note author does not match connection");
                     continue;
@@ -503,7 +738,10 @@ async fn session(link: Link, state: Shared) {
                 }
                 r.broadcast(me, &ServerMsg::Cursor { author: me, world });
             }
-            ClientMsg::Join { .. } => {}
+            ClientMsg::View(view) => {
+                r.broadcast(me, &ServerMsg::View { author: me, view });
+            }
+            ClientMsg::Join { .. } | ClientMsg::Admit { .. } => {}
         }
     }
     leave(&state, &room, me);
@@ -513,8 +751,9 @@ async fn session(link: Link, state: Shared) {
 
 fn leave(state: &Shared, room: &str, author: u32) {
     let mut rooms = state.lock().unwrap();
-    if let Some(r) = rooms.rooms.get_mut(room) {
-        r.peers.remove(&author);
+    if let Some(r) = rooms.rooms.get_mut(room)
+        && r.peers.remove(&author).is_some()
+    {
         r.broadcast(author, &ServerMsg::PeerLeft { author });
     }
 }
@@ -540,6 +779,22 @@ impl ServerHandle {
         data_dir: Option<PathBuf>,
         key: DeviceKey,
     ) -> io::Result<Self> {
+        Self::spawn_inner(addr, data_dir, key, false)
+    }
+
+    /// A share from this device (`key` is the device's own): rooms in
+    /// memory, everyone but this device knocks.
+    pub fn spawn_share(addr: &str, key: DeviceKey) -> io::Result<Self> {
+        Self::spawn_inner(addr, None, key, true)
+    }
+
+    fn spawn_inner(
+        addr: &str,
+        data_dir: Option<PathBuf>,
+        key: DeviceKey,
+        gated: bool,
+    ) -> io::Result<Self> {
+        let owner = gated.then(|| key.public());
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -548,7 +803,7 @@ impl ServerHandle {
         let addr = listener.addr;
         let (stop, stop_rx) = oneshot::channel::<()>();
         let thread = std::thread::spawn(move || {
-            let _ = rt.block_on(serve(listener, data_dir, async {
+            let _ = rt.block_on(serve(listener, data_dir, owner, async {
                 let _ = stop_rx.await;
             }));
         });

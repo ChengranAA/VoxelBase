@@ -996,6 +996,7 @@ impl VoxelBase {
                     None
                 }
             });
+        self.image_source = (!start).then(|| o.source.clone());
         // Series swap frames constantly: the CPU renderer takes any image.
         self.backend = backend.unwrap_or_else(|| {
             Backend::new(o.source, &viewer, self.force_cpu || o.series.is_some())
@@ -1077,6 +1078,14 @@ impl VoxelBase {
             }
             self.viewer.current_overlay =
                 self.viewer.current_overlay.min(self.viewer.overlays.len().saturating_sub(1));
+        }
+        // A share is of the file it started on (ShareFlow 06 A, simple
+        // cut): another file ends it, or leaves the one joined.
+        if self.share.is_some() || self.joined.is_some() {
+            self.share = None;
+            self.joined = None;
+            self.viewer.peers.clear();
+            self.viewer.read_only = false;
         }
         self.session = session;
         // The old file name leaves the header as the new one comes (LEAVE).

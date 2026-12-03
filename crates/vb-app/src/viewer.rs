@@ -144,6 +144,9 @@ pub struct Viewer {
     /// No image: an empty grid around the meshes stands in for one
     /// (board MeshAlone). Brushes, window and frames do not apply.
     pub mesh_only: bool,
+    /// In a share with a role that may not paint (board ShareRoles 04 B):
+    /// every tool only points, and the rail shows the brushes dimmed.
+    pub read_only: bool,
     /// Distance between montage slices, in slices of the plane.
     pub montage_step: u32,
     /// MOSAIC tiles across the pane's short side (board Mosaic 01 A):
@@ -328,6 +331,7 @@ impl Viewer {
             meshes: Vec::new(),
             meshes_generation: 0,
             mesh_only: false,
+            read_only: false,
             reverted: (0, [false; 3], false),
             region_edge: None,
             atlas_lines: Vec::new(),
@@ -793,8 +797,10 @@ impl Viewer {
             return self.tilt_begin(layout, x, y);
         }
         // A montage is for looking: every tool points there.
-        let browse_only =
-            layout.montage.is_some() || layout.pair.contains(x, y) || layout.strip.contains(x, y);
+        let browse_only = self.read_only
+            || layout.montage.is_some()
+            || layout.pair.contains(x, y)
+            || layout.strip.contains(x, y);
         if button == Button::Secondary || self.edit.tool == Tool::Navigate || browse_only {
             self.montage_press = layout.pane_at(x, y).and_then(|(plane, r)| {
                 (layout.montage == Some(plane)).then(|| {

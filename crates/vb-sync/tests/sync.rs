@@ -232,7 +232,7 @@ fn cursors_and_presence_are_relayed() {
         e => panic!("{e:?}"),
     }
     match a.wait(T) {
-        Some(Event::PeerJoined { author, name }) => assert_eq!((author, name.as_str()), (id(2), "ben")),
+        Some(Event::PeerJoined { author, name, .. }) => assert_eq!((author, name.as_str()), (id(2), "ben")),
         e => panic!("{e:?}"),
     }
     a.send_cursor([1.0, 2.5, -3.0]);
@@ -781,4 +781,169 @@ fn notes_reach_everyone_converge_and_persist() {
         assert!(Instant::now() < deadline, "board not persisted");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// The next event `pick` wants (others are skipped), within `T`.
+fn wait_for<R>(c: &SyncClient, mut pick: impl FnMut(Event) -> Option<R>) -> R {
+    let deadline = Instant::now() + T;
+    loop {
+        match c.wait(deadline.saturating_duration_since(Instant::now())) {
+            Some(e) => {
+                if let Some(r) = pick(e) {
+                    return r;
+                }
+            }
+            None => panic!("timed out"),
+        }
+    }
+}
+
+fn one_voxel(author: u32, lamport: u64) -> StrokeOp {
+    StrokeOp {
+        base: 0,
+        id: OpId { lamport, author },
+        writes: vec![([1, 2, 3], 1)],
+    }
+}
+
+#[test]
+fn a_share_lets_people_in_only_when_the_sharer_says_so() {
+    use vb_sync::Role;
+    let server = ServerHandle::spawn_share("127.0.0.1:0", DeviceKey::test_device(1)).unwrap();
+    let url = server.url();
+    let a = SyncClient::start(ClientOptions::new(&url, "01", "ana", key(1)), [], Vec::new());
+    assert_eq!(
+        wait_for(&a, |e| match e {
+            Event::Online { role, .. } => Some(role),
+            _ => None,
+        }),
+        Role::Edit,
+        "the sharer is always in"
+    );
+
+    // ben knocks: both screens show the same code.
+    let b = SyncClient::start(ClientOptions::new(&url, "01", "ben", key(2)), [], Vec::new());
+    let shown = wait_for(&b, |e| match e {
+        Event::Knocking { code } => Some(code),
+        Event::Online { .. } => panic!("in without knocking"),
+        _ => None,
+    });
+    let (who, asked) = wait_for(&a, |e| match e {
+        Event::Knock { key, name, code } => {
+            assert_eq!(name, "ben");
+            Some((key, code))
+        }
+        _ => None,
+    });
+    assert_eq!((who, &asked), (key(2).public(), &shown));
+
+    // In to look: painting is refused, nothing reaches the sharer.
+    a.admit(who, Some(Role::View));
+    assert_eq!(
+        wait_for(&b, |e| match e {
+            Event::Online { role, .. } => Some(role),
+            _ => None,
+        }),
+        Role::View
+    );
+    wait_for(&a, |e| match e {
+        Event::PeerJoined { role, .. } => {
+            assert_eq!(role, Role::View);
+            Some(())
+        }
+        _ => None,
+    });
+    b.send_op(&one_voxel(id(2), 1));
+    wait_for(&b, |e| match e {
+        Event::Error(m) => {
+            assert!(m.contains("role"), "{m}");
+            Some(())
+        }
+        _ => None,
+    });
+
+    // Allowed to edit now: the next stroke goes through.
+    a.admit(who, Some(Role::Edit));
+    wait_for(&b, |e| match e {
+        Event::Role { author, role } => {
+            assert_eq!((author, role), (id(2), Role::Edit));
+            Some(())
+        }
+        _ => None,
+    });
+    b.send_op(&one_voxel(id(2), 2));
+    wait_for(&a, |e| match e {
+        Event::Op { op, .. } => {
+            assert_eq!(op.id.lamport, 2);
+            Some(())
+        }
+        _ => None,
+    });
+
+    // Sent away: out at once, and a new knock from the same device is refused.
+    a.admit(who, None);
+    wait_for(&b, |e| matches!(e, Event::Refused).then_some(()));
+    wait_for(&a, |e| match e {
+        Event::PeerLeft { author } => {
+            assert_eq!(author, id(2));
+            Some(())
+        }
+        _ => None,
+    });
+    let again = SyncClient::start(ClientOptions::new(&url, "01", "ben", key(2)), [], Vec::new());
+    wait_for(&again, |e| match e {
+        Event::Refused => Some(()),
+        Event::Knocking { .. } | Event::Online { .. } => panic!("{e:?}"),
+        _ => None,
+    });
+}
+
+#[test]
+fn knocks_wait_for_the_sharer_and_go_away_with_the_knocker() {
+    let server = ServerHandle::spawn_share("127.0.0.1:0", DeviceKey::test_device(1)).unwrap();
+    let url = server.url();
+    // Knocking before the sharer is even there.
+    let c = SyncClient::start(ClientOptions::new(&url, "01", "cai", key(3)), [], Vec::new());
+    wait_for(&c, |e| matches!(e, Event::Knocking { .. }).then_some(()));
+    let a = SyncClient::start(ClientOptions::new(&url, "01", "ana", key(1)), [], Vec::new());
+    let who = wait_for(&a, |e| match e {
+        Event::Knock { key, .. } => Some(key),
+        _ => None,
+    });
+    assert_eq!(who, key(3).public());
+    drop(c);
+    wait_for(&a, |e| match e {
+        Event::KnockGone { key } => {
+            assert_eq!(key, who);
+            Some(())
+        }
+        _ => None,
+    });
+
+    // Refused while knocking.
+    let d = SyncClient::start(ClientOptions::new(&url, "01", "dai", key(4)), [], Vec::new());
+    let who = wait_for(&a, |e| match e {
+        Event::Knock { key, .. } => Some(key),
+        _ => None,
+    });
+    a.admit(who, None);
+    wait_for(&d, |e| match e {
+        Event::Refused => Some(()),
+        Event::Online { .. } => panic!("let in"),
+        _ => None,
+    });
+}
+
+#[test]
+fn a_lab_server_has_no_gate() {
+    let server = ServerHandle::spawn("127.0.0.1:0", None).unwrap();
+    let b = SyncClient::start(ClientOptions::new(&server.url(), "01", "ben", key(2)), [], Vec::new());
+    assert_eq!(
+        wait_for(&b, |e| match e {
+            Event::Online { role, .. } => Some(role),
+            Event::Knocking { .. } => panic!("knocked on a lab server"),
+            _ => None,
+        }),
+        vb_sync::Role::Edit
+    );
 }

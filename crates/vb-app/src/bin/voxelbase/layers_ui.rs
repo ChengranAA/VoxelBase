@@ -1033,8 +1033,8 @@ impl VoxelBase {
             return ui::card().child(ui::section_head("layers", None)).child(
                 body.child(
                     ui::prose(self.tr(
-                        "还没有叠加层。在文件导航的 ⋯ 里选“加为图层”，或启动时加 --overlay 文件。",
-                        "No layers yet. Choose “Add as layer” in a file's ⋯ menu, or launch with --overlay FILE.",
+                        "还没有叠加层。在文件导航的 ⋯ 里选“加为图层”。",
+                        "No layers yet. Choose “Add as layer” in a file's ⋯ menu.",
                     ))
                     .px(px(14.0))
                     .text_size(px(12.0))

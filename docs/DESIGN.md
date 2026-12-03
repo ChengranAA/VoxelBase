@@ -322,6 +322,8 @@ StrokeOp {
 - **身份**：每台设备一把 Ed25519 密钥（设置目录的 `device.key`，只有本人可读；以后移进钥匙串），作者 ID = 公钥 SHA-256 的前 4 字节，所以作者 ID 不能再自己挑。服务器只让一条连接以它密钥对应的作者写入；同一房间同一作者不能同时在线两次。`identity::short_code` 由双方公钥算出 6 位数，供第一次配对时核对（界面还没做）
 - **签名与历史链**：每笔、每个标签表改动、每条记录改动都由作者签名（`Signed<T>`，签的是 种类 + 房间 + 内容，换房间、改一个体素都会失效）。服务器验签后才收；客户端用房间里每位作者的密钥再验一遍才应用。服务器把操作按 seq 串成哈希链（`SeqOp::chain`），客户端在连续收到时核对，对不上报“历史对不上”
 - **本机分享与附近**（画板 ShareRoles S2a）：`vb_app::share::Sharing` 在本机起一个同样的服务器（所有网卡、随机端口、用设备密钥、房间只在内存，分享者自己的 journal 是存档），并用 mDNS 报名字（`_voxelbase._udp`，TXT 写名字、被试、作者号、服务器公钥、协议号；`vb_sync::discovery`）。听到的分享（`share::Nearby`，去掉自己）带着公钥，加入时直接钉住它（`SessionOptions::server_key`），抄名字但换了钥匙的冒充者在 TLS 就被拒；这类钥匙不写进 `servers.json`。服务器钥匙变了时客户端不再重试，等用户核对六位码（`identity::server_code`，服务器启动时打印）
+- **敲门与角色**（画板 ShareRoles S2b，协议 6）：本机分享的服务器有门（`ServerHandle::spawn_share`，门的主人 = 服务器用的设备密钥）。主人的连接直接进、角色 EDIT；别的设备先收到 `Waiting`，主人那边收到 `Knock`（主人还没连上时，连上就补发），两边各自算出同一个六位码 `identity::knock_code(服务器钥匙, 设备钥匙)`，中间人换了任一把钥匙码就对不上。主人发 `Admit{key, role}`：等着的进来（`Welcome` 带角色），已在的换角色（大家收到 `Role`），`None` = 拒绝或请走（`Refused`，这次分享里再敲直接拒）。敲门的走了，主人收到 `KnockGone`。角色 FOLLOW < VIEW < NOTE < EDIT，服务器把关：只有 EDIT 能画、改标签表，NOTE 起能写笔记。实验室服务器没有门，人人 EDIT。房间日志文件名仍是 `.v5.log`（记录格式没变）。`Session` 有 `knocking`（等门时的码）、`refused`、`knocks`（主人侧）、`role`、`roles`，`admit()`。
+- **跟随**：`ClientMsg::View(ViewWire)`（十字线、中心、缩放）由服务器转发成 `ServerMsg::View { author, view }`，不存。`Session` 记每人最新视图；`following` 时把对方视图抄进 `Viewer`，记下抄进的值，下一帧本机视图和它不同就算自己动了（`detached`），`come_back()` 再接着抄。角色为 Follow 时上线即跟分享者（服务器钥匙的作者号）。
 - **权威版本**：服务器按到达顺序给每个操作编号 `seq`，这个序列就是房间的权威版本。客户端的 `head` 只在连续的 seq 上前进
 - **消息**（postcard，加密连接上的帧）：
   - `Join{room, name, author, have}`，其中 `have` 是版本向量：每位作者已拿到 seq 的最大 lamport

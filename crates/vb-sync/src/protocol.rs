@@ -17,7 +17,32 @@ use vb_seg::{OpId, StrokeOp};
 use crate::identity::{DeviceKey, PublicKey};
 
 /// Bump when messages change incompatibly.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
+
+/// What a person in a room may do (board ShareRoles 03). On a server
+/// without a gate everyone may edit; on a share the sharer gives each
+/// device its role when it knocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Role {
+    /// Sees what the sharer sees, follows them.
+    Follow,
+    /// Looks around on their own.
+    View,
+    /// May also leave notes.
+    Note,
+    /// May also paint and change the label table.
+    Edit,
+}
+
+impl Role {
+    pub fn can_note(self) -> bool {
+        self >= Role::Note
+    }
+
+    pub fn can_edit(self) -> bool {
+        self == Role::Edit
+    }
+}
 
 /// `len` voxels starting at `(x, y, z)` along +x, all set to `label`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,6 +313,23 @@ pub enum ClientMsg {
     Cursor {
         world: [f64; 3],
     },
+    /// Where the sender is looking (for those who follow it). Not stored.
+    View(ViewWire),
+    /// The sharer only: let a knocking device in with `role`, change the
+    /// role of one already in, or (`None`) refuse it / send it away.
+    Admit {
+        key: PublicKey,
+        role: Option<Role>,
+    },
+}
+
+/// What a follower copies: the crosshair (which picks the slices), the
+/// point the panes are centred on, and the zoom.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ViewWire {
+    pub cursor: [f64; 3],
+    pub pan: [f64; 3],
+    pub zoom: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -296,6 +338,7 @@ pub struct PeerInfo {
     pub key: PublicKey,
     pub name: String,
     pub cursor: Option<[f64; 3]>,
+    pub role: Role,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -317,6 +360,33 @@ pub enum ServerMsg {
         keys: Vec<(u32, PublicKey)>,
         /// The room's history hash at `head`.
         chain: [u8; 32],
+        /// What this device may do here.
+        role: Role,
+    },
+    /// Reply to `Join` on a share this device is not admitted to yet: the
+    /// sharer has been asked; `Welcome` or `Refused` follows.
+    Waiting,
+    /// The sharer said no (or sent this device away): do not knock again
+    /// on this connection's share.
+    Refused,
+    /// To the sharer: a device knocks.
+    Knock {
+        key: PublicKey,
+        name: String,
+    },
+    /// To the sharer: a knocking device gave up before an answer.
+    KnockGone {
+        key: PublicKey,
+    },
+    /// Where a collaborator is looking.
+    View {
+        author: u32,
+        view: ViewWire,
+    },
+    /// Someone's role changed (this device's own included).
+    Role {
+        author: u32,
+        role: Role,
     },
     /// A notes-board change, to everyone (the sender included).
     Note(Signed<NoteWire>),
@@ -338,6 +408,7 @@ pub enum ServerMsg {
         author: u32,
         key: PublicKey,
         name: String,
+        role: Role,
     },
     PeerLeft {
         author: u32,

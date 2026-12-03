@@ -1,5 +1,5 @@
 //! Sharing from this device: the embedded server, the sharer in its own
-//! room, a colleague joining it (board ShareRoles S2a).
+//! room, a colleague knocking and let in (board ShareRoles S2a, S2b).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -57,9 +57,22 @@ fn a_colleague_joins_a_share_and_sees_the_sharers_strokes() {
         server_key: own.server_key,
     };
     let mut sb = Session::start(&opts, &*src_b, &mut vb).unwrap();
+    // It knocks; the sharer sees the same code the colleague's screen shows.
     settle((&mut sa, &mut va), (&mut sb, &mut vb), |sa, _, sb, _| {
-        sa.online() && sb.online()
+        sa.online() && sb.knocking.is_some() && !sa.knocks.is_empty()
     });
+    assert!(!sb.online());
+    let knock = sa.knocks[0].clone();
+    assert_eq!(
+        (knock.name.as_str(), Some(&knock.code)),
+        ("李", sb.knocking.as_ref())
+    );
+    sa.admit(knock.key, Some(vb_sync::Role::Edit));
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |sa, _, sb, _| {
+        sb.online() && sa.roles.values().any(|r| *r == vb_sync::Role::Edit)
+    });
+    assert!(sa.knocks.is_empty() && sb.knocking.is_none());
+    assert_eq!(sb.role, Some(vb_sync::Role::Edit));
 
     let l = Layout::new(1200, 900);
     va.edit.tool = Tool::Paint(BrushKind::Sphere);
@@ -70,6 +83,26 @@ fn a_colleague_joins_a_share_and_sees_the_sharers_strokes() {
         a.seg.labels.to_dense().data == b.seg.labels.to_dense().data
     });
     assert!(vb.seg.labels.to_dense().data.contains(&7));
+
+    // Only to look now: every tool only points (ShareRoles 04 B), and a
+    // press with the brush leaves the labels as they were.
+    let colleague = vb_sync::DeviceKey::test_device(2).author();
+    sa.set_role(colleague, vb_sync::Role::View);
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |_, _, sb, vb| {
+        sb.role == Some(vb_sync::Role::View) && vb.read_only
+    });
+    let before = vb.seg.labels.to_dense().data.clone();
+    vb.edit.tool = Tool::Paint(BrushKind::Sphere);
+    vb.edit.label = 3;
+    vb.pointer_down(&l, 500.0, 280.0, Button::Primary);
+    let _ = vb.pointer_up();
+    assert_eq!(vb.seg.labels.to_dense().data, before);
+
+    // Sent away: refused, and the sharer's list no longer has them.
+    sa.send_away(colleague);
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |sa, _, sb, _| {
+        sb.refused && !sa.roles.contains_key(&colleague)
+    });
 
     // Nothing about this share was written to the list of known servers.
     assert!(vb_app::known_server_list().is_empty());
