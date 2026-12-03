@@ -912,9 +912,13 @@ impl VoxelBase {
                     }))
                     .into_any_element()
             };
+            // The name first; its size and licence on a small line under
+            // it (names.md: control > name > note), so a long licence
+            // never squeezes the name or pushes GET out of the card.
             out.push(
                 div()
-                    .h(px(28.0))
+                    .min_h(px(28.0))
+                    .py(px(4.0))
                     .px(px(6.0))
                     .flex()
                     .items_center()
@@ -929,8 +933,16 @@ impl VoxelBase {
                                 .border_color(line(0.25)),
                         ),
                     )
-                    .child(div().flex_1().min_w_0().text_size(px(12.0)).child(o.name))
-                    .child(ui::mono(note, 9.0).flex_none().text_color(c(TEXT_4)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(ui::prose(o.name).text_size(px(12.0)).line_height(px(16.0)))
+                            .child(ui::prose(note.to_uppercase()).font_family(ui::MONO).text_size(px(9.0)).text_color(c(TEXT_4))),
+                    )
                     .child(button)
                     .into_any_element(),
             );

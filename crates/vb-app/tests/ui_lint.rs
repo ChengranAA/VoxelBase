@@ -654,7 +654,8 @@ struct App {
     window: String,
     shot: PathBuf,
     probe: PathBuf,
-    size: (u32, u32),
+    /// The window's size now (`resize_to` keeps it; `resize` does not).
+    size: std::cell::Cell<(u32, u32)>,
     _app: Kill,
     _xvfb: Kill,
 }
@@ -751,7 +752,7 @@ impl App {
             window,
             shot: dir.join("shot.png"),
             probe,
-            size,
+            size: std::cell::Cell::new(size),
             _app: app,
             _xvfb: xvfb,
         };
@@ -782,9 +783,29 @@ impl App {
         ]);
     }
 
+    /// Another window size for the same app, as if it had been opened at
+    /// it: the pointer rests in the new place and the screen settles.
+    /// Lets a test check every size without starting the app again.
+    fn resize_to(&self, size: (u32, u32)) -> Dump {
+        self.size.set(size);
+        let mut d = self.after(|a| {
+            a.resize(size.0, size.1);
+            a.rest();
+        });
+        // Under the whole suite the new size can take a few frames.
+        for _ in 0..10 {
+            if (d.window.0 - size.0 as f32).abs() < 1.0 && (d.window.1 - size.1 as f32).abs() < 1.0 {
+                break;
+            }
+            d = self.after(|a| a.rest());
+        }
+        d
+    }
+
     /// The pointer where it reveals nothing (bottom of the inspector).
     fn rest(&self) {
-        self.move_to(self.size.0 as f32 - 140.0, self.size.1 as f32 - 60.0);
+        let (w, h) = self.size.get();
+        self.move_to(w as f32 - 140.0, h as f32 - 60.0);
     }
 
     fn key(&self, k: &str) {
@@ -991,10 +1012,6 @@ fn sweep(app: &App, ctx: &str, problems: &mut Vec<String>) {
     app.after(|a| a.key("Escape"));
 }
 
-fn phantom(size: (u32, u32), test: &str) -> (App, PathBuf) {
-    phantom_lang(size, test, "zh")
-}
-
 fn phantom_lang(size: (u32, u32), test: &str, lang: &str) -> (App, PathBuf) {
     // One directory per test, size and language: tests run in parallel.
     let dir = scratch_lang(&format!("{test}-{}x{}", size.0, size.1), lang);
@@ -1134,29 +1151,51 @@ fn timeline_controls_cannot_escape_their_panel() {
     assert!(problems.iter().any(|p| p.contains("timeline-legend")));
 }
 
-#[test]
-fn every_state_at_every_size() {
+/// The phantom in one window per language, every state at every size
+/// (the window resized, not opened again), then in Chinese the checks
+/// that need the same window: the macOS half tile, zoom buttons that stay
+/// put, every button answering and toggles coming back.
+fn the_phantom_window(lang: &str) {
     if !enabled() {
         return;
     }
     let mut problems = Vec::new();
-    for size in sizes([
+    let all = sizes([
         (1440, 900),
         (1200, 820),
         (1024, 700),
         (880, 620),
         (1920, 1080),
-    ]) {
-        for lang in LANGS {
-            let (app, _dir) = phantom_lang(size, "states", lang);
-            sweep(
-                &app,
-                &format!("phantom {}x{} {lang}", size.0, size.1),
-                &mut problems,
-            );
-        }
+    ]);
+    let (app, _dir) = phantom_lang(all[0], "states", lang);
+    for size in all {
+        app.resize_to(size);
+        sweep(
+            &app,
+            &format!("phantom {}x{} {lang}", size.0, size.1),
+            &mut problems,
+        );
+    }
+    if lang == "zh" {
+        app.resize_to((1200, 882));
+        problems.extend(macos_half_tile_size_keeps_the_workspace(&app));
+        app.resize_to((1200, 820));
+        problems.extend(zoom_controls_stay_put(&app));
+        app.after(|a| a.key("0"));
+        app.resize_to((1440, 900));
+        problems.extend(buttons_answer_and_toggles_come_back(&app));
     }
     report(problems);
+}
+
+#[test]
+fn the_phantom_window_zh() {
+    the_phantom_window("zh");
+}
+
+#[test]
+fn the_phantom_window_en() {
+    the_phantom_window("en");
 }
 
 #[test]
@@ -1167,16 +1206,19 @@ fn busy_states() {
     // Computing layers, meshing, thickness: pinned at 62 % so their dot
     // bars and labels stay on screen long enough to check, with layers on.
     let mut problems = Vec::new();
-    for size in sizes([(1440, 900), (1024, 700), (880, 620)]) {
-        for lang in LANGS {
-            let dir = scratch_lang(&format!("busy-{}x{}", size.0, size.1), lang);
-            let app = App::launch_env(
-                size,
-                &["--phantom"],
-                &dir,
-                &[("VOXELBASE_PROBE_PROGRESS", "0.62")],
-            );
-            app.after(|a| a.key("y"));
+    // One window per language, resized through the sizes.
+    let all = sizes([(1440, 900), (1024, 700), (880, 620)]);
+    for lang in LANGS {
+        let dir = scratch_lang("busy", lang);
+        let app = App::launch_env(
+            all[0],
+            &["--phantom"],
+            &dir,
+            &[("VOXELBASE_PROBE_PROGRESS", "0.62")],
+        );
+        app.after(|a| a.key("y"));
+        for &size in &all {
+            app.resize_to(size);
             sweep(
                 &app,
                 &format!("busy {}x{} {lang}", size.0, size.1),
@@ -1193,12 +1235,15 @@ fn the_start_screen() {
         return;
     }
     let mut problems = Vec::new();
-    for size in sizes([(1440, 900), (880, 620)]) {
-        for lang in LANGS {
-            let dir = scratch_lang(&format!("start-{}x{}", size.0, size.1), lang);
-            let app = App::launch(size, &[], &dir);
+    // One window per language, resized through the sizes; the small
+    // window's checks follow in the Chinese one.
+    let all = sizes([(1440, 900), (880, 620)]);
+    for lang in LANGS {
+        let dir = scratch_lang("start", lang);
+        let app = App::launch(all[0], &[], &dir);
+        for &size in &all {
             let ctx = format!("start {}x{} {lang}", size.0, size.1);
-            let d = app.settle();
+            let d = app.resize_to(size);
             for id in ["st-folder", "st-file"] {
                 if d.button(id).is_none() {
                     problems.push(format!("{ctx}: missing {id}"));
@@ -1231,18 +1276,18 @@ fn the_start_screen() {
                 problems.push(format!("{ctx}: no settings menu in the footer"));
             }
         }
+        if lang == "zh" {
+            app.resize_to((1200, 800));
+            problems.extend(a_small_start_window_keeps_its_open_buttons(&app));
+        }
     }
     report(problems);
 }
 
-#[test]
-fn a_small_start_window_keeps_its_open_buttons() {
-    if !enabled() {
-        return;
-    }
-    let dir = scratch("small-start");
-    let app = App::launch((1200, 800), &[], &dir);
-    app.settle();
+/// From 1200 × 800 down to small start windows: the open buttons stay,
+/// the details go, and they come back when it grows (part of the start
+/// screen's window).
+fn a_small_start_window_keeps_its_open_buttons(app: &App) -> Vec<String> {
     let mut problems = Vec::new();
     for (width, height) in [(400, 420), (660, 620), (880, 500)] {
         let small = |d: &Dump| {
@@ -1286,7 +1331,7 @@ fn a_small_start_window_keeps_its_open_buttons() {
     if !d.panels().any(|p| p.id == "start-recent") {
         problems.push("full start screen did not return after growing".into());
     }
-    report(problems);
+    problems
 }
 
 #[test]
@@ -1446,20 +1491,26 @@ fn topology_statistics_stay_inside_the_qc_panel() {
     }
 }
 
-#[test]
-fn macos_half_tile_size_keeps_the_workspace() {
-    if !enabled() {
-        return;
-    }
-    let (app, _dir) = phantom((1200, 882), "half-tile");
+/// From 1200 × 882: half a screen at 660 is the compact screen, the
+/// macOS half tile at 756 keeps the workspace (part of the phantom window).
+fn macos_half_tile_size_keeps_the_workspace(app: &App) -> Vec<String> {
+    let mut problems = Vec::new();
     app.settle();
     let narrow = app.after(|a| a.resize(660, 882));
-    assert!(narrow.of("Region").any(|p| p.id == "compact-screen"));
+    if !narrow.of("Region").any(|p| p.id == "compact-screen") {
+        problems.push("half tile: 660 × 882 should be the compact screen".into());
+    }
     let tiled = app.after(|a| a.resize(756, 882));
-    assert!(!tiled.of("Region").any(|p| p.id == "compact-screen"));
+    if tiled.of("Region").any(|p| p.id == "compact-screen") {
+        problems.push("half tile: 756 × 882 should keep the workspace".into());
+    }
     // 1+2: 3D is off until asked for.
-    assert_eq!(tiled.of("Image").count(), 3);
-    report(lint(&tiled, "macOS half-tile dimensions"));
+    let images = tiled.of("Image").count();
+    if images != 3 {
+        problems.push(format!("half tile: {images} views, expected 3"));
+    }
+    problems.extend(lint(&tiled, "macOS half-tile dimensions"));
+    problems
 }
 
 #[test]
@@ -1498,12 +1549,9 @@ fn a_fold_turns_round_cleanly() {
     report(problems);
 }
 
-#[test]
-fn zoom_controls_stay_put() {
-    if !enabled() {
-        return;
-    }
-    let (app, _dir) = phantom((1200, 820), "zoom");
+/// Zooming in twelve steps moves none of the zoom buttons (part of the
+/// phantom window).
+fn zoom_controls_stay_put(app: &App) -> Vec<String> {
     let mut problems = Vec::new();
     let ids = ["zo-0", "zi-0", "zf-0", "zo-1", "zi-1", "zf-1"];
     let first = app.settle();
@@ -1521,15 +1569,13 @@ fn zoom_controls_stay_put() {
             }
         }
     }
-    report(problems);
+    problems
 }
 
-#[test]
-fn buttons_answer_and_toggles_come_back() {
-    if !enabled() {
-        return;
-    }
-    let (app, _dir) = phantom((1440, 900), "buttons");
+/// Every safe button gets its click, what opens closes with Escape, and
+/// a toggle pressed twice leaves the screen as it was (part of the
+/// phantom window).
+fn buttons_answer_and_toggles_come_back(app: &App) -> Vec<String> {
     let mut problems = Vec::new();
     let d0 = app.settle();
     // Buttons safe to press in any order (no dialogs, no files written).
@@ -1548,10 +1594,9 @@ fn buttons_answer_and_toggles_come_back() {
         .filter(|p| safe(&p.id))
         .map(|p| p.id.clone())
         .collect();
-    assert!(
-        ids.len() >= 15,
-        "expected the rail, pages and zoom buttons: {ids:?}"
-    );
+    if ids.len() < 15 {
+        problems.push(format!("buttons: expected the rail, pages and zoom buttons: {ids:?}"));
+    }
     for id in &ids {
         let before = app.settle();
         let Some(b) = before.button(id) else { continue };
@@ -1657,7 +1702,7 @@ fn buttons_answer_and_toggles_come_back() {
             ));
         }
     }
-    report(problems);
+    problems
 }
 
 /// Layers while browsing: a statistical map over the image, the layer card
@@ -3991,7 +4036,7 @@ fn into_view(app: &App, id: &str) -> Dump {
         let Some(b) = d.button(id).map(|p| p.b) else {
             return d;
         };
-        let h = app.size.1 as f32;
+        let h = app.size.get().1 as f32;
         let (x, _) = b.centre();
         if b.bottom() > h - 40.0 {
             d = app.after(|a| {

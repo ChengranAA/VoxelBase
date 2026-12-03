@@ -1,6 +1,7 @@
 #!/bin/bash
 # Before a push: the whole UI lint, every test at every size
-# (tools/ui-lint/run.sh --all). Day to day only the tests a change touches
+# (tools/ui-lint/run.sh --all), and the motion tests (--motion) when the
+# pushed commits touch the motion code. Day to day only the tests a change touches
 # run (tools/ui-lint/run.sh). Installed with
 #   git config core.hooksPath tools/hooks
 # Skipped when the pushed commits touch no code; VB_SKIP_UI_LINT=1 skips it.
@@ -12,6 +13,7 @@ root=$(git rev-parse --show-toplevel)
 zero=0000000000000000000000000000000000000000
 need=""
 rev=""
+motion=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
     [ "$local_sha" = "$zero" ] && continue # deleting a branch
     # A new branch on the remote: always.
@@ -21,6 +23,11 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
         need=1
         rev="$local_sha"
     fi
+    if [ "$remote_sha" = "$zero" ] \
+        || git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null \
+            | grep -qE '^crates/vb-app/(tests/motion/|src/motion\.rs|src/bin/voxelbase/motion\.rs)'; then
+        motion=1
+    fi
 done
 if [ -z "$need" ]; then
     exit 0
@@ -29,6 +36,14 @@ if ! docker info >/dev/null 2>&1; then
     echo "pre-push: Docker is not running, so the full UI lint cannot run." >&2
     echo "pre-push: start Docker, or push with VB_SKIP_UI_LINT=1 to skip it." >&2
     exit 1
+fi
+if [ -n "$motion" ]; then
+    echo "pre-push: the motion code changed: motion tests (tools/ui-lint/run.sh --motion) …" >&2
+    if ! VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" --motion; then
+        echo "pre-push: a motion test failed; nothing was pushed." >&2
+        echo "pre-push: VB_SKIP_UI_LINT=1 git push pushes anyway." >&2
+        exit 1
+    fi
 fi
 echo "pre-push: full UI lint (tools/ui-lint/run.sh --all) …" >&2
 # What is pushed, exactly as committed (not the working tree).

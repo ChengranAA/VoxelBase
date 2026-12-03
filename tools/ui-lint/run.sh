@@ -6,10 +6,15 @@
 #   tools/ui-lint/run.sh                 # day to day: only the tests the
 #                                        # change touches (tools/ui-lint/pick.py),
 #                                        # smallest size, both languages
-#   tools/ui-lint/run.sh --all           # whole suite, every size (~6 min);
-#                                        # what the pre-push hook runs
+#   tools/ui-lint/run.sh --all           # whole suite but the motion
+#                                        # tests, every size; what the
+#                                        # pre-push hook runs
+#   tools/ui-lint/run.sh --motion        # only the motion tests (traces,
+#                                        # frozen transitions, the fold, the
+#                                        # notice); pre-push adds them when
+#                                        # the motion code changed
 #   tools/ui-lint/run.sh --quick         # every test, smallest size only, no
-#                                        # motion traces (~2 min)
+#                                        # motion tests (~2 min)
 #   tools/ui-lint/run.sh --quick a_bids  # quick, one test
 #   tools/ui-lint/run.sh motion_traces   # one test, every size
 #   UPDATE_GOLDEN=1 tools/ui-lint/run.sh motion_traces
@@ -24,6 +29,13 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 quick=""
 filters=()
 skip=()
+# Tests that step animations or hold them part-way: slow, and only about
+# motion, so they run on their own (--motion).
+motion=(motion_traces transitions_hold_their_shape a_fold_turns_round_cleanly a_note_for_me_plays_notice)
+no_motion=()
+for t in "${motion[@]}"; do
+    no_motion+=(--skip "$t")
+done
 case "${1:-}" in
     "")
         picked=$(python3 "$root/tools/ui-lint/pick.py")
@@ -34,7 +46,7 @@ case "${1:-}" in
         quick=1
         if [ "$picked" = "ALL" ]; then
             echo "ui-lint: shared ground changed: every test, smallest size"
-            skip=(--skip motion_traces --skip transitions_hold_their_shape)
+            skip=("${no_motion[@]}")
         else
             echo "ui-lint: the change touches:" $picked
             # shellcheck disable=SC2206
@@ -42,10 +54,14 @@ case "${1:-}" in
         fi
         ;;
     --all)
+        skip=("${no_motion[@]}")
+        ;;
+    --motion)
+        filters=("${motion[@]}" --exact)
         ;;
     --quick)
         quick=1
-        skip=(--skip motion_traces --skip transitions_hold_their_shape)
+        skip=("${no_motion[@]}")
         if [ -n "${2:-}" ]; then
             filters=("$2")
         fi

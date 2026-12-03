@@ -351,7 +351,8 @@ cargo test -p vb-app --test headless            # 无界面行为测试；VB_SCE
 VB_GUI_TEST=1 cargo test -p vb-app --test gui     # GUI 端到端（需要 Xvfb、xdotool、ImageMagick）
 VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint # 界面 lint：截断、拥挤、跳动、遮挡、点不到、Esc 回不去（DESIGN §14.8）
 tools/ui-lint/run.sh                             # 日常用：只跑这次改动碰到的测试（tools/ui-lint/pick.py 按改动挑），最小窗口、两种语言
-tools/ui-lint/run.sh --all                       # 全套、所有尺寸，约 6 分钟；push 前由 tools/hooks/pre-push 自动跑
+tools/ui-lint/run.sh --all                       # 全套（不含动效测试）、所有尺寸；push 前由 tools/hooks/pre-push 自动跑
+tools/ui-lint/run.sh --motion                    # 只跑动效测试（motion_traces、transitions_hold_their_shape、a_fold_turns_round_cleanly、a_note_for_me_plays_notice）；推送的提交碰了动效代码时 pre-push 会加跑
 tools/ui-lint/run.sh --quick [测试名]             # 全部（或一个）测试、只测最小窗口、跳过动效轨迹，约 2 分钟
 tools/ui-lint/run.sh 测试名                       # 一个测试、所有尺寸（在 Docker 的 Linux 容器里跑，源码先复制一份）
 git config core.hooksPath tools/hooks            # 新的克隆装一次：push 前跑全套 UI lint（只在推送的提交改了代码时；VB_SKIP_UI_LINT=1 跳过）
@@ -1232,3 +1233,12 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - **动效卡**：`motion.rs` 加 save.state、edit.dot、saved.bloom、save.more、save.row、save.name、leave.sheet、leave.saveall、browse.ask、save.fail。UI lint 的轨迹加：cadence 那段同时查 `save.state`（卡长 + ¼ 拍），以及新场景 `save.more` / `save.more.close`（第二个文件画一笔、⌘↑ 回去、点 +1、点全存）。
 - **和画板不同 / 自己定的**：画板里 ⌥⌘S 同时写给了“改名”（03′）和“全存”（04 A），实现成 ⌥⌘S = 全存、⇧⌘S = 换个名字存（Mac 的习惯），⌘K 里两条都有。离开单子后面暗到“界面 0.4”按墨色 0.6 盖上去。草稿卡放在 SAVE 下面。
 - **还要做**：motion.md 已重新生成（提交前跑了 cargo test）；UI lint 的 revert.flash、cadence 轨迹会因为 save-state / saved-bloom 探针变化，要 `UPDATE_GOLDEN=1` 接受；顶栏 SAVE 平常变成安静样子，截图对比可能要更新。
+
+### 7.53 UI lint 变轻（2026-12-03，用户：“把动效轨迹单独拿出来。每个用例都开一个真的 App 有点浪费时间，有些可以一起测”）
+
+- **动效测试单独跑**：`run.sh --motion` 只跑四个动效测试；`--all`、`--quick` 和日常的 `run.sh` 都跳过它们。日常模式只在动效代码（`motion.rs`、`bin/voxelbase/motion.rs`、`tests/motion/`）改了时才挑上（`pick.py` 的 `MOTION_TESTS`）。pre-push：先跑 `--all`；推送的提交碰了动效代码时，先加跑 `--motion`。
+- **同一个窗口测几种尺寸**：新的 `App::resize_to` 把窗口改到那个尺寸，记下新尺寸、指针移到新的空处、等画面到位；不必为每个尺寸重开应用。
+  - `every_state_at_every_size` 换成 `the_phantom_window_zh` / `_en`：每种语言开一次体模窗口，依次改到五种尺寸各扫一遍。中文那个窗口接着做原来三个单独测试的检查：半屏（`macos_half_tile_size_keeps_the_workspace`）、缩放按钮不动（`zoom_controls_stay_put`）、按钮都有反应、开关按两下复原（`buttons_answer_and_toggles_come_back`）。这三个现在是普通函数。
+  - `busy_states`、`the_start_screen` 也改成每种语言一个窗口。小启动窗口（`a_small_start_window_keeps_its_open_buttons`）接在中文的启动页窗口里做。
+  - 这几项合起来原来开 23 次应用，现在 6 次。其余测试一次开一个文件夹、做一串操作，换尺寸要从头来，没合。
+- 改完只 build 和 clippy 过，没跑 lint。

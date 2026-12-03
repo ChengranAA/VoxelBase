@@ -13,7 +13,8 @@ A test is picked when
   - its own body changed (in tests/ui_lint.rs);
   - it names a probe id, text or key that a changed line of the app names
     (string literals; `"mesh-{k}"` matches a test's `"mesh-0"`);
-  - a motion trace or the motion code changed (motion_traces).
+  - a motion trace or the motion code changed (the motion tests, which
+    otherwise run only with run.sh --motion).
 Shared ground (the UI helpers, the lint itself, dependencies, the renderer)
 picks everything. A change to the app that names nothing any test names
 falls back to a smoke set, so something always looks at the screen.
@@ -43,9 +44,13 @@ SHARED = (
 APP = ("crates/vb-app/src/", "crates/vb-mesh/src/", "crates/vb-core/src/", "crates/vb-seg/src/")
 # Always cheap and always worth it: the lint's own rules.
 ALWAYS = ["lint_rules_catch_what_they_should"]
-SMOKE = ["the_start_screen", "every_state_at_every_size"]
+SMOKE = ["the_start_screen", "the_phantom_window_zh"]
 MOTION = ("crates/vb-app/tests/motion/", "crates/vb-app/src/motion.rs",
           "crates/vb-app/src/bin/voxelbase/motion.rs")
+
+# Run on their own (run.sh --motion); picked only when motion changed.
+MOTION_TESTS = ["motion_traces", "transitions_hold_their_shape",
+                "a_fold_turns_round_cleanly", "a_note_for_me_plays_notice"]
 
 # Literals too common to mean anything.
 COMMON = {"", "zh", "en", "x", "y", "z", "file", "none", "Button", "Text", "Float",
@@ -133,7 +138,9 @@ def main():
         if any(f'"{n}' in body for n in names):
             picked.add(name)
     if any(f.startswith(MOTION) for f in changed):
-        picked.add("motion_traces")
+        picked.update(MOTION_TESTS)
+    elif LINT not in changed:
+        picked.difference_update(MOTION_TESTS)
     if app and not picked:
         picked.update(SMOKE)
     if picked or app:
