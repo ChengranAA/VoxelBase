@@ -90,10 +90,7 @@ pub fn frame_names(path: &Path) -> Vec<String> {
     let named = match own(path) {
         Some(Own::Vmp) => vb_core::bv::read_vmp_header(path).ok().map(|h| h.names),
         Some(_) => None,
-        None if vb_core::volfmt::detect(path).is_some() => {
-            vb_core::volfmt::read_header(path).ok().map(|h| h.labels)
-        }
-        None => None,
+        None => afni_bricks(path).map(|(l, _)| l),
     };
     match named {
         Some(l) if l.len() == n && l.iter().all(|x| !x.trim().is_empty()) => l,
@@ -154,38 +151,59 @@ pub fn format_name(path: &Path) -> Option<String> {
     Some(format!("{}{}", f.name(), if gz { " · GZIP" } else { "" }))
 }
 
+/// AFNI's sub-brick labels and statistics: from a .HEAD, or from the
+/// extension AFNI writes into a NIfTI file.
+fn afni_bricks(path: &Path) -> Option<(Vec<String>, Vec<vb_core::nifti::StatIntent>)> {
+    if mgh(path) || own(path).is_some() {
+        return None;
+    }
+    match vb_core::volfmt::detect(path) {
+        Some(vb_core::volfmt::Format::Afni) => {
+            vb_core::volfmt::read_header(path).ok().map(|h| (h.labels, h.stats))
+        }
+        Some(_) => None,
+        None => vb_core::nifti::read_afni_extension(path)
+            .ok()
+            .flatten()
+            .map(|a| (a.labels, a.stats)),
+    }
+}
+
 /// For an AFNI dataset: the sub-brick to show as a statistic (a label
 /// with Tstat, Zscr, Fstat…), else 0.
 pub fn stat_frame(path: &Path) -> usize {
-    vb_core::volfmt::read_header(path)
-        .map(|h| {
-            h.labels
-                .iter()
-                .position(|l| {
-                    let l = l.to_ascii_lowercase();
-                    ["tstat", "zscr", "z-score", "fstat", "zstat"]
-                        .iter()
-                        .any(|k| l.contains(k))
-                })
-                .unwrap_or(0)
+    afni_bricks(path)
+        .and_then(|(labels, _)| {
+            labels.iter().position(|l| {
+                let l = l.to_ascii_lowercase();
+                ["tstat", "zscr", "z-score", "fstat", "zstat"]
+                    .iter()
+                    .any(|k| l.contains(k))
+            })
         })
         .unwrap_or(0)
 }
 
-/// What frame `k` of a file says it is (board ColorMaps T1): NIfTI's
-/// intent (one for all frames), AFNI's BRICK_STATAUX; nothing for the
-/// other formats.
+/// What frame `k` of a file says it is (board ColorMaps T1): AFNI's
+/// BRICK_STATAUX (a .HEAD, or a NIfTI's AFNI extension), else NIfTI's
+/// intent (one for all frames); nothing for the other formats.
 pub fn frame_stat(path: &Path, k: usize) -> vb_core::nifti::StatIntent {
     if mgh(path) || own(path).is_some() {
         return Default::default();
     }
+    if let Some((_, stats)) = afni_bricks(path) {
+        return stats.get(k).copied().unwrap_or_default();
+    }
     if vb_core::volfmt::detect(path).is_some() {
-        return vb_core::volfmt::read_header(path)
-            .ok()
-            .and_then(|h| h.stats.get(k).copied())
-            .unwrap_or_default();
+        return Default::default();
     }
     vb_core::nifti::read_header(path).map(|h| h.intent).unwrap_or_default()
+}
+
+/// Whether the file says, frame by frame, which frames are statistics
+/// (AFNI): a frame it says nothing of is then no statistic, not a guess.
+pub fn frames_say(path: &Path) -> bool {
+    afni_bricks(path).is_some_and(|(_, stats)| stats.iter().any(|s| s.code != 0))
 }
 
 /// The space a format's grid is in, when it is not scanner RAS.

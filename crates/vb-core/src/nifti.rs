@@ -297,6 +297,106 @@ pub fn read_header(path: impl AsRef<Path>) -> Result<NiftiHeader> {
     parse_header(&mut *open(path.as_ref())?)
 }
 
+/// What AFNI wrote into a NIfTI file's header extension (code 4, an XML
+/// copy of its .HEAD): each sub-brick's label and statistic.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AfniBricks {
+    pub labels: Vec<String>,
+    /// One per frame; code 0 where AFNI says the sub-brick is no statistic.
+    pub stats: Vec<StatIntent>,
+}
+
+/// The AFNI extension of a NIfTI file, when it has one.
+pub fn read_afni_extension(path: impl AsRef<Path>) -> Result<Option<AfniBricks>> {
+    let mut r = open(path.as_ref())?;
+    let h = parse_header(&mut *r)?;
+    let start = if h.version == 1 { 348u64 } else { 540 };
+    // The extender (four bytes, the first not 0 when extensions follow),
+    // then esize (a multiple of 16, its own 8 bytes included), ecode, data.
+    if h.vox_offset < start + 4 + 8 {
+        return Ok(None);
+    }
+    let mut ext = [0u8; 4];
+    if r.read_exact(&mut ext).is_err() || ext[0] == 0 {
+        return Ok(None);
+    }
+    let mut at = start + 4;
+    let word = |b: [u8; 4]| {
+        if h.big_endian {
+            i32::from_be_bytes(b)
+        } else {
+            i32::from_le_bytes(b)
+        }
+    };
+    while at + 8 <= h.vox_offset {
+        let mut two = [0u8; 8];
+        if r.read_exact(&mut two).is_err() {
+            break;
+        }
+        let size = word(two[..4].try_into().unwrap());
+        let code = word(two[4..].try_into().unwrap());
+        if size < 8 || at + size as u64 > h.vox_offset || size > 64 << 20 {
+            break;
+        }
+        let mut data = vec![0u8; size as usize - 8];
+        r.read_exact(&mut data)?;
+        at += size as u64;
+        if code == 4 {
+            let text = String::from_utf8_lossy(&data);
+            return Ok(Some(afni_xml(&text, h.frames as usize)));
+        }
+    }
+    Ok(None)
+}
+
+/// Put one header extension (`code`, `data`) into an uncompressed
+/// NIfTI-1 file written here (no extension yet): what AFNI's writer adds,
+/// for tests.
+#[doc(hidden)]
+pub fn add_extension(path: impl AsRef<Path>, code: i32, data: &[u8]) -> Result<()> {
+    let path = path.as_ref();
+    let old = std::fs::read(path)?;
+    let h = parse_header(&mut &old[..])?;
+    let mut data = data.to_vec();
+    while !(data.len() + 8).is_multiple_of(16) {
+        data.push(0);
+    }
+    let esize = data.len() as i32 + 8;
+    let mut new = old[..348].to_vec();
+    new[108..112].copy_from_slice(&((352 + esize) as f32).to_le_bytes());
+    new.extend([1, 0, 0, 0]);
+    new.extend(esize.to_le_bytes());
+    new.extend(code.to_le_bytes());
+    new.extend(&data);
+    new.extend(&old[h.vox_offset as usize..]);
+    std::fs::write(path, new)?;
+    Ok(())
+}
+
+/// BRICK_LABS and BRICK_STATAUX out of AFNI's `<AFNI_atr atr_name="…">`
+/// elements.
+fn afni_xml(text: &str, frames: usize) -> AfniBricks {
+    let attr = |name: &str| -> Option<String> {
+        let key = format!("atr_name=\"{name}\"");
+        let at = text.find(&key)?;
+        let body = &text[at + key.len()..];
+        let body = &body[body.find('>')? + 1..];
+        let body = &body[..body.find("</AFNI_atr>")?];
+        Some(
+            body.replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&"),
+        )
+    };
+    let aux = attr("BRICK_STATAUX")
+        .map(|s| crate::volfmt::numbers(&s))
+        .unwrap_or_default();
+    let (labels, stats) = crate::volfmt::afni_bricks(attr("BRICK_LABS").as_deref(), &aux, frames);
+    AfniBricks { labels, stats }
+}
+
 /// Read one frame of a (possibly 4D) image as `f32`, with `scl_slope`/`scl_inter` applied.
 pub fn read_frame(path: impl AsRef<Path>, frame: u64) -> Result<(NiftiHeader, Volume<f32>)> {
     let mut r = open(path.as_ref())?;
@@ -593,6 +693,28 @@ mod tests {
             assert!((r.affine.0[0][3] + 100.0).abs() < 1e-6);
             assert!((r.spacing()[1] - 0.8).abs() < 1e-6);
         }
+    }
+
+    /// What AFNI writes for a bucket of an F, a coefficient and a t.
+    pub const AFNI_XML: &str = "<?xml version='1.0' ?>\n<AFNI_attributes ni_form=\"ni_group\" >\n\
+        <AFNI_atr ni_type=\"String\" ni_dimen=\"1\" atr_name=\"BRICK_LABS\" >\n \
+        \"Full_Fstat~face#0_Coef~face#0_Tstat\"\n</AFNI_atr>\n\
+        <AFNI_atr ni_type=\"float\" ni_dimen=\"8\" atr_name=\"BRICK_STATAUX\" >\n \
+        0 4 2 6 520 2 3 1 520\n</AFNI_atr>\n</AFNI_attributes>\n";
+
+    #[test]
+    fn afni_extension_names_its_sub_bricks() {
+        let v = sample();
+        let p = tmp("bucket.nii");
+        write_series(&p, &[v.clone(), v.clone(), v.clone()], 1.0).unwrap();
+        assert_eq!(read_afni_extension(&p).unwrap(), None, "no extension");
+        add_extension(&p, 4, AFNI_XML.as_bytes()).unwrap();
+        let a = read_afni_extension(&p).unwrap().unwrap();
+        assert_eq!(a.labels, ["Full_Fstat", "face#0_Coef", "face#0_Tstat"]);
+        assert_eq!(a.stats[0], StatIntent { code: 4, params: [6.0, 520.0, 0.0] });
+        assert_eq!(a.stats[1].code, 0, "a coefficient is no statistic");
+        assert_eq!(a.stats[2], StatIntent { code: 3, params: [520.0, 0.0, 0.0] });
+        assert_eq!(read_frame(&p, 2).unwrap().1.data, v.data, "voxels still found");
     }
 
     #[test]

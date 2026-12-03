@@ -161,7 +161,7 @@ fn lps_to_ras(mut a: Affine) -> Affine {
     a
 }
 
-fn numbers(s: &str) -> Vec<f64> {
+pub(crate) fn numbers(s: &str) -> Vec<f64> {
     s.split(|c: char| c.is_whitespace() || matches!(c, ',' | '(' | ')'))
         .filter(|t| !t.is_empty())
         .filter_map(|t| t.parse::<f64>().ok())
@@ -657,6 +657,41 @@ fn afni_attrs(text: &str) -> Vec<(String, String)> {
     out
 }
 
+/// AFNI's sub-brick labels (BRICK_LABS, `~` between them) and statistics
+/// (BRICK_STATAUX: runs of brick, code, count, parameters), from a .HEAD
+/// or from the AFNI extension of a NIfTI file.
+pub fn afni_bricks(
+    labs: Option<&str>,
+    aux: &[f64],
+    frames: usize,
+) -> (Vec<String>, Vec<crate::nifti::StatIntent>) {
+    let labels = labs
+        .map(|s| {
+            s.trim()
+                .trim_start_matches(['\'', '"'])
+                .trim_end_matches('"')
+                .trim_end_matches('~')
+                .split('~')
+                .map(|l| l.trim().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut stats = vec![crate::nifti::StatIntent::default(); frames];
+    let mut i = 0;
+    while i + 2 < aux.len() {
+        let (k, code, n) = (aux[i] as usize, aux[i + 1] as i32, aux[i + 2].max(0.0) as usize);
+        let mut params = [0.0; 3];
+        for (j, p) in aux.iter().skip(i + 3).take(n.min(3)).enumerate() {
+            params[j] = *p;
+        }
+        if let Some(s) = stats.get_mut(k) {
+            *s = crate::nifti::StatIntent { code, params };
+        }
+        i += 3 + n;
+    }
+    (labels, stats)
+}
+
 fn afni(path: &Path) -> io::Result<Layout> {
     let text = std::fs::read_to_string(path)?;
     let attrs = afni_attrs(&text);
@@ -710,31 +745,7 @@ fn afni(path: &Path) -> io::Result<Layout> {
         a
     };
     let facs = nums("BRICK_FLOAT_FACS");
-    let labels = get("BRICK_LABS")
-        .map(|s| {
-            s.trim()
-                .trim_start_matches('\'')
-                .trim_end_matches('~')
-                .split('~')
-                .map(|l| l.trim().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
-    // BRICK_STATAUX: runs of brick, code, count, parameters.
-    let mut stats = vec![crate::nifti::StatIntent::default(); frames];
-    let aux = nums("BRICK_STATAUX");
-    let mut i = 0;
-    while i + 2 < aux.len() {
-        let (k, code, n) = (aux[i] as usize, aux[i + 1] as i32, aux[i + 2].max(0.0) as usize);
-        let mut params = [0.0; 3];
-        for (j, p) in aux.iter().skip(i + 3).take(n.min(3)).enumerate() {
-            params[j] = *p;
-        }
-        if let Some(s) = stats.get_mut(k) {
-            *s = crate::nifti::StatIntent { code, params };
-        }
-        i += 3 + n;
-    }
+    let (labels, stats) = afni_bricks(get("BRICK_LABS"), &nums("BRICK_STATAUX"), frames);
     let name = path.to_string_lossy().to_string();
     let stem = &name[..name.len() - 5];
     let data = [".BRIK", ".BRIK.gz", ".brik", ".brik.gz"]

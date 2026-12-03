@@ -367,12 +367,9 @@ impl Layer {
 
     /// Read a NIfTI file (its first frame) as a layer.
     pub fn open(path: &Path) -> Result<Layer, String> {
-        // An AFNI statistics dataset shows its statistic sub-brick.
-        let frame = if vb_core::volfmt::detect(path) == Some(vb_core::volfmt::Format::Afni) {
-            crate::volumes::stat_frame(path)
-        } else {
-            0
-        };
+        // An AFNI statistics dataset (.HEAD, or a NIfTI with AFNI's
+        // extension) shows its statistic sub-brick.
+        let frame = crate::volumes::stat_frame(path);
         let volume = crate::volumes::read_frame(path, frame)?;
         let file = path
             .file_name()
@@ -385,7 +382,7 @@ impl Layer {
         l.frames = crate::volumes::frame_names(path);
         l.frame = frame.min(l.frames.len() - 1);
         let was = l.stat;
-        l.apply_intent(crate::volumes::frame_stat(path, l.frame));
+        l.take_frame_stat(path, l.frame);
         if l.stat != was {
             let (t, m) = Self::automatic(l.stat, l.range);
             l.style.threshold = t;
@@ -438,7 +435,7 @@ impl Layer {
             self.stat = Stat::guess(&self.frames[k], self.range);
             self.dof = None;
         }
-        self.apply_intent(crate::volumes::frame_stat(&path, k));
+        self.take_frame_stat(&path, k);
         if (self.stat, self.dof) != (old_stat, old_dof) {
             match keep_p {
                 Some(p) if self.has_p() => {
@@ -668,6 +665,19 @@ impl Layer {
         self.style.threshold = (t / step).round() * step;
         if self.style.max <= self.style.threshold {
             self.style.max = self.style.threshold + step;
+        }
+    }
+
+    /// What frame `k` of the file says it is; where the file names the
+    /// statistic of every frame (AFNI), one it says nothing of is plain
+    /// values: no Z, no p guessed from the file's name.
+    fn take_frame_stat(&mut self, path: &Path, k: usize) {
+        let it = crate::volumes::frame_stat(path, k);
+        if it.code == 0 && crate::volumes::frames_say(path) {
+            self.stat = Stat::Plain;
+            self.dof = None;
+        } else {
+            self.apply_intent(it);
         }
     }
 
@@ -1266,6 +1276,32 @@ mod tests {
         v
     }
 
+
+    #[test]
+    fn an_afni_nifti_names_its_frames_and_says_which_are_statistics() {
+        let dir = std::env::temp_dir().join(format!("vb-afni-nii-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A name with "stat" in it and negative values: once guessed a z.
+        let p = dir.join("stats.sub-01_REML.nii");
+        let v = blobs();
+        vb_core::nifti::write_series(&p, &[v.clone(), v.clone(), v], 1.0).unwrap();
+        let xml = "<AFNI_attributes>\n\
+            <AFNI_atr ni_type=\"String\" atr_name=\"BRICK_LABS\" >\n \
+            \"face#0_Coef~face#0_Tstat~Full_Fstat\"\n</AFNI_atr>\n\
+            <AFNI_atr ni_type=\"float\" atr_name=\"BRICK_STATAUX\" >\n \
+            1 3 1 520 2 4 2 6 520\n</AFNI_atr>\n</AFNI_attributes>\n";
+        vb_core::nifti::add_extension(&p, 4, xml.as_bytes()).unwrap();
+        let mut l = Layer::open(&p).unwrap();
+        assert_eq!(l.frames, ["face#0_Coef", "face#0_Tstat", "Full_Fstat"]);
+        assert_eq!(l.frame, 1, "opens on the first statistic");
+        assert_eq!((l.stat, l.dof), (Stat::T, Some([520.0, 0.0])));
+        l.set_frame(2).unwrap();
+        assert_eq!((l.stat, l.dof), (Stat::F, Some([6.0, 520.0])));
+        l.set_frame(0).unwrap();
+        assert_eq!(l.stat, Stat::Plain, "a coefficient: no Z, no p");
+        assert!(!l.has_p());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     #[test]
     fn a_hung_layer_cuts_the_one_above() {
         // Colour: 2 everywhere; cut: blobs (z 4–6 in a cube, −3.5 apart).
