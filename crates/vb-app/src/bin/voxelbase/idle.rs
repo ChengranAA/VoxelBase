@@ -297,30 +297,35 @@ impl VoxelBase {
             .gap(px(10.0))
             .child(
                 // A long title wraps in a narrow column, centred; the
-                // counts keep their own line under it.
-                div()
-                    .flex_none()
-                    .w(px(IDLE_TITLE_W))
-                    .max_w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.0))
-                    .text_color(c(TEXT_3))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w_full()
-                            .text_center()
-                            .text_size(px(13.0))
-                            .line_height(px(19.0))
-                            .child(ws.title()),
-                    )
-                    .child(ui::probe(
-                        div().child(ui::mono(count, 10.0).text_color(c(TEXT_4))),
-                        ui::Probe::Clip,
-                        "idle-count",
-                    )),
+                // counts keep their own line under it. The column gets its
+                // width from a full-width row, so the title is measured at
+                // the width it wraps in (a width taken from the centred
+                // column itself measured it one line short).
+                div().w_full().flex_none().flex().justify_center().child(
+                    div()
+                        .w(px(IDLE_TITLE_W))
+                        .min_w_0()
+                        .flex_shrink()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .text_color(c(TEXT_3))
+                        .child(
+                            div()
+                                .w_full()
+                                .text_center()
+                                .text_size(px(13.0))
+                                .line_height(px(19.0))
+                                .child(ws.title()),
+                        )
+                        .child(
+                            div().w_full().flex().justify_center().child(ui::probe(
+                                div().flex_none().child(ui::mono(count, 10.0).text_color(c(TEXT_4))),
+                                ui::Probe::Clip,
+                                "idle-count",
+                            )),
+                        ),
+                ),
             )
             .child(ui::probe(
                 div().flex_none(),

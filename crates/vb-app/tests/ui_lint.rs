@@ -2308,8 +2308,8 @@ fn threshold_details_open_and_take_typing() {
         } else {
             problems.push(format!("{ctx}: the threshold number cannot be typed"));
         }
-        // FIXED brings its ends.
-        if let Some(b) = d.button("range-1").map(|p| p.b) {
+        // FIXED brings its ends (the atlas list above can push it down).
+        if let Some(b) = into_view(&app, "range-1").button("range-1").map(|p| p.b) {
             let (x, y) = b.centre();
             d = app.after(|a| {
                 a.click(x, y);
@@ -2323,7 +2323,7 @@ fn threshold_details_open_and_take_typing() {
         }
         // MAP (board ColorMaps 01 B): ⋯ opens the list, + NEW the editor.
         let click = |app: &App, id: &str| -> Option<Dump> {
-            let b = app.settle().button(id).map(|p| p.b)?;
+            let b = into_view(app, id).button(id).map(|p| p.b)?;
             let (x, y) = b.centre();
             Some(app.after(|a| {
                 a.click(x, y);
@@ -2571,7 +2571,7 @@ fn a_bids_folder_and_a_4d_run() {
         // The segmentation dropdown under the open image (Picks 01):
         // candidates, LOAD and NEW; no "none" row.
         open_subs(&app);
-        if let Some(b) = app.settle().button("seg-pick").map(|p| p.b) {
+        if let Some(b) = into_view(&app, "seg-pick").button("seg-pick").map(|p| p.b) {
             let (x, y) = b.centre();
             let m = app.after(|a| {
                 a.click(x, y);
@@ -2585,7 +2585,7 @@ fn a_bids_folder_and_a_4d_run() {
             }
             // The first candidate loads it: the row's FILL / LINE / OFF
             // word shows only once one is loaded (SubRows 01 A).
-            let (x, y) = m.button("seg-0").map_or((x, y), |p| p.b.centre());
+            let (x, y) = into_view(&app, "seg-0").button("seg-0").map_or((x, y), |p| p.b.centre());
             app.after(|a| {
                 a.click(x, y);
                 a.rest();
@@ -4401,10 +4401,34 @@ fn depth_profile_on_the_cortex_page() {
         // Under load the layers may still be computing: wait for the
         // block to come.
         let mut d = d;
-        // Under a full parallel run the layers can take a while.
-        for _ in 0..90 {
-            if d.of("Region").any(|p| p.id == "depth-plot") || d.button("depth-r5").is_some() {
+        // Under a full parallel run the Y pressed at the start can be lost:
+        // the switch on the page then still says off.
+        if let Some(b) = d.button("layers-off").map(|p| p.b) {
+            let (x, y) = b.centre();
+            d = app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            });
+        }
+        // Under a full parallel run the layers can take a while, and the
+        // first click can land while the frames still glide (the
+        // crosshair then misses the cortex): aim again now and then.
+        let waited = Instant::now();
+        for i in 0.. {
+            if d.of("Region").any(|p| p.id == "depth-plot")
+                || d.button("depth-r5").is_some()
+                || waited.elapsed() > Duration::from_secs(180)
+            {
                 break;
+            }
+            if i % 30 == 29
+                && let Some(f) = frame0(&d)
+            {
+                let (cx_, cy_) = f.centre();
+                app.after(|a| {
+                    a.click(cx_ - 0.215 * f.w, cy_);
+                    a.rest();
+                });
             }
             d = app.after(|a| a.rest());
         }
@@ -5325,7 +5349,13 @@ fn a_folder_opened_the_first_time_waits() {
             problems.push(format!("{ctx}: the folder did not open idle"));
             continue;
         }
+        // The idle panel comes in moving: measure it at rest.
+        let mut d = app.settle();
         problems.extend(lint(&d, &format!("{ctx} · idle")));
+        if let Some(g) = std::env::var_os("VB_GALLERY").map(PathBuf::from) {
+            std::fs::create_dir_all(&g).unwrap();
+            app.capture().save_png(g.join(format!("idle-{}x{}-{lang}.png", size.0, size.1))).unwrap();
+        }
         // A long title wraps above its counts; the dots keep under them.
         let count = d.of("Clip").find(|p| p.id == "idle-count").map(|p| p.b);
         let dots = d.panels().find(|p| p.id == "idle-dots").map(|p| p.b);
@@ -5369,6 +5399,276 @@ fn a_folder_opened_the_first_time_waits() {
             problems.push(format!("{ctx}: no card for the file under the pointer"));
         }
         problems.extend(lint(&h, &format!("{ctx} · card")));
+    }
+    report(problems);
+}
+
+/// A fake installed ffs for the compute window: an environment that only
+/// has to exist, an empty PROC table and a few real-shaped commands for
+/// TOOLS (board ComputeTools). Nothing runs.
+fn fake_ffs(run: &Path) -> PathBuf {
+    let commit = "84518c8f25575718cbb864d513272af984e201db";
+    let data = run.join("data");
+    let compute = data.join("compute");
+    let bin = compute.join("envs").join(commit).join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("ffs_autoproc"), "").unwrap();
+    std::fs::create_dir_all(compute.join("schemas")).unwrap();
+    std::fs::write(
+        compute.join("schemas").join(format!("{commit}.json")),
+        format!(r#"{{"commit": "{commit}", "groups": [], "recipes": {{}}}}"#),
+    )
+    .unwrap();
+    let opt = |flag: &str, kind: &str, choices: &[&str], help: &str| {
+        serde_json::json!({
+            "dest": flag.trim_start_matches('-').replace('-', "_"),
+            "flags": [flag], "kind": kind, "choices": choices,
+            "default": serde_json::Value::Null, "help": help,
+        })
+    };
+    let many = |n: usize| -> Vec<serde_json::Value> {
+        (0..n).map(|i| opt(&format!("-knob_with_a_long_name_{i}"), "float", &[], "A knob.")).collect()
+    };
+    let tool = |name: &str, about: &str, groups: Vec<(&str, Vec<serde_json::Value>)>| {
+        serde_json::json!({
+            "name": name, "about": about,
+            "groups": groups.into_iter().map(|(t, o)| serde_json::json!({"title": t, "options": o})).collect::<Vec<_>>(),
+        })
+    };
+    let io = |extra: Vec<serde_json::Value>| {
+        let mut v = vec![
+            opt("-input", "list", &[], "4D timeseries"),
+            opt("-prefix", "text", &[], "Output prefix"),
+            opt("-mask", "text", &[], "Mask"),
+            opt("-device", "text", &[], "Device"),
+        ];
+        v.extend(extra);
+        v
+    };
+    let tools = serde_json::json!({
+        "commit": commit,
+        "tools": [
+            tool("moco", "GPU-accelerated motion correction for fMRI timeseries (inspired by 3dvolreg)", vec![
+                ("Input/output", io(vec![opt("-TR", "float", &[], "TR")])),
+                ("Method", vec![
+                    opt("-cost", "choice", &["wls", "lpa", "quad"], "Cost function"),
+                    opt("-final", "choice", &["linear", "cubic", "quintic", "heptic", "wsinc5", "fourier"], "Final interpolation"),
+                    opt("-fast", "flag", &[], "Faster"),
+                ]),
+                ("Method details", many(14)),
+            ]),
+            tool("locomoco", "Residual non-linear (PE-axis) motion correction via GPU optical flow, with a very long first sentence that runs on.", vec![("Options", io(many(20)))]),
+            tool("util_outcount", "Per-TR fraction of outlier voxels (AFNI 3dToutcount -automask -fraction), GPU.", vec![
+                ("Options", io(vec![opt("-qthr", "float", &[], "q threshold"), opt("-count", "flag", &[], "Counts")])),
+            ]),
+            tool("nordic", "NORDIC-style denoising for magnitude-only or complex fMRI data.", vec![
+                ("Input/output", vec![opt("-input-magn", "list", &[], "Magnitude"), opt("-prefix", "text", &[], "Prefix")]),
+                ("Algorithm", vec![
+                    opt("-magnitude-only", "flag", &[], "Magnitude only"),
+                    opt("-retain-dof", "float", &[], "Retain DOF"),
+                    opt("-temporal-phase", "choice", &["0", "1", "2", "3"], "Temporal phase"),
+                ]),
+            ]),
+            tool("sauna", "SAUNA: Signal-Adaptive Unbiased Noise Attenuation.", vec![("Options", io(vec![]))]),
+            tool("reml", "ffs_reml - Fast GPU-accelerated ARMA(1,1) GLM fitting", vec![
+                ("Required arguments", vec![opt("-input", "list", &[], "Input")]),
+                ("Statistics", vec![opt("-tout", "flag", &[], "t"), opt("-fout", "flag", &[], "F"), opt("-Rbuck", "text", &[], "Bucket")]),
+                ("Onsets", vec![
+                    opt("-events", "list", &[], "events.tsv"),
+                    opt("-contrasts", "list", &[], "Contrasts"),
+                    opt("-hrf_model", "text", &[], "HRF model"),
+                    opt("-tr", "float", &[], "TR"),
+                ]),
+            ]),
+            tool("group", "ffs_group — group-level tests on one map per subject (3dttest++).", vec![
+                ("Inputs", vec![opt("-setA", "list", &[], "Set A"), opt("-paired", "flag", &[], "Paired")]),
+                ("Model", vec![opt("-model", "choice", &["ols", "mema"], "Model")]),
+            ]),
+            tool("util_3dmath", "Voxelwise math over one or more datasets.", vec![("Options", io(vec![]))]),
+        ],
+    });
+    std::fs::write(
+        compute.join("schemas").join(format!("{commit}-tools.json")),
+        serde_json::to_string(&tools).unwrap(),
+    )
+    .unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    std::fs::write(
+        run.join("config").join("compute.json"),
+        format!(r#"{{"enabled": true, "current": "{commit}", "last_check": {now}}}"#),
+    )
+    .unwrap();
+    data
+}
+
+#[test]
+fn compute_tools_pages() {
+    if !enabled() {
+        return;
+    }
+    use vb_core::{Affine, Dims, Volume};
+    let dir = scratch("tools");
+    let root = dir.join("ds-tools");
+    let func = root.join("sub-01/func");
+    std::fs::create_dir_all(&func).unwrap();
+    std::fs::write(root.join("dataset_description.json"), r#"{"Name": "tools", "BIDSVersion": "1.8.0"}"#).unwrap();
+    let dims = Dims([24, 24, 12]);
+    let frames: Vec<Volume<f32>> = (0..20)
+        .map(|t| Volume {
+            dims,
+            affine: Affine::IDENTITY,
+            data: (0..dims.len()).map(|i| 900.0 + ((i * 7 + t * 13) % 40) as f32).collect(),
+        })
+        .collect();
+    let bold = func.join("sub-01_task-loc_run-1_bold.nii.gz");
+    vb_core::nifti::write_series(&bold, &frames, 2.0).unwrap();
+    std::fs::write(func.join("sub-01_task-loc_run-1_events.tsv"), "onset\tduration\ttrial_type\n4\t8\tface\n").unwrap();
+    let gallery = std::env::var_os("VB_GALLERY").map(PathBuf::from);
+    let mut problems = Vec::new();
+    for (size, lang) in sizes([(1440, 900), (1024, 700)])
+        .into_iter()
+        .flat_map(|s| LANGS.map(|l| (s, l)))
+    {
+        let run = scratch_lang(&format!("tools-{}x{}", size.0, size.1), lang);
+        let data = fake_ffs(&run);
+        let app = App::launch_env(size, &[bold.to_str().unwrap()], &run, &[("VOXELBASE_DATA", data.to_str().unwrap())]);
+        let ctx = format!("tools {}x{} {lang}", size.0, size.1);
+        let save = |app: &App, name: &str| {
+            if let Some(g) = &gallery {
+                std::fs::create_dir_all(g).unwrap();
+                app.capture()
+                    .save_png(g.join(format!("{name}-{}x{}-{lang}.png", size.0, size.1)))
+                    .unwrap();
+            }
+        };
+        // Where it is now, at rest: the window may still be coming in.
+        let click = |d: &Dump, id: &str| -> Option<Dump> {
+            d.button(id)?;
+            let (x, y) = app.settle().button(id)?.b.centre();
+            Some(app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            }))
+        };
+        let mut d = app.settle();
+        for _ in 0..30 {
+            if d.button("page-11").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        d = app.after(|a| {
+            a.key("ctrl+shift+c");
+            a.rest();
+        });
+        for _ in 0..20 {
+            if d.button("tools-row-moco").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        if d.button("tools-verb-clean").is_none() || d.button("tools-row-moco").is_none() {
+            problems.push(format!("{ctx}: no CLEAN list in the compute window"));
+            continue;
+        }
+        if d.button("tools-verb-proc").is_some() {
+            problems.push(format!("{ctx}: PROC on the verb row while following the file"));
+        }
+        problems.extend(lint(&d, &format!("{ctx} · clean")));
+        save(&app, "tools-clean");
+        // A group unfolds in place (01 A).
+        match click(&d, "tools-group-clean-motion") {
+            Some(n) => {
+                d = n;
+                if d.button("tools-row-locomoco").is_none() {
+                    problems.push(format!("{ctx}: MOTION did not unfold"));
+                }
+                problems.extend(lint(&d, &format!("{ctx} · motion group")));
+                save(&app, "tools-group");
+            }
+            None => {
+                problems.push(format!("{ctx}: no MOTION group"));
+                d = app.settle();
+            }
+        }
+        // MOCO's card: READ, the rows that stay, MORE, CMD, RUN (02).
+        match click(&d, "tools-row-moco") {
+            Some(n) => d = n,
+            None => {
+                problems.push(format!("{ctx}: no MOCO row"));
+                continue;
+            }
+        }
+        for id in ["tools-back", "tools-opt-cost-lpa", "tools-more", "tools-cmd", "tools-run"] {
+            if d.button(id).is_none() {
+                problems.push(format!("{ctx}: no {id} on the MOCO card"));
+            }
+        }
+        problems.extend(lint(&d, &format!("{ctx} · moco card")));
+        save(&app, "tools-moco");
+        if let Some(n) = click(&d, "tools-opt-cost-lpa") {
+            d = n;
+            problems.extend(lint(&d, &format!("{ctx} · cost changed")));
+        }
+        if let Some(n) = click(&d, "tools-more") {
+            d = into_view(&app, "tools-run");
+            let _ = n;
+            problems.extend(lint(&d, &format!("{ctx} · more")));
+            save(&app, "tools-more");
+        }
+        d = app.after(|a| {
+            a.wheel_up(size.0 as f32 - 300.0, 300.0, 20);
+            a.rest();
+        });
+        // A small tool lists every option (under twelve).
+        if let Some(n) = click(&d, "tools-back") {
+            d = n;
+        }
+        if let Some(n) = click(&d, "tools-row-util_outcount").or_else(|| {
+            let d = click(&app.settle(), "tools-group-clean-motion")?;
+            click(&d, "tools-row-util_outcount")
+        }) {
+            d = n;
+            if d.button("tools-opt-qthr").is_none() {
+                problems.push(format!("{ctx}: OUTCOUNT's options are not listed"));
+            }
+            problems.extend(lint(&d, &format!("{ctx} · outcount card")));
+            save(&app, "tools-outcount");
+            if let Some(n) = click(&d, "tools-back") {
+                d = n;
+            }
+        }
+        // FIT: GLM lit (the run has events.tsv).
+        if let Some(n) = click(&d, "tools-verb-fit") {
+            d = n;
+            problems.extend(lint(&d, &format!("{ctx} · fit")));
+            save(&app, "tools-fit");
+        }
+        // The subject scope brings PROC in front (ComputeOpen 04).
+        if let Some(n) = click(&d, "tools-scope") {
+            d = n;
+            problems.extend(lint(&d, &format!("{ctx} · scope open")));
+            save(&app, "tools-scope");
+            if let Some(n) = click(&d, "tools-scope-subject") {
+                d = n;
+                if d.button("tools-verb-proc").is_none() {
+                    problems.push(format!("{ctx}: no PROC for the subject scope"));
+                }
+                if let Some(n) = click(&d, "tools-verb-test") {
+                    d = n;
+                    problems.extend(lint(&d, &format!("{ctx} · test dimmed")));
+                    save(&app, "tools-test");
+                }
+                if let Some(n) = click(&d, "tools-verb-proc") {
+                    d = n;
+                    problems.extend(lint(&d, &format!("{ctx} · proc")));
+                    save(&app, "tools-proc");
+                }
+            }
+        } else {
+            problems.push(format!("{ctx}: no scope row"));
+        }
+        drop(app);
     }
     report(problems);
 }

@@ -296,6 +296,7 @@ impl VoxelBase {
             .child(
                 self.menu_control("wm-atlases", cx)
                     .h(px(30.0))
+                    .pr(px(4.0))
                     .flex()
                     .items_center()
                     .gap(px(10.0))

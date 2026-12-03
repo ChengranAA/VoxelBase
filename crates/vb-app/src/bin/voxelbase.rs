@@ -13,6 +13,8 @@ mod chrome;
 mod clock;
 #[path = "voxelbase/compact.rs"]
 mod compact;
+#[path = "voxelbase/compute_tools_ui.rs"]
+mod compute_tools_ui;
 #[path = "voxelbase/compute_ui.rs"]
 mod compute_ui;
 #[path = "voxelbase/idle_column.rs"]
@@ -4456,7 +4458,13 @@ impl VoxelBase {
                     .gap(px(10.0))
                     .text_size(px(13.0))
                     .child(
-                        ui::switch("layers", shown).on_click(Self::act(cx, |v| v.toggle_layers())),
+                        // The probe says which way it is (the UI lint
+                        // turns it on when a key was lost).
+                        ui::probe_button(
+                            ui::switch("layers", shown),
+                            if shown { "layers-on" } else { "layers-off" },
+                        )
+                        .on_click(Self::act(cx, |v| v.toggle_layers())),
                     )
                     .child(self.tr("显示分层", "Show layers"))
                     .child(div().flex_1())

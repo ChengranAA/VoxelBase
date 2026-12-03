@@ -16,6 +16,7 @@ pub mod env;
 pub mod proc_toml;
 pub mod run;
 pub mod schema;
+pub mod tools;
 pub mod worker;
 
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,10 @@ pub struct Settings {
     pub last_check: u64,
     /// The newest commit seen at that look, when it is not `current`.
     pub newer: Option<String>,
+    /// TOOLS groups unfolded, per folder (ComputeTools 01 A: "展开的组记在
+    /// 这个文件夹里").
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tool_groups: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Settings {

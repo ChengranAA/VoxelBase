@@ -1058,6 +1058,7 @@ impl VoxelBase {
         let key = if open { "REGION ▴" } else { "REGION" };
         let row = ui::hit("readout-region")
             .h(px(REGION_H * row_k.min(1.0)))
+            .pr(px(4.0))
             .flex()
             .items_center()
             .gap(px(8.0))

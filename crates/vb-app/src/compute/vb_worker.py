@@ -13,9 +13,11 @@ its own install record.
 
   schema   the ffs_autoproc option table, the recipes and the installed commit
   parse    a command line (a JSON list) -> the options it sets
+  tools    every other ffs_ command: its first help line and option table
 """
 
 import argparse
+import contextlib
 import json
 import sys
 
@@ -102,6 +104,99 @@ def schema():
     }
 
 
+class _Got(Exception):
+    def __init__(self, parser):
+        super().__init__("parser")
+        self.parser = parser
+
+
+def _options(p):
+    groups = []
+    for group in p._action_groups:
+        options = []
+        for a in group._group_actions:
+            if isinstance(a, argparse._HelpAction) or not a.option_strings:
+                continue
+            options.append(
+                {
+                    "dest": a.dest,
+                    "flags": list(a.option_strings),
+                    "kind": _kind(a),
+                    "store_false": isinstance(a, argparse._StoreFalseAction),
+                    "choices": [str(c) for c in a.choices] if a.choices else [],
+                    "default": _plain(a.default),
+                    "help": (a.help or "").replace("%%", "%"),
+                    "required": bool(a.required),
+                }
+            )
+        if options:
+            groups.append({"title": group.title or "", "options": options})
+    return groups
+
+
+def tools():
+    """Every ffs_ command but autoproc: its first help line and its option
+    table. Each command's main() is called with its parser's parsing
+    replaced, so the parser is caught before anything runs."""
+    from importlib import metadata
+
+    def caught(self, *args, **kwargs):
+        raise _Got(self)
+
+    saved = (argparse.ArgumentParser.parse_known_args, argparse.ArgumentParser.parse_args)
+    argparse.ArgumentParser.parse_known_args = caught
+    argparse.ArgumentParser.parse_args = caught
+    ffs_parser = None
+    try:
+        from fastfuncstuff.cli_help import FfsArgumentParser as ffs_parser
+
+        ffs_saved = ffs_parser.__dict__.get("parse_known_args")
+        ffs_parser.parse_known_args = caught
+    except Exception:  # noqa: BLE001 - older ffs
+        ffs_saved = None
+    out = []
+    argv0 = sys.argv
+    try:
+        points = [
+            e
+            for e in metadata.entry_points(group="console_scripts")
+            if e.name.startswith("ffs_") and e.name != "ffs_autoproc"
+        ]
+        for e in sorted(points, key=lambda e: e.name):
+            entry = {"name": e.name, "about": "", "groups": []}
+            try:
+                main = e.load()
+                # "-h": commands that print their usage when called bare
+                # get past that check; the parsing is caught before -h
+                # is read.
+                sys.argv = [e.name, "-h"]
+                # What a command prints goes to stderr: stdout carries
+                # only the answer.
+                with contextlib.redirect_stdout(sys.stderr):
+                    try:
+                        main(["-h"])
+                    except TypeError:
+                        main()
+                entry["error"] = "no parser"
+            except _Got as got:
+                p = got.parser
+                about = (p.description or "").strip()
+                entry["about"] = about.split("\n\n")[0].replace("\n", " ").strip()
+                entry["groups"] = _options(p)
+            except BaseException as exc:  # noqa: BLE001 - SystemExit included
+                entry["error"] = f"{type(exc).__name__}: {exc}"
+            out.append(entry)
+    finally:
+        sys.argv = argv0
+        argparse.ArgumentParser.parse_known_args, argparse.ArgumentParser.parse_args = saved
+        if ffs_parser is not None:
+            if ffs_saved is not None:
+                ffs_parser.parse_known_args = ffs_saved
+            else:
+                del ffs_parser.parse_known_args
+    return {**_commit(), "tools": out}
+
+
 def parse(argv):
     p = _parser()
     for a in p._actions:
@@ -130,6 +225,8 @@ def answer(req, given):
             return schema()
         if req == "parse":
             return parse(given)
+        if req == "tools":
+            return tools()
         return {"error": f"unknown request {req}"}
     except Exception as exc:  # noqa: BLE001 - the caller shows it verbatim
         return {"error": f"{type(exc).__name__}: {exc}"}

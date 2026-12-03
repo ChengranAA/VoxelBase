@@ -234,7 +234,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | Server · 服务器 | 第二版：一个核心两种跑法——A 本机分享（FOLLOW 跟着看 / TOGETHER 一起改）、B 实验室服务器（可带走、离线）；断开时各自怎样、四个决定、分阶段 S0–S5（§7.29）。第一版（只有实验室服务器）被用户补充后取代 | 已认可（C·A·A·B） |
 | Share · S1 本机分享的界面 | 01 从 04 页开始分享（就地展开：SCOPE / RIGHTS / KEEP / ADMIT）；02 Glyph 八种状态（SHARING · n、FOLLOW 陈、脱离、敲门红点、断线、分享者离开）；03 起始页 NEARBY；04 有人敲门 A/B；05 跟随时 A/B；06 04 页成员表（分享者 / 同事）；07 结束与离开；三个待决（§7.29） | 待确认 |
 | MeshAlone · 单独打开网格 | 01 打开后看见什么（A 3D 整页、切片按需只画交线 / B 照常 1+3 / C 先问一张影像）；02 之后来了影像（A 拖进来垫在下面、网格成为图层 / B 旁边有影像时一行提示 / C 换文档）；03 多个网格（A 一份文档装多个 / B 一个一份 / C 自动带上另一半球）；04 入口与读数（打开对话框、拖入、最近 MESH、导航器、命令行；读数写顶点编号、RAS、图的值） | 用户定（2026-12-01）：01 A、02 A（另加：LAYERS 页里能换掉或拿走垫着的影像）、03 A；已实现（§7.32） |
-| ComputeWindow · ComputeFloat · ComputeAutoproc · ComputeCoexist · ComputeOpen · ComputeMenu · ComputeDetect · ComputeSubjects · ComputeToml · ComputeNotBids · ComputeLatest · 外置计算单元（ffs_autoproc） | 用户 2026-12-02 起：软件带一个外置的计算单元，用 uv 装 fastfuncstuff，跑 ffs_autoproc，只做等待和计时（不做进度条）。计算是独立的悬浮窗（左边看、右边算），从右栏 COMPUTE 页签进，算时白点呼吸；菜单里可全局停用、停用后可删计算环境；proc 检测、选被试、proc.toml 记版本、不合 BIDS 时怎么说、界面跟着 ffs 版本（三级：精选 / 由 argparse 生成 / 原样 `_opts`）；脚本只读，外部改过会记下并照改过的跑。设计时在单独的画布 https://claude.ai/artifact/E5jS6nA89KT28BXXCE2rWK 上，35 问全按推荐定（§7.50） | 已实现 PROC，PROC 的缺口已补（2026-12-03，已提交）；TOOLS 页画板 ComputeTools 已定（①–⑥ 全按推荐，2026-12-03），待实现 |
+| ComputeWindow · ComputeFloat · ComputeAutoproc · ComputeCoexist · ComputeOpen · ComputeMenu · ComputeDetect · ComputeSubjects · ComputeToml · ComputeNotBids · ComputeLatest · 外置计算单元（ffs_autoproc） | 用户 2026-12-02 起：软件带一个外置的计算单元，用 uv 装 fastfuncstuff，跑 ffs_autoproc，只做等待和计时（不做进度条）。计算是独立的悬浮窗（左边看、右边算），从右栏 COMPUTE 页签进，算时白点呼吸；菜单里可全局停用、停用后可删计算环境；proc 检测、选被试、proc.toml 记版本、不合 BIDS 时怎么说、界面跟着 ffs 版本（三级：精选 / 由 argparse 生成 / 原样 `_opts`）；脚本只读，外部改过会记下并照改过的跑。设计时在单独的画布 https://claude.ai/artifact/E5jS6nA89KT28BXXCE2rWK 上，35 问全按推荐定（§7.50） | 已实现 PROC，PROC 的缺口已补（2026-12-03，已提交）；TOOLS 页画板 ComputeTools 已定（①–⑥ 全按推荐，2026-12-03），第一批已实现（§7.50 “TOOLS 第一批”），已提交，UI lint 已过 |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -1203,6 +1203,13 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - 浮窗进场（ComputeFloat 02）：只动宽度，从右边缘长出来，左边缘在动；内容始终按 400 排好，被边裁掉；展开 ½ 拍 SETTLE，后半段内容淡入；收起 ¼ 拍 LEAVE，内容前半段先走，宽度跟着收；动画中再点就从终点反向；减少动态效果时直接到终点。ComputeClose 的“往右退 16 px、淡出”被它取代。
 - **细轨上的用时**（用户 2026-12-03 定）：在算时用时一直在细轨最下面，有影像、Idle、计算窗口开着都显示；细轨排读数时先给它留位置（`compute_rail_h`）。已实现，未提交。
 - **右栏的 Idle 模式**（画板 ColumnIdle 第二版；用户 2026-12-03 定 ① B + C，其余按推荐；已实现，未提交，未在 App 里看过）：打开了文件夹、没有影像（Idle 或第一张影像加载中）且计算启用时，右栏照样在（`idle_column.rs`）。信息栏上半张是文件夹卡（folder · bids、名字、被试与影像数、saves to），下半张十字线读数是 0.4 的“-”骨架；页签都在，LAYERS / TOOL / 3D / NOTES / COLLAB / FILE 暗到 0.3、点不动、提示“打开一张影像后可用”，COMPUTE 照常。收起时细轨竖写文件夹名（暗）和影像数，用时在最下面。打开第一张影像时页签依次亮起（每个晚 1/8 拍，一拍），读数从 0.4 亮到 1；回到 Idle 时倒着暗下去。计算停用时 Idle 没有右栏，和以前一样。Idle 时 ⌘⇧C 和计算窗口都能用。**没做**：信息栏文字的上下交换（直接换），开始页 ⌘K 里“计算窗口”变暗写原因。ComputeIdle 01 和 RailIdle（已删）被它取代。
+- **TOOLS 第一批**（画板 ComputeTools ①–⑥ 全按推荐；用户 2026-12-03“开始跟进 compute module”；已实现，已提交，UI lint 已过，未在 App 里看过）：
+  - 读命令表：`vb_worker.py tools` 把每个 `ffs_` 命令的 main() 调一次，在解析参数之前把 argparse 的解析器截住（`-h` 让“没参数就打印用法”的命令也走到解析），读出第一句说明和选项表；命令自己打印的东西改道到 stderr。装着的 84518c8 里 94 个命令全读得出（design_spec 只有位置参数，0 个选项），约 20 秒，按 commit 存成 `schemas/<commit>-tools.json`。
+  - `vb_app::compute::tools`：00 的分法（五个动词 + ⋯，17 组，81 个命令；14 个不列；装着的 ffs 新出的命令进 ⋯ UTIL）、02 的十个精选（字、中英文名、DECIDE 的选项、主输入和结果写到哪个选项）、03 只认九个通用名字替你填（-input / -prefix / -mask / -tr|-TR / -events / -device auto；-verb、-quiet 不填，固定为 ffs 默认）、04 按左边是什么让动词和精选变暗、05 A 设置进 `code/voxelbase/tools/<命令>.toml`（不是 BIDS 时 `voxelbase-ffs/tools/`），结果进 `derivatives/voxelbase-ffs/tools/<被试|group>/<命令>-NN/`（每次新编号）、`vb_tool.json` 记命令行、ffs、用时、状态和第一行错误；CMD 能改，改了读回成行，不认识的参数原样留着。
+  - 界面（`bin/voxelbase/compute_tools_ui.rs`）：对象行（被试、文件名、FOLLOW ⌄；点开就地三行：这个文件 / 这个被试 / 整个数据集；左边没有影像时是数据集）；动词行（范围是被试或数据集时 PROC 在最前；用不了的动词 0.35，选中时下面一行写原因）；动词下精选在前，其余按组折起，组名后写个数，展开的组按文件夹记在 compute.json；卡：头（‹、字、中文名、命令名）、没有精选的写 --help 第一句、READ 一行淡字、DECIDE 行（精选的选项；没有精选的不到 12 个选项全列）、MORE · n 按 --help 的组展开、CMD、上次用时 + RUN。RUNS（06）：在跑的呼吸点和用时（可停）、排队的空心点写“上次 x”（可 ×）、本次结束的 DONE / FAILED（错误原文）/ STOPPED 和“输出 ›”。一次只跑一个：工具在跑时 PROC 的 RUN 排在后面，PROC 跑完接着跑工具。结果里的影像在左边还是那张图时叠成图层。
+  - **没做**：结果的 NEW 标记；MOCO 的结果换到左边、头动进时间抽屉、HRF 曲线进抽屉等“结果怎么回来”的专门做法（现在一律叠成图层）；GLM 的 CONTRASTS 设计表；SEGMENT 问 TPM 放在哪；掩模来自 PROC（`-mask` 现在不填）；拖动排队顺序；被试范围下按被试逐个排队、数据集范围的 GROUP 自动凑 -setA；⌘K 搜工具。
+  - 发现：这台 Mac 上 `ffs_moco` 在干净环境里也会因两份 libomp 直接退出（OMP Error #15），是 ffs 依赖的问题；VoxelBase 没有替它设 `KMP_DUPLICATE_LIB_OK`（ffs 自己的提示说可能算错），错误原文会出现在 RUNS 里。`ffs_util_outcount` 用卡上生成的命令能跑通。
+  - 测试：`compute::tools` 5 个单元测试；UI lint 加了 `compute_tools_pages`（假的 ffs 环境 + 8 个命令的表：CLEAN 列表、展开组、MOCO 卡、MORE、OUTCOUNT 卡、FIT、对象行、被试范围下的 TEST 和 PROC，两种尺寸两种语言），还没跑。
 - **收起计算窗口**（画板 ComputeClose；用户定 ① C，②③ 按推荐；已实现，未提交）：窗口左边缘中间五个点的把手（和右栏收起同一个做法，指着亮），点它收起；不在输入时 Esc 收起；点窗口外面不收；点标题收起已去掉。收起是进场的倒放（后改成 ComputeFloat 02 的做法，见下面“补 PROC 的缺口”）。
 
 ### 7.51 浏览和工作区分开（画板 BrowseKeep，2026-12-03；用户“开始实现”；已实现，已提交，未跑测试和 UI lint，第二轮改动未在 App 里看过）
@@ -1241,4 +1248,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - `every_state_at_every_size` 换成 `the_phantom_window_zh` / `_en`：每种语言开一次体模窗口，依次改到五种尺寸各扫一遍。中文那个窗口接着做原来三个单独测试的检查：半屏（`macos_half_tile_size_keeps_the_workspace`）、缩放按钮不动（`zoom_controls_stay_put`）、按钮都有反应、开关按两下复原（`buttons_answer_and_toggles_come_back`）。这三个现在是普通函数。
   - `busy_states`、`the_start_screen` 也改成每种语言一个窗口。小启动窗口（`a_small_start_window_keeps_its_open_buttons`）接在中文的启动页窗口里做。
   - 这几项合起来原来开 23 次应用，现在 6 次。其余测试一次开一个文件夹、做一串操作，换尺寸要从头来，没合。
-- 改完只 build 和 clippy 过，没跑 lint。
+- 已提交（2684374）；lint 已跑，见下。
+- **第一次完整跑新 lint**（2026-12-03）：`--motion` 4 个都过；`--all` 先有 9 个没过，都修了，现在 24 个全过。
+  - 界面：顶栏 SAVE 宽了 4 px（字离右边框不到 10 px）；ATLAS 的 GET 改成 20 高、两边 10 px；工作区菜单“图谱 ›”和读数卡 REGION 行右边留 4 px；THRESHOLD 字宽 64 → 88（字、红点、▸ 原来挤出去盖到点条上）；Idle 面板的长标题按一行量高、计数压在点阵下面，改成标题列从整行拿宽度；计算窗口的滚动区标成 Scroll；TOOLS 的动词、链接、对象行、组行、工具行可点的地方两边各多 4 px（负边距抵掉，位置不变）；选项名比 128 px 长时单独占一行；CMD 框加了探针；分层开关的探针带状态（`layers-on` / `layers-off`）。
+  - 测试：ATLAS 列表把 THRESHOLD、MAP、SEG 行推到下面，测试先滚到看得见再点；Idle 等面板停下再量；DEPTH 等 3 分钟、中途重新点皮层，开关是关的就点开（满负荷时开头的 Y 会丢）；TOOLS 测试点之前先等窗口停稳。

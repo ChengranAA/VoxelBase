@@ -889,8 +889,8 @@ impl VoxelBase {
                     .into_any_element()
             } else {
                 ui::hit(SharedId(format!("get-{place}-{key}")))
-                    .px(px(6.0))
-                    .h(px(18.0))
+                    .px(px(10.0))
+                    .h(px(20.0))
                     .flex()
                     .flex_none()
                     .items_center()

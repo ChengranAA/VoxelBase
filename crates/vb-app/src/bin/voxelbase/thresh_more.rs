@@ -122,7 +122,11 @@ impl VoxelBase {
         let marked = !self.changed_rows().is_empty();
         ui::probe_button(div(), "thr-more")
             .id("thr-more")
-            .w(px(64.0))
+            // Room for the word, the red dot and ▸, with 4 px to click in
+            // on either side; the margin keeps the word on the labels' line.
+            .w(px(88.0))
+            .ml(px(-4.0))
+            .px(px(4.0))
             .flex_none()
             .flex()
             .items_center()

@@ -174,9 +174,22 @@ impl Handle {
     pub fn stopped(&self) -> bool {
         self.1.load(std::sync::atomic::Ordering::SeqCst)
     }
+
+    /// Keep `child` so [`Handle::stop`] reaches it.
+    pub fn hold(&self, child: Child) {
+        if let Ok(mut g) = self.0.lock() {
+            *g = Some(child);
+        }
+    }
+
+    /// Wait for the held process; true when it ended well.
+    pub fn wait(&self) -> bool {
+        let child = self.0.lock().ok().and_then(|mut g| g.take());
+        child.and_then(|mut c| c.wait().ok()).is_some_and(|s| s.success())
+    }
 }
 
-fn first_error(out: &str) -> Option<String> {
+pub fn first_error(out: &str) -> Option<String> {
     out.lines()
         .find(|l| {
             let t = l.trim_start();

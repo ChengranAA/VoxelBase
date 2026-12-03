@@ -29,6 +29,10 @@ pub(crate) enum Edit {
     Import,
     /// A missing sidecar field's value (NotBids 03).
     Fill(String),
+    /// A tool's option (ComputeTools 02): the command and the flag.
+    ToolOpt(String, String),
+    /// A tool's whole command line (02: CMD is the truth).
+    ToolCmd,
 }
 
 /// A subject's progress dot in FILES (Subjects L3): hollow, breathing
@@ -74,8 +78,8 @@ pub(crate) struct Compute {
     /// The last failure, verbatim (install, read, import).
     error: Option<String>,
     /// The folder the check is for, and what it found.
-    folder: Option<PathBuf>,
-    check: Option<bids::Check>,
+    pub(crate) folder: Option<PathBuf>,
+    pub(crate) check: Option<bids::Check>,
     proc: Option<ProcToml>,
     selected: BTreeSet<String>,
     /// Where a ⇧ click's run of subjects starts (Subjects 01).
@@ -118,6 +122,8 @@ pub(crate) struct Compute {
     /// The grip on the window's left edge lit under the pointer
     /// (ComputeClose ① C).
     handle: Option<rows::Fold>,
+    /// The TOOLS page (ComputeTools).
+    pub tools: super::compute_tools_ui::ToolsUi,
 }
 
 impl Compute {
@@ -129,12 +135,13 @@ impl Compute {
         }
     }
 
+    /// PROC or a tool is running (one at a time, ComputeTools 06).
     pub(crate) fn running(&self) -> bool {
-        self.running.is_some()
+        self.running.is_some() || self.tools.running()
     }
 
     /// The ffs this window works with: the pinned one, else the current.
-    fn commit(&self) -> Option<String> {
+    pub(crate) fn commit(&self) -> Option<String> {
         self.pinned
             .clone()
             .or_else(|| self.settings.current.clone())
@@ -142,6 +149,9 @@ impl Compute {
 
     /// Seconds the current run has been going.
     fn run_secs(&self) -> Option<f64> {
+        if let Some(s) = self.tools.run_secs() {
+            return Some(s);
+        }
         let r = self.running.as_ref()?;
         Some(r.subject.as_ref().map_or(0.0, |(_, t)| t.elapsed().as_secs_f64()))
     }
@@ -154,6 +164,7 @@ impl Compute {
             || self.size_job.is_some()
             || self.running.is_some()
             || !self.finished.is_empty()
+            || self.tools.busy()
     }
 }
 
@@ -191,7 +202,7 @@ fn json_text(v: &serde_json::Value) -> String {
 }
 
 impl VoxelBase {
-    fn ctr(&self, zh: &'static str, en: &'static str) -> &'static str {
+    pub(crate) fn ctr(&self, zh: &'static str, en: &'static str) -> &'static str {
         self.tr(zh, en)
     }
 
@@ -251,6 +262,7 @@ impl VoxelBase {
             self.compute_load_proc();
             self.compute_read_records();
         }
+        self.tools_refresh();
     }
 
     /// While the window is open: a folder opened or closed on the left is
@@ -476,6 +488,7 @@ impl VoxelBase {
             self.compute_run(one, cx);
         }
         self.compute_drain_run(cx);
+        self.tools_drain(cx);
     }
 
     fn compute_drain_run(&mut self, cx: &mut Context<Self>) {
@@ -534,11 +547,13 @@ impl VoxelBase {
                 self.compute.off_after_run = false;
                 self.compute_set_enabled(false, cx);
             }
+            // The queue goes on (ComputeTools 06).
+            self.tools_pump(cx);
         }
     }
 }
 
-fn today() -> String {
+pub(crate) fn today() -> String {
     // Days since the epoch to a civil date (Howard Hinnant's algorithm).
     let days = (compute::now() / 86_400) as i64;
     let z = days + 719_468;
@@ -599,6 +614,12 @@ impl VoxelBase {
     /// the first so it can be looked at (Subjects ③ A).
     pub(crate) fn compute_run(&mut self, one_only: bool, cx: &mut Context<Self>) {
         if self.compute.running.is_some() {
+            return;
+        }
+        // One thing at a time: PROC waits for the tool (ComputeTools 06).
+        if self.compute.tools.running() {
+            self.compute.tools.proc_after = Some(one_only);
+            cx.notify();
             return;
         }
         let Some(commit) = self.compute.commit().filter(|c| env::installed(c)) else {
@@ -827,7 +848,7 @@ impl VoxelBase {
                 .and_then(|p| p.value(None, dest))
                 .map(short_value)
                 .unwrap_or_default(),
-            Edit::Import | Edit::Fill(_) => String::new(),
+            Edit::Import | Edit::Fill(_) | Edit::ToolOpt(..) | Edit::ToolCmd => String::new(),
         };
         self.composing = None;
         self.renaming = None;
@@ -838,6 +859,9 @@ impl VoxelBase {
     /// field clears it. A pasted command goes to ffs's own parser.
     fn compute_commit_edit(&mut self, cx: &mut Context<Self>) {
         let Some((what, text)) = self.compute.editing.take() else { return };
+        if matches!(what, Edit::ToolOpt(..) | Edit::ToolCmd) {
+            return self.tools_commit_edit(what, text, cx);
+        }
         match what {
             Edit::Opt(dest) => {
                 let Some(o) = self.compute.schema.as_ref().and_then(|s| s.get(&dest)).cloned() else { return };
@@ -955,6 +979,7 @@ impl VoxelBase {
                 self.compute.parse_job = Some((rx, Instant::now())); // clock: real
                 self.compute_tick(cx);
             }
+            Edit::ToolOpt(..) | Edit::ToolCmd => {}
         }
         cx.notify();
     }
@@ -1058,11 +1083,11 @@ impl VoxelBase {
 
 // --- Drawing ----------------------------------------------------------------
 
-fn hair() -> Div {
+pub(crate) fn hair() -> Div {
     div().h(px(1.0)).flex_none().bg(line(0.06))
 }
 
-fn head(title: &str) -> Div {
+pub(crate) fn head(title: &str) -> Div {
     div().pt(px(4.0)).child(ui::mono(title.to_string(), 10.0).text_color(c(TEXT_4)))
 }
 
@@ -1092,20 +1117,30 @@ fn row(dot: Option<gpui::Rgba>, key: impl Into<SharedString>, value: impl IntoEl
         .child(div().flex_1().min_w_0().text_size(px(11.0)).text_color(c(TEXT_2)).child(value))
 }
 
-fn word(id: String, text: &str, on: bool) -> Stateful<Div> {
+pub(crate) fn word(id: String, text: &str, on: bool) -> Stateful<Div> {
+    // 4 px of room on each side to click in, taken back by the margin so
+    // the words keep their places; the underline stays under the word.
     ui::hit(SharedId(id))
         .flex_none()
-        .pb(px(1.0))
-        .border_b_1()
-        .border_color(if on { c(TEXT) } else { gpui::transparent_black().into() })
+        .mx(px(-4.0))
+        .px(px(4.0))
         .cursor_pointer()
-        .child(ui::tracked(text, ui::MONO, 10.0, 0.04).text_color(if on { c(TEXT) } else { c(TEXT_4) }))
+        .text_color(if on { c(TEXT) } else { c(TEXT_4) })
         .hover(|s| s.text_color(c(TEXT)))
+        .child(
+            div()
+                .pb(px(1.0))
+                .border_b_1()
+                .border_color(if on { c(TEXT) } else { gpui::transparent_black().into() })
+                .child(ui::tracked(text, ui::MONO, 10.0, 0.04)),
+        )
 }
 
-fn link(id: String, text: impl Into<SharedString>) -> Stateful<Div> {
+pub(crate) fn link(id: String, text: impl Into<SharedString>) -> Stateful<Div> {
     ui::hit(SharedId(id))
         .flex_none()
+        .mx(px(-4.0))
+        .px(px(4.0))
         .cursor_pointer()
         .child(ui::tracked(text.into(), ui::MONO, 9.0, 0.06).text_color(c(TEXT_2)))
         .hover(|s| s.opacity(0.75))
@@ -1184,13 +1219,21 @@ impl VoxelBase {
             .px(px(14.0))
             .pb(px(14.0))
             .children(self.compute_env_block(cx))
-            .children(self.compute_data_block(cx))
-            .children(self.compute_version_block(cx))
-            .children(self.compute_recipe_block(cx))
-            .children(self.compute_subjects_block(cx))
-            .children(self.compute_options_block(cx))
-            .children(self.compute_command_block(cx))
-            .children(self.compute_run_block(cx));
+            .children(self.tools_scope_block(cx))
+            .children(self.tools_verb_block(cx));
+        // PROC (a subject or the dataset) or a verb's tools (ComputeOpen 04).
+        let body = if self.tools_page().is_none() {
+            body.children(self.compute_data_block(cx))
+                .children(self.compute_version_block(cx))
+                .children(self.compute_recipe_block(cx))
+                .children(self.compute_subjects_block(cx))
+                .children(self.compute_options_block(cx))
+                .children(self.compute_command_block(cx))
+                .children(self.compute_run_block(cx))
+        } else {
+            body.children(self.tools_page_block(cx))
+        }
+        .children(self.tools_runs_block(cx));
         let commit = k.commit();
         let commit = commit.as_deref().map(compute::short).unwrap_or("");
         Some(
@@ -1227,7 +1270,7 @@ impl VoxelBase {
                                 .flex_none(),
                             )
                             .child(
-                                div()
+                                ui::probe(div(), ui::Probe::Scroll, "compute-scroll")
                                     .id("compute-scroll")
                                     .flex_1()
                                     .min_h_0()

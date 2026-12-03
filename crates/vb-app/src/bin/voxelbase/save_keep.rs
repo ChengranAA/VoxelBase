@@ -646,7 +646,7 @@ impl VoxelBase {
         let wf = (f / 0.6).min(1.0);
         let fo = ((f - 0.5) / 0.5).clamp(0.0, 1.0);
         let label_w = ui::mono_width(cx, "SAVE", 11.0);
-        let base_w = 24.0 + label_w + (badge_w + 4.0) * wf;
+        let base_w = 28.0 + label_w + (badge_w + 4.0) * wf;
         let w = base_w + (NAME_W - base_w) * g;
         let typing = self.save_ui.naming.as_deref();
         let shown_name =
