@@ -919,6 +919,13 @@
       "w": 1440,
       "h": 3300,
       "title": "ShareJoin · 分享来的东西在我这边放哪：00 现在（04 页一列）和要的；01 陈 的一组在 李 的 WORKSPACE 里；02 几块连着（A 屏幕上的 / B 只焦点 / C 全部）；03 被试、文件夹是 FILES 的来源，点开放哪（A 浏览位 / B 直接进组）；04 陈 那边变了怎么动；05 能不能另存一份（A ⋯ 另存 / B 不能）；06 J1–J3；定稿：1–3 全按推荐"
+    },
+    "LabServer.dc.html": {
+      "x": 12160,
+      "y": 23200,
+      "w": 1440,
+      "h": 3560,
+      "title": "LabServer · S3 实验室服务器：00 有与缺；01 起服务器与第一个 OWNER；02 谁能进（敲门到在线 OWNER、数据集默认角色）；03 FILES 里的 LAB 来源（带走 / 看过 / 只在服务器）；04 金字塔何时建；05 带走一个被试；06 离线、回来、被收回；07 L1–L4；四个决定待选"
     }
   },
   "createdOnFiles": {
@@ -1151,7 +1158,8 @@
     "ShareFlow.dc.html",
     "ShareFiles.dc.html",
     "ShareScope.dc.html",
-    "ShareJoin.dc.html"
+    "ShareJoin.dc.html",
+    "LabServer.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

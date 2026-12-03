@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>LabServer</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.row{height:30px;display:flex;align-items:center;gap:10px;padding:0 8px;margin:0 -8px;border-radius:5px}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.term{font-family:'Geist Mono',monospace;font-size:11px;line-height:1.75;letter-spacing:0.04em;color:#B1B3B3;white-space:pre}
+@keyframes lit{0%,100%{opacity:0.25}50%{opacity:1}}
+.d1{animation:lit 1.2s ease-in-out infinite}
+.d2{animation:lit 1.2s ease-in-out 0.2s infinite}
+.d3{animation:lit 1.2s ease-in-out 0.4s infinite}
+@keyframes fill{0%{width:8%}100%{width:72%}}
+.fill{animation:fill 6s cubic-bezier(.2,.7,.2,1) infinite alternate}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3560px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">LAB SERVER · S3 实验室服务器 · 第一版，待确认</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">实验室的数据放在一台机器上；大家像开本地文件夹一样开它，看过的留在本机，出门前把整个被试带走，回来自动补齐。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · 接 Server 与 ServerSecure</span>
+      <span>Server 定了 3 A（看过的自动留 + 手动带走整被试）；ServerSecure 把 S3 写成“同一核心单独运行 + 目录、服务器作保与项目默认角色、带走的被试加密存”，验收是“离线打开带走的被试与在线一致”“收回后本机自动清”。S2 已经有了房间、签名日志、门、按块传影像、按需开房间——S3 是把这些放到一台一直在的机器上。</span>
+    </div>
+  </header>
+
+  <!-- 00 Have and missing -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">现在有什么，缺什么</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">左边是今天的 voxelbase-server 和 S2 的本机分享；右边是 S3 要补的。</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <div style="display: grid; grid-template-columns: 120px minmax(0,1fr) minmax(0,1fr); gap: 16px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08)" class="cap">
+        <span>PART</span><span>HAVE · 有</span><span>MISSING · 缺</span>
+      </div>
+      <sc-for list="{{gaps}}" as="g" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 120px minmax(0,1fr) minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{g.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{g.have}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{g.miss}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 Start the server, claim it -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">起服务器、认领它</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">管理员只做一次：指着放数据的文件夹起服务器。服务器扫目录、按数据集 / 被试归组，然后等第一个 OWNER。之后一切在应用里。</span>
+      <span class="cap" style="margin-top: 6px">决定 1 · 第一个 OWNER 怎么来</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 560px minmax(0,1fr); gap: 16px">
+      <div class="scr" style="padding: 16px 18px">
+        <div class="term"><span style="color:#585A5A">$</span> voxelbase-server --data /lab/studies
+<span style="color:#585A5A">listening</span>  0.0.0.0:7878 · QUIC + TLS
+<span style="color:#585A5A">server code</span> <span style="color:#F4F4F4">312 077</span>
+<span style="color:#585A5A">catalog</span>     3 datasets · 64 subjects · 1 912 files
+<span style="color:#585A5A">pyramids</span>    built when first opened
+
+<span style="color:#585A5A">no owner yet · claim code</span> <span style="color:#F4F4F4">K7 4Q 2M</span>
+<span style="color:#585A5A">(type it in VoxelBase: FILES + › 连接实验室服务器)</span></div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <sc-for list="{{claim}}" as="o" hint-placeholder-count="3">
+          <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; border-color: {{o.bd}}">
+            <div style="display: flex; gap: 10px; align-items: baseline">
+              <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+              <span style="flex: 1"></span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+            </div>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 Who gets in -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">谁能进</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">实验室服务器也有门，和 S2 的一样按设备：第一次对码，之后认得。不同的是开门的人不在“分享者”一个人身上，而在每个数据集的 OWNER 们身上；每个数据集有一个默认角色。</span>
+      <span class="cap" style="margin-top: 6px">决定 2 · 新设备怎么进</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 360px 360px minmax(0,1fr); gap: 16px">
+      <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+        <span class="cap">李 · 第一次连</span>
+        <div class="scr" style="padding: 12px; display: flex; flex-direction: column; gap: 7px">
+          <span class="mono" style="font-size: 9px; color: #858787">KNOCKING · LAB:7878</span>
+          <span style="font-size: 12px">等实验室的 OWNER 让你进。</span>
+          <div style="display: flex; gap: 10px; align-items: baseline"><span class="mono" style="font-size: 9px; color: #585A5A">码</span><span class="doto" style="font-size: 18px">207 551</span></div>
+          <span style="font-size: 11px; color: #9B9D9D">在线的 OWNER 屏幕上会出现同样的码。</span>
+        </div>
+      </div>
+      <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+        <span class="cap">陈（OWNER）· 正在看自己的东西</span>
+        <div class="scr" style="padding: 12px; display: flex; flex-direction: column; gap: 7px">
+          <span class="mono" style="font-size: 9px; color: #FF6B4A">KNOCK · LAB:7878</span>
+          <span style="font-size: 12px">李的 THINKPAD 想进实验室。</span>
+          <div style="display: flex; gap: 10px; align-items: baseline"><span class="mono" style="font-size: 9px; color: #585A5A">码</span><span class="doto" style="font-size: 18px">207 551</span></div>
+          <span style="font-size: 11px; color: #9B9D9D">给他 COHORT-A 的默认角色（只看）；之后在 04 页能换。</span>
+          <div style="display: flex; justify-content: flex-end; gap: 6px">
+            <span class="mono" style="font-size: 10px; color: #B1B3B3; border: 1px solid rgba(255,255,255,0.18); border-radius: 5px; padding: 4px 8px">不让进</span>
+            <span class="mono" style="font-size: 10px; color: #F4F4F4; border: 1px solid rgba(255,255,255,0.40); border-radius: 5px; padding: 4px 8px">让进 · 只看</span>
+          </div>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <sc-for list="{{admit}}" as="o" hint-placeholder-count="3">
+          <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; border-color: {{o.bd}}">
+            <div style="display: flex; gap: 10px; align-items: baseline">
+              <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+              <span style="flex: 1"></span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+            </div>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 In FILES -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">在 FILES 里：一个来源</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">连上以后，实验室在 FILES 里和本地文件夹并列，样子照 FilesPicks P6（研究名卡、被试、进度点）。每个被试前一个点说它在本机有多少。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 340px minmax(0,1fr); gap: 16px">
+      <div class="scr" style="padding: 14px; display: flex; flex-direction: column; gap: 2px">
+        <div style="display: flex; align-items: center; gap: 10px; height: 26px">
+          <span class="mono" style="font-size: 11px; color: #858787">files</span>
+          <span style="flex: 1"></span>
+          <span class="mono" style="font-size: 11px; color: #858787">⌕ +</span>
+        </div>
+        <div style="border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px">
+          <span style="font-size: 15px">Cohort A · MS lesions</span>
+          <span class="mono" style="font-size: 9px; color: #858787">LAB:7878 · 40 SUBJECTS · 2 SESSIONS</span>
+          <div style="display: flex; gap: 18px; margin-top: 6px">
+            <span class="mono" style="font-size: 9px; color: #858787"><span class="doto" style="font-size: 16px; color: #F4F4F4">31</span> TODO</span>
+            <span class="mono" style="font-size: 9px; color: #858787"><span class="doto" style="font-size: 16px; color: #F4F4F4">2</span> EDITED</span>
+            <span class="mono" style="font-size: 9px; color: #858787"><span class="doto" style="font-size: 16px; color: #F4F4F4">7</span> DONE</span>
+          </div>
+        </div>
+        <sc-for list="{{subjects}}" as="s" hint-placeholder-count="6">
+          <div class="row" style="height: 28px; background: {{s.bg}}">
+            <span style="flex: none; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1px solid {{s.ring}}; background: {{s.fill}}"></span>
+            <span class="mono" style="font-size: 11px; color: {{s.c}}">{{s.n}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: {{s.rc}}">{{s.r}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <sc-for list="{{marks}}" as="m" hint-placeholder-count="4">
+          <div style="display: flex; gap: 12px; align-items: baseline">
+            <span style="flex: none; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1px solid {{m.ring}}; background: {{m.fill}}"></span>
+            <span class="mono" style="flex: none; width: 96px; font-size: 10px; color: #D6D8D8">{{m.k}}</span>
+            <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">{{m.v}}</span>
+          </div>
+        </sc-for>
+        <div style="height: 6px"></div>
+        <sc-for list="{{files}}" as="r" hint-placeholder-count="4">
+          <div style="display: flex; gap: 12px">
+            <span class="mono" style="flex: none; width: 108px; font-size: 10px; color: #858787; padding-top: 2px">{{r.k}}</span>
+            <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">{{r.v}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 Pyramids -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">金字塔从哪来</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">ServerSecure 07：进应用的数据都变成带内容哈希的块（3D 32³，4D 32³ × 16 帧，网格和表格整文件一块）。服务器上这件事什么时候做？原始文件永远只读。</span>
+      <span class="cap" style="margin-top: 6px">决定 3</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{pyramids}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 Take away -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">带走一个被试</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">被试行的 ⋯ 里“带走”。带走的东西放进本机的一个加密仓（钥匙在钥匙串），不算进“看过的”缓存上限、不会被挤掉；“放下”才清。</span>
+      <span class="cap" style="margin-top: 6px">决定 4 · 带走什么</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 340px minmax(0,1fr); gap: 16px">
+      <div class="scr" style="padding: 14px; display: flex; flex-direction: column; gap: 4px">
+        <div class="row" style="height: 28px; background: rgba(255,255,255,0.05)">
+          <span style="flex: none; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1px solid #F4F4F4; background: transparent"></span>
+          <span class="mono" style="font-size: 11px; color: #F4F4F4">sub-07</span>
+          <span style="flex: 1"></span>
+          <span style="display: flex; gap: 3px"><span class="d1" style="width: 4px; height: 4px; border-radius: 50%; background: #F4F4F4"></span><span class="d2" style="width: 4px; height: 4px; border-radius: 50%; background: #F4F4F4"></span><span class="d3" style="width: 4px; height: 4px; border-radius: 50%; background: #F4F4F4"></span></span>
+        </div>
+        <div style="margin: 6px 0 0 18px; display: flex; flex-direction: column; gap: 6px">
+          <span class="mono" style="font-size: 9px; color: #858787">TAKING · 带走中 · 0.8 / 1.2 GB</span>
+          <div style="height: 2px; background: rgba(255,255,255,0.08); border-radius: 1px; overflow: hidden"><div class="fill" style="height: 2px; background: #F4F4F4"></div></div>
+          <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D">影像全分辨率 · 分割 2 份 · 标签表 · 记录 14 条</span>
+        </div>
+        <div style="height: 10px"></div>
+        <div class="row" style="height: 28px">
+          <span style="flex: none; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1px solid #F4F4F4; background: #F4F4F4"></span>
+          <span class="mono" style="font-size: 11px; color: #D6D8D8">sub-03</span>
+          <span style="flex: 1"></span>
+          <span class="mono" style="font-size: 9px; color: #858787">带走了 · 1.1 GB</span>
+        </div>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+        <sc-for list="{{take}}" as="o" hint-placeholder-count="2">
+          <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+            <div style="display: flex; gap: 10px; align-items: baseline">
+              <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+              <span style="flex: 1"></span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+            </div>
+            <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{o.text}}</span>
+            <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 Offline and back -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">06</span>
+      <span style="font-size: 15px">离线、回来、被收回</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">状态只在 Glyph 说（Share 02 的规则）：离线 · n 待同步；回来自动补；被收回时吐司一次。</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <sc-for list="{{offline}}" as="o" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 200px minmax(0,1fr) 200px; gap: 16px; padding: 10px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span style="font-size: 13px">{{o.s}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.v}}</span>
+          <span class="mono" style="font-size: 9px; color: #858787">{{o.g}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 07 Steps -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">07</span>
+      <span style="font-size: 15px">分四步做</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">每步自己能测；L1 之后客户端就能不带文件打开服务器上的被试。保存成 derivatives 和版本列表是 S4。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{steps}}" as="p" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px">{{p.k}}</span>
+            <span style="font-size: 14px">{{p.name}}</span>
+          </div>
+          <sc-for list="{{p.items}}" as="i" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">· {{i}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 9px; line-height: 1.6; color: #858787; margin-top: 4px">TEST · {{p.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDE · 需要你定的四件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3560}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4', G = '#858787', D = '#585A5A';
+    const gaps = [
+      { k: 'RUN ALONE', have: 'voxelbase-server：QUIC + TLS、服务器钥匙、房间、签名日志、补发；重启后日志还在。', miss: '它不发影像：今天客户端得自己有同一个文件才能进房间。' },
+      { k: 'CATALOG', have: '本机分享的范围（ShareScope）：被试 / 文件夹的相对路径和大小，点开才读。', miss: '服务器扫 --data 下的数据集、按 BIDS 归组；有新文件时目录跟着变。' },
+      { k: 'BRICKS', have: '本机分享按块读原文件发出去（Offer、RemoteImage、按需、LRU）。', miss: '服务器上落盘的块：每个文件建一次金字塔，带内容哈希，所有格式都一样（决定 3）。' },
+      { k: 'DOOR', have: 'S2 的门按设备、六位码、认得的设备、四种角色；分享者一个人开门。', miss: '实验室服务器今天谁连都进。要 OWNER、每个数据集的默认角色，谁在线谁开门（决定 1、2）。' },
+      { k: 'KEEP', have: '分享来的影像缓存：只在内存，上限可调（ShareFiles）。', miss: '实验室的“看过的”落盘（加密）；整被试带走（决定 4）；收回后自动清。' },
+      { k: 'SAVE', have: '服务器存每个房间的日志。', miss: '写成 derivatives、版本列表留给 S4；S3 里 SAVE 对实验室文件只是“已在服务器上”。' },
+    ];
+    const card = (rec, picked) => ({ tc: rec ? W : '#9B9D9D', bd: rec ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.10)', mark: rec ? '推荐' : '' });
+    const claim = [
+      { tag: 'A · 一次性认领码', ...card(true), text: '没有 OWNER 时终端打印一串认领码；第一个在应用里输进去的设备成为 OWNER，码随即作废。之后 OWNER 在应用里加别的 OWNER。管理员只碰一次终端。' },
+      { tag: 'B · 命令行加指纹', ...card(false), text: '管理员在终端里 `voxelbase-server owner add 7F3A91C2`（设备指纹从 04 页“认得的设备”最底下抄）。最明确，但每加一个 OWNER 都要回终端。' },
+      { tag: 'C · 第一个连上的就是', ...card(false), text: '像新路由器：第一个连上的设备自动成为 OWNER。最省事；同一网里谁先连谁当家，挡不住。' },
+    ];
+    const admit = [
+      { tag: 'A · OWNER 点头，按数据集的默认角色', ...card(true), text: '新设备敲门，任何在线 OWNER 的 04 页出现敲门卡（S2 那张，多写一个 LAB），对码、放进来 = 给默认角色。没有 OWNER 在线时就等着，敲门不超时。认得之后直接进。' },
+      { tag: 'B · 实验室网内自动进（只看）', ...card(false), text: '同一网段的设备直接以“只看”进，OWNER 只管升降和请走。最顺，但服务器一旦对外，谁都能看。' },
+      { tag: 'C · 管理员命令行逐台加', ...card(false), text: '和决定 1 B 一样回终端。人多时管理员成了瓶颈。' },
+    ];
+    const S = (n, state, r) => {
+      const st = {
+        taken: { ring: W, fill: W, c: '#D6D8D8', rc: G },
+        seen: { ring: W, fill: 'transparent', c: '#D6D8D8', rc: G },
+        none: { ring: D, fill: 'transparent', c: '#9B9D9D', rc: D },
+        open: { ring: W, fill: 'transparent', c: W, rc: W },
+      }[state];
+      return { n, r, bg: state === 'open' ? 'rgba(255,255,255,0.05)' : 'transparent', ...st };
+    };
+    const subjects = [S('sub-01', 'seen', ''), S('sub-02', 'none', ''), S('sub-03', 'taken', '带走了'), S('sub-07', 'open', 'open'), S('sub-08', 'none', ''), S('sub-12', 'seen', '')];
+    const marks = [
+      { k: '实心', ring: W, fill: W, v: '带走了：整个被试在本机，离线也全分辨率。' },
+      { k: '空心亮', ring: W, fill: 'transparent', v: '看过：看过的块在本机（加密缓存），离线时看过的地方还在、没看过的只有最粗一层。' },
+      { k: '空心暗', ring: D, fill: 'transparent', v: '只在服务器上：在线时点开照常（块按需来），离线时这一行暗着、点了说一次“离线，没带走”。' },
+      { k: 'TODO / EDITED / DONE', ring: 'transparent', fill: 'transparent', v: '照 FilesPicks P2 A，但数的是服务器上的状态：谁存过、谁改了没存，全实验室一致。' },
+    ];
+    const files = [
+      { k: '打开', v: '和本地文件一样：浏览位、WORKSPACE、并排、MOSAIC 都照常；影像按块来，先最粗一层再补细的（S2d 已有）。每个文件就是服务器上的一个房间，在里面的人都看得到彼此的十字。' },
+      { k: '连接', v: 'FILES 顶栏 + 里“连接实验室服务器…”：填地址，第一次对服务器码（S1 的卡）。之后记住，开应用自动连。' },
+      { k: '04 页', v: '连着实验室时 04 页顶上一行 WHERE · LAB:7878 · 在线（ShareFlow 07）；同一个文件里的人照旧列在下面。' },
+      { k: '路径', v: '只发数据集内的相对路径；DICOM 用序列标题；病人信息永远不出服务器。' },
+    ];
+    const pyramids = [
+      { tag: 'A · 第一次打开时建，之后留着', ...card(true), text: '没人看过的文件不占服务器的盘；第一次有人打开，服务器边读边建，先发最粗一层（像今天的本机分享），建完以后谁再开都直接读块。空闲时后台把剩下的慢慢建完。', cost: '第一次打开一个文件慢一点（和本地第一次开一样）；服务器的盘随使用增长。' },
+      { tag: 'B · 入库时全部建完', ...card(false), text: '起服务器、加新数据时先全部转成块，转完才在目录里出现。', cost: '打开永远快；一个队列几百 GB 时第一次要等很久，新扫描进来也不能马上看。' },
+      { tag: 'C · 不建，按块读原文件', ...card(false), text: '和本机分享一样每次从原文件切块。', cost: '最省盘；压缩的 NIfTI 每次都要解压，4D 和 DICOM 慢；块没有稳定的内容哈希，带走和缓存都难对。' },
+    ];
+    const take = [
+      { tag: 'A · 整个被试全部', ...card(true), text: '这个被试的所有影像（全分辨率）、所有分割、标签表、记录和笔记。离线时和在线看到的一样，这正是验收标准。', cost: '一个被试常常 1–3 GB；出门前一次性下载。' },
+      { tag: 'B · 只拿打开过的文件', ...card(false), text: '只把这个被试里打开过的文件补成全分辨率。', cost: '省空间；但路上想看一个没开过的序列就没有。' },
+    ];
+    const offline = [
+      { s: '网断了一会儿', v: '照常看、照常画；改动进 journal（加密），Glyph“离线 · n 待同步”。没缓存的地方先最粗一层。', g: 'GLYPH · OFFLINE · n' },
+      { s: '带着电脑出门', v: '带走的被试完全可用；看过的被试看过的地方可用；其余暗着。保存键照常，排队等联网。', g: 'GLYPH · OFFLINE · n' },
+      { s: '回到实验室', v: '自动连上、补发改动；冲突按现有规则（逐体素后写者胜，Glyph 第三行红点，N 跳下一处）。', g: 'GLYPH · n CONFLICTS' },
+      { s: '权限被收回', v: '下次联网时服务器说“收回了”：这个数据集的带走、缓存、journal 一起清掉，没送出的改动按 ServerSecure 3 A 留成草稿给 OWNER 看，不进日志。吐司一次。', g: 'TOAST · 一次' },
+      { s: '设备丢了', v: 'OWNER 在 04 页“认得的设备”里除名；那台设备下次联网自清，没联网前它本机的加密仓打不开（钥匙在丢的那台的钥匙串里）。', g: '04 · 除名' },
+    ];
+    const steps = [
+      { k: 'L1', name: '服务器发影像 + 目录', items: ['--data 扫描、BIDS 归组、目录消息（相对路径、大小、房间号）', '按决定 3 建块、Offer 从盘上来', '客户端用 RemoteImage 打开，房间即文件'], test: '客户端不带文件打开服务器上的被试，块与原文件一致' },
+      { k: 'L2', name: '认领与门', items: ['认领码 → 第一个 OWNER（决定 1）', '实验室服务器也有门；敲门卡到在线 OWNER；默认角色（决定 2）', '04 页 OWNER 能换角色、请走、加 OWNER'], test: '没认领前进不去 · 对码后进 · 请走后拒' },
+      { k: 'L3', name: 'FILES 里的 LAB 来源', items: ['连接实验室服务器、自动重连、WHERE 行', '研究名卡、被试点（带走 / 看过 / 只在服务器）', '看过的块落盘、加密'], test: '断网后看过的地方还能看，没看过的是最粗一层' },
+      { k: 'L4', name: '带走与收回', items: ['被试 ⋯ 带走 / 放下，进度点阵（决定 4）', '离线打开带走的被试、回来补齐', '收回 / 除名后本机自动清'], test: '离线打开带走的被试与在线一致 · 收回后本机自动清' },
+    ];
+    const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '第一个 OWNER 怎么来（01）', opts: [
+        { k: 'A', name: '一次性认领码', text: '终端打印一次，应用里输一次。', ...opt(true) },
+        { k: 'B', name: '命令行加指纹', text: '最明确，每次回终端。', ...opt(false) },
+        { k: 'C', name: '第一个连上的', text: '最省事，挡不住抢先的。', ...opt(false) },
+      ] },
+      { n: '2', title: '新设备怎么进（02）', opts: [
+        { k: 'A', name: 'OWNER 点头 + 数据集默认角色', text: '和 S2 一张敲门卡，谁在线谁开。', ...opt(true) },
+        { k: 'B', name: '网内自动只看', text: '最顺，对外时不安全。', ...opt(false) },
+        { k: 'C', name: '管理员逐台加', text: '人多时卡在管理员。', ...opt(false) },
+      ] },
+      { n: '3', title: '金字塔什么时候建（04）', opts: [
+        { k: 'A', name: '第一次打开时建，之后留着', text: '空闲时后台补完。', ...opt(true) },
+        { k: 'B', name: '入库时全部建完', text: '打开快，入库慢。', ...opt(false) },
+        { k: 'C', name: '不建，按块读原文件', text: '省盘，慢且没有稳定哈希。', ...opt(false) },
+      ] },
+      { n: '4', title: '带走什么（05）', opts: [
+        { k: 'A', name: '整个被试全部', text: '离线和在线一样。', ...opt(true) },
+        { k: 'B', name: '只拿打开过的', text: '省空间，路上可能缺。', ...opt(false) },
+      ] },
+    ];
+    return { gaps, claim, admit, subjects, marks, files, pyramids, take, offline, steps, decisions };
+  }
+}
+</script>
+</body>
+</html>
