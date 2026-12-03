@@ -905,6 +905,13 @@
       "w": 1440,
       "h": 3480,
       "title": "ShareFiles · 分享之后的文件：00 三处不足（工具等块已改）；01 同事这边的缓存（上限、最粗一级常驻、KEEP 由分享的人定）；02 之后打开的东西权限从范围来；03 问的那一句；04 分享出去的看得见、收得回；03′ 没来得及点（不点 = 还没给）；定稿 1 B、2–5 A"
+    },
+    "ShareScope.dc.html": {
+      "x": 9120,
+      "y": 23200,
+      "w": 1440,
+      "h": 3560,
+      "title": "ShareScope · 分享的范围和跟随：00 现在和要的；01 一次分享几个房间（A 一块一个房间、门只敲一次 / B 一条连接 / C 一个房间）；02 SCOPE 行和中途改（A 随时改 / B 只能变大 / C 停了重开）；03 被试、文件夹过去的是来源（点开才开房间）；04 跟随跟什么（A 全跟 / B 位置和块 / C 现在）；05 GLIDE / ARRIVE；06 Z1–Z4；待确认"
     }
   },
   "createdOnFiles": {
@@ -1135,7 +1142,8 @@
     "ServerSecure.dc.html",
     "ShareRoles.dc.html",
     "ShareFlow.dc.html",
-    "ShareFiles.dc.html"
+    "ShareFiles.dc.html",
+    "ShareScope.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"
