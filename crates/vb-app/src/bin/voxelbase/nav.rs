@@ -941,8 +941,41 @@ impl VoxelBase {
         start: bool,
         cx: &mut Context<Self>,
     ) {
-        // The open file's unsaved edits stay in memory (SaveKeep 02 A).
-        self.park_open_edits(o.image.as_deref());
+        // Sharing and leaving the share's files (ShareScope Z1): the one
+        // left is pinned; its segmentation is kept and its session goes on
+        // in the background. Within the scope, each file has its room.
+        let covers = |p: Option<&PathBuf>| {
+            p.is_some_and(|p| self.share.as_ref().is_some_and(|sh| sh.covers(p)))
+        };
+        let next_in = !start && covers(o.image.as_ref());
+        let now_in = covers(self.image_path.as_ref());
+        let leaving_share = self
+            .image_path
+            .clone()
+            .filter(|_| self.share_bg.is_none() && now_in && !next_in && !start);
+        // Back into the scope: the session comes back from the background
+        // (another of its files: that file's room instead).
+        let back = if next_in { self.share_bg.take() } else { None }
+            .filter(|b| o.image.as_ref() == Some(&b.path));
+        // The open file's unsaved edits stay in memory (SaveKeep 02 A);
+        // a shared file's always (its room may change it meanwhile).
+        self.park_open_edits(
+            o.image.as_deref(),
+            leaving_share.is_some() || (now_in && self.share_bg.is_none()),
+        );
+        if let Some(path) = leaving_share
+            && let Some(mut session) = self.session.take()
+        {
+            let mut bg = Viewer::with_source(self.viewer.image.clone(), self.viewer.window, None);
+            bg.peers = std::mem::take(&mut self.viewer.peers);
+            bg.user_name = self.viewer.user_name.clone();
+            session.away = true;
+            self.share_bg = Some(super::share_ui::ShareBg {
+                path,
+                viewer: bg,
+                session,
+            });
+        }
         self.warming_start_backend = false;
         self.warm_start_slices = None;
         let mut viewer = o.viewer;
@@ -982,7 +1015,30 @@ impl VoxelBase {
                 .min(viewer.overlays.len().saturating_sub(1));
         }
         let mut warnings = o.warnings;
-        let session = self
+        let back_peers = back.as_ref().map(|b| b.viewer.peers.clone());
+        let scope_room = if back.is_none() && next_in {
+            let name = self.my_name.clone();
+            self.share
+                .as_mut()
+                .zip(o.image.as_ref())
+                .map(|(sh, p)| (sh.offer_file(p, o.source.clone(), &viewer), sh.own_session(&name)))
+        } else {
+            None
+        };
+        let session = if let Some(b) = back {
+            let mut s = b.session;
+            s.away = false;
+            Some(s)
+        } else if let Some((room, opts)) = scope_room {
+            match Session::start_in(&opts, Some(&room), &*o.source, &mut viewer) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    warnings.push(format!("{}{e}", vb_app::i18n::tr("协作：", "Collaboration: ")));
+                    None
+                }
+            }
+        } else {
+            self
             .session_opts
             .as_ref()
             .filter(|_| !start)
@@ -995,7 +1051,8 @@ impl VoxelBase {
                     ));
                     None
                 }
-            });
+            })
+        };
         self.image_source = (!start).then(|| o.source.clone());
         // Series swap frames constantly: the CPU renderer takes any image.
         self.backend = backend.unwrap_or_else(|| {
@@ -1079,15 +1136,29 @@ impl VoxelBase {
             self.viewer.current_overlay =
                 self.viewer.current_overlay.min(self.viewer.overlays.len().saturating_sub(1));
         }
-        // A share is of the file it started on (ShareFlow 06 A, simple
-        // cut): another file ends it, or leaves the one joined.
-        if self.share.is_some() || self.joined.is_some() {
+        // A share is pinned to its file (ShareScope Z1): another file
+        // leaves it running in the background; the start page, or the
+        // same file opened again, ends it. Another file leaves a share
+        // joined.
+        let reloaded = self.share.is_some() && same && back_peers.is_none();
+        if start || reloaded || self.joined.is_some() {
+            self.share_bg = None;
             self.share = None;
             self.joined = None;
             self.viewer.peers.clear();
             self.viewer.read_only = false;
+            self.viewer.no_notes = false;
         }
         self.session = session;
+        if next_in
+            && let (Some(sh), Some(p)) = (self.share.as_mut(), o.image.as_ref())
+        {
+            sh.pin(p);
+        }
+        // Back on the shared file: the people in it are here again.
+        if let Some(p) = back_peers {
+            self.viewer.peers = p;
+        }
         self.remote = None;
         self.cache_open = false;
         self.given_open = false;

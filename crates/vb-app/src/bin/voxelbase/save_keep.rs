@@ -22,6 +22,14 @@ pub(crate) struct Parked {
 }
 
 impl Parked {
+    /// Whether anything differs from what was saved (a shared file is
+    /// kept here even when nothing does).
+    fn changed(&self) -> bool {
+        (self.seg.undo_depth(), self.seg.redo_depth()) != self.saved_at
+            || self.seg.undo_tip() != self.saved_tip
+            || self.seg.table != self.saved_table
+    }
+
     fn steps(&self) -> usize {
         if self.saved_at == RESTORED {
             return 0;
@@ -59,11 +67,13 @@ impl VoxelBase {
     }
 
     /// Before `next` replaces the open file: its unsaved edits go aside.
-    pub(crate) fn park_open_edits(&mut self, next: Option<&Path>) {
+    /// `force`: even with nothing unsaved (the shared file, whose session
+    /// goes on applying colleagues' edits to it).
+    pub(crate) fn park_open_edits(&mut self, next: Option<&Path>, force: bool) {
         let Some(old) = self.image_path.clone() else {
             return;
         };
-        if next == Some(old.as_path()) || self.viewer.mesh_only || !self.unsaved() {
+        if next == Some(old.as_path()) || self.viewer.mesh_only || (!force && !self.unsaved()) {
             return;
         }
         let empty = vb_seg::LabelVolume::new(self.viewer.image.dims(), self.viewer.image.affine());
@@ -130,7 +140,7 @@ impl VoxelBase {
                 draft: self.saved_at == RESTORED,
             });
         }
-        out.extend(self.parked.iter().map(|(image, p)| Edited {
+        out.extend(self.parked.iter().filter(|(_, p)| p.changed()).map(|(image, p)| Edited {
             image: image.clone(),
             steps: p.steps(),
             open: false,
@@ -153,7 +163,7 @@ impl VoxelBase {
 
     /// The files kept aside (not the open one).
     pub(crate) fn kept_count(&self) -> usize {
-        self.parked.len()
+        self.parked.values().filter(|p| p.changed()).count()
     }
 
     /// Save `image`'s edits: the open file through SAVE, a kept one
@@ -185,8 +195,15 @@ impl VoxelBase {
         })();
         match result {
             Ok(()) => {
-                self.saved_bloom(image);
                 let saved = p.save_path.clone();
+                // The shared file's segmentation stays: its session goes on.
+                if self.share_bg.as_ref().is_some_and(|b| b.path == image) {
+                    p.saved_at = (p.seg.undo_depth(), p.seg.redo_depth());
+                    p.saved_tip = p.seg.undo_tip();
+                    p.saved_table = p.seg.table.clone();
+                    self.parked.insert(image.to_path_buf(), p);
+                }
+                self.saved_bloom(image);
                 let dicom = self.nav.ws.as_mut().is_some_and(|ws| {
                     ws.find(image)
                         .is_some_and(|i| ws.record_dicom_save(i, &saved))
@@ -214,7 +231,10 @@ impl VoxelBase {
         vb_app::drafts::remove(&self.cache_root(), image);
         self.save_ui.drafted.remove(image);
         if self.image_path.as_deref() != Some(image) {
-            self.parked.remove(image);
+            // The shared file's edits are in the share too: they stay.
+            if self.share_bg.as_ref().is_none_or(|b| b.path != image) {
+                self.parked.remove(image);
+            }
             return;
         }
         let choice = match self.labels_path.clone() {

@@ -81,6 +81,8 @@ pub enum Event {
     /// id (the whole list; an id gone was taken back). Read one with
     /// [`SyncClient::remote_item`].
     Items(Vec<(u32, crate::protocol::ImageWire)>),
+    /// On a share: what it gives (ShareScope Z2–Z3).
+    Scope(crate::protocol::ScopeWire),
     /// Someone's role changed (ours included).
     Role {
         author: u32,
@@ -192,6 +194,7 @@ enum Cmd {
     View(ViewWire),
     Image,
     Bricks(u32, u32, Vec<[u32; 3]>),
+    Open(String),
 }
 
 pub struct SyncClient {
@@ -289,6 +292,12 @@ impl SyncClient {
     }
 
     /// Share where we look, for followers (dropped while offline).
+    /// On a share of a subject or folder: ask the sharer to open `path`
+    /// (the scope lists its room once open).
+    pub fn ask_open(&self, path: &str) {
+        let _ = self.cmd.send(Cmd::Open(path.to_string()));
+    }
+
     /// On a share: ask for its image ([`Event::Image`] answers).
     pub fn ask_image(&self) {
         let _ = self.cmd.send(Cmd::Image);
@@ -682,6 +691,9 @@ async fn connected(
                 Some(Cmd::Image) => {
                     put(&mut sink, &ClientMsg::Image).await?;
                 }
+                Some(Cmd::Open(path)) => {
+                    put(&mut sink, &ClientMsg::Open { path }).await?;
+                }
                 Some(Cmd::Bricks(item, level, coords)) => {
                     put(&mut sink, &ClientMsg::Bricks { item, level, coords }).await?;
                 }
@@ -727,6 +739,7 @@ async fn connected(
                             }
                             continue;
                         }
+                        Ok(ServerMsg::Scope(s)) => Event::Scope(s),
                         Ok(ServerMsg::Items(list)) => {
                             // Taken back: its bricks are let go here (the
                             // image itself goes when its last reader does).

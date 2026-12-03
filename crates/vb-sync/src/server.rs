@@ -221,6 +221,10 @@ struct Rooms {
     /// On a share: what each room gives beyond its image, by item id
     /// (layers the sharer said yes to, ShareFiles 02–04).
     items: HashMap<String, std::collections::BTreeMap<u32, Arc<crate::image::Offer>>>,
+    /// On a share: what it gives, for every room.
+    scope: Option<crate::protocol::ScopeWire>,
+    /// Files asked for (`ClientMsg::Open`), for the sharer to open.
+    opens: Vec<String>,
 }
 
 impl Rooms {
@@ -431,6 +435,8 @@ fn new_state(data_dir: Option<PathBuf>, owner: Option<PublicKey>) -> Shared {
         }),
         offers: HashMap::new(),
         items: HashMap::new(),
+        scope: None,
+        opens: Vec::new(),
     }))
 }
 
@@ -644,6 +650,11 @@ async fn session(link: Link, state: Shared) {
             role,
         };
         // Sent after the welcome (the writer drains the queue after it).
+        if let Some(sc) = rooms.scope.clone()
+            && let Some(p) = rooms.rooms.get(&room).and_then(|r| r.peers.get(&me))
+        {
+            let _ = p.tx.send(ServerMsg::Scope(sc));
+        }
         if rooms.items.get(&room).is_some_and(|m| !m.is_empty()) {
             let msg = rooms.items_msg(&room);
             if let Some(p) = rooms.rooms.get(&room).and_then(|r| r.peers.get(&me)) {
@@ -691,6 +702,17 @@ async fn session(link: Link, state: Shared) {
                 rooms.admit(*who, *role);
             } else if let Some(p) = rooms.rooms.get(&room).and_then(|r| r.peers.get(&me)) {
                 let _ = p.tx.send(ServerMsg::Error("only the sharer lets people in".into()));
+            }
+            continue;
+        }
+        // A file of the shared subject / folder: the sharer opens it.
+        if let ClientMsg::Open { path } = &msg {
+            let listed = rooms
+                .scope
+                .as_ref()
+                .is_some_and(|s| s.entries.iter().any(|e| e.name == *path));
+            if listed && !rooms.opens.contains(path) {
+                rooms.opens.push(path.clone());
             }
             continue;
         }
@@ -826,7 +848,7 @@ async fn session(link: Link, state: Shared) {
             ClientMsg::View(view) => {
                 r.broadcast(me, &ServerMsg::View { author: me, view });
             }
-            ClientMsg::Image | ClientMsg::Bricks { .. } => {}
+            ClientMsg::Image | ClientMsg::Bricks { .. } | ClientMsg::Open { .. } => {}
             ClientMsg::Join { .. } | ClientMsg::Admit { .. } => {}
         }
     }
@@ -916,6 +938,30 @@ impl ServerHandle {
             .unwrap()
             .offers
             .insert(room.to_string(), Arc::new(offer));
+    }
+
+    /// On a share: what it gives; everyone in any of its rooms hears it.
+    pub fn set_scope(&self, scope: crate::protocol::ScopeWire) {
+        let mut rooms = self.state.lock().unwrap();
+        let msg = ServerMsg::Scope(scope.clone());
+        for r in rooms.rooms.values() {
+            r.to_all(&msg);
+        }
+        rooms.scope = Some(scope);
+    }
+
+    /// On a share: no longer give `room` (its file left the scope,
+    /// ShareScope Z4). Those in it hear the new scope and leave.
+    pub fn withdraw(&self, room: &str) {
+        let mut rooms = self.state.lock().unwrap();
+        rooms.offers.remove(room);
+        rooms.items.remove(room);
+    }
+
+    /// Files colleagues asked to open since the last call (paths as the
+    /// scope lists them).
+    pub fn take_opens(&self) -> Vec<String> {
+        std::mem::take(&mut self.state.lock().unwrap().opens)
     }
 
     /// On a share: also give `offer` to those in `room` as item `id`

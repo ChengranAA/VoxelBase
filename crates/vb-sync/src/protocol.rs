@@ -17,7 +17,7 @@ use vb_seg::{OpId, StrokeOp};
 use crate::identity::{DeviceKey, PublicKey};
 
 /// Bump when messages change incompatibly.
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 
 /// What a person in a room may do (board ShareRoles 03). On a server
 /// without a gate everyone may edit; on a share the sharer gives each
@@ -333,6 +333,30 @@ pub enum ClientMsg {
         level: u32,
         coords: Vec<[u32; 3]>,
     },
+    /// On a share of a subject or a folder: open the file at `path`
+    /// (relative, as `ScopeWire` lists it). The sharer opens a room for it
+    /// and the scope list says which (ShareScope 03).
+    Open { path: String },
+}
+
+/// What a share gives (board ShareScope Z2–Z3): its blocks, each its own
+/// room, or the files of a subject or folder, opened on demand.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ScopeWire {
+    /// "file", "workspace", "subject" or "folder".
+    pub kind: String,
+    /// What it is called (a subject, a folder's name; no folders above).
+    pub title: String,
+    pub entries: Vec<EntryWire>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EntryWire {
+    /// A block's short name, or a path inside the subject / folder.
+    pub name: String,
+    pub bytes: u64,
+    /// Its room once open; empty: not opened yet.
+    pub room: String,
 }
 
 /// What a share tells a joiner about its image (board ShareFlow 05:
@@ -352,6 +376,9 @@ pub struct ImageWire {
     pub labels: Vec<LabelBrick>,
     /// The label table, ITK-SNAP text.
     pub table: String,
+    /// An item's look as its owner set it (the app's own text; empty: as
+    /// it opens).
+    pub look: String,
 }
 
 /// One label brick (x fastest), run-length coded as (label, run).
@@ -362,12 +389,21 @@ pub struct LabelBrick {
 }
 
 /// What a follower copies: the crosshair (which picks the slices), the
-/// point the panes are centred on, and the zoom.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// point the panes are centred on, and the zoom; whether the sender looks
+/// at something outside the share; and the rest of its view as the app
+/// writes it (layout, main view, frame, window…; board ShareScope 04 A).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ViewWire {
     pub cursor: [f64; 3],
     pub pan: [f64; 3],
     pub zoom: f64,
+    /// Looking at something outside the share (ShareFlow 05: no name).
+    pub away: bool,
+    /// The share's room the sender looks at (a block of a workspace
+    /// share, ShareScope Z2); empty: this connection's own.
+    pub block: String,
+    /// The app's own text for the rest of the view; empty: none sent.
+    pub look: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -456,6 +492,9 @@ pub enum ServerMsg {
     /// said yes to, board ShareFiles 02–04), by item id; the whole list,
     /// after `Welcome` and whenever it changes (an id gone: taken back).
     Items(Vec<(u32, ImageWire)>),
+    /// On a share: what it gives (after `Welcome`, and whenever it
+    /// changes), to everyone in any of its rooms.
+    Scope(ScopeWire),
     /// Reply to `ClientMsg::Image` (None: this room shares no image).
     Image(Option<Box<ImageWire>>),
     /// One brick of the shared image or of an item (x fastest, zero

@@ -40,13 +40,19 @@ impl Offer {
             window,
             labels: label_bricks(labels),
             table,
+            look: String::new(),
         };
         Self { image, wire }
     }
 
     /// Something given beyond the image (a layer, ShareFiles 02): its
     /// voxels only, no labels. `window` is its value range.
-    pub fn item(name: &str, image: Arc<dyn BrickSource>, window: (f32, f32)) -> Self {
+    pub fn item(
+        name: &str,
+        image: Arc<dyn BrickSource>,
+        window: (f32, f32),
+        look: String,
+    ) -> Self {
         let wire = ImageWire {
             name: name.to_string(),
             dims: image.base_dims().0,
@@ -55,6 +61,7 @@ impl Offer {
             window,
             labels: Vec::new(),
             table: String::new(),
+            look,
         };
         Self { image, wire }
     }
@@ -466,6 +473,7 @@ mod tests {
             window: (0.0, 1.0),
             labels: Vec::new(),
             table: String::new(),
+            look: String::new(),
         };
         let inbox = Arc::new(Inbox::default());
         let img = RemoteImage::new(&wire, inbox.clone(), Box::new(|_, _| {}));
@@ -503,6 +511,7 @@ mod tests {
             window: (0.0, 1.0),
             labels: bricks,
             table: String::new(),
+            look: String::new(),
         };
         assert_eq!(labels_volume(&wire).data, vol.data);
     }

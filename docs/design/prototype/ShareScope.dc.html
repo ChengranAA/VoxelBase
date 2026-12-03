@@ -36,7 +36,7 @@ body{margin:0;background:#040404}
 
   <header style="display: flex; gap: 48px; align-items: flex-end">
     <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
-      <span class="mono" style="font-size: 11px; color: #9B9D9D">SHARE SCOPE · 分享的范围和跟随 · 待确认</span>
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SHARE SCOPE · 分享的范围和跟随 · 定稿</span>
       <span style="font-size: 30px; line-height: 1.35; max-width: 900px">一次分享不止一个文件；跟着别人看时，看到的应该和他一样。</span>
     </div>
     <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
@@ -281,7 +281,7 @@ body{margin:0;background:#040404}
   </section>
 
   <section style="display: flex; flex-direction: column; gap: 12px">
-    <span class="cap" style="font-size: 11px; color: #9B9D9D">TO DECIDE · ● 推荐</span>
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDED · 1–4 全按推荐（2026-12-03）</span>
     <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
       <sc-for list="{{decisions}}" as="q" hint-placeholder-count="4">
         <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
@@ -321,7 +321,7 @@ class Component extends DCLogic {
     ];
     const wire = (t, h, c) => ({ t, h, c });
     const rooms = [
-      { tag: 'A · 一块一个房间，各走一条连接', mark: '推荐', mc: W, tc: W, bd: 'rgba(255,255,255,0.30)', mine: ['T1', 'FL', 'SG'], gap: '14px',
+      { tag: 'A · 一块一个房间，各走一条连接', mark: '已定', mc: W, tc: W, bd: 'rgba(255,255,255,0.30)', mine: ['T1', 'FL', 'SG'], gap: '14px',
         wires: [wire('T1', 2, W), wire('FL', 2, W), wire('SG', 2, W)],
         name: '每块是现在这样的一个房间，自己一条连接、自己的会话',
         text: '门只敲一次：放进来以后，同一台设备连同一次分享的别的房间直接进（服务器认的是设备，不是连接）。收回一块 = 关一个房间；李 只看一块，就只连一个。',
@@ -350,7 +350,7 @@ class Component extends DCLogic {
     ];
     const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
     const change = [
-      { tag: 'A · 随时改，点另一个词就换', mark: '推荐', mc: W, tc: W, bd: 'rgba(255,255,255,0.30)',
+      { tag: 'A · 随时改，点另一个词就换', mark: '已定', mc: W, tc: W, bd: 'rgba(255,255,255,0.30)',
         text: '变大（文件 → 被试）：多出来的照范围里的规矩立刻过去。变小（工作区 → 文件）：多出去的像“收回”一样在 李 那边淡出、内存放掉（ShareFiles 4 A）。',
         there: '在场的人不断开、不重新敲门。变小时 04 页一句“会从 李 那边收回 2 块”，点了才换。' },
       { tag: 'B · 只能变大', mark: '', mc: G, tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)',
@@ -392,22 +392,22 @@ class Component extends DCLogic {
     ];
     const decisions = [
       { n: '1', title: '一次分享几个房间怎么走（01）', opts: [
-        { k: 'A', name: '一块一个房间，各走一条连接，门只敲一次', text: '现在的代码就是一块的情形；收回、只看一块都自然。', ...opt(true) },
+        { k: 'A', name: '一块一个房间，各走一条连接，门只敲一次（已定）', text: '现在的代码就是一块的情形；收回、只看一块都自然。', ...opt(true) },
         { k: 'B', name: '一条连接，里面几个房间', text: '连接少，协议改得多。', ...opt(false) },
         { k: 'C', name: '一个房间装整个工作区', text: '记录一份，但块和房间对不上。', ...opt(false) },
       ] },
       { n: '2', title: '分享中能不能改范围（02）', opts: [
-        { k: 'A', name: '随时改；变大立刻过去，变小像收回', text: '不断开、不重新敲门；变小前确认一句。', ...opt(true) },
+        { k: 'A', name: '随时改；变大立刻过去，变小像收回（已定）', text: '不断开、不重新敲门；变小前确认一句。', ...opt(true) },
         { k: 'B', name: '只能变大', text: '要变小就停了重开。', ...opt(false) },
         { k: 'C', name: '不能改，停了重开', text: '最简单，每个人重新敲门。', ...opt(false) },
       ] },
       { n: '3', title: '跟随跟什么（04）', opts: [
-        { k: 'A', name: '全跟：位置、块、主视图、布局、帧、看法、分享图层的开关', text: '李 的屏幕和 陈 一样，组会、带新人要的就是这个；工具和面板永远是自己的。', ...opt(true) },
+        { k: 'A', name: '全跟：位置、块、主视图、布局、帧、看法、分享图层的开关（已定）', text: '李 的屏幕和 陈 一样，组会、带新人要的就是这个；工具和面板永远是自己的。', ...opt(true) },
         { k: 'B', name: '只跟位置和块（加主视图的面）', text: '布局、帧、看法各看各的；安静，但演示时 陈 切到 MONTAGE，李 看不到。', ...opt(false) },
         { k: 'C', name: '保持现在：只跟十字、中心、缩放', text: '最少，换块都不跟。', ...opt(false) },
       ] },
       { n: '4', title: '跟过去时怎么动（05）', opts: [
-        { k: 'A', name: '同块 GLIDE 滑过去，换块 ARRIVE', text: '约 240 ms，追最新位置不排队；减少动态效果时直接到。', ...opt(true) },
+        { k: 'A', name: '同块 GLIDE 滑过去，换块 ARRIVE（已定）', text: '约 240 ms，追最新位置不排队；减少动态效果时直接到。', ...opt(true) },
         { k: 'B', name: '直接跳（现在）', text: '最快，演示时容易跟丢。', ...opt(false) },
       ] },
     ];

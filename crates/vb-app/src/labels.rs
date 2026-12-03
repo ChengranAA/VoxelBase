@@ -45,7 +45,11 @@ impl Viewer {
 
     fn define(&mut self, id: u16, info: Option<LabelInfo>) {
         let def = self.seg.define_label(id, info);
-        self.label_outbox.push(def);
+        // Without EDIT the change stays here (hiding a label, a colour to
+        // see better); the share's table wins again when it next changes.
+        if !self.read_only {
+            self.label_outbox.push(def);
+        }
         self.rebuild_palette();
     }
 

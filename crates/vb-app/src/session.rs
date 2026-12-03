@@ -46,7 +46,17 @@ pub enum Link {
 }
 
 /// A layer given by the sharer, coming in whole (None: it did not).
-type Incoming = std::sync::mpsc::Receiver<Option<vb_core::Volume<f32>>>;
+type Arriving = std::sync::mpsc::Receiver<Option<vb_core::Volume<f32>>>;
+
+/// A layer given by the sharer, on its way.
+struct Incoming {
+    id: u32,
+    /// Its file name.
+    name: String,
+    /// Its look as the sharer last set it.
+    look: String,
+    rx: Arriving,
+}
 
 /// A collaboration session for one viewer.
 pub struct Session {
@@ -94,18 +104,65 @@ pub struct Session {
     backlog: Vec<Event>,
     /// On a joined share: layers the sharer gave, coming in (item id,
     /// name, the whole volume when here).
-    incoming: Vec<(u32, String, Incoming)>,
+    incoming: Vec<Incoming>,
     /// What the sharer gave or took back since the UI last looked: (file
     /// name, given), for a toast (ShareFiles 03, 04).
     pub given_news: Vec<(String, bool)>,
+    /// What we look at is outside the share (the sharer on another file):
+    /// followers hear only that (ShareFlow 05).
+    pub away: bool,
+    /// The rest of our view as the app writes it (layout, main view,
+    /// frame, window…), sent to followers with the crosshair.
+    pub view_look: String,
+    /// Following: the followed one's view text, new since the app last
+    /// took it (ShareScope 04 A).
+    pub followed_look: Option<String>,
+    /// The look last handed to the app.
+    applied_look: String,
+    /// Glide to where the followed one looks (ShareScope 05 A); off:
+    /// jump (reduced motion).
+    pub glide: bool,
+    /// A glide under way: from, to, started.
+    gliding: Option<(ViewWire, ViewWire, std::time::Instant)>,
+    /// The room this session is in.
+    room: String,
+    /// On a share: what it gives, as the sharer last said (ShareScope
+    /// Z2–Z3).
+    pub scope: Option<vb_sync::ScopeWire>,
+    /// The one followed looks at another room of the share: the app
+    /// goes there (taken by it).
+    pub followed_block: Option<String>,
+    /// The room last handed to the app that way.
+    asked_block: String,
 }
+
+/// How long a follower glides to a new place.
+const GLIDE: std::time::Duration = std::time::Duration::from_millis(240);
 
 fn view_of(v: &Viewer) -> ViewWire {
     ViewWire {
         cursor: v.cursor,
         pan: v.pan,
         zoom: v.zoom,
+        away: false,
+        block: String::new(),
+        look: String::new(),
     }
+}
+
+/// `from` moved `k` (0…1) of the way to `to`, onto `viewer`. The zoom
+/// moves in proportion (a doubling takes as long as a halving).
+fn put_view(viewer: &mut Viewer, from: &ViewWire, k: f64, to: &ViewWire) {
+    let mix = |a: f64, b: f64| a + (b - a) * k;
+    for i in 0..3 {
+        viewer.cursor[i] = mix(from.cursor[i], to.cursor[i]);
+        viewer.pan[i] = mix(from.pan[i], to.pan[i]);
+    }
+    viewer.zoom = if from.zoom > 0.0 && to.zoom > 0.0 {
+        (from.zoom.ln() + (to.zoom.ln() - from.zoom.ln()) * k).exp()
+    } else {
+        to.zoom
+    };
 }
 
 fn near(a: &ViewWire, b: &ViewWire) -> bool {
@@ -247,7 +304,19 @@ impl Session {
         image: &dyn BrickSource,
         viewer: &mut Viewer,
     ) -> Result<Self, String> {
-        let room = vb_sync::room_id(image, &viewer.seg.labels);
+        Self::start_in(opts, None, image, viewer)
+    }
+
+    /// The same in `room` (None: the one the image and labels name). A
+    /// share's file keeps the room it was offered in while its labels
+    /// change (ShareScope Z2).
+    pub fn start_in(
+        opts: &SessionOptions,
+        room: Option<&str>,
+        image: &dyn BrickSource,
+        viewer: &mut Viewer,
+    ) -> Result<Self, String> {
+        let room = room.map_or_else(|| vb_sync::room_id(image, &viewer.seg.labels), str::to_string);
         let dir = opts
             .journal_dir
             .clone()
@@ -317,6 +386,16 @@ impl Session {
             backlog: Vec::new(),
             incoming: Vec::new(),
             given_news: Vec::new(),
+            away: false,
+            view_look: String::new(),
+            followed_look: None,
+            applied_look: String::new(),
+            glide: true,
+            gliding: None,
+            room: room.to_string(),
+            scope: None,
+            followed_block: None,
+            asked_block: String::new(),
         })
     }
 
@@ -372,6 +451,16 @@ impl Session {
             backlog,
             incoming: Vec::new(),
             given_news: Vec::new(),
+            away: false,
+            view_look: String::new(),
+            followed_look: None,
+            applied_look: String::new(),
+            glide: true,
+            gliding: None,
+            room: room.to_string(),
+            scope: None,
+            followed_block: None,
+            asked_block: String::new(),
         })
     }
 
@@ -437,12 +526,46 @@ impl Session {
         self.following = author;
         self.detached = false;
         self.applied = None;
+        self.applied_look.clear();
+        self.gliding = None;
     }
 
     /// Back to where the person followed looks (F after moving away).
     pub fn come_back(&mut self) {
         self.detached = false;
         self.applied = None;
+        self.applied_look.clear();
+    }
+
+    /// `v` is in another room of the share: the app is asked to go
+    /// there, once per room.
+    fn elsewhere(&mut self, v: &ViewWire) -> bool {
+        if v.block.is_empty() || v.block == self.room {
+            self.asked_block.clear();
+            return false;
+        }
+        if self.asked_block != v.block {
+            self.asked_block = v.block.clone();
+            self.followed_block = Some(v.block.clone());
+        }
+        true
+    }
+
+    /// The room this session is in.
+    pub fn room_name(&self) -> &str {
+        &self.room
+    }
+
+    /// On a share of a subject or folder: ask the sharer to open `path`.
+    pub fn ask_open(&self, path: &str) {
+        self.client.ask_open(path);
+    }
+
+    /// Whether the one followed looks at something outside the share.
+    pub fn followed_away(&self) -> bool {
+        self.following
+            .and_then(|a| self.views.get(&a))
+            .is_some_and(|v| v.away)
     }
 
     /// As the sharer: send the person `author` away (they cannot knock
@@ -495,36 +618,74 @@ impl Session {
             self.client.send_cursor(viewer.cursor);
         }
         // Our own move while following: stop copying until F.
-        let now = view_of(viewer);
+        let mut now = view_of(viewer);
         if self.following.is_some()
             && !self.detached
-            && self.applied.is_some_and(|a| !near(&a, &now))
+            && self.applied.as_ref().is_some_and(|a| !near(a, &now))
         {
             self.detached = true;
+            self.gliding = None;
             changed = true;
         }
-        if self.last_view.is_none_or(|l| !near(&l, &now)) {
-            self.last_view = Some(now);
+        now.away = self.away;
+        now.look = self.view_look.clone();
+        if !self.away {
+            now.block = self.room.clone();
+        }
+        if self.last_view.as_ref().is_none_or(|l| {
+            !near(l, &now) || l.away != now.away || l.look != now.look || l.block != now.block
+        })
+        {
+            self.last_view = Some(now.clone());
             self.client.send_view(now);
         }
         let changed_role = self.pump_events(viewer);
         changed |= self.take_arrived(viewer);
-        // Copy where the person followed looks.
+        // Copy where the person followed looks; nothing while they look
+        // outside the share (stay where we are).
         if let Some(a) = self.following
             && !self.detached
-            && let Some(v) = self.views.get(&a).copied()
-            && self.applied.is_none_or(|p| !near(&p, &v))
+            && let Some(v) = self.views.get(&a).cloned()
+            && !v.away
+            && !self.elsewhere(&v)
         {
-            viewer.cursor = v.cursor;
-            viewer.pan = v.pan;
-            viewer.zoom = v.zoom;
-            self.applied = Some(view_of(viewer));
-            changed = true;
+            if !v.look.is_empty() && v.look != self.applied_look {
+                self.applied_look = v.look.clone();
+                self.followed_look = Some(v.look.clone());
+                changed = true;
+            }
+            let target_moved = self
+                .gliding
+                .as_ref()
+                .map_or_else(|| self.applied.as_ref().is_none_or(|p| !near(p, &v)), |g| !near(&g.1, &v));
+            if target_moved {
+                let from = view_of(viewer);
+                self.gliding = (self.glide && self.applied.is_some())
+                    .then(|| (from, v.clone(), std::time::Instant::now()));
+                if self.gliding.is_none() {
+                    put_view(viewer, &v, 1.0, &v);
+                    self.applied = Some(view_of(viewer));
+                }
+                changed = true;
+            }
+            if let Some((from, to, t0)) = self.gliding.clone() {
+                let k = (t0.elapsed().as_secs_f64() / GLIDE.as_secs_f64()).min(1.0);
+                // Quick, then slow.
+                let e = 1.0 - (1.0 - k).powi(3);
+                put_view(viewer, &from, e, &to);
+                self.applied = Some(view_of(viewer));
+                if k >= 1.0 {
+                    self.gliding = None;
+                }
+                changed = true;
+            }
         }
         // A role that may not paint makes every tool only point (04 B).
         let read_only = self.role.is_some_and(|r| !r.can_edit());
-        if viewer.read_only != read_only {
+        let no_notes = self.role.is_some_and(|r| !r.can_note());
+        if viewer.read_only != read_only || viewer.no_notes != no_notes {
             viewer.read_only = read_only;
+            viewer.no_notes = no_notes;
             changed = true;
         }
         changed || changed_role
@@ -552,12 +713,18 @@ impl Session {
                 .current_overlay
                 .min(viewer.overlays.len().saturating_sub(1));
         }
-        self.incoming.retain(|(id, _, _)| listed(*id));
+        self.incoming.retain(|i| listed(i.id));
         self.given_news.extend(gone.into_iter().map(|n| (n, false)));
         for (id, wire) in list {
-            let have = viewer.overlays.iter().any(|l| l.given == Some(id))
-                || self.incoming.iter().any(|(i, _, _)| *i == id);
-            if have {
+            // Already here or coming: the sharer may have changed its look.
+            if let Some(l) = viewer.overlays.iter_mut().find(|l| l.given == Some(id)) {
+                if !wire.look.is_empty() && l.shared_look() != wire.look {
+                    l.set_shared_look(&wire.look);
+                }
+                continue;
+            }
+            if let Some(i) = self.incoming.iter_mut().find(|i| i.id == id) {
+                i.look = wire.look;
                 continue;
             }
             let remote = self.client.remote_item(id, &wire);
@@ -565,7 +732,12 @@ impl Session {
             std::thread::spawn(move || {
                 let _ = tx.send(remote.whole(std::time::Duration::from_secs(120)));
             });
-            self.incoming.push((id, wire.name, rx));
+            self.incoming.push(Incoming {
+                id,
+                name: wire.name,
+                look: wire.look,
+                rx,
+            });
         }
     }
 
@@ -574,7 +746,7 @@ impl Session {
         let mut changed = false;
         let mut i = 0;
         while i < self.incoming.len() {
-            let got = match self.incoming[i].2.try_recv() {
+            let got = match self.incoming[i].rx.try_recv() {
                 Ok(v) => Some(v),
                 Err(std::sync::mpsc::TryRecvError::Empty) => None,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
@@ -583,13 +755,16 @@ impl Session {
                 i += 1;
                 continue;
             };
-            let (id, name, _) = self.incoming.remove(i);
+            let Incoming { id, name, look, .. } = self.incoming.remove(i);
             if let Some(vol) = got {
                 let stem = vb_core::nifti::file_stem(&name)
                     .map(str::to_string)
                     .unwrap_or_else(|| name.clone());
                 let mut l = crate::overlays::Layer::new(stem, None, vol);
                 l.given = Some(id);
+                if !look.is_empty() {
+                    l.set_shared_look(&look);
+                }
                 viewer.overlays.push(l);
                 viewer.current_overlay = viewer.overlays.len() - 1;
                 self.given_news.push((name, true));
@@ -699,6 +874,7 @@ impl Session {
                 }
                 // Asked for only while a joiner fetches (share::Fetch).
                 Event::Image(_) => {}
+                Event::Scope(s) => self.scope = Some(s),
                 Event::Items(list) => self.take_items(list, viewer),
                 Event::Role { author, role } => {
                     if author == self.client.author() {

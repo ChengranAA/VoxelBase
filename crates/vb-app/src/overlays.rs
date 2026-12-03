@@ -924,6 +924,54 @@ impl Layer {
         self.style.edges = look.edges;
     }
 
+    /// Everything a share's colleague needs to see this layer as its
+    /// owner does (ShareFiles 03): the look, threshold, MAX, sign and
+    /// whether it is shown, as text.
+    pub fn shared_look(&self) -> String {
+        let sign = match self.style.sign {
+            Sign::Both => "both",
+            Sign::Positive => "positive",
+            Sign::Negative => "negative",
+        };
+        serde_json::json!({
+            "look": self.look(),
+            "threshold": self.style.threshold,
+            "max": self.style.max,
+            "sign": sign,
+            "visible": self.visible,
+        })
+        .to_string()
+    }
+
+    /// Take a look from [`Layer::shared_look`] (unknown parts: left as
+    /// they are).
+    pub fn set_shared_look(&mut self, text: &str) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+            return;
+        };
+        if let Some(look) = v.get("look").and_then(|l| serde_json::from_value::<Look>(l.clone()).ok()) {
+            self.set_look(&look);
+        }
+        let num = |k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
+        if let Some(t) = num("threshold") {
+            self.style.threshold = t;
+        }
+        if let Some(m) = num("max") {
+            self.style.max = m;
+        }
+        match v.get("sign").and_then(|x| x.as_str()) {
+            Some("both") => self.style.sign = Sign::Both,
+            Some("positive") => self.style.sign = Sign::Positive,
+            Some("negative") => self.style.sign = Sign::Negative,
+            _ => {}
+        }
+        if let Some(b) = v.get("visible").and_then(|x| x.as_bool()) {
+            self.visible = b;
+        }
+        *self.clusters.lock().unwrap() = None;
+        *self.kept.lock().unwrap() = None;
+    }
+
     /// Whether the look is the one a layer opens with (no red dot,
     /// nothing to keep).
     pub fn look_is_default(&self) -> bool {

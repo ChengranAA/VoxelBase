@@ -147,6 +147,9 @@ pub struct Viewer {
     /// In a share with a role that may not paint (board ShareRoles 04 B):
     /// every tool only points, and the rail shows the brushes dimmed.
     pub read_only: bool,
+    /// In a share with a role below NOTE: notes cannot be added, resolved
+    /// or deleted here (the server would refuse them anyway).
+    pub no_notes: bool,
     /// Distance between montage slices, in slices of the plane.
     pub montage_step: u32,
     /// MOSAIC tiles across the pane's short side (board Mosaic 01 A):
@@ -332,6 +335,7 @@ impl Viewer {
             meshes_generation: 0,
             mesh_only: false,
             read_only: false,
+            no_notes: false,
             reverted: (0, [false; 3], false),
             region_edge: None,
             atlas_lines: Vec::new(),

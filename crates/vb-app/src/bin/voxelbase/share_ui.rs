@@ -4,17 +4,18 @@
 //! the network, the knock card on both sides, role words the sharer
 //! clicks through, and stopping or leaving.
 //!
-//! What is shared is the file in focus when the share starts; opening
-//! another file ends the share (or leaves the one joined). Sharing whole
-//! blocks, subjects and folders waits for sessions per block and image
-//! transfer (HANDOFF S2a–S2d).
+//! What is shared is chosen in SCOPE (`scope_ui`, board ShareScope): the
+//! file, the subject, the workspace's blocks or the folder, each file a
+//! room. A file outside the scope leaves the share running in the
+//! background (Z1); the start page, or the same file opened again, ends
+//! it.
 
 use super::*;
 
 use vb_sync::Role;
 
 /// A 30 px row of the 04 page.
-fn row(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
+pub(super) fn row(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
     ui::hit(id)
         .h(px(30.0))
         .mx(px(-8.0))
@@ -25,7 +26,7 @@ fn row(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
         .gap(px(10.0))
 }
 
-fn hollow() -> Div {
+pub(super) fn hollow() -> Div {
     div()
         .flex_none()
         .size(px(7.0))
@@ -46,7 +47,7 @@ fn answer(
     role: Option<Role>,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     cx.listener(move |this: &mut VoxelBase, _: &ClickEvent, _, cx| {
-        if let Some(s) = this.session.as_mut() {
+        if let Some(s) = this.share_session_mut() {
             s.admit(key, role);
         }
         cx.notify();
@@ -63,6 +64,15 @@ fn next_role(r: Role) -> Role {
     }
 }
 
+/// The shared file while another one is open (ShareScope Z1): its
+/// session, and a viewer for it to work on (its segmentation is the one
+/// kept in `parked`, swapped in for each pump).
+pub(crate) struct ShareBg {
+    pub path: std::path::PathBuf,
+    pub viewer: Viewer,
+    pub session: Session,
+}
+
 impl VoxelBase {
     pub(crate) fn role_word(&self, r: Role) -> &'static str {
         match r {
@@ -71,6 +81,25 @@ impl VoxelBase {
             Role::Note => self.tr("可以留言", "Notes"),
             Role::Edit => self.tr("可以改", "Edit"),
         }
+    }
+
+    /// The share's session, also while its file is in the background.
+    pub(crate) fn share_session(&self) -> Option<&Session> {
+        self.session
+            .as_ref()
+            .or(self.share_bg.as_ref().map(|b| &b.session))
+    }
+
+    pub(crate) fn share_session_mut(&mut self) -> Option<&mut Session> {
+        match &mut self.session {
+            Some(s) => Some(s),
+            None => self.share_bg.as_mut().map(|b| &mut b.session),
+        }
+    }
+
+    /// The viewer the share's people are on.
+    pub(crate) fn share_viewer(&self) -> &Viewer {
+        self.share_bg.as_ref().map_or(&self.viewer, |b| &b.viewer)
     }
 
     /// Run the collaboration pump while a share, a joined share or the
@@ -86,14 +115,33 @@ impl VoxelBase {
                     .timer(Duration::from_millis(33))
                     .await;
                 let go = this.update(cx, |this: &mut VoxelBase, cx| {
-                    let mut changed = this
-                        .session
-                        .as_mut()
-                        .is_some_and(|s| s.pump(&mut this.viewer));
+                    let look = this.my_view_look();
+                    let reduced = this.motion.reduced;
+                    let mut changed = this.session.as_mut().is_some_and(|s| {
+                        s.view_look = look;
+                        s.glide = !reduced;
+                        s.pump(&mut this.viewer)
+                    });
+                    // Following: their layout, frame, window… (ShareScope 04 A).
+                    if let Some(l) = this.session.as_mut().and_then(|s| s.followed_look.take()) {
+                        this.apply_view_look(&l, cx);
+                    }
                     if let Some(n) = &mut this.nearby {
                         changed |= n.poll();
                     }
-                    if let Some(sh) = &mut this.share {
+                    // The shared file in the background (ShareScope Z1): its
+                    // session works on its kept segmentation.
+                    if let Some(bg) = &mut this.share_bg
+                        && let Some(p) = this.parked.get_mut(&bg.path)
+                    {
+                        std::mem::swap(&mut bg.viewer.seg, &mut p.seg);
+                        changed |= bg.session.pump(&mut bg.viewer);
+                        std::mem::swap(&mut bg.viewer.seg, &mut p.seg);
+                    }
+                    // Its layers are asked about while it is open.
+                    if let Some(sh) = &mut this.share
+                        && this.share_bg.is_none()
+                    {
                         changed |= sh.notice(&this.viewer);
                     }
                     let news = this
@@ -112,6 +160,7 @@ impl VoxelBase {
                         this.show_toast(text, true, cx);
                         changed = true;
                     }
+                    changed |= this.poll_scope(cx);
                     changed |= this.poll_fetch(cx);
                     if changed {
                         this.dirty = true;
@@ -150,7 +199,7 @@ impl VoxelBase {
         }
     }
 
-    fn start_share(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_share(&mut self, cx: &mut Context<Self>) {
         let Some(source) = self.image_source.clone() else {
             return;
         };
@@ -162,7 +211,10 @@ impl VoxelBase {
             Session::start(&opts, &*source, &mut self.viewer).map(|s| (share, s))
         });
         match result {
-            Ok((share, s)) => {
+            Ok((mut share, s)) => {
+                if let Some(p) = &self.image_path {
+                    share.pin(p);
+                }
                 self.share = Some(share);
                 self.session = Some(s);
                 self.nearby = None;
@@ -186,6 +238,7 @@ impl VoxelBase {
             match vb_app::share::Fetch::start(&share, &self.my_name) {
                 Ok(f) => {
                     self.fetching = Some((f, share.name.clone()));
+                    self.joined_share = Some(share.clone());
                     self.nearby = None;
                     self.nearby_open = false;
                     self.share_error = None;
@@ -206,6 +259,7 @@ impl VoxelBase {
             Ok(s) => {
                 self.session = Some(s);
                 self.joined = Some(share.name.clone());
+                self.joined_share = Some(share.clone());
                 self.nearby = None;
                 self.nearby_open = false;
                 self.share_error = None;
@@ -235,10 +289,19 @@ impl VoxelBase {
                 let j = *j;
                 // Not the lab server's: this image's session is the share's.
                 let lab = self.session_opts.take();
+                // Another room of the same share (ShareScope Z2): still
+                // following whoever was followed.
+                let following = self.session.as_ref().and_then(|s| s.following);
+                let share = self.joined_share.take();
                 self.remote_title = Some(j.name);
                 self.install_document(j.opened, None, false, cx);
                 self.session_opts = lab;
-                self.session = Some(j.session);
+                self.joined_share = share;
+                let mut session = j.session;
+                if following.is_some() {
+                    session.follow(following);
+                }
+                self.session = Some(session);
                 self.remote = Some(j.remote);
                 self.joined = Some(who);
                 self.dirty = true;
@@ -276,13 +339,19 @@ impl VoxelBase {
     /// Stop sharing, or leave the share joined.
     pub(crate) fn end_share(&mut self, cx: &mut Context<Self>) {
         self.fetching = None;
+        self.share_bg = None;
         if self.share.is_some() || self.joined.is_some() {
             self.session = None;
             self.viewer.peers.clear();
         }
         self.share = None;
         self.joined = None;
+        self.joined_share = None;
+        self.want_entry = None;
+        self.opening.clear();
+        self.scope_confirm = None;
         self.viewer.read_only = false;
+        self.viewer.no_notes = false;
         self.listen_nearby(cx);
         self.dirty = true;
         cx.notify();
@@ -297,7 +366,7 @@ impl VoxelBase {
         let share = row("share-start")
             .child(hollow())
             .child(
-                ui::mono(self.tr("分享这个文件", "Share this file"), 11.0)
+                ui::mono(self.tr("分享", "Share"), 11.0)
                     .text_color(c(if can { TEXT_3 } else { 0x585A5A })),
             )
             .child(div().flex_1())
@@ -306,10 +375,16 @@ impl VoxelBase {
             share
                 .cursor_pointer()
                 .hover(|s| s.bg(line(0.06)))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start_share(cx)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.share_open = !this.share_open;
+                    cx.notify();
+                }))
         } else {
             share
         });
+        if can && self.share_open {
+            d = d.child(self.scope_rows(cx));
+        }
         d = d.child(
             row("share-nearby")
                 .cursor_pointer()
@@ -431,7 +506,7 @@ impl VoxelBase {
     /// As the sharer: one card per device knocking (ShareRoles 01 A — the
     /// code is on the card; choosing a role lets it in).
     pub(crate) fn knock_cards(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let Some(s) = self.session.as_ref().filter(|_| self.share.is_some()) else {
+        let Some(s) = self.share_session().filter(|_| self.share.is_some()) else {
             return Vec::new();
         };
         let mut cards = Vec::new();
@@ -550,7 +625,7 @@ impl VoxelBase {
     /// The role word at the end of a person's row: the sharer clicks it
     /// to give the next role; others only read it.
     pub(crate) fn role_cell(&self, author: u32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let s = self.session.as_ref()?;
+        let s = self.share_session()?;
         let role = *s.roles.get(&author)?;
         let cell = ui::hit(SharedString::from(format!("role-{author}")))
             .flex()
@@ -570,7 +645,7 @@ impl VoxelBase {
                     .cursor_pointer()
                     .child(ui::mono(self.tr("请走", "Remove"), 10.0).text_color(c(TEXT)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if let Some(s) = this.session.as_mut() {
+                        if let Some(s) = this.share_session_mut() {
                             s.send_away(author);
                         }
                         this.viewer.peer_left(author);
@@ -583,7 +658,7 @@ impl VoxelBase {
                     .hover(|st| st.opacity(0.7))
                     .child(word)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if let Some(s) = this.session.as_mut() {
+                        if let Some(s) = this.share_session_mut() {
                             s.set_role(author, next_role(role));
                         }
                         cx.notify();
@@ -950,7 +1025,7 @@ impl VoxelBase {
 }
 
 /// A size for people: MB below a GB.
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     let mb = bytes as f64 / (1u64 << 20) as f64;
     if mb < 1024.0 {
         format!("{} MB", mb.ceil() as u64)

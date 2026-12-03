@@ -31,6 +31,9 @@ pub struct Sharing {
     room: String,
     /// The file shared (the scope, ShareFiles 04: not taken back alone).
     pub subject: String,
+    /// Where it is on this device: pinned (ShareScope Z1), the share goes
+    /// on while another file is open.
+    pub path: Option<std::path::PathBuf>,
     /// When it began (seconds since the epoch).
     pub since: u64,
     /// Layers added during the share, waiting for the sharer's answer
@@ -44,6 +47,45 @@ pub struct Sharing {
     /// Every layer met so far (asked once per share).
     seen: std::collections::HashSet<u64>,
     next: u32,
+    /// What it gives (ShareScope 02): one file, the workspace's blocks,
+    /// a subject or a folder.
+    pub scope: Scope,
+    /// Its files, in order: the name colleagues see, where it is here,
+    /// its size.
+    pub files: Vec<ScopeFile>,
+    /// What the scope is called (the subject, the folder's name).
+    pub title: String,
+    /// Each file's room once offered.
+    rooms: std::collections::HashMap<std::path::PathBuf, String>,
+}
+
+/// What a share gives (ShareScope 02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    File,
+    Subject,
+    Workspace,
+    Folder,
+}
+
+impl Scope {
+    pub fn wire(self) -> &'static str {
+        match self {
+            Scope::File => "file",
+            Scope::Subject => "subject",
+            Scope::Workspace => "workspace",
+            Scope::Folder => "folder",
+        }
+    }
+}
+
+/// A file a share gives.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScopeFile {
+    /// A block's name, or the path inside the subject or folder.
+    pub name: String,
+    pub path: std::path::PathBuf,
+    pub bytes: u64,
 }
 
 /// A layer the share could give: its `Layer::uid`, its name and size.
@@ -56,7 +98,7 @@ pub struct Item {
 }
 
 /// A layer given.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone)]
 pub struct Given {
     pub item: Item,
     /// When (seconds since the epoch).
@@ -64,6 +106,10 @@ pub struct Given {
     id: u32,
     /// The voxels given (another frame shown: given again).
     volume: usize,
+    image: Arc<dyn BrickSource>,
+    range: (f32, f32),
+    /// The look given (changed: sent again, the voxels stay).
+    look: String,
 }
 
 fn now() -> u64 {
@@ -131,13 +177,139 @@ impl Sharing {
             key: key.public(),
             room,
             subject: subject.to_string(),
+            path: None,
             since: now(),
             asking: Vec::new(),
             out: Vec::new(),
             seen: kept.iter().map(|i| i.uid).collect(),
             kept,
             next: 1,
+            scope: Scope::File,
+            files: Vec::new(),
+            title: String::new(),
+            rooms: std::collections::HashMap::new(),
         })
+    }
+
+    /// The file at `path` is open here (the share's first, or one of its
+    /// scope): it is the room shared from now on (ShareScope Z1).
+    pub fn pin(&mut self, path: &std::path::Path) {
+        self.path = Some(path.to_path_buf());
+        if self.files.is_empty() {
+            let bytes = std::fs::metadata(path).map_or(0, |m| m.len());
+            self.files.push(ScopeFile {
+                name: self.subject.clone(),
+                path: path.to_path_buf(),
+                bytes,
+            });
+        }
+        let first = self.room.clone();
+        let room = self.rooms.entry(path.to_path_buf()).or_insert(first).clone();
+        // Layers given belong to the file they were laid on: another file,
+        // they are taken back there (and kept, 04 page).
+        if room != self.room {
+            for g in std::mem::take(&mut self.out) {
+                self.server.set_item(&self.room, g.id, None);
+                self.kept.push(g.item);
+            }
+            self.room = room;
+        }
+        self.publish();
+    }
+
+    /// Whether `path` is one of the files the share gives.
+    pub fn covers(&self, path: &std::path::Path) -> bool {
+        self.files.iter().any(|f| f.path == path)
+    }
+
+    /// The room `path` was offered in.
+    pub fn room_of(&self, path: &std::path::Path) -> Option<&str> {
+        self.rooms.get(path).map(String::as_str)
+    }
+
+    /// Offer the file at `path` (its image, its labels and table as
+    /// `viewer` holds them) in a room of its own; its room. Offered once.
+    pub fn offer_file(
+        &mut self,
+        path: &std::path::Path,
+        image: Arc<dyn BrickSource>,
+        viewer: &Viewer,
+    ) -> String {
+        if let Some(r) = self.rooms.get(path) {
+            return r.clone();
+        }
+        let room = vb_sync::room_id(&*image, &viewer.seg.labels);
+        let name = self
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .map_or_else(|| self.subject.clone(), |f| f.name.clone());
+        self.server.offer(
+            &room,
+            vb_sync::Offer::new(
+                &name,
+                image,
+                viewer.window,
+                &viewer.seg.labels,
+                viewer.seg.table.to_itksnap(),
+            ),
+        );
+        self.rooms.insert(path.to_path_buf(), room.clone());
+        self.publish();
+        room
+    }
+
+    /// Give `files` instead (ShareScope Z4): those added go out at once;
+    /// those gone are no longer given, and whoever is in them leaves.
+    pub fn set_scope(&mut self, scope: Scope, title: String, files: Vec<ScopeFile>) {
+        let keep: std::collections::HashSet<_> = files.iter().map(|f| f.path.clone()).collect();
+        let gone: Vec<_> = self.rooms.keys().filter(|p| !keep.contains(*p)).cloned().collect();
+        for p in gone {
+            if let Some(r) = self.rooms.remove(&p) {
+                self.server.withdraw(&r);
+            }
+        }
+        self.scope = scope;
+        self.title = title;
+        self.files = files;
+        self.publish();
+    }
+
+    /// Files of the scope that would stop being given by `files`, and are
+    /// open to colleagues (asked before, Z4).
+    pub fn losing(&self, files: &[ScopeFile]) -> usize {
+        self.rooms
+            .keys()
+            .filter(|p| !files.iter().any(|f| &f.path == *p))
+            .count()
+    }
+
+    /// Files colleagues asked to see (a subject or folder: opened on
+    /// demand, Z3), not offered yet.
+    pub fn take_requests(&mut self) -> Vec<std::path::PathBuf> {
+        let names = self.server.take_opens();
+        names
+            .iter()
+            .filter_map(|n| self.files.iter().find(|f| &f.name == n))
+            .filter(|f| !self.rooms.contains_key(&f.path))
+            .map(|f| f.path.clone())
+            .collect()
+    }
+
+    fn publish(&self) {
+        self.server.set_scope(vb_sync::ScopeWire {
+            kind: self.scope.wire().into(),
+            title: self.title.clone(),
+            entries: self
+                .files
+                .iter()
+                .map(|f| vb_sync::EntryWire {
+                    name: f.name.clone(),
+                    bytes: f.bytes,
+                    room: self.rooms.get(&f.path).cloned().unwrap_or_default(),
+                })
+                .collect(),
+        });
     }
 
     /// Follow the viewer's layers: a new one is asked about (ShareFiles
@@ -159,7 +331,7 @@ impl Sharing {
         self.asking.retain(|i| here(i.uid));
         self.kept.retain(|i| here(i.uid));
         changed |= a != self.asking.len() || k != self.kept.len();
-        for g in std::mem::take(&mut self.out) {
+        for mut g in std::mem::take(&mut self.out) {
             match layers.iter().find(|l| l.uid == g.item.uid) {
                 None => {
                     self.server.set_item(&self.room, g.id, None);
@@ -170,7 +342,16 @@ impl Sharing {
                     self.give_layer(l);
                     changed = true;
                 }
-                Some(_) => self.out.push(g),
+                Some(l) => {
+                    let look = l.shared_look();
+                    if look != g.look {
+                        let offer =
+                            vb_sync::Offer::item(&g.item.name, g.image.clone(), g.range, look.clone());
+                        self.server.set_item(&self.room, g.id, Some(offer));
+                        g.look = look;
+                    }
+                    self.out.push(g);
+                }
             }
         }
         changed
@@ -197,6 +378,11 @@ impl Sharing {
         }
     }
 
+    /// The item id layer `uid` went out as, if it did.
+    pub fn given_id(&self, uid: u64) -> Option<u32> {
+        self.out.iter().find(|g| g.item.uid == uid).map(|g| g.id)
+    }
+
     /// Give every layer asked about (“share all”).
     pub fn answer_all(&mut self, viewer: &Viewer) {
         for uid in self.asking.iter().map(|i| i.uid).collect::<Vec<_>>() {
@@ -218,17 +404,22 @@ impl Sharing {
         let id = self.next;
         self.next += 1;
         let item = item_of(l);
-        let image = Arc::new(vb_store::MemoryPyramid::from_volume((*l.volume).clone()));
+        let image: Arc<dyn BrickSource> =
+            Arc::new(vb_store::MemoryPyramid::from_volume((*l.volume).clone()));
+        let look = l.shared_look();
         self.server.set_item(
             &self.room,
             id,
-            Some(vb_sync::Offer::item(&item.name, image, l.range)),
+            Some(vb_sync::Offer::item(&item.name, image.clone(), l.range, look.clone())),
         );
         self.out.push(Given {
             item,
             at: now(),
             id,
             volume: Arc::as_ptr(&l.volume) as usize,
+            image,
+            range: l.range,
+            look,
         });
     }
 

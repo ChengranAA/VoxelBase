@@ -45,6 +45,9 @@ impl Viewer {
 
     /// Pin `text` at the crosshair. A leading `@name` addresses someone.
     pub fn add_note(&mut self, text: &str) -> Option<OpId> {
+        if self.no_notes {
+            return None;
+        }
         let (to, body) = vb_seg::notes::parse_addressee(text);
         if body.is_empty() {
             return None;
@@ -66,6 +69,9 @@ impl Viewer {
 
     /// Mark note `id` resolved (or reopen it).
     pub fn resolve_note(&mut self, id: OpId, resolved: bool) -> bool {
+        if self.no_notes {
+            return false;
+        }
         let Some(mut n) = self.seg.notes.get(id).cloned() else {
             return false;
         };
@@ -80,6 +86,9 @@ impl Viewer {
     }
 
     pub fn delete_note(&mut self, id: OpId) -> bool {
+        if self.no_notes {
+            return false;
+        }
         if self.seg.notes.get(id).is_none() {
             return false;
         }

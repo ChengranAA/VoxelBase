@@ -29,6 +29,10 @@ mod depth_ui;
 mod devices_ui;
 #[path = "voxelbase/share_ui.rs"]
 mod share_ui;
+#[path = "voxelbase/follow_ui.rs"]
+mod follow_ui;
+#[path = "voxelbase/scope_ui.rs"]
+mod scope_ui;
 #[path = "voxelbase/dot_preview.rs"]
 mod dot_preview;
 #[path = "voxelbase/desk.rs"]
@@ -597,6 +601,9 @@ struct VoxelBase {
     image_source: Option<Arc<dyn vb_core::BrickSource>>,
     /// A share this device runs (its session is `session`).
     share: Option<vb_app::share::Sharing>,
+    /// Sharing, while another file is open: the shared one's session goes
+    /// on in the background (ShareScope Z1: the file is pinned).
+    share_bg: Option<share_ui::ShareBg>,
     /// The name of whoever's share this device joined.
     joined: Option<String>,
     /// Knocking on a share whose file is not here, then fetching its
@@ -614,6 +621,20 @@ struct VoxelBase {
     nearby: Option<vb_app::share::Nearby>,
     /// The 04 page shows the nearby shares instead of its rows.
     nearby_open: bool,
+    /// The 04 page's “share ›” is open: SCOPE and the rows under it
+    /// (ShareFlow 06, ShareScope 02).
+    share_open: bool,
+    /// The share joined, as heard (its other rooms are knocked on the
+    /// same way, ShareScope Z2).
+    joined_share: Option<vb_app::share::Share>,
+    /// A scope change that stops giving files someone may be in, waiting
+    /// for a second click (Z4): the scope and how many.
+    scope_confirm: Option<(vb_app::share::Scope, usize)>,
+    /// As a joiner: the file of a subject or folder asked for, until its
+    /// room is open.
+    want_entry: Option<String>,
+    /// As the sharer: files colleagues asked for, being read.
+    opening: Vec<scope_ui::Opening>,
     share_error: Option<String>,
     /// The collaboration pump runs.
     pumping: bool,
@@ -1790,6 +1811,10 @@ impl VoxelBase {
 
     /// Start a note at the crosshair (filled in by the notes board).
     fn start_note(&mut self) {
+        // A share role below NOTE writes no notes (ShareRoles 4 B).
+        if self.viewer.no_notes {
+            return;
+        }
         // The readout's line comes along, to keep or delete (Pointer R7).
         self.composing = Some(
             self.readout_line()
@@ -3939,15 +3964,17 @@ impl VoxelBase {
         use vb_app::dots::{Ink, ON};
         let off = Ink::Faint(0.14);
         let mut rows = vec![vec![off; 8]; 3];
-        let Some(s) = self.session.as_ref() else {
+        let Some(s) = self.share_session() else {
             rows[0][0] = ON;
             return (rows, "SOLO".into(), true);
         };
+        // The shared file may be in the background (ShareScope Z1).
+        let people_view = self.share_viewer();
         let pending = s.pending();
         let for_me = self.viewer.notes_for_me();
         let conflicts = self.viewer.conflict_groups().len();
         let live = matches!(s.link, vb_app::Link::Online);
-        let people = 1 + self.viewer.peers.len();
+        let people = 1 + people_view.peers.len();
         for slot in rows[0].iter_mut().take(people) {
             *slot = ON;
         }
@@ -3970,8 +3997,7 @@ impl VoxelBase {
             *slot = Ink::Live;
         }
         let mut words: Vec<String> = Vec::new();
-        let names: Vec<String> = self
-            .viewer
+        let names: Vec<String> = people_view
             .peers
             .values()
             .map(|p| p.name.to_uppercase())
@@ -4016,6 +4042,13 @@ impl VoxelBase {
             let name = p.name.to_uppercase();
             words.push(if s.detached {
                 format!("FOLLOW {name} · F")
+            } else if s.followed_away() {
+                // Outside the share: no file name (ShareFlow 05).
+                if vb_app::i18n::english() {
+                    format!("FOLLOW {name} · LOOKING ELSEWHERE")
+                } else {
+                    format!("FOLLOW {name} · 在看别的")
+                }
             } else {
                 format!("FOLLOW {name}")
             });
@@ -4629,7 +4662,7 @@ impl VoxelBase {
             .child(layers_body);
 
         // 04 Collaboration
-        let collab_body = match (&self.devices, &self.session) {
+        let collab_body = match (&self.devices, self.share_session()) {
             (Some(view), _) => self.devices_body(view, cx),
             (None, None) if self.fetching.is_some() => self.fetch_body(cx),
             (None, None) if self.nearby_open => self.nearby_body(cx),
@@ -4657,6 +4690,9 @@ impl VoxelBase {
                     .children(self.knock_cards(cx))
                     .children(self.also_share_card(cx))
                     .children(self.knocking_card(cx));
+                // The people of the shared file, also while it is in the
+                // background (ShareScope Z1).
+                let v = self.share_viewer();
                 let me = vb_app::peer_color(s.author());
                 list = list.child(
                     div()
@@ -4735,6 +4771,7 @@ impl VoxelBase {
                     );
                 }
                 list.children(self.follow_row(cx))
+                    .children(self.scope_section(cx))
                     .children(self.given_rows(cx))
                     .children(self.cache_row(cx))
                     .children(self.share_end_row(cx))
@@ -8937,6 +8974,7 @@ fn main() -> ExitCode {
                             devices: None,
                             image_source,
                             share: None,
+                            share_bg: None,
                             joined: None,
                             fetching: None,
                             remote_title: None,
@@ -8945,6 +8983,11 @@ fn main() -> ExitCode {
                             given_open: false,
                             nearby: None,
                             nearby_open: false,
+                            share_open: false,
+                            joined_share: None,
+                            scope_confirm: None,
+                            want_entry: None,
+                            opening: Vec::new(),
                             share_error: None,
                             pumping,
                             my_name: my_name.clone(),

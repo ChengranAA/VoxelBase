@@ -191,6 +191,7 @@ fn a_colleague_without_the_file_gets_it_from_the_sharer() {
     sb.pump(&mut vb);
     assert!(vb.overlays.is_empty(), "not given yet");
     let uid = share.asking[0].uid;
+    va.overlays[0].style.threshold = 123.0;
     share.answer(uid, true, &va);
     assert!(share.asking.is_empty());
     assert_eq!(share.out.len(), 1);
@@ -198,6 +199,13 @@ fn a_colleague_without_the_file_gets_it_from_the_sharer() {
         vb.overlays.iter().any(|l| l.given.is_some())
     });
     assert_eq!(vb.overlays[0].volume.data, map.data, "the layer, whole");
+    assert_eq!(vb.overlays[0].style.threshold, 123.0, "as the sharer set it");
+    // The sharer changes its look: the colleague's follows.
+    va.overlays[0].style.threshold = 200.0;
+    share.notice(&va);
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |_, _, _, vb| {
+        vb.overlays[0].style.threshold == 200.0
+    });
     assert_eq!(sb.given_news, vec![("t-map".to_string(), true)]);
     sb.given_news.clear();
 

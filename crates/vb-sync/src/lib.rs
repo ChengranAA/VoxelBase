@@ -28,7 +28,7 @@ pub use client::{ClientOptions, Event, SyncClient, SyncError};
 pub use identity::{DeviceKey, KeyPlace, PublicKey};
 pub use journal::{Journal, Restored, random_author};
 pub use image::{Offer, RemoteImage};
-pub use protocol::{ImageWire, PeerInfo, Role, ViewWire};
+pub use protocol::{EntryWire, ImageWire, PeerInfo, Role, ScopeWire, ViewWire};
 pub use server::ServerHandle;
 
 use vb_core::{BrickGrid, BrickSource, LabelSource};
