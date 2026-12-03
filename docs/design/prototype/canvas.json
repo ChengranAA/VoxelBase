@@ -933,6 +933,27 @@
       "w": 1440,
       "h": 3480,
       "title": "MaskFD · mask 是“限”不是“切”；PROC 的 FD 进时间条：00 今天为什么；01 挂下去两种意思（切 / 限）；01′ 拖上去是哪一种；02 限之后数也只算里面；03 PROC 的头动进时间条；04 峰值点一下就到；05 bare_bones 一句；06 M1–M2、F1–F2；四个决定待选"
+    },
+    "SpaceCheck.dc.html": {
+      "x": 73120,
+      "y": 18560,
+      "w": 1440,
+      "h": 3400,
+      "title": "SpaceCheck · 叠上去之前先看是不是同一个空间（#5）：00 今天和应该；01 每个文件说自己在哪；02 对不上时；03 空间写在哪；04 换底图时重查；05 没写空间的；06 R1–R6；07 三步；三个决定待选"
+    },
+    "FDSource.dc.html": {
+      "x": 74640,
+      "y": 18560,
+      "w": 1440,
+      "h": 2900,
+      "title": "FDSource · FD 从哪来（#7）：00 今天；01 峰值旁写来源；02 两份都有时；03 从 PROC QC 打开的来历；04 F1–F5；05 两步；两个决定待选"
+    },
+    "ProcCompare.dc.html": {
+      "x": 76160,
+      "y": 18560,
+      "w": 1440,
+      "h": 3900,
+      "title": "ProcCompare · 同一个分析跑两次差在哪（#11）：00 入口；01 先查能不能比；02 怎么看；03 跨阈值的体素；04 第一个不同的阶段；05 两边的来历与导出；06 C1–C6；07 三步；四个决定待选"
     }
   },
   "createdOnFiles": {
@@ -1167,7 +1188,10 @@
     "ShareScope.dc.html",
     "ShareJoin.dc.html",
     "LabServer.dc.html",
-    "MaskFD.dc.html"
+    "MaskFD.dc.html",
+    "SpaceCheck.dc.html",
+    "FDSource.dc.html",
+    "ProcCompare.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

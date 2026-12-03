@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SpaceCheck</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.lrow{display:flex;align-items:center;gap:8px;height:26px;padding:0 6px;border-radius:5px;color:#F4F4F4}
+.bar{width:22px;height:6px;border-radius:3px;flex:none}
+.nm{font-size:12px;flex:1;min-width:0;white-space:nowrap;overflow:hidden}
+.tg{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;flex:none}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3400px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SPACE CHECK · 叠上去之前先看是不是同一个空间 · issue #5 · 第一版，待确认</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">网格、图层、分割都说得出自己在哪个空间；和底图对不上的，先不画在图上，说清楚为什么。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · issue #5（ds000102 sub-01）</span>
+      <span>MNI 底图上叠了 FreeSurfer 的 lh.pial（本人空间），轮廓伸到脑外，界面上什么也没说。换成本人空间的 T1w，同样的网格就贴着解剖。分割已经在 #13 统一检查了网格和仿射；网格和体积图层还没有。</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">今天和应该</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">同一份网格，两张底图。坐标没错，错的是没人问“这两个是不是同一个空间”。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{now}}" as="p" hint-placeholder-count="3">
+        <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{p.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{p.tc}}">{{p.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{p.mark}}</span>
+          </div>
+          <div class="scr" style="padding: 12px; display: flex; justify-content: center">
+            <div style="display: grid; grid-template-columns: repeat(30, 7px); gap: 3px">
+              <sc-for list="{{p.dots}}" as="d" hint-placeholder-count="20">
+                <span style="width: 7px; height: 7px; border-radius: 50%; background: {{d.c}}; opacity: {{d.o}}"></span>
+              </sc-for>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{p.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">每个文件说自己在哪</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">只读文件自己说的，不从坐标范围猜。说法有先后：BIDS 名字里的 space- 最明确，其次文件头，最后是文件从哪来。三样都没有的，是“未核实”，不是“对得上”。</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <div style="display: grid; grid-template-columns: 200px 180px minmax(0,1fr); gap: 16px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08)" class="cap">
+        <span>FILE · 文件</span><span>SPACE · 读出来</span><span>FROM · 根据什么</span>
+      </div>
+      <sc-for list="{{reads}}" as="r" hint-placeholder-count="7">
+        <div style="display: grid; grid-template-columns: 200px 180px minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.f}}</span>
+          <span class="mono" style="font-size: 10px; color: {{r.sc}}">{{r.s}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{r.why}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">对不上时</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">“对不上”只看空间名，不看网格：同一个 MNI 的 1 mm 和 2 mm 是同一个空间，照常叠（R2）。</span>
+      <span class="cap" style="margin-top: 6px">决定 1 · 对不上怎么办</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{mismatch}}" as="p" hint-placeholder-count="3">
+        <div class="card" style="padding: 12px 0; display: flex; flex-direction: column; gap: 4px; border-color: {{p.bd}}">
+          <div style="padding: 0 14px 8px; display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{p.tc}}">{{p.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{p.mark}}</span>
+          </div>
+          <div style="padding: 0 8px">
+            <div class="lrow"><span class="bar" style="background: linear-gradient(90deg,#111,#ddd)"></span><span class="nm">…space-MNI152NLin2009cAsym_res-2_T1w</span><span class="tg" style="opacity: 0.7">under</span></div>
+            <div class="lrow" style="opacity: {{p.ro}}"><span class="bar" style="background: #9B9D9D; height: 2px"></span><span class="nm" style="color: {{p.nc}}">lh.pial</span><span class="tg" style="color: {{p.wc}}">{{p.word}}</span></div>
+            <div style="padding: 0 6px 0 36px; font-size: 11px; line-height: 1.5; color: #9B9D9D; display: {{p.noteShow}}">{{p.note}}</div>
+          </div>
+          <div style="margin: 8px 14px 0" class="scr">
+            <div style="padding: 10px; display: flex; justify-content: center">
+              <div style="display: grid; grid-template-columns: repeat(30, 6px); gap: 3px">
+                <sc-for list="{{p.dots}}" as="d" hint-placeholder-count="20">
+                  <span style="width: 6px; height: 6px; border-radius: 50%; background: {{d.c}}; opacity: {{d.o}}"></span>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+          <span style="padding: 10px 14px 0; font-size: 12px; line-height: 1.55; color: #B1B3B3">{{p.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">空间写在哪</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">“可以不是最好用的，但一定要是最好看的”：一切对得上时不该多一个字。</span>
+      <span class="cap" style="margin-top: 6px">决定 2 · 平时写不写</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{where}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div class="scr" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 4px">
+            <span style="font-size: 12px; color: #F4F4F4">sub-01_space-MNI152…_T1w</span>
+            <span class="mono" style="font-size: 9px; color: #858787; display: {{o.lineShow}}">{{o.line}}</span>
+            <div style="height: 1px; background: rgba(255,255,255,0.06); margin: 4px 0"></div>
+            <div style="display: flex; gap: 8px; align-items: baseline"><span style="font-size: 11px; color: #D6D8D8; flex: 1">lh.white</span><span class="tg" style="color: #858787">{{o.ok}}</span></div>
+            <div style="display: flex; gap: 8px; align-items: baseline"><span style="font-size: 11px; color: #D6D8D8; flex: 1">zstat1</span><span class="tg" style="color: #858787">{{o.unk}}</span></div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">换底图时重查</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">空间跟着底图走。换底图（FILES 里点另一个、拖到 under）时每一层再查一遍；被拦下的层不删，对上了自己回来。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{steps4}}" as="s" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{s.k}}</span>
+          <div class="scr" style="padding: 8px 10px; display: flex; flex-direction: column; gap: 2px">
+            <sc-for list="{{s.rows}}" as="r" hint-placeholder-count="3">
+              <div style="display: flex; gap: 8px; align-items: baseline; height: 20px; opacity: {{r.o}}"><span style="font-size: 11px; color: #D6D8D8; flex: 1">{{r.n}}</span><span class="tg" style="color: {{r.wc}}">{{r.w}}</span></div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{s.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">没写空间的</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">很多文件什么也没说（老的 .nii、自己导出的统计图）。全拦下太吵，全放过又回到今天。</span>
+      <span class="cap" style="margin-top: 6px">决定 3 · 未核实怎么办</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{unknown}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 06 rules -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">06</span>
+      <span style="font-size: 15px">规矩</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 44px minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{r.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 07 steps -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">07</span>
+      <span style="font-size: 15px">分三步做</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{steps}}" as="p" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px">{{p.k}}</span>
+            <span style="font-size: 14px">{{p.name}}</span>
+          </div>
+          <sc-for list="{{p.items}}" as="i" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">· {{i}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 9px; line-height: 1.6; color: #858787; margin-top: 4px">TEST · {{p.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDE · 需要你定的三件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3400}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4', G = '#858787', RED = '#C8102E';
+    // A 30 × 12 axial slice: the brain an ellipse; a native pial as a ring
+    // (on its own anatomy it follows the edge, on MNI it is larger and off).
+    const cols = 30, rows = 12;
+    const brain = (x, y, sx, sy, cx, cy) => ((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2;
+    const slice = (mode) => {
+      const out = [];
+      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+        const b = brain(x, y, 11, 5, 14.5, 5.5);
+        const inBrain = b <= 1;
+        // native pial on native: ring at the brain's edge; on MNI: shifted and larger.
+        const ringNative = Math.abs(Math.sqrt(b) - 0.93) < 0.09;
+        const m = brain(x, y, 13.2, 6.2, 16.5, 5.2);
+        const ringOff = Math.abs(Math.sqrt(m) - 0.93) < 0.08;
+        let d = { c: W, o: inBrain ? 0.3 + 0.25 * Math.abs(Math.sin(x * 0.9 + y * 1.3)) : 0.05 };
+        if (mode === 'native' && ringNative) d = { c: '#E8C547', o: 1 };
+        if (mode === 'today' && ringOff) d = { c: '#E8C547', o: 1 };
+        if (mode === 'ghost' && ringOff) d = { c: '#E8C547', o: 0.35 };
+        out.push(d);
+      }
+      return out;
+    };
+    const card = (rec) => ({ tc: rec ? W : '#9B9D9D', bd: rec ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.10)', mark: rec ? '推荐' : '' });
+    const now = [
+      { tag: '今天 · MNI 底图 + 本人 pial', mark: 'ISSUE #5', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', dots: slice('today'), text: '轮廓比脑大、往一边偏，伸出脑外；界面上没有一个字。看的人以为是配准坏了，或者干脆没发现。' },
+      { tag: '对照 · 本人 T1w + 本人 pial', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', dots: slice('native'), text: '同一份网格贴着灰质外缘。坐标本身没错。' },
+      { tag: '应该 · 对不上就先不画', mark: '本板的方向', tc: W, bd: 'rgba(255,255,255,0.30)', dots: slice('none'), text: '图上只有底图。网格那一行说“空间不同：本人 ≠ MNI152NLin2009cAsym”，给一个要不要仍然叠上的选择（02）。' },
+    ];
+    const reads = [
+      { f: 'sub-01_space-MNI152NLin2009cAsym_res-2_T1w', s: 'MNI152NLin2009cAsym', sc: W, why: 'BIDS 名字里的 space-（最先认）。res-2 只是网格，不是空间。' },
+      { f: 'sub-01_desc-preproc_T1w', s: '本人 · sub-01', sc: W, why: 'BIDS 约定：没有 space- 的派生文件在被试本人（T1w）空间。' },
+      { f: 'lh.pial  (sourcedata/freesurfer)', s: '本人 · sub-01', sc: W, why: 'FreeSurfer 的 surf/ 总在被试本人空间；被试名取自上两级文件夹。' },
+      { f: 'sub-01_hemi-L_space-fsaverage_pial.surf.gii', s: 'fsaverage', sc: W, why: 'space- 。fsaverage 是球面模板，体积底图上永远对不上（只在 3D 单独看）。' },
+      { f: 'zstat1.nii.gz  (sform_code 4)', s: 'MNI（哪一版不知）', sc: '#D6D8D8', why: '文件头 sform/qform 码 4 = MNI，但不说哪个模板。和任何 MNI152* 都算对得上，读数卡写 MNI ≈。' },
+      { f: 'zstat1.nii.gz  (sform_code 1)', s: '本人（扫描仪）', sc: '#D6D8D8', why: '码 1 = 扫描仪坐标：本人空间，但不知道是哪个被试；只和本人空间比，不和被试名比。' },
+      { f: 'stats.nii  (码 0，名字里没有)', s: '未核实', sc: G, why: '三样都没有。见 05。' },
+    ];
+    const mk = (rec, extra) => ({ ...card(rec), ...extra });
+    const mismatch = [
+      mk(true, { tag: 'A · 不叠上，行里说为什么', ro: 1, nc: '#9B9D9D', word: '不同空间', wc: G, noteShow: 'block', note: '本人 sub-01 ≠ MNI152NLin2009cAsym · 仍然叠上', dots: slice('none'), text: '网格行变灰，末尾“不同空间”；下面一行小字说两边各是什么，末尾“仍然叠上”。点了才画，画的时候标题条多一个“空间不同”的灰字，不让人忘。' }),
+      mk(false, { tag: 'B · 叠上，画成虚的', ro: 1, nc: '#D6D8D8', word: '空间?', wc: '#E8C547', noteShow: 'none', note: '', dots: slice('ghost'), text: '照画，只是淡一半、末尾黄色“空间?”。不挡人，但轮廓还是在错的地方，截图出去没人知道它是虚的。' }),
+      mk(false, { tag: 'C · 照画，只在读数卡写', ro: 1, nc: '#D6D8D8', word: '', wc: G, noteShow: 'none', note: '', dots: slice('today'), text: '图上和今天一样，读数卡多一行 SPACE 不一致。最安静，也最容易看不见。' }),
+    ];
+    const where = [
+      { ...card(true), tag: 'A · 只在对不上或未核实时写', line: '', lineShow: 'none', ok: '', unk: '空间?', text: '一切对得上：一个字也没有。对不上的行写“不同空间”，没说空间的行写淡淡的“空间?”。指着名字时（NameRow 的展开）全名下面多一行 SPACE。' },
+      { ...card(false), tag: 'B · 底图名字下一行常写', line: 'SPACE · MNI152NLin2009cAsym', lineShow: 'block', ok: 'MNI', unk: '?', text: '底图卡常驻一行 SPACE，每层末尾写自己的空间。最明白，但多数时候是在说“没事”。' },
+      { ...card(false), tag: 'C · 只在 FILE 页（08）', line: '', lineShow: 'none', ok: '', unk: '', text: '图层行什么也不写，空间放在文件信息页。对不上时也只在那里，回到了今天的问题。' },
+    ];
+    const r = (n, w, wc, o) => ({ n, w, wc: wc || G, o: o === undefined ? 1 : o });
+    const steps4 = [
+      { k: '1 · 底图 MNI', rows: [r('lh.pial', '不同空间', G, 0.5), r('rh.pial', '不同空间', G, 0.5), r('zstat1 · MNI', '')], text: '两份本人空间的 pial 被拦下，MNI 的统计图照常。' },
+      { k: '2 · 换成 desc-preproc_T1w', rows: [r('lh.pial', ''), r('rh.pial', ''), r('zstat1 · MNI', '不同空间', G, 0.5)], text: '换底图的那一下，每层重查：pial 回来（行亮起 SETTLE ½ 拍，图上轮廓淡入），MNI 的统计图被拦下。' },
+      { k: '3 · “仍然叠上”记在哪', rows: [r('zstat1 · MNI', '仍然叠上', '#D6D8D8')], text: '“仍然叠上”只对这一对（这个层 × 这张底图）有效；换底图后重问。不记进工作区，免得下次悄悄画错。' },
+    ];
+    const unknown = [
+      { ...card(true), tag: 'A · 照常叠，行尾淡淡“空间?”', text: '和今天一样画，只多一个灰字；指着它说“这个文件没说自己在哪个空间：名字里没有 space-，文件头码 0”。', cost: '不吵；未核实的文件真对不上时还是会画错，但至少写了。' },
+      { ...card(false), tag: 'B · 当作对不上', text: '没说就拦下，要点“仍然叠上”。', cost: '最稳；老数据、自己算的图几乎都要多点一下。' },
+      { ...card(false), tag: 'C · 看坐标范围猜', text: '包围盒差太多就拦，差不多就放。', cost: '猜得对的时候省事，猜错（MNI 和本人空间常常差不多大）时比不猜更糟。' },
+    ];
+    const rules = [
+      { k: 'R1', t: '空间只来自文件自己说的：BIDS space- 、文件头 sform/qform 码、文件的来历（FreeSurfer surf/、BIDS 派生的默认）。不从坐标猜。' },
+      { k: 'R2', t: '网格不同不是空间不同：同一个空间的 1 mm、2 mm、斜切都照常叠（按毫米对齐）。' },
+      { k: 'R3', t: 'MNI 码 4 不说模板版本：和任何 MNI152* 都算对得上，读数卡坐标写 MNI ≈（Pointer 03）。fsaverage / fsLR 只在 3D 单独看，不叠在体积上。' },
+      { k: 'R4', t: '被拦下的层不删、不移动、不改文件；底图对上了就自己回来。' },
+      { k: 'R5', t: '网格、体积图层、分割同一套查法；分割还要网格和仿射都对（#13 的 open::fits），空间检查在它前面。' },
+      { k: 'R6', t: '本人空间要比被试：sub-01 的 pial 不和 sub-02 的 T1w 对；被试名读不出时只比“都是本人空间”。' },
+    ];
+    const steps = [
+      { k: 'S1', name: '读出空间', items: ['vb_app::space：从名字、文件头、来历得到 Space（模板 / 本人 + 被试 / 未核实）', '网格、体积、分割都带上', '单元测试覆盖 01 表的七行'], test: '01 表的七个文件各读出那一列' },
+      { k: 'S2', name: '拦下与重查', items: ['叠上、换底图时比较（决定 1、3）', '被拦的层不画、行变灰写原因', '“仍然叠上”只对这一对'], test: 'MNI 底图 + lh.pial 不画；换 desc-preproc 后画' },
+      { k: 'S3', name: '写在哪', items: ['按决定 2 写字', 'NameRow 展开多一行 SPACE', 'UI lint 两种语言、长空间名'], test: 'UI lint：不同空间、空间? 两种行不溢出' },
+    ];
+    const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '对不上怎么办（02）', opts: [
+        { k: 'A', name: '不叠，行里说为什么', text: '可点“仍然叠上”。', ...opt(true) },
+        { k: 'B', name: '叠上画成虚的', text: '截图分不出。', ...opt(false) },
+        { k: 'C', name: '只在读数卡写', text: '最容易看不见。', ...opt(false) },
+      ] },
+      { n: '2', title: '平时写不写空间（03）', opts: [
+        { k: 'A', name: '只在不对或未核实时', text: '对得上时一个字也没有。', ...opt(true) },
+        { k: 'B', name: '底图下常写', text: '多数时候在说“没事”。', ...opt(false) },
+        { k: 'C', name: '只在 FILE 页', text: '看不见。', ...opt(false) },
+      ] },
+      { n: '3', title: '没说空间的（05）', opts: [
+        { k: 'A', name: '照叠，写“空间?”', text: '不吵，写明了。', ...opt(true) },
+        { k: 'B', name: '当作对不上', text: '老数据都要多点。', ...opt(false) },
+        { k: 'C', name: '看坐标范围猜', text: '猜错更糟。', ...opt(false) },
+      ] },
+    ];
+    return { now, reads, mismatch, where, steps4, unknown, rules, steps, decisions };
+  }
+}
+</script>
+</body>
+</html>

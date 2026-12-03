@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>FDSource</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.tg{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;flex:none}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2900px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">FD SOURCE · 头动从哪来 · issue #7 · 第一版，待确认</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">FD 行写着它来自哪里；两份都有时一下就能换；从 PROC 的 QC 打开时，说清楚这份 QC 是哪次运行算的。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · issue #7（ds000102 sub-01 flanker run-2）</span>
+      <span>同一份 BOLD，两份数据集拷贝：有 fMRIPrep confounds 时峰值跳到第 32 帧（0.302 mm），只有 PROC 时跳到第 134 帧（0.377 mm）。两个都对，但来源只有指着才看得见。</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">今天</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">两种 FD 算法不同（fMRIPrep 的 Power FD 用它自己的 MCFLIRT 参数，PROC 的从 3dvolreg 参数算），峰值在不同帧很正常。问题是界面上两行长得一模一样。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{now}}" as="p" hint-placeholder-count="2">
+        <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{p.tag}}</span>
+          <div class="scr" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 6px">
+            <div style="display: flex; gap: 10px; align-items: center">
+              <span class="tg" style="color: #858787; width: 28px">FD</span>
+              <div style="flex: 1; display: flex; align-items: flex-end; gap: 1px; height: 26px">
+                <sc-for list="{{p.bars}}" as="b" hint-placeholder-count="40">
+                  <span style="flex: 1; height: {{b.h}}px; border-radius: 1px; background: {{b.c}}"></span>
+                </sc-for>
+              </div>
+              <span class="tg" style="color: #D6D8D8; width: 120px; text-align: right">{{p.peak}}</span>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{p.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">峰值旁写来源</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">时间条的 FD 行、抽屉 CARPET 的 FD 行、峰值表三处一样写。</span>
+      <span class="cap" style="margin-top: 6px">决定 1 · 怎么写</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{label}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div class="scr" style="padding: 10px 12px; display: flex; gap: 8px; align-items: center">
+            <span class="tg" style="color: #858787">{{o.head}}</span>
+            <div style="flex: 1; display: flex; align-items: flex-end; gap: 1px; height: 22px">
+              <sc-for list="{{o.bars}}" as="b" hint-placeholder-count="40">
+                <span style="flex: 1; height: {{b.h}}px; border-radius: 1px; background: {{b.c}}"></span>
+              </sc-for>
+            </div>
+            <span class="tg" style="color: #D6D8D8">{{o.tail}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">两份都有时</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">换的方式和图层行末字一样：点来源那个字就换，SETTLE ½ 拍，峰值和峰值表跟着换。只有一份时那个字不能点（不画下划线、不变亮）。</span>
+      <span class="cap" style="margin-top: 6px">决定 2 · 默认哪个</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{which}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">从 PROC 的 QC 打开</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">QC 结果是某一次运行算的：哪个 FFS、哪个配方、哪个文件夹。FD 来源字展开（点 FD 行标题）后的一张小卡，和 NameRow 的展开同一种样子。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px">
+      <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+        <span class="mono" style="font-size: 10px; color: #D6D8D8">展开 · FD 的来历</span>
+        <div class="scr" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px">
+          <sc-for list="{{prov}}" as="r" hint-placeholder-count="6">
+            <div style="display: grid; grid-template-columns: 90px minmax(0,1fr); gap: 12px; align-items: baseline">
+              <span class="tg" style="color: #858787">{{r.k}}</span>
+              <span class="mono" style="font-size: 10px; color: {{r.c}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.v}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+      <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+        <span class="mono" style="font-size: 10px; color: #D6D8D8">说明</span>
+        <sc-for list="{{provNotes}}" as="n" hint-placeholder-count="4">
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">· {{n}}</span>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 rules -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">规矩</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 44px minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{r.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 steps -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">分两步做</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{steps}}" as="p" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px">{{p.k}}</span>
+            <span style="font-size: 14px">{{p.name}}</span>
+          </div>
+          <sc-for list="{{p.items}}" as="i" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">· {{i}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 9px; line-height: 1.6; color: #858787; margin-top: 4px">TEST · {{p.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDE · 需要你定的两件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4';
+    // 60 frames of FD; peak index differs by source.
+    const fd = (seed, peak) => {
+      const out = [];
+      for (let i = 0; i < 60; i++) {
+        let v = 3 + 5 * Math.abs(Math.sin(i * 0.7 + seed) * Math.cos(i * 0.31 + seed * 2));
+        if (i === peak) v = 22;
+        if (Math.abs(i - peak) === 1) v = 11;
+        out.push({ h: Math.round(v), c: i === peak ? W : 'rgba(244,244,244,0.35)' });
+      }
+      return out;
+    };
+    const conf = fd(0.3, 12), proc = fd(1.7, 47);
+    const now = [
+      { tag: '拷贝一 · confounds + PROC 都有', bars: conf, peak: '峰 #32 · 0.302', text: '用了 confounds（今天的优先级），什么也没说。' },
+      { tag: '拷贝二 · 只有 PROC', bars: proc, peak: '峰 #134 · 0.377', text: '用了 PROC 的 volreg，也什么也没说。看的人以为同一份数据峰值换了地方。' },
+    ];
+    const card = (rec) => ({ tc: rec ? W : '#9B9D9D', bd: rec ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.10)', mark: rec ? '推荐' : '' });
+    const label = [
+      { ...card(true), tag: 'A · 行首写来源', head: 'FD · FMRIPREP', bars: conf, tail: '#32 · 0.302 mm', text: '行首的 FD 后面接来源（FMRIPREP / PROC），一直在。两份都有时这个字可点、换另一份。峰值只写帧和毫米。' },
+      { ...card(false), tag: 'B · 峰值后写来源', head: 'FD', bars: conf, tail: '#32 · 0.302 · fMRIPrep', text: '贴着峰值写。但峰值数字变长，窄窗口（< 620）时先被截掉的是来源。' },
+      { ...card(false), tag: 'C · 只在不同时写', head: 'FD', bars: conf, tail: '#32 · 0.302 mm', text: '只有两份都在时才写来源。安静，但拷贝二那种只有 PROC 的情况又回到今天。' },
+    ];
+    const which = [
+      { ...card(true), tag: 'A · fMRIPrep 优先（今天）', text: '两份都有时默认 confounds，和今天一样，换过的只记在这个窗口里。', cost: '不变的人不受影响；PROC 用户每次要点一下。' },
+      { ...card(false), tag: 'B · 跟着打开的文件', text: '打开的是 PROC 树里的 BOLD（或从 PROC QC 打开）就用 PROC，否则 fMRIPrep。', cost: '更贴近用户的意图；同一份原始 BOLD 从不同入口打开，默认会不同（但写出来了）。' },
+      { ...card(false), tag: 'C · 记住上次选的', text: '换过一次就记进工作区，下次同一个数据集照用。', cost: '少点；但别人打开同一个工作区不知道为什么是 PROC。' },
+    ];
+    const prov = [
+      { k: 'SOURCE', v: 'PROC · stage02.moco.r02.motion.1D', c: '#F4F4F4' },
+      { k: 'RUN', v: 'proc/sub-01/ses-…/2026-11-30T14:02', c: '#D6D8D8' },
+      { k: 'FFS', v: '84518c8', c: '#D6D8D8' },
+      { k: 'RECIPE', v: 'bare_bones', c: '#D6D8D8' },
+      { k: 'FD', v: 'Power FD · 半径 50 mm · 3dvolreg 6 参数', c: '#D6D8D8' },
+      { k: 'ROWS', v: '146 = 146 帧', c: '#858787' },
+    ];
+    const provNotes = [
+      '从 PROC 的 QC 打开时默认就是这份 PROC（不管决定 2），卡上第一行说清楚；有 confounds 也能换回去。',
+      'RUN 是 PROC 输出的文件夹，读自 FFS 自己写的日志；读不到就不写这一行，不编。',
+      'FD 一行写算法，因为两种 FD 不能互相比：fMRIPrep 用它自己的参数和半径。',
+      'ROWS 对不上的情况 #16 已经处理：那份不用，这里写“146 行 ≠ 150 帧 · 不用”。',
+    ];
+    const rules = [
+      { k: 'F1', t: '有 FD 的地方都写来源：时间条 FD 行、CARPET 的 FD 行、峰值表、导出的 depth / QC 表头。' },
+      { k: 'F2', t: '换来源不改文件、不重算 FD 以外的东西；事件、TR、帧号都不变。' },
+      { k: 'F3', t: '只有一份时来源字照写、不可点；一份都没有时没有 FD 行（今天如此）。' },
+      { k: 'F4', t: '从 PROC QC 打开时默认 PROC，来历卡说是哪次运行；这条压过决定 2。' },
+      { k: 'F5', t: '不比较两种 FD 的数值，也不画在一起（算法不同，比了会误导）。' },
+    ];
+    const steps = [
+      { k: 'S1', name: '写来源、能换', items: ['RunTables 两份都留，带来源', '时间条、CARPET、峰值表写来源（决定 1）', '两份都在时点字换（决定 2）'], test: '两份拷贝：一份峰 #32 FMRIPREP，换后 #134 PROC' },
+      { k: 'S2', name: 'PROC QC 的来历', items: ['从 QC 打开时带上运行文件夹', '读 FFS 日志得版本、配方', '展开卡；UI lint 两种语言'], test: '从 QC 打开：卡上 FFS 84518c8 · bare_bones' },
+    ];
+    const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '来源写在哪（01）', opts: [
+        { k: 'A', name: '行首 FD · 来源', text: '一直在，可点换。', ...opt(true) },
+        { k: 'B', name: '峰值后', text: '窄时先被截。', ...opt(false) },
+        { k: 'C', name: '只在两份都有时', text: '只有 PROC 时看不见。', ...opt(false) },
+      ] },
+      { n: '2', title: '两份都有时默认哪个（02）', opts: [
+        { k: 'A', name: 'fMRIPrep 优先', text: '和今天一样。', ...opt(true) },
+        { k: 'B', name: '跟着打开的文件', text: '入口不同默认不同。', ...opt(false) },
+        { k: 'C', name: '记住上次', text: '别人不知道为什么。', ...opt(false) },
+      ] },
+    ];
+    return { now, label, which, prov, provNotes, rules, steps, decisions };
+  }
+}
+</script>
+</body>
+</html>

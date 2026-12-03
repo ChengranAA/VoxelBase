@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ProcCompare</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.tg{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;flex:none}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3900px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">PROC COMPARE · 同一个分析跑两次，差在哪 · issue #11 · 第一版，待确认</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">两次 PROC 运行并排：先查能不能比，再给差图、跨阈值的体素数、第一个不同的阶段，以及两边的版本、配方、线程和变换。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · issue #11（ds000102 sub-01，FFS 84518c8）</span>
+      <span>同一配方 3 线程跑两次完全相同；换 2 线程，从 stage06 跨 run 对齐开始不同，一个对比有 11 个体素跨过 |T| = 3.1。能在 VoxelBase 里打开结果，但找第一个不同的阶段、数差多少都得离开应用。</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">怎么开始比</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">比的单位是“一次 PROC 运行”（一个输出文件夹），不是两个文件：这样才能逐阶段比、才拿得到配方和线程。</span>
+      <span class="cap" style="margin-top: 6px">决定 1 · 入口</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{entry}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div class="scr" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 4px">
+            <sc-for list="{{o.rows}}" as="r" hint-placeholder-count="3">
+              <div style="display: flex; gap: 8px; align-items: baseline; height: 20px"><span style="font-size: 11px; color: {{r.c}}; flex: 1">{{r.n}}</span><span class="tg" style="color: #858787">{{r.w}}</span></div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">先查能不能比</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">空间用 SpaceCheck 的读法；网格不同不拦（按毫米对，差图在 A 的网格上）；sub-brick 按名字配，不按序号。</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <div style="display: grid; grid-template-columns: 160px 200px 200px minmax(0,1fr); gap: 16px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08)" class="cap">
+        <span>CHECK</span><span>A · 3 线程</span><span>B · 2 线程</span><span>结果</span>
+      </div>
+      <sc-for list="{{checks}}" as="r" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 160px 200px 200px minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{r.k}}</span>
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">{{r.a}}</span>
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">{{r.b}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: {{r.rc}}">{{r.r}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">怎么看</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">三种都是同一个世界坐标：十字线、切片、缩放全部联动（和 PAIR 一样）。差图是 B − A，DIVERGING 色表，0 透明。</span>
+      <span class="cap" style="margin-top: 6px">决定 2 · 视图</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{views}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div style="display: flex; gap: 6px">
+            <sc-for list="{{o.panes}}" as="p" hint-placeholder-count="2">
+              <div class="scr" style="flex: 1; padding: 8px; display: flex; flex-direction: column; gap: 6px; align-items: center">
+                <div style="display: grid; grid-template-columns: repeat(14, 5px); gap: 2px">
+                  <sc-for list="{{p.dots}}" as="d" hint-placeholder-count="20">
+                    <span style="width: 5px; height: 5px; border-radius: 50%; background: {{d.c}}; opacity: {{d.o}}"></span>
+                  </sc-for>
+                </div>
+                <span class="tg" style="color: #858787">{{p.name}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">跨阈值的体素</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">阈值用 A 那层当前的阈值（改了就重数）。每个配上的统计 sub-brick 一行；点一行跳到它，再点数字逐个跳到跨过的体素（像峰值表）。</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <div style="display: grid; grid-template-columns: 220px 90px 110px 110px 110px minmax(0,1fr); gap: 16px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08)" class="cap">
+        <span>SUB-BRICK</span><span>|T| ≥</span><span>只 A 过</span><span>只 B 过</span><span>MAX |B−A|</span><span></span>
+      </div>
+      <sc-for list="{{cross}}" as="r" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 220px 90px 110px 110px 110px minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04); opacity: {{r.o}}">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{r.n}}</span>
+          <span class="mono" style="font-size: 10px; color: #858787">{{r.t}}</span>
+          <span class="mono" style="font-size: 10px; color: #F4F4F4">{{r.a}}</span>
+          <span class="mono" style="font-size: 10px; color: #F4F4F4">{{r.b}}</span>
+          <span class="mono" style="font-size: 10px; color: #B1B3B3">{{r.m}}</span>
+          <span style="font-size: 11px; color: #858787">{{r.note}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">第一个不同的阶段</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">按阶段顺序比每个阶段的输出：逐字节相同就是“相同”，否则算最大差。停在第一个不同的那一行，后面的照样列出（灰）。点一行把那个阶段的两份输出放进对比。</span>
+      <span class="cap" style="margin-top: 6px">决定 3 · 相同怎么算</span>
+    </div>
+    <div style="display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); gap: 16px">
+      <div class="card" style="padding: 8px 16px">
+        <sc-for list="{{stages}}" as="s" hint-placeholder-count="8">
+          <div style="display: grid; grid-template-columns: 200px 90px minmax(0,1fr); gap: 16px; padding: 8px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04); opacity: {{s.o}}">
+            <span class="mono" style="font-size: 10px; color: #D6D8D8">{{s.n}}</span>
+            <span class="tg" style="color: {{s.wc}}">{{s.w}}</span>
+            <span style="font-size: 11px; color: #858787">{{s.d}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 12px">
+        <sc-for list="{{same}}" as="o" hint-placeholder-count="3">
+          <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; border-color: {{o.bd}}">
+            <div style="display: flex; gap: 10px; align-items: baseline">
+              <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+              <span style="flex: 1"></span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+            </div>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">两边的来历</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">对比视图顶上一条，平时只写不同的那几项（这里只有 THREADS 不同）；展开看全部。导出对比时整张卡写进 JSON。</span>
+      <span class="cap" style="margin-top: 6px">决定 4 · 导出</span>
+    </div>
+    <div style="display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); gap: 16px">
+      <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+        <div class="scr" style="padding: 8px 12px; display: flex; gap: 12px; align-items: baseline">
+          <span class="tg" style="color: #858787">COMPARE</span>
+          <span style="font-size: 12px; color: #D6D8D8; flex: 1">A 3 线程 · B 2 线程 · 其余相同</span>
+          <span class="tg" style="color: #858787">展开 ▾</span>
+        </div>
+        <div class="scr" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 4px">
+          <div style="display: grid; grid-template-columns: 100px minmax(0,1fr) minmax(0,1fr); gap: 12px" class="cap"><span></span><span>A</span><span>B</span></div>
+          <sc-for list="{{prov}}" as="r" hint-placeholder-count="6">
+            <div style="display: grid; grid-template-columns: 100px minmax(0,1fr) minmax(0,1fr); gap: 12px; align-items: baseline">
+              <span class="tg" style="color: #858787">{{r.k}}</span>
+              <span class="mono" style="font-size: 10px; color: {{r.c}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.a}}</span>
+              <span class="mono" style="font-size: 10px; color: {{r.c}}; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{r.b}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 12px">
+        <sc-for list="{{export}}" as="o" hint-placeholder-count="3">
+          <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; border-color: {{o.bd}}">
+            <div style="display: flex; gap: 10px; align-items: baseline">
+              <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+              <span style="flex: 1"></span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+            </div>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 rules -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">06</span>
+      <span style="font-size: 15px">规矩</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 44px minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{r.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 07 steps -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">07</span>
+      <span style="font-size: 15px">分三步做</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{steps}}" as="p" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px">{{p.k}}</span>
+            <span style="font-size: 14px">{{p.name}}</span>
+          </div>
+          <sc-for list="{{p.items}}" as="i" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">· {{i}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 9px; line-height: 1.6; color: #858787; margin-top: 4px">TEST · {{p.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDE · 需要你定的四件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4', G = '#858787', RED = '#C8102E', BLUE = '#3E7CB1';
+    const card = (rec) => ({ tc: rec ? W : '#9B9D9D', bd: rec ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.10)', mark: rec ? '推荐' : '' });
+    // 14 × 9 slice; stat blob; difference: a few voxels at the blob edge.
+    const slice = (kind) => {
+      const out = [];
+      for (let y = 0; y < 9; y++) for (let x = 0; x < 14; x++) {
+        const b = ((x - 6.5) / 6.5) ** 2 + ((y - 4) / 4) ** 2;
+        const blob = ((x - 4) / 2.2) ** 2 + ((y - 3.5) / 1.8) ** 2;
+        let d = { c: W, o: b <= 1 ? 0.25 : 0.04 };
+        if (kind === 'A' && blob <= 1) d = { c: '#E8C547', o: 0.9 };
+        if (kind === 'B' && blob <= 1.12) d = { c: '#E8C547', o: 0.9 };
+        if (kind === 'D') {
+          if (Math.abs(blob - 1.05) < 0.08) d = { c: RED, o: 0.9 };
+          else if ((x === 9 && y === 5) || (x === 10 && y === 5)) d = { c: BLUE, o: 0.9 };
+        }
+        out.push(d);
+      }
+      return out;
+    };
+    const pA = { name: 'A · 3 线程', dots: slice('A') }, pB = { name: 'B · 2 线程', dots: slice('B') }, pD = { name: 'B − A', dots: slice('D') };
+    const pAD = { name: 'A + (B − A)', dots: slice('A').map((d, i) => (slice('D')[i].o > 0.5 ? slice('D')[i] : d)) };
+    const row = (n, w, c) => ({ n, w: w || '', c: c || '#D6D8D8' });
+    const entry = [
+      { ...card(true), tag: 'A · PROC 运行列表里“比较…”', rows: [row('2026-11-30 14:02 · bare_bones · 3T', '比较…'), row('2026-11-30 15:40 · bare_bones · 2T', '', '#9B9D9D')], text: 'PROC 面板的每次运行末尾一个“比较…”，点了在列表里选另一次。列表本来就有，配方和线程顺手就在眼前。' },
+      { ...card(false), tag: 'B · 把一次运行拖到另一次上', rows: [row('2026-11-30 14:02 · 3T', 'under'), row('2026-11-30 15:40 · 2T', '拖到上面', '#9B9D9D')], text: '和图层的拖放一致；但拖放在 PROC 列表里没有先例，不容易被发现。' },
+      { ...card(false), tag: 'C · 文件菜单 → 比较两个文件夹', rows: [row('文件 → 比较两次运行…'), row('选择 A 文件夹 · 选择 B 文件夹', '', '#9B9D9D')], text: '不必先在 PROC 里打开；能比别人机器上跑出来的结果。可以和 A 同时有。' },
+    ];
+    const ok = '#B1B3B3';
+    const checks = [
+      { k: 'SPACE', a: 'MNI152NLin2009cAsym', b: 'MNI152NLin2009cAsym', r: '相同', rc: ok },
+      { k: 'GRID', a: '97×115×97 · 2 mm', b: '97×115×97 · 2 mm', r: '相同（不同也能比，差图在 A 的网格上，最近邻）', rc: ok },
+      { k: 'SUB-BRICKS', a: '12 个', b: '12 个', r: '按名字配上 12 / 12', rc: ok },
+      { k: '  名字只在一边', a: '—', b: '—', r: '没有；有的话列在这里、不比', rc: G },
+      { k: 'MASK', a: 'mask_epi_anat', b: 'mask_epi_anat', r: '差图只在两边 mask 的并集里算', rc: ok },
+      { k: 'SPACE 不同', a: '本人', b: 'MNI…', r: '例子：不比，只写原因（不偷偷重采样到另一个空间）', rc: G },
+    ];
+    const views = [
+      { ...card(true), tag: 'A · 两格并排 + 差图是一层', panes: [pA, pB], text: 'A、B 两格联动（PAIR 的样子），差图 B − A 作为一个图层可以挂在任一格上，图层表里和别的层一样调阈值、隐藏。' },
+      { ...card(false), tag: 'B · 一格，A / B 来回换', panes: [pAD], text: '一格里 A 加差图，⇥ 在 A、B 之间换。最省地方，但两边不能同时看。' },
+      { ...card(false), tag: 'C · 三格 A | B | B − A', panes: [pA, pB, pD], text: '一眼全有，但每格只有三分之一宽，窄窗口里每格都太小。' },
+    ];
+    const cross = [
+      { n: 'incongruent-congruent_T', t: '3.1', a: '4', b: '7', m: '0.42', note: '共 11 · 点数字逐个跳', o: 1 },
+      { n: 'incongruent_T', t: '3.1', a: '0', b: '2', m: '0.18', note: '', o: 1 },
+      { n: 'congruent_T', t: '3.1', a: '1', b: '0', m: '0.15', note: '', o: 1 },
+      { n: 'Full_Fstat', t: 'F 3.0', a: '0', b: '0', m: '0.09', note: '', o: 0.6 },
+      { n: '…_Coef（β）', t: '—', a: '—', b: '—', m: '0.031', note: '不是统计量：只写最大差', o: 0.6 },
+    ];
+    const st = (n, w, wc, d, o) => ({ n, w, wc, d, o: o === undefined ? 1 : o });
+    const stages = [
+      st('stage01.tshift', '相同', G, '逐字节'),
+      st('stage02.moco', '相同', G, '逐字节'),
+      st('stage03.blip', '相同', G, '逐字节'),
+      st('stage04.anat', '相同', G, '逐字节'),
+      st('stage05.mask', '相同', G, '逐字节'),
+      st('stage06.align_runs', '第一个不同', W, '最大 |B−A| 0.0021 · 3 210 体素'),
+      st('stage07.blur', '不同', G, '跟着 06', 0.5),
+      st('stage08.reml', '不同', G, '跟着 06 · 见 03', 0.5),
+    ];
+    const same = [
+      { ...card(true), tag: 'A · 逐字节，不同时写最大差', text: '最严：3 线程两次完全相同正好说明它能用。不同时写最大绝对差和不同体素数，让人自己判断是不是浮点噪声。' },
+      { ...card(false), tag: 'B · 容差内算相同', text: '比如 |差| < 1e-6 算相同。更“宽容”，但容差是猜的，issue 里 0.002 这种就说不清。' },
+      { ...card(false), tag: 'C · 只比最终结果', text: '不逐阶段比。最快，但回答不了“从哪开始不同”。' },
+    ];
+    const D = '#F4F4F4', S = '#9B9D9D';
+    const prov = [
+      { k: 'FFS', a: '84518c8', b: '84518c8', c: S },
+      { k: 'RECIPE', a: 'bare_bones（展开后的）', b: '相同', c: S },
+      { k: 'THREADS', a: '3', b: '2', c: D },
+      { k: 'TRANSFORMS', a: 'anat→MNI · 2 个 run→base', b: '相同', c: S },
+      { k: 'INPUT', a: 'sub-01 · 2 runs · 字节相同', b: '相同', c: S },
+      { k: 'FOLDER', a: 'proc/…/14-02', b: 'proc/…/15-40', c: S },
+    ];
+    const exp = [
+      { ...card(true), tag: 'A · 差图 + 同名 JSON', text: '差图存成 NIfTI（带 A 的空间），旁边同名 JSON：两边来历、配对表、阈值、03 的计数、04 的阶段表。和深度 CSV 的 JSON 同一个做法。' },
+      { ...card(false), tag: 'B · 只存 JSON 报告', text: '不存差图；要图就重开对比。' },
+      { ...card(false), tag: 'C · 先不做导出', text: '只在应用里看。issue 说“可复现”，没有导出就只能截图。' },
+    ];
+    const rules = [
+      { k: 'C1', t: '比的是两次 PROC 运行；两次的输入必须字节相同，不同时照样能比，但来历卡第一行写“输入不同”。' },
+      { k: 'C2', t: '空间不同不比（SpaceCheck R1）；网格不同按毫米对，差图在 A 的网格上。' },
+      { k: 'C3', t: 'sub-brick 按名字配；只在一边的列出来、不比，不按序号硬配。' },
+      { k: 'C4', t: '差图永远 B − A，DIVERGING，0 透明；A、B 可以对调（点标题条的 ⇄）。' },
+      { k: 'C5', t: '跨阈值计数用 A 层当前阈值、两边同一个 mask 并集；改阈值立即重数。' },
+      { k: 'C6', t: '逐阶段比只读两边已有的输出，不重跑 FFS；比大的阶段在后台线程，结果出来前那行写“比较中”。' },
+    ];
+    const steps = [
+      { k: 'S1', name: '能比、差图', items: ['入口（决定 1）', '01 的检查表', '联动视图 + 差图层（决定 2）'], test: '两份同配方输出：差图在 06 后的体素非零' },
+      { k: 'S2', name: '计数和阶段', items: ['03 跨阈值表、逐个跳', '04 逐阶段比（决定 3），后台', '点阶段把它放进对比'], test: 'issue 的两次运行：stage06 第一个不同；11 个跨过 3.1' },
+      { k: 'S3', name: '来历和导出', items: ['读 FFS 日志得版本、配方、线程、变换', '来历条只写不同项', '导出（决定 4）；UI lint 两种语言'], test: 'JSON 里 THREADS 3 / 2，计数 4 + 7' },
+    ];
+    const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '入口（00）', opts: [
+        { k: 'A', name: 'PROC 列表“比较…”', text: '可再加 C。', ...opt(true) },
+        { k: 'B', name: '拖到另一次上', text: '不好发现。', ...opt(false) },
+        { k: 'C', name: '文件菜单选两个文件夹', text: '能比别处的结果。', ...opt(false) },
+      ] },
+      { n: '2', title: '视图（02）', opts: [
+        { k: 'A', name: '两格 + 差图层', text: '差图像别的层一样调。', ...opt(true) },
+        { k: 'B', name: '一格来回换', text: '不能同时看。', ...opt(false) },
+        { k: 'C', name: '三格', text: '窄时太小。', ...opt(false) },
+      ] },
+      { n: '3', title: '阶段相同怎么算（04）', opts: [
+        { k: 'A', name: '逐字节', text: '不同时写最大差。', ...opt(true) },
+        { k: 'B', name: '容差内', text: '容差是猜的。', ...opt(false) },
+        { k: 'C', name: '只比最终', text: '找不到起点。', ...opt(false) },
+      ] },
+      { n: '4', title: '导出（05）', opts: [
+        { k: 'A', name: '差图 + 同名 JSON', text: '和深度 CSV 一样。', ...opt(true) },
+        { k: 'B', name: '只 JSON', text: '不存图。', ...opt(false) },
+        { k: 'C', name: '先不做', text: '只能截图。', ...opt(false) },
+      ] },
+    ];
+    return { entry, checks, views, cross, stages, same, prov, export: exp, rules, steps, decisions };
+  }
+}
+</script>
+</body>
+</html>
