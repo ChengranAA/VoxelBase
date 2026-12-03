@@ -5352,22 +5352,13 @@ fn a_folder_opened_the_first_time_waits() {
         // The idle panel comes in moving: measure it at rest.
         let mut d = app.settle();
         problems.extend(lint(&d, &format!("{ctx} · idle")));
-        if let Some(g) = std::env::var_os("VB_GALLERY").map(PathBuf::from) {
-            std::fs::create_dir_all(&g).unwrap();
-            app.capture().save_png(g.join(format!("idle-{}x{}-{lang}.png", size.0, size.1))).unwrap();
-        }
-        // A long title wraps above its counts; the dots keep under them.
-        let count = d.of("Clip").find(|p| p.id == "idle-count").map(|p| p.b);
-        let dots = d.panels().find(|p| p.id == "idle-dots").map(|p| p.b);
-        match (count, dots) {
-            (Some(c), Some(o)) if o.y < c.y + c.h => problems.push(format!(
-                "{ctx}: the idle dots ({:.0}) overlap the counts ({:.0}–{:.0})",
-                o.y,
-                c.y,
-                c.y + c.h
-            )),
-            (Some(_), Some(_)) => {}
-            _ => problems.push(format!("{ctx}: no idle counts or dots")),
+        // Nothing is written over the reserve: the folder's title and
+        // counts are in FILES and the column.
+        if d.of("Text").any(|t| {
+            let (cx, cy) = t.b.centre();
+            d.panels().any(|p| p.id == "idle" && cx > p.b.x && cx < p.b.right() && cy > p.b.y && cy < p.b.bottom())
+        }) {
+            problems.push(format!("{ctx}: text over the idle views"));
         }
         if let Some(out) = &gallery {
             std::fs::create_dir_all(out).unwrap();

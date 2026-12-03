@@ -1108,11 +1108,16 @@ fn row(dot: Option<gpui::Rgba>, key: impl Into<SharedString>, value: impl IntoEl
                 .children(dot.map(|d| ui::dot(d, 5.0))),
         )
         .child(
-            div()
-                .w(px(116.0))
-                .flex_none()
-                .overflow_hidden()
-                .child(ui::tracked(key.into(), ui::MONO, 10.0, 0.04).text_color(c(TEXT_3))),
+            {
+                let key: SharedString = key.into();
+                let k2 = key.clone();
+                let need: ui::Need = std::rc::Rc::new(move |cx| ui::tracked_width(cx, &k2, ui::MONO, 10.0, 0.04));
+                div().w(px(116.0)).flex_none().child(ui::cut(
+                    ui::tracked(key, ui::MONO, 10.0, 0.04).text_color(c(TEXT_3)),
+                    need,
+                    c(ui::FROSTED),
+                ))
+            },
         )
         .child(div().flex_1().min_w_0().text_size(px(11.0)).text_color(c(TEXT_2)).child(value))
 }
@@ -1188,8 +1193,10 @@ impl VoxelBase {
         };
         // Five dots down the middle of the left edge, lit together under
         // the pointer, as the column's own handle is; a click puts the
-        // window away (ComputeClose ① C).
-        let handle = ui::hit("compute-handle")
+        // window away (ComputeClose ① C). Only the dots and a little round
+        // them answer: the rest of the edge is passed over on the way in
+        // from the column, and a click there closed the window by mistake.
+        let handle = div()
             .absolute()
             .left_0()
             .top_0()
@@ -1197,21 +1204,28 @@ impl VoxelBase {
             .w(px(14.0))
             .flex()
             .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .child(div().flex().flex_col().gap(px(2.0)).children((0..5).map(|_| {
-                div()
-                    .size(px(3.0))
-                    .rounded_full()
-                    .bg(ca(0xFFFFFF, 0.3 + 0.7 * grip))
-                    .when(grip > 0.0, |d| d.shadow(vec![halo(4.0, 0.6), halo(10.0, 0.25)]))
-            })))
-            .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                if this.compute.handle.as_mut().is_some_and(|h| h.set(*over)) {
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_compute(cx)));
+            .child(
+                ui::hit("compute-handle")
+                    .w_full()
+                    .h(px(HANDLE_H))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(div().flex().flex_col().gap(px(2.0)).children((0..5).map(|_| {
+                        div()
+                            .size(px(3.0))
+                            .rounded_full()
+                            .bg(ca(0xFFFFFF, 0.3 + 0.7 * grip))
+                            .when(grip > 0.0, |d| d.shadow(vec![halo(4.0, 0.6), halo(10.0, 0.25)]))
+                    })))
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        if this.compute.handle.as_mut().is_some_and(|h| h.set(*over)) {
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_compute(cx))),
+            );
         let body = div()
             .flex()
             .flex_col()
@@ -2199,9 +2213,12 @@ impl VoxelBase {
     fn compute_option_row(&self, o: &schema::Opt, v: Option<&toml::Value>, en: bool, cx: &mut Context<Self>) -> Div {
         let dest = o.dest.clone();
         let curated = schema::curated(&o.dest);
-        let label: Div = match curated {
-            Some((zh, eng)) => div().text_size(px(11.0)).text_color(c(TEXT)).child(if en { eng } else { zh }),
-            None => ui::mono(o.dest.clone(), 9.0).text_color(c(TEXT_2)),
+        let (label, need): (Div, ui::Need) = match curated {
+            Some((zh, eng)) => {
+                let t = if en { eng } else { zh };
+                (div().text_size(px(11.0)).text_color(c(TEXT)).child(t), ui::need_plain(t, ui::SANS, 11.0))
+            }
+            None => (ui::mono(o.dest.clone(), 9.0).text_color(c(TEXT_2)), ui::need_mono(o.dest.clone(), 9.0)),
         };
         let set = v.is_some();
         let control: AnyElement = match o.kind {
@@ -2299,7 +2316,7 @@ impl VoxelBase {
                     .items_center()
                     .gap(px(10.0))
                     .child(div().w(px(6.0)).flex_none().children(set.then(|| ui::dot(c(TEXT), 4.0))))
-                    .child(div().w(px(130.0)).flex_none().overflow_hidden().child(label))
+                    .child(div().w(px(130.0)).flex_none().child(ui::cut(label, need, c(ui::FROSTED))))
                     .child(div().flex_1().min_w_0().child(control)),
             )
             .children(help)
@@ -2664,3 +2681,7 @@ impl VoxelBase {
         out
     }
 }
+
+/// How tall the grip answers: the five dots (23 px) and 8 px over and
+/// under them.
+const HANDLE_H: f32 = 40.0;

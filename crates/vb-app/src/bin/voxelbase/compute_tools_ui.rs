@@ -474,30 +474,35 @@ impl VoxelBase {
         };
         let open = k.tools.scope_open && file.is_some();
         let mut out = div().flex().flex_col();
-        let head_row = ui::hit("tools-scope")
+        // Not a button while there is nothing to choose (no probe either).
+        let head_row = if file.is_some() { ui::hit("tools-scope") } else { div().id("tools-scope") }
             .mx(px(-4.0))
             .px(px(4.0))
             .flex()
             .items_baseline()
             .gap(px(8.0))
             .py(px(6.0))
-            .cursor_pointer()
+            // With nothing on the left there is only the dataset: no ⌄,
+            // no hand, no click.
+            .when(file.is_some(), |d| d.cursor_pointer())
             .children(subject.clone().map(|s| ui::mono(s.to_uppercase(), 10.0).text_color(c(TEXT))))
+            .child({
+                let shown = if scope == Scope::Dataset {
+                    k.check.as_ref().and_then(|c| c.root.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+                } else {
+                    name
+                };
+                let need = ui::need_plain(shown.clone(), ui::SANS, 11.0);
+                div().flex_1().min_w_0().child(ui::cut(
+                    div().text_size(px(11.0)).text_color(c(TEXT_3)).child(shown),
+                    need,
+                    c(ui::FROSTED),
+                ))
+            })
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_size(px(11.0))
-                    .text_color(c(TEXT_3))
-                    .child(if scope == Scope::Dataset {
-                        k.check.as_ref().and_then(|c| c.root.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
-                    } else {
-                        name
-                    }),
+                ui::mono(if file.is_some() { format!("{what} ⌄") } else { what.to_string() }, 9.0)
+                    .text_color(c(if file.is_some() { TEXT_2 } else { TEXT_4 })),
             )
-            .child(ui::mono(format!("{what} ⌄"), 9.0).text_color(c(TEXT_2)))
             .when(file.is_some(), |d| {
                 d.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.compute.tools.scope_open = !this.compute.tools.scope_open;
@@ -675,23 +680,24 @@ impl VoxelBase {
                 .cursor_pointer()
                 .when(dim.is_some(), |d| d.opacity(0.4))
                 .when(!picked, |d| d.pl(px(16.0)))
-                .child(
-                    div()
-                        .w(px(if picked { 92.0 } else { 120.0 }))
-                        .flex_none()
-                        .overflow_hidden()
-                        .child(ui::tracked(title, ui::MONO, 10.0, 0.04).text_color(c(if picked { TEXT } else { TEXT_2 }))),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_size(px(if picked { 12.0 } else { 11.0 }))
-                        .text_color(c(if picked { TEXT_2 } else { TEXT_4 }))
-                        .child(body),
-                )
+                .child({
+                    let t2 = title.clone();
+                    let need: ui::Need = std::rc::Rc::new(move |cx| ui::tracked_width(cx, &t2, ui::MONO, 10.0, 0.04));
+                    div().w(px(if picked { 92.0 } else { 120.0 })).flex_none().child(ui::cut(
+                        ui::tracked(title, ui::MONO, 10.0, 0.04).text_color(c(if picked { TEXT } else { TEXT_2 })),
+                        need,
+                        c(ui::FROSTED),
+                    ))
+                })
+                .child({
+                    let size = if picked { 12.0 } else { 11.0 };
+                    let need = ui::need_plain(body.clone(), ui::SANS, size);
+                    div().flex_1().min_w_0().child(ui::cut(
+                        div().text_size(px(size)).text_color(c(if picked { TEXT_2 } else { TEXT_4 })).child(body),
+                        need,
+                        c(ui::FROSTED),
+                    ))
+                })
                 .when(picked, |d| d.child(ui::mono(tool.name.clone(), 9.0).text_color(c(TEXT_4))))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.compute.tools.open = Some(name.clone());
@@ -1106,7 +1112,11 @@ impl VoxelBase {
                 .border_t_1()
                 .border_color(line(0.06))
                 .child(div().w(px(6.0)).flex_none().child(dot))
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(ui::mono(label, 10.0).text_color(c(TEXT_2))))
+                .child(div().flex_1().min_w_0().child(ui::cut(
+                    ui::mono(label.clone(), 10.0).text_color(c(TEXT_2)),
+                    ui::need_mono(label, 10.0),
+                    c(ui::FROSTED),
+                )))
                 .child(ui::mono(state, 9.0).text_color(c(TEXT_3)))
         };
         let hollow = || div().size(px(6.0)).rounded_full().border_1().border_color(c(TEXT_3));
@@ -1171,7 +1181,10 @@ impl VoxelBase {
                     .font_family(ui::MONO)
                     .text_size(px(9.0))
                     .text_color(c(TEXT_4))
-                    .children(tail.into_iter().map(|l| div().overflow_hidden().whitespace_nowrap().child(l))),
+                    .children(tail.into_iter().map(|l| {
+                        let need = ui::need_plain(l.clone(), ui::MONO, 9.0);
+                        ui::cut(div().child(l), need, c(ui::SURFACE))
+                    })),
             );
         }
         Some(out)

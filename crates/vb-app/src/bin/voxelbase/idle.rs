@@ -1,5 +1,6 @@
 //! A folder open with no image yet (board Idle 01 A): the views wait on
-//! the reserve's dots with the folder's overview; the file under the
+//! the reserve's dots (the folder's title and counts are in FILES and the
+//! column, so nothing is written over them); the file under the
 //! pointer in FILES shows its card there, read from its header and
 //! sidecar only.
 
@@ -8,12 +9,9 @@ use std::path::Path;
 use super::*;
 
 /// The card comes after the pointer has rested this long on a row (T1)…
-/// How wide the idle title may run before it wraps.
-const IDLE_TITLE_W: f32 = 440.0;
-
 const PEEK_AFTER: Duration = Duration::from_millis(250);
 /// …and stays a beat after it leaves FILES, so moving between rows never
-/// flickers back to the overview.
+/// flickers back to the empty ground.
 const PEEK_STAYS: Duration = Duration::from_millis(625);
 
 fn size_text(bytes: u64) -> String {
@@ -66,7 +64,7 @@ impl VoxelBase {
         self.start && self.nav.ws.is_some() && self.nav.opening.is_none()
     }
 
-    /// How much of the card shows (0 the overview, 1 the card).
+    /// How much of the card shows (0 none, 1 the card).
     fn peek_level(&self) -> f32 {
         match &self.nav.peek_fade {
             Some(f) => f.value(),
@@ -196,14 +194,14 @@ impl VoxelBase {
         let x0 = panes.clone().map(|f| f.x).min().unwrap_or(0);
         let y0 = panes.clone().map(|f| f.y).min().unwrap_or(0);
         let y1 = panes.clone().map(|f| f.y + f.h).max().unwrap_or(0);
-        // With the idle column (board ColumnIdle) the overview keeps to the
+        // With the idle column (board ColumnIdle) the card keeps to the
         // views' room; without it, it runs on over the column's.
         let x1 = if self.idle_column() {
             panes.map(|f| f.x + f.w).max().unwrap_or(0)
         } else {
             layout.inspector.x + layout.inspector.w
         };
-        // The overview and the card cross-fade, either way interruptible.
+        // The card fades in and out, either way interruptible.
         let level = self.peek_level();
         let swap = self.nav.peek_swap.map_or(1.0, |t| {
             vb_app::ease::SETTLE
@@ -212,7 +210,6 @@ impl VoxelBase {
         let top = div()
             .absolute()
             .inset_0()
-            .when(level < 1.0, |d| d.child(self.idle_overview().opacity(1.0 - level)))
             .children(
                 self.nav
                     .peek
@@ -240,113 +237,6 @@ impl VoxelBase {
                     .flex()
                     .flex_col()
                     .child(self.reserve_field("idle-reserve", cx)),
-            )
-    }
-
-    /// The folder in a line, a dot per subject (or image), and a hint.
-    fn idle_overview(&self) -> Div {
-        let Some(ws) = &self.nav.ws else {
-            return div();
-        };
-        let state = |e: &vb_app::files::Entry| {
-            if e.edited().is_some() {
-                2
-            } else if e.segmentations.is_empty() {
-                0
-            } else {
-                1
-            }
-        };
-        let images: Vec<&vb_app::files::Entry> = ws
-            .images
-            .iter()
-            .filter(|e| e.issue().is_none() && e.class.opens())
-            .collect();
-        let (count, dots): (String, Vec<u8>) = if ws.is_bids() {
-            let groups = ws.groups();
-            (
-                if vb_app::i18n::english() {
-                    format!("{} subjects · {} images", groups.len(), images.len())
-                } else {
-                    format!("{} 个被试 · {} 张影像", groups.len(), images.len())
-                },
-                groups
-                    .iter()
-                    .map(|(_, idx)| idx.iter().map(|&i| state(&ws.images[i])).max().unwrap_or(0))
-                    .collect(),
-            )
-        } else {
-            (
-                if vb_app::i18n::english() {
-                    format!("{} images", images.len())
-                } else {
-                    format!("{} 张影像", images.len())
-                },
-                images.iter().map(|e| state(e)).collect(),
-            )
-        };
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_end()
-            .px(px(24.0))
-            .pb(px(8.0))
-            .gap(px(10.0))
-            .child(
-                // A long title wraps in a narrow column, centred; the
-                // counts keep their own line under it. The column gets its
-                // width from a full-width row, so the title is measured at
-                // the width it wraps in (a width taken from the centred
-                // column itself measured it one line short).
-                div().w_full().flex_none().flex().justify_center().child(
-                    div()
-                        .w(px(IDLE_TITLE_W))
-                        .min_w_0()
-                        .flex_shrink()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.0))
-                        .text_color(c(TEXT_3))
-                        .child(
-                            div()
-                                .w_full()
-                                .text_center()
-                                .text_size(px(13.0))
-                                .line_height(px(19.0))
-                                .child(ws.title()),
-                        )
-                        .child(
-                            div().w_full().flex().justify_center().child(ui::probe(
-                                div().flex_none().child(ui::mono(count, 10.0).text_color(c(TEXT_4))),
-                                ui::Probe::Clip,
-                                "idle-count",
-                            )),
-                        ),
-                ),
-            )
-            .child(ui::probe(
-                div().flex_none(),
-                ui::Probe::Panel,
-                "idle-dots",
-            ).child(
-                ui::field(vb_app::dots::DotField::cells(
-                    dots.iter().take(60).map(|&s| match s {
-                        2 => vb_app::dots::ON,
-                        1 => vb_app::dots::DIM,
-                        _ => vb_app::dots::OFF,
-                    }),
-                    30,
-                ))
-                .gap(3.0),
-            ))
-            .child(
-                div().text_size(px(12.0)).text_color(c(TEXT_4)).child(ui::prose(self.tr(
-                    "在左边选一个文件，或把文件拖进来",
-                    "Choose a file on the left, or drop one here",
-                ))),
             )
     }
 
