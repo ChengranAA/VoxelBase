@@ -113,11 +113,32 @@ pub struct NiftiHeader {
     pub affine: Affine,
     pub qform_code: i32,
     pub sform_code: i32,
+    /// `xyzt_units`: space in bits 0–2, time in bits 3–5 (8 s, 16 ms,
+    /// 24 µs).
+    pub xyzt_units: i32,
     pub intent: StatIntent,
     big_endian: bool,
 }
 
 impl NiftiHeader {
+    /// The time between frames in seconds, read in the units the header
+    /// declares (issue #15: 2 s, 2000 ms and 2 000 000 µs are one TR);
+    /// with no unit declared, a value above 100 is taken as ms. None
+    /// without a positive spacing.
+    pub fn tr_seconds(&self) -> Option<f64> {
+        let t = self.pixdim[3];
+        if !(t.is_finite() && t > 0.0) {
+            return None;
+        }
+        Some(match self.xyzt_units & 0x38 {
+            8 => t,
+            16 => t / 1e3,
+            24 => t / 1e6,
+            _ if t > 100.0 => t / 1e3,
+            _ => t,
+        })
+    }
+
     pub fn frame_bytes(&self) -> usize {
         self.dims.len() * self.datatype.size()
     }
@@ -209,9 +230,10 @@ fn parse_header(r: &mut dyn Read) -> Result<NiftiHeader> {
         be: big_endian,
     };
 
-    let (version, dim, datatype, pixdim, vox_offset, slope, inter, qcode, scode, quat, srow, intent);
+    let (version, dim, datatype, pixdim, vox_offset, slope, inter, qcode, scode, quat, srow, intent, units);
     if size == 348 {
         version = 1;
+        units = raw[123] as i32;
         dim = (0..8).map(|i| b.i16(40 + 2 * i) as i64).collect::<Vec<_>>();
         datatype = b.i16(70);
         pixdim = (0..8).map(|i| b.f32(76 + 4 * i)).collect::<Vec<_>>();
@@ -228,6 +250,7 @@ fn parse_header(r: &mut dyn Read) -> Result<NiftiHeader> {
         };
     } else {
         version = 2;
+        units = b.i32(500);
         dim = (0..8).map(|i| b.i64(16 + 8 * i)).collect::<Vec<_>>();
         datatype = b.i16(12);
         pixdim = (0..8).map(|i| b.f64(104 + 8 * i)).collect::<Vec<_>>();
@@ -288,6 +311,7 @@ fn parse_header(r: &mut dyn Read) -> Result<NiftiHeader> {
         affine,
         qform_code: qcode,
         sform_code: scode,
+        xyzt_units: units,
         intent,
         big_endian,
     })
@@ -787,6 +811,22 @@ mod tests {
         affine.0[0][3] = -100.0;
         let data = (0..dims.len()).map(|i| i as f32 * 0.5).collect();
         Volume { dims, affine, data }
+    }
+
+    #[test]
+    fn tr_reads_in_its_declared_unit() {
+        // Issue #15: 2 s as s, ms and µs; no unit, the old guess.
+        let p = tmp("tr.nii");
+        let v = sample();
+        write_series(&p, &[v.clone(), v.clone()], 2.0).unwrap();
+        let mut bytes = std::fs::read(&p).unwrap();
+        for (units, t, want) in [(10u8, 2.0f32, 2.0), (18, 2000.0, 2.0), (26, 2_000_000.0, 2.0), (2, 2000.0, 2.0), (2, 2.0, 2.0)] {
+            bytes[123] = units;
+            bytes[92..96].copy_from_slice(&t.to_le_bytes());
+            std::fs::write(&p, &bytes).unwrap();
+            let h = read_header(&p).unwrap();
+            assert_eq!(h.tr_seconds(), Some(want), "units {units}, pixdim {t}");
+        }
     }
 
     #[test]

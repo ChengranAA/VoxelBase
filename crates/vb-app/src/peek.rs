@@ -114,8 +114,7 @@ pub fn peek(e: &Entry) -> Peek {
             },
         ));
         if h.frames > 1 {
-            let tr = h.pixdim[3];
-            let tr = if tr > 100.0 { tr / 1000.0 } else { tr };
+            let tr = h.tr_seconds().unwrap_or(0.0);
             rows.push((
                 "FRAMES",
                 if tr > 0.0 {

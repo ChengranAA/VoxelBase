@@ -1080,6 +1080,7 @@ impl VoxelBase {
         self.fourd = o.series.map(fourd::FourD::new);
         if let (Some(f), Some(p)) = (&mut self.fourd, &o.image) {
             f.tables = vb_app::tables::for_run(p, f.series.frames, f.series.tr);
+            warnings.extend(f.tables.fd_note());
         }
         self.saved_at = (viewer.seg.undo_depth(), viewer.seg.redo_depth());
         self.saved_tip = viewer.seg.undo_tip();

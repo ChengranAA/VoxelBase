@@ -99,6 +99,22 @@ pub struct RunTables {
     pub fd_from: String,
     /// The six motion parameters (trans_x … rot_z), each per frame.
     pub motion: Vec<Vec<f32>>,
+    /// A motion table left out because its rows are not one per frame
+    /// (issue #16): where from (`confounds`, `proc`), its rows, the frames.
+    pub fd_unaligned: Option<(String, usize, usize)>,
+}
+
+impl RunTables {
+    /// What to tell the user when a motion table was left out.
+    pub fn fd_note(&self) -> Option<String> {
+        let (from, rows, frames) = self.fd_unaligned.as_ref()?;
+        let from = if from == "proc" { "PROC" } else { "confounds" };
+        Some(if crate::i18n::english() {
+            format!("The {from} motion has {rows} rows for {frames} volumes: FD is not shown, as it would sit on the wrong volumes")
+        } else {
+            format!("{from} 的运动有 {rows} 行，影像有 {frames} 帧：对不上帧，FD 不显示")
+        })
+    }
 }
 
 /// The acquisition's BIDS entities of a file name (no space, desc, suffix
@@ -299,6 +315,12 @@ pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
         else {
             continue;
         };
+        // One row per volume, or nothing: a row more or less puts every
+        // value on the wrong volume (issue #16).
+        if table.rows.len() != frames {
+            out.fd_unaligned = Some(("confounds".into(), table.rows.len(), frames));
+            break;
+        }
         out.fd = table.framewise_displacement().map(per_frame);
         let motion: Vec<Vec<f32>> = ["trans_x", "trans_y", "trans_z", "rot_x", "rot_y", "rot_z"]
             .iter()
@@ -319,10 +341,15 @@ pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
     // No confounds: PROC's own motion (ffs autoproc stage02), the run's
     // six parameters, as Power FD (board MaskFD 03 A).
     if out.fd.is_none()
+        && out.fd_unaligned.is_none()
         && let Some(p) = ffs_motion(image, root)
     {
-        out.fd = Some(per_frame(power_fd(&p)));
-        out.fd_from = "proc".into();
+        if p.len() == frames {
+            out.fd = Some(per_frame(power_fd(&p)));
+            out.fd_from = "proc".into();
+        } else {
+            out.fd_unaligned = Some(("proc".into(), p.len(), frames));
+        }
     } else if out.fd.is_some() {
         out.fd_from = "confounds".into();
     }
@@ -649,7 +676,17 @@ mod tests {
             "framewise_displacement\nn/a\n0.1\n0.7\n0.2\n0.3\n",
         )
         .unwrap();
+        // Issue #16: a row short, or a row over, and no FD at all.
+        assert_eq!(for_run(&bold, 4, 2.0).fd, None);
+        let short = for_run(&bold, 6, 2.0);
+        assert!(short.fd.is_none() && short.fd_note().is_some(), "{:?}", short.fd_unaligned);
+        std::fs::write(
+            prep.join("sub-01_task-motor_run-1_desc-confounds_timeseries.tsv"),
+            "framewise_displacement\nn/a\n0.1\n0.7\n0.2\n0.3\n0.0\n",
+        )
+        .unwrap();
         let t = for_run(&bold, 6, 2.0);
+        assert!(t.fd_unaligned.is_none());
         assert_eq!(t.conditions, ["left", "right"]);
         // Frame centres at 1, 3, 5, 7, 9, 11 s.
         assert_eq!(t.events.unwrap(), [0, 1, 1, 0, 2, 0]);

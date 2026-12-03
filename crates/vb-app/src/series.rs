@@ -115,17 +115,7 @@ impl Series {
             .map(Path::to_path_buf)
             .unwrap_or_else(vb_store::default_cache_dir);
         let dir = root.join("series").join(format!("{key:016x}"));
-        let tr = {
-            let t = h.pixdim[3];
-            // Some writers store ms.
-            if t > 100.0 {
-                t / 1000.0
-            } else if t > 0.0 {
-                t
-            } else {
-                1.0
-            }
-        };
+        let tr = h.tr_seconds().unwrap_or(1.0);
         let done = dir.join("done");
         if !done.exists() {
             std::fs::create_dir_all(&dir).map_err(|e| err(&e))?;

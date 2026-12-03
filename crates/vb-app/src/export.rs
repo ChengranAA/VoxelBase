@@ -129,10 +129,13 @@ pub fn export(
                 frames.push(v);
                 progress(0.95 * (k + 1) as f64 / n as f64);
             }
+            // The writer stores seconds (issue #15: the source may be in
+            // ms or µs).
+            let secs = h.tr_seconds().unwrap_or(h.pixdim[3]);
             if n > 1 {
-                tr = Some(h.pixdim[3]);
+                tr = Some(secs);
             }
-            write(&out, &frames, h.pixdim[3].max(f64::MIN_POSITIVE))?;
+            write(&out, &frames, secs.max(f64::MIN_POSITIVE))?;
         }
     }
     if format == Format::GzipJson {
