@@ -926,6 +926,13 @@
       "w": 1440,
       "h": 3560,
       "title": "LabServer · S3 实验室服务器：00 有与缺；01 起服务器与第一个 OWNER；02 谁能进（敲门到在线 OWNER、数据集默认角色）；03 FILES 里的 LAB 来源（带走 / 看过 / 只在服务器）；04 金字塔何时建；05 带走一个被试；06 离线、回来、被收回；07 L1–L4；四个决定待选"
+    },
+    "MaskFD.dc.html": {
+      "x": 60960,
+      "y": 22840,
+      "w": 1440,
+      "h": 3480,
+      "title": "MaskFD · mask 是“限”不是“切”；PROC 的 FD 进时间条：00 今天为什么；01 挂下去两种意思（切 / 限）；01′ 拖上去是哪一种；02 限之后数也只算里面；03 PROC 的头动进时间条；04 峰值点一下就到；05 bare_bones 一句；06 M1–M2、F1–F2；四个决定待选"
     }
   },
   "createdOnFiles": {
@@ -1159,7 +1166,8 @@
     "ShareFiles.dc.html",
     "ShareScope.dc.html",
     "ShareJoin.dc.html",
-    "LabServer.dc.html"
+    "LabServer.dc.html",
+    "MaskFD.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

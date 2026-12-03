@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MaskFD</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.lrow{display:flex;align-items:center;gap:8px;height:28px;padding:0 6px;border-radius:5px;color:#F4F4F4}
+.bar{width:22px;height:6px;border-radius:3px;flex:none}
+.nm{font-size:12px;flex:1;min-width:0;white-space:nowrap;overflow:hidden}
+.tg{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;flex:none}
+.pip{width:7px;height:7px;border-radius:50%;box-sizing:border-box;flex:none}
+@keyframes peak{0%,100%{opacity:0.45}50%{opacity:1}}
+.pk{animation:peak 1.6s ease-in-out infinite}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3480px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">MASK · FD · 一份 fMRI 报告里的两处 · 第一版，待确认</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">挂一个 mask 是“只看这里面”，不是“换一个阈值”；PROC 跑完，头动就该在时间条上，最大的那一下点一下就到。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · 用户 2026-12-03 的报告</span>
+      <span>ds005165 sub-01 两个 localizer run，PROC → joint REML。三处问题里第一处（AFNI 的 .nii 子块名和统计量）已修好（d016804）。剩下两处：T 图下挂 mask，T 的阈值被 mask 的 0.5 换掉；Run 2 第 259 帧 FD 0.634 mm，要绕去 confounds 表才看得到。</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">今天为什么这样</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">两处都不是算错，是少了一种关系、少读了一种文件。</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <div style="display: grid; grid-template-columns: 120px minmax(0,1fr) minmax(0,1fr); gap: 16px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08)" class="cap">
+        <span>ISSUE</span><span>NOW · 今天</span><span>WHY · 原因</span>
+      </div>
+      <sc-for list="{{issues}}" as="g" hint-placeholder-count="3">
+        <div style="display: grid; grid-template-columns: 120px minmax(0,1fr) minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{g.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{g.now}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{g.why}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 Two relations -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">挂下去有两种意思</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">ThreshOn 定的“挂在下面 = 它是上面那层的阈值”不变，叫“切”。新加一种“限”：上面那层的阈值、BY、p 都留着，只多一个条件“在这层里面”。挂着那一行的末字说是哪一种，点它换。</span>
+      <span class="cap" style="margin-top: 6px">决定 1 · 两种怎么分</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{panels}}" as="p" hint-placeholder-count="3">
+        <div class="card" style="padding: 12px 0 12px; display: flex; flex-direction: column; gap: 2px; border-color: {{p.bd}}">
+          <div style="padding: 0 14px 8px; display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{p.tc}}">{{p.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{p.mark}}</span>
+          </div>
+          <div style="padding: 0 8px">
+            <div class="lrow"><span class="bar" style="background: linear-gradient(90deg,#111,#ddd)"></span><span class="nm">sub-01_T1w</span><span class="tg" style="opacity: 0.7">under</span><span style="width: 20px; display: flex; justify-content: center"><span class="pip" style="border: 1px solid #F4F4F4; background: #F4F4F4"></span></span></div>
+            <div class="lrow" style="background: #F4F4F4; color: #040404"><span class="bar" style="background: linear-gradient(90deg,#8A1C00,#FFE36B)"></span><span class="nm">face#0_Tstat</span><span class="tg" style="opacity: 0.7">{{p.by}}</span><span class="tg" style="opacity: 0.7">stat</span><span style="width: 20px; display: flex; justify-content: center"><span class="pip" style="border: 1px solid #040404; background: #040404"></span></span></div>
+            <div style="position: relative">
+              <div style="position: absolute; left: 13px; top: 0; width: 1px; height: 24px; background: rgba(255,255,255,0.22)"></div>
+              <div style="padding-left: 22px"><div style="display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 6px 0 4px"><span class="bar" style="background: linear-gradient(90deg,#222,#bbb)"></span><span style="font-size: 11px; flex: 1; color: #F4F4F4; white-space: nowrap">full_mask</span><span class="tg" style="color: {{p.wc}}; padding: 0 4px; border-radius: 3px; border: 1px solid {{p.wb}}">{{p.word}}</span></div></div>
+            </div>
+          </div>
+          <div style="margin: 8px 14px; height: 1px; background: rgba(255,255,255,0.08)"></div>
+          <div style="padding: 0 14px; display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: #858787; width: 64px">threshold</span>
+            <span class="mono" style="font-size: 11px; color: {{p.thc}}">{{p.th}}</span>
+          </div>
+          <div style="padding: 10px 14px 0; display: flex; justify-content: center">
+            <div style="display: grid; grid-template-columns: repeat(26, 7px); gap: 3px">
+              <sc-for list="{{p.dots}}" as="d" hint-placeholder-count="20">
+                <span style="width: 7px; height: 7px; border-radius: 50%; background: {{d.c}}; opacity: {{d.o}}"></span>
+              </sc-for>
+            </div>
+          </div>
+          <span style="padding: 10px 14px 0; font-size: 12px; line-height: 1.55; color: #B1B3B3">{{p.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01' how to tell -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01′</span>
+      <span style="font-size: 15px">拖上去时是哪一种</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">“像 mask”沿用今天的判断：只有 0 / 1（或计数）的层。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{tell}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 what follows -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">“限”之后，数字也只算里面</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">画出来的是交集，读出来的也该是交集；不然图上一块、表里另一块。</span>
+      <span class="cap" style="margin-top: 6px">决定 2 · q 怎么算</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <sc-for list="{{follows}}" as="o" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 140px minmax(0,1fr) minmax(0,1fr); gap: 16px; padding: 10px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{o.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{o.lim}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cut}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 FD from PROC -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">PROC 的头动进时间条</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">时间抽屉已经有 FD 一行（&gt; 0.5 mm 亮红），只是今天只认 fMRIPrep 的 confounds 表。PROC 跑过 volreg 就有六个运动参数，按 run 切开，同一行就有了。</span>
+      <span class="cap" style="margin-top: 6px">决定 3 · FD 用哪一个</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 620px minmax(0,1fr); gap: 16px">
+      <div class="scr" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; gap: 10px; align-items: baseline">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">sub-01 · localizer · run 2</span>
+          <span style="flex: 1"></span>
+          <span class="mono" style="font-size: 9px; color: #858787">FRAME 112 / 300</span>
+        </div>
+        <sc-for list="{{rows}}" as="r" hint-placeholder-count="3">
+          <div style="display: flex; align-items: center; gap: 10px; height: 14px">
+            <span class="mono" style="width: 44px; font-size: 9px; color: #858787">{{r.k}}</span>
+            <div style="display: flex; gap: 1px">
+              <sc-for list="{{r.dots}}" as="d" hint-placeholder-count="20">
+                <span style="width: 4px; height: 4px; border-radius: 50%; background: {{d.c}}; opacity: {{d.o}}"></span>
+              </sc-for>
+            </div>
+          </div>
+        </sc-for>
+        <div style="position: relative; height: 18px">
+          <span class="mono pk" style="position: absolute; left: {{peakX}}px; top: 0; font-size: 9px; color: #F4F4F4; white-space: nowrap">↑ 峰 259 · 0.63 mm</span>
+        </div>
+        <div style="display: flex; gap: 18px; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.06)">
+          <span class="mono" style="font-size: 9px; color: #858787">FD · PROC VOLREG</span>
+          <span class="mono" style="font-size: 9px; color: #858787">&gt; 0.5 mm · 3 帧</span>
+          <span class="mono" style="font-size: 9px; color: #858787">均值 0.12</span>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <sc-for list="{{fdOpts}}" as="o" hint-placeholder-count="3">
+          <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; border-color: {{o.bd}}">
+            <div style="display: flex; gap: 10px; align-items: baseline">
+              <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+              <span style="flex: 1"></span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+            </div>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 Peak -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">最大的那一下，点一下就到</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">峰值写在两处：时间条 FD 行下（03），和 PROC 跑完的 volreg 阶段结果里（ComputeAutoproc“左边看，右边算”）。点哪一处都打开那个 run、停在那一帧。</span>
+      <span class="cap" style="margin-top: 6px">决定 4 · 写在哪</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 420px minmax(0,1fr); gap: 16px">
+      <div class="scr" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px">
+        <span class="mono" style="font-size: 9px; color: #858787; padding-bottom: 6px">VOLREG · 2 RUNS · 头动</span>
+        <sc-for list="{{runs}}" as="r" hint-placeholder-count="2">
+          <div style="display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 8px; margin: 0 -8px; border-radius: 5px; background: {{r.bg}}">
+            <span class="mono" style="width: 44px; font-size: 10px; color: #D6D8D8">{{r.k}}</span>
+            <div style="display: flex; gap: 1px; flex: 1">
+              <sc-for list="{{r.dots}}" as="d" hint-placeholder-count="20">
+                <span style="width: 3px; height: 3px; border-radius: 50%; background: {{d.c}}; opacity: {{d.o}}"></span>
+              </sc-for>
+            </div>
+            <span class="mono" style="font-size: 10px; color: {{r.pc}}">{{r.peak}}</span>
+          </div>
+        </sc-for>
+        <span style="font-size: 11px; line-height: 1.55; color: #858787; padding-top: 8px">指着峰值：读出“第 259 帧 · 0.634 mm · 平移 0.41 / 转角 0.22”；点：打开 run 2、停在 259。</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <sc-for list="{{where}}" as="o" hint-placeholder-count="3">
+          <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; border-color: {{o.bd}}">
+            <div style="display: flex; gap: 10px; align-items: baseline">
+              <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+              <span style="flex: 1"></span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+            </div>
+            <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 bare_bones -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">bare_bones 说一句</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">默认不改（那是 autoproc 的梯子）。只在选了它时，配方名下多一行灰字。</span>
+    </div>
+    <div class="scr" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; width: 520px">
+      <div style="display: flex; gap: 10px; align-items: baseline">
+        <span class="mono" style="font-size: 10px; color: #858787">RECIPE</span>
+        <span class="mono" style="font-size: 11px; color: #F4F4F4">bare_bones</span>
+        <span style="flex: 1"></span>
+        <span class="mono" style="font-size: 10px; color: #858787">‹ ›</span>
+      </div>
+      <span style="font-size: 11px; line-height: 1.55; color: #9B9D9D">GLM 里没有运动回归、没有 EPI mask；看效果用 simple。</span>
+    </div>
+  </section>
+
+  <!-- 06 Steps -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">06</span>
+      <span style="font-size: 15px">分四步做</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">M 与 F 两条互不依赖。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{steps}}" as="p" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px">{{p.k}}</span>
+            <span style="font-size: 14px">{{p.name}}</span>
+          </div>
+          <sc-for list="{{p.items}}" as="i" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">· {{i}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 9px; line-height: 1.6; color: #858787; margin-top: 4px">TEST · {{p.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDE · 需要你定的四件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3480}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4', G = '#858787', RED = '#C8102E';
+    const issues = [
+      { k: 'MASK', now: 'face#0_Tstat 下挂 full_mask：阈值条变成 full_mask 的 ≥ 0.5，mask 里所有体素都按 T 的颜色从 0 画起，T ≥ 3.2 不见了。', why: '挂下去只有一种意思（ThreshOn：挂着的那层是上面的阈值），阈值控件也交给了挂着的那层。mask 本来想说的是“只看这里面”。' },
+      { k: 'FD', now: 'Run 2 第 259 帧 0.634 mm（Run 1 最大 0.286），要自己去算或翻 confounds 表。', why: '时间抽屉的 FD 行只认 fMRIPrep 的 *confounds*.tsv；PROC 结果目录里的运动参数没人读。' },
+      { k: 'BARE_BONES', now: '默认配方的 GLM 没有运动回归、没有 EPI mask。', why: 'autoproc 梯子的第一级本来就这样；界面上没说。' },
+    ];
+    // A 26 × 10 slice: T blobs (one inside the mask, one at its edge, one outside), the mask an ellipse.
+    const cols = 26, rows = 10;
+    const inMask = (x, y) => ((x - 12.5) / 10.5) ** 2 + ((y - 4.5) / 4.6) ** 2 <= 1;
+    const tval = (x, y) => {
+      const b = (cx, cy, r, a) => a * Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * r * r));
+      return b(8, 4, 1.6, 6) + b(19, 6, 1.3, 5) + b(24.5, 1.5, 1.2, 5) + 1.2 * Math.sin(x * 1.7 + y * 2.3);
+    };
+    const hot = (v) => v > 5 ? '#FFE36B' : v > 4 ? '#FFB23B' : v > 3 ? '#F2702A' : v > 1.5 ? '#C0391A' : '#8A1C00';
+    const slice = (mode) => {
+      const out = [];
+      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+        const t = tval(x, y), m = inMask(x, y);
+        let show = false;
+        if (mode === 'cut') show = m && t > 0;
+        if (mode === 'lim') show = m && t >= 3.2;
+        if (mode === 'none') show = t >= 3.2;
+        out.push(show ? { c: hot(t), o: 1 } : { c: W, o: m ? 0.16 : 0.06 });
+      }
+      return out;
+    };
+    const panels = [
+      { tag: '今天 · 切', mark: 'MASK 当阈值', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', by: '由 full_mask', word: '切', wc: G, wb: 'rgba(255,255,255,0.14)', th: 'MASK ≥ 0.5', thc: '#9B9D9D', dots: slice('cut'), text: 'T 的阈值没了：mask 里每个 T > 0 的点都上色，从 0 画到 MAX。这对“F 切 coef”是对的，对 mask 不对。' },
+      { tag: 'A · 限', mark: '推荐 · MASK 默认', tc: W, bd: 'rgba(255,255,255,0.30)', by: '限 full_mask', word: '限', wc: W, wb: 'rgba(255,255,255,0.40)', th: 'T ≥ 3.2 · p .001 · 520', thc: W, dots: slice('lim'), text: 'T ≥ 3.2 且在 mask 里。阈值条、BY、p 还是 T 自己的；右上角 mask 外的那块不见了，边上那块被 mask 裁掉一半。' },
+      { tag: '对照 · 不挂', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', by: '', word: '—', wc: '#585A5A', wb: 'transparent', th: 'T ≥ 3.2 · p .001 · 520', thc: '#9B9D9D', dots: slice('none'), text: '只看 T 自己：mask 外（右上）的那块也在。' },
+    ];
+    const card = (rec) => ({ tc: rec ? W : '#9B9D9D', bd: rec ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.10)', mark: rec ? '推荐' : '' });
+    const tell = [
+      { tag: 'A · 按挂上去的那层猜，末字点了换', ...card(true), text: '像 mask 的挂上去是“限”，别的是“切”。挂着那一行末尾一个字“限 / 切”，点它在两种之间换，上面那层的标签跟着写“限 full_mask / 由 zstat1”。', cost: '拖的手势不变；少数情况（拿一个 0/1 的结果图去“切”）要多点一下。' },
+      { tag: 'B · 放下时问一次', ...card(false), text: '放下的瞬间，挂着那一行展开两个字“限 · 切”让你选，不选默认按 A 猜。', cost: '每次挂都多一步；ThreshOn 的动画会被打断。' },
+      { tag: 'C · ⌥ 拖是另一种', ...card(false), text: '普通拖按 A 猜，⌥ 拖反过来。', cost: '⌥ 拖今天是“挂一份拷贝”（ThreshOn 01）；占掉它就得另找。' },
+    ];
+    const follows = [
+      { k: 'THRESHOLD · BY', lim: '还是上面那层的（T ≥ 3.2、BY P）。', cut: '切：交给挂着那层（今天的样子）。' },
+      { k: 'P', lim: '按上面那层的统计量和自由度。', cut: '切：按挂着那层。' },
+      { k: 'Q · FDR', lim: '● 只数 mask 里的检验（mask 就是你的搜索范围）；BY 第一格写 “Q · IN MASK”。', cut: '另一种：照旧数全脑非零体素，mask 只是画的时候裁。' },
+      { k: 'MIN · 簇', lim: '在交集上找簇、数大小；被 mask 切开的簇按切开后的算。', cut: '切：在挂着那层上找（ThreshMore R4）。' },
+      { k: '读数 · 峰值表', lim: '十字下读数照常；“峰值”只列 mask 里的。', cut: '—' },
+    ];
+    // FD for run 2: quiet, a spike at 259, two more above 0.5.
+    const fd = Array.from({ length: 300 }, (_, k) => 0.06 + 0.05 * Math.abs(Math.sin(k * 0.37)) + 0.04 * Math.abs(Math.sin(k * 1.9)));
+    fd[258] = 0.42; fd[259] = 0.634; fd[260] = 0.55; fd[141] = 0.31; fd[142] = 0.52; fd[60] = 0.24;
+    const fdInk = (v) => v > 0.5 ? { c: RED, o: 1 } : { c: W, o: 0.2 + 0.8 * Math.min(1, v / 0.5) };
+    const per = 3; // frames per dot in the board
+    const fdDots = Array.from({ length: 100 }, (_, i) => fdInk(Math.max(...fd.slice(i * per, i * per + per))));
+    const evDots = Array.from({ length: 100 }, (_, i) => ({ c: ['#4492F6', '#EE5C3B', '#17AC77'][Math.floor(i / 6) % 3], o: Math.floor(i / 3) % 4 === 0 ? 0 : 1 }));
+    const frDots = Array.from({ length: 100 }, (_, i) => ({ c: W, o: i === 37 ? 1 : 0.14 }));
+    const rows = [
+      { k: 'FRAME', dots: frDots },
+      { k: 'EVENTS', dots: evDots },
+      { k: 'FD', dots: fdDots },
+    ];
+    const peakX = 54 + Math.floor(259 / per) * 5 - 4;
+    const fdOpts = [
+      { tag: 'A · Power FD，从六个运动参数算', ...card(true), text: '读 volreg 的运动参数（dfile），按 run 的帧数切开，FD = 三个平移差 + 三个转角差 × 50 mm。和 fMRIPrep 同一口径，0.5 mm 的线、报告里的 0.634 都对得上。' },
+      { tag: 'B · 直接读 AFNI 的 enorm', ...card(false), text: 'motion_*_enorm.1D 现成，但它是差分的平方和开方、转角按度算，数比 FD 小，0.5 的线不再合适。' },
+      { tag: 'C · 两个都读，FD 行旁可切', ...card(false), text: '最全；多一个切换，多数时候用不上。' },
+    ];
+    const runDots = (peak) => Array.from({ length: 75 }, (_, i) => fdInk(peak ? Math.max(...fd.slice(i * 4, i * 4 + 4)) : Math.min(0.286, Math.max(...fd.slice(i * 4, i * 4 + 4)) * 0.8)));
+    const runs = [
+      { k: 'RUN 1', dots: runDots(false), peak: '峰 0.29 · 88', pc: G, bg: 'transparent' },
+      { k: 'RUN 2', dots: runDots(true), peak: '峰 0.63 · 259 ›', pc: W, bg: 'rgba(255,255,255,0.05)' },
+    ];
+    const where = [
+      { tag: 'A · 时间条 + volreg 结果，两处都能点', ...card(true), text: '看 run 时在时间条上看见，跑完 PROC 时在结果里看见；超过 0.5 mm 的 run，峰值字是白的，否则灰。' },
+      { tag: 'B · 只在时间条上', ...card(false), text: '更安静；但 PROC 跑完不打开 run 就不知道哪个 run 动得厉害。' },
+      { tag: 'C · 再加一个全体被试的头动表', ...card(false), text: '多被试时一眼看谁该剔；更像 QC 页的事，留给以后。' },
+    ];
+    const steps = [
+      { k: 'M1', name: '限：画出来', items: ['Cut 加“同时保留自身阈值”，shader 两个条件求交', '挂着那一行末字 限 / 切，点了换；上面那层标签', 'mask 挂上去默认限（决定 1）'], test: 'T 下挂 mask：T ≥ 3.2 且在 mask 里才上色；换成切回到今天' },
+      { k: 'M2', name: '限：数也只算里面', items: ['q 只数 mask 里的检验（决定 2）', 'MIN 在交集上找簇', '峰值表只列 mask 里'], test: '限之后的簇数、q 与先把 T 乘 mask 再算一致' },
+      { k: 'F1', name: 'PROC 的 FD', items: ['读 volreg 运动参数、按 run 切开', 'Power FD（决定 3）进 RunTables.fd 和 motion', '时间条 FD 行照常'], test: '一个两 run 的 PROC 结果：第二个 run 的 FD 峰在 259、0.634' },
+      { k: 'F2', name: '峰值能点', items: ['FD 行下写峰值，点了跳帧', 'volreg 结果里每 run 一行峰值，点了打开 run 停在那帧（决定 4）', 'bare_bones 的一行灰字（05）'], test: '点峰值后当前帧 = 259；UI lint 两种语言' },
+    ];
+    const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '限 / 切怎么分（01′）', opts: [
+        { k: 'A', name: '按层猜，末字点了换', text: 'mask 默认限，其余切。', ...opt(true) },
+        { k: 'B', name: '放下时问', text: '每次多一步。', ...opt(false) },
+        { k: 'C', name: '⌥ 拖是另一种', text: '要挪走“挂拷贝”。', ...opt(false) },
+      ] },
+      { n: '2', title: '限之后 q 怎么算（02）', opts: [
+        { k: 'A', name: '只数 mask 里', text: 'mask 即搜索范围。', ...opt(true) },
+        { k: 'B', name: '照旧全脑', text: 'mask 只裁画面。', ...opt(false) },
+      ] },
+      { n: '3', title: 'FD 用哪一个（03）', opts: [
+        { k: 'A', name: 'Power FD', text: '和 fMRIPrep 同口径。', ...opt(true) },
+        { k: 'B', name: 'AFNI enorm', text: '现成，口径不同。', ...opt(false) },
+        { k: 'C', name: '两个可切', text: '多一个开关。', ...opt(false) },
+      ] },
+      { n: '4', title: '峰值写在哪（04）', opts: [
+        { k: 'A', name: '时间条 + volreg 结果', text: '两处都能点。', ...opt(true) },
+        { k: 'B', name: '只在时间条', text: '更安静。', ...opt(false) },
+        { k: 'C', name: '再加全体头动表', text: '留给 QC。', ...opt(false) },
+      ] },
+    ];
+    return { issues, panels, tell, follows, rows, peakX, fdOpts, runs, where, steps, decisions };
+  }
+}
+</script>
+</body>
+</html>
