@@ -2107,13 +2107,27 @@ fn a_layer_hangs_under_another() {
                 }
                 problems.extend(lint(&d, &format!("{ctx} · hung")));
                 save(&app, "thresh-hung");
-                // Its 切 takes it out, in place.
-                if let Some(b) = d.button("layer-on-out-0").map(|p| p.b) {
+                // Its 切 switches to 限 and back (MaskFD 01): it stays hung.
+                if let Some(b) = d.button("layer-on-word-0").map(|p| p.b) {
                     let (x, y) = b.centre();
-                    d = app.after(|a| {
-                        a.click(x, y);
-                        a.rest();
-                    });
+                    for _ in 0..2 {
+                        app.after(|a| {
+                            a.click(x, y);
+                            a.rest();
+                        });
+                    }
+                    d = app.settle();
+                    if d.button("layer-on-0").is_none() {
+                        problems.push(format!("{ctx}: 切 / 限 took zstat1 out"));
+                    }
+                    problems.extend(lint(&d, &format!("{ctx} · switched")));
+                }
+                // Dragged away, it comes out, in place.
+                if let Some(b) = d.button("layer-on-0").map(|p| p.b) {
+                    let (x, y) = b.centre();
+                    app.drag((x, y), (x - 40.0, y + 260.0));
+                    app.rest();
+                    d = app.settle();
                     // The row slides back in place: wait for it to land.
                     for _ in 0..30 {
                         if d.button("layer-on-0").is_none() && d.button("layer-3").is_some() {
@@ -2123,7 +2137,7 @@ fn a_layer_hangs_under_another() {
                     }
                     d = app.settle();
                     if d.button("layer-on-0").is_some() || d.button("layer-3").is_none() {
-                        problems.push(format!("{ctx}: 切 did not take zstat1 out"));
+                        problems.push(format!("{ctx}: dragged away, zstat1 did not come out"));
                     }
                 }
             }

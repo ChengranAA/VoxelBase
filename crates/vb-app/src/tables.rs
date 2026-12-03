@@ -89,6 +89,9 @@ pub struct RunTables {
     pub events: Option<Vec<u8>>,
     /// Per frame: framewise displacement, mm.
     pub fd: Option<Vec<f32>>,
+    /// Where the FD came from: `confounds` (fMRIPrep) or `proc` (PROC's
+    /// motion parameters); empty without one.
+    pub fd_from: String,
     /// The six motion parameters (trans_x … rot_z), each per frame.
     pub motion: Vec<Vec<f32>>,
 }
@@ -205,7 +208,182 @@ pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
         }
         break;
     }
+    // No confounds: PROC's own motion (ffs autoproc stage02), the run's
+    // six parameters, as Power FD (board MaskFD 03 A).
+    if out.fd.is_none()
+        && let Some(p) = ffs_motion(image, root)
+    {
+        out.fd = Some(per_frame(power_fd(&p)));
+        out.fd_from = "proc".into();
+    } else if out.fd.is_some() {
+        out.fd_from = "confounds".into();
+    }
     out
+}
+
+/// A run's BIDS entities that name it across pipelines: session, task
+/// and run number (`run-010` and `run-10` are one).
+pub fn run_entities(name: &str) -> (Option<String>, Option<String>, Option<u32>) {
+    let (mut ses, mut task, mut run) = (None, None, None);
+    for part in name.split(['_', '.']) {
+        if let Some(v) = part.strip_prefix("ses-") {
+            ses = Some(v.to_string());
+        } else if let Some(v) = part.strip_prefix("task-") {
+            task = Some(v.to_string());
+        } else if let Some(v) = part.strip_prefix("run-") {
+            run = v.parse().ok();
+        }
+    }
+    (ses, task, run)
+}
+
+/// The motion file ffs autoproc wrote for the run `image`
+/// (`stage02.moco.ses-S.task-T.run-R.motion.1D`, in the subject's folder
+/// under `derivatives/voxelbase-ffs/`, or beside a run PROC wrote), read
+/// as six parameters per frame: roll, pitch, yaw (degrees), dS, dL, dP (mm).
+fn ffs_motion(image: &Path, root: Option<&Path>) -> Option<Vec<[f32; 6]>> {
+    let file = image.file_name()?.to_string_lossy().to_string();
+    let want = run_entities(&file);
+    let subject = file
+        .split(['_', '.'])
+        .find(|p| p.starts_with("sub-"))
+        .map(str::to_string);
+    let mut dirs = Vec::new();
+    if let (Some(root), Some(sub)) = (root, &subject) {
+        dirs.push(root.join("derivatives").join("voxelbase-ffs").join(sub));
+    }
+    // A run PROC wrote: its own folder and the two above it.
+    if image.components().any(|c| c.as_os_str() == "voxelbase-ffs") {
+        dirs.extend(image.ancestors().skip(1).take(3).map(Path::to_path_buf));
+    }
+    let mut found = Vec::new();
+    for d in dirs {
+        motion_files(&d, 3, &mut found);
+    }
+    found.sort();
+    found.dedup();
+    let pick = found.into_iter().find(|p| {
+        let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let have = run_entities(&n);
+        have.1 == want.1 && have.0 == want.0 && (have.2 == want.2 || want.2.is_none())
+    })?;
+    read_motion(&pick)
+}
+
+/// `*.motion.1D` files under `dir`, `depth` folders down.
+fn motion_files(dir: &Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if depth > 0 {
+                motion_files(&p, depth - 1, out);
+            }
+        } else if p.to_string_lossy().ends_with(".motion.1D") {
+            out.push(p);
+        }
+    }
+}
+
+/// An AFNI 1D file of six columns, one row per frame (`#` comments).
+fn read_motion(path: &Path) -> Option<Vec<[f32; 6]>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let rows: Vec<[f32; 6]> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let v: Vec<f32> = l.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            (v.len() >= 6).then(|| [v[0], v[1], v[2], v[3], v[4], v[5]])
+        })
+        .collect();
+    (!rows.is_empty()).then_some(rows)
+}
+
+/// Framewise displacement (Power 2012), mm: the change of the three
+/// rotations (degrees, as arc on a 50 mm sphere) and three shifts (mm)
+/// from the frame before, summed; 0 for the first frame.
+pub fn power_fd(p: &[[f32; 6]]) -> Vec<f32> {
+    let arc = 50.0 * std::f32::consts::PI / 180.0;
+    (0..p.len())
+        .map(|k| {
+            if k == 0 {
+                return 0.0;
+            }
+            (0..6)
+                .map(|c| {
+                    let d = (p[k][c] - p[k - 1][c]).abs();
+                    if c < 3 { d * arc } else { d }
+                })
+                .sum()
+        })
+        .collect()
+}
+
+/// One run PROC moved, as the moco stage left it (board MaskFD 04 A).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcRun {
+    /// `task-loc run-2`.
+    pub label: String,
+    pub ses: Option<String>,
+    pub task: Option<String>,
+    pub run: Option<u32>,
+    /// Power FD per frame, mm.
+    pub fd: Vec<f32>,
+}
+
+/// The runs whose motion PROC wrote under `work_dir` (a subject's folder
+/// in `derivatives/voxelbase-ffs/`), in order.
+pub fn proc_runs(work_dir: &Path) -> Vec<ProcRun> {
+    let mut files = Vec::new();
+    motion_files(work_dir, 3, &mut files);
+    files.sort();
+    files
+        .into_iter()
+        .filter_map(|p| {
+            let n = p.file_name()?.to_string_lossy().to_string();
+            let (ses, task, run) = run_entities(&n);
+            let fd = power_fd(&read_motion(&p)?);
+            let label = [
+                ses.as_ref().map(|s| format!("ses-{s}")),
+                task.as_ref().map(|t| format!("task-{t}")),
+                run.map(|r| format!("run-{r}")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+            Some(ProcRun { label, ses, task, run, fd })
+        })
+        .collect()
+}
+
+/// The raw BOLD run of `subject` in the dataset at `root` that `r` is.
+pub fn bold_of(root: &Path, subject: &str, r: &ProcRun) -> Option<std::path::PathBuf> {
+    let mut dirs = vec![root.join(subject).join("func")];
+    if let Some(s) = &r.ses {
+        dirs.insert(0, root.join(subject).join(format!("ses-{s}")).join("func"));
+    }
+    dirs.into_iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()))
+        .find(|p| {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let bold = n.ends_with("_bold.nii.gz") || n.ends_with("_bold.nii");
+            let (ses, task, run) = run_entities(&n);
+            bold && (ses, task) == (r.ses.clone(), r.task.clone()) && (run == r.run || r.run.is_none())
+        })
+}
+
+/// The frame with the largest FD and its value (board MaskFD 04).
+pub fn fd_peak(fd: &[f32]) -> Option<(usize, f32)> {
+    fd.iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, v)| v.is_finite())
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .filter(|(_, v)| *v > 0.0)
 }
 
 /// A TSV the time drawer will take: BIDS events or confounds.
@@ -247,6 +425,38 @@ mod tests {
         assert!(is_run_table(&ev) && is_run_table(&cf));
         assert!(!is_run_table(&dir.join("participants.tsv")));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn procs_motion_gives_power_fd_per_run() {
+        let root = std::env::temp_dir().join(format!("vb-proc-fd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let func = root.join("sub-01/func");
+        let proc = root.join("derivatives/voxelbase-ffs/sub-01/out");
+        std::fs::create_dir_all(&func).unwrap();
+        std::fs::create_dir_all(&proc).unwrap();
+        std::fs::write(root.join("dataset_description.json"), "{}").unwrap();
+        let bold = func.join("sub-01_task-loc_run-2_bold.nii.gz");
+        std::fs::write(&bold, b"x").unwrap();
+        // Run 1: still. Run 2: 0.5 mm in dS at frame 2, then a 1° yaw.
+        std::fs::write(proc.join("stage02.moco.task-loc.run-01.motion.1D"), "0 0 0 0 0 0\n0 0 0 0 0 0\n").unwrap();
+        std::fs::write(
+            proc.join("stage02.moco.task-loc.run-02.motion.1D"),
+            "0 0 0 0 0 0\n0 0 0 0 0 0\n0 0 0 0.5 0 0\n0 0 1 0.5 0 0\n",
+        )
+        .unwrap();
+        let t = for_run(&bold, 4, 2.0);
+        let fd = t.fd.unwrap();
+        assert_eq!(t.fd_from, "proc");
+        assert_eq!(&fd[..3], [0.0, 0.0, 0.5]);
+        assert!((fd[3] - 0.8727).abs() < 1e-3, "1° on a 50 mm sphere: {}", fd[3]);
+        assert_eq!(fd_peak(&fd).map(|p| p.0), Some(3));
+        let runs = proc_runs(&root.join("derivatives/voxelbase-ffs/sub-01"));
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[1].label, "task-loc run-2");
+        assert_eq!(bold_of(&root, "sub-01", &runs[1]), Some(bold.clone()));
+        assert_eq!(bold_of(&root, "sub-01", &runs[0]), None, "run 1 not on disk here");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

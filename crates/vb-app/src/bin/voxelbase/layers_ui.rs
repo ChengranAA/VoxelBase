@@ -494,7 +494,10 @@ impl VoxelBase {
         let by = l
             .on
             .as_ref()
-            .map(|h| format!("· {} {}", self.tr("由", "on"), vb_app::names::short(&h.name)));
+            .map(|h| {
+                let by = if l.limited() { self.tr("限", "in") } else { self.tr("由", "on") };
+                format!("· {} {}", by, vb_app::names::short(&h.name))
+            });
         let cut = l.cutter();
         let threshold = cut.stat.show_threshold(cut.style.threshold);
         let pq = match (cut.p(), cut.q()) {
@@ -583,11 +586,14 @@ impl VoxelBase {
                 // Cut by a hanging layer: its value is written too, and the
                 // row dims where it does not pass (board ThreshOn R6).
                 let cut = l.cut_at(v.cursor);
+                let own = value.is_some_and(|x| {
+                    x.is_finite() && l.style.sign.allows(x) && x.abs() >= l.style.threshold
+                });
+                // Limited (MaskFD 01): its own threshold, and inside.
                 let supra = match cut {
+                    Some((_, pass)) if l.limited() => pass && own,
                     Some((_, pass)) => pass && value.is_some_and(|x| x.is_finite() && x != 0.0),
-                    None => value.is_some_and(|x| {
-                        x.is_finite() && l.style.sign.allows(x) && x.abs() >= l.style.threshold
-                    }),
+                    None => own,
                 };
                 let unit = l.on.as_ref().map_or("", |h| match h.stat {
                     Stat::Z => "z",
@@ -846,7 +852,10 @@ impl VoxelBase {
             let by = l
                 .on
                 .as_ref()
-                .map(|h| format!("{} {}", self.tr("由", "on"), vb_app::names::short(&h.name)));
+                .map(|h| {
+                    let by = if l.limited() { self.tr("限", "in") } else { self.tr("由", "on") };
+                    format!("{} {}", by, vb_app::names::short(&h.name))
+                });
             // Pulled out in place: it unindents and grows to a layer row.
             let out = if k > 0 { self.nest_progress(k - 1, false) } else { 1.0 };
             let lit = self.hang_target(k);

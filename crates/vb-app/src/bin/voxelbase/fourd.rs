@@ -188,6 +188,46 @@ impl VoxelBase {
         self.fourd_apply(switch);
     }
 
+    /// FD in the legend, with the frame that moved most: lit above 0.5 mm,
+    /// a click goes there (board MaskFD 04 A).
+    fn fd_peak_chip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(f) = &self.fourd else {
+            return div().into_any_element();
+        };
+        let peak = f.tables.fd.as_deref().and_then(vb_app::tables::fd_peak);
+        let Some((k, v)) = peak else {
+            return ui::mono("fd", 10.0).into_any_element();
+        };
+        let lit = v > 0.5;
+        let from = if f.tables.fd_from == "proc" {
+            self.tr("PROC 的头动参数", "PROC's motion parameters")
+        } else {
+            self.tr("confounds 表", "the confounds table")
+        };
+        let tip = format!(
+            "{} · {} {:.3} mm · {}",
+            self.tr("FD 最大的一帧，点一下跳过去", "The frame with the largest FD: click to go there"),
+            k + 1,
+            v,
+            from
+        );
+        ui::probe_button(div(), "timeline-fd-peak")
+            .id("timeline-fd-peak")
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .cursor_pointer()
+            .text_color(if lit { c(TEXT) } else { c(TEXT_3) })
+            .hover(|s| s.text_color(c(TEXT)))
+            .child(ui::mono(format!("fd ↑ {} · {v:.2}", k + 1), 10.0))
+            .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone().into(), "".into())).into())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.fourd_set_frame(k);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     pub(crate) fn fourd_show(&mut self, show: Show) {
         if let Some(f) = &mut self.fourd {
             f.show = show;
@@ -563,7 +603,8 @@ impl VoxelBase {
                     .text_color(c(TEXT_4)),
                 ))
             });
-        let controls = |row: Div| {
+        let fd_chip = f.tables.fd.is_some().then(|| self.fd_peak_chip(cx));
+        let controls = |row: Div, fd_chip: Option<AnyElement>| {
             row.child(
                 chip("show-menu", show_name(f.show))
                     .child(div().text_size(px(8.0)).child("▾"))
@@ -623,8 +664,8 @@ impl VoxelBase {
                                         ))
                                 }),
                         )
-                        .when(f.tables.fd.is_some() && width >= 700.0, |legend| {
-                            legend.child(ui::mono("fd", 10.0))
+                        .when_some(fd_chip.filter(|_| width >= 700.0), |legend, chip| {
+                            legend.child(chip)
                         })
                         .when(width >= 870.0 && f.tables.conditions.is_empty(), |legend| {
                             legend.child(hover(ui::mono("⇧drag add", 10.0)))
@@ -655,9 +696,9 @@ impl VoxelBase {
                 .flex_col()
                 .gap(px(CONTROLS_GAP))
                 .child(playback)
-                .child(controls(row()))
+                .child(controls(row(), fd_chip))
         } else {
-            controls(playback)
+            controls(playback, fd_chip)
         };
         Some(
             place(ui::glass(8.0).id("timeline"))

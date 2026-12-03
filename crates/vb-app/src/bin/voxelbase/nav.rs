@@ -55,6 +55,9 @@ struct OpenedWorkspace {
 
 #[derive(Default)]
 pub(crate) struct Nav {
+    /// A run opened to show one frame (PROC's FD peak, board MaskFD 04):
+    /// that frame once it is open.
+    pub frame_after_open: Option<(PathBuf, usize)>,
     /// The folder of the open image (board Folders: several folders sit
     /// in the sidebar; the one holding the open image is this one).
     pub ws: Option<Workspace>,
@@ -1091,6 +1094,11 @@ impl VoxelBase {
             self.viewer.subjects.take()
         };
         self.viewer = viewer;
+        if let Some((p, k)) = self.nav.frame_after_open.take()
+            && o.image.as_ref() == Some(&p)
+        {
+            self.fourd_set_frame(k);
+        }
         let old_base = self.image_path.clone();
         let same = old_base.is_some() && old_base == o.image;
         let target =

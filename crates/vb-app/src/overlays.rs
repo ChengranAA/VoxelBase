@@ -191,11 +191,15 @@ pub struct Cluster {
     pub at: [f64; 3],
 }
 
-/// Clusters cached for (threshold bits, sign, smallest size).
-type ClusterCache = Option<(u32, Sign, usize, Arc<Vec<Cluster>>)>;
+/// Clusters cached for (threshold bits, sign, smallest size, the region
+/// limited to).
+type ClusterCache = Option<(u32, Sign, usize, usize, Arc<Vec<Cluster>>)>;
 /// The voxels of clusters of at least the smallest size (1, else 0),
-/// cached for (threshold bits, sign, smallest size).
-type KeptCache = Option<(u32, Sign, usize, Arc<Volume<f32>>)>;
+/// cached for (threshold bits, sign, smallest size, the region limited to).
+type KeptCache = Option<(u32, Sign, usize, usize, Arc<Volume<f32>>)>;
+/// Which voxels lie inside the hanging mask, cached for (its volume, its
+/// threshold bits, its sign).
+type InsideCache = Option<(Arc<Volume<f32>>, u32, Sign, Arc<Vec<bool>>)>;
 
 /// What to draw for a layer: its volume and look, and, with a layer
 /// hanging under it, that layer's volume, threshold and sign, read at every
@@ -215,6 +219,8 @@ pub struct DrawnCut {
     pub mask: bool,
     /// The layer's own clusters (MIN): coloured as without a cut.
     pub own: bool,
+    /// Limited to a region (MaskFD 01 A): nothing outside it.
+    pub inside: bool,
 }
 
 impl Drawn {
@@ -232,6 +238,7 @@ impl Drawn {
                     self.style.sampling
                 },
                 own: c.own,
+                inside: c.inside,
             }),
         }
     }
@@ -242,7 +249,8 @@ impl Drawn {
         if let Some(c) = &self.cut {
             k ^= (Arc::as_ptr(&c.volume) as usize).rotate_left(17)
                 ^ (c.threshold.to_bits() as usize).rotate_left(5)
-                ^ c.sign as usize;
+                ^ c.sign as usize
+                ^ (c.inside as usize) << 3;
         }
         k
     }
@@ -284,6 +292,12 @@ pub struct Layer {
     /// threshold and sign decide which voxels of this one stay; it is not
     /// drawn itself.
     pub on: Option<Box<Layer>>,
+    /// The hanging layer limits this one rather than cutting it (board
+    /// MaskFD 01): this layer keeps its own threshold, BY and p, and shows
+    /// only inside the hanging one. Guessed when hung (a mask limits, a
+    /// statistic cuts); its row's last word switches it.
+    pub limit: bool,
+    inside: Mutex<InsideCache>,
     /// Whether the hanging layer's frame steps with this one's (, .), or
     /// stays where it is.
     pub follows: bool,
@@ -312,7 +326,14 @@ impl Layer {
         } else {
             (0.0, 0.0)
         };
-        let stat = Stat::guess(&name, range);
+        // Only 0 and 1: a mask, whatever its name or range say (MaskFD
+        // 01′: a mask limits, a statistic cuts).
+        let binary = range.1 > 0.0
+            && volume
+                .data
+                .iter()
+                .all(|v| !v.is_finite() || *v == 0.0 || *v == 1.0);
+        let stat = if binary { Stat::Plain } else { Stat::guess(&name, range) };
         let tests = volume
             .data
             .iter()
@@ -350,6 +371,8 @@ impl Layer {
             tests,
             clusters: Mutex::new(None),
             kept: Mutex::new(None),
+            limit: false,
+            inside: Mutex::new(None),
             by: By::Stat,
             range_mode: Range::Auto,
             min_cluster: 0,
@@ -404,6 +427,7 @@ impl Layer {
         l.frames = self.frames.clone();
         l.frame = self.frame;
         l.dof = self.dof;
+        l.limit = self.limit;
         l.visible = self.visible;
         l
     }
@@ -464,16 +488,83 @@ impl Layer {
     }
 
     /// The layer whose values, threshold and sign decide what is drawn:
-    /// the hanging one, else this one (R1, R2).
+    /// the hanging one when it cuts, else this one (R1, R2; MaskFD 01).
     pub fn cutter(&self) -> &Layer {
-        self.on.as_deref().unwrap_or(self)
+        match &self.on {
+            Some(on) if !self.limit => on,
+            _ => self,
+        }
     }
 
     pub fn cutter_mut(&mut self) -> &mut Layer {
-        if self.on.is_some() {
+        if self.on.is_some() && !self.limit {
             self.on.as_deref_mut().unwrap()
         } else {
             self
+        }
+    }
+
+    /// Whether the hanging layer limits this one (MaskFD 01).
+    pub fn limited(&self) -> bool {
+        self.limit && self.on.is_some()
+    }
+
+    /// Switch the hanging layer between cutting and limiting, the look
+    /// before fading out (`nest.cut`).
+    pub fn set_limit(&mut self, limit: bool) {
+        if self.on.is_none() || self.limit == limit {
+            return;
+        }
+        self.was = Some(self.drawn());
+        self.mix = 0.0;
+        self.limit = limit;
+    }
+
+    /// Per voxel of this layer: inside the hanging layer it is limited to
+    /// (read in mm at this layer's voxels, R3). None when not limited.
+    pub fn inside(&self) -> Option<Arc<Vec<bool>>> {
+        if !self.limit {
+            return None;
+        }
+        let on = self.on.as_deref()?;
+        let mut cache = self.inside.lock().unwrap();
+        if let Some((v, t, s, inside)) = &*cache
+            && Arc::ptr_eq(v, &on.volume)
+            && (*t, *s) == (on.style.threshold.to_bits(), on.style.sign)
+        {
+            return Some(inside.clone());
+        }
+        let [w, h, _] = self.volume.dims.0.map(|x| x as usize);
+        let a = self.volume.affine;
+        let inside: Vec<bool> = (0..self.volume.data.len())
+            .map(|i| {
+                let v = [i % w, (i / w) % h, i / (w * h)].map(|c| c as f64);
+                on.sample_mm(a.apply(v)).is_some_and(|x| on.supra(x))
+            })
+            .collect();
+        let inside = Arc::new(inside);
+        *cache = Some((on.volume.clone(), on.style.threshold.to_bits(), on.style.sign, inside.clone()));
+        Some(inside)
+    }
+
+    /// A number for the region the layer is limited to (cache keys): 0
+    /// when it is not.
+    fn inside_key(inside: &Option<Arc<Vec<bool>>>) -> usize {
+        inside.as_ref().map_or(0, |v| Arc::as_ptr(v) as usize)
+    }
+
+    /// The voxels tested for q: finite and not 0, inside the region when
+    /// limited (MaskFD 02 A).
+    fn tests_now(&self, inside: &Option<Arc<Vec<bool>>>) -> usize {
+        match inside {
+            None => self.tests,
+            Some(m) => self
+                .volume
+                .data
+                .iter()
+                .zip(m.iter())
+                .filter(|(v, i)| **i && v.is_finite() && **v != 0.0)
+                .count(),
         }
     }
 
@@ -576,15 +667,17 @@ impl Layer {
             style.sampling = vb_render::Sampling::Nearest;
         }
         let decider = self.cutter();
+        let limited = self.limited();
         // MIN: only the clusters big enough, of the layer that decides
-        // (ThreshMore R4), as a mask.
+        // (ThreshMore R4), as a mask; limited, only inside the region.
         let cut = if decider.min_cluster > 0 {
             Some(DrawnCut {
                 volume: decider.kept(),
                 threshold: 0.5,
                 sign: Sign::Positive,
                 mask: true,
-                own: self.on.is_none(),
+                own: self.on.is_none() || limited,
+                inside: limited,
             })
         } else {
             self.on.as_deref().map(|on| DrawnCut {
@@ -592,7 +685,8 @@ impl Layer {
                 threshold: on.style.threshold,
                 sign: on.style.sign,
                 mask: on.is_mask(),
-                own: false,
+                own: limited,
+                inside: limited,
             })
         };
         Drawn {
@@ -736,9 +830,7 @@ impl Layer {
 
     /// Benjamini–Hochberg q at the threshold: p × tests / voxels shown.
     pub fn q(&self) -> Option<f64> {
-        let p = self.p()?;
-        let shown = self.volume.data.iter().filter(|&&v| self.supra(v)).count();
-        Some((p * self.tests as f64 / shown.max(1) as f64).min(1.0))
+        self.q_at(self.style.threshold)
     }
 
     /// Whether p and q mean anything here: z, t, and an F whose degrees
@@ -789,13 +881,17 @@ impl Layer {
     pub fn q_at(&self, t: f32) -> Option<f64> {
         let p = self.p_at(t)?;
         let sign = self.style.sign;
+        let inside = self.inside();
         let shown = self
             .volume
             .data
             .iter()
-            .filter(|&&v| v.is_finite() && sign.allows(v) && v.abs() >= t)
+            .enumerate()
+            .filter(|&(i, &v)| {
+                v.is_finite() && sign.allows(v) && v.abs() >= t && inside.as_ref().is_none_or(|m| m[i])
+            })
             .count();
-        Some((p * self.tests as f64 / shown.max(1) as f64).min(1.0))
+        Some((p * self.tests_now(&inside) as f64 / shown.max(1) as f64).min(1.0))
     }
 
     /// The lowest threshold whose q is at most `q`.
@@ -1001,14 +1097,20 @@ impl Layer {
     /// sign each), largest first. Cached until the threshold or sign
     /// changes.
     pub fn clusters(&self) -> Arc<Vec<Cluster>> {
-        let key = (self.style.threshold.to_bits(), self.style.sign, self.min_cluster);
+        let inside = self.inside();
+        let key = (
+            self.style.threshold.to_bits(),
+            self.style.sign,
+            self.min_cluster,
+            Self::inside_key(&inside),
+        );
         let mut cache = self.clusters.lock().unwrap();
-        if let Some((t, s, m, c)) = &*cache
-            && (*t, *s, *m) == key
+        if let Some((t, s, m, r, c)) = &*cache
+            && (*t, *s, *m, *r) == key
         {
             return c.clone();
         }
-        let (_, mut found) = self.find_clusters();
+        let (_, mut found) = self.find_clusters(inside.as_deref().map(Vec::as_slice));
         found.retain(|c| c.voxels >= self.min_cluster);
         found.sort_by(|a, b| {
             b.voxels
@@ -1016,44 +1118,63 @@ impl Layer {
                 .then(b.peak.abs().total_cmp(&a.peak.abs()))
         });
         let found = Arc::new(found);
-        *cache = Some((key.0, key.1, key.2, found.clone()));
+        *cache = Some((key.0, key.1, key.2, key.3, found.clone()));
         found
     }
 
-    /// The voxels in clusters of at least `min_cluster` voxels: 1, else 0.
+    /// The voxels in clusters of at least `min_cluster` voxels: 1, else 0;
+    /// limited to a region, the rest of the region 0.25 (drawn faint,
+    /// nothing outside it).
     pub fn kept(&self) -> Arc<Volume<f32>> {
-        let key = (self.style.threshold.to_bits(), self.style.sign, self.min_cluster);
+        let inside = self.inside();
+        let key = (
+            self.style.threshold.to_bits(),
+            self.style.sign,
+            self.min_cluster,
+            Self::inside_key(&inside),
+        );
         let mut cache = self.kept.lock().unwrap();
-        if let Some((t, s, m, v)) = &*cache
-            && (*t, *s, *m) == key
+        if let Some((t, s, m, r, v)) = &*cache
+            && (*t, *s, *m, *r) == key
         {
             return v.clone();
         }
-        let (labels, found) = self.find_clusters();
+        let (labels, found) = self.find_clusters(inside.as_deref().map(Vec::as_slice));
         let big: Vec<bool> = found.iter().map(|c| c.voxels >= self.min_cluster).collect();
         let data = labels
             .iter()
-            .map(|&l| if l > 0 && big[l as usize - 1] { 1.0 } else { 0.0 })
+            .enumerate()
+            .map(|(i, &l)| {
+                if l > 0 && big[l as usize - 1] {
+                    1.0
+                } else if inside.as_ref().is_some_and(|m| m[i]) {
+                    0.25
+                } else {
+                    0.0
+                }
+            })
             .collect();
         let v = Arc::new(Volume {
             dims: self.volume.dims,
             affine: self.volume.affine,
             data,
         });
-        *cache = Some((key.0, key.1, key.2, v.clone()));
+        *cache = Some((key.0, key.1, key.2, key.3, v.clone()));
         v
     }
 
     /// Every voxel's cluster (1-based index into the list, 0 for none)
-    /// and the clusters in the order found.
-    fn find_clusters(&self) -> (Vec<u32>, Vec<Cluster>) {
+    /// and the clusters in the order found; only inside `inside` when
+    /// given.
+    fn find_clusters(&self, inside: Option<&[bool]>) -> (Vec<u32>, Vec<Cluster>) {
         let [w, h, d] = self.volume.dims.0.map(|x| x as usize);
         let data = &self.volume.data;
+        let ok = |i: usize| self.supra(data[i]) && inside.is_none_or(|m| m[i]);
         let mut label = vec![0u32; data.len()];
         let mut out = Vec::new();
         let mut stack = Vec::new();
         for start in 0..data.len() {
-            if label[start] > 0 || !self.supra(data[start]) {
+            if label[start] > 0 || !ok(start) {
                 continue;
             }
             let positive = data[start] > 0.0;
@@ -1069,7 +1190,7 @@ impl Layer {
                 }
                 let (x, y, z) = (i % w, (i / w) % h, i / (w * h));
                 let mut visit = |j: usize| {
-                    if label[j] == 0 && self.supra(data[j]) && (data[j] > 0.0) == positive {
+                    if label[j] == 0 && ok(j) && (data[j] > 0.0) == positive {
                         label[j] = id;
                         stack.push(j);
                     }
@@ -1132,6 +1253,8 @@ pub fn hang(list: &mut Vec<Layer>, from: usize, onto: usize, copy: bool) -> Opti
     let parent = &mut list[onto];
     parent.was = Some(parent.drawn());
     parent.mix = 0.0;
+    // A mask limits, anything else cuts (MaskFD 01′ A).
+    parent.limit = child.is_mask();
     let old = parent.on.replace(Box::new(child));
     if let Some(old) = old {
         list.insert(onto + 1, *old);
@@ -1149,6 +1272,7 @@ pub fn unhang(list: &mut Vec<Layer>, k: usize, keep: bool) -> Option<usize> {
     let parent = list.get_mut(k)?;
     let before = parent.drawn();
     let child = parent.on.take()?;
+    parent.limit = false;
     parent.was = Some(before);
     parent.mix = 0.0;
     if !keep && child.path.is_some() && child.path == list[k].path {
@@ -1302,6 +1426,64 @@ mod tests {
         assert!(!l.has_p());
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn a_hung_mask_limits_and_keeps_the_threshold() {
+        // The stat: blobs (+ at x 2–4, − at x 10–11); the mask: x < 8.
+        let dims = Dims([20, 20, 10]);
+        let mut mask = Volume {
+            dims,
+            affine: Affine::IDENTITY,
+            data: vec![0.0; dims.len()],
+        };
+        for z in 0..10 {
+            for y in 0..20 {
+                for x in 0..8 {
+                    mask.set([x, y, z], 1.0);
+                }
+            }
+        }
+        let mut list = vec![
+            Layer::new("zstat1".into(), None, blobs()),
+            Layer::new("full_mask".into(), None, mask),
+        ];
+        list[0].style.threshold = 3.0;
+        list[0].style.sign = Sign::Both;
+        assert!(list[1].is_mask());
+        let q_whole = list[0].q().unwrap();
+        assert_eq!(list[0].clusters().len(), 2);
+        assert_eq!(hang(&mut list, 1, 0, false), Some(0));
+        assert!(list[0].limited(), "a mask limits (MaskFD 01′ A)");
+        // The threshold stays the stat's, and so do its p and BY.
+        assert_eq!(list[0].cutter().name, "zstat1");
+        assert_eq!(list[0].cutter().style.threshold, 3.0);
+        let cut = list[0].drawn().cut.unwrap();
+        assert!(cut.own && cut.inside, "its own colours, nothing outside");
+        // Only what is inside counts: the negative blob is outside.
+        let c = list[0].clusters();
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].peak, 6.0);
+        let q_in = list[0].q().unwrap();
+        assert!(q_in < q_whole, "fewer tests inside the mask: {q_in} vs {q_whole}");
+        // MIN on the intersection: kept 1, the rest of the mask faint.
+        list[0].min_cluster = 5;
+        let kept = list[0].kept();
+        assert_eq!(kept.value([3, 3, 3]), 1.0);
+        assert_eq!(kept.value([6, 15, 8]), 0.25);
+        assert_eq!(kept.value([10, 10, 5]), 0.0);
+        list[0].min_cluster = 0;
+        // Switched to cut: the mask's 0.5 decides again.
+        list[0].set_limit(false);
+        assert_eq!(list[0].cutter().name, "full_mask");
+        assert!(!list[0].drawn().cut.unwrap().inside);
+        // A statistic hung under a layer cuts it.
+        assert_eq!(unhang(&mut list, 0, false), Some(1));
+        assert!(!list[0].limit);
+        let stat = Layer::new("zstat2".into(), None, blobs());
+        list.push(stat);
+        assert_eq!(hang(&mut list, 2, 1, false), Some(1));
+        assert!(!list[1].limited(), "a statistic cuts");
+    }
+
     #[test]
     fn a_hung_layer_cuts_the_one_above() {
         // Colour: 2 everywhere; cut: blobs (z 4–6 in a cube, −3.5 apart).

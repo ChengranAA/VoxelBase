@@ -209,7 +209,13 @@ impl VoxelBase {
             None => l.stat.symbol().to_string(),
         };
         let near = if l.p_estimated() { " ≈" } else { "" };
-        let words = [first, format!("P{near}"), format!("Q{near}")];
+        // Limited to a mask, q counts only the tests inside (MaskFD 02 A).
+        let q_word = if own.limited() {
+            format!("Q{near} · {}", self.tr("限", "IN"))
+        } else {
+            format!("Q{near}")
+        };
+        let words = [first, format!("P{near}"), q_word];
         for (k, (b, word)) in [By::Stat, By::P, By::Q].into_iter().zip(words.iter()).enumerate() {
             let seg = ui::segment(SharedString::from(format!("by-{k}")), word, by == b);
             let seg = if b != By::Stat && !has_p {

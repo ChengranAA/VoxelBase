@@ -171,6 +171,10 @@ pub struct Cut<'a> {
     /// The cut only keeps the layer's own big-enough clusters: colours and
     /// the faint edge are the layer's as without a cut.
     pub own: bool,
+    /// With `own`: the cut is a region the layer is limited to (a mask
+    /// hanging under it, board MaskFD 01 A): where it reads 0 nothing of
+    /// the layer shows, not even the faint edge.
+    pub inside: bool,
 }
 
 /// Classify `v` (the layer's value) where the cutting volume reads `c`:
@@ -181,6 +185,9 @@ fn cut_hit(v: f32, c: f32, s: &OverlayStyle, cut: &Cut, paint: &Paint) -> Option
         return None;
     }
     if cut.own {
+        if cut.inside && c == 0.0 {
+            return None;
+        }
         let h = hit(v, s, paint)?;
         let passes = cut.sign.allows(c) && c.abs() >= cut.threshold;
         return (passes || !h.supra).then_some(h);
@@ -478,6 +485,7 @@ mod tests {
                     sign: Sign::Both,
                     sampling: Sampling::Nearest,
                     own: false,
+                    inside: false,
                 }),
             }],
         );

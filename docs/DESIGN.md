@@ -612,6 +612,7 @@ StrokeOp {
 - **采样** `Sampling`：默认三线性（粗网格的阈值边界平滑），可选最近邻。体外（超出半个体素）不画。
 - **十字线**像素永不被覆盖。
 - **预览**：`cargo run -p vb-render --example overlay_preview -- out.png`，体模上 6 个面板（HOT FADE / HARD / 仅正 / COOLWARM / VIRIDIS / MAGMA 高阈值），叠加层在 2.4 mm 网格上。
+- **切与限**（2026-12-03，画板 MaskFD）：挂在下面的层有两种关系，`Layer::limit` 记是哪种。切（ThreshOn）：挂着的那层是阈值，阈值控件交给它（`cutter()`）。限：上面那层的阈值、BY、p 都留着，只显示在挂着那层里面（`vb_render::Cut::inside`：读到 0 的地方连淡边也不画）。挂上去时猜：只有 0 / 1 的层（`Layer::new` 认作 mask）是限，其余是切；挂着那行末字“限 / 切”点了换。限之后 q 只数 mask 里的检验（`tests_now`），簇和 MIN 在交集上找（`find_clusters(inside)`；`kept()` 里 mask 内未保留的体素是 0.25，画成淡边）；`inside()` 按 `(mask 体积, 阈值, 符号)` 缓存每个体素在不在里面。
 
 ## 14.12 动画时钟（2026-11-30，外壳 `clock.rs`，标准见 `docs/design/motion.md`）
 

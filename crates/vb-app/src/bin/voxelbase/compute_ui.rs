@@ -87,6 +87,9 @@ pub(crate) struct Compute {
     /// The subject whose run is open under its row (its stages, its
     /// error), from a click on its state (Subjects L5).
     opened_sub: Option<String>,
+    /// The opened subject's runs as PROC's moco stage moved them (its FD),
+    /// read when the record opens (board MaskFD 04 A).
+    opened_fd: Vec<vb_app::tables::ProcRun>,
     /// Subjects whose run ended, and when the window first showed it: the
     /// dot in FILES stays until then and fades after (Subjects ④ A).
     finished: BTreeMap<String, Option<f64>>,
@@ -1850,7 +1853,18 @@ impl VoxelBase {
                 .flex_col()
                 .gap(px(6.0))
                 .child(head("recipe"))
-                .child(div().flex().flex_wrap().gap(px(12.0)).children(words)),
+                .child(div().flex().flex_wrap().gap(px(12.0)).children(words))
+                // bare_bones says what it leaves out (board MaskFD 05).
+                .when(current.as_deref() == Some("bare_bones"), |d| {
+                    d.child(
+                        ui::prose(self.tr(
+                            "GLM 里没有运动回归、没有 EPI mask；看效果用 simple。",
+                            "No motion regressors and no EPI mask in the GLM; for results, use simple.",
+                        ))
+                        .text_size(px(11.0))
+                        .text_color(c(TEXT_3)),
+                    )
+                }),
         )
     }
 
@@ -2036,6 +2050,10 @@ impl VoxelBase {
                                             let again = this.compute.opened_sub.as_deref()
                                                 == Some(n3.as_str());
                                             this.compute.opened_sub = (!again).then(|| n3.clone());
+                                            this.compute.opened_fd = match (&this.compute.check, again) {
+                                                (Some(ch), false) => vb_app::tables::proc_runs(&run::work_dir(&ch.root, &n3)),
+                                                _ => Vec::new(),
+                                            };
                                             this.compute_show_subject(&n3, cx);
                                         }),
                                     )
@@ -2088,6 +2106,51 @@ impl VoxelBase {
         )
     }
 
+    /// Under the moco stage, a line per run: its largest FD and the frame,
+    /// lit above 0.5 mm; a click opens the run at that frame (board MaskFD
+    /// 04 A).
+    fn compute_fd_rows(&self, name: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(check) = &self.compute.check else {
+            return Vec::new();
+        };
+        self.compute
+            .opened_fd
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                let (k, v) = vb_app::tables::fd_peak(&r.fd)?;
+                let bold = vb_app::tables::bold_of(&check.root, name, r);
+                let lit = v > 0.5;
+                let row = ui::hit(SharedId(format!("proc-fd-{i}")))
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.0))
+                    .pl(px(64.0))
+                    .rounded(px(3.0))
+                    .child(ui::mono(r.label.clone(), 9.0).flex_1().min_w_0().text_color(c(TEXT_3)))
+                    .child(
+                        ui::mono(
+                            format!("fd ↑ {} · {v:.2}{}", k + 1, if bold.is_some() { " ›" } else { "" }),
+                            9.0,
+                        )
+                        .flex_none()
+                        .text_color(if lit { c(TEXT) } else { c(TEXT_4) }),
+                    );
+                Some(match bold {
+                    Some(path) => row
+                        .cursor_pointer()
+                        .hover(|h| h.bg(line(0.06)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.nav.frame_after_open = Some((path.clone(), k));
+                            this.request_open(path.clone(), nav::SegChoice::Default, cx);
+                        }))
+                        .into_any_element(),
+                    None => row.into_any_element(),
+                })
+            })
+            .collect()
+    }
+
     /// A subject's last run, open under its row (Subjects L5, Autoproc
     /// 03): each stage and its time, the error verbatim, its own values.
     fn compute_record_rows(&self, name: &str, r: &run::Record, cx: &mut Context<Self>) -> Div {
@@ -2098,6 +2161,7 @@ impl VoxelBase {
             .pb(px(6.0))
             .gap(px(1.0));
         for st in &r.stages {
+            let moco = st.label == "moco";
             out = out.child(
                 div()
                     .flex()
@@ -2121,6 +2185,9 @@ impl VoxelBase {
                             .text_color(c(TEXT_4)),
                     ),
             );
+            if moco && self.compute.opened_sub.as_deref() == Some(name) {
+                out = out.children(self.compute_fd_rows(name, cx));
+            }
         }
         if let Some(e) = &r.error {
             out = out.child(

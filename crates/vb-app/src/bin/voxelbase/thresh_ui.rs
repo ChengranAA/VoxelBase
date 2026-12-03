@@ -209,6 +209,26 @@ impl VoxelBase {
         self.changed(cx);
     }
 
+    /// Layer `k`'s hanging layer: from cutting to limiting or back, the
+    /// views fading across (`nest.cut`).
+    pub(crate) fn switch_limit(&mut self, k: usize, cx: &mut Context<Self>) {
+        let Some(l) = self.viewer.overlays.get_mut(k) else {
+            return;
+        };
+        let to = !l.limited();
+        l.set_limit(to);
+        self.viewer.current_overlay = k;
+        self.cut_fade = Some(Instant::now());
+        if self.motion.reduced {
+            self.cut_fade = None;
+            for l in &mut self.viewer.overlays {
+                l.mix = 1.0;
+                l.was = None;
+            }
+        }
+        self.changed(cx);
+    }
+
     fn nest_started(&mut self, parent: usize, into: bool) {
         let now = Instant::now();
         self.nest = Some(Nest {
@@ -364,7 +384,21 @@ impl VoxelBase {
         let lo = rgb(on.style.map.color(true, 0.3));
         let hi = rgb(on.style.map.color(true, 1.0));
         let name = on.name.clone();
-        let cut = self.tr("切", "cut");
+        // Its last word says how it hangs: 限 limits (a mask), 切 cuts;
+        // a click switches (board MaskFD 01). Dragged away, it comes out.
+        let limited = l.limited();
+        let word = if limited { self.tr("限", "in") } else { self.tr("切", "cut") };
+        let tip = if limited {
+            self.tr(
+                "只在它里面显示，阈值还是上面那层的 · 点一下改成切 · 拖出来拿走",
+                "Shown only inside it, the threshold stays the layer's · click to cut by it instead · drag it out to take it away",
+            )
+        } else {
+            self.tr(
+                "它是上面那层的阈值 · 点一下改成限 · 拖出来拿走",
+                "It is the layer's threshold · click to limit to it instead · drag it out to take it away",
+            )
+        };
         let row = ui::hit(SharedId(format!("layer-on-{k}")))
             .ml(px(INDENT * p))
             .h(px(ROW_H + (HUNG_H - ROW_H) * p))
@@ -396,7 +430,7 @@ impl VoxelBase {
                 c(ui::FROSTED),
             ))
             .child(
-                ui::hit(SharedId(format!("layer-on-out-{k}")))
+                ui::hit(SharedId(format!("layer-on-word-{k}")))
                     .h(px(18.0))
                     .px(px(5.0))
                     .flex()
@@ -406,14 +440,11 @@ impl VoxelBase {
                     .cursor_pointer()
                     .text_color(c(TEXT_4))
                     .hover(|s| s.bg(line(0.10)).text_color(c(TEXT)))
-                    .child(ui::mono(cut, 9.0))
-                    .tooltip({
-                        let tip = self.tr("拿出来", "Take it out");
-                        move |_, cx| cx.new(|_| ui::Tip(tip.into(), "".into())).into()
-                    })
+                    .child(ui::mono(word, 9.0))
+                    .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.into(), "".into())).into())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.pull_out(k, cx);
+                        this.switch_limit(k, cx);
                     })),
             )
             .on_drag(
