@@ -49,6 +49,7 @@ pub mod source3d;
 pub mod config;
 pub mod knife;
 mod session;
+pub mod share;
 pub mod subjects;
 mod surface;
 pub mod tables;

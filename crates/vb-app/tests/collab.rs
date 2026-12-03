@@ -34,6 +34,7 @@ fn join(
         name: name.into(),
         key: Some(std::sync::Arc::new(vb_sync::DeviceKey::test_device(author))),
         journal_dir: Some(dir.to_path_buf()),
+        server_key: None,
     };
     Session::start(&opts, src, v).unwrap()
 }

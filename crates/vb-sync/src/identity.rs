@@ -47,6 +47,12 @@ pub struct DeviceKey {
     pair: Ed25519KeyPair,
 }
 
+impl Clone for DeviceKey {
+    fn clone(&self) -> Self {
+        Self::from_pkcs8(&self.pkcs8).expect("a key that parsed once")
+    }
+}
+
 impl std::fmt::Debug for DeviceKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Never the private half.

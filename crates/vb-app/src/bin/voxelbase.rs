@@ -8597,6 +8597,7 @@ fn main() -> ExitCode {
             .journal
             .clone()
             .or_else(|| args.cache.as_ref().map(|c| c.join("sessions"))),
+        server_key: None,
     });
     let session = match &args.join {
         // Sessions start with the first real file.
@@ -8610,6 +8611,7 @@ fn main() -> ExitCode {
                     .journal
                     .clone()
                     .or_else(|| args.cache.as_ref().map(|c| c.join("sessions"))),
+                server_key: None,
             };
             match Session::start(&opts, &*source, &mut viewer) {
                 Ok(s) => {

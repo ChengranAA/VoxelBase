@@ -30,6 +30,9 @@ pub struct SessionOptions {
     pub key: Option<Arc<DeviceKey>>,
     /// Journal directory (default: `<cache>/sessions`).
     pub journal_dir: Option<PathBuf>,
+    /// The server's key when it is already known another way (our own
+    /// share, a share heard on the network): pinned, not remembered.
+    pub server_key: Option<PublicKey>,
 }
 
 /// Connection state shown in the UI.
@@ -208,13 +211,17 @@ impl Session {
         viewer.user_name = opts.name.clone();
         let own_device = opts.key.is_none();
         let mut client_opts = ClientOptions::new(&opts.url, &room, &opts.name, key);
-        if own_device {
+        if let Some(k) = opts.server_key {
+            client_opts.server_key = Some(k);
+        } else if own_device {
             client_opts.server_key = known_servers()
                 .get(&server_address(&opts.url))
                 .and_then(|k| unhex(k));
         }
-        // A test key pins the server for this session only.
-        let known_server = !own_device || client_opts.server_key.is_some();
+        // A test key, or a key given with the options, pins the server for
+        // this session only.
+        let known_server =
+            !own_device || opts.server_key.is_some() || client_opts.server_key.is_some();
         let client = SyncClient::start(client_opts, restored.have(), restored.pending());
         // Own table changes: the server keeps whichever is newest.
         for d in restored.own_labels() {

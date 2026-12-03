@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ShareFlow</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.blk{position:relative;width:54px;height:40px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-family:'Doto',monospace;font-weight:700;font-size:15px;letter-spacing:0.06em;box-sizing:border-box}
+.doto{font-family:'Doto',monospace;font-weight:700}
+@keyframes out{0%{opacity:0;transform:translateX(-6px)}30%{opacity:1}70%{opacity:1}100%{opacity:0;transform:translateX(30px)}}
+.flow span.pkt{animation:out 2.4s ease-in-out infinite}
+@keyframes lit{0%,100%{box-shadow:0 0 0 rgba(255,255,255,0)}50%{box-shadow:0 0 6px rgba(255,255,255,0.7)}}
+.sd{animation:lit 2.4s ease-in-out infinite}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3940px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SHARE FLOW · 分享出去的是什么 · 定稿</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">分享时挑一个边界：这个文件、这个被试、工作区里留下的块、整个文件夹。浏览位永远是我自己的。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY NOW · 为什么先想这个</span>
+      <span>Share 画板写的“这个文件 / 整个被试”是在 WORKSPACE 出现之前想的。现在打开的东西分几层（来源、浏览位、留下的块、屏幕上的），分享应该接在其中一层上，而不是另起一套范围。</span>
+    </div>
+  </header>
+
+  <!-- 00 Layers -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">现在打开的东西分几层</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">BrowseKeep（§7.51）之后：FILES 是来源；点树里的文件只换浏览位；拖进一排才成块，块记在文件夹里；屏幕上是块里挑出来并排的几个。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">每层右上角的字母是接在这一层上的分享边界；B（整个被试）是 FILES 按被试切的一片。02 节逐个比。</span>
+    </div>
+    <div class="card" style="padding: 20px 22px; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 18px">
+      <sc-for list="{{layers}}" as="l" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 6px; border: 1px solid {{l.bd}}; background: {{l.bg}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: #D6D8D8">{{l.k}}</span>
+            <span class="mono" style="font-size: 9px; color: {{l.sc}}">{{l.scope}}</span>
+          </div>
+          <span style="font-size: 13px">{{l.name}}</span>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap; min-height: 40px">
+            <sc-for list="{{l.blocks}}" as="b" hint-placeholder-count="3">
+              <span class="blk" style="border: 1px {{b.style}} {{b.bd}}; color: {{b.c}}; background: {{b.bg}}">{{b.t}}</span>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{l.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 Uses -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">五种分享的用法</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">从实验室里真的会发生的事出发：谁、看什么、要不要改、多久、要不要跟着我。</span>
+    </div>
+    <div class="card" style="padding: 10px 14px">
+      <div style="display: grid; grid-template-columns: 150px minmax(0,1.4fr) minmax(0,1.2fr) 90px 90px 80px; gap: 0 14px; align-items: center; height: 30px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+        <span class="cap">用法</span><span class="cap">谁 · 看什么</span><span class="cap">要的是</span><span class="cap">改不改</span><span class="cap">多久</span><span class="cap">跟随</span>
+      </div>
+      <sc-for list="{{uses}}" as="u" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 150px minmax(0,1.4fr) minmax(0,1.2fr) 90px 90px 80px; gap: 0 14px; align-items: start; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05)">
+          <span style="font-size: 13px"><span class="mono" style="font-size: 10px; color: #858787">{{u.n}}</span>  {{u.name}}</span>
+          <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">{{u.what}}</span>
+          <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{u.need}}</span>
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{u.edit}}</span>
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{u.long}}</span>
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{u.follow}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 Scope options vs uses -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">四种边界，对五种用法</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">● 刚好 · ◐ 能用但别扭 · ○ 不行。别扭的原因写在格子下面。</span>
+      <span class="cap" style="margin-top: 6px; color: #D6D8D8">决定 1：四种都要（06 节）</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{scopes}}" as="s" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{s.bd}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{s.tc}}">{{s.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{s.mark}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{s.what}}</span>
+          <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 2px">
+            <sc-for list="{{s.fits}}" as="f" hint-placeholder-count="5">
+              <div style="display: grid; grid-template-columns: 18px minmax(0,1fr); gap: 6px; align-items: start">
+                <span style="font-size: 12px; color: {{f.c}}">{{f.g}}</span>
+                <span style="font-size: 11px; line-height: 1.5; color: #9B9D9D"><span style="color: #D6D8D8">{{f.use}}</span> {{f.why}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: {{s.vc}}; margin-top: 4px">{{s.verdict}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 Flow with C -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">按 C 走一遍</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">陈 在修 SUB-07，叫 李 来一起看海马。上面一排是 陈 的 WORKSPACE，下面是 李 的。块角上的小白点 = 正在分享。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 12px">
+      <sc-for list="{{steps}}" as="s" hint-placeholder-count="5">
+        <div class="card" style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 8px; align-items: baseline">
+            <span class="doto" style="font-size: 16px; color: #858787">{{s.n}}</span>
+            <span style="font-size: 13px">{{s.name}}</span>
+          </div>
+          <div class="scr" style="padding: 10px; display: flex; flex-direction: column; gap: 8px">
+            <span class="mono" style="font-size: 8px; color: #585A5A">陈 · WORKSPACE</span>
+            <div style="display: flex; gap: 5px; flex-wrap: wrap">
+              <sc-for list="{{s.mine}}" as="b" hint-placeholder-count="3">
+                <span class="blk" style="width: 40px; height: 30px; font-size: 12px; border: 1px {{b.style}} {{b.bd}}; color: {{b.c}}; background: {{b.bg}}">{{b.t}}<span class="{{b.cls}}" style="position: absolute; right: 3px; top: 3px; width: 4px; height: 4px; border-radius: 50%; background: {{b.dot}}"></span></span>
+              </sc-for>
+            </div>
+            <div style="height: 1px; background: rgba(255,255,255,0.06)"></div>
+            <span class="mono" style="font-size: 8px; color: #585A5A">李 · WORKSPACE</span>
+            <div style="display: flex; gap: 5px; flex-wrap: wrap; align-items: center; min-height: 30px">
+              <sc-for list="{{s.theirs}}" as="b" hint-placeholder-count="3">
+                <span class="blk" style="width: 40px; height: 30px; font-size: 12px; border: 1px {{b.style}} {{b.bd}}; color: {{b.c}}; background: {{b.bg}}">{{b.t}}<span style="position: absolute; left: 3px; top: 3px; width: 4px; height: 4px; border-radius: 50%; background: {{b.dot}}"></span></span>
+              </sc-for>
+            </div>
+            <span class="mono" style="font-size: 9px; color: {{s.gc}}">{{s.glyph}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{s.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 Joiner side -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">分享来的块，在 李 那边放哪</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">李 可能本来也开着自己的文件夹。</span>
+      <span class="cap" style="margin-top: 6px">决定 3：A</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{joiner}}" as="j" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{j.bd}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{j.tc}}">{{j.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{j.mark}}</span>
+          </div>
+          <div class="scr" style="padding: 12px; display: flex; flex-direction: column; gap: 8px">
+            <sc-for list="{{j.groups}}" as="g" hint-placeholder-count="2">
+              <div style="display: flex; flex-direction: column; gap: 6px">
+                <span class="mono" style="font-size: 9px; color: {{g.hc}}">{{g.head}}</span>
+                <div style="display: flex; gap: 6px">
+                  <sc-for list="{{g.blocks}}" as="b" hint-placeholder-count="3">
+                    <span class="blk" style="border: 1px {{b.style}} {{b.bd}}; color: {{b.c}}; background: {{b.bg}}">{{b.t}}<span style="position: absolute; left: 4px; top: 4px; width: 4px; height: 4px; border-radius: 50%; background: {{b.dot}}"></span></span>
+                  </sc-for>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{j.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 What travels -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">一块分享出去时，走的是什么</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">一块 = 一个房间（影像 + 它的分割、标签表、记录）。块之外只有“陈 现在在看哪一块、哪一层”这一句。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px">
+      <sc-for list="{{travel}}" as="t" hint-placeholder-count="6">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px">{{t.k}}</span>
+            <span class="mono" style="font-size: 9px; color: {{t.sc}}">{{t.state}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">{{t.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 06 All four -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">06</span>
+      <span style="font-size: 15px">四种都要：开始时在 SCOPE 选</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">用户 2026-12-03 定：四种边界都要。Share 01 展开的第一行 SCOPE 就是这四个词，点哪个分享哪个。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">两类：A、C 分享的是“块”，到 李 那边是块（04 节）；B、D 分享的是“来源”，到 李 那边是 FILES 里多一个来源，李 自己点开看。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">A 不再跟着焦点走：开始时聚焦的那一个文件钉住，02 里“焦点一换就换”的毛病就没了。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: 380px minmax(0,1fr); gap: 16px">
+      <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 12px">
+        <span class="cap">04 页 · 分享展开</span>
+        <div class="scr" style="padding: 12px; display: flex; flex-direction: column; gap: 8px">
+          <sc-for list="{{picks}}" as="p" hint-placeholder-count="4">
+            <div style="display: grid; grid-template-columns: 12px 64px minmax(0,1fr); gap: 8px; align-items: center; height: 26px; padding: 0 6px; border-radius: 5px; background: {{p.bg}}">
+              <span style="width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1px solid {{p.rc}}; background: {{p.dot}}"></span>
+              <span class="mono" style="font-size: 10px; color: {{p.c}}">{{p.word}}</span>
+              <span class="mono" style="font-size: 9px; color: {{p.sc}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.sub}}</span>
+            </div>
+          </sc-for>
+          <div style="height: 1px; background: rgba(255,255,255,0.06); margin: 2px 0"></div>
+          <span class="mono" style="font-size: 9px; color: #585A5A">RIGHTS · KEEP · ADMIT（Share 01）</span>
+        </div>
+        <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">右边暗字说这个词此刻是什么、多大。不是 BIDS 的文件夹里“被试”变暗，暗字写原因；没有块时“工作区”变暗。文件夹写被试数和大小，给得多一眼看得出。</span>
+      </div>
+      <div class="card" style="padding: 10px 14px">
+        <div style="display: grid; grid-template-columns: 74px minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,1fr) 120px; gap: 0 12px; align-items: center; height: 30px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+          <span class="cap">SCOPE</span><span class="cap">分享的是</span><span class="cap">李 那边</span><span class="cap">跟随时说</span><span class="cap">GLYPH</span>
+        </div>
+        <sc-for list="{{four}}" as="f" hint-placeholder-count="4">
+          <div style="display: grid; grid-template-columns: 74px minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,1fr) 120px; gap: 0 12px; align-items: start; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05)">
+            <span class="mono" style="font-size: 10px; color: #D6D8D8">{{f.k}}</span>
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">{{f.what}}</span>
+            <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{f.there}}</span>
+            <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{f.follow}}</span>
+            <span class="mono" style="font-size: 9px; color: #D6D8D8">{{f.glyph}}</span>
+          </div>
+        </sc-for>
+        <span style="display: block; font-size: 12px; line-height: 1.55; color: #9B9D9D; padding: 10px 0 4px">B、D 里 李 打开的文件，自己的 WORKSPACE 怎么留都行，留下的块也带 陈 的颜色；分享一停，从 陈 那里来的块和来源一起淡出（KEEP 的除外）。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 Local vs server -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">07</span>
+      <span style="font-size: 15px">本机是临时的，服务器一直在</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">本机分享靠 陈 这台开着的 VoxelBase 撑着，陈 一走就散。放到实验室服务器上，房间和记录留在服务器，陈 下线别人照样进。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">四种范围两边都有；不同的只是在哪、能留多久。连着服务器时，SCOPE 下面多一行 WHERE。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 16px">
+      <div style="display: grid; grid-template-columns: 380px minmax(0,1fr); gap: 16px">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 12px">
+          <span class="cap">04 页 · 分享展开（连着服务器时）</span>
+          <div class="scr" style="padding: 12px; display: flex; flex-direction: column; gap: 8px">
+            <span class="mono" style="font-size: 9px; color: #585A5A">SCOPE · 工作区 · 3 块</span>
+            <sc-for list="{{wheres}}" as="p" hint-placeholder-count="2">
+              <div style="display: grid; grid-template-columns: 12px 84px minmax(0,1fr); gap: 8px; align-items: center; height: 26px; padding: 0 6px; border-radius: 5px; background: {{p.bg}}">
+                <span style="width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1px solid {{p.rc}}; background: {{p.dot}}"></span>
+                <span class="mono" style="font-size: 10px; color: {{p.c}}">{{p.word}}</span>
+                <span class="mono" style="font-size: 9px; color: {{p.sc}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.sub}}</span>
+              </div>
+            </sc-for>
+            <div style="height: 1px; background: rgba(255,255,255,0.06); margin: 2px 0"></div>
+            <span class="mono" style="font-size: 9px; color: #585A5A">RIGHTS · KEEP · ADMIT</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">没连服务器时没有这一行，就是本机。选服务器时暗字写要传多少；传的时候 Glyph 写进度（QuietProgress 的点），传完才算“在服务器上”。</span>
+        </div>
+        <div class="card" style="padding: 10px 14px">
+          <div style="display: grid; grid-template-columns: 96px minmax(0,1fr) minmax(0,1fr); gap: 0 14px; align-items: center; height: 30px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+            <span class="cap"></span><span class="cap">本机 · 临时</span><span class="cap" style="color: #D6D8D8">服务器 · 一直在</span>
+          </div>
+          <sc-for list="{{places}}" as="r" hint-placeholder-count="7">
+            <div style="display: grid; grid-template-columns: 96px minmax(0,1fr) minmax(0,1fr); gap: 0 14px; align-items: start; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.05)">
+              <span class="mono" style="font-size: 10px; color: #858787">{{r.k}}</span>
+              <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{r.local}}</span>
+              <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">{{r.server}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+      <div class="card" style="padding: 10px 14px">
+        <div style="display: grid; grid-template-columns: 96px minmax(0,1fr) minmax(0,1fr); gap: 0 14px; align-items: center; height: 30px; border-bottom: 1px solid rgba(255,255,255,0.08)">
+          <span class="cap">SCOPE</span><span class="cap">本机：陈 开着时</span><span class="cap" style="color: #D6D8D8">服务器：一直在</span>
+        </div>
+        <sc-for list="{{both}}" as="r" hint-placeholder-count="4">
+          <div style="display: grid; grid-template-columns: 96px minmax(0,1fr) minmax(0,1fr); gap: 0 14px; align-items: start; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.05)">
+            <span class="mono" style="font-size: 10px; color: #D6D8D8">{{r.k}}</span>
+            <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{r.local}}</span>
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">{{r.server}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDED · 1 四种都要 · 2 B 每次问 · 3–9 A · 10 丢掉（2026-12-03）</span>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3940}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4';
+    // A block: kept (solid), browse (dashed), dim (not on screen), shared (white dot), theirs (sharer colour).
+    const B = (t, o = {}) => ({
+      t,
+      style: o.browse ? 'dashed' : 'solid',
+      bd: o.browse ? 'rgba(255,255,255,0.30)' : o.focus ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.18)',
+      c: o.dim ? '#585A5A' : o.browse ? '#9B9D9D' : W,
+      bg: o.focus ? 'rgba(255,255,255,0.06)' : 'transparent',
+      dot: o.theirs ? '#FF6B4A' : o.shared ? W : 'transparent',
+      cls: o.shared ? 'sd' : '',
+    });
+    const layers = [
+      { k: 'FILES · 来源', name: '打开的文件夹 / 数据集', scope: 'D', sc: '#9B9D9D', bd: 'rgba(255,255,255,0.08)', bg: 'transparent',
+        blocks: [B('DS', { dim: true }), B('07', { dim: true }), B('12', { dim: true })],
+        text: '几十个被试、几百个文件，大多数我此刻并不在看。' },
+      { k: '浏览位 · BROWSE', name: '点一下看一眼', scope: '—', sc: '#9B9D9D', bd: 'rgba(255,255,255,0.08)', bg: 'transparent',
+        blocks: [B('浏览', { browse: true })],
+        text: '翻文件、找东西用；换文件就换掉，没留下。' },
+      { k: 'WORKSPACE · 块', name: '留下的几块', scope: 'C', sc: W, bd: 'rgba(255,255,255,0.30)', bg: 'rgba(255,255,255,0.03)',
+        blocks: [B('T1', { focus: true }), B('FL'), B('02')],
+        text: '我拖进一排的：这次工作要用的东西，记在文件夹里，带着自己的分割和看法。' },
+      { k: '屏幕上 · 并排', name: '此刻并排的', scope: 'A', sc: '#9B9D9D', bd: 'rgba(255,255,255,0.08)', bg: 'transparent',
+        blocks: [B('T1', { focus: true }), B('FL')],
+        text: '块里挑出来同时看的一两个；随时在变。' },
+    ];
+    const uses = [
+      { n: 'U1', name: '组会演示', what: '五六个人跟着我看几个被试的结果', need: '我切到哪他们到哪；不让他们动我的分割；会后不留数据', edit: 'NO', long: '半小时', follow: '要' },
+      { n: 'U2', name: '一起修分割', what: '李 和我同时修 SUB-07 的海马', need: 'T1、FLAIR、分割都在；各自看各自的切面；改动合到一起', edit: 'YES', long: '几小时', follow: '偶尔' },
+      { n: 'U3', name: '请人看一眼', what: '“你看这里是不是伪影？”', need: '一个文件、一个位置；十秒钟进来，看完就走', edit: 'NO', long: '几分钟', follow: '要' },
+      { n: 'U4', name: 'QC 审核', what: '王 审我做完的 20 个被试', need: '一个个过，留记录不改分割；审过的打钩', edit: 'NOTE', long: '一下午', follow: '不要' },
+      { n: 'U5', name: '带新人', what: '新同学跟着我在数据集里走一遍', need: '我打开什么他就看到什么，包括还没留下的', edit: 'NO', long: '一小时', follow: '要' },
+    ];
+    const F = (g, use, why) => ({ g, use, why, c: g === '●' ? W : g === '◐' ? '#9B9D9D' : '#585A5A' });
+    const scopes = [
+      { tag: 'A · 这个文件（焦点）', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', what: '只分享我现在聚焦的那一张；我换焦点，分享的东西跟着换。',
+        fits: [F('◐', 'U1', '切到下一个被试就要换分享'), F('○', 'U2', 'FLAIR 不在，修不了'), F('●', 'U3', ''), F('○', 'U4', '20 个被试要分享 20 次'), F('◐', 'U5', '浏览的东西也会出去')],
+        verdict: '最小，但大多数用法都不够；而且“焦点换了，分享就换了”很容易误把别的东西给出去。', vc: '#9B9D9D' },
+      { tag: 'B · 整个被试', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', what: '焦点所在被试的所有文件（Share 画板原来的推荐）。',
+        fits: [F('●', 'U1', ''), F('●', 'U2', ''), F('◐', 'U3', '为看一眼给出去整个被试'), F('○', 'U4', '跨被试'), F('◐', 'U5', '只在一个被试里')],
+        verdict: '对“一起修一个被试”刚好；但边界是数据集的结构，不是我手边的东西：不是 BIDS 的文件夹里根本没有“被试”。', vc: '#9B9D9D' },
+      { tag: 'C · WORKSPACE 的块', mark: '默认', tc: W, bd: 'rgba(255,255,255,0.35)', what: '我留在 WORKSPACE 里的块，一块一块出去；浏览位不出去。',
+        fits: [F('●', 'U1', '先把要讲的几块留好'), F('●', 'U2', 'T1、FLAIR、分割就是那几块'), F('●', 'U3', '浏览位里的拖进一排就出去'), F('●', 'U4', '“每个被试的这个文件”一次放进来（R4）'), F('◐', 'U5', '要看浏览的东西得用跟随时的“跟浏览”')],
+        verdict: '边界就是我已经在做的动作（留下）；什么出去了一眼看得见（块角的点）；跨被试、非 BIDS 都一样。', vc: '#D6D8D8' },
+      { tag: 'D · 整个文件夹', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', what: '打开的整个文件夹 / 数据集。',
+        fits: [F('◐', 'U1', '给得太多'), F('●', 'U2', ''), F('○', 'U3', '看一眼给出去一个数据集'), F('●', 'U4', ''), F('●', 'U5', '')],
+        verdict: '最省事，但给出去的远多于要看的；被试多时同事那边的 FILES 也会很重。要它时就选它：SCOPE 行写着被试数和大小。', vc: '#9B9D9D' },
+    ];
+    const steps = [
+      { n: '1', name: '开始分享', glyph: 'SHARING · 0', gc: W,
+        mine: [B('T1', { focus: true, shared: true }), B('FL', { shared: true }), B('浏览', { browse: true })], theirs: [],
+        text: '04 页“分享这个工作区”。现有的块角上亮起小白点；浏览位没有点。' },
+      { n: '2', name: '李 进来', glyph: 'SHARING · 1', gc: W,
+        mine: [B('T1', { focus: true, shared: true }), B('FL', { shared: true }), B('浏览', { browse: true })], theirs: [B('T1', { theirs: true }), B('FL', { theirs: true })],
+        text: '敲门、对码（ShareRoles 01 A）。李 的 WORKSPACE 多出 陈 的两块，块角是 陈 的颜色。' },
+      { n: '3', name: '留下一块', glyph: 'SHARING · 1', gc: W,
+        mine: [B('T1', { shared: true }), B('FL', { shared: true }), B('SG', { focus: true, shared: true })], theirs: [B('T1', { theirs: true }), B('FL', { theirs: true }), B('SG', { theirs: true })],
+        text: '陈 把浏览位里的分割拖进一排，块旁问一句“这块也分享？”；点“分享”才出去，李 那边随即多一块（决定 2 B）。' },
+      { n: '4', name: '翻别的', glyph: 'SHARING · 1 · 浏览不分享', gc: '#9B9D9D',
+        mine: [B('T1', { shared: true }), B('FL', { shared: true }), B('SG', { shared: true }), B('浏览', { browse: true, focus: true })], theirs: [B('T1', { theirs: true }), B('FL', { theirs: true }), B('SG', { theirs: true })],
+        text: '陈 去浏览位翻 SUB-12：不出去。跟着 陈 的人停在刚才那块，Glyph 写“陈 在浏览”。' },
+      { n: '5', name: '停止', glyph: 'SOLO', gc: '#9B9D9D',
+        mine: [B('T1', { focus: true }), B('FL'), B('SG')], theirs: [],
+        text: '点亮的点熄灭；李 那边 陈 的块淡出（只看的数据从内存清掉）。李 改过的还在 陈 这里。' },
+    ];
+    const joiner = [
+      { tag: 'A · 李 的 WORKSPACE 里多一组', mark: '已定', tc: W, bd: 'rgba(255,255,255,0.35)',
+        groups: [
+          { head: '李 · 自己的', hc: '#858787', blocks: [B('03'), B('浏览', { browse: true })] },
+          { head: '陈 · SHARING', hc: '#FF6B4A', blocks: [B('T1', { theirs: true, focus: true }), B('FL', { theirs: true }), B('SG', { theirs: true })] },
+        ],
+        text: '自己的块不动，陈 的块成一组排在后面，组名是 陈 的颜色。可以把自己的一块和 陈 的一块并排比（同被试时十字线照 Interactions Q7 连）。离开分享，这一组整个淡出。' },
+      { tag: 'B · 整个台面换成 陈 的', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)',
+        groups: [
+          { head: '陈 的台面 · ‹ 回到我的', hc: '#FF6B4A', blocks: [B('T1', { theirs: true, focus: true }), B('FL', { theirs: true }), B('SG', { theirs: true })] },
+        ],
+        text: '进分享 = 换到 陈 的台面，自己的收起来；‹ 回去。最干净，像进别人的房间；但不能拿自己的数据和 陈 的并排。' },
+    ];
+    const travel = [
+      { k: '影像', state: '按需拉', sc: W, v: '按 32³ 块（ServerSecure 07）只拉看得到的；跟随时只拉 陈 正在看的那几块。只看的人不落盘。' },
+      { k: '分割、标签表、记录', state: '同步', sc: W, v: '就是现在的房间：签名的笔画、按 seq 合并；角色决定谁能写（ShareRoles 03）。' },
+      { k: '看法', state: '只跟随时', sc: '#9B9D9D', v: '窗位、色带、切面：各看各的；跟随时跟 陈 的；陈 的“块的看法”不覆盖 李 自己的。' },
+      { k: '在看哪一块', state: '一句话', sc: '#9B9D9D', v: '陈 的焦点在分享范围里时说是哪个；不在范围里只说“在看别的”，不说是什么文件。' },
+      { k: 'DICOM 病人信息', state: '永远不走', sc: '#C8102E', v: '只发像素和几何；姓名、ID、生日、机构这些字段在出门前就去掉（和导出同一条规矩）。' },
+      { k: '文件路径', state: '不走', sc: '#9B9D9D', v: 'A、C 只发块的短名（names.md）；B、D 发被试 / 文件夹里面的相对路径，文件夹以上的目录不出去。' },
+    ];
+    const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const picks = [
+      { word: '文件', sub: 'T1 · 钉住这一个', c: '#D6D8D8', sc: '#585A5A', dot: 'transparent', rc: '#858787', bg: 'transparent' },
+      { word: '被试', sub: 'SUB-07 · 6 个文件 · 410 MB', c: '#D6D8D8', sc: '#585A5A', dot: 'transparent', rc: '#858787', bg: 'transparent' },
+      { word: '工作区', sub: '3 块 · 留下的就出去', c: W, sc: '#9B9D9D', dot: W, rc: W, bg: 'rgba(255,255,255,0.05)' },
+      { word: '文件夹', sub: 'ds-memory · 42 个被试 · 3.1 GB', c: '#D6D8D8', sc: '#585A5A', dot: 'transparent', rc: '#858787', bg: 'transparent' },
+    ];
+    const four = [
+      { k: 'A · 文件', what: '开始时聚焦的那一个文件（连同它的分割），钉住；陈 再换焦点不跟着换。换别的要回 SCOPE 点。', there: 'WORKSPACE 里 陈 的一组，一块。', follow: '“陈 在看 T1”；看别的时“在看别的”。', glyph: 'SHARING · T1 · n' },
+      { k: 'B · 被试', what: '开始时焦点所在被试的全部文件。只在有被试的文件夹里能选。', there: 'FILES 多一个来源“陈 · SUB-07”，像打开一个文件夹，自己点。', follow: '在被试里说是哪个文件；出了被试“在看别的”。', glyph: 'SHARING · SUB-07 · n' },
+      { k: 'C · 工作区', what: 'WORKSPACE 里留下的块；新留下的先问一句再出去（决定 2 B），拿掉的立刻撤回。浏览位不出去。', there: 'WORKSPACE 里 陈 的一组（04 节）。', follow: '焦点是块时说哪块；在浏览位“在浏览”。', glyph: 'SHARING · 工作区 · n' },
+      { k: 'D · 文件夹', what: '打开的整个文件夹，按需拉，不预先传。', there: 'FILES 多一个来源“陈 · ds-memory”。', follow: '说是哪个文件（都在范围里）。', glyph: 'SHARING · 文件夹 · n' },
+    ];
+    const wheres = [
+      { word: '本机', sub: '陈 开着时 · 附近的人敲门进', c: '#D6D8D8', sc: '#585A5A', dot: 'transparent', rc: '#858787', bg: 'transparent' },
+      { word: 'lab-server', sub: '一直在 · 要传 820 MB · 按服务器上的角色进', c: W, sc: '#9B9D9D', dot: W, rc: W, bg: 'rgba(255,255,255,0.05)' },
+    ];
+    const places = [
+      { k: '谁撑着', local: '陈 这台开着的 VoxelBase。', server: '实验室的服务器，一直开着。' },
+      { k: '什么时候散', local: '陈 点停止、退出、合盖、断网。', server: '有人在服务器上收起这个房间；不然一直在。' },
+      { k: '影像', local: '留在 陈 盘上，按需拉，只看的人不落盘。', server: '照决定 9：传一份上去，或只认实验室盘上的同一份。' },
+      { k: '分割、记录', local: '在 陈 自己的记录里；房间只在内存。', server: '服务器存签名的记录、历史、版本（ServerSecure）。陈 本机也留一份。' },
+      { k: '怎么进来', local: '起始页 NEARBY 看到 → 敲门 → 对六位码，陈 放行。', server: '连上服务器 → 房间列表 → 按角色进，陈 不用在。' },
+      { k: '认人', local: '每次敲门卡上的码；认得的设备不用再对。', server: '服务器上的成员和角色；第一次连时记下服务器的钥匙。' },
+      { k: '离线改', local: '断一下照常画，连回来补发。分享一结束，没送到 陈 的改动直接丢掉（决定 10）：Glyph 一直写“N 笔未送到”，结束时说一句丢了几笔。', server: '离线照常改，记在本机；关掉重开也在，上线自动合并。两人改了同一处的标成冲突，冲突卡上选留谁的。' },
+      { k: '适合', local: '组会、请人看一眼、带新人、一起修一下午。', server: 'QC 审核、几个人轮流修、长期项目。' },
+    ];
+    const both = [
+      { k: 'A · 文件', local: '临时给人看这一个。', server: '这个文件和它的分割成一个常驻房间。' },
+      { k: 'B · 被试', local: '临时给这个被试。', server: '被试放上去，谁有角色谁随时来修。' },
+      { k: 'C · 工作区', local: '临时给这几块。', server: '一个“共享工作区”：大家看同一组块，谁加块都同步，记在服务器上。' },
+      { k: 'D · 文件夹', local: '开着时把整个文件夹借出去。', server: '数据集交给实验室（S3 的事）：放上去以后就是实验室的来源。' },
+    ];
+    const decisions = [
+      { n: '2', title: '工作区分享时，新留下的块', opts: [
+        { k: 'A', name: '自动出去，块角亮点', text: '和留下同一个动作；点亮那一下就是告诉你“出去了”。', ...opt(false) },
+        { k: 'B', name: '每次问一句（已定）', text: '留下时块旁一句“这块也分享？ 分享 · 不”；不答就不出去，块角没有点。稳，演示时要多点一下。', ...opt(true) },
+        { k: 'C', name: '逐块勾', text: '块上点一下才出去；最细，最容易忘。', ...opt(false) },
+      ] },
+      { n: '3', title: '文件、工作区分享来的块放哪', opts: [
+        { k: 'A', name: '李 自己的 WORKSPACE 里多一组（已定）', text: '能和自己的并排比；离开时整组淡出。', ...opt(true) },
+        { k: 'B', name: '整个台面换成 陈 的', text: '最干净；不能和自己的比。', ...opt(false) },
+      ] },
+      { n: '4', title: '跟随时，陈 的焦点不在范围里', opts: [
+        { k: 'A', name: '只说“在看别的”（已定）', text: '跟的人停在刚才那里；不在范围里的永远不出去。', ...opt(true) },
+        { k: 'B', name: '跟着一起看', text: '带新人方便；翻到不该给人看的也出去了。', ...opt(false) },
+      ] },
+      { n: '5', title: 'SCOPE 默认亮哪个', opts: [
+        { k: 'A', name: '工作区（已定）', text: '没有块时退到“文件”。最常用，也最看得清出去了什么。', ...opt(true) },
+        { k: 'B', name: '上次用的', text: '常做同一种事的人省一下；但可能一不留神给出整个文件夹。', ...opt(false) },
+      ] },
+      { n: '6', title: '分享中换 SCOPE', opts: [
+        { k: 'A', name: '随时换，就地生效（已定）', text: '变小：多出来的从 李 那边淡出；变大：直接出去，Glyph 换词。李 那边说一句“陈 改了范围”。', ...opt(true) },
+        { k: 'B', name: '停了重开', text: '换范围 = 停止再开始，李 要重新敲门。', ...opt(false) },
+      ] },
+      { n: '7', title: '在哪里分享，怎么选', opts: [
+        { k: 'A', name: 'SCOPE 下面一行 WHERE（已定）', text: '本机 / 认得的服务器；没连服务器时没有这一行。', ...opt(true) },
+        { k: 'B', name: '两个入口', text: '“分享”只是本机；“放到服务器”另一行。分得清，但多一个入口。', ...opt(false) },
+      ] },
+      { n: '8', title: '本机分享中途转到服务器', opts: [
+        { k: 'A', name: '能，一下搬上去（已定）', text: 'WHERE 换成服务器：房间连同记录传上去，在场的人不掉线，陈 可以走了。', ...opt(true) },
+        { k: 'B', name: '不能', text: '停了在服务器上重开，大家重新进。', ...opt(false) },
+      ] },
+      { n: '9', title: '服务器上的影像', opts: [
+        { k: 'A', name: '传一份上去（已定）', text: '陈 下线也能看；第一次要等传完，服务器要放得下。病人信息照旧不传。', ...opt(true) },
+        { k: 'B', name: '只放分割和记录', text: '影像各自从实验室盘上读；快、不占服务器，但每个人都得有同一份数据。', ...opt(false) },
+      ] },
+      { n: '10', title: '本机分享结束时没送到的改动', opts: [
+        { k: '✓', name: '直接丢掉（已定）', text: '本机分享本来就是临时的。断线时 Glyph 写“N 笔未送到”，结束时说一句丢了几笔；要留下的改动，用服务器。', ...opt(true) },
+      ] },
+    ];
+    return { layers, uses, scopes, steps, joiner, travel, picks, four, wheres, places, both, decisions };
+  }
+}
+</script>
+</body>
+</html>

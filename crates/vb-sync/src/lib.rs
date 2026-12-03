@@ -15,6 +15,7 @@
 //! ordering guarantees beyond delivering every op to everyone.
 
 pub mod client;
+pub mod discovery;
 pub mod identity;
 pub mod journal;
 pub mod protocol;

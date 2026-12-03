@@ -245,6 +245,7 @@ fn main() {
         name: "bench".into(),
         key: Some(std::sync::Arc::new(vb_sync::DeviceKey::test_device(1))),
         journal_dir: Some(jdir),
+        server_key: None,
     };
     let mut session = Session::start(&opts, &*store, &mut viewer).unwrap();
     r.phase("session start (room id, journal)");
