@@ -25,6 +25,8 @@ mod cortex_ui;
 mod corr_ui;
 #[path = "voxelbase/depth_ui.rs"]
 mod depth_ui;
+#[path = "voxelbase/devices_ui.rs"]
+mod devices_ui;
 #[path = "voxelbase/dot_preview.rs"]
 mod dot_preview;
 #[path = "voxelbase/desk.rs"]
@@ -587,6 +589,8 @@ struct VoxelBase {
     pins: Vec<vb_app::commands::Cmd>,
     /// The inspector section that is open (0 = none).
     open_section: u8,
+    /// The 04 page shows the known devices instead of its rows.
+    devices: Option<devices_ui::DevicesView>,
     inspector_scroll: gpui::ScrollHandle,
     /// The navigator's tree and the start page's recent list (their edge
     /// fades read where they are scrolled to).
@@ -3916,7 +3920,11 @@ impl VoxelBase {
         for (k, slot) in rows[1].iter_mut().enumerate().take(synced) {
             *slot = Ink::Paper(1.0 - 0.2 * k as f32);
         }
-        for slot in rows[2].iter_mut().take((for_me + conflicts).min(8)) {
+        let key_changed = s.changed_server().is_some();
+        for slot in rows[2]
+            .iter_mut()
+            .take((for_me + conflicts + key_changed as usize).min(8))
+        {
             *slot = Ink::Live;
         }
         let mut words: Vec<String> = Vec::new();
@@ -3943,6 +3951,9 @@ impl VoxelBase {
         }
         if conflicts > 0 {
             words.push(format!("{conflicts} TO REVIEW · N"));
+        }
+        if key_changed {
+            words.push("SERVER KEY CHANGED".into());
         }
         (rows, words.join(" · "), live)
     }
@@ -4543,24 +4554,30 @@ impl VoxelBase {
             .child(layers_body);
 
         // 04 Collaboration
-        let collab_body = match &self.session {
-            None => div()
+        let collab_body = match (&self.devices, &self.session) {
+            (Some(view), _) => self.devices_body(view, cx),
+            (None, None) => div()
                 .px(px(14.0))
                 .pb(px(12.0))
-                .text_size(px(12.0))
-                .text_color(c(TEXT_3))
-                .child(self.tr(
-                    "未连接 · 启动时加 --join vb://服务器:7878",
-                    "Offline · launch with --join vb://server:7878",
-                )),
-            Some(s) => {
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div().text_size(px(12.0)).text_color(c(TEXT_3)).child(self.tr(
+                        "未连接 · 启动时加 --join vb://服务器:7878",
+                        "Offline · launch with --join vb://server:7878",
+                    )),
+                )
+                .when(self.open_section == 4, |d| d.child(self.devices_entry(cx))),
+            (None, Some(s)) => {
                 let mut list = div()
                     .px(px(14.0))
                     .pb(px(12.0))
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .text_size(px(13.0));
+                    .text_size(px(13.0))
+                    .children(self.changed_server_card(cx));
                 let me = vb_app::peer_color(s.author());
                 list = list.child(
                     div()
@@ -4637,7 +4654,8 @@ impl VoxelBase {
                             .child(format!("{}{e}", self.tr("服务器：", "Server: "))),
                     );
                 }
-                list.child(self.conflict_panel(cx))
+                list.when(self.open_section == 4, |l| l.child(self.devices_entry(cx)))
+                    .child(self.conflict_panel(cx))
             }
         };
         let n_people = self
@@ -4819,7 +4837,11 @@ impl VoxelBase {
         // Red dots on the page buttons: what needs a look.
         let qc_alert = v.topology().is_some_and(|(t, _)| !t.issues.is_empty());
         let notes_alert = v.notes_for_me() > 0;
-        let collab_alert = !v.conflict_groups().is_empty();
+        let collab_alert = !v.conflict_groups().is_empty()
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.changed_server().is_some());
         let sample = self.fourd.as_ref().is_some_and(|f| f.sample_mode);
         let mut pages: Vec<(u8, &'static str, bool)> = vec![(11, "layers", false)];
         if !v.overlays.is_empty() {
@@ -8822,6 +8844,7 @@ fn main() -> ExitCode {
                             commands: vb_app::commands::all(),
                             pins: palette::load_pins(),
                             open_section: 0,
+                            devices: None,
                             inspector_scroll: gpui::ScrollHandle::new(),
                             nav_scroll: gpui::ScrollHandle::new(),
                             start_scroll: gpui::ScrollHandle::new(),

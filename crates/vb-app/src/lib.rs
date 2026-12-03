@@ -68,7 +68,10 @@ pub use labels::label_table_path;
 pub use layout::{Arrangement, BACKGROUND, Layout, MainView, Rect, chrome};
 pub use notes::{NOTE_DONE, NOTE_OPEN, ago, now_secs};
 pub use qc::{CURVATURE, Coloring, NO_VALUE, THICKNESS_MM, describe_issue};
-pub use session::{Link, Session, SessionOptions};
+pub use session::{
+    ChangedServer, KnownServer, Link, Session, SessionOptions, ThisDevice, forget_server,
+    known_server_list, this_device,
+};
 pub use surface::{SURFACE_BACKGROUND, SURFACE_ZOOM_STEPS, Surface};
 pub use vb_mesh::LabelSet;
 pub use vb_mesh::{Issue, IssueKind, Topology};

@@ -124,13 +124,14 @@ impl ServerCertVerifier for Pinned {
         _now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
         let key = check_raw(end_entity)?;
+        // Kept even when refused: the caller shows the key that was offered.
+        *self.seen.lock().unwrap() = Some(key);
         if self.expect.is_some_and(|k| k != key) {
             return Err(Error::General(format!(
                 "the server shows another key ({}) than the one this device knows",
                 identity::fingerprint(&key)
             )));
         }
-        *self.seen.lock().unwrap() = Some(key);
         Ok(ServerCertVerified::assertion())
     }
 

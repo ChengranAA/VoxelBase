@@ -23,7 +23,7 @@ pub mod tls;
 pub mod transport;
 
 pub use client::{ClientOptions, Event, SyncClient, SyncError};
-pub use identity::{DeviceKey, PublicKey};
+pub use identity::{DeviceKey, KeyPlace, PublicKey};
 pub use journal::{Journal, Restored, random_author};
 pub use protocol::PeerInfo;
 pub use server::ServerHandle;

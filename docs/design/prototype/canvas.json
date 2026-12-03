@@ -884,6 +884,13 @@
       "w": 1440,
       "h": 5000,
       "title": "Server · 第三版：安全、历史、权限（应用自己加密，不套 VPN；待确认）"
+    },
+    "ShareRoles.dc.html": {
+      "x": 6080,
+      "y": 20640,
+      "w": 1440,
+      "h": 2480,
+      "title": "ShareRoles · S2 本机分享 + 角色：01 第一次见面对六位码（A 码在敲门卡上 / B 先确认码 / C 只认名字）、01′ 认得的设备再来、钥匙不同、服务器钥匙变了；02 认得的设备（A 04 页一行 / B ⌘K）；03 角色（A 名字后的角色词点它换 / B 指着换五个词 / C 只在敲门时定）、03′ 角色矩阵；04 没权限时（A 落笔时说一次 / B 工具变暗）、04′ 权限中途变了；05 S2a–S2d；待确认"
     }
   },
   "createdOnFiles": {
@@ -1111,7 +1118,8 @@
     "BrowseKeep.dc.html",
     "SaveKeep.dc.html",
     "ComputeTools.dc.html",
-    "ServerSecure.dc.html"
+    "ServerSecure.dc.html",
+    "ShareRoles.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

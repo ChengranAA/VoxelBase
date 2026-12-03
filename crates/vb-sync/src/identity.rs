@@ -10,12 +10,19 @@
 //!   computed from both keys ([`short_code`]); after that they know each
 //!   other.
 //!
-//! The private key is stored as PKCS#8 in a file readable by the user
-//! alone. (Board decision 5 puts it in the keychain later; the file is the
-//! same key, so that move changes nothing else.)
+//! The private key (PKCS#8) lives in the system keychain where there is
+//! one (macOS, board decision 5), else in a file readable by the user
+//! alone. A key found in the file is moved into the keychain once.
 
 use std::io;
 use std::path::Path;
+
+/// Where this device's private key is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyPlace {
+    Keychain,
+    File,
+}
 
 use ring::rand::SystemRandom;
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
@@ -103,6 +110,18 @@ impl DeviceKey {
         }
     }
 
+    /// This device's key: in the keychain where there is one (a key in
+    /// `file` moves there, and the file goes once the keychain holds it),
+    /// else in `file`. A keychain that refuses (locked, access denied) is
+    /// an error, not a reason to make a second identity.
+    pub fn load_or_create_secure(file: &Path) -> io::Result<(Self, KeyPlace)> {
+        #[cfg(target_os = "macos")]
+        if let Some(key) = keychain::load_or_move(file)? {
+            return Ok((key, KeyPlace::Keychain));
+        }
+        Self::load_or_create(file).map(|k| (k, KeyPlace::File))
+    }
+
     pub fn public(&self) -> PublicKey {
         self.pair
             .public_key()
@@ -123,6 +142,57 @@ impl DeviceKey {
     /// The private key as PKCS#8 (for TLS).
     pub(crate) fn pkcs8(&self) -> &[u8] {
         &self.pkcs8
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod keychain {
+    use std::io;
+    use std::path::Path;
+
+    use security_framework::passwords::{get_generic_password, set_generic_password};
+
+    use super::DeviceKey;
+
+    const SERVICE: &str = "VoxelBase device key";
+    const ACCOUNT: &str = "device";
+    /// errSecItemNotFound.
+    const NOT_FOUND: i32 = -25300;
+
+    fn refused(e: security_framework::base::Error) -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, format!("keychain: {e}"))
+    }
+
+    /// The key in the keychain; one from `file` (or a new one) put there
+    /// first if it holds none. `None`: the keychain would not store it,
+    /// keep using the file.
+    pub(super) fn load_or_move(file: &Path) -> io::Result<Option<DeviceKey>> {
+        match get_generic_password(SERVICE, ACCOUNT) {
+            Ok(bytes) => DeviceKey::from_pkcs8(&bytes)
+                .map(Some)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("keychain: {e}"))),
+            Err(e) if e.code() == NOT_FOUND => {
+                let key = match std::fs::read(file) {
+                    Ok(bytes) => DeviceKey::from_pkcs8(&bytes)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => DeviceKey::generate(),
+                    Err(e) => return Err(e),
+                };
+                if set_generic_password(SERVICE, ACCOUNT, key.pkcs8()).is_err() {
+                    return Ok(None);
+                }
+                // Only a key the keychain gives back may leave the file.
+                match get_generic_password(SERVICE, ACCOUNT) {
+                    Ok(back) if back == key.pkcs8() => {
+                        let _ = std::fs::remove_file(file);
+                        Ok(Some(key))
+                    }
+                    Ok(_) => Ok(None),
+                    Err(e) => Err(refused(e)),
+                }
+            }
+            Err(e) => Err(refused(e)),
+        }
     }
 }
 
@@ -161,6 +231,18 @@ pub fn short_code(a: &PublicKey, b: &PublicKey) -> String {
     ctx.update(b"voxelbase pairing v1");
     ctx.update(lo);
     ctx.update(hi);
+    let d = ctx.finish();
+    let n = u32::from_le_bytes(d.as_ref()[..4].try_into().unwrap()) % 1_000_000;
+    format!("{:03} {:03}", n / 1000, n % 1000)
+}
+
+/// The six digits that name a server's key on their own, so a person can
+/// check a key change against what the server printed at start (board
+/// ShareRoles 01′).
+pub fn server_code(key: &PublicKey) -> String {
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    ctx.update(b"voxelbase server v1");
+    ctx.update(key);
     let d = ctx.finish();
     let n = u32::from_le_bytes(d.as_ref()[..4].try_into().unwrap()) % 1_000_000;
     format!("{:03} {:03}", n / 1000, n % 1000)
@@ -236,6 +318,15 @@ mod tests {
         let a = DeviceKey::from_seed([7; 32]);
         assert_eq!(a.public(), DeviceKey::from_seed([7; 32]).public());
         assert!(verify(&a.public(), b"x", &a.sign(b"x")));
+    }
+
+    #[test]
+    fn a_server_code_is_six_digits_and_follows_the_key() {
+        let k = DeviceKey::from_seed([3; 32]).public();
+        let code = server_code(&k);
+        assert_eq!(code, server_code(&k));
+        assert_eq!(code.len(), 7);
+        assert_ne!(code, server_code(&DeviceKey::from_seed([4; 32]).public()));
     }
 
     #[test]

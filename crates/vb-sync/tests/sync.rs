@@ -449,10 +449,18 @@ fn a_server_with_another_key_is_refused() {
     opts.server_key = Some(DeviceKey::from_seed([1; 32]).public());
     let c = SyncClient::start(opts, [], Vec::new());
     match c.wait(T) {
-        Some(Event::Offline { reason }) => assert!(reason.contains("another key"), "{reason}"),
+        Some(Event::ServerKeyChanged { shown }) => assert_eq!(shown, server.key),
         e => panic!("{e:?}"),
     }
+    // Nothing more until someone decides.
+    assert!(c.wait(Duration::from_millis(500)).is_none());
     assert!(!c.online());
+    // Accepting the key it showed connects.
+    c.trust_server(server.key);
+    match c.wait(T) {
+        Some(Event::Online { server: k, .. }) => assert_eq!(k, server.key),
+        e => panic!("{e:?}"),
+    }
     // With the right one it connects, and reports the key it proved.
     let mut opts = ClientOptions::new(&server.url(), "aa", "x", key(2));
     opts.server_key = Some(server.key);

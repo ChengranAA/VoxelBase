@@ -21,6 +21,11 @@ pub fn dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Whether `$VOXELBASE_CONFIG` picked the settings directory.
+pub fn overridden() -> bool {
+    std::env::var_os("VOXELBASE_CONFIG").is_some()
+}
+
 /// `name` in the settings directory.
 pub fn path(name: &str) -> PathBuf {
     dir().join(name)

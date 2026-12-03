@@ -79,6 +79,13 @@ pub enum Event {
         author: u32,
     },
     Error(String),
+    /// The server proved another key than the pinned one: nothing is
+    /// sent or retried until [`SyncClient::trust_server`] accepts `shown`
+    /// (after a person compared [`identity::server_code`] with the
+    /// server's), or the client is dropped.
+    ServerKeyChanged {
+        shown: PublicKey,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +146,7 @@ enum Cmd {
     Label,
     Note,
     Cursor([f64; 3]),
+    Trust(PublicKey),
 }
 
 pub struct SyncClient {
@@ -222,6 +230,12 @@ impl SyncClient {
         self.shared.lock().unwrap().pending_labels.len()
     }
 
+    /// Pin `key` for this server from now on (after a key change was
+    /// checked) and connect again.
+    pub fn trust_server(&self, key: PublicKey) {
+        let _ = self.cmd.send(Cmd::Trust(key));
+    }
+
     /// Share our crosshair (dropped while offline).
     pub fn send_cursor(&self, world: [f64; 3]) {
         let _ = self.cmd.send(Cmd::Cursor(world));
@@ -300,7 +314,27 @@ async fn run(
                     Ok(Stop::Lost(r)) | Err(r) => r,
                 }
             }
-            Ok(Err(e)) => e,
+            Ok(Err(transport::ConnectError::ServerKey(shown))) => {
+                shared.lock().unwrap().online = false;
+                if events.send(Event::ServerKeyChanged { shown }).is_err() {
+                    return;
+                }
+                // Retrying cannot help: wait for a person's decision.
+                loop {
+                    match cmds.recv().await {
+                        None => return,
+                        Some(Cmd::Trust(k)) => {
+                            opts.server_key = Some(k);
+                            break;
+                        }
+                        Some(_) => {}
+                    }
+                }
+                announced_offline = false;
+                backoff = Duration::from_millis(100);
+                continue;
+            }
+            Ok(Err(transport::ConnectError::Failed(e))) => e,
             Err(_) => "connection timed out".to_string(),
         };
         shared.lock().unwrap().online = false;
@@ -510,6 +544,8 @@ async fn connected(
                 Some(Cmd::Cursor(world)) => {
                     put(&mut sink, &ClientMsg::Cursor { world }).await?;
                 }
+                // Already connected with a key that was accepted.
+                Some(Cmd::Trust(_)) => {}
             },
             m = stream.recv() => match m {
                 Some(Ok(b)) => {

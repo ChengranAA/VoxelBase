@@ -302,3 +302,61 @@ fn label_table_edits_reach_collaborators() {
     assert_eq!(va.palette, vb.palette, "same colours on both sides");
     settle1(&mut sa, &mut va, |s, _| s.pending() == 0);
 }
+
+#[test]
+fn a_server_that_comes_back_with_another_key_waits_for_the_user() {
+    let first = ServerHandle::spawn_with_key(
+        "127.0.0.1:0",
+        None,
+        vb_sync::DeviceKey::from_seed([21; 32]),
+    )
+    .unwrap();
+    let addr = first.addr.to_string();
+    let url = first.url();
+    let dir = journal_dir("server-key");
+    let (src, mut v) = open();
+    let mut s = join(&url, "ana", 1, &dir, &*src, &mut v);
+    settle1(&mut s, &mut v, |s, _| s.online());
+
+    // Same address, another key (reinstalled, or someone else).
+    drop(first);
+    let second = ServerHandle::spawn_with_key(&addr, None, vb_sync::DeviceKey::from_seed([22; 32]))
+        .unwrap();
+    settle1(&mut s, &mut v, |s, _| s.changed_server().is_some());
+    let changed = s.changed_server().unwrap();
+    assert_eq!(changed.address, addr);
+    assert_eq!(changed.code, vb_sync::identity::server_code(&second.key));
+    assert!(!s.online());
+
+    // Refusing keeps it offline; nothing connects behind the user's back.
+    s.refuse_changed_server();
+    assert!(s.changed_server().is_none());
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        s.pump(&mut v);
+        assert!(!s.online());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn accepting_a_changed_server_key_connects() {
+    let first = ServerHandle::spawn_with_key(
+        "127.0.0.1:0",
+        None,
+        vb_sync::DeviceKey::from_seed([23; 32]),
+    )
+    .unwrap();
+    let addr = first.addr.to_string();
+    let url = first.url();
+    let dir = journal_dir("server-key-accept");
+    let (src, mut v) = open();
+    let mut s = join(&url, "ana", 1, &dir, &*src, &mut v);
+    settle1(&mut s, &mut v, |s, _| s.online());
+    drop(first);
+    let _second = ServerHandle::spawn_with_key(&addr, None, vb_sync::DeviceKey::from_seed([24; 32]))
+        .unwrap();
+    settle1(&mut s, &mut v, |s, _| s.changed_server().is_some());
+    s.accept_changed_server();
+    settle1(&mut s, &mut v, |s, _| s.online());
+}

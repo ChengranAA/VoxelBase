@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ShareRoles</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.frost{border-radius:6px;border:1px solid rgba(255,255,255,0.12);background:rgba(28,28,28,0.62)}
+.btn{display:inline-flex;align-items:center;justify-content:center;border-radius:5px;border:1px solid rgba(255,255,255,0.18);padding:4px 8px;font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#F4F4F4;background:transparent;white-space:nowrap}
+.code{font-family:'Doto',monospace;font-weight:700;letter-spacing:0.12em}
+@keyframes wait{0%,100%{opacity:0.25}50%{opacity:1}}
+.wait span{animation:wait 1.6s ease-in-out infinite}
+.wait span:nth-child(2){animation-delay:0.2s}
+.wait span:nth-child(3){animation-delay:0.4s}
+@keyframes digits{0%{opacity:0;filter:blur(3px)}60%{opacity:1;filter:blur(0)}100%{opacity:1}}
+.arrive{animation:digits 1.2s ease-out both}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2480px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <!-- Statement -->
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SHARE ROLES · S2 本机分享 + 角色（接 Share，补 S1 的配对）</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">第一次见面对一次六位码，之后自动认得；权限写在 04 页成员名字后面，点一下就换；没权限的事做的那一刻才说，不先把工具变灰。</span>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">BUILT ON · 已有</span>
+      <span>Share 画板的 04 页成员表、敲门卡、NEARBY、Glyph 状态词都照用（那张还待你确认）。S1 已做：加密连接、设备密钥、签名的笔画、钉住服务器的钥匙；设备密钥已放进钥匙串。</span>
+      <span>这张只画 S2 新加的：配对、认得的设备、角色、没权限时。最后是 S2 分几步做。</span>
+    </div>
+  </header>
+
+  <!-- 00 What S2 is -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">00</span>
+      <span style="font-size: 15px">S2 之后能做什么</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">不用另开服务器：谁打开一个被试都能在 04 页分享出去，同一个网里的同事在起始页看到、敲门、进来。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px">
+      <sc-for list="{{can}}" as="c" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+          <span class="mono" style="font-size: 10px; color: {{c.tc}}">{{c.k}}</span>
+          <span style="font-size: 13px">{{c.t}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">{{c.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 Pairing -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01</span>
+      <span style="font-size: 15px">第一次见面：对六位码</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">码由两台设备的公钥一起算出，两边一样。有人在中间冒充，两边的码就不同。只有第一次要对；之后这台设备“认得”，敲门卡上不再出现码。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">码用 Doto 写，三位一组；读出来的人不用看说明。</span>
+      <span class="cap" style="margin-top: 6px">选一种（决定 1）· 左：分享者 陈 · 右：来的人 李</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{pair}}" as="p" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 12px; border-color: {{p.bd}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{p.tc}}">{{p.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{p.mark}}</span>
+          </div>
+          <!-- sharer: knock card -->
+          <div class="scr" style="height: 176px">
+            <div style="position: absolute; left: 0; right: 0; top: 0; height: 28px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: space-between; padding: 0 10px">
+              <span class="mono" style="font-size: 9px; color: #585A5A">陈 · 分享者</span>
+              <span class="mono" style="font-size: 9px; color: #D6D8D8">SHARING · 1 <span style="color: #C8102E">●</span></span>
+            </div>
+            <div class="frost" style="position: absolute; left: 10px; right: 10px; top: 38px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px">
+              <span class="mono" style="font-size: 9px; color: #C8102E">KNOCK · 新设备</span>
+              <span style="font-size: 12px">李 想加入 · 李的 THINKPAD</span>
+              <div style="display: {{p.codeShow}}; align-items: baseline; gap: 10px">
+                <span class="code arrive" style="font-size: 22px">482 913</span>
+                <span class="mono" style="font-size: 9px; color: #858787">{{p.codeNote}}</span>
+              </div>
+              <div style="display: flex; gap: 6px; justify-content: flex-end">
+                <sc-for list="{{p.btns}}" as="b" hint-placeholder-count="3">
+                  <span class="btn" style="color: {{b.c}}; border-color: {{b.bd}}">{{b.t}}</span>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+          <!-- joiner: nearby row -->
+          <div class="scr" style="height: 74px; padding: 10px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px">
+            <span class="mono" style="font-size: 9px; color: #585A5A">李 · 起始页 NEARBY</span>
+            <div style="display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; background: rgba(255,255,255,0.05)">
+              <span style="width: 7px; height: 7px; border-radius: 50%; background: #FF6B4A"></span>
+              <span style="font-size: 12px">陈</span>
+              <span class="mono" style="font-size: 10px; color: #9B9D9D">{{p.joinText}}</span>
+              <span style="flex: 1"></span>
+              <span class="code" style="font-size: 15px; display: {{p.joinCode}}">482 913</span>
+              <span class="wait" style="display: flex; gap: 3px"><span style="width: 3px; height: 3px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #F4F4F4"></span><span style="width: 3px; height: 3px; border-radius: 50%; background: #F4F4F4"></span></span>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{p.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01' after pairing -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">01′</span>
+      <span style="font-size: 15px">对过以后、码不同时</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">三种情形，同一张敲门卡。不同的只有码那一行。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{after}}" as="a" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{a.tag}}</span>
+          <div class="frost" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 7px">
+            <span class="mono" style="font-size: 9px; color: {{a.kc}}">{{a.kicker}}</span>
+            <span style="font-size: 12px">{{a.line}}</span>
+            <span class="mono" style="font-size: 10px; color: {{a.sc}}">{{a.sub}}</span>
+            <div style="display: flex; gap: 6px; justify-content: flex-end">
+              <sc-for list="{{a.btns}}" as="b" hint-placeholder-count="3">
+                <span class="btn" style="color: {{b.c}}; border-color: {{b.bd}}">{{b.t}}</span>
+              </sc-for>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{a.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 Known devices -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">02</span>
+      <span style="font-size: 15px">认得的设备</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">认得谁、记着哪台服务器的钥匙，要有一处看得到、除得掉（设备丢了、人离组了）。还是 04 页的行，不开新窗口。</span>
+      <span class="cap" style="margin-top: 6px">选一种（决定 2）· 实际尺寸</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 328px); gap: 28px 24px; align-items: start">
+      <sc-for list="{{devices}}" as="o" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div style="border-radius: 8px; border: 1px solid {{o.bd}}; background: rgba(28,28,28,0.62); padding-bottom: 8px">
+            <div style="height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px">
+              <span class="mono" style="font-size: 10px; color: #9B9D9D">{{o.head}}</span>
+              <span class="mono" style="font-size: 10px; color: #585A5A">{{o.headr}}</span>
+            </div>
+            <sc-for list="{{o.rows}}" as="r" hint-placeholder-count="6">
+              <div style="height: {{r.h}}px; margin: 0 6px; padding: 0 8px; border-radius: 5px; display: flex; align-items: center; gap: 10px; background: {{r.bg}}">
+                <span style="flex: none; width: 7px; height: 7px; border-radius: 50%; background: {{r.dot}}; border: {{r.ring}}; box-sizing: border-box"></span>
+                <span class="mono" style="font-size: {{r.fs}}px; color: {{r.c}}; letter-spacing: 0.06em; white-space: nowrap">{{r.t}}</span>
+                <span style="flex: 1"></span>
+                <span class="mono" style="font-size: 10px; color: {{r.rc}}; letter-spacing: 0.06em; white-space: nowrap">{{r.r}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 Roles in the 04 page -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03</span>
+      <span style="font-size: 15px">角色：在成员表里改</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">五种角色（ServerSecure 04）：FOLLOW 只跟着看 · VIEW 自己看 · NOTE 能写记录 · EDIT 能改 · OWNER 能给权限。敲门卡只给三个最常用的（拒绝 · 只看 · 可以改），细的在这里改。</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">右边仍是 Share 06 的状态词（FOLLOWING · ON OWN · EDITING）；角色是另一件事，不抢那一格。</span>
+      <span class="cap" style="margin-top: 6px">选一种（决定 3）· 陈 是 OWNER · 实际尺寸</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, 328px); gap: 28px 24px; align-items: start">
+      <sc-for list="{{roles}}" as="o" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div style="border-radius: 8px; border: 1px solid {{o.bd}}; background: rgba(28,28,28,0.62); padding-bottom: 8px">
+            <div style="height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px">
+              <span class="mono" style="font-size: 10px; color: #9B9D9D">COLLAB</span>
+              <span class="mono" style="font-size: 10px; color: #585A5A">SHARING · SUB-07</span>
+            </div>
+            <sc-for list="{{o.rows}}" as="r" hint-placeholder-count="6">
+              <div style="height: {{r.h}}px; margin: 0 6px; padding: 0 8px; border-radius: 5px; display: flex; align-items: center; gap: 8px; background: {{r.bg}}">
+                <span style="flex: none; width: 7px; height: 7px; border-radius: 50%; background: {{r.dot}}; border: {{r.ring}}; box-sizing: border-box"></span>
+                <span class="mono" style="font-size: {{r.fs}}px; color: {{r.c}}; letter-spacing: 0.06em; white-space: nowrap">{{r.t}}</span>
+                <span class="mono" style="font-size: 9px; color: {{r.roc}}; letter-spacing: 0.08em; white-space: nowrap; padding: 1px 4px; border-radius: 3px; background: {{r.rob}}">{{r.role}}</span>
+                <span style="flex: 1"></span>
+                <span class="mono" style="font-size: 10px; color: {{r.rc}}; letter-spacing: 0.06em; white-space: nowrap">{{r.r}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03' role matrix (compact) -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr) 360px; gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">03′</span>
+      <span style="font-size: 15px">每种角色能做什么</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">从 ServerSecure 04 抄来，S2 先做到本机分享用得上的几行。空心 = OWNER 勾了才能。</span>
+    </div>
+    <div class="card" style="padding: 14px 16px; display: flex; flex-direction: column">
+      <div style="display: grid; grid-template-columns: minmax(0,1fr) repeat(5, 64px); gap: 0; align-items: center; height: 26px">
+        <span class="cap">能做的事</span>
+        <sc-for list="{{roleNames}}" as="r" hint-placeholder-count="5"><span class="mono" style="font-size: 10px; text-align: center; color: #D6D8D8">{{r}}</span></sc-for>
+      </div>
+      <sc-for list="{{matrix}}" as="m" hint-placeholder-count="7">
+        <div style="display: grid; grid-template-columns: minmax(0,1fr) repeat(5, 64px); align-items: center; height: 28px; border-radius: 4px; background: {{m.bg}}">
+          <span style="font-size: 12px; color: {{m.wc}}; padding-left: 6px">{{m.what}}</span>
+          <sc-for list="{{m.cells}}" as="c" hint-placeholder-count="5">
+            <span style="justify-self: center; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; background: {{c.f}}; border: 1px solid {{c.b}}"></span>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 10px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">NOTES · 说明</span>
+      <sc-for list="{{roleNotes}}" as="n" hint-placeholder-count="4">
+        <span><span class="mono" style="font-size: 10px; color: #D6D8D8">{{n.k}}</span>  {{n.v}}</span>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 Without the right -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04</span>
+      <span style="font-size: 15px">没有这个权的时候</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">李 是 VIEW，拿起画笔往影像上画。要不要先把工具变灰？</span>
+      <span class="cap" style="margin-top: 6px">选一种（决定 4）</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{noright}}" as="n" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{n.bd}}">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{n.tc}}">{{n.tag}}</span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{n.mark}}</span>
+          </div>
+          <div class="scr" style="height: 190px">
+            <div style="position: absolute; left: 0; right: 0; top: 0; height: 26px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: space-between; padding: 0 10px">
+              <span class="mono" style="font-size: 9px; color: #858787">SUB-07 · T1W</span>
+              <span class="mono" style="font-size: 9px; color: #D6D8D8">陈 · VIEW</span>
+            </div>
+            <div style="position: absolute; left: 8px; top: 34px; width: 34px; bottom: 8px; display: flex; flex-direction: column; gap: 6px; align-items: center; padding-top: 4px">
+              <sc-for list="{{n.tools}}" as="t" hint-placeholder-count="4">
+                <span class="mono" style="font-size: 9px; color: {{t.c}}; width: 26px; height: 18px; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: {{t.bg}}">{{t.t}}</span>
+              </sc-for>
+            </div>
+            <div style="position: absolute; left: 48px; right: 8px; top: 34px; bottom: 8px; border-radius: 4px; background-image: radial-gradient(ellipse 34% 42% at 50% 52%, rgba(255,255,255,0.16), transparent 72%)">
+              <span style="position: absolute; left: 46%; top: 44%; width: 16px; height: 16px; border-radius: 50%; border: 1px solid {{n.ring}}"></span>
+            </div>
+            <div class="frost" style="position: absolute; left: 60px; right: 18px; bottom: 16px; padding: 7px 10px; display: {{n.toast}}; flex-direction: column; gap: 3px">
+              <span style="font-size: 11px">{{n.toastText}}</span>
+              <span class="mono" style="font-size: 9px; color: #858787">{{n.toastSub}}</span>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{n.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04' role changes while working -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">04′</span>
+      <span style="font-size: 15px">权限在工作中变了</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">改权限是 OWNER 签名的一笔，跟着日志走；每台设备收到就照新规矩办。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px">
+      <sc-for list="{{changes}}" as="c" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+          <span class="mono" style="font-size: 10px">{{c.k}}</span>
+          <span style="font-size: 12px; line-height: 1.6; color: #B1B3B3">{{c.v}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 Build steps -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 22px">05</span>
+      <span style="font-size: 15px">S2 分四步做</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">每步做完都能用、都有测试；界面跟着 Share 和这张画板。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px">
+      <sc-for list="{{steps}}" as="s" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px; border-color: {{s.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 18px">{{s.k}}</span>
+            <span style="font-size: 13px">{{s.name}}</span>
+          </div>
+          <sc-for list="{{s.items}}" as="i" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">· {{i}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 9px; color: #858787; margin-top: 4px">TEST · {{s.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDED 2026-12-03 · 1 A · 2 A · 3 A · 4 B（● 为用户的选择）</span>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="4">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span style="font-family: 'Doto', monospace; font-weight: 700; font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2480}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const RED = '#C8102E';
+    const can = [
+      { k: 'SHARE', tc: '#F4F4F4', t: '谁都能分享', v: '应用里内嵌一个小服务器（就是现在的 voxelbase-server，换个跑法）；04 页“分享这个被试”就开起来。' },
+      { k: 'NEARBY', tc: '#F4F4F4', t: '同一个网里找得到', v: '内网广播（mDNS）报一声；找不到时 04 页最后一行是本机地址，手动填。' },
+      { k: 'KNOCK', tc: RED, t: '第一次要点头', v: '新设备敲门；第一次对六位码，之后认得，直接进来（按分享时设的默认角色）。' },
+      { k: 'ROLES', tc: '#F4F4F4', t: '谁能做什么', v: '五种角色；改角色是 OWNER 签名的一笔，服务器和每台客户端都查。' },
+    ];
+    const B = (t, o = {}) => ({ t, c: o.c || '#F4F4F4', bd: o.bd || 'rgba(255,255,255,0.18)' });
+    const pair = [
+      { tag: 'A · 码就在敲门卡上', mark: 'CHOSEN', tc: '#F4F4F4', bd: 'rgba(255,255,255,0.35)', codeShow: 'flex', codeNote: '问 李 · 一样就选', joinCode: 'block', joinText: '等同意',
+        btns: [B('拒绝', { c: '#B1B3B3' }), B('只看'), B('可以改', { bd: 'rgba(255,255,255,0.40)' })],
+        text: '两边同时出现同一个码；陈 问一句“你那边是 482 913 吗”，一样就直接点角色。一步，不多一个“码对上了”的按钮：选角色就是确认。' },
+      { tag: 'B · 先确认码，再给角色', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', codeShow: 'flex', codeNote: '一样吗？', joinCode: 'block', joinText: '等核对',
+        btns: [B('不一样', { c: '#B1B3B3' }), B('一样', { bd: 'rgba(255,255,255,0.40)' })],
+        text: '先点“一样”，卡片才换成三个角色按钮。多一步，但“对码”这件事说得最明白；李 那边也要点一次“一样”。' },
+      { tag: 'C · 不对码，只认名字', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', codeShow: 'none', codeNote: '', joinCode: 'none', joinText: '等同意',
+        btns: [B('拒绝', { c: '#B1B3B3' }), B('只看'), B('可以改', { bd: 'rgba(255,255,255,0.40)' })],
+        text: '第一次见就信（像 SSH 第一次连），之后钥匙变了才拦。最省事；同一个网里有人冒充“李的 THINKPAD”时挡不住。码在 04 页指着这一行时还能看。' },
+    ];
+    const after = [
+      { tag: '认得的设备再来', kicker: 'KNOCK · 李的 THINKPAD', kc: '#9B9D9D', line: '李 想加入', sub: '认得 · 上次 只看', sc: '#858787',
+        btns: [B('拒绝', { c: '#B1B3B3' }), B('只看', { bd: 'rgba(255,255,255,0.40)' }), B('可以改')],
+        text: '没有码；上次给的角色亮着，回车就是它。分享设置里“新设备 · 要我点头”只管没见过的设备；认得的可以设成“直接进”。' },
+      { tag: '认得的名字，钥匙却不同', kicker: 'KNOCK · 钥匙和上次不同', kc: RED, line: '“李的 THINKPAD”的钥匙和上次不同', sub: '重装了系统，还是有人冒充？对码再决定 · 207 551', sc: '#D6D8D8',
+        btns: [B('拒绝', { c: '#B1B3B3' }), B('码对上了 · 只看', { bd: 'rgba(255,255,255,0.40)' })],
+        text: '不拿旧名字作保：当成新设备，码必须对（不管决定 1 选哪种）。对上之后旧的那台自动除名。' },
+      { tag: '服务器的钥匙变了（S1 已拦）', kicker: 'SERVER · 钥匙和上次不同', kc: RED, line: 'lab:7878 的钥匙和上次不同，没有连', sub: '问管理员它的码 · 新的 312 077', sc: '#D6D8D8',
+        btns: [B('不连', { c: '#B1B3B3' }), B('码对上了，连', { bd: 'rgba(255,255,255,0.40)' })],
+        text: 'S1 现在只是拒绝连接、写一行错误；这里给它一张卡。服务器的码由服务器钥匙一个算（管理员在服务器启动时看到同一串）。' },
+    ];
+    const R = (t, r, o = {}) => ({ t, r, h: o.h || 30, fs: o.fs || 11, c: o.c || '#F4F4F4', rc: o.rc || '#585A5A', dot: o.dot || 'transparent', ring: o.ring || 'none', bg: o.hover ? 'rgba(255,255,255,0.06)' : 'transparent', role: o.role || '', roc: o.roc || '#585A5A', rob: o.rob || 'transparent' });
+    const hollow = '1px solid #585A5A';
+    const gap = R('', '', { h: 8 });
+    const devices = [
+      { tag: 'A · 04 页一行', mark: 'CHOSEN', tc: '#F4F4F4', bd: 'rgba(255,255,255,0.30)', head: 'COLLAB', headr: 'ONLY YOU',
+        rows: [R('陈 (ME)', '#3', { dot: '#4C9AFF' }), R('分享这个被试', 'SHARE ›', { ring: hollow, c: '#B1B3B3', rc: '#D6D8D8' }), R('附近', '2 ›', { ring: hollow, c: '#B1B3B3' }), R('认得的设备', '4 ›', { ring: hollow, c: '#B1B3B3', rc: '#D6D8D8', hover: true })],
+        text: '接 Share 01 A 的两行入口，多一行同样的空心点。平时不显眼，要用时就在协作页里。' },
+      { tag: '点开以后（接 A）', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', head: 'DEVICES', headr: '‹ COLLAB',
+        rows: [R('这台 · 陈的 MACBOOK', '钥匙串', { dot: '#4C9AFF', rc: '#858787' }), gap, R('李的 THINKPAD', '除名', { dot: '#FF6B4A', rc: '#F4F4F4', hover: true }), R('王的 IMAC', '3 天前', { dot: '#39C08A', c: '#B1B3B3' }), R('LAB:7878 · 服务器', '11-28', { ring: hollow, c: '#B1B3B3' }), gap, R('我的码 7F3A 91C2', '', { h: 24, fs: 9, c: '#585A5A' })],
+        text: '一行一台：名字、上次见到。指着时右边换成“除名”（除名也是一笔签名的操作，在它连过的房间都生效）。最后一行暗字是这台设备钥匙的指纹，给人核对用。' },
+      { tag: 'B · 只在 ⌘K', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', head: '⌘K', headr: '',
+        rows: [R('设备…', '认得 4 台', { ring: hollow, c: '#F4F4F4', rc: '#858787', hover: true }), R('附近…', '2', { ring: hollow, c: '#B1B3B3' }), R('分享这个被试', '', { ring: hollow, c: '#B1B3B3' })],
+        text: '04 页不加行，⌘K 里打“设备”才看得到。最静，但设备丢了要除名时，没几个人想得到去 ⌘K 找。' },
+    ];
+    const roleTag = (role, hover) => ({ role, roc: hover ? '#F4F4F4' : '#858787', rob: hover ? 'rgba(255,255,255,0.10)' : 'transparent' });
+    const roles = [
+      { tag: 'A · 名字后面一个角色词，点它换', mark: 'CHOSEN', tc: '#F4F4F4', bd: 'rgba(255,255,255,0.30)',
+        rows: [R('陈 (ME)', 'SHARING', { dot: '#4C9AFF', rc: '#9B9D9D', ...roleTag('OWNER') }), R('李', 'FOLLOWING', { dot: '#FF6B4A', rc: '#9B9D9D', hover: true, ...roleTag('VIEW ›', true) }), R('王', 'EDITING', { dot: '#39C08A', c: '#B1B3B3', ...roleTag('EDIT') }), R('赵', 'ON OWN', { dot: '#B48CFF', c: '#B1B3B3', ...roleTag('NOTE') }), gap, R('新来的默认 · 只看', '›', { h: 24, fs: 9, c: '#585A5A' })],
+        text: '角色词是暗的小字，紧跟名字。指着它变亮、带 ›，点一下按 FOLLOW → VIEW → NOTE → EDIT 往下换（和设置行“点值换值”一样）；⇧ 点往回。右边的状态不动。' },
+      { tag: 'B · 指着整行，右边换成五个词', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)',
+        rows: [R('陈 (ME)', 'SHARING', { dot: '#4C9AFF', rc: '#9B9D9D' }), R('李', 'FOL VIEW NOTE EDIT', { dot: '#FF6B4A', rc: '#F4F4F4', hover: true }), R('王', 'EDITING', { dot: '#39C08A', c: '#B1B3B3' }), R('赵', 'ON OWN', { dot: '#B48CFF', c: '#B1B3B3' }), gap, R('新来的默认 · 只看', '›', { h: 24, fs: 9, c: '#585A5A' })],
+        text: '平时看不到角色；指着时状态位换成一排角色词，点哪个是哪个。一下就到，但平时不知道谁是什么角色，挤在 328 宽里也紧。' },
+      { tag: 'C · 只在敲门时定', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)',
+        rows: [R('陈 (ME)', 'SHARING', { dot: '#4C9AFF', rc: '#9B9D9D' }), R('李', '只看 · 移出', { dot: '#FF6B4A', rc: '#F4F4F4', hover: true }), R('王', 'EDITING', { dot: '#39C08A', c: '#B1B3B3' }), R('赵', 'ON OWN', { dot: '#B48CFF', c: '#B1B3B3' }), gap, R('新来的默认 · 只看', '›', { h: 24, fs: 9, c: '#585A5A' })],
+        text: 'Share 06 现在的样子：敲门时三选一，之后只能“移出”。最简单，但 NOTE、FOLLOW 用不上，想给 李 改成可以改得先移出再敲一次。' },
+    ];
+    const roleNames = ['FOLLOW', 'VIEW', 'NOTE', 'EDIT', 'OWNER'];
+    const Y = { f: '#F4F4F4', b: '#F4F4F4' }, O = { f: 'transparent', b: '#9B9D9D' }, N = { f: 'transparent', b: 'rgba(255,255,255,0.12)' };
+    const matrix = [
+      ['跟着分享者看', [Y, Y, Y, Y, Y], 1],
+      ['自己走、换视图、改窗位', [N, Y, Y, Y, Y], 1],
+      ['写记录、@人', [N, N, Y, Y, Y], 1],
+      ['改分割、改标签表', [N, N, N, Y, Y], 1],
+      ['数据留在本机', [N, O, O, O, Y], 1],
+      ['给人角色、移出、除名设备', [N, N, N, N, Y], 1],
+      ['回看历史、保存版本（S4）', [N, O, Y, Y, Y], 0],
+    ].map(([what, cells, now], i) => ({ what, cells, wc: now ? '#D6D8D8' : '#585A5A', bg: i % 2 ? 'transparent' : 'rgba(255,255,255,0.025)' }));
+    const roleNotes = [
+      { k: 'MAP', v: '敲门卡的“只看” = VIEW，“可以改” = EDIT。Share 的“留下数据”就是 VIEW / NOTE / EDIT 那一格空心点。' },
+      { k: 'FOLLOW', v: '只拿得到分享者正在看的砖：给外人演示，整个被试不出去。' },
+      { k: 'ONE OWNER', v: '本机分享时分享者是唯一的 OWNER；他走了房间就停（Share 07），没有转交。' },
+      { k: 'CHECK', v: '服务器按笔画到达时的角色收或拒；每台客户端收到也再查一遍，服务器作不了假。' },
+    ];
+    const T = (t, o = {}) => ({ t, c: o.c || '#B1B3B3', bg: o.on ? 'rgba(255,255,255,0.10)' : 'transparent' });
+    const noright = [
+      { tag: 'A · 落笔时说一次', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', ring: 'rgba(255,255,255,0.55)', toast: 'flex',
+        tools: [T('NAV'), T('PNT', { on: true, c: '#F4F4F4' }), T('ERS'), T('NOTE', { c: '#585A5A' })],
+        toastText: '陈 给你的是只看，这一笔没有画上', toastSub: '想改就在 04 页请 陈 · ⌘↵ 去',
+        text: '工具照常（换工具也是看图的一部分：笔刷大小、标签读数），落笔那一刻不画，提示一次（同一笔里不再说）。不靠灰掉的图标让人猜为什么。' },
+      { tag: 'B · 不能用的工具变暗', mark: 'CHOSEN', tc: '#F4F4F4', bd: 'rgba(255,255,255,0.35)', ring: 'transparent', toast: 'none',
+        tools: [T('NAV', { on: true, c: '#F4F4F4' }), T('PNT', { c: '#3A3C3C' }), T('ERS', { c: '#3A3C3C' }), T('NOTE', { c: '#3A3C3C' })],
+        toastText: '', toastSub: '',
+        text: '画笔、橡皮、记录变暗，点不动，指着说原因。一看就知道，但工具栏一半是暗的，安静的界面多了一层“禁止”。' },
+      { tag: '请 OWNER 给权（A、B 都有）', mark: '', tc: '#9B9D9D', bd: 'rgba(255,255,255,0.10)', ring: 'transparent', toast: 'flex',
+        tools: [T('NAV'), T('PNT', { on: true, c: '#F4F4F4' }), T('ERS'), T('NOTE', { c: '#585A5A' })],
+        toastText: '已请 陈 给你“可以改”', toastSub: '陈 那边 Glyph 第三行亮红点',
+        text: '⌘↵ 或 04 页自己那一行“请求可以改”：陈 那边就像有人敲门（同一张卡，只是不用对码）。' },
+    ];
+    const changes = [
+      { k: '被升成 EDIT', v: '提示一次“陈 让你可以改了”，Glyph 状态词换成 EDITING 可用；什么都不用重开。' },
+      { k: '被降成 VIEW', v: '正在画的这一笔照完（笔抬起前收到的不打断）；之后的笔画按 04 A 提示。已经进日志的不撤。' },
+      { k: '离线时被收回', v: '连上后服务器拒收这段时间的笔画：留成“我的草稿”分割（ServerSecure 决定 3 A），Glyph 红点说原因，可以另存或请 陈 合进去。' },
+      { k: '被移出', v: '回到起始页，影像停在最后一帧再淡出（Share 07）；VIEW 时不留的数据随之清掉。认得关系不变，下次还能敲门。' },
+    ];
+    const steps = [
+      { k: 'S2a', name: '内嵌服务器 + 附近', bd: 'rgba(255,255,255,0.28)', items: ['应用里起 vb-sync 服务器（同一套 QUIC / TLS）', 'mDNS 报名字、被试、颜色；起始页 NEARBY', '04 页分享 / 离开两行'], test: '两个进程在本机互相找到 · 关掉分享对方停在最后一帧' },
+      { k: 'S2b', name: '配对 + 敲门', bd: 'rgba(255,255,255,0.10)', items: ['敲门卡（Share 04 A）和六位码（01）', '认得的设备表（02），除名', '服务器钥匙变了的卡（01′）'], test: '两边码一致 · 中间人时码不同 · 除名后再连要重新对码' },
+      { k: 'S2c', name: '角色', bd: 'rgba(255,255,255,0.10)', items: ['角色是签名的日志操作（OWNER 才能发）', '服务器和客户端都按到达时的角色查', '04 页角色词（03）、没权限时（04）'], test: 'VIEW 的笔画被拒 · 伪造的角色操作被拒 · 离线收回成草稿' },
+      { k: 'S2d', name: '砖流与跟随', bd: 'rgba(255,255,255,0.10)', items: ['所有输入先成带哈希的 Zarr 块（ServerSecure 07）', '同事按需拉块，FOLLOW 只给在看的块', '跟随：切面、缩放、布局跟着走（Share 05）'], test: '跟随逐像素一致 · FOLLOW 拿不到别的块' },
+    ];
+    const opt = (rec) => ({ dot: rec ? '#F4F4F4' : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '第一次见面怎么认', opts: [
+        { k: 'A', name: '码就在敲门卡上', text: '对一下码，选角色即确认；一步。', ...opt(true) },
+        { k: 'B', name: '先确认码，再给角色', text: '两边各点“一样”；最明白，多一步。', ...opt(false) },
+        { k: 'C', name: '不对码，只认名字', text: '最省事；挡不住同网冒充。', ...opt(false) },
+      ] },
+      { n: '2', title: '认得的设备放哪', opts: [
+        { k: 'A', name: '04 页一行', text: '和分享、附近同一种空心点行。', ...opt(true) },
+        { k: 'B', name: '只在 ⌘K', text: '最静；丢了设备时难找到。', ...opt(false) },
+      ] },
+      { n: '3', title: '角色怎么改', opts: [
+        { k: 'A', name: '名字后的角色词，点它换', text: '平时看得见，点一下换，状态位不动。', ...opt(true) },
+        { k: 'B', name: '指着时右边换成五个词', text: '一下到位；平时看不到角色。', ...opt(false) },
+        { k: 'C', name: '只在敲门时定', text: '最简单；NOTE / FOLLOW 用不上。', ...opt(false) },
+      ] },
+      { n: '4', title: '没有这个权时', opts: [
+        { k: 'A', name: '落笔时说一次', text: '工具照常，做的那一刻说明并给出请求的路。', ...opt(false) },
+        { k: 'B', name: '工具变暗', text: '一看就知道；界面多一层禁止。', ...opt(true) },
+      ] },
+    ];
+    return { can, pair, after, devices, roles, roleNames, matrix, roleNotes, noright, changes, steps, decisions };
+  }
+}
+</script>
+</body>
+</html>

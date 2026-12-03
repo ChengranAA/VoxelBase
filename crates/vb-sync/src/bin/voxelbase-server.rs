@@ -8,7 +8,7 @@
 //!
 //! It listens on one port number twice: QUIC on UDP and TLS on TCP. Its
 //! device key (FILE, default `DIR/server.key`, made on first start) is what
-//! clients pin; the fingerprint is printed at start.
+//! clients pin; its fingerprint and six-digit code are printed at start.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -57,9 +57,10 @@ fn main() -> ExitCode {
     let result = rt.block_on(async {
         let listener = vb_sync::transport::Listener::bind(&listen, &key).await?;
         eprintln!(
-            "voxelbase-server listening on vb://{} (QUIC/UDP and TLS/TCP; key {}; op log: {})",
+            "voxelbase-server listening on vb://{} (QUIC/UDP and TLS/TCP; key {}, code {}; op log: {})",
             listener.addr,
             vb_sync::identity::fingerprint(&key.public()),
+            vb_sync::identity::server_code(&key.public()),
             data.as_ref()
                 .map_or("memory only".into(), |d| d.display().to_string())
         );

@@ -6,16 +6,18 @@
 //! numbers — the room's authoritative version — are journalled as they arrive.
 //!
 //! Identity (board ServerSecure S1): this device's key lives in the
-//! settings directory (`device.key`, readable by the user alone) and its
-//! author id is who we are in every room. The key of each server met is
-//! remembered (`servers.json`, by address) and pinned from then on.
+//! keychain (or `device.key` in the settings directory, readable by the
+//! user alone) and its author id is who we are in every room. The key of
+//! each server met is remembered (`servers.json`, by address) and pinned
+//! from then on; a server that shows another key is not connected to until
+//! the user checks its code and accepts it (board ShareRoles 01′).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use vb_core::BrickSource;
-use vb_sync::{ClientOptions, DeviceKey, Event, Journal, PublicKey, SyncClient};
+use vb_sync::{ClientOptions, DeviceKey, Event, Journal, KeyPlace, PublicKey, SyncClient};
 
 use crate::viewer::{Peer, Viewer};
 
@@ -49,15 +51,95 @@ pub struct Session {
     url: String,
     /// Whether the server's key was pinned before this session.
     known_server: bool,
+    /// Whether this is the device's own key (it remembers servers).
+    own_device: bool,
+    /// The server showed another key than the pinned one: what it showed,
+    /// waiting for the user.
+    changed_key: Option<PublicKey>,
 }
 
-/// This device's key (`device.key` in the settings directory, made on
-/// first use).
+/// A server whose key differs from the one this device knew.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedServer {
+    /// `host:port`.
+    pub address: String,
+    /// Six digits from the key it showed (the server prints the same at start).
+    pub code: String,
+}
+
+/// A server this device has met and pinned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownServer {
+    pub address: String,
+    pub code: String,
+    pub fingerprint: String,
+}
+
+/// This device as other devices see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThisDevice {
+    /// Short printable form of its public key, for people to compare.
+    pub fingerprint: String,
+    /// Whether the private key is in the keychain (else in a file).
+    pub in_keychain: bool,
+}
+
+/// This device's key, made on first use: in the system keychain (macOS); a settings directory set by
+/// `$VOXELBASE_CONFIG` (tests, a second profile) keeps its key in its own
+/// `device.key` and never touches the keychain.
 pub fn device_key() -> Result<Arc<DeviceKey>, String> {
+    device_key_and_place().map(|(k, _)| k)
+}
+
+fn device_key_and_place() -> Result<(Arc<DeviceKey>, KeyPlace), String> {
     let file = crate::config::path("device.key");
-    DeviceKey::load_or_create(&file)
-        .map(Arc::new)
+    let key = if crate::config::overridden() {
+        DeviceKey::load_or_create(&file).map(|k| (k, KeyPlace::File))
+    } else {
+        DeviceKey::load_or_create_secure(&file)
+    };
+    key.map(|(k, p)| (Arc::new(k), p))
         .map_err(|e| format!("device key {}: {e}", file.display()))
+}
+
+/// This device's fingerprint and where its key is kept (reads the
+/// keychain: call when the user asks, not every frame).
+pub fn this_device() -> Result<ThisDevice, String> {
+    let (key, place) = device_key_and_place()?;
+    Ok(ThisDevice {
+        fingerprint: grouped(&vb_sync::identity::fingerprint(&key.public())),
+        in_keychain: place == KeyPlace::Keychain,
+    })
+}
+
+/// `7f3a91c2…` as `7F3A 91C2`: the first eight hex digits in two groups.
+fn grouped(hex: &str) -> String {
+    let h = hex.to_uppercase();
+    format!("{} {}", &h[..4.min(h.len())], &h[4.min(h.len())..8.min(h.len())])
+}
+
+/// The servers this device has met, by address.
+pub fn known_server_list() -> Vec<KnownServer> {
+    known_servers()
+        .into_iter()
+        .filter_map(|(address, k)| {
+            let key = unhex(&k)?;
+            Some(KnownServer {
+                address,
+                code: vb_sync::identity::server_code(&key),
+                fingerprint: grouped(&k),
+            })
+        })
+        .collect()
+}
+
+/// Forget a server's key: the next connection meets it as new.
+pub fn forget_server(address: &str) -> Result<(), String> {
+    let mut known = known_servers();
+    if known.remove(address).is_some() {
+        crate::config::save(&servers_file(), &known).map_err(|e| format!("servers.json: {e}"))?;
+    }
+    Ok(())
 }
 
 fn servers_file() -> PathBuf {
@@ -149,7 +231,47 @@ impl Session {
             error: None,
             url: opts.url.clone(),
             known_server,
+            own_device,
+            changed_key: None,
         })
+    }
+
+    /// The server showed another key and waits for the user's decision.
+    pub fn changed_server(&self) -> Option<ChangedServer> {
+        self.changed_key.map(|k| ChangedServer {
+            address: server_address(&self.url),
+            code: vb_sync::identity::server_code(&k),
+        })
+    }
+
+    /// The codes matched: pin the key the server showed and connect.
+    pub fn accept_changed_server(&mut self) {
+        let Some(k) = self.changed_key.take() else {
+            return;
+        };
+        if self.own_device {
+            let mut known = known_servers();
+            known.insert(server_address(&self.url), hex(&k));
+            if let Err(e) = crate::config::save(&servers_file(), &known) {
+                self.error = Some(format!("servers.json: {e}"));
+            }
+        }
+        self.known_server = true;
+        self.link = Link::Connecting;
+        self.client.trust_server(k);
+    }
+
+    /// Do not connect: edits stay in the journal, the old key stays pinned.
+    pub fn refuse_changed_server(&mut self) {
+        if self.changed_key.take().is_some() {
+            self.link = Link::Offline(
+                crate::i18n::tr(
+                    "服务器的钥匙和上次不同，没有连",
+                    "the server's key changed; not connected",
+                )
+                .to_string(),
+            );
+        }
     }
 
     pub fn author(&self) -> u32 {
@@ -242,6 +364,14 @@ impl Session {
                     viewer.apply_label_def(&d);
                 }
                 Event::Error(e) => self.error = Some(e),
+                Event::ServerKeyChanged { shown } => {
+                    self.changed_key = Some(shown);
+                    self.link = Link::Offline(
+                        crate::i18n::tr("服务器的钥匙和上次不同", "the server's key changed")
+                            .to_string(),
+                    );
+                    viewer.peers.clear();
+                }
             }
         }
         changed

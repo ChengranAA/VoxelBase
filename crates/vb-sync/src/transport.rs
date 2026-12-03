@@ -131,6 +131,29 @@ fn transport_config() -> quinn::TransportConfig {
     t
 }
 
+/// Why a link could not be made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectError {
+    /// The server proved a key other than the pinned one (the key it
+    /// showed): an answer, not a network problem; trying again changes
+    /// nothing until a person decides.
+    ServerKey(PublicKey),
+    Failed(String),
+}
+
+impl std::fmt::Display for ConnectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConnectError::ServerKey(k) => write!(
+                f,
+                "the server shows another key ({}) than the one this device knows",
+                crate::identity::fingerprint(k)
+            ),
+            ConnectError::Failed(e) => f.write_str(e),
+        }
+    }
+}
+
 /// Connect to `url` as `key`, the server's key pinned to `expect` if known.
 /// QUIC first; TLS on TCP if QUIC does not answer within `quic_wait`.
 pub async fn connect(
@@ -138,22 +161,33 @@ pub async fn connect(
     key: &DeviceKey,
     expect: Option<PublicKey>,
     quic_wait: Duration,
-) -> Result<Link, String> {
+) -> Result<Link, ConnectError> {
+    let failed = |e: String| ConnectError::Failed(e);
     let addr = tokio::net::lookup_host(parse_addr(url))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| failed(e.to_string()))?
         .next()
-        .ok_or_else(|| format!("{url}: no address"))?;
+        .ok_or_else(|| failed(format!("{url}: no address")))?;
     let seen = Arc::new(Mutex::new(None));
-    let cfg = crate::tls::client_config(key, expect, seen.clone()).map_err(|e| e.to_string())?;
+    let cfg = crate::tls::client_config(key, expect, seen.clone())
+        .map_err(|e| failed(e.to_string()))?;
+    // The pinned key was refused if a key was seen and it is not the one.
+    let refused = || {
+        let shown = *seen.lock().unwrap();
+        shown.filter(|k| expect.is_some_and(|e| e != *k))
+    };
     let quic = tokio::time::timeout(quic_wait, connect_quic(addr, cfg.clone(), &seen)).await;
-    match quic {
-        Ok(Ok(link)) => Ok(link),
-        // A key that does not match is an answer, not a lost packet: do
-        // not try again another way.
-        Ok(Err(e)) if e.contains("another key") => Err(e),
-        _ => connect_tcp(addr, cfg, &seen).await,
+    if let Ok(Ok(link)) = quic {
+        return Ok(link);
     }
+    // Do not try again another way: the other door has the same key.
+    if let Some(k) = refused() {
+        return Err(ConnectError::ServerKey(k));
+    }
+    connect_tcp(addr, cfg, &seen).await.map_err(|e| match refused() {
+        Some(k) => ConnectError::ServerKey(k),
+        None => failed(e),
+    })
 }
 
 async fn connect_quic(
