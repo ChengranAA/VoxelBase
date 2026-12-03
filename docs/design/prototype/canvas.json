@@ -665,6 +665,13 @@
       "h": 3360,
       "title": "Alignment · 对齐与不重叠：现在的竖线、一个面板一组竖线、一行里的上下、谁都不压谁（待确认）"
     },
+    "Film.dc.html": {
+      "x": 51840,
+      "y": 18560,
+      "w": 1440,
+      "h": 6160,
+      "title": "Film · 官网功能介绍片分镜第二版：九条、五幕、十二个镜头、大脑用点（A + C）、字体 B 点阵句子、全部在 raea 里合成（已定稿，待实现）"
+    },
     "Source3D.dc.html": {
       "x": 53360,
       "y": 18560,
@@ -848,6 +855,28 @@
       "h": 3300,
       "title": "ColumnIdle · 右栏的 Idle 模式（定稿：B + C，其余按推荐；已实现）",
       "is_interactive": true
+    },
+    "BrowseKeep.dc.html": {
+      "x": 70080,
+      "y": 18560,
+      "w": 1440,
+      "h": 4200,
+      "title": "BrowseKeep · 浏览和工作区分开（定稿：① A 浏览位、② C 只能拖进一排、③ A 块有自己的身份、④ 留在 FILES、⑤ A 点标题折起；待实现）"
+    },
+    "SaveKeep.dc.html": {
+      "x": 71600,
+      "y": 18560,
+      "w": 1440,
+      "h": 4500,
+      "title": "SaveKeep · SAVE 按现在的工作区重新想 + 动效（定稿：全按推荐 02 A、03 A、03′、04 A、05 A、07′ A；实现中）"
+    },
+    "ComputeTools.dc.html": {
+      "x": 21280,
+      "y": 37700,
+      "w": 1440,
+      "h": 4960,
+      "title": "Compute · TOOLS 单个工具（ffs 的 95 个命令；定稿：①–⑥ 全按推荐，待实现）",
+      "is_interactive": false
     }
   },
   "createdOnFiles": {
@@ -1046,6 +1075,7 @@
     "GPU3D.dc.html",
     "LongNames.dc.html",
     "Alignment.dc.html",
+    "Film.dc.html",
     "Source3D.dc.html",
     "SurfaceData.dc.html",
     "SegLayer.dc.html",
@@ -1070,7 +1100,10 @@
     "ComputeLatest.dc.html",
     "ComputeIdle.dc.html",
     "ColumnIdle.dc.html",
-    "ComputeClose.dc.html"
+    "ComputeClose.dc.html",
+    "BrowseKeep.dc.html",
+    "SaveKeep.dc.html",
+    "ComputeTools.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

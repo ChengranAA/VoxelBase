@@ -72,9 +72,18 @@ pub struct Record {
     pub external_copy: Option<String>,
     /// ffs's first error line, verbatim.
     pub error: Option<String>,
+    /// The ffs_autoproc arguments it ran with.
+    pub argv: Vec<String>,
 }
 
 impl Record {
+    /// It ran with other settings than `proc` gives `subject` now: ffs
+    /// keeps the outputs it already has, so a new RUN only adds what is
+    /// missing (the row says so).
+    pub fn settings_changed(&self, proc: &ProcToml, subject: &str, schema: &Schema) -> bool {
+        !self.argv.is_empty() && self.argv != proc.argv(subject, schema)
+    }
+
     pub fn read(dataset: &Path, subject: &str) -> Option<Record> {
         let text = std::fs::read_to_string(work_dir(dataset, subject).join("vb_run.json")).ok()?;
         serde_json::from_str(&text).ok()
@@ -192,7 +201,12 @@ pub fn run_subject(
     let script = script_path(&dataset, subject);
     let started = super::now();
     let clock = Instant::now();
-    let mut rec = Record { commit: commit.to_string(), started, ..Record::default() };
+    let mut rec = Record {
+        commit: commit.to_string(),
+        started,
+        argv: proc.argv(subject, schema),
+        ..Record::default()
+    };
     let say = |e: Event| {
         let _ = tx.send(e);
     };

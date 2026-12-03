@@ -64,7 +64,7 @@ impl VoxelBase {
     pub(super) fn workspace_modal(&self) -> bool {
         self.workspace_menu_open
             || self.leaving
-            || matches!(self.nav.guard, Some(nav::Guard::Start))
+            || self.nav.guard.as_ref().is_some_and(|g| g.sheet())
     }
 
     pub(super) fn tr(&self, zh: &'static str, en: &'static str) -> &'static str {
@@ -261,6 +261,112 @@ impl VoxelBase {
                 px((self.frame_size.1 - rail.y - rail.h) as f32 / scale),
             )
         };
+        // The menu body (board Rhythm / ComputeMenu / Pointer 05‴ A).
+        let menu = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3))
+                    .child(self.tr("界面语言", "Interface language")),
+            )
+            .child(languages)
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3))
+                    .child(self.tr("动效", "Motion")),
+            )
+            .child(levels)
+            .child(
+                div()
+                    .min_h(px(30.0))
+                    .text_size(px(11.0))
+                    .text_color(c(TEXT_3))
+                    .child(ui::prose(hint)),
+            )
+            // 计算: on / off, and deleting its environment
+            // (board ComputeMenu).
+            .child(div().h(px(1.0)).bg(line(0.12)))
+            .child(self.compute_menu_section(cx))
+            // 图谱 ›: the atlas page (board Pointer 05‴ A).
+            .child(div().h(px(1.0)).bg(line(0.12)))
+            .child(
+                self.menu_control("wm-atlases", cx)
+                    .h(px(30.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(self.menu_dots("wm-atlases", 3, false))
+                    .child(div().text_size(px(12.0)).child(self.tr("图谱", "Atlases")))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(c(TEXT_4))
+                            .child(self.atlas_count()),
+                    )
+                    .child(ui::mono("›", 12.0).text_color(c(TEXT_3)))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.atlas_page_open(true);
+                        cx.notify();
+                    })),
+            )
+            .when(!self.start, |d| {
+                d.child(div().h(px(1.0)).bg(line(0.12))).child(
+                    self.menu_control("wm-start", cx)
+                        .h(px(30.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(self.menu_dots("wm-start", 3, false))
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .child(self.tr("返回起始页", "Return to Start")),
+                        )
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.request_start(cx)),
+                        ),
+                )
+            });
+        let menu_w = 236.0;
+        let page_w = 376.0;
+        let (flow, over) = if page {
+            let flow = div()
+                .relative()
+                .left(px(page_w * (1.0 - k)))
+                .opacity(k)
+                .child(self.atlas_page(cx));
+            let over = (k < 1.0).then(|| {
+                div()
+                    .absolute()
+                    .top(px(12.0))
+                    .left(px(12.0 - menu_w * k))
+                    .w(px(menu_w))
+                    .opacity(1.0 - k)
+                    .child(menu)
+            });
+            (flow, over)
+        } else {
+            let flow = div()
+                .relative()
+                .left(px(-menu_w * k))
+                .opacity(1.0 - k)
+                .child(menu);
+            let over = (k > 0.0).then(|| {
+                div()
+                    .absolute()
+                    .top(px(12.0))
+                    .left(px(12.0 + page_w * (1.0 - k)))
+                    .w(px(page_w))
+                    .opacity(k)
+                    .child(self.atlas_page(cx))
+            });
+            (flow, over)
+        };
         Some(
             div()
                 .absolute()
@@ -293,88 +399,11 @@ impl VoxelBase {
                         .p(px(12.0))
                         .overflow_hidden()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .when(page, |d| {
-                            d.child(
-                                div()
-                                    .relative()
-                                    .left(px(140.0 * (1.0 - k)))
-                                    .opacity(k)
-                                    .child(self.atlas_page(cx)),
-                            )
-                        })
-                        .when(!page, |d| d.child(div()
-                        .relative()
-                        .left(px(-60.0 * k))
-                        .opacity(1.0 - k)
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(c(TEXT_3))
-                                .child(self.tr("界面语言", "Interface language")),
-                        )
-                        .child(languages)
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(c(TEXT_3))
-                                .child(self.tr("动效", "Motion")),
-                        )
-                        .child(levels)
-                        .child(
-                            div()
-                                .min_h(px(30.0))
-                                .text_size(px(11.0))
-                                .text_color(c(TEXT_3))
-                                .child(ui::prose(hint)),
-                        )
-                        // 计算: on / off, and deleting its environment
-                        // (board ComputeMenu).
-                        .child(div().h(px(1.0)).bg(line(0.12)))
-                        .child(self.compute_menu_section(cx))
-                        // 图谱 ›: the atlas page (board Pointer 05‴ A).
-                        .child(div().h(px(1.0)).bg(line(0.12)))
-                        .child(
-                            self.menu_control("wm-atlases", cx)
-                                .h(px(30.0))
-                                .flex()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(self.menu_dots("wm-atlases", 3, false))
-                                .child(div().text_size(px(12.0)).child(self.tr("图谱", "Atlases")))
-                                .child(div().flex_1())
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(c(TEXT_4))
-                                        .child(self.atlas_count()),
-                                )
-                                .child(ui::mono("›", 12.0).text_color(c(TEXT_3)))
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.atlas_page_open(true);
-                                    cx.notify();
-                                })),
-                        )
-                        .when(!self.start, |d| {
-                            d.child(div().h(px(1.0)).bg(line(0.12))).child(
-                                self.menu_control("wm-start", cx)
-                                    .h(px(30.0))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .child(self.menu_dots("wm-start", 3, false))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .child(self.tr("返回起始页", "Return to Start")),
-                                    )
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.request_start(cx)
-                                    })),
-                            )
-                        }))),
+                        // The menu slides out left as the atlas page slides in
+                        // from the right (05‴ A): both are there while they
+                        // pass; the one arriving sets the height.
+                        .child(flow)
+                        .children(over),
                 ),
         )
     }

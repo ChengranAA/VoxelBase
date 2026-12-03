@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::Instant;
+use std::time::Instant; // clock: real
 
 use vb_app::compute::{self, Settings, bids, env, proc_toml::ProcToml, proc_toml::Version, run, schema};
 
@@ -27,6 +27,18 @@ pub(crate) enum Edit {
     Opt(String),
     /// A pasted ffs_autoproc command (Toml 03).
     Import,
+    /// A missing sidecar field's value (NotBids 03).
+    Fill(String),
+}
+
+/// A subject's progress dot in FILES (Subjects L3): hollow, breathing
+/// white, grey, red.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FilesMark {
+    Queued,
+    Running,
+    Done,
+    Failed,
 }
 
 /// A run in progress (one subject after another, Autoproc ③ A).
@@ -66,7 +78,29 @@ pub(crate) struct Compute {
     check: Option<bids::Check>,
     proc: Option<ProcToml>,
     selected: BTreeSet<String>,
+    /// Where a ⇧ click's run of subjects starts (Subjects 01).
+    anchor: Option<String>,
+    /// The subject whose run is open under its row (its stages, its
+    /// error), from a click on its state (Subjects L5).
+    opened_sub: Option<String>,
+    /// Subjects whose run ended, and when the window first showed it: the
+    /// dot in FILES stays until then and fades after (Subjects ④ A).
+    finished: BTreeMap<String, Option<f64>>,
     groups_open: BTreeSet<String>,
+    /// The missing field being given, and for whom: every subject that
+    /// lacks it, or only the first (NotBids 03).
+    filling: Option<String>,
+    fill_all: bool,
+    /// Upgrading proc.toml, line by line (Toml 05): per changed default,
+    /// keep the old value (true) or take the new; per removed option,
+    /// dropped (true).
+    upgrade_pick: BTreeMap<String, bool>,
+    /// The ffs this folder's proc.toml was written for, used here instead
+    /// of the installed one without replacing it (Toml 05, first path).
+    /// Let go when the folder changes.
+    pinned: Option<String>,
+    /// The install going on is for `pinned`, not a new current ffs.
+    install_pin: bool,
     records: BTreeMap<String, run::Record>,
     running: Option<Running>,
     /// Run as soon as the environment is ready (true: the first only).
@@ -99,6 +133,13 @@ impl Compute {
         self.running.is_some()
     }
 
+    /// The ffs this window works with: the pinned one, else the current.
+    fn commit(&self) -> Option<String> {
+        self.pinned
+            .clone()
+            .or_else(|| self.settings.current.clone())
+    }
+
     /// Seconds the current run has been going.
     fn run_secs(&self) -> Option<f64> {
         let r = self.running.as_ref()?;
@@ -112,6 +153,7 @@ impl Compute {
             || self.parse_job.is_some()
             || self.size_job.is_some()
             || self.running.is_some()
+            || !self.finished.is_empty()
     }
 }
 
@@ -175,7 +217,7 @@ impl VoxelBase {
     /// the open folder. `force` re-reads the folder.
     fn compute_refresh(&mut self, force: bool) {
         let k = &mut self.compute;
-        if let Some(commit) = k.settings.current.clone()
+        if let Some(commit) = k.commit()
             && k.schema_for.as_deref() != Some(commit.as_str())
             && k.schema_job.is_none()
             && k.install_job.is_none()
@@ -185,7 +227,7 @@ impl VoxelBase {
             std::thread::spawn(move || {
                 let _ = tx.send(schema::Schema::load(&commit));
             });
-            k.schema_job = Some((rx, Instant::now()));
+            k.schema_job = Some((rx, Instant::now())); // clock: real
         }
         if k.settings.current.is_some() && k.latest_job.is_none() && k.settings.check_due(compute::now()) {
             k.settings.last_check = compute::now();
@@ -194,10 +236,14 @@ impl VoxelBase {
             std::thread::spawn(move || {
                 let _ = tx.send(env::latest_commit());
             });
-            k.latest_job = Some((rx, Instant::now()));
+            k.latest_job = Some((rx, Instant::now())); // clock: real
         }
         let folder = self.nav.ws.as_ref().map(|w| w.root.clone());
         if force || folder != self.compute.folder {
+            if folder != self.compute.folder && self.compute.pinned.take().is_some() {
+                self.compute.schema = None;
+                self.compute.schema_for = None;
+            }
             self.compute.folder = folder.clone();
             self.compute.check = folder.as_deref().map(bids::check);
             self.compute.proc = None;
@@ -299,13 +345,34 @@ impl VoxelBase {
         .detach();
     }
 
+    /// Opening takes half a beat (SETTLE), closing a quarter (LEAVE)
+    /// (ComputeFloat 02).
+    fn compute_curve(&self) -> &'static vb_app::ease::Curve {
+        if self.compute.open {
+            &vb_app::ease::SETTLE
+        } else {
+            &vb_app::ease::LEAVE
+        }
+    }
+
     fn compute_arriving(&self) -> bool {
-        !self.motion.reduced && ui::clock() - self.compute.opened_at < vb_app::ease::SETTLE.secs()
+        !self.motion.reduced && ui::clock() - self.compute.opened_at < self.compute_curve().secs()
     }
 
     /// Take in whatever the jobs have sent.
     fn compute_drain(&mut self, cx: &mut Context<Self>) {
         let k = &mut self.compute;
+        // An ending shown in the window has been seen: its FILES dot fades
+        // two beats later and goes (Subjects ④ A).
+        let now = ui::clock();
+        let beat = vb_app::rhythm::TEMPO.beat();
+        if k.open {
+            for seen in k.finished.values_mut() {
+                seen.get_or_insert(now);
+            }
+        }
+        k.finished
+            .retain(|_, seen| seen.is_none_or(|t| now - t < 3.0 * beat));
         if let Some((rx, _)) = &k.schema_job {
             match rx.try_recv() {
                 Ok(Ok(s)) => {
@@ -333,6 +400,14 @@ impl VoxelBase {
         }
         if let Some((rx, _)) = &k.install_job {
             match rx.try_recv() {
+                Ok(Ok((commit, s))) if k.install_pin => {
+                    k.install_pin = false;
+                    k.pinned = Some(commit.clone());
+                    k.schema_for = Some(commit);
+                    k.schema = Some(Arc::new(s));
+                    k.install_job = None;
+                    k.error = None;
+                }
                 Ok(Ok((commit, s))) => {
                     if k.settings.current.as_ref() != Some(&commit) {
                         k.settings.previous = k.settings.current.take();
@@ -342,8 +417,14 @@ impl VoxelBase {
                         k.settings.newer = None;
                     }
                     let _ = k.settings.save();
-                    let keep: Vec<&str> =
-                        [k.settings.current.as_deref(), k.settings.previous.as_deref()].into_iter().flatten().collect();
+                    let keep: Vec<&str> = [
+                        k.settings.current.as_deref(),
+                        k.settings.previous.as_deref(),
+                        k.pinned.as_deref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect();
                     env::prune(&keep);
                     k.schema_for = Some(commit);
                     k.schema = Some(Arc::new(s));
@@ -352,6 +433,7 @@ impl VoxelBase {
                 }
                 Ok(Err(e)) => {
                     k.error = Some(e);
+                    k.install_pin = false;
                     k.install_job = None;
                     k.pending_run = None;
                 }
@@ -425,12 +507,13 @@ impl VoxelBase {
                         r.subject = None;
                         r.stage = None;
                     }
+                    k.finished.insert(subject.clone(), None);
                     k.records.insert(subject, record);
                 }
                 run::Event::Writing { subject } => {
                     if let Some(r) = k.running.as_mut() {
                         r.queue.retain(|s| s != &subject);
-                        r.subject = Some((subject, Instant::now()));
+                        r.subject = Some((subject, Instant::now())); // clock: real
                         r.stage = None;
                     }
                 }
@@ -438,9 +521,9 @@ impl VoxelBase {
                     if let Some(r) = k.running.as_mut() {
                         if r.subject.as_ref().is_none_or(|(s, _)| s != &subject) {
                             r.queue.retain(|s| s != &subject);
-                            r.subject = Some((subject, Instant::now()));
+                            r.subject = Some((subject, Instant::now())); // clock: real
                         }
-                        r.stage = Some((stage, label, Instant::now()));
+                        r.stage = Some((stage, label, Instant::now())); // clock: real
                     }
                 }
             }
@@ -493,7 +576,7 @@ impl VoxelBase {
             })();
             let _ = tx.send(result);
         });
-        self.compute.install_job = Some((rx, Instant::now()));
+        self.compute.install_job = Some((rx, Instant::now())); // clock: real
         self.compute_tick(cx);
     }
 
@@ -518,7 +601,7 @@ impl VoxelBase {
         if self.compute.running.is_some() {
             return;
         }
-        let Some(commit) = self.compute.settings.current.clone().filter(|c| env::installed(c)) else {
+        let Some(commit) = self.compute.commit().filter(|c| env::installed(c)) else {
             self.compute.pending_run = Some(one_only);
             return self.compute_install(None, cx);
         };
@@ -616,7 +699,7 @@ impl VoxelBase {
         std::thread::spawn(move || {
             let _ = tx.send(env::size(&env::root()));
         });
-        k.size_job = Some((rx, Instant::now()));
+        k.size_job = Some((rx, Instant::now())); // clock: real
         self.compute_tick(cx);
     }
 
@@ -635,12 +718,103 @@ impl VoxelBase {
         self.compute_save_proc();
     }
 
-    fn compute_toggle_subject(&mut self, name: &str) {
-        let sel = &mut self.compute.selected;
-        if !sel.remove(name) {
-            sel.insert(name.to_string());
+    /// Choose a subject or let it go; with ⇧, every runnable subject from
+    /// the last one clicked to this one takes this one's new state.
+    pub(crate) fn compute_toggle_subject(&mut self, name: &str, range: bool) {
+        let k = &mut self.compute;
+        let on = !k.selected.contains(name);
+        let names: Vec<String> = match (&k.check, k.anchor.as_deref()) {
+            (Some(check), Some(from)) if range => {
+                let order: Vec<&str> = check.subjects.iter().map(|s| s.name.as_str()).collect();
+                let (a, b) = (
+                    order.iter().position(|n| *n == from),
+                    order.iter().position(|n| *n == name),
+                );
+                match (a, b) {
+                    (Some(a), Some(b)) => order[a.min(b)..=a.max(b)]
+                        .iter()
+                        .filter(|n| check.runnable(n))
+                        .map(|n| n.to_string())
+                        .collect(),
+                    _ => vec![name.to_string()],
+                }
+            }
+            _ => vec![name.to_string()],
+        };
+        for n in names {
+            if on {
+                k.selected.insert(n);
+            } else {
+                k.selected.remove(&n);
+            }
         }
+        k.anchor = Some(name.to_string());
         self.compute_save_proc();
+    }
+
+    /// The left shows `name` (`sub-07`), as ⌘⇧↑↓ would (Subjects L2).
+    fn compute_show_subject(&mut self, name: &str, cx: &mut Context<Self>) {
+        let key = name.strip_prefix("sub-").unwrap_or(name).to_string();
+        self.go_to_subject(key, true, cx);
+        cx.notify();
+    }
+
+    /// A ⌘ click on a subject in FILES while PROC is open: the same choice
+    /// as the dot here (Subjects ① C). False when PROC is not there to take
+    /// it, so the click does what it always does.
+    pub(crate) fn compute_pick_from_files(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let name = format!("sub-{key}");
+        let k = &self.compute;
+        if !k.open
+            || k.proc.is_none()
+            || k.running.is_some()
+            || !k.check.as_ref().is_some_and(|c| c.runnable(&name))
+        {
+            return false;
+        }
+        self.compute_toggle_subject(&name, false);
+        cx.notify();
+        true
+    }
+
+    /// A FILES subject row while PROC is open: chosen (drawn with the
+    /// multi-choice ground).
+    pub(crate) fn compute_chosen(&self, key: &str) -> bool {
+        let k = &self.compute;
+        k.open && k.proc.is_some() && k.selected.contains(&format!("sub-{key}"))
+    }
+
+    /// The progress dot at the end of a FILES subject row (Subjects L3):
+    /// queued, running, done or failed, and how strongly it shows. Only
+    /// while it runs and until the window has shown the ending (④ A).
+    pub(crate) fn compute_files_mark(&self, key: &str) -> Option<(FilesMark, f32)> {
+        let k = &self.compute;
+        let name = format!("sub-{key}");
+        if let Some(r) = &k.running {
+            if r.subject.as_ref().is_some_and(|(n, _)| *n == name) {
+                return Some((FilesMark::Running, 1.0));
+            }
+            if r.queue.contains(&name) {
+                return Some((FilesMark::Queued, 1.0));
+            }
+        }
+        let seen = k.finished.get(&name)?;
+        let beat = vb_app::rhythm::TEMPO.beat();
+        let a = seen.map_or(1.0, |t| {
+            (1.0 - (ui::clock() - t - 2.0 * beat) / beat).clamp(0.0, 1.0) as f32
+        });
+        let failed = k
+            .records
+            .get(&name)
+            .is_some_and(|r| r.status == run::Status::Failed);
+        (a > 0.0).then_some((
+            if failed {
+                FilesMark::Failed
+            } else {
+                FilesMark::Done
+            },
+            a,
+        ))
     }
 
     /// Start typing into an option's field (or the import field).
@@ -653,7 +827,7 @@ impl VoxelBase {
                 .and_then(|p| p.value(None, dest))
                 .map(short_value)
                 .unwrap_or_default(),
-            Edit::Import => String::new(),
+            Edit::Import | Edit::Fill(_) => String::new(),
         };
         self.composing = None;
         self.renaming = None;
@@ -696,9 +870,61 @@ impl VoxelBase {
                 };
                 self.compute_set(&dest, v);
             }
+            Edit::Fill(field) => {
+                let t = text.trim();
+                if t.is_empty() {
+                    return;
+                }
+                let value = match field.as_str() {
+                    "PhaseEncodingDirection" => toml::Value::String(t.to_string()),
+                    f => {
+                        let nums: Result<Vec<f64>, _> = t
+                            .split([' ', ','])
+                            .filter(|w| !w.is_empty())
+                            .map(str::parse::<f64>)
+                            .collect();
+                        match nums {
+                            Ok(n) if f == "SliceTiming" && !n.is_empty() => {
+                                toml::Value::Array(n.into_iter().map(toml::Value::Float).collect())
+                            }
+                            Ok(n) if n.len() == 1 => toml::Value::Float(n[0]),
+                            _ => {
+                                let msg = self.ctr("要数字（秒）", "Numbers, please (seconds)");
+                                self.show_toast(format!("{msg}: {t}"), false, cx);
+                                return;
+                            }
+                        }
+                    }
+                };
+                let k = &mut self.compute;
+                let (Some(check), Some(p)) = (k.check.as_ref(), k.proc.as_mut()) else {
+                    return;
+                };
+                let Some(g) = check.gaps.iter().find(|g| g.field == field) else {
+                    return;
+                };
+                let missing: Vec<String> = g
+                    .subjects
+                    .iter()
+                    .filter(|s| !p.fill.get(*s).is_some_and(|m| m.contains_key(&field)))
+                    .cloned()
+                    .collect();
+                let whom: Vec<String> = if k.fill_all {
+                    missing
+                } else {
+                    missing.into_iter().take(1).collect()
+                };
+                p.set_fill(&whom, &field, value, &today());
+                k.filling = None;
+                self.compute_save_proc();
+            }
             Edit::Import => {
-                let Some(commit) = self.compute.settings.current.clone() else { return };
-                let Some(s) = self.compute.schema.clone() else { return };
+                let Some(commit) = self.compute.commit() else {
+                    return;
+                };
+                let Some(s) = self.compute.schema.clone() else {
+                    return;
+                };
                 let root = self.compute.check.as_ref().map(|c| c.root.clone());
                 let words = match compute::cmdline::split(&text) {
                     Ok(w) => w,
@@ -726,7 +952,7 @@ impl VoxelBase {
                     });
                     let _ = tx.send(r);
                 });
-                self.compute.parse_job = Some((rx, Instant::now()));
+                self.compute.parse_job = Some((rx, Instant::now())); // clock: real
                 self.compute_tick(cx);
             }
         }
@@ -772,10 +998,20 @@ impl VoxelBase {
 
     /// Upgrade proc.toml to the installed ffs (Toml 05, second path).
     fn compute_upgrade(&mut self) {
-        let Some(s) = self.compute.schema.clone() else { return };
+        let Some(s) = self.compute.schema.clone() else {
+            return;
+        };
+        let keep: Vec<String> = self
+            .compute
+            .upgrade_pick
+            .iter()
+            .filter(|(_, k)| **k)
+            .map(|(n, _)| n.clone())
+            .collect();
         if let Some(p) = self.compute.proc.as_mut() {
-            p.upgrade(&s, &[], &today());
+            p.upgrade(&s, &keep, &today());
         }
+        self.compute.upgrade_pick.clear();
         self.compute_save_proc();
     }
 
@@ -785,19 +1021,38 @@ impl VoxelBase {
         if commit.is_empty() {
             return;
         }
+        // Only for this folder: the installed ffs stays the current one.
         if env::installed(&commit) {
             let k = &mut self.compute;
-            if k.settings.current.as_ref() != Some(&commit) {
-                k.settings.previous = k.settings.current.replace(commit);
-                let _ = k.settings.save();
-            }
+            k.pinned = (k.settings.current.as_ref() != Some(&commit)).then_some(commit);
             k.schema = None;
             k.schema_for = None;
             self.compute_refresh(false);
             self.compute_tick(cx);
         } else {
             self.compute_install(Some(commit), cx);
+            self.compute.install_pin = self.compute.install_job.is_some();
         }
+    }
+
+    /// Back to the installed ffs after running at the file's version.
+    fn compute_unpin(&mut self, cx: &mut Context<Self>) {
+        let k = &mut self.compute;
+        if k.pinned.take().is_none() {
+            return;
+        }
+        k.schema = None;
+        k.schema_for = None;
+        let keep: Vec<&str> = [
+            k.settings.current.as_deref(),
+            k.settings.previous.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        env::prune(&keep);
+        self.compute_refresh(false);
+        self.compute_tick(cx);
     }
 }
 
@@ -868,13 +1123,28 @@ impl VoxelBase {
         let s = self.scale as f32;
         let r = layout.inspector;
         let right = r.x as f32 / s - vb_app::chrome::COLUMN_GAP as f32;
-        let t = if self.motion.reduced {
-            1.0
+        // Room first, then content (ComputeFloat 02): opening, the width
+        // grows from the right edge and the content fades in over the
+        // second half; closing, the content goes over the first half while
+        // the width follows. A click mid-way jumps to the end and turns
+        // back (toggle restarts the clock); reduced motion is the end.
+        let (width, shown) = if self.motion.reduced {
+            (1.0, 1.0)
         } else {
-            let p = vb_app::ease::SETTLE.at(((ui::clock() - k.opened_at) / vb_app::ease::SETTLE.secs()).clamp(0.0, 1.0)) as f32;
-            if k.open { p } else { 1.0 - p }
+            let curve = self.compute_curve();
+            let p = ((ui::clock() - k.opened_at) / curve.secs()).clamp(0.0, 1.0);
+            let half = |x: f64| x.clamp(0.0, 1.0) as f32;
+            if k.open {
+                (curve.at(p) as f32, half((p - 0.5) * 2.0))
+            } else {
+                (1.0 - curve.at(p) as f32, 1.0 - half(p * 2.0))
+            }
         };
-        let grip = k.handle.as_ref().map_or(0.0, |h| h.eased(self.motion.reduced));
+        let w = PANEL_W * width;
+        let grip = k
+            .handle
+            .as_ref()
+            .map_or(0.0, |h| h.eased(self.motion.reduced));
         let halo = |blur: f32, o: f32| gpui::BoxShadow {
             color: ca(0xFFFFFF, o * grip).into(),
             offset: gpui::point(px(0.0), px(0.0)),
@@ -921,36 +1191,50 @@ impl VoxelBase {
             .children(self.compute_options_block(cx))
             .children(self.compute_command_block(cx))
             .children(self.compute_run_block(cx));
-        let commit = k.settings.current.as_deref().map(compute::short).unwrap_or("");
+        let commit = k.commit();
+        let commit = commit.as_deref().map(compute::short).unwrap_or("");
         Some(
             div()
                 .absolute()
-                .left(px(right - PANEL_W + 16.0 * (1.0 - t)))
+                .left(px(right - w))
                 .top(px(r.y as f32 / s))
-                .w(px(PANEL_W))
+                .w(px(w))
                 .h(px(r.h as f32 / s))
-                .opacity(t)
+                .overflow_hidden()
                 .occlude()
                 .child(
-                    ui::glass(8.0)
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            ui::section_head(
-                                "compute",
-                                Some(ui::mono(format!("ffs {commit}"), 9.0).text_color(c(TEXT_4)).into_any_element()),
+                    ui::glass(8.0).size_full().overflow_hidden().child(
+                        // Laid out at the full width and cut by the moving
+                        // left edge: nothing re-wraps while it moves.
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .w(px(PANEL_W))
+                            .h_full()
+                            .opacity(shown)
+                            .flex()
+                            .flex_col()
+                            .child(
+                                ui::section_head(
+                                    "compute",
+                                    Some(
+                                        ui::mono(format!("ffs {commit}"), 9.0)
+                                            .text_color(c(TEXT_4))
+                                            .into_any_element(),
+                                    ),
+                                )
+                                .flex_none(),
                             )
-                            .flex_none(),
-                        )
-                        .child(
-                            div()
-                                .id("compute-scroll")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .child(body),
-                        ),
+                            .child(
+                                div()
+                                    .id("compute-scroll")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .child(body),
+                            ),
+                    ),
                 )
                 .child(handle)
                 .into_any_element(),
@@ -1084,7 +1368,7 @@ impl VoxelBase {
     }
 
     /// DATA: what the open folder is to ffs (NotBids L0–L4).
-    fn compute_data_block(&self, _cx: &mut Context<Self>) -> Option<Div> {
+    fn compute_data_block(&self, cx: &mut Context<Self>) -> Option<Div> {
         let k = &self.compute;
         let mut out = div().flex().flex_col().child(head("data"));
         let Some(check) = &k.check else {
@@ -1146,19 +1430,223 @@ impl VoxelBase {
             bids::Level::Fits | bids::Level::Fields => {}
         }
         for g in &check.gaps {
-            let what = match g.option {
-                Some(o) => format!("{} · {} -{o}", g.subjects.join(", "), self.ctr("可以在选项里给", "can be given by")),
-                None => g.subjects.join(", "),
-            };
-            out = out.child(row(Some(c(TEXT)), format!("{} · {}", g.field, g.stage), what));
+            out = out.child(self.compute_gap_rows(g, cx));
         }
         Some(out)
+    }
+
+    /// A field some runs lack (NotBids L2): who lacks it, "补上 ›" to give
+    /// it here, and who has been given it (grey). Given, it goes into
+    /// proc.toml's [fill]; the dataset is not touched (03).
+    fn compute_gap_rows(&self, g: &bids::Gap, cx: &mut Context<Self>) -> Div {
+        let k = &self.compute;
+        let field = g.field.to_string();
+        let given = |s: &String| {
+            k.proc
+                .as_ref()
+                .and_then(|p| p.fill.get(s))
+                .and_then(|m| m.get(&field))
+                .cloned()
+        };
+        let missing: Vec<&String> = g.subjects.iter().filter(|s| given(s).is_none()).collect();
+        let can_fill = k.proc.is_some()
+            && compute::proc_toml::FILLED.iter().any(|(f, dest)| {
+                *f == g.field && k.schema.as_ref().is_some_and(|s| s.get(dest).is_some())
+            });
+        let open = k.filling.as_deref() == Some(g.field);
+        let mut out = div().flex().flex_col();
+        if !missing.is_empty() {
+            let who = missing
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let f2 = field.clone();
+            let value = div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(div().child(format!("{who} · {} {}", g.stage, self.ctr("暗", "off"))))
+                .when(can_fill && !open, |d| {
+                    d.child(
+                        link(
+                            format!("compute-fill-{field}"),
+                            self.ctr("补上 ›", "Give it ›"),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                this.compute.filling = Some(f2.clone());
+                                this.compute.fill_all = false;
+                                this.compute_begin_edit(Edit::Fill(f2.clone()));
+                                cx.notify();
+                            },
+                        )),
+                    )
+                });
+            out = out.child(row(Some(c(TEXT)), g.field, value));
+        }
+        if open && !missing.is_empty() {
+            let (why_zh, why_en, unit) = match g.field {
+                "SliceTiming" => (
+                    "01 层时校正要它：每层的采集时间（秒），按层的顺序，空格分开。", // i18n: pair
+                    "Stage 01 needs it: each slice's acquisition time (s), in slice order, space-separated.",
+                    "s",
+                ),
+                "TotalReadoutTime" => (
+                    "04 畸变校正要它。可以从扫描参数算：有效回波间隔 × (相位编码步数 − 1)。", // i18n: pair
+                    "Stage 04 needs it. From the scan: effective echo spacing × (phase-encoding steps − 1).",
+                    "s",
+                ),
+                _ => (
+                    "04 要知道哪一对场图方向相反：写功能像的相位编码方向标签（如 AP）。", // i18n: pair
+                    "Stage 04 pairs the opposite fieldmaps: the BOLD runs' phase-encoding label (e.g. AP).",
+                    "",
+                ),
+            };
+            let editing = matches!(&k.editing, Some((Edit::Fill(f), _)) if *f == field);
+            let text = if editing {
+                k.editing
+                    .as_ref()
+                    .map(|(_, t)| self.with_caret(t))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let f3 = field.clone();
+            let first = missing[0].clone();
+            let all = k.fill_all;
+            let n = missing.len();
+            out = out.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .pl(px(16.0))
+                    .pb(px(6.0))
+                    .child(
+                        ui::prose(self.ctr(why_zh, why_en))
+                            .text_size(px(10.0))
+                            .text_color(c(TEXT_3)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                ui::hit(SharedId(format!("compute-fill-field-{field}")))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h(px(22.0))
+                                    .px(px(8.0))
+                                    .py(px(3.0))
+                                    .rounded(px(4.0))
+                                    .border_1()
+                                    .border_color(line(if editing { 0.32 } else { 0.12 }))
+                                    .cursor_text()
+                                    .font_family(ui::MONO)
+                                    .text_size(px(10.0))
+                                    .text_color(c(TEXT))
+                                    .child(text)
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.compute_begin_edit(Edit::Fill(f3.clone()));
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                ui::mono(format!("{unit} ↵"), 9.0)
+                                    .flex_none()
+                                    .text_color(c(TEXT_4)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(12.0))
+                            .child(
+                                word(
+                                    format!("compute-fill-one-{field}"),
+                                    &format!("{} {first}", self.ctr("只补", "only")),
+                                    !all,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.compute.fill_all = false;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .when(n > 1, |d| {
+                                d.child(
+                                    word(
+                                        format!("compute-fill-all-{field}"),
+                                        &format!(
+                                            "{} ({n})",
+                                            self.ctr("所有缺它的被试", "every subject lacking it")
+                                        ),
+                                        all,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _: &ClickEvent, _, cx| {
+                                            this.compute.fill_all = true;
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            }),
+                    ),
+            );
+        }
+        let filled: Vec<(String, String)> = g
+            .subjects
+            .iter()
+            .filter_map(|s| given(s).map(|f| (s.clone(), short_value(&f.value))))
+            .collect();
+        for (sub, v) in filled {
+            out = out.child(row(
+                Some(c(TEXT_4)),
+                if missing.is_empty() {
+                    g.field.to_string()
+                } else {
+                    String::new()
+                },
+                format!("{sub} · {} {v}", self.ctr("你填的", "given")),
+            ));
+        }
+        out
     }
 
     /// Where the installed ffs stands against proc.toml (Toml 04 / 05).
     fn compute_version_block(&self, cx: &mut Context<Self>) -> Option<Div> {
         let k = &self.compute;
-        let (Some(p), Some(s)) = (&k.proc, &k.schema) else { return None };
+        // Running at the file's version: say so, with the way back.
+        if let (Some(pin), Some(cur)) = (k.pinned.as_deref(), k.settings.current.as_deref()) {
+            let what = format!(
+                "{} {}",
+                self.ctr(
+                    "按文件里的版本跑，只对这个文件夹；装着的仍是",
+                    "Running at the file's version, for this folder only; installed is still"
+                ),
+                compute::short(cur)
+            );
+            let back = link(
+                "compute-unpin".into(),
+                self.ctr("回到装着的版本 ›", "Back to the installed one ›"),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.compute_unpin(cx);
+                cx.notify();
+            }));
+            return Some(div().flex().flex_col().child(row(
+                Some(c(TEXT)),
+                format!("ffs {}", compute::short(pin)),
+                div().flex().flex_col().gap(px(4.0)).child(what).child(back),
+            )));
+        }
+        let (Some(p), Some(s)) = (&k.proc, &k.schema) else {
+            return None;
+        };
         if p.ffs.commit.is_empty() {
             return None;
         }
@@ -1182,7 +1670,15 @@ impl VoxelBase {
                     self.ctr("这些默认值变了，同一份设置会得到不同的处理", "These defaults changed: the same file now means other processing"),
                 ));
                 for (name, a, b) in d {
-                    out = out.child(row(None, name.clone(), format!("{} → {}", json_text(a), json_text(b))));
+                    out = out.child(self.compute_upgrade_row(
+                        name,
+                        format!("{} → {}", json_text(a), json_text(b)),
+                        [
+                            (self.ctr("保持旧值", "keep old"), true),
+                            (self.ctr("用新默认", "take new"), false),
+                        ],
+                        cx,
+                    ));
                 }
             }
             Version::Removed(gone) => {
@@ -1192,7 +1688,12 @@ impl VoxelBase {
                     self.ctr("这些选项在装着的 ffs 里没有了，先选一条路再跑", "These options are gone in the installed ffs; choose a way before running"),
                 ));
                 for name in gone {
-                    out = out.child(row(None, name.clone(), self.ctr("已删除", "removed")));
+                    out = out.child(self.compute_upgrade_row(
+                        name,
+                        self.ctr("已删除", "removed").to_string(),
+                        [(self.ctr("丢掉", "drop it"), true), ("", false)],
+                        cx,
+                    ));
                 }
             }
         }
@@ -1210,14 +1711,67 @@ impl VoxelBase {
                         }),
                     ),
                 )
-                .child(link("compute-upgrade".into(), self.ctr("升级到装着的版本", "Upgrade to the installed one")).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.compute_upgrade();
-                        cx.notify();
-                    }),
-                )),
+                .child({
+                    // Only once every line has its answer (Toml 05: no
+                    // default walks it for you).
+                    let names: Vec<&String> = match &v {
+                        Version::Defaults(d) => d.iter().map(|(n, _, _)| n).collect(),
+                        Version::Removed(g) => g.iter().collect(),
+                        _ => vec![],
+                    };
+                    let ready = names.iter().all(|n| match &v {
+                        Version::Removed(_) => k.upgrade_pick.get(*n) == Some(&true),
+                        _ => k.upgrade_pick.contains_key(*n),
+                    });
+                    let l = link(
+                        "compute-upgrade".into(),
+                        self.ctr("升级到装着的版本", "Upgrade to the installed one"),
+                    );
+                    if ready {
+                        l.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.compute_upgrade();
+                            cx.notify();
+                        }))
+                    } else {
+                        l.opacity(0.35).cursor_default()
+                    }
+                }),
         );
         Some(out)
+    }
+
+    /// One line of an upgrade (Toml 05): the option, what changes, and the
+    /// answers to choose from (an empty one is not drawn).
+    fn compute_upgrade_row(
+        &self,
+        name: &str,
+        what: String,
+        answers: [(&str, bool); 2],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let picked = self.compute.upgrade_pick.get(name).copied();
+        let words = answers
+            .into_iter()
+            .filter(|(t, _)| !t.is_empty())
+            .map(|(t, keep)| {
+                let n = name.to_string();
+                word(format!("compute-up-{name}-{keep}"), t, picked == Some(keep)).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.compute.upgrade_pick.insert(n.clone(), keep);
+                        cx.notify();
+                    }),
+                )
+            });
+        row(
+            Some(c(if picked.is_some() { TEXT_4 } else { TEXT })),
+            name.to_string(),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(what)
+                .child(div().flex().gap(px(12.0)).children(words)),
+        )
     }
 
     fn compute_recipe_block(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -1249,12 +1803,12 @@ impl VoxelBase {
         if k.proc.is_none() || check.subjects.is_empty() {
             return None;
         }
-        let cur_commit = k.settings.current.clone().unwrap_or_default();
+        let cur_commit = k.commit().unwrap_or_default();
         let running = k.running.as_ref();
         let picks: Vec<(&'static str, &'static str, u8)> = vec![
-            ("未做", "Not done", 0),
-            ("全部", "All", 1),
-            ("清空", "None", 2),
+            ("未做", "Not done", 0), // i18n: pair
+            ("全部", "All", 1), // i18n: pair
+            ("清空", "None", 2), // i18n: pair
         ];
         let mut groups: BTreeSet<String> = BTreeSet::new();
         for s in &check.subjects {
@@ -1302,6 +1856,7 @@ impl VoxelBase {
                     cx.notify();
                 }))
             }));
+        let left = self.current_subject().map(|k| format!("sub-{k}"));
         let rows = check.subjects.iter().map(|s| {
             let name = s.name.clone();
             let can = check.runnable(&s.name);
@@ -1320,10 +1875,20 @@ impl VoxelBase {
             } else if s.runs == 0 {
                 (self.ctr("没有功能像", "NO FUNC").to_string(), TEXT_4)
             } else if let Some(r) = rec {
+                let changed = k
+                    .proc
+                    .as_ref()
+                    .zip(k.schema.as_ref())
+                    .is_some_and(|(p, sc)| r.settings_changed(p, &s.name, sc));
                 match r.status {
-                    run::Status::Done if r.commit != cur_commit => {
-                        (format!("DONE · {}", self.ctr("旧版本", "older ffs")), TEXT_3)
-                    }
+                    run::Status::Done if r.commit != cur_commit => (
+                        format!("DONE · {}", self.ctr("旧版本", "older ffs")),
+                        TEXT_3,
+                    ),
+                    run::Status::Done if changed => (
+                        format!("DONE · {}", self.ctr("设置改过", "settings changed")),
+                        TEXT_3,
+                    ),
                     run::Status::Done => (format!("DONE · {}", clock_text(r.secs)), TEXT_3),
                     run::Status::Failed => ("FAILED".into(), TEXT),
                     run::Status::Stopped => ("STOPPED".into(), TEXT_3),
@@ -1333,6 +1898,8 @@ impl VoxelBase {
             };
             let failed = rec.filter(|r| r.status == run::Status::Failed && now.is_none());
             let external = run::external_change(&check.root, &s.name).is_some();
+            // Its own values, unlike everyone's (Autoproc: a white dot).
+            let own = k.proc.as_ref().map_or(0, |p| p.own_count(&s.name));
             let mark: Div = if now.is_some() {
                 ui::dot(c(TEXT), 6.0).opacity(if self.motion.reduced { 1.0 } else { breath() })
             } else if failed.is_some() {
@@ -1342,46 +1909,108 @@ impl VoxelBase {
             } else {
                 div().size(px(6.0)).rounded(px(3.0)).border_1().border_color(line(if can { 0.4 } else { 0.12 }))
             };
+            let here = left.as_deref() == Some(s.name.as_str());
+            let opened = k.opened_sub.as_deref() == Some(s.name.as_str()) && rec.is_some();
+            let (n1, n2, n3) = (name.clone(), name.clone(), name.clone());
             div()
                 .flex()
                 .flex_col()
                 .child(
-                    ui::hit(SharedId(format!("compute-sub-{}", s.name)))
+                    div()
                         .h(px(24.0))
                         .flex()
                         .items_center()
-                        .gap(px(10.0))
-                        .px(px(4.0))
-                        .rounded(px(4.0))
-                        .when(can, |d| d.cursor_pointer().hover(|h| h.bg(line(0.04))))
-                        .child(div().w(px(6.0)).flex_none().child(mark))
+                        .gap(px(4.0))
+                        // The dot chooses; ⇧ chooses the run from the last
+                        // one (Subjects 01).
                         .child(
-                            ui::mono(s.name.clone(), 10.0)
+                            ui::hit(SharedId(format!("compute-sub-{}", s.name)))
+                                .w(px(20.0))
+                                .h_full()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.0))
+                                .when(can && running.is_none(), |d| {
+                                    d.cursor_pointer().hover(|h| h.bg(line(0.06))).on_click(
+                                        cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                                            this.compute_toggle_subject(&n1, ev.modifiers().shift);
+                                            cx.notify();
+                                        }),
+                                    )
+                                })
+                                .child(mark),
+                        )
+                        // The name shows the subject on the left, the
+                        // choice unchanged (L2).
+                        .child(
+                            ui::hit(SharedId(format!("compute-sub-name-{}", s.name)))
                                 .w(px(96.0))
                                 .flex_none()
-                                .text_color(c(if !can { TEXT_4 } else if on { TEXT } else { TEXT_2 })),
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .px(px(2.0))
+                                .rounded(px(3.0))
+                                .cursor_pointer()
+                                .hover(|h| h.bg(line(0.06)))
+                                .child(ui::mono(s.name.clone(), 10.0).text_color(c(if !can {
+                                    TEXT_4
+                                } else if on || here {
+                                    TEXT
+                                } else {
+                                    TEXT_2
+                                })))
+                                .when(own > 0, |d| d.child(ui::dot(c(TEXT), 4.0)))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.compute_show_subject(&n2, cx);
+                                })),
                         )
-                        .child(ui::mono(state, 9.0).text_color(c(colour)))
+                        .child(
+                            ui::hit(SharedId(format!("compute-sub-state-{}", s.name)))
+                                .flex()
+                                .items_center()
+                                .px(px(2.0))
+                                .rounded(px(3.0))
+                                .when(rec.is_some() && now.is_none(), |d| {
+                                    d.cursor_pointer().hover(|h| h.bg(line(0.06))).on_click(
+                                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                            let again = this.compute.opened_sub.as_deref()
+                                                == Some(n3.as_str());
+                                            this.compute.opened_sub = (!again).then(|| n3.clone());
+                                            this.compute_show_subject(&n3, cx);
+                                        }),
+                                    )
+                                })
+                                .child(ui::mono(state, 9.0).text_color(c(colour))),
+                        )
                         .child(div().flex_1())
                         .when(external, |d| {
                             d.child(ui::dot(c(TEXT), 4.0)).child(ui::mono(self.ctr("脚本外部改过", "SCRIPT EDITED"), 8.0).text_color(c(TEXT_3)))
                         })
-                        .when(can && running.is_none(), |d| {
-                            d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.compute_toggle_subject(&name);
-                                cx.notify();
-                            }))
+                        .when(here, |d| {
+                            d.child(ui::mono("LEFT", 8.0).text_color(c(TEXT_4)).pr(px(4.0)))
                         }),
                 )
-                .children(failed.and_then(|r| r.error.clone()).map(|e| {
-                    div()
-                        .pl(px(20.0))
-                        .pb(px(4.0))
-                        .font_family(ui::MONO)
-                        .text_size(px(9.0))
-                        .text_color(c(TEXT_2))
-                        .child(e)
-                }))
+                .children(
+                    failed
+                        .filter(|_| !opened)
+                        .and_then(|r| r.error.clone())
+                        .map(|e| {
+                            div()
+                                .pl(px(24.0))
+                                .pb(px(4.0))
+                                .font_family(ui::MONO)
+                                .text_size(px(9.0))
+                                .text_color(c(TEXT_2))
+                                .child(e)
+                        }),
+                )
+                .children(
+                    rec.filter(|_| opened)
+                        .map(|r| self.compute_record_rows(&s.name, r, cx)),
+                )
         });
         let n = k.selected.len();
         Some(
@@ -1400,6 +2029,77 @@ impl VoxelBase {
                 .child(quick)
                 .child(div().flex().flex_col().children(rows)),
         )
+    }
+
+    /// A subject's last run, open under its row (Subjects L5, Autoproc
+    /// 03): each stage and its time, the error verbatim, its own values.
+    fn compute_record_rows(&self, name: &str, r: &run::Record, cx: &mut Context<Self>) -> Div {
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .pl(px(24.0))
+            .pb(px(6.0))
+            .gap(px(1.0));
+        for st in &r.stages {
+            out = out.child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.0))
+                    .child(
+                        ui::mono(st.stage.clone(), 9.0)
+                            .w(px(64.0))
+                            .flex_none()
+                            .text_color(c(TEXT_3)),
+                    )
+                    .child(
+                        ui::mono(st.label.clone(), 9.0)
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(c(TEXT_2)),
+                    )
+                    .child(
+                        ui::mono(clock_text(st.secs), 9.0)
+                            .flex_none()
+                            .text_color(c(TEXT_4)),
+                    ),
+            );
+        }
+        if let Some(e) = &r.error {
+            out = out.child(
+                div()
+                    .pt(px(2.0))
+                    .font_family(ui::MONO)
+                    .text_size(px(9.0))
+                    .text_color(c(TEXT_2))
+                    .child(e.clone()),
+            );
+        }
+        if let Some(p) = &self.compute.proc {
+            for (key, v) in p.own(name) {
+                let (sub, k2) = (name.to_string(), key.clone());
+                out = out.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .h(px(20.0))
+                        .child(ui::dot(c(TEXT), 4.0))
+                        .child(ui::mono(key.clone(), 9.0).text_color(c(TEXT_2)))
+                        .child(ui::mono(v, 9.0).flex_1().min_w_0().text_color(c(TEXT)))
+                        .child(link(format!("compute-own-off-{name}-{key}"), "×").on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                if let Some(p) = this.compute.proc.as_mut() {
+                                    p.clear_own(&sub, &k2);
+                                }
+                                this.compute_save_proc();
+                                cx.notify();
+                            }),
+                        )),
+                );
+            }
+        }
+        out
     }
 
     /// OPTIONS, drawn from the installed ffs's table (Latest 01): groups
@@ -1815,7 +2515,11 @@ impl VoxelBase {
                 "On. Compute is in the column's COMPUTE tab and ⌘K.",
             );
             match &size {
-                Some(sz) => format!("{base}{} {sz}。", self.tr("计算环境占用", "The compute environment takes")),
+                Some(sz) => format!(
+                    "{base}{} {sz}{}",
+                    self.tr("计算环境占用", "The compute environment takes"),
+                    self.tr("。", ".")
+                ),
                 None => base.to_string(),
             }
         } else {

@@ -1,13 +1,18 @@
 """VoxelBase's bridge to fastfuncstuff (ffs).
 
 Written next to the compute environment by VoxelBase and run with that
-environment's Python. One request per process: the first argument names it,
-a JSON document comes in on stdin when the request needs one, and one JSON
-document goes out on stdout. Nothing here changes ffs: it only reads its
-argument parser, its recipes and its own install record.
+environment's Python. Two ways to call it:
+
+  vb_worker.py serve        stays up: one JSON request per line on stdin
+                            ({"request": ..., "input": ...}), one JSON answer
+                            per line on stdout; ffs is imported once
+  vb_worker.py <request>    one request, its input as JSON on stdin
+
+Nothing here changes ffs: it only reads its argument parser, its recipes and
+its own install record.
 
   schema   the ffs_autoproc option table, the recipes and the installed commit
-  parse    a command line (JSON list on stdin) -> the options it sets
+  parse    a command line (a JSON list) -> the options it sets
 """
 
 import argparse
@@ -97,8 +102,7 @@ def schema():
     }
 
 
-def parse():
-    argv = json.load(sys.stdin)
+def parse(argv):
     p = _parser()
     for a in p._actions:
         a.required = False
@@ -120,17 +124,41 @@ def parse():
     return {"values": given, "unknown": unknown}
 
 
+def answer(req, given):
+    try:
+        if req == "schema":
+            return schema()
+        if req == "parse":
+            return parse(given)
+        return {"error": f"unknown request {req}"}
+    except Exception as exc:  # noqa: BLE001 - the caller shows it verbatim
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def serve():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+            out = answer(msg.get("request"), msg.get("input"))
+        except Exception as exc:  # noqa: BLE001
+            out = {"error": f"{type(exc).__name__}: {exc}"}
+        sys.stdout.write(json.dumps(out) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
 def main():
     if len(sys.argv) < 2:
         print(json.dumps({"error": "no request"}))
         return 2
     req = sys.argv[1]
-    try:
-        out = {"schema": schema, "parse": parse}[req]()
-    except KeyError:
-        out = {"error": f"unknown request {req}"}
-    except Exception as exc:  # noqa: BLE001 - the caller shows it verbatim
-        out = {"error": f"{type(exc).__name__}: {exc}"}
+    if req == "serve":
+        return serve()
+    raw = sys.stdin.read()
+    out = answer(req, json.loads(raw) if raw.strip() else None)
     json.dump(out, sys.stdout)
     return 0 if "error" not in out else 1
 

@@ -204,7 +204,13 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
             // Scrolled out at the top or bottom of the scroll area
             // (sideways is never on purpose).
             let view = c.b.intersect(&win);
-            c.b.contains(&p.m, 1.0)
+            // Wholly past the area's top or bottom edge (a long page
+            // scrolled, or not yet): out of view on purpose too.
+            let seen = view.intersect(&c.m);
+            let gone = p.b.x >= c.b.x - TOL
+                && p.b.right() <= c.b.right() + TOL
+                && (p.b.bottom() > seen.bottom() - 1.0 || p.b.y < seen.y + 1.0);
+            gone || c.b.contains(&p.m, 1.0)
                 && ((p.m.y - view.y).abs() < 1.0 || (p.m.bottom() - view.bottom()).abs() < 1.0)
                 && p.b.x >= p.m.x - TOL
                 && p.b.right() <= p.m.right() + TOL
@@ -793,6 +799,13 @@ impl App {
     fn double_click(&self, x: f32, y: f32) {
         self.move_to(x, y);
         self.xdotool(&["click", "--repeat", "2", "--delay", "60", "1"]);
+    }
+
+    /// `n` wheel steps up over (x, y).
+    fn wheel_up(&self, x: f32, y: f32, n: u32) {
+        self.move_to(x, y);
+        let n = n.to_string();
+        self.xdotool(&["click", "--repeat", &n, "--delay", "20", "4"]);
     }
 
     /// `n` wheel steps down over (x, y).
@@ -2543,7 +2556,7 @@ fn a_bids_folder_and_a_4d_run() {
         // What is laid on (board "Implicit"): the segmentation outlined,
         // hidden, filled; the runs' coverage on, then off.
         for id in LAID {
-            let Some(b) = app.settle().button(id).map(|p| p.b) else {
+            let Some(b) = into_view(&app, id).button(id).map(|p| p.b) else {
                 problems.push(format!("{ctx}: no {id}"));
                 continue;
             };
@@ -2557,7 +2570,11 @@ fn a_bids_folder_and_a_4d_run() {
         // InstaCorr on the anatomy (board InstaCorr): the CORR row lays the
         // run on; the layer card has a SEED row, the LAYERS page RUN, SEED
         // R, CLEAN and ALIGN; × takes it off and unloads it.
-        if let Some(b) = app.settle().button("laid-corr").map(|p| p.b) {
+        // CORR sits at the foot of LAYERS (FilesOnly 05).
+        if let Some(b) = into_view(&app, "laid-corr")
+            .button("laid-corr")
+            .map(|p| p.b)
+        {
             let (x, y) = b.centre();
             app.after(|a| a.click(x, y));
             let mut laid = false;
@@ -2573,18 +2590,26 @@ fn a_bids_folder_and_a_4d_run() {
             }
             let d = app.settle();
             problems.extend(lint(&d, &format!("{ctx} · instacorr")));
+            // The card opens LAYERS; already open, it stays as it is.
             if let Some(b) = d.button("layer-card").map(|p| p.b) {
                 let (x, y) = b.centre();
-                let page = app.after(|a| {
-                    a.click(x, y);
-                    a.rest();
-                });
+                let page = if d.button("corr-radius-0").is_some() {
+                    d
+                } else {
+                    app.after(|a| {
+                        a.click(x, y);
+                        a.rest();
+                    })
+                };
                 if page.button("corr-radius-0").is_none() {
                     problems.push(format!("{ctx}: no SEED R on the LAYERS page"));
                 }
                 problems.extend(lint(&page, &format!("{ctx} · instacorr settings")));
             }
-            if let Some(b) = app.settle().button("laid-corr").map(|p| p.b) {
+            if let Some(b) = into_view(&app, "laid-corr")
+                .button("laid-corr")
+                .map(|p| p.b)
+            {
                 let (x, y) = b.centre();
                 let off = app.after(|a| {
                     a.click(x, y);
@@ -3429,6 +3454,14 @@ fn motion_traces() {
         &[("cadence", "p")],
     ));
     problems.extend(golden_trace("cadence", &trace_text(&cadence)));
+    // SAVE goes quiet a quarter beat after the ripple leaves it (SaveKeep
+    // 07′ A, save.state); the file's dot blooms white meanwhile.
+    problems.extend(trace_rules(
+        "save.state",
+        &cadence,
+        m::SAVE_STATE.beats + 0.25,
+        &[("save-state", "p")],
+    ));
     // The next file: the old name leaves the header, then the new one
     // arrives on the beat after (crumb.leave, then ARRIVE). Opening runs
     // on real time; the shell clock stands still while it reads.
@@ -3513,6 +3546,56 @@ fn motion_traces() {
             problems.extend(golden_trace("wordmark.idle", &trace_text(&idle[a..])));
         }
         None => problems.push("wordmark.idle: the wordmark never rearranged itself".into()),
+    }
+    // The +N list (SaveKeep 04 A): an edit here, then back to the file
+    // before; the edit stays with its file and SAVE shows +1. The list
+    // grows open (save.more), “save all” writes it and the list folds
+    // on its stiffer spring.
+    let d = t.app.settle();
+    if let Some(b) = d.of("Panel").find(|p| p.id == "frame-0").map(|p| p.b) {
+        t.app.key("b");
+        t.app.click(b.x + b.w * 0.5, b.y + b.h * 0.55);
+        t.app.key("v");
+        t.app.settle();
+        t.app.key("ctrl+Up");
+        let t0 = Instant::now();
+        let mut more = None;
+        while t0.elapsed() < Duration::from_secs(8) {
+            t.step(0.0);
+            if let Some(b) = t.app.settle().button("save-more").map(|p| p.b) {
+                more = Some(b);
+                break;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        match more {
+            Some(b) => {
+                t.run((m::ARRIVE.beats * 16.0) as usize);
+                let (x, y) = b.centre();
+                scene("save.more", &|a: &App| a.click(x, y), &m::SAVE_MORE, &[("save-more", "p")], 4);
+                match t.app.settle().button("save-all").map(|p| p.b) {
+                    Some(s) => {
+                        let (x, y) = s.centre();
+                        t.app.click(x, y);
+                        t.app.settle();
+                        let close = t.run((m::SAVE_MORE.beats * 16.0) as usize + 4);
+                        problems.extend(trace_rules(
+                            "save.more.close",
+                            &close,
+                            m::SAVE_MORE.beats * 0.6,
+                            &[("save-more", "p")],
+                        ));
+                        problems.extend(golden_trace("save.more.close", &trace_text(&close)));
+                    }
+                    None => problems.push("save.more: no “save all” in the list".into()),
+                }
+            }
+            None => problems.push("save.more: no +1 beside SAVE after leaving an edited file".into()),
+        }
+        park(&t.app);
+        t.app.settle();
+    } else {
+        problems.push("save.more: no first pane to paint on".into());
     }
     // Back to the start screen from the workspace menu.
     let d = t.app.settle();
@@ -3895,6 +3978,33 @@ fn open_navigator(app: &App) -> Dump {
                 break;
             }
             d = app.after(|a| a.rest());
+        }
+    }
+    d
+}
+
+/// Wheel the inspector until button `id` is inside the window (a long
+/// LAYERS page scrolls), down or up; the dump after.
+fn into_view(app: &App, id: &str) -> Dump {
+    let mut d = app.settle();
+    for _ in 0..6 {
+        let Some(b) = d.button(id).map(|p| p.b) else {
+            return d;
+        };
+        let h = app.size.1 as f32;
+        let (x, _) = b.centre();
+        if b.bottom() > h - 40.0 {
+            d = app.after(|a| {
+                a.wheel_down(x, h - 200.0, 5);
+                a.rest();
+            });
+        } else if b.y < 60.0 {
+            d = app.after(|a| {
+                a.wheel_up(x, 300.0, 5);
+                a.rest();
+            });
+        } else {
+            return d;
         }
     }
     d

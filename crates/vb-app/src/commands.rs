@@ -9,6 +9,10 @@ use crate::quick::QuickAction;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellCmd {
     Save,
+    /// Every file with unsaved edits (board SaveKeep 04 A).
+    SaveAll,
+    /// SAVE under another name, typed in place (SaveKeep 03′).
+    SaveAs,
     OpenFile,
     OpenFolder,
     /// Another folder beside the open ones (board Folders 01 A).
@@ -86,6 +90,9 @@ pub enum ShellCmd {
     ImageUnder,
     /// The region pointer latched on or off (board Pointer 06″ A).
     Pointer,
+    /// The atlas region at the crosshair copied into the user's
+    /// segmentation as a new label (board Pointer 05′).
+    CopyRegion,
     /// The compute window open or closed (board ComputeOpen).
     ToggleCompute,
     /// Paste an ffs_autoproc command into PROC (board ComputeToml 03).
@@ -440,6 +447,14 @@ pub fn all() -> Vec<Command> {
             "⌥⌥",
         ),
         c(
+            s(S::CopyRegion),
+            "EDIT",
+            "把这个区复制到我的分割",
+            "Copy this region to my segmentation",
+            "copy region atlas segmentation label new from",
+            "",
+        ),
+        c(
             s(S::InstaCorrRun),
             "LAYERS",
             "InstaCorr · 换一个功能像",
@@ -672,6 +687,22 @@ pub fn all() -> Vec<Command> {
             ";",
         ),
         c(s(S::Save), "FILE", "保存", "Save", "save write", "⌘S"),
+        c(
+            s(S::SaveAll),
+            "FILE",
+            "全存",
+            "Save all",
+            "save all files write",
+            "⌥⌘S",
+        ),
+        c(
+            s(S::SaveAs),
+            "FILE",
+            "换个名字存",
+            "Save as…",
+            "save as rename name",
+            "⇧⌘S",
+        ),
         c(
             s(S::OpenFile),
             "FILE",

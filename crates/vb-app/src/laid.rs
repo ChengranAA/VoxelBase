@@ -110,15 +110,67 @@ pub struct Laid {
     /// The threshold's details open on the LAYERS page (ThreshMore R3).
     #[serde(skip_serializing_if = "is_default")]
     pub more: bool,
+    /// The workspace's blocks in order, each its base and what is laid on
+    /// it (board BrowseKeep 03 A: one file may be the base of two). Read
+    /// from `desk` and `items` when a folder has only those.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<Block>,
+    /// WORKSPACE folded to its title line (BrowseKeep 06 A).
+    #[serde(skip_serializing_if = "is_default")]
+    pub folded: bool,
+    /// Which block had the focus, by its place in `blocks`; None: the
+    /// browse slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<usize>,
+}
+
+impl Laid {
+    /// The blocks, from `blocks` or, for a folder written before them,
+    /// from `desk` and `items`.
+    pub fn blocks(&self) -> Vec<Block> {
+        if !self.blocks.is_empty() {
+            return self.blocks.clone();
+        }
+        self.desk
+            .iter()
+            .map(|p| Block {
+                base: p.clone(),
+                items: self.items.get(p).cloned().unwrap_or_default(),
+            })
+            .collect()
+    }
+}
+
+/// One block of the workspace (BrowseKeep 03 A).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Block {
+    pub base: PathBuf,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Item>,
 }
 
 /// A file laid on a block's base (FilesOnly R5).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     pub path: PathBuf,
     /// Its eye is closed (an old base stays this way, 02 A).
     #[serde(default, skip_serializing_if = "is_default")]
     pub off: bool,
+    /// How it looks in this block, when not as it opens (BrowseKeep 03 A:
+    /// two blocks may show one file two ways). None: the folder's look
+    /// for the file, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<crate::overlays::Look>,
+}
+
+impl Item {
+    pub fn new(path: PathBuf, off: bool) -> Self {
+        Item {
+            path,
+            off,
+            look: None,
+        }
+    }
 }
 
 /// A folder not opened for this long forgets where it was: the last file,
@@ -136,6 +188,8 @@ impl Laid {
         self.last = None;
         self.desk.clear();
         self.items.clear();
+        self.blocks.clear();
+        self.focus = None;
         self.view3d = None;
         self.corr = None;
         self.drawer = false;
@@ -409,10 +463,19 @@ mod tests {
             .into(),
             items: [(
                 PathBuf::from("/data/a/sub-01_T1w.nii.gz"),
-                vec![Item { path: "/data/a/zstat1.nii.gz".into(), off: false }],
+                vec![Item::new("/data/a/zstat1.nii.gz".into(), false)],
             )]
             .into(),
             more: true,
+            blocks: vec![Block {
+                base: "/data/a/sub-01_T1w.nii.gz".into(),
+                items: vec![Item {
+                    look: Some(crate::overlays::Look::default()),
+                    ..Item::new("/data/a/zstat1.nii.gz".into(), true)
+                }],
+            }],
+            folded: true,
+            focus: Some(0),
         };
         let time = Laid {
             drawer: true,
@@ -481,5 +544,41 @@ mod tests {
         m.forget(&file, a).unwrap();
         assert_eq!(Memory::load_at(&file, 0).get(a), Laid::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blocks_are_read_from_a_folder_written_before_them() {
+        let (a, b) = (PathBuf::from("/d/a.nii"), PathBuf::from("/d/b.nii"));
+        let item = Item::new(PathBuf::from("/d/z.nii"), false);
+        let old = Laid {
+            desk: vec![a.clone(), b.clone()],
+            items: [(b.clone(), vec![item.clone()])].into_iter().collect(),
+            ..Laid::default()
+        };
+        assert_eq!(
+            old.blocks(),
+            vec![
+                Block {
+                    base: a.clone(),
+                    items: Vec::new()
+                },
+                Block {
+                    base: b,
+                    items: vec![item]
+                }
+            ]
+        );
+        // Written as blocks, the same file may be two of them.
+        let new = Laid {
+            blocks: vec![
+                Block {
+                    base: a.clone(),
+                    items: Vec::new()
+                };
+                2
+            ],
+            ..Laid::default()
+        };
+        assert_eq!(new.blocks().len(), 2);
     }
 }

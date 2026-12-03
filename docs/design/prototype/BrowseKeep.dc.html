@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Browse and keep</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.num{font-family:'Doto',monospace;font-weight:700;font-size:22px}
+.side{display:flex;flex-direction:column;gap:8px}
+.side .t{font-size:15px}
+.side .p{font-size:12px;line-height:1.55;color:#9B9D9D}
+.note{font-size:12px;line-height:1.6;color:#B1B3B3}
+.t2{display:block;font-size:14px;margin-bottom:10px}
+.pan{position:relative;border-radius:8px;background:#1A1A1A;border:1px solid rgba(255,255,255,0.10);box-sizing:border-box;padding:12px 14px 14px}
+.row{display:flex;gap:10px;align-items:flex-start}
+.blk{width:73px;display:flex;flex-direction:column;gap:4px}
+.blk .mk{position:relative;height:41px;border-radius:4px;box-sizing:border-box;border:1px solid rgba(255,255,255,0.10);background-color:rgba(255,255,255,0.03);background-image:radial-gradient(circle,rgba(255,255,255,0.55) 1px,transparent 1.3px);background-size:5px 5px;background-position:1px 1px}
+.blk.br .mk{border:1px dashed rgba(244,244,244,0.45);background-image:none;background-color:transparent;display:flex;align-items:center;justify-content:center}
+.blk .bl{font-size:10px;color:#9B9D9D}
+.blk.fo .mk{border-color:rgba(244,244,244,0.9)}
+.blk.sel .mk{transform:translateY(-3px);box-shadow:0 6px 14px rgba(0,0,0,0.6)}
+.blk.dim{opacity:0.4}
+.blk .rd{position:absolute;right:-3px;top:-3px;width:6px;height:6px;border-radius:50%;background:#C8102E}
+.blk .nm{font-size:10px;color:#F4F4F4;white-space:nowrap;overflow:hidden}
+.blk .sb{font-size:9px;color:#858787;min-height:12px}
+.plus{width:24px;height:41px;border-radius:4px;border:1px solid rgba(255,255,255,0.12);display:flex;align-items:center;justify-content:center;color:#B1B3B3;font-size:13px}
+.slot{width:73px;height:41px;border-radius:4px;border:1px dashed rgba(244,244,244,0.25)}
+.tr{display:flex;justify-content:space-between;height:22px;align-items:center;font-size:11px;color:#B1B3B3;padding:0 6px;border-radius:4px}
+.tr.on{background:rgba(255,255,255,0.07);color:#F4F4F4}
+.tk{font-family:'Geist Mono',monospace;font-size:9px;color:#858787}
+.flow{display:flex;align-items:center;gap:16px;margin-bottom:10px}
+.arr{display:flex;flex-direction:column;align-items:center;gap:4px;width:110px;color:#858787}
+.prob{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px}
+.pk{font-size:11px;color:#C8102E;padding-top:2px}
+.tc{padding:9px 0;border-top:1px solid rgba(255,255,255,0.08)}
+.ask{display:grid;grid-template-columns:28px 160px minmax(0,1fr);gap:12px;font-size:13px;line-height:1.6;padding:10px 0;border-top:1px solid rgba(255,255,255,0.08)}
+</style>
+</helmet>
+<div style="width: 1440px; height: {{H}}px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 64px">
+<header style="display: flex; gap: 48px; align-items: flex-end">
+<div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+<span class="mono" style="font-size: 11px; color: #9B9D9D">BROWSE · KEEP · 浏览和工作区分开 · 定稿 ① A ② C ③ A ④ ⑤ A</span>
+<span style="font-size: 30px; line-height: 1.35; max-width: 860px">看一眼和放进工作区是两件事。现在点一下文件，工作区就变了。</span>
+</div>
+<div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+<span class="cap">WHY · 由来</span>
+<span>用户 2026-12-03：“现在的这个工作区的逻辑不是太好，就是这个浏览和加入工作区没有做区别。比如我现在在浏览想创建工作区，或者比如说同一个文件我想创建多次，有很多使用上的不通。”</span>
+<span>现在的规则：点文件 = 当前那块换底（FilesOnly 02 A）；只打开过的块是“预览”，再开别的就被换掉（Workspace R2）；块按文件路径认。</span>
+</div>
+</header>
+<section style="display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px">
+<div class="side"><span class="num">00</span><span class="t">现在哪里不通</span><span class="p">代码里查过：nav.rs 打开文件时换当前块的底；subjects 按路径找块。</span></div>
+<div><div style="display:flex;flex-direction:column;gap:30px;max-width:1120px">
+<div class="prob"><span class="mono pk">P1</span><div><span class="t2">翻文件就是在改工作区</span><div class="flow"><div class="pan" style="width:190px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk fo"><div class="mk"><span class="rd"></span></div><span class="nm">sub-01 T1w</span><span class="sb">+ 1</span></div></div></div><div class="arr"><span>→</span><span class="cap" style="text-align:center">点 T2w、FLAIR、bold</span></div><div class="pan" style="width:190px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk fo"><div class="mk"><span class="rd"></span></div><span class="nm">sub-01 bold</span><span class="sb">+ 4</span></div></div></div></div><span class="note">点一个文件，当前那块就换它垫底，旧的底留成一项（灰的、眼睛关着）。翻三个文件，块的底就换了三次，还多出三个灰项。块里原来叠好的统计图和阈值还在，只是垫在了别的东西上。想回到刚才的样子，只能一项一项删掉。</span></div></div>
+<div class="prob"><span class="mono pk">P2</span><div><span class="t2">一边浏览，一边开不出新的工作区</span><span class="note">⌘ 点或 ↵ 能把一个文件收进 WORKSPACE，但收进去的只有这个文件本身，不是“我现在看着的这一套”（底、叠上去的统计图、阈值、视图）。要开一块新的，只能先把文件收进来，再一样一样叠回去。也没法开一块空的。</span></div></div>
+<div class="prob"><span class="mono pk">P3</span><div><span class="t2">一个文件只能放在一块里</span><div class="flow"><div class="pan" style="width:230px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk fo"><div class="mk"><span class="rd"></span></div><span class="nm">T1w</span><span class="sb">+ 1</span></div><div class="blk"><div class="mk"></div><span class="nm">T2w</span><span class="sb"></span></div></div></div><div class="arr"><span>→</span><span class="cap" style="text-align:center">⌘ 点 T1w</span></div><div class="pan" style="width:230px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk fo"><div class="mk"><span class="rd"></span></div><span class="nm">T1w</span><span class="sb">+ 1</span></div><div class="blk"><div class="mk"></div><span class="nm">T2w</span><span class="sb"></span></div></div></div></div><span class="note">块是按文件路径认的：⌘ 点一个已经在某块里的文件，只会跳到那一块。想要“T1w + zstat1”和“T1w + zstat2”两块并排比，或者同一张图用两种阈值对照，现在都做不到。</span></div></div>
+</div></div></section>
+<section style="display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px">
+<div class="side"><span class="num">01</span><span class="t">浏览在哪里</span><span class="p">“看一眼”要有自己的地方，才不会碰到块。</span></div>
+<div><div style="display:grid;grid-template-columns:repeat(3,400px);gap:28px"><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#F4F4F4">A · 一格浏览位</span><span class="mono" style="font-size:9px;color:#F4F4F4">✓ 选定</span></div>
+<div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br fo"><div class="mk"><span class="bl">浏览</span><span class="rd"></span></div><span class="nm">sub-01 T2w</span><span class="sb"></span></div><div class="blk"><div class="mk"></div><span class="nm">sub-01 T1w</span><span class="sb">+ 2</span></div><div class="blk"><div class="mk"></div><span class="nm">sub-02 T1w</span><span class="sb">+ 2</span></div></div><span class="cap" style="display:block;margin:14px 0 6px">FILES · sub-01 / anat</span><div class="tr"><span>mp2rage_T1w</span><span class="tk"></span></div><div class="tr on"><span>T2w</span><span class="tk"></span></div><div class="tr"><span>FLAIR</span><span class="tk"></span></div><div class="tr"><span>task-motor_bold</span><span class="tk"></span></div></div><span class="note">WORKSPACE 的第一格永远是虚线的“浏览”。点树里的文件，只换浏览位里的内容，块一个都不动。浏览位也能叠层、调阈值，相当于一块草稿：换下一个文件时，叠上去的东西就没了，除非先“留下”（见 02）。在浏览时，浏览位是焦点（红点）；点一块，焦点回到那块，浏览位还留着刚才看的；再点浏览位，就回到刚才浏览的文件。指着浏览位时右上出一个 ×：卸掉正在浏览的文件，回到 Idle（文件夹概览）。没有浏览过、或者已经卸掉时，点浏览位就是 Idle。</span></div><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#B1B3B3">B · 点只看，⌘ 点才放</span><span class="mono" style="font-size:9px;color:#B1B3B3">未选</span></div>
+<div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk dim"><div class="mk"></div><span class="nm">sub-01 T1w</span><span class="sb">+ 2</span></div><div class="blk dim"><div class="mk"></div><span class="nm">sub-02 T1w</span><span class="sb">+ 2</span></div></div><span class="cap" style="display:block;margin:14px 0 6px">FILES · sub-01 / anat</span><div class="tr"><span>mp2rage_T1w</span><span class="tk"></span></div><div class="tr on"><span>T2w</span><span class="tk"></span></div><div class="tr"><span>FLAIR</span><span class="tk"></span></div><div class="tr"><span>task-motor_bold</span><span class="tk"></span></div></div><span class="note">不画浏览位。点文件时所有块暗下去，没有一块有红点，视图里就是这个文件；点一块就回到那块。最安静，但现在看的东西在哪里看不见，想留下时也没有地方可拖。</span></div><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#B1B3B3">C · BROWSE / WORK 两种模式</span><span class="mono" style="font-size:9px;color:#B1B3B3">未选</span></div>
+<div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE <span style="float:right;color:#F4F4F4">BROWSE · <span style="color:#858787">WORK</span></span></span><div class="row"><div class="blk fo"><div class="mk"><span class="rd"></span></div><span class="nm">sub-01 T2w</span><span class="sb">+ 3</span></div><div class="blk"><div class="mk"></div><span class="nm">sub-02 T1w</span><span class="sb">+ 2</span></div></div><span class="cap" style="display:block;margin:14px 0 6px">FILES · sub-01 / anat</span><div class="tr"><span>mp2rage_T1w</span><span class="tk"></span></div><div class="tr on"><span>T2w</span><span class="tk"></span></div><div class="tr"><span>FLAIR</span><span class="tk"></span></div><div class="tr"><span>task-motor_bold</span><span class="tk"></span></div></div><span class="note">WORKSPACE 标题右边两个字切换模式。WORK 时点文件 = 换当前那块的底，也就是现在的做法。模式看得见，但要记得切；切错了，块就又被改了。</span></div></div></div></section>
+<section style="display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px">
+<div class="side"><span class="num">01′</span><span class="t">WORKSPACE 一直在</span><span class="p">三种样子：什么都没有、只在浏览、有块。</span></div>
+<div><div style="display:grid;grid-template-columns:240px 240px 380px;gap:28px;align-items:start"><div style="display:flex;flex-direction:column;gap:10px"><span class="mono" style="font-size:10px;color:#F4F4F4">还没看任何文件</span><div class="pan" style="width:190px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br fo"><div class="mk"><span class="bl">IDLE</span><span class="rd"></span></div><span class="nm"></span><span class="sb"></span></div></div></div><span class="note">没有块，也没有浏览的文件：WORKSPACE 只有浏览位，里面写 IDLE，下面没有名字。视图是 Idle（文件夹概览）。</span></div><div style="display:flex;flex-direction:column;gap:10px"><span class="mono" style="font-size:10px;color:#F4F4F4">在浏览，没有留下的块</span><div class="pan" style="width:190px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br fo"><div class="mk"><span class="bl">浏览</span><span class="rd"></span></div><span class="nm">sub-01 T2w</span><span class="sb"></span></div></div></div><span class="note">只有浏览位：虚线里写“浏览”，下面是正在看的文件名。× 卸掉它，回到左边的样子。</span></div><div style="display:flex;flex-direction:column;gap:10px"><span class="mono" style="font-size:10px;color:#F4F4F4">有留下的块</span><div class="pan" style="width:330px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br"><div class="mk"><span class="bl">浏览</span></div><span class="nm">sub-01 T2w</span><span class="sb"></span></div><div class="blk fo"><div class="mk"><span class="rd"></span></div><span class="nm">sub-01 T1w</span><span class="sb">+ 2</span></div><div class="blk"><div class="mk"></div><span class="nm">sub-02 T1w</span><span class="sb">+ 2</span></div></div></div><span class="note">浏览位在最前，后面是留下的块。焦点在块上时，浏览位还记着刚才看的文件（名字是灰的）；点它就回去。</span></div></div><div style="margin-top:22px;max-width:1100px"><span class="note">打开一个文件夹，WORKSPACE 就在（用户 2026-12-03：“如果没有工作区，就显示浏览工作区，连浏览的文件都没有就没有名字，浏览位显示为 idle 就行了”）。不再是“两项以上才出现”；工作区有没有、在浏览什么，一眼看得见。没有新按钮：留下仍是把浏览位拖进一排（② C）。</span></div></div></section>
+<section style="display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px">
+<div class="side"><span class="num">02</span><span class="t">一边浏览，一边开一块新的</span><span class="p">留下的是你现在看着的一整套，不只是那个文件。</span></div>
+<div><div style="display:grid;grid-template-columns:repeat(3,400px);gap:28px"><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#B1B3B3">A · 留下</span><span class="mono" style="font-size:9px;color:#B1B3B3">未选</span></div>
+<div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br fo"><div class="mk"><span class="bl">浏览</span><span class="rd"></span></div><span class="nm">sub-01 T2w</span><span class="sb"><span style="color:#F4F4F4">留下 ↵</span></span></div><div class="blk"><div class="mk"></div><span class="nm">sub-01 T1w</span><span class="sb">+ 2</span></div><div class="blk"><div class="mk"></div><span class="nm">sub-02 T1w</span><span class="sb">+ 2</span></div></div></div><div style="height:12px"></div><div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br"><div class="mk"><span class="bl">浏览</span></div><span class="nm">浏览</span><span class="sb"></span></div><div class="blk"><div class="mk"></div><span class="nm">sub-01 T1w</span><span class="sb">+ 2</span></div><div class="blk"><div class="mk"></div><span class="nm">sub-02 T1w</span><span class="sb">+ 2</span></div><div class="blk fo"><div class="mk"><span class="rd"></span></div><span class="nm">sub-01 T2w</span><span class="sb">+ 1</span></div></div></div><span class="note">三种做法，结果一样：指着浏览位时它下面出现“留下 ↵”；在树里按 ↵；把浏览位拖进块那一排。留下就是把浏览位整个（底、叠上的层、阈值、视图）变成一块新的，排在最后，并成为焦点；浏览位空出来，等下一个文件。浏览位里叠了东西以后，“留下 ↵”一直亮着，不用指着才出现。</span></div><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#B1B3B3">B · 行尾一个 +</span><span class="mono" style="font-size:9px;color:#B1B3B3">未选</span></div>
+<div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br fo"><div class="mk"><span class="bl">浏览</span><span class="rd"></span></div><span class="nm">sub-01 T2w</span><span class="sb"></span></div><div class="blk"><div class="mk"></div><span class="nm">sub-01 T1w</span><span class="sb">+ 2</span></div><div class="blk"><div class="mk"></div><span class="nm">sub-02 T1w</span><span class="sb">+ 2</span></div><div class="plus">+</div></div></div><span class="note">WORKSPACE 一排的最后放一个 +，点它 = 把浏览位复制成一块。只有一个入口，比 A 少两种做法，但要先找到这个 +，键盘也用不上。</span></div><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#F4F4F4">C · 只能拖</span><span class="mono" style="font-size:9px;color:#F4F4F4">✓ 选定</span></div>
+<div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br fo sel"><div class="mk"><span class="bl">浏览</span><span class="rd"></span></div><span class="nm">浏览</span><span class="sb"></span></div><div class="blk"><div class="mk"></div><span class="nm">sub-01 T1w</span><span class="sb">+ 2</span></div><div class="blk"><div class="mk"></div><span class="nm">sub-02 T1w</span><span class="sb">+ 2</span></div><div class="slot"></div></div></div><span class="note">把浏览位拖进一排（落点出一格虚线空位），松手就留下：浏览位整个（底、叠上的层、阈值、视图）变成一块新的，并成为焦点；浏览位空出来，回到 Idle，等下一个文件。和“拖到 WORKSPACE = 收进来”是同一个手势。浏览位指着时是手形，可以拿起；不加按钮、不加键。</span></div></div><div style="margin-top:22px;max-width:1100px"><span class="note"><b style="color:#F4F4F4;font-weight:500">叠了东西就自动留下？</b>（像编辑器里的预览标签，一改就留下）不做：往浏览位拖一张统计图看看，是很常见的“看一眼”，自动留下又会把一排块堆满。留不留由你，拖进去才算。</span></div></div></section>
+<section style="display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px">
+<div class="side"><span class="num">03</span><span class="t">同一个文件放几块</span><span class="p"></span></div>
+<div><div style="display:grid;grid-template-columns:repeat(3,400px);gap:28px"><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#F4F4F4">A · 块有自己的身份</span><span class="mono" style="font-size:9px;color:#F4F4F4">✓ 选定</span></div>
+<div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br"><div class="mk"><span class="bl">浏览</span></div><span class="nm">浏览</span><span class="sb"></span></div><div class="blk fo"><div class="mk"><span class="rd"></span></div><span class="nm">T1w · zstat1</span><span class="sb">+ 1</span></div><div class="blk"><div class="mk"></div><span class="nm">T1w · zstat2</span><span class="sb">+ 1</span></div></div></div><span class="note">块不再按文件认。同一个文件留下两次，就是两块。块的 ⋯ 里有“再来一块 ⌘D”，复制这一块（底、层、阈值、视图都复制）。两块的底相同时，名字后面加各自最上面那层的名字（T1w · zstat1、T1w · zstat2）；没有层就写 ·2。名字可以双击改，改了以后不再自动起名。</span></div><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#B1B3B3">B · 只能“再来一块”</span><span class="mono" style="font-size:9px;color:#B1B3B3">未选</span></div>
+<div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br"><div class="mk"><span class="bl">浏览</span></div><span class="nm">浏览</span><span class="sb"></span></div><div class="blk fo"><div class="mk"><span class="rd"></span></div><span class="nm">T1w</span><span class="sb">+ 1</span></div><div class="blk"><div class="mk"></div><span class="nm">T2w</span><span class="sb"></span></div></div></div><span class="note">留下一个已经在某块里的文件时，跳到那一块（现在就是这样）；要第二块，只能用 ⌘D。意外少一些，但从浏览位留下时，常常会莫名其妙地跳走。</span></div><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#B1B3B3">C · 一块里放几套看法</span><span class="mono" style="font-size:9px;color:#B1B3B3">未选</span></div>
+<div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE</span><div class="row"><div class="blk br"><div class="mk"><span class="bl">浏览</span></div><span class="nm">浏览</span><span class="sb"></span></div><div class="blk fo"><div class="mk"><span class="rd"></span></div><span class="nm">T1w</span><span class="sb">1 2 3</span></div><div class="blk"><div class="mk"></div><span class="nm">T2w</span><span class="sb"></span></div></div></div><span class="note">一块里存几套（层 + 阈值），用 1 2 3 切换。块少，但几套看法不能并排比，而并排比正是要两块的原因。</span></div></div><div style="margin-top:26px"><div style="display:grid;grid-template-columns:200px minmax(0,1fr) minmax(0,1fr);max-width:1100px;font-size:12px;line-height:1.6;column-gap:20px"><span class="cap" style="padding:0 0 8px"></span><span class="cap" style="padding:0 0 8px">什么</span><span class="cap" style="padding:0 0 8px">怎么办</span><span class="tc" style="color:#F4F4F4">各自的</span><span class="tc" style="color:#B1B3B3">叠上的层、阈值、色带、窗宽窗位、视图和缩放、哪一张垫底</span><span class="tc" style="color:#B1B3B3">每块记自己的。复制一块时一起复制，之后两块互不影响。</span><span class="tc" style="color:#F4F4F4">共用的</span><span class="tc" style="color:#B1B3B3">文件本身</span><span class="tc" style="color:#B1B3B3">在一块里画分割、存盘，另一块马上看到同样的改动：同一个文件只有一份编辑。撤销也是按文件撤。</span><span class="tc" style="color:#F4F4F4">共用的</span><span class="tc" style="color:#B1B3B3">十字线</span><span class="tc" style="color:#B1B3B3">世界坐标，本来就是全局的。</span></div></div></div></section>
+<section style="display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px">
+<div class="side"><span class="num">04</span><span class="t">随之改变的</span><span class="p"></span></div>
+<div><div style="display:grid;grid-template-columns:240px minmax(0,1fr) minmax(0,1fr);max-width:1100px;font-size:12px;line-height:1.6;column-gap:20px"><span class="cap" style="padding:0 0 8px">做法</span><span class="cap" style="padding:0 0 8px">现在</span><span class="cap" style="padding:0 0 8px">以后（已定）</span><span class="tc" style="color:#F4F4F4">点树里的文件</span><span class="tc" style="color:#B1B3B3">当前那块换它垫底，旧的底留成灰项（FilesOnly 02 A）</span><span class="tc" style="color:#B1B3B3">只换浏览位，焦点到浏览位；块不动</span><span class="tc" style="color:#F4F4F4">拖浏览位进一排</span><span class="tc" style="color:#B1B3B3">—</span><span class="tc" style="color:#B1B3B3">留下：变成一块新的（02 C）；浏览位回到 Idle</span><span class="tc" style="color:#F4F4F4">浏览位上的 ×</span><span class="tc" style="color:#B1B3B3">—</span><span class="tc" style="color:#B1B3B3">卸掉浏览的文件，回到 Idle</span><span class="tc" style="color:#F4F4F4">点浏览位</span><span class="tc" style="color:#B1B3B3">—</span><span class="tc" style="color:#B1B3B3">回到刚才浏览的文件；没有就是 Idle</span><span class="tc" style="color:#F4F4F4">⌘ / ⇧ 选几个文件，再按 ↵</span><span class="tc" style="color:#B1B3B3">每个文件收进一块</span><span class="tc" style="color:#B1B3B3">不变：每个文件新开一块（已经在某块里的文件也新开一块，03 A）</span><span class="tc" style="color:#F4F4F4">拖文件到视图 / ⋯ 加为图层</span><span class="tc" style="color:#B1B3B3">叠进当前那块</span><span class="tc" style="color:#B1B3B3">叠进焦点那个（浏览位或者块）</span><span class="tc" style="color:#F4F4F4">拖文件到 WORKSPACE</span><span class="tc" style="color:#B1B3B3">每个文件新开一块</span><span class="tc" style="color:#B1B3B3">不变</span><span class="tc" style="color:#F4F4F4">换底（LAYERS 的 UNDER）</span><span class="tc" style="color:#B1B3B3">FilesOnly 03 B</span><span class="tc" style="color:#B1B3B3">不变，块和浏览位里都能换</span><span class="tc" style="color:#F4F4F4">“预览”（只打开过的块，Workspace R2）</span><span class="tc" style="color:#B1B3B3">再开别的文件，它就被换掉</span><span class="tc" style="color:#B1B3B3">去掉，由浏览位代替</span><span class="tc" style="color:#F4F4F4">只有一张影像时直接打开 / Idle 里打开</span><span class="tc" style="color:#B1B3B3">成为一块</span><span class="tc" style="color:#B1B3B3">进浏览位</span><span class="tc" style="color:#F4F4F4">WORKSPACE 什么时候出现</span><span class="tc" style="color:#B1B3B3">两项以上</span><span class="tc" style="color:#B1B3B3">打开文件夹就在：没有块时只有浏览位，没浏览文件时浏览位写 IDLE、没有名字（01′）</span><span class="tc" style="color:#F4F4F4">laid.json</span><span class="tc" style="color:#B1B3B3">按文件路径记块和每块的项</span><span class="tc" style="color:#B1B3B3">按块的编号记；浏览位最后看的文件就是 Idle 的 last</span></div></div></section>
+<section style="display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px">
+<div class="side"><span class="num">05</span><span class="t">留下的动效</span><span class="p"></span></div>
+<div><div style="display:flex;gap:40px;align-items:center">
+<div style="position:relative;width:460px;height:120px;border-radius:8px;border:1px solid rgba(255,255,255,0.08);overflow:hidden">
+ <div class="blk br" style="position:absolute;left:{{nbx}}px;top:20px;opacity:{{nbo}}"><div class="mk"><span class="bl">浏览</span></div></div>
+ <div class="blk" style="position:absolute;left:110px;top:20px"><div class="mk"></div></div>
+ <div class="blk" style="position:absolute;left:200px;top:20px"><div class="mk"></div></div>
+ <div class="blk" style="position:absolute;left:{{kx}}px;top:20px"><div class="mk" style="border:1px {{ks}} rgba(244,244,244,{{kb}});background-color:rgba(255,255,255,{{kf}});background-image:{{kbg}}"><span class="bl" style="opacity:{{kl}}">浏览</span><span class="rd" style="opacity:{{kr}}"></span></div></div>
+</div>
+<span class="note" style="width:560px">拖进一排松手后：浏览位的虚线在半拍里变成实线，点阵填进来（SETTLE）；它沿着一排滑到最后（GLIDE，⅜ 拍），红点跟着它走；同时最前面淡入一格新的空浏览位（SETTLE，从低 4 px 落下）。经过的块不动。动效减弱时直接换位。4 拍一循环。</span>
+</div></div></section>
+<section style="display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px">
+<div class="side"><span class="num">06</span><span class="t">WORKSPACE 可以藏起来</span><span class="p">在 FILES 里折成一行，不占树的位置。</span></div>
+<div><div style="display:grid;grid-template-columns:repeat(3,400px);gap:28px"><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#F4F4F4">A · 点 WORKSPACE 这个字折起</span><span class="mono" style="font-size:9px;color:#F4F4F4">✓ 选定</span></div>
+<div class="pan" style="width:400px"><div style="display:flex;justify-content:space-between;align-items:center;height:20px"><span class="cap">WORKSPACE · 3 ▸ &nbsp;<span style="color:#F4F4F4">sub-01 T1w</span> <span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#C8102E;vertical-align:middle"></span></span></div><span class="cap" style="display:block;margin:12px 0 6px">FILES · sub-01 / anat</span><div class="tr"><span>mp2rage_T1w</span><span class="tk"></span></div><div class="tr on"><span>T2w</span><span class="tk"></span></div><div class="tr"><span>FLAIR</span><span class="tk"></span></div></div><span class="note">点标题 WORKSPACE 折成一行：WORKSPACE · 块数 ▸，后面是焦点的名字和红点（在浏览时写浏览的文件名，Idle 时写 IDLE）。再点展开。和 LAYERS 卡底“可叠上 · n ▾”、THRESHOLD 细节同一种折法（细线和 SETTLE 动效共用 thresh_more::fold_rows）。折着时把浏览位或文件拖到这一行上，停半拍它自己展开，好放进一排。按文件夹记在 laid.json 里。</span></div><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#B1B3B3">B · 一个键</span><span class="mono" style="font-size:9px;color:#B1B3B3">未选</span></div>
+<div class="pan" style="width:400px"><span class="cap" style="display:block;margin-bottom:10px">WORKSPACE <span style="float:right;color:#858787">⌥W</span></span><div class="row"><div class="blk br fo"><div class="mk"><span class="bl">浏览</span><span class="rd"></span></div><span class="nm">sub-01 T2w</span><span class="sb"></span></div><div class="blk"><div class="mk"></div><span class="nm">sub-01 T1w</span><span class="sb">+ 2</span></div><div class="blk"><div class="mk"></div><span class="nm">sub-02 T1w</span><span class="sb">+ 2</span></div></div><span class="cap" style="display:block;margin:14px 0 6px">FILES · sub-01 / anat</span><div class="tr"><span>mp2rage_T1w</span><span class="tk"></span></div><div class="tr on"><span>T2w</span><span class="tk"></span></div><div class="tr"><span>FLAIR</span><span class="tk"></span></div><div class="tr"><span>task-motor_bold</span><span class="tk"></span></div></div><span class="note">加一个键（例如 ⌥W）开合。快，但我们的规矩是不加新键，而且键看不见。</span></div><div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:10px;color:#B1B3B3">C · 折起只剩块数</span><span class="mono" style="font-size:9px;color:#B1B3B3">未选</span></div>
+<div class="pan" style="width:400px"><div style="display:flex;justify-content:space-between;align-items:center;height:20px"><span class="cap">WORKSPACE · 3 ▸</span></div><span class="cap" style="display:block;margin:12px 0 6px">FILES · sub-01 / anat</span><div class="tr"><span>mp2rage_T1w</span><span class="tk"></span></div><div class="tr on"><span>T2w</span><span class="tk"></span></div><div class="tr"><span>FLAIR</span><span class="tk"></span></div></div><span class="note">和 A 一样点标题折起，但折起后只写块数，不写焦点。更静，但折着时不知道自己在看哪一块、是不是在浏览。</span></div></div></div></section>
+<section style="display:grid;grid-template-columns:240px minmax(0,1fr);gap:24px">
+<div class="side"><span class="num">?</span><span class="t">要定的</span><span class="p"></span></div>
+<div><div style="display:flex;flex-direction:column;max-width:960px">
+<div class="ask"><span class="mono">①</span><span>浏览在哪里</span><span style="color:#B1B3B3">✓ 已定 A（用户 2026-12-03）：一格浏览位；× 卸掉回到 Idle；切到一块再点浏览位，回到刚才浏览的文件，没有就是 Idle。WORKSPACE 打开文件夹就在，没浏览文件时浏览位写 IDLE、没有名字（01′）</span></div>
+<div class="ask"><span class="mono">②</span><span>怎么开一块新的</span><span style="color:#B1B3B3">✓ 已定 C（用户 2026-12-03）：只能把浏览位拖进一排；不自动留下</span></div>
+<div class="ask"><span class="mono">③</span><span>同一个文件放几块</span><span style="color:#B1B3B3">✓ 已定 A（用户 2026-12-03）：块有自己的身份，可以留两次、⌘D 再来一块；编辑按文件共用</span></div>
+<div class="ask"><span class="mono">④</span><span>WORKSPACE 放在哪</span><span style="color:#B1B3B3">✓ 已定（用户 2026-12-03）：保持在 FILES 里，最上面；FILES 收起时看不见（` 或左侧工具栏的文件夹图标打开）</span></div>
+<div class="ask"><span class="mono">⑤</span><span>WORKSPACE 怎么藏</span><span style="color:#B1B3B3">✓ 已定 A（用户 2026-12-03）：点 WORKSPACE 这个字折成一行（块数 + 焦点的名字），拖东西经过时自己展开，按文件夹记住</span></div>
+<div class="ask"><span class="mono">·</span><span>会改掉的旧决定</span><span style="color:#B1B3B3">FilesOnly 02 A（点文件 = 当前那块换底）和 Workspace R2（预览块）由浏览位代替；FilesOnly 的其余部分（一块 = 一个工作区、选底、工具跟着底）不变。</span></div>
+</div></div></section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":4200}}'>
+class Component extends DCLogic {
+  componentDidMount() { this.t0 = Date.now(); this.timer = setInterval(() => this.forceUpdate(), 40); }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const now = Date.now() - (this.t0 || Date.now());
+    const beat = 60000 / 96;
+    const t = (now % (4 * beat)) / beat;
+    const c = (x) => Math.max(0, Math.min(1, x));
+    const settle = (x) => 1 - Math.pow(1 - c(x), 3);
+    const glide = (x) => { x = c(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+    // 0–1 rest, 1–1.5 dashed → solid, 1.5–1.875 slide, 1.5–2 new slot in, 2–4 rest
+    const k = t < 1 ? 0 : settle((t - 1) / 0.5);
+    const g = t < 1.5 ? 0 : glide((t - 1.5) / 0.375);
+    const n = t < 1.5 ? 0 : settle((t - 1.5) / 0.5);
+    return {
+      H: 4200,
+      kx: (20 + 270 * g).toFixed(1),
+      ks: k > 0.5 ? 'solid' : 'dashed',
+      kb: (0.45 + 0.45 * k).toFixed(2),
+      kf: (0.03 * k).toFixed(3),
+      kl: (1 - k).toFixed(2),
+      kr: 1,
+      kbg: k > 0.5 ? '' : 'none',
+      nbx: 20, nbo: n.toFixed(2)
+    };
+  }
+}
+</script>
+</body>
+</html>

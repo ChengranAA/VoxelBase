@@ -447,7 +447,13 @@ impl Entry {
     /// What opening the image loads by default: our edits, else the first
     /// segmentation found.
     pub fn default_segmentation(&self) -> Option<&Segmentation> {
-        self.edited().or(self.segmentations.first())
+        // An atlas-like label image is not picked up on its own (board
+        // Pointer 05′): it sits in LAYERS' ATLAS group instead.
+        self.edited().or_else(|| {
+            self.segmentations
+                .iter()
+                .find(|s| s.ours || !crate::atlas::is_reference(&s.path))
+        })
     }
 
     /// Title for the row: suffix plus the distinguishing entities

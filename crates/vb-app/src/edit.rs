@@ -271,6 +271,37 @@ impl Viewer {
         Some(op)
     }
 
+    /// Set `voxels` to `label` as one undoable edit (board Pointer 05′:
+    /// a region copied from an atlas into the user's segmentation). The
+    /// pen's rules hold: locked labels, and with KEEP OTHERS other labels,
+    /// are left. Returns the op and how many voxels were left.
+    pub fn write_region(&mut self, voxels: Vec<Voxel>, label: u16) -> (Option<StrokeOp>, usize) {
+        self.cancel_stroke();
+        let mut left = 0;
+        let mut writes: Vec<(Voxel, u16)> = Vec::with_capacity(voxels.len());
+        for v in voxels {
+            let current = self.seg.labels.get(v);
+            if current == label {
+                continue;
+            }
+            if (!self.edit.overwrite && current != 0) || self.seg.table.is_locked(current) {
+                left += 1;
+                continue;
+            }
+            writes.push((v, label));
+        }
+        writes.sort_unstable_by_key(|(v, _)| (v[2], v[1], v[0]));
+        writes.dedup();
+        if writes.is_empty() {
+            return (None, left);
+        }
+        let bricks: Vec<BrickCoord> = writes.iter().map(|(v, _)| BrickCoord::of(*v)).collect();
+        let op = self.seg.commit(writes);
+        self.mark_dirty(bricks);
+        self.outbox.push(op.clone());
+        (Some(op), left)
+    }
+
     /// Drop a stroke in progress without committing it.
     pub fn cancel_stroke(&mut self) -> bool {
         if self.lasso.take().is_some() {

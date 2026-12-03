@@ -80,6 +80,19 @@ impl VoxelBase {
         let Some(next) = ws.subject_step(&subject, delta).filter(|n| *n != subject) else {
             return;
         };
+        self.go_to_subject(next, recipe, cx);
+    }
+
+    /// Show subject `next` (its key, as in FILES: `07` for sub-07), the
+    /// same way as ⌘⇧↑↓: with `recipe` the view is rebuilt there, else
+    /// its default underlay opens.
+    pub(crate) fn go_to_subject(&mut self, next: String, recipe: bool, cx: &mut Context<Self>) {
+        let Some(ws) = self.nav.ws.as_ref() else {
+            return;
+        };
+        if self.current_subject().as_deref() == Some(next.as_str()) {
+            return;
+        }
         let under_key = self.image_path.as_deref().and_then(|p| ws.key_of(p));
         let target = recipe
             .then(|| under_key.as_ref().and_then(|k| ws.resolve(k, &next)))
@@ -1001,6 +1014,8 @@ impl VoxelBase {
             }
         }
         table = table.children(self.surface_map_rows(cx));
+        // Atlases: their own read-only group (board Pointer 05 A, 05′).
+        table = table.children(self.atlas_layer_rows(cx));
         let mut body = div()
             .pb(px(12.0))
             .flex()

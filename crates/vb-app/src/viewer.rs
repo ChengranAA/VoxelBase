@@ -167,6 +167,9 @@ pub struct Viewer {
     pub reverted: (u64, [bool; 3], bool),
     /// A brain region outlined on the slices (board Pointer).
     pub region_edge: Option<crate::atlas::Edge>,
+    /// Atlases whose lines are drawn (board Pointer 05 A, the eye in
+    /// LAYERS).
+    pub atlas_lines: Vec<crate::atlas::Lines>,
 }
 
 /// The image row of the neighbour strip: the strip minus a caption row on
@@ -327,6 +330,7 @@ impl Viewer {
             mesh_only: false,
             reverted: (0, [false; 3], false),
             region_edge: None,
+            atlas_lines: Vec::new(),
             montage_step: 2,
             montage_size: 4,
             montage_press: None,
@@ -377,6 +381,24 @@ impl Viewer {
         v.seg.table = table;
         v.rebuild_palette();
         v
+    }
+
+    /// Put back a segmentation kept in memory with its history (board
+    /// SaveKeep 02 A: edits stay with their file while another is open).
+    /// Refused (and handed back) when the grid differs.
+    pub fn put_seg(&mut self, seg: Replica) -> Result<(), Box<Replica>> {
+        if seg.labels.dims() != self.image.dims() {
+            return Err(Box::new(seg));
+        }
+        self.cancel_stroke();
+        self.seg = seg;
+        self.rebuild_palette();
+        self.surface.rebuild();
+        self.collect_dirty();
+        self.edit_dirty.clear();
+        self.label_dirty.clear();
+        self.display_generation += 1;
+        Ok(())
     }
 
     /// Put a segmentation under the image in place (or clear it), keeping
@@ -1420,9 +1442,7 @@ impl Viewer {
             self.draw_notes(plane, &view, &mut img);
             self.draw_peer_cursors(plane, &view, &mut img);
             self.draw_seed(plane, &view, &mut img);
-            if let Some(e) = &self.region_edge {
-                crate::atlas::draw_edge(e, &view, &mut img);
-            }
+            self.draw_regions(&view, &mut img);
             self.draw_brush_outline(layout, plane, r, &mut img);
             out.push((plane, r, img));
         }
@@ -1456,6 +1476,17 @@ impl Viewer {
 
     /// A montage pane: each tile rendered with its layers and meshes, on
     /// the window ground.
+    /// Atlas lines and the pointed region's edge (board Pointer), on a
+    /// pane or a MOSAIC tile.
+    fn draw_regions(&self, view: &View, img: &mut Image) {
+        for l in &self.atlas_lines {
+            crate::atlas::draw_lines(l, view, img);
+        }
+        if let Some(e) = &self.region_edge {
+            crate::atlas::draw_edge(e, view, img);
+        }
+    }
+
     fn compose_montage(
         &self,
         plane: Plane,
@@ -1496,6 +1527,7 @@ impl Viewer {
                     m.draw(&view, &mut img);
                 }
             }
+            self.draw_regions(&view, &mut img);
             blit(&mut out, r, tile, &img);
         }
         out

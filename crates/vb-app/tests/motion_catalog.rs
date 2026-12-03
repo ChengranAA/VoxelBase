@@ -30,6 +30,12 @@ const KNOWN: &[(&str, &str)] = &[
     ("wordmark.hover", "beat"),
     ("fill.touch", "M3"),
     ("fill.touch", "M6"),
+    // The brain-region pointer (board Pointer): its ring and shake run on
+    // their own short curves, a new point restarts the ring and the tag.
+    ("point.ring", "M3"),
+    ("point.shake", "M3"),
+    ("point.edge", "M6"),
+    ("point.swap", "M6"),
 ];
 
 #[test]

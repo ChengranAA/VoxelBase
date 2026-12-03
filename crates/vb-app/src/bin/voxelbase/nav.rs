@@ -21,8 +21,20 @@ pub(crate) enum SegChoice {
 }
 
 pub(super) enum Guard {
+    /// Past the number of files whose edits are kept (SaveKeep 02 A).
     Open(PathBuf, SegChoice),
+    /// Leaving (SaveKeep 05 A, the sheet): to the start page, closing a
+    /// folder, quitting.
     Start,
+    Unload(PathBuf),
+    Quit,
+}
+
+impl Guard {
+    /// Whether it asks with the sheet (05 A) rather than the card.
+    pub(super) fn sheet(&self) -> bool {
+        !matches!(self, Guard::Open(..))
+    }
 }
 
 /// An image being opened on a worker thread.
@@ -114,22 +126,23 @@ pub(crate) struct Nav {
     pub picked: Vec<PathBuf>,
     /// Where a ⇧ click's range starts.
     pub pick_anchor: Option<PathBuf>,
-    /// Picked with no image open: put on screen once the first opens
-    /// (side by side when asked so).
-    pub desk_pending: Vec<PathBuf>,
-    pub desk_pending_side: bool,
-    /// Opened from the list: shown alone once it is open (board
-    /// Workspace R2).
-    pub open_alone: bool,
+    /// The slot the image being opened goes into (board BrowseKeep 01 A);
+    /// None: the slot it is already, or the browse slot for another file.
+    pub open_target: Option<super::desk::Target>,
+    /// WORKSPACE folded to its title line (BrowseKeep 06 A).
+    pub desk_folded: bool,
     /// The file opened becomes the current block's base and the old base
     /// stays in the block with its eye closed (board FilesOnly 02 A, 03).
     pub keep_base: bool,
-    /// The desk as last drawn, when each item came on it, and when the
-    /// ON SCREEN map last came into view (its arrival).
-    pub desk_seen: Vec<PathBuf>,
-    pub desk_arrivals: std::collections::HashMap<PathBuf, super::clock::Instant>,
-    pub desk_since: Option<super::clock::Instant>,
-    pub desk_map_shown: bool,
+    /// The desk as last drawn, and when each item came on it.
+    pub desk_seen: Vec<u64>,
+    pub desk_arrivals: std::collections::HashMap<u64, super::clock::Instant>,
+    /// Something carried has been over the folded WORKSPACE line since
+    /// then: after half a beat it opens (BrowseKeep 06 A).
+    pub desk_drag_over: Option<super::clock::Instant>,
+    /// The browse slot just kept as this block (BrowseKeep 05): it turns
+    /// solid and glides to the end of the row.
+    pub desk_kept: Option<(u64, super::clock::Instant)>,
     /// The marks' breathing (DeskAdd 01 A) has a redraw coming.
     pub desk_tick: bool,
     /// Segmentations loaded from elsewhere, per image: kept as candidates.
@@ -509,9 +522,9 @@ impl VoxelBase {
     }
 
     /// Where an image stands (board FilesPicks P2 A): 2 done (our edits
-    /// saved), 1 edited and not saved (only ever the open image), 0 to do.
+    /// saved), 1 edited and not saved (open or kept in memory), 0 to do.
     pub(crate) fn work_state(&self, e: &Entry) -> u8 {
-        if self.image_path.as_deref() == Some(e.path.as_path()) && self.unsaved() {
+        if self.file_edited(&e.path) {
             1
         } else if e.edited().is_some() {
             2
@@ -581,8 +594,16 @@ impl VoxelBase {
         if self.nav.opening.as_ref().is_some_and(|o| o.path == path) {
             return;
         }
-        if self.unsaved() {
-            self.nav.guard = Some(Guard::Open(path, seg));
+        // The edits stay with their file (SaveKeep 02 A); only past the
+        // number kept in memory is there a question.
+        if self.unsaved()
+            && self
+                .image_path
+                .as_ref()
+                .is_some_and(|p| !self.parked.contains_key(p))
+            && self.kept_count() >= super::save_keep::KEEP_LIMIT
+        {
+            self.ask(Guard::Open(path, seg));
             cx.notify();
             return;
         }
@@ -594,8 +615,9 @@ impl VoxelBase {
         self.workspace_menu_open = false;
         self.workspace_menu_hover = None;
         self.leave_file_filter();
-        if self.unsaved() {
-            self.nav.guard = Some(Guard::Start);
+        // Every file with unsaved edits, asked once (SaveKeep 05 A).
+        if !self.edited_files().is_empty() {
+            self.ask(Guard::Start);
             cx.notify();
         } else {
             self.leave_to_start(cx);
@@ -632,6 +654,8 @@ impl VoxelBase {
         };
         self.nav = Nav::default();
         self.install_document(opened, None, true, cx);
+        // The sheet saved or dropped them all (SaveKeep 05 A).
+        self.parked.clear();
         self.toast = None;
         self.open_section = 0;
         self.tool_more = false;
@@ -646,17 +670,57 @@ impl VoxelBase {
         self.load_recents(cx);
     }
 
-    fn proceed_guard(&mut self, save: bool, cx: &mut Context<Self>) {
+    pub(crate) fn proceed_guard(&mut self, save: bool, cx: &mut Context<Self>) {
+        let Some(guard) = self.nav.guard.as_ref() else {
+            return;
+        };
+        if guard.sheet() {
+            // Every file it lists, saved or dropped; then the sheet goes
+            // and the leaving goes on (leave.saveall).
+            let files = self.sheet_files();
+            if save {
+                let mut ok = true;
+                for e in &files {
+                    ok &= self.save_file(&e.image, cx);
+                }
+                if !ok {
+                    return;
+                }
+            } else {
+                for e in &files {
+                    self.drop_edits(&e.image);
+                }
+            }
+            if let Some(g) = self.nav.guard.take() {
+                self.sheet_away(files, save, g);
+            }
+            cx.notify();
+            return;
+        }
+        // Opening past the limit: the open file.
         if save {
             self.save(cx);
             if self.unsaved() {
                 return;
             }
+        } else if let Some(p) = self.image_path.clone() {
+            self.drop_edits(&p);
         }
-        match self.nav.guard.take() {
-            Some(Guard::Open(path, seg)) => self.start_open(path, seg, cx),
-            Some(Guard::Start) => self.leave_to_start(cx),
-            None => {}
+        if let Some(g) = self.nav.guard.take() {
+            self.continue_guard(g, cx);
+        }
+    }
+
+    /// What was waiting on the question happens.
+    pub(crate) fn continue_guard(&mut self, guard: Guard, cx: &mut Context<Self>) {
+        match guard {
+            Guard::Open(path, seg) => self.start_open(path, seg, cx),
+            Guard::Start => self.leave_to_start(cx),
+            Guard::Unload(root) => self.unload_folder(root, cx),
+            Guard::Quit => {
+                self.save_ui.may_close = true;
+                cx.quit();
+            }
         }
     }
 
@@ -812,39 +876,19 @@ impl VoxelBase {
                             self.remember(&requested);
                         }
                         // A folder opened where it was left: its workspace
-                        // comes back too (board Idle R1).
+                        // comes back too (board Idle R1, BrowseKeep 03 A).
                         if new_workspace
                             && requested.is_dir()
                             && let Some(root) = self.nav.ws.as_ref().map(|w| w.root.clone())
+                            && let Some(id) = self.restore_blocks(&root)
                         {
-                            let desk: Vec<PathBuf> = self
-                                .laid_memory
-                                .get(&root)
-                                .desk
-                                .into_iter()
-                                .filter(|p| p.exists() && self.image_path.as_ref() != Some(p))
-                                .collect();
-                            if !desk.is_empty() {
-                                self.desk_put(desk, super::desk::Put::Add, cx);
-                            }
-                            // Each block's items (FilesOnly R5): the open
-                            // one's now, the others' when they take the focus.
-                            let mut items = self.laid_memory.get(&root).items;
-                            if let Some(s) = &mut self.viewer.subjects {
-                                for c in &mut s.cells {
-                                    if self.image_path.as_ref() != Some(&c.path)
-                                        && let Some(it) = items.remove(&c.path)
-                                    {
-                                        c.pending = it;
-                                    }
-                                }
-                            }
-                            if let Some(it) = self.image_path.as_ref().and_then(|p| items.remove(p)) {
-                                self.read_items(it);
-                            }
+                            // Where the focus was: that block again.
+                            self.open_block(id, cx);
                         }
                     }
                     Err(error) => {
+                        // A slot asked for this open is not left for the next.
+                        self.nav.open_target = None;
                         let failed = self.tr("打开失败：", "Could not open: ");
                         self.show_toast(format!("{failed}{error}"), false, cx);
                     }
@@ -876,6 +920,8 @@ impl VoxelBase {
         }
         let root = ws.root.clone();
         self.take_workspace(ws);
+        // The folder's blocks wait in WORKSPACE (BrowseKeep 01′).
+        let focus = self.restore_blocks(&root);
         self.nav.unloading = None;
         self.nav.peek = None;
         self.nav.peek_hover = None;
@@ -893,6 +939,10 @@ impl VoxelBase {
             &root,
             vb_app::now_secs(),
         );
+        // Where the focus was: that block again.
+        if let Some(id) = focus {
+            self.open_block(id, cx);
+        }
         cx.notify();
     }
 
@@ -904,6 +954,8 @@ impl VoxelBase {
         start: bool,
         cx: &mut Context<Self>,
     ) {
+        // The open file's unsaved edits stay in memory (SaveKeep 02 A).
+        self.park_open_edits(o.image.as_deref());
         self.warming_start_backend = false;
         self.warm_start_slices = None;
         let mut viewer = o.viewer;
@@ -921,10 +973,13 @@ impl VoxelBase {
             viewer.surface.camera = self.viewer.surface.camera;
         }
         // Layers stay over whatever image opens next (not on the start
-        // screen); meshes alone bring their own.
+        // screen); meshes alone bring their own. Which slot keeps them is
+        // decided below (BrowseKeep).
+        let mut carried = false;
         if viewer.mesh_only && !viewer.meshes.is_empty() {
             self.nav.pending_layers = None;
         } else if !start && let Some(p) = self.nav.pending_layers.take() {
+            carried = true;
             viewer.overlays = p.overlays;
             viewer.meshes = p.meshes;
             viewer.meshes_generation = self.viewer.meshes_generation + 1;
@@ -972,10 +1027,10 @@ impl VoxelBase {
         self.saved_at = (viewer.seg.undo_depth(), viewer.seg.redo_depth());
         self.saved_tip = viewer.seg.undo_tip();
         self.saved_table = viewer.seg.table.clone();
-        // The workspace stays (FilesFlow 09 A, Workspace R2): an image
-        // already in it becomes the focus; another takes the place of the
-        // focus when that was only opened (a preview), else joins it.
-        // Opened from the list, it is shown alone.
+        // The workspace stays. What opens goes into a slot (board BrowseKeep
+        // 01 A): the browse slot as a new draft (a file from the list), a
+        // block with its own items, or the slot it is already (its base
+        // changed, or the browse slot back to its file).
         let desk = if start {
             None
         } else {
@@ -983,54 +1038,44 @@ impl VoxelBase {
         };
         self.viewer = viewer;
         let old_base = self.image_path.clone();
-        if let (Some(mut s), Some(new)) = (desk, o.image.clone()) {
-            let old = old_base.clone();
-            let from = old.as_ref().and_then(|p| s.index(p));
-            if let (Some(ko), Some(kn)) = (from, s.index(&new))
-                && ko != kn
+        let same = old_base.is_some() && old_base == o.image;
+        let target =
+            self.nav
+                .open_target
+                .take()
+                .unwrap_or(if same || carried || self.nav.keep_base {
+                    super::desk::Target::Same
+                } else {
+                    super::desk::Target::Browse
+                });
+        if let Some(mut s) = desk {
+            let to = match target {
+                super::desk::Target::Block(id) if s.by_id(id).is_some() => Some(id),
+                super::desk::Target::Same => s.at,
+                _ => None,
+            };
+            self.swap_slot(&mut s, to, old_base.clone());
+            // A block whose base changed (LAYERS' UNDER) is on the new one.
+            if let (Some(k), Some(new)) = (s.current(), o.image.as_ref())
+                && s.cells[k].path != *new
             {
-                // Another block takes the focus: this block's items stay
-                // in it, that block's come (board FilesOnly R2).
-                s.cells[ko].layers = std::mem::take(&mut self.viewer.overlays);
-                s.cells[ko].meshes = std::mem::take(&mut self.viewer.meshes);
-                s.cells[ko].current_layer = self.viewer.current_overlay;
-                self.viewer.overlays = std::mem::take(&mut s.cells[kn].layers);
-                self.viewer.meshes = std::mem::take(&mut s.cells[kn].meshes);
-                self.viewer.meshes_generation += 1;
-                self.viewer.current_overlay = s.cells[kn]
-                    .current_layer
-                    .min(self.viewer.overlays.len().saturating_sub(1));
-                let pending = std::mem::take(&mut s.cells[kn].pending);
-                self.read_items(pending);
-            } else if !s.contains(&new) {
-                let name = self
-                    .nav
-                    .ws
-                    .as_ref()
-                    .and_then(|ws| ws.images.iter().find(|e| e.path == new))
-                    .map_or_else(|| super::desk::stem_of(&new), |e| Self::cell_name(e, true));
-                let mut cell = super::desk::open_cell_of(self, name, &new);
-                // The current block takes it as its base (02 A); with no
-                // current block, a new one.
-                match from {
-                    Some(k) => {
-                        cell.kept = s.cells[k].kept;
-                        s.cells[k] = cell;
-                        for p in s.side.iter_mut().chain(s.last.iter_mut()) {
-                            if old.as_ref() == Some(p) {
-                                *p = new.clone();
-                            }
-                        }
-                    }
-                    None => s.cells.push(cell),
-                }
+                let name = self.block_name_of(new);
+                let mut cell = super::desk::open_cell_of(self, name, new);
+                cell.id = s.cells[k].id;
+                s.cells[k] = cell;
             }
-            if std::mem::take(&mut self.nav.open_alone) {
-                s.set_side(Vec::new());
-                s.shown = true;
-                self.desk_in = false;
+            if let Some(new) = &o.image {
+                s.open = new.clone();
             }
-            self.viewer.subjects = Some(s);
+            self.viewer.subjects = (!s.cells.is_empty()).then_some(s);
+        }
+        if target == super::desk::Target::Browse && !start && !self.viewer.mesh_only {
+            // A new file in the browse slot: the draft laid on the one
+            // before goes with it.
+            self.viewer.overlays.clear();
+            self.viewer.meshes.clear();
+            self.viewer.meshes_generation += 1;
+            self.viewer.current_overlay = 0;
         }
         // The old base stays in the block, its eye closed (02 A, 03); the
         // new base is no longer one of its items.
@@ -1079,20 +1124,9 @@ impl VoxelBase {
         }
         self.save_override = self.initial_save.take();
         self.save_path = self.compute_save_path();
+        // …and come back when their file does.
+        self.unpark_edits();
         self.start = start;
-        // Picked with nothing open: the rest join the first now it is.
-        if !self.nav.desk_pending.is_empty()
-            && let Some(first) = self.image_path.clone()
-        {
-            let mut rest = std::mem::take(&mut self.nav.desk_pending);
-            rest.insert(0, first);
-            let mode = if std::mem::take(&mut self.nav.desk_pending_side) {
-                super::desk::Put::Side
-            } else {
-                super::desk::Put::Add
-            };
-            self.desk_put(rest, mode, cx);
-        }
         self.workspace_menu_open = false;
         self.workspace_menu_hover = None;
         // Meshes alone are remembered by the mesh, not its folder (whose
@@ -1186,11 +1220,16 @@ impl VoxelBase {
     /// edits first), so the view stays and saving never writes an empty
     /// volume over earlier edits. Once per image; never in a shared room.
     pub(crate) fn bring_labels(&mut self) {
-        if self.labels_offered
-            || self.labels_path.is_some()
-            || self.session.is_some()
-            || self.viewer.edit.tool == vb_app::Tool::Navigate
-        {
+        if self.viewer.edit.tool == vb_app::Tool::Navigate {
+            return;
+        }
+        self.bring_labels_now();
+    }
+
+    /// The same, whatever tool is in hand (a region copied from an atlas
+    /// into the segmentation, board Pointer 05′).
+    pub(crate) fn bring_labels_now(&mut self) {
+        if self.labels_offered || self.labels_path.is_some() || self.session.is_some() {
             return;
         }
         self.labels_offered = true;
@@ -2088,6 +2127,35 @@ impl VoxelBase {
                 .inside
                 .as_ref()
                 .is_some_and(|(r, k)| *r == ws.root && k.as_deref() == Some(key.as_str()));
+            // With PROC open, the subject rows are its choice too (board
+            // ComputeSubjects ① C): ⌘ click chooses, the chosen ones on the
+            // multi-choice ground, and its progress at the row's end (L3).
+            let subject_row = bids && !key.is_empty();
+            let chosen = subject_row && self.compute_chosen(key);
+            let progress = subject_row
+                .then(|| self.compute_files_mark(key))
+                .flatten()
+                .map(|(m, a)| {
+                    use super::compute_ui::FilesMark;
+                    let d: Div = match m {
+                        FilesMark::Queued => div()
+                            .size(px(6.0))
+                            .rounded(px(3.0))
+                            .border_1()
+                            .border_color(c(TEXT_3)),
+                        FilesMark::Running => {
+                            ui::dot(c(TEXT), 6.0).opacity(if self.motion.reduced {
+                                1.0
+                            } else {
+                                super::compute_ui::breath()
+                            })
+                        }
+                        FilesMark::Done => ui::dot(c(TEXT_3), 6.0),
+                        FilesMark::Failed => ui::dot(c(LIVE), 6.0),
+                    };
+                    div().flex_none().opacity(a).child(d)
+                });
+            let pick_key = key.clone();
             if at_root || walked {
                 // Rows only.
             } else {
@@ -2169,7 +2237,15 @@ impl VoxelBase {
                         // The title is the only thing that grows (a spacer
                         // here took half its room).
                         .child(ui::field(marks).gap(3.0))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        .children(progress)
+                        .when(chosen, |d| d.bg(line(0.07)))
+                        .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                            if subject_row
+                                && ev.modifiers().platform
+                                && this.compute_pick_from_files(&pick_key, cx)
+                            {
+                                return;
+                            }
                             if !this.nav.expanded.remove(&k2) {
                                 this.nav.expanded.insert(k2.clone());
                             }
@@ -2527,17 +2603,21 @@ impl VoxelBase {
             // FilesOnly 05: what can be laid on is in LAYERS; the open
             // row keeps only a red dot while its segmentation has unsaved
             // edits.
-            .when(current && parked.is_none() && self.unsaved(), |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .h(px(NAME_LEAD))
-                        .px(px(4.0))
-                        .flex()
-                        .items_center()
-                        .child(ui::field(vb_app::dots::DotField::row([vb_app::dots::Ink::Live])).dot(5.0)),
-                )
-            })
+            // FilesOnly 05, SaveKeep 02 A: a red dot while the file has
+            // unsaved edits, open or kept.
+            .children(
+                self.edit_dot(&e.path, 5.0)
+                    .filter(|_| parked.is_none())
+                    .map(|dot| {
+                        div()
+                            .flex_none()
+                            .h(px(NAME_LEAD))
+                            .px(px(4.0))
+                            .flex()
+                            .items_center()
+                            .child(dot)
+                    }),
+            )
             // The secondary menu: ⋯ on hover (and on the open row).
             .when(parked.is_none(), |d| {
                 d.child(
@@ -2724,20 +2804,9 @@ impl VoxelBase {
                 this.add_layer(i, cx);
                 return;
             }
-            if this.image_path.as_deref() != Some(path.as_path()) {
-                this.nav.open_alone = this.viewer.subjects.is_some();
-                // Into the current block, under what is laid on it (02 A).
-                this.nav.keep_base = this.image_path.is_some() && !this.viewer.mesh_only;
-                this.request_open(path.clone(), SegChoice::Default, cx);
-            } else if let Some(s) = &mut this.viewer.subjects
-                && !s.side.is_empty()
-            {
-                // Already open: alone now (Workspace R2).
-                s.set_side(Vec::new());
-                s.shown = true;
-                this.desk_in = false;
-                this.subjects_changed(cx);
-            }
+            // Into the browse slot; the blocks stay as they are (board
+            // BrowseKeep 01 A).
+            this.browse_file(path.clone(), cx);
             // Floating over the views (board Narrow A), the drawer goes
             // once a file is chosen: the views come back.
             if this.nav.open && this.layout().drawer_floats {
@@ -3141,7 +3210,8 @@ impl VoxelBase {
 
     /// Paper card: unsaved edits before opening another image.
     pub(crate) fn guard_card(&self, layout: &Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let guard = self.nav.guard.as_ref()?;
+        // Leaving asks with the sheet instead (SaveKeep 05 A).
+        let guard = self.nav.guard.as_ref().filter(|g| !g.sheet())?;
         let returning = matches!(guard, Guard::Start);
         let s = self.scale as f32;
         let r = if !returning && layout.drawer.w > 0 {
@@ -3149,14 +3219,9 @@ impl VoxelBase {
         } else {
             layout.rail
         };
-        let n = self
-            .viewer
-            .seg
-            .undo_depth()
-            .abs_diff(self.saved_at.0)
-            .max(1);
+        let n = self.open_steps().max(1);
         let message = match guard {
-            Guard::Start => self
+            Guard::Start | Guard::Unload(_) | Guard::Quit => self
                 .tr(
                     "当前影像还有未保存的修改。返回起始页前要保存吗？",
                     "This image has unsaved edits. Save before returning to Start?",
@@ -3287,6 +3352,7 @@ impl VoxelBase {
                                     btn("guard-stay", if returning { "cancel" } else { "stay" })
                                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                             this.nav.guard = None;
+                                            this.nav.open_target = None;
                                             this.nav.pending_layers = None;
                                             this.nav.unloading = None;
                                             cx.notify();

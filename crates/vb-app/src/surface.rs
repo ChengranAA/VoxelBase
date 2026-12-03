@@ -529,6 +529,11 @@ impl Viewer {
             height: frame.height,
             rgba: frame.rgba.clone(),
         };
+        // The region the pointer or ⌘K names, lit where the surface shows
+        // it (board Pointer 04 C).
+        if let Some(e) = &self.region_edge {
+            crate::atlas::glow_3d(e, &frame.world, &frame.depth, &mut img);
+        }
         // Crosshair: a cross, dimmed where the surface hides it.
         let (x, y, z) = c.project(self.cursor, rect.w, rect.h);
         let (x, y) = (x.floor() as i64, y.floor() as i64);

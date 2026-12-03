@@ -39,27 +39,368 @@ impl VoxelBase {
             }
             if let Ok(mut l) = vb_app::overlays::Layer::open(&it.path) {
                 l.visible = !it.off;
+                // The block's own look first (BrowseKeep 03 A), else the
+                // folder's for the file.
+                match &it.look {
+                    Some(look) => l.set_look(look),
+                    None => self.restore_folder_look(&mut l),
+                }
                 self.viewer.overlays.push(l);
             }
         }
-        self.restore_looks_all();
+    }
+
+    /// An empty workspace around the open document: no blocks, the browse
+    /// slot current.
+    fn new_subjects(&self) -> Subjects {
+        let mut s = Subjects::new(
+            Vec::new(),
+            self.image_path.clone().unwrap_or_default(),
+            &*self.viewer.image,
+        );
+        s.side.clear();
+        s.at = None;
+        s
+    }
+
+    /// The browse slot's file (BrowseKeep 01 A): the open one while the
+    /// slot has the focus, else the one it keeps. None: IDLE.
+    pub(crate) fn browse_path(&self) -> Option<PathBuf> {
+        match &self.viewer.subjects {
+            Some(s) if s.at.is_some() => s.browse.path.clone(),
+            _ if self.start => None,
+            _ => self.image_path.clone(),
+        }
+    }
+
+    /// Move the focus between slots with the open document staying: the
+    /// slot it leaves keeps what is laid on now, the slot it goes to lays
+    /// its own on (BrowseKeep 01 A, FilesOnly R2). `old` is the file the
+    /// leaving slot was on.
+    pub(crate) fn swap_slot(&mut self, s: &mut Subjects, to: Option<u64>, old: Option<PathBuf>) {
+        let from = s.at;
+        if from == to {
+            return;
+        }
+        let layers = std::mem::take(&mut self.viewer.overlays);
+        let meshes = std::mem::take(&mut self.viewer.meshes);
+        let cur = self.viewer.current_overlay;
+        match from {
+            Some(id) => {
+                if let Some(k) = s.by_id(id) {
+                    s.cells[k].layers = layers;
+                    s.cells[k].meshes = meshes;
+                    s.cells[k].current_layer = cur;
+                }
+            }
+            None => {
+                s.browse = vb_app::subjects::Stash {
+                    path: old,
+                    layers,
+                    meshes,
+                    current_layer: cur,
+                };
+            }
+        }
+        let (layers, meshes, cur, pending) = match to.and_then(|id| s.by_id(id)) {
+            Some(k) => {
+                let c = &mut s.cells[k];
+                (
+                    std::mem::take(&mut c.layers),
+                    std::mem::take(&mut c.meshes),
+                    c.current_layer,
+                    std::mem::take(&mut c.pending),
+                )
+            }
+            None => {
+                let b = std::mem::take(&mut s.browse);
+                (b.layers, b.meshes, b.current_layer, Vec::new())
+            }
+        };
+        self.viewer.overlays = layers;
+        if !meshes.is_empty() || !self.viewer.mesh_only {
+            self.viewer.meshes = meshes;
+        }
+        self.viewer.meshes_generation += 1;
+        self.viewer.current_overlay = cur.min(self.viewer.overlays.len().saturating_sub(1));
+        s.at = to;
+        self.read_items(pending);
+    }
+
+    /// The focus to slot `to` on the file already open (no reading).
+    fn switch_slot(&mut self, to: Option<u64>, cx: &mut Context<Self>) {
+        let Some(mut s) = self.viewer.subjects.take() else {
+            return;
+        };
+        let old = self.image_path.clone();
+        self.swap_slot(&mut s, to, old);
+        self.viewer.subjects = Some(s);
+        self.subjects_changed(cx);
+    }
+
+    /// Block `id` takes the focus: its base opens (unless it is open) and
+    /// its items are laid on.
+    pub(crate) fn open_block(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .viewer
+            .subjects
+            .as_ref()
+            .and_then(|s| s.by_id(id).map(|k| s.cells[k].path.clone()))
+        else {
+            return;
+        };
+        if !self.start && self.image_path.as_deref() == Some(path.as_path()) {
+            self.switch_slot(Some(id), cx);
+        } else {
+            self.nav.open_target = Some(Target::Block(id));
+            self.request_open(path, nav::SegChoice::Default, cx);
+        }
+    }
+
+    /// A file from the list: into the browse slot, the blocks untouched
+    /// (BrowseKeep 01 A). What was laid on the draft before goes.
+    pub(crate) fn browse_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let on_block = self
+            .viewer
+            .subjects
+            .as_ref()
+            .is_some_and(|s| s.at.is_some());
+        if !self.start && self.image_path.as_deref() == Some(path.as_path()) {
+            if on_block {
+                self.switch_slot(None, cx);
+                self.viewer.overlays.clear();
+                self.viewer.meshes.clear();
+                self.viewer.meshes_generation += 1;
+                self.viewer.current_overlay = 0;
+            }
+            if let Some(s) = &mut self.viewer.subjects {
+                s.set_side(Vec::new());
+            }
+            self.subjects_changed(cx);
+            return;
+        }
+        self.nav.open_target = Some(Target::Browse);
+        self.request_open(path, nav::SegChoice::Default, cx);
+    }
+
+    /// A click on the browse slot: back to what it was looking at, or to
+    /// Idle when it was looking at nothing.
+    pub(crate) fn go_browse(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &self.viewer.subjects else {
+            return;
+        };
+        if s.at.is_none() {
+            return;
+        }
+        match s.browse.path.clone() {
+            Some(p) => {
+                // The slot's own layers come back with the focus, then its
+                // file opens under them.
+                self.switch_slot(None, cx);
+                if self.start || self.image_path.as_deref() != Some(p.as_path()) {
+                    self.nav.open_target = Some(Target::Same);
+                    self.request_open(p, nav::SegChoice::Default, cx);
+                }
+            }
+            None => {
+                // The open file's edits stay with it (SaveKeep 02 A).
+                self.switch_slot(None, cx);
+                self.browse_unload(cx);
+            }
+        }
+    }
+
+    /// The browse slot's ×: let go of the file it looks at. With the
+    /// focus on it, the views go back to Idle; else it only forgets.
+    pub(crate) fn browse_off(&mut self, cx: &mut Context<Self>) {
+        // Its file has unsaved edits: the × asks in place first (SaveKeep
+        // 05 A, browse.ask).
+        if self.browse_edited() {
+            self.save_ui.browse_ask = true;
+            cx.notify();
+            return;
+        }
+        if let Some(s) = &mut self.viewer.subjects
+            && s.at.is_some()
+        {
+            s.browse = vb_app::subjects::Stash::default();
+            cx.notify();
+            return;
+        }
+        if self.start {
+            return;
+        }
+        self.browse_unload(cx);
+    }
+
+    /// The open file goes and the views are Idle again, the blocks stay
+    /// (BrowseKeep 01 A).
+    fn browse_unload(&mut self, cx: &mut Context<Self>) {
+        let desk = self.viewer.subjects.take();
+        match vb_app::open::open(None, None, None, |_| {}) {
+            Ok(empty) => self.install_document(empty, None, true, cx),
+            Err(error) => {
+                self.viewer.subjects = desk;
+                self.show_toast(error, false, cx);
+                return;
+            }
+        }
+        self.viewer.subjects = desk.filter(|s| !s.cells.is_empty()).map(|mut s| {
+            s.at = None;
+            s.side.clear();
+            s.browse = vb_app::subjects::Stash::default();
+            s
+        });
+        self.labels_path = None;
+        self.subjects_changed(cx);
+    }
+
+    /// The browse slot dropped into the row (BrowseKeep 02 C): what it
+    /// looks at, with all that is laid on it, becomes a new block with the
+    /// focus; the slot is IDLE again.
+    pub(crate) fn keep_browse(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.browse_path() else {
+            return;
+        };
+        let name = self.block_name_of(&path);
+        let mut s = self
+            .viewer
+            .subjects
+            .take()
+            .unwrap_or_else(|| self.new_subjects());
+        match s.at {
+            None => {
+                let cell = open_cell_of(self, name, &path);
+                s.at = Some(cell.id);
+                s.cells.push(cell);
+            }
+            Some(_) => {
+                let entry = self.entry_for(&path);
+                let mut cell = Cell::load(name, &entry);
+                let b = std::mem::take(&mut s.browse);
+                cell.layers = b.layers;
+                cell.meshes = b.meshes;
+                cell.current_layer = b.current_layer;
+                s.cells.push(cell);
+            }
+        }
+        s.browse = vb_app::subjects::Stash::default();
+        let kept = s.cells.last().map(|c| c.id);
+        self.viewer.subjects = Some(s);
+        self.nav.desk_kept = kept
+            .filter(|_| self.motion.transitions())
+            .map(|id| (id, super::clock::Instant::now()));
+        self.subjects_changed(cx);
+    }
+
+    /// ⌘D (BrowseKeep 03 A): another block like the one with the focus,
+    /// its base and what is laid on it; the copy takes the focus.
+    pub(crate) fn duplicate_block(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(k) = self.viewer.subjects.as_ref().and_then(|s| s.current()) else {
+            return false;
+        };
+        let Some(path) = self.image_path.clone() else {
+            return false;
+        };
+        let items: Vec<vb_app::laid::Item> = self
+            .viewer
+            .overlays
+            .iter()
+            .filter_map(|l| {
+                l.path.clone().map(|path| vb_app::laid::Item {
+                    look: (!l.look_is_default()).then(|| l.look()),
+                    ..vb_app::laid::Item::new(path, !l.visible)
+                })
+            })
+            .collect();
+        let name = self
+            .viewer
+            .subjects
+            .as_ref()
+            .map(|s| s.cells[k].name.clone())
+            .unwrap_or_default();
+        let mut cell = open_cell_of(self, name, &path);
+        cell.pending = items;
+        let id = cell.id;
+        if let Some(s) = &mut self.viewer.subjects {
+            s.cells.insert(k + 1, cell);
+        }
+        self.switch_slot(Some(id), cx);
+        true
+    }
+
+    /// The entry for `path` in the open folder, or a loose one.
+    pub(crate) fn entry_for(&self, path: &std::path::Path) -> Entry {
+        self.nav
+            .ws
+            .as_ref()
+            .and_then(|ws| ws.images.iter().find(|e| e.path == path))
+            .cloned()
+            .unwrap_or_else(|| Entry::loose(path))
+    }
+
+    /// A block's default name: its base's.
+    pub(crate) fn block_name_of(&self, path: &std::path::Path) -> String {
+        self.nav
+            .ws
+            .as_ref()
+            .and_then(|ws| ws.images.iter().find(|e| e.path == path))
+            .map_or_else(|| stem_of(path), |e| Self::cell_name(e, true))
+    }
+
+    /// The folder's blocks as it left them (BrowseKeep 03 A), each to be
+    /// read when it first takes the focus; the browse slot keeps the focus.
+    /// Returns the block that had the focus, for the caller to open.
+    pub(crate) fn restore_blocks(&mut self, root: &std::path::Path) -> Option<u64> {
+        let laid = self.laid_memory.get(root);
+        let blocks: Vec<_> = laid
+            .blocks()
+            .into_iter()
+            .filter(|b| b.base.exists())
+            .collect();
+        // Only the browse slot: WORKSPACE opens folded (user 2026-12-03).
+        self.nav.desk_folded = laid.folded || blocks.is_empty();
+        if blocks.is_empty() {
+            return None;
+        }
+        let mut s = self
+            .viewer
+            .subjects
+            .take()
+            .unwrap_or_else(|| self.new_subjects());
+        let mut focus = None;
+        for (k, b) in blocks.into_iter().enumerate() {
+            let entry = self.entry_for(&b.base);
+            if !puttable(&entry) {
+                continue;
+            }
+            let mut c = Cell::load(self.block_name_of(&b.base), &entry);
+            c.pending = b.items;
+            if laid.focus == Some(k) {
+                focus = Some(c.id);
+            }
+            s.cells.push(c);
+        }
+        s.at = None;
+        s.side.clear();
+        self.nav.desk_folded |= s.cells.is_empty();
+        self.viewer.subjects = (!s.cells.is_empty()).then_some(s);
+        focus
     }
 
     /// Show cell `i` alone in four views (P5 A): it becomes the open
     /// image, the grid steps aside until Esc or another double click.
     pub(crate) fn desk_enter(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(path) = self
+        let Some(id) = self
             .viewer
             .subjects
             .as_ref()
             .and_then(|s| s.cells.get(i))
-            .map(|c| c.path.clone())
+            .map(|c| c.id)
         else {
             return;
         };
-        if self.image_path.as_deref() != Some(path.as_path()) {
-            self.request_open(path, nav::SegChoice::Default, cx);
-        }
+        self.open_block(id, cx);
         // A double click on a block: its first click showed the item alone
         // and remembered the group; Esc brings that group back.
         if let Some(s) = &mut self.viewer.subjects
@@ -96,7 +437,7 @@ impl VoxelBase {
 
     /// Make cell `i` the focus: the open image (the inspector edits it).
     pub(crate) fn desk_focus(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(path) = self
+        let Some(id) = self
             .viewer
             .subjects
             .as_ref()
@@ -104,12 +445,17 @@ impl VoxelBase {
             // Side by side, a surface's cell does not take the focus from
             // an image (Q1): it has no window or slices to edit.
             .filter(|c| !c.is_mesh() || self.viewer.subjects_shown().is_none())
-            .map(|c| c.path.clone())
+            .map(|c| c.id)
         else {
             return;
         };
-        if self.image_path.as_deref() != Some(path.as_path()) {
-            self.request_open(path, nav::SegChoice::Default, cx);
+        if self
+            .viewer
+            .subjects
+            .as_ref()
+            .is_some_and(|s| s.at != Some(id))
+        {
+            self.open_block(id, cx);
         }
     }
 
@@ -129,41 +475,39 @@ impl VoxelBase {
     /// items side by side, or out of them. With one item alone, ⌘-click
     /// on one of the group last side by side brings the group back.
     pub(crate) fn desk_side_toggle(&mut self, i: usize, cx: &mut Context<Self>) {
-        let open = self.image_path.clone();
         let Some(s) = &mut self.viewer.subjects else {
             return;
         };
-        let Some(path) = s.cells.get(i).map(|c| c.path.clone()) else {
+        let Some(id) = s.cells.get(i).map(|c| c.id) else {
             return;
         };
-        s.cells[i].kept = true;
-        let mut side = if s.shown { s.on_screen() } else { Vec::new() }
-            .into_iter()
-            .map(|k| s.cells[k].path.clone())
-            .collect::<Vec<_>>();
+        let open = s.at;
+        let mut side = if s.shown && open.is_some() {
+            s.on_screen()
+        } else {
+            Vec::new()
+        }
+        .into_iter()
+        .map(|k| s.cells[k].id)
+        .collect::<Vec<_>>();
         if side.is_empty() {
-            side = if s.last.contains(&path) {
+            side = if s.last.contains(&id) {
                 s.last.clone()
             } else {
-                open.iter().filter(|p| s.contains(p)).cloned().chain([path.clone()]).collect()
+                open.into_iter().chain([id]).collect()
             };
-        } else if let Some(k) = side.iter().position(|p| *p == path) {
+        } else if let Some(k) = side.iter().position(|p| *p == id) {
             side.remove(k);
         } else {
-            side.push(path.clone());
-        }
-        for p in &side {
-            if let Some(k) = s.index(p) {
-                s.cells[k].kept = true;
-            }
+            side.push(id);
         }
         s.set_side(side.clone());
         s.shown = true;
         self.desk_in = false;
         if side.len() == 1 {
             // One left: it alone.
-            if open.as_ref() != side.first() {
-                self.request_open(side[0].clone(), nav::SegChoice::Default, cx);
+            if open != side.first().copied() {
+                self.open_block(side[0], cx);
             }
         } else {
             self.desk_keep_focus(cx);
@@ -181,15 +525,15 @@ impl VoxelBase {
         if on.is_empty() {
             return;
         }
-        let open = self.image_path.as_deref().and_then(|p| s.index(p));
+        let open = s.current();
         let image = |k: &usize| !s.cells[*k].is_mesh();
         let fine = open.is_some_and(|o| on.contains(&o) && (image(&o) || !on.iter().any(image)));
         if fine {
             return;
         }
         let pick = on.iter().copied().find(image).unwrap_or(on[0]);
-        let path = s.cells[pick].path.clone();
-        self.request_open(path, nav::SegChoice::Default, cx);
+        let id = s.cells[pick].id;
+        self.open_block(id, cx);
     }
 
     /// ⇧-click on a block: every item from the focus to it, side by side.
@@ -197,20 +541,11 @@ impl VoxelBase {
         let Some(s) = &mut self.viewer.subjects else {
             return;
         };
-        let a = self
-            .image_path
-            .as_deref()
-            .and_then(|p| s.index(p))
-            .unwrap_or(0);
+        let a = s.current().unwrap_or(0);
         if a == i || i >= s.cells.len() {
             return;
         }
-        let side: Vec<PathBuf> = (a.min(i)..=a.max(i))
-            .map(|k| {
-                s.cells[k].kept = true;
-                s.cells[k].path.clone()
-            })
-            .collect();
+        let side: Vec<u64> = (a.min(i)..=a.max(i)).map(|k| s.cells[k].id).collect();
         s.set_side(side);
         s.shown = true;
         self.desk_in = false;
@@ -218,120 +553,270 @@ impl VoxelBase {
         self.subjects_changed(cx);
     }
 
-    /// Take cell `i` out of the workspace (the file stays). The others on
-    /// screen close up; one item left is the ordinary view again.
+    /// Take block `i` out of the workspace (the file stays). The others on
+    /// screen close up; the block that had the focus gives it to the
+    /// browse slot.
     pub(crate) fn desk_take_off(&mut self, i: usize, cx: &mut Context<Self>) {
-        let mut next = None;
+        let was_open = self
+            .viewer
+            .subjects
+            .as_ref()
+            .is_some_and(|s| s.cells.get(i).is_some_and(|c| s.at == Some(c.id)));
+        if was_open {
+            self.go_browse(cx);
+        }
         if let Some(s) = &mut self.viewer.subjects {
-            let was_open = s
-                .cells
-                .get(i)
-                .is_some_and(|c| self.image_path.as_deref() == Some(c.path.as_path()));
             s.remove(i);
-            if was_open {
-                next = s
-                    .on_screen()
-                    .first()
-                    .or(Some(&0))
-                    .and_then(|&k| s.cells.get(k))
-                    .map(|c| c.path.clone());
-            }
-            if s.cells.len() < 2 {
+            if s.cells.is_empty() && s.at.is_none() {
                 self.viewer.subjects = None;
                 self.desk_in = false;
             }
-        }
-        if let Some(p) = next {
-            self.request_open(p, nav::SegChoice::Default, cx);
         }
         self.dirty = true;
         self.surface_dirty = true;
         cx.notify();
     }
 
-    /// ON SCREEN (P4 A): the desk's map, when more than one item is on it
-    /// or while files are dragged (then with a slot to drop them on,
-    /// DeskAdd 02 B). It arrives growing open, each block's dots spreading
-    /// from its centre and its letters lighting last.
+    /// WORKSPACE (board BrowseKeep 01′, 06 A): always there in an open
+    /// folder. First the browse slot (dashed; IDLE when it looks at
+    /// nothing), then the blocks kept. A click on the title folds it to one
+    /// line; anything dragged opens it again while it is carried. The
+    /// browse slot dropped into the row is kept as a new block (02 C).
     pub(crate) fn desk_map(&self, cx: &mut Context<Self>) -> Option<Div> {
+        self.nav.ws.as_ref()?;
         let dragging = cx.has_active_drag();
-        let items: Vec<(PathBuf, bool)> = match &self.viewer.subjects {
-            Some(s) if !s.cells.is_empty() => {
-                s.cells.iter().map(|c| (c.path.clone(), c.loading())).collect()
-            }
-            _ => self.image_path.iter().map(|p| (p.clone(), false)).collect(),
-        };
-        if items.len() < 2 && !dragging {
-            return None;
-        }
-        let shown = self.viewer.subjects.as_ref().is_none_or(|s| s.shown);
-        // Which items are on screen, in their cells' order (Workspace 01
+        let subjects = self.viewer.subjects.as_ref();
+        let cells: &[Cell] = subjects.map_or(&[], |s| s.cells.as_slice());
+        let at = subjects.and_then(|s| s.at);
+        let browsing = at.is_none();
+        let shown = subjects.is_none_or(|s| s.shown);
+        // Which blocks are on screen, in their cells' order (Workspace 01
         // A): side by side, or the focus alone.
-        let side: Vec<PathBuf> = match &self.viewer.subjects {
-            Some(s) if s.shown => s.on_screen().into_iter().map(|k| s.cells[k].path.clone()).collect(),
+        let side: Vec<u64> = match subjects {
+            Some(s) if s.shown && !browsing => {
+                s.on_screen().into_iter().map(|k| s.cells[k].id).collect()
+            }
             _ => Vec::new(),
         };
-        let names: Vec<String> = items.iter().map(|(p, _)| stem_of(p)).collect();
-        let marks = tokens(&names);
-        let focus = items
-            .iter()
-            .position(|(p, _)| self.image_path.as_deref() == Some(p.as_path()));
         // What each block holds besides its base (FilesOnly 01 A): the
         // focus block's layers are the viewer's.
-        let held: Vec<usize> = items
+        let laid_on = |c: &Cell| -> Vec<String> {
+            if at == Some(c.id) {
+                self.viewer
+                    .overlays
+                    .iter()
+                    .filter_map(|l| l.path.as_deref().map(stem_of))
+                    .collect()
+            } else if !c.layers.is_empty() {
+                c.layers
+                    .iter()
+                    .filter_map(|l| l.path.as_deref().map(stem_of))
+                    .collect()
+            } else {
+                c.pending.iter().map(|i| stem_of(&i.path)).collect()
+            }
+        };
+        let held: Vec<usize> = cells
             .iter()
-            .enumerate()
-            .map(|(i, (p, _))| {
-                if focus == Some(i) {
+            .map(|c| {
+                if at == Some(c.id) {
                     self.viewer.overlays.len() + self.viewer.meshes.len()
                 } else {
-                    self.viewer
-                        .subjects
-                        .as_ref()
-                        .and_then(|s| s.index(p).map(|k| s.cells[k].items()))
-                        .unwrap_or(0)
+                    c.items()
                 }
             })
             .collect();
+        // Two blocks on one base are told apart by the top layer laid on
+        // each, else by their order (BrowseKeep 03 A).
+        let stems: Vec<String> = cells.iter().map(|c| stem_of(&c.path)).collect();
+        let names: Vec<String> = cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if stems.iter().filter(|s| **s == stems[i]).count() < 2 {
+                    return stems[i].clone();
+                }
+                match laid_on(c).last() {
+                    Some(top) => format!("{} · {top}", stems[i]),
+                    None => {
+                        let k = stems[..=i].iter().filter(|s| **s == stems[i]).count();
+                        if k < 2 {
+                            stems[i].clone()
+                        } else {
+                            format!("{} ·{k}", stems[i])
+                        }
+                    }
+                }
+            })
+            .collect();
+        let marks = tokens(&names);
+        let browse = self.browse_path();
+        let browse_name = browse.as_deref().map(stem_of);
+        let focus_name = match at.and_then(|id| cells.iter().position(|c| c.id == id)) {
+            Some(k) => names[k].clone(),
+            None => browse_name.clone().unwrap_or_else(|| "IDLE".into()),
+        };
         // What the views show now, in grey (P5 A).
         // Side by side is what it shows anyway: only 2×2 says so (user
         // 2026-12-02).
-        let now = if items.len() < 2 || shown {
+        let now = if shown || browsing {
             String::new()
         } else {
-            format!(
-                "2×2 · {}",
-                focus.map_or_else(String::new, |f| names[f].clone())
-            )
+            format!("2×2 · {focus_name}")
         };
+        // Where the blocks are on their way (06 A): the title says the
+        // count and the focus as soon as they head shut.
+        let p = self.desk_fold.eased(self.motion.reduced);
+        let moving = self.desk_fold.moving();
+        let folded = !self.desk_fold.target();
+        // Folded, the focus name is a name to know (names.md F2): one
+        // line, its end fading into the panel, the whole of it on hover;
+        // the label, the count and the dot never give way.
+        let title = ui::hit("desk-fold")
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .cursor_pointer()
+            .when(folded, |d| d.flex_1().min_w_0())
+            .child(
+                ui::mono("workspace", 10.0)
+                    .text_color(c_(TEXT_3))
+                    .flex_none(),
+            )
+            .when(folded, |d| {
+                d.child(
+                    ui::mono(format!("· {} ▸", cells.len()), 10.0)
+                        .text_color(c_(TEXT_3))
+                        .flex_none(),
+                )
+                .child(ui::faded(
+                    "desk-fold-name",
+                    ui::mono(focus_name.clone(), 10.0)
+                        .text_color(c_(TEXT))
+                        .flex_none(),
+                    ui::need_mono(focus_name.clone(), 10.0),
+                    focus_name.clone(),
+                    c_(ui::FROSTED),
+                ))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(5.0))
+                        .rounded(px(2.5))
+                        .bg(c_(ui::SIGNAL)),
+                )
+            })
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.nav.desk_folded = !this.nav.desk_folded;
+                cx.notify();
+            }));
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(title)
+            .when(!folded, |d| d.child(div().flex_1()))
+            .when(!folded && !now.is_empty(), |d| {
+                d.child(ui::mono(now, 9.0).text_color(c_(TEXT_4)).flex_none())
+            });
+        let body = div()
+            .id("desk-map")
+            .flex_none()
+            .px(px(14.0))
+            .pt(px(10.0))
+            .pb(px(10.0 + 2.0 * p))
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(line(0.08))
+            .child(head)
+            .drag_over::<DragFiles>(|st, _, _, _| st.bg(line(0.03)))
+            .drag_over::<DragBrowse>(|st, _, _, _| st.bg(line(0.03)))
+            // Something put in stays in view: a folded WORKSPACE opened
+            // by carrying stays open.
+            .on_drop(cx.listener(|this, d: &DragFiles, _, cx| {
+                this.nav.desk_folded = false;
+                this.desk_put(d.0.clone(), Put::Add, cx);
+            }))
+            .on_drop(cx.listener(|this, _: &DragBrowse, _, cx| {
+                this.nav.desk_folded = false;
+                this.keep_browse(cx);
+            }))
+            // Carried over the folded line: it opens after half a beat.
+            .on_drag_move(
+                cx.listener(|this, e: &gpui::DragMoveEvent<DragFiles>, _, cx| {
+                    this.desk_drag_over(e.bounds.contains(&e.event.position), cx);
+                }),
+            )
+            .on_drag_move(
+                cx.listener(|this, e: &gpui::DragMoveEvent<DragBrowse>, _, cx| {
+                    this.desk_drag_over(e.bounds.contains(&e.event.position), cx);
+                }),
+            );
+        if p <= 0.001 && !moving {
+            return Some(div().flex_none().child(body));
+        }
         let beat = vb_app::rhythm::TEMPO.beat();
         let motion = self.motion.transitions();
         let breath = (motion && self.motion.ambient).then(breath_clock);
+        // The browse slot just kept (05): half a beat turning solid where
+        // the slot was, then ⅜ beat gliding to its place at the end of the
+        // row; a new empty slot drops in at the front meanwhile.
+        let kept = self.nav.desk_kept.filter(|_| motion).map(|(id, t)| {
+            let s = t.elapsed().as_secs_f64() / beat;
+            let solid = (s / 0.5).clamp(0.0, 1.0) as f32;
+            let glide = vb_app::ease::GLIDE.at(((s - 0.5) / 0.375).clamp(0.0, 1.0)) as f32;
+            let slot = vb_app::ease::SETTLE.at(((s - 0.5) / 0.75).clamp(0.0, 1.0)) as f32;
+            (id, solid, glide, slot)
+        });
+        let lines = names
+            .iter()
+            .map(|n| n.chars().count().div_ceil(13))
+            .max()
+            .unwrap_or(1);
+        let plus = if held.iter().any(|n| *n > 0) {
+            13.0
+        } else {
+            0.0
+        };
+        let block_h = MARK_H + 10.0 + 5.0 + lines as f32 * 14.0 + plus;
         let mut grid = div().flex().flex_wrap().gap(px(10.0));
-        for (i, (path, loading)) in items.iter().enumerate() {
-            let on = focus == Some(i);
-            let order = side.iter().position(|p| p == path);
+        let slot = kept.map_or(1.0, |k| k.3);
+        grid = grid.child(
+            div()
+                .relative()
+                .top(px(-4.0 * (1.0 - slot)))
+                .opacity(slot)
+                .child(self.browse_block(browse_name, browsing, cx)),
+        );
+        for (i, c) in cells.iter().enumerate() {
+            let on = at == Some(c.id);
+            let order = side.iter().position(|p| *p == c.id);
             // At hand only: drawn a step down.
             let at_hand = if side.is_empty() { !on } else { order.is_none() };
             let token = &marks[i];
-            let seed = vb_app::dots::seed_of(&path.to_string_lossy());
+            let seed = vb_app::dots::seed_of(&c.path.to_string_lossy()) ^ c.id;
             // Arriving: a quarter beat apart when several come at once.
             let arrive = self
                 .nav
                 .desk_arrivals
-                .get(path)
+                .get(&c.id)
                 .filter(|_| motion)
                 .map(|t| {
-                    let order = items[..i]
+                    let order = cells[..i]
                         .iter()
-                        .filter(|(q, _)| self.nav.desk_arrivals.get(q) == Some(t))
+                        .filter(|q| self.nav.desk_arrivals.get(&q.id) == Some(t))
                         .count();
                     let x = (t.elapsed().as_secs_f64() - order as f64 * beat / 4.0) / (1.5 * beat);
                     vb_app::ease::SETTLE.at(x.clamp(0.0, 1.0)) as f32
                 })
                 .filter(|p| *p < 1.0);
-            let from = path.parent().map(super::nav::short_path).unwrap_or_default();
-            let mut face = mark(token, seed, on, *loading, breath, arrive);
+            let from = c
+                .path
+                .parent()
+                .map(super::nav::short_path)
+                .unwrap_or_default();
+            let mut face = mark(token, seed, on, c.loading(), breath, arrive);
             if arrive.is_some() {
                 face = face.animate();
             }
@@ -343,9 +828,27 @@ impl VoxelBase {
                     .top(px(4.0))
                     .child(ui::mono(format!("{}", k + 1), 9.0).text_color(c_(if on { TEXT } else { TEXT_2 })))
             });
+            // Kept just now: drawn from where the browse slot is (the
+            // grid's first place) on its way to its own.
+            let kept_here = kept.filter(|k| k.0 == c.id);
+            let (dx, dy) = kept_here.map_or((0.0, 0.0), |k| {
+                let place = i + 1;
+                let x = (place % DESK_COLS) as f32 * (BLOCK_W + 10.0);
+                let y = (place / DESK_COLS) as f32 * (block_h + 10.0);
+                (-x * (1.0 - k.2), -y * (1.0 - k.2))
+            });
+            let frame = |color: gpui::Rgba| match kept_here {
+                Some(k) => gpui::Rgba {
+                    a: 0.30 + (color.a - 0.30) * k.1,
+                    ..color
+                },
+                None => color,
+            };
             let block = ui::hit(SharedString::from(format!("desk-{i}")))
                 .group(SharedString::from(format!("desk-{i}")))
                 .relative()
+                .left(px(dx))
+                .top(px(dy))
                 .w(px(BLOCK_W))
                 .flex()
                 .flex_col()
@@ -357,16 +860,21 @@ impl VoxelBase {
                         .p(px(4.0))
                         .rounded(px(4.0))
                         .border_1()
-                        .border_color(if on {
+                        .border_color(frame(if on {
                             ca(TEXT, 0.85)
                         } else if order.is_some() {
                             line(0.30)
                         } else {
                             line(0.10)
-                        })
+                        }))
                         .when(at_hand, |d| d.opacity(0.45))
                         .child(face)
-                        .children(number),
+                        .children(number)
+                        // Its file has unsaved edits (SaveKeep 02 A).
+                        .children(
+                            self.edit_dot(&c.path, 5.0)
+                                .map(|dot| div().absolute().top(px(4.0)).right(px(4.0)).child(dot)),
+                        ),
                 )
                 // A definite width, so the wrapped name is measured at the
                 // width it is drawn at (not one piece a line).
@@ -384,58 +892,41 @@ impl VoxelBase {
                             )
                         }),
                 )
-                .tooltip(move |_, cx| cx.new(|_| ui::Tip(from.clone().into(), "".into())).into());
-            // Only items on the desk come off it or take the focus there.
-            let block = if self.viewer.subjects.is_some() {
-                block
-                    // × on hover takes it off the desk.
-                    .child(
-                        ui::hit(SharedString::from(format!("desk-off-{i}")))
-                            .absolute()
-                            .top(px(-6.0))
-                            .right(px(-6.0))
-                            .size(px(16.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(8.0))
-                            .bg(c_(SURFACE))
-                            .border_1()
-                            .border_color(line(0.16))
-                            .opacity(0.0)
-                            .group_hover(SharedString::from(format!("desk-{i}")), |st| {
-                                st.opacity(1.0)
-                            })
-                            .child(ui::mono("×", 10.0).text_color(c_(TEXT_2)))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.desk_take_off(i, cx);
-                            })),
+                .tooltip(move |_, cx| cx.new(|_| ui::Tip(from.clone().into(), "".into())).into())
+                // × on hover takes it off the desk.
+                .child(
+                    off_button(
+                        SharedString::from(format!("desk-off-{i}")),
+                        SharedString::from(format!("desk-{i}")),
                     )
-                    // Workspace 01 A: a click shows only it, ⌘-click puts it
-                    // side by side or takes it away, ⇧-click puts the run
-                    // from the focus to it side by side; a double click
-                    // shows it in four views (P5 A).
-                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                        let m = ev.modifiers();
-                        if m.platform {
-                            this.desk_side_toggle(i, cx);
-                        } else if m.shift {
-                            this.desk_side_range(i, cx);
-                        } else if ev.click_count() >= 2 {
-                            if !this.desk_back(cx) {
-                                this.desk_enter(i, cx);
-                            }
-                        } else {
-                            this.desk_only(i, cx);
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.desk_take_off(i, cx);
+                        },
+                    )),
+                )
+                // Workspace 01 A: a click shows only it, ⌘-click puts it
+                // side by side or takes it away, ⇧-click puts the run
+                // from the focus to it side by side; a double click
+                // shows it in four views (P5 A).
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    let m = ev.modifiers();
+                    if m.platform {
+                        this.desk_side_toggle(i, cx);
+                    } else if m.shift {
+                        this.desk_side_range(i, cx);
+                    } else if ev.click_count() >= 2 {
+                        if !this.desk_back(cx) {
+                            this.desk_enter(i, cx);
                         }
-                    }))
-            } else {
-                block
-            };
+                    } else {
+                        this.desk_only(i, cx);
+                    }
+                }));
             grid = grid.child(block);
         }
-        // While dragging: where the files go.
+        // While dragging: where the files (or the browse slot) go.
         if dragging {
             grid = grid.child(
                 div()
@@ -452,96 +943,169 @@ impl VoxelBase {
                     .child(ui::mono("+", 14.0).text_color(c_(TEXT_3)))
                     .drag_over::<DragFiles>(|st, _, _, _| {
                         st.bg(line(0.08)).border_color(ca(TEXT, 0.8))
+                    })
+                    .drag_over::<DragBrowse>(|st, _, _, _| {
+                        st.bg(line(0.08)).border_color(ca(TEXT, 0.8))
                     }),
             );
         }
-        let body = div()
-            .id("desk-map")
-            .flex_none()
-            .px(px(14.0))
-            .pt(px(10.0))
-            .pb(px(12.0))
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .border_b_1()
-            .border_color(line(0.08))
+        // Folding open under the title the way the threshold's details
+        // do (06 A, ThreshMore 05 A): the height grows with the spring,
+        // the blocks fade in dropping 4 px.
+        let grid = div().pt(px(10.0)).child(grid.max_w(px(
+            BLOCK_W * DESK_COLS as f32 + 10.0 * (DESK_COLS - 1) as f32
+        )));
+        let still = p >= 0.999 && !moving;
+        let a = ((p - 0.3) / 0.45).clamp(0.0, 1.0);
+        let heights = self.desk_heights.clone();
+        let full = heights.get().max(MARK_H + 40.0);
+        let fold = div()
+            .relative()
+            .when(!still, |d| d.h(px(full * p.min(1.0))).overflow_hidden())
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .child(ui::mono("workspace", 10.0).text_color(c_(TEXT_3)))
-                    .child(div().flex_1())
-                    .child(ui::mono(now, 9.0).text_color(c_(TEXT_4))),
-            )
-            .child(grid.max_w(px(BLOCK_W * DESK_COLS as f32 + 10.0 * (DESK_COLS - 1) as f32)))
-            .drag_over::<DragFiles>(|st, _, _, _| st.bg(line(0.03)))
-            .on_drop(cx.listener(|this, d: &DragFiles, _, cx| {
-                this.desk_put(d.0.clone(), Put::Add, cx);
-            }));
-        // The map arrives growing open (SETTLE over a beat), then is
-        // drawn at its own height.
-        let grow = self
-            .nav
-            .desk_since
-            .filter(|_| motion)
-            .map(|t| vb_app::ease::SETTLE.at((t.elapsed().as_secs_f64() / beat).clamp(0.0, 1.0)) as f32)
-            .filter(|p| *p < 1.0);
-        Some(match grow {
-            Some(p) => {
-                let n = items.len() + usize::from(dragging);
-                let rows = n.div_ceil(DESK_COLS);
-                let lines = names.iter().map(|n| n.chars().count().div_ceil(13)).max().unwrap_or(1);
-                let plus = if held.iter().any(|n| *n > 0) { 13.0 } else { 0.0 };
-                let block_h = MARK_H + 10.0 + 5.0 + lines as f32 * 14.0 + plus;
-                let full = 10.0 + 14.0 + 10.0 + rows as f32 * block_h + (rows - 1) as f32 * 10.0 + 13.0;
-                div()
-                    .flex_none()
-                    .h(px(full * p))
-                    .overflow_hidden()
-                    .opacity(p)
-                    .child(body)
-            }
-            None => div().flex_none().child(body),
-        })
+                    .relative()
+                    .top(px(-4.0 * (1.0 - a)))
+                    .opacity(a)
+                    .child(grid)
+                    .on_children_prepainted(move |b, _, _| {
+                        let sum: f32 = b.iter().map(|r| f32::from(r.size.height)).sum();
+                        if sum > 0.0 {
+                            heights.set(sum);
+                        }
+                    }),
+            );
+        Some(div().flex_none().child(body.child(fold)))
     }
 
-    /// Follow the desk as drawn: when each item came on it, when the map
+    /// Something carried is over WORKSPACE (`inside`) or has left it.
+    fn desk_drag_over(&mut self, inside: bool, cx: &mut Context<Self>) {
+        match (inside, self.nav.desk_drag_over.is_some()) {
+            (true, false) => self.nav.desk_drag_over = Some(super::clock::Instant::now()),
+            (false, true) => self.nav.desk_drag_over = None,
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    /// The browse slot (BrowseKeep 01 A): a dashed frame saying 浏览, or
+    /// IDLE with no name when it looks at nothing. A click gives it the
+    /// focus, × lets go of its file, and it can be carried into the row.
+    fn browse_block(
+        &self,
+        name: Option<String>,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let label = if name.is_some() {
+            self.tr("浏览", "BROWSE")
+        } else {
+            "IDLE"
+        };
+        let has = name.is_some();
+        let ghost = name.clone().unwrap_or_default();
+        let block = ui::hit("desk-browse")
+            .group("desk-browse")
+            .relative()
+            .w(px(BLOCK_W))
+            .flex()
+            .flex_col()
+            .gap(px(5.0))
+            .cursor_pointer()
+            .child(
+                div()
+                    .h(px(MARK_H + 10.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(if on { ca(TEXT, 0.85) } else { line(0.30) })
+                    .relative()
+                    .child(ui::mono(label, 10.0).text_color(c_(if on { TEXT_2 } else { TEXT_4 })))
+                    .children(
+                        self.browse_path()
+                            .and_then(|p| self.edit_dot(&p, 5.0))
+                            .map(|dot| div().absolute().top(px(4.0)).right(px(4.0)).child(dot)),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(BLOCK_W))
+                    .text_color(c_(if on { TEXT } else { TEXT_3 }))
+                    .children(name.map(|n| super::nav::wrapped(&n, 10.0).w(px(BLOCK_W)))),
+            )
+            .when(has && !self.save_ui.browse_ask, |d| {
+                d.child(
+                    off_button("desk-browse-off".into(), "desk-browse".into()).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.browse_off(cx);
+                        }),
+                    ),
+                )
+            })
+            .children(self.browse_ask_row(cx))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.go_browse(cx)));
+        if has {
+            block
+                .on_drag(DragBrowse, move |_, _, _, cx| {
+                    let label = ghost.clone();
+                    cx.new(|_| DragGhost(label.into()))
+                })
+                .into_any_element()
+        } else {
+            block.into_any_element()
+        }
+    }
+
+    /// Follow the desk as drawn: when each block came on it, when the map
     /// came into view; keep the marks breathing (DeskAdd 01 A) with a
     /// slow redraw while the map shows, the window is in front and motion
     /// is allowed. Called from render.
     pub(crate) fn desk_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths: Vec<PathBuf> = match &self.viewer.subjects {
-            Some(s) => s.cells.iter().map(|c| c.path.clone()).collect(),
+        let ids: Vec<u64> = match &self.viewer.subjects {
+            Some(s) => s.cells.iter().map(|c| c.id).collect(),
             None => Vec::new(),
         };
         let now = super::clock::Instant::now();
-        // The first time the desk forms, every item arrives together; the
-        // open image was already on screen, so it does too (it gets its
-        // mark).
-        for p in &paths {
+        for p in &ids {
             if !self.nav.desk_seen.contains(p) {
-                self.nav.desk_arrivals.insert(p.clone(), now);
+                self.nav.desk_arrivals.insert(*p, now);
             }
         }
-        self.nav.desk_arrivals.retain(|p, _| paths.contains(p));
-        self.nav.desk_seen = paths;
-        let shown = self.nav.open && (self.nav.desk_seen.len() >= 2 || cx.has_active_drag());
-        if shown && !self.nav.desk_map_shown {
-            self.nav.desk_since = Some(now);
+        self.nav.desk_arrivals.retain(|p, _| ids.contains(p));
+        self.nav.desk_seen = ids;
+        let beat = vb_app::rhythm::TEMPO.beat();
+        // Open unless folded, or folded with something carried over it
+        // for half a beat (06 A); out of view it waits shut, and grows
+        // open when it comes into view.
+        if !cx.has_active_drag() {
+            self.nav.desk_drag_over = None;
         }
-        if !shown {
-            self.nav.desk_since = None;
+        let hovering = self.nav.desk_drag_over.map(|t| t.elapsed().as_secs_f64());
+        let open = !self.nav.desk_folded || hovering.is_some_and(|t| t >= beat / 2.0);
+        let shown = self.nav.open && self.nav.ws.is_some();
+        if shown {
+            self.desk_fold.set(open);
+        } else {
+            self.desk_fold.snap(false);
         }
-        self.nav.desk_map_shown = shown;
+        if self
+            .nav
+            .desk_kept
+            .is_some_and(|(_, t)| t.elapsed().as_secs_f64() > 2.0 * beat)
+        {
+            self.nav.desk_kept = None;
+        }
+        if shown && (self.desk_fold.moving() || hovering.is_some_and(|t| t < beat / 2.0)) {
+            window.request_animation_frame();
+        }
         if !self.motion.transitions() {
             return;
         }
-        let beat = vb_app::rhythm::TEMPO.beat();
-        let arriving = self
-            .nav
-            .desk_since
-            .is_some_and(|t| t.elapsed().as_secs_f64() < beat)
+        let arriving = self.nav.desk_kept.is_some()
             || self
                 .nav
                 .desk_arrivals
@@ -631,74 +1195,44 @@ impl VoxelBase {
         self.desk_put(picks, if side { Put::Side } else { Put::Add }, cx);
     }
 
-    /// Put files in the workspace (the open image with them when there was
-    /// none): `Add` only keeps them at hand, the screen stays; `Side`
-    /// shows exactly these side by side (one: alone).
+    /// Put files in the workspace, each a new block (BrowseKeep 03 A: a
+    /// file already in a block makes another one): `Add` only keeps them
+    /// at hand, the screen stays; `Side` shows exactly these side by side
+    /// (one: alone).
     pub(crate) fn desk_put(&mut self, paths: Vec<PathBuf>, mode: Put, cx: &mut Context<Self>) {
-        let Some(ws) = self.nav.ws.as_ref() else {
+        if self.nav.ws.is_none() {
             return;
-        };
+        }
         // A file from outside the folder (dropped) is an item too.
         let entries: Vec<Entry> = paths
             .iter()
-            .map(|p| {
-                ws.images
-                    .iter()
-                    .find(|e| &e.path == p)
-                    .cloned()
-                    .unwrap_or_else(|| Entry::loose(p))
-            })
+            .map(|p| self.entry_for(p))
             .filter(puttable)
             .collect();
-        let Some(first) = entries.first().map(|e| e.path.clone()) else {
+        if entries.is_empty() {
             return;
-        };
+        }
         self.desk_in = false;
-        // Nothing open yet: the first opens, the rest follow once it has.
-        let Some(open) = self.image_path.clone() else {
-            self.nav.desk_pending = entries.iter().skip(1).map(|e| e.path.clone()).collect();
-            self.nav.desk_pending_side = mode == Put::Side;
-            self.request_open(first, nav::SegChoice::Default, cx);
-            return;
-        };
-        let name_of = |e: &Entry| Self::cell_name(e, true);
-        let open_cell = |this: &Self| {
-            let name = this
-                .nav
-                .ws
-                .as_ref()
-                .and_then(|ws| ws.images.iter().find(|x| x.path == open))
-                .map_or_else(|| stem_of(&open), name_of);
-            open_cell_of(this, name, &open)
-        };
-        if self.viewer.subjects.is_none() {
-            let cell = open_cell(self);
-            let mut s = Subjects::new(vec![cell], open.clone(), &*self.viewer.image);
-            s.side.clear();
-            self.viewer.subjects = Some(s);
+        let mut s = self
+            .viewer
+            .subjects
+            .take()
+            .unwrap_or_else(|| self.new_subjects());
+        let mut ids = Vec::new();
+        for e in &entries {
+            let c = Cell::load(Self::cell_name(e, true), e);
+            ids.push(c.id);
+            s.cells.push(c);
         }
-        let mut side = false;
-        if let Some(s) = &mut self.viewer.subjects {
-            for e in &entries {
-                match s.index(&e.path) {
-                    Some(k) => s.cells[k].kept = true,
-                    None => s.cells.push(Cell::load(name_of(e), e)),
-                }
-            }
-            if mode == Put::Side {
-                s.set_side(entries.iter().map(|e| e.path.clone()).collect());
-                s.shown = true;
-                side = true;
-            }
-            if s.cells.len() < 2 {
-                self.viewer.subjects = None;
-            }
-        }
+        let side = mode == Put::Side;
         if side {
-            if entries.len() == 1 {
-                if first != open {
-                    self.request_open(first, nav::SegChoice::Default, cx);
-                }
+            s.set_side(ids.clone());
+            s.shown = true;
+        }
+        self.viewer.subjects = Some(s);
+        if side {
+            if ids.len() == 1 {
+                self.open_block(ids[0], cx);
             } else {
                 self.desk_keep_focus(cx);
             }
@@ -886,6 +1420,18 @@ pub(crate) fn image_item(path: &std::path::Path, on: bool) -> Option<vb_app::ove
     Some(l)
 }
 
+/// Which slot an image being opened goes into (board BrowseKeep 01 A).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Target {
+    /// The browse slot, as a new draft: nothing laid on it yet.
+    Browse,
+    /// A block: its items come with it.
+    Block(u64),
+    /// The slot that has the focus, keeping what is laid on it (its base
+    /// changed, or the browse slot coming back to its file).
+    Same,
+}
+
 /// How `desk_put` places files.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Put {
@@ -898,6 +1444,29 @@ pub(crate) enum Put {
 /// Files being dragged from the list.
 #[derive(Clone)]
 pub(crate) struct DragFiles(pub Vec<PathBuf>);
+
+/// The browse slot being carried into the row (BrowseKeep 02 C).
+#[derive(Clone)]
+pub(crate) struct DragBrowse;
+
+/// The × a block shows on hover (it and the browse slot).
+fn off_button(id: SharedString, group: SharedString) -> Stateful<Div> {
+    ui::hit(id)
+        .absolute()
+        .top(px(-6.0))
+        .right(px(-6.0))
+        .size(px(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.0))
+        .bg(c_(SURFACE))
+        .border_1()
+        .border_color(line(0.16))
+        .opacity(0.0)
+        .group_hover(group, |st| st.opacity(1.0))
+        .child(ui::mono("×", 10.0).text_color(c_(TEXT_2)))
+}
 
 /// What follows the pointer while dragging: a white label with the name
 /// (and how many).

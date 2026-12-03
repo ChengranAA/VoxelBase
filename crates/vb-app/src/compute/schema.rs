@@ -91,15 +91,15 @@ pub const LADDER: &[&str] = &["bare_bones", "simple", "simple_nonlin", "complete
 /// Options with our own words (T1). Bound by name: a name the installed ffs
 /// no longer has falls back to being drawn from its kind (Latest ⑤ A).
 pub const CURATED: &[(&str, &str, &str)] = &[
-    ("session", "限定 session", "Sessions"),
-    ("task", "限定任务", "Tasks"),
-    ("want_nordic", "NORDIC 去噪", "NORDIC denoising"),
-    ("slicetiming_method", "层时校正方法", "Slice-timing method"),
-    ("slicetiming", "层时文件", "Slice-timing file"),
-    ("TR", "TR（秒）", "TR (s)"),
-    ("fmap_ref", "参考场图", "Reference fieldmap"),
-    ("fmap_pe_dir", "场图相位编码方向", "Fieldmap phase-encoding direction"),
-    ("device", "计算设备", "Compute device"),
+    ("session", "限定 session", "Sessions"), // i18n: pair
+    ("task", "限定任务", "Tasks"), // i18n: pair
+    ("want_nordic", "NORDIC 去噪", "NORDIC denoising"), // i18n: pair
+    ("slicetiming_method", "层时校正方法", "Slice-timing method"), // i18n: pair
+    ("slicetiming", "层时文件", "Slice-timing file"), // i18n: pair
+    ("TR", "TR（秒）", "TR (s)"), // i18n: pair
+    ("fmap_ref", "参考场图", "Reference fieldmap"), // i18n: pair
+    ("fmap_pe_dir", "场图相位编码方向", "Fieldmap phase-encoding direction"), // i18n: pair
+    ("device", "计算设备", "Compute device"), // i18n: pair
 ];
 
 /// Our words for a curated option, when `dest` is one.
@@ -255,7 +255,7 @@ pub(crate) mod tests {
         assert_eq!(s.get("moco_opts").unwrap().flag(), "-moco_opts");
         assert!(s.get("moco_opts").unwrap().raw());
         assert_eq!(s.ladder(), vec!["bare_bones", "simple", "complete"]);
-        assert!(curated("want_nordic").is_some());
+        assert!(curated("want_nordic").is_some()); // i18n: pair
         assert!(curated("fd_thresh").is_none());
     }
 
@@ -275,7 +275,7 @@ pub(crate) mod tests {
         let mut old = s.defaults();
         old.remove("fd_thresh");
         old.insert("moco_ref".into(), json!("sbref"));
-        old.insert("slicetiming_method".into(), json!("3d"));
+        old.insert("slicetiming_method".into(), json!("3d")); // i18n: pair
         let d = Diff::between(&old, &s);
         assert_eq!(d.added, vec!["fd_thresh"]);
         assert_eq!(d.removed, vec!["moco_ref"]);

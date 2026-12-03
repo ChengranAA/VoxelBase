@@ -36,8 +36,17 @@ type LoadedMesh = Result<MeshLayer, String>;
 /// A surface or mesh cell's grey (as the 3D cells' iso-surfaces).
 const MESH_GREY: [u8; 3] = [200, 200, 196];
 
+/// A new block's number: blocks are told apart by it, not by their
+/// file, so one file can be in two blocks (board BrowseKeep 03 A).
+pub fn next_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// One cell: a file and what is loaded of it.
 pub struct Cell {
+    /// The block's own number (BrowseKeep 03 A).
+    pub id: u64,
     /// `sub-02`, or the subject and the file for a hand-picked one.
     pub name: String,
     pub path: PathBuf,
@@ -86,6 +95,7 @@ impl Cell {
             let _ = tx.send(v.map(|v| Arc::new(v) as Arc<dyn IntensitySource>));
         });
         Cell {
+            id: next_id(),
             name,
             path: entry.path.clone(),
             source: None,
@@ -109,6 +119,7 @@ impl Cell {
     /// The open image itself (already loaded).
     pub fn open(name: String, path: PathBuf, source: Arc<dyn IntensitySource>) -> Cell {
         Cell {
+            id: next_id(),
             name,
             path,
             p99: p99(&*source),
@@ -144,6 +155,7 @@ impl Cell {
             let _ = tx.send(m);
         });
         Cell {
+            id: next_id(),
             name,
             path: path.to_path_buf(),
             source: None,
@@ -216,12 +228,18 @@ fn p99(s: &dyn IntensitySource) -> f32 {
 pub struct Subjects {
     /// Everything in the workspace, in the order it came.
     pub cells: Vec<Cell>,
-    /// The items side by side, in the order of their cells on screen.
-    /// Fewer than two: the open image alone.
-    pub side: Vec<PathBuf>,
+    /// The blocks side by side (their ids), in the order of their cells on
+    /// screen. Fewer than two: the open image alone.
+    pub side: Vec<u64>,
     /// The last group that was side by side: ⌘-clicking one of it while
     /// one item is shown alone brings the whole group back.
-    pub last: Vec<PathBuf>,
+    pub last: Vec<u64>,
+    /// The block the open document is (its id); None while the browse
+    /// slot is (board BrowseKeep 01 A).
+    pub at: Option<u64>,
+    /// The browse slot while a block has the focus: what it was looking
+    /// at and what was laid on it.
+    pub browse: Stash,
     /// Shown in the view area (else only kept for the layout bar's
     /// SUBJECTS glyph).
     pub shown: bool,
@@ -243,11 +261,14 @@ impl Subjects {
         let name = open
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());
-        let side = cells.iter().map(|c| c.path.clone()).collect();
+        let side = cells.iter().map(|c| c.id).collect();
+        let at = cells.iter().find(|c| c.path == open).map(|c| c.id);
         Subjects {
             cells,
             side,
             last: Vec::new(),
+            at,
+            browse: Stash::default(),
             shown: true,
             focus: None,
             statistic: crate::laid::is_statistic(&name),
@@ -265,7 +286,7 @@ impl Subjects {
     /// Add `entry` as a cell, or take it away when it is there (⌘-click).
     /// Returns whether it is now in.
     pub fn toggle(&mut self, name: String, entry: &Entry) -> bool {
-        if let Some(i) = self.cells.iter().position(|c| c.path == entry.path) {
+        if let Some(i) = self.index(&entry.path) {
             self.remove(i);
             return false;
         }
@@ -275,9 +296,12 @@ impl Subjects {
 
     pub fn remove(&mut self, i: usize) {
         if i < self.cells.len() {
-            let gone = self.cells.remove(i).path;
+            let gone = self.cells.remove(i).id;
             self.side.retain(|p| *p != gone);
             self.last.retain(|p| *p != gone);
+            if self.at == Some(gone) {
+                self.at = None;
+            }
             if self.side.len() < 2 {
                 self.side.clear();
             }
@@ -297,32 +321,53 @@ impl Subjects {
         self.cells.iter().any(|c| c.path == path)
     }
 
+    /// The first block whose base is `path`.
     pub fn index(&self, path: &Path) -> Option<usize> {
         self.cells.iter().position(|c| c.path == path)
+    }
+
+    /// The block numbered `id`.
+    pub fn by_id(&self, id: u64) -> Option<usize> {
+        self.cells.iter().position(|c| c.id == id)
+    }
+
+    /// The block that has the focus (the open document), if a block has.
+    pub fn current(&self) -> Option<usize> {
+        self.at.and_then(|id| self.by_id(id))
     }
 
     /// The cells side by side, in screen order; empty when one item is
     /// shown alone.
     pub fn on_screen(&self) -> Vec<usize> {
-        let v: Vec<usize> = self.side.iter().filter_map(|p| self.index(p)).collect();
+        let v: Vec<usize> = self.side.iter().filter_map(|&id| self.by_id(id)).collect();
         if v.len() < 2 { Vec::new() } else { v }
     }
 
-    /// Show `paths` side by side (fewer than two: none). The group shown
-    /// before is remembered.
-    pub fn set_side(&mut self, paths: Vec<PathBuf>) {
+    /// Show the blocks `ids` side by side (fewer than two: none). The
+    /// group shown before is remembered.
+    pub fn set_side(&mut self, ids: Vec<u64>) {
         if self.side.len() >= 2 {
             self.last = std::mem::take(&mut self.side);
         }
-        let mut v: Vec<PathBuf> = Vec::new();
-        for p in paths {
-            if self.contains(&p) && !v.contains(&p) {
+        let mut v: Vec<u64> = Vec::new();
+        for p in ids {
+            if self.by_id(p).is_some() && !v.contains(&p) {
                 v.push(p);
             }
         }
         self.side = if v.len() < 2 { Vec::new() } else { v };
         self.focus = None;
     }
+}
+
+/// The browse slot's file and what was laid on it, kept while a block
+/// has the focus (board BrowseKeep 01 A). No file: the slot is IDLE.
+#[derive(Default)]
+pub struct Stash {
+    pub path: Option<PathBuf>,
+    pub layers: Vec<crate::overlays::Layer>,
+    pub meshes: Vec<MeshLayer>,
+    pub current_layer: usize,
 }
 
 /// The key that makes two subjects' files the same file: the path below
@@ -408,7 +453,7 @@ impl Viewer {
     pub fn subjects_shown(&self) -> Option<&Subjects> {
         self.subjects
             .as_ref()
-            .filter(|s| s.shown && !s.on_screen().is_empty())
+            .filter(|s| s.shown && s.at.is_some() && !s.on_screen().is_empty())
     }
 
     /// Per cell: its index, image rect and caption band in pane `r`.
@@ -811,19 +856,40 @@ mod tests {
         let mut s = Subjects::new(cells, p(0), &*img);
         assert_eq!(s.on_screen(), [0, 1, 2, 3]);
         // Two side by side, in the order asked; the four before are kept.
-        s.set_side(vec![p(2), p(0), p(2)]);
+        let id = |k: usize| s.cells[k].id;
+        let (i0, i1, i2, i3) = (id(0), id(1), id(2), id(3));
+        s.set_side(vec![i2, i0, i2]);
         assert_eq!(s.on_screen(), [2, 0]);
         assert_eq!(s.last.len(), 4);
         // One is no side by side; the pair is remembered.
-        s.set_side(vec![p(1)]);
+        s.set_side(vec![i1]);
         assert!(s.on_screen().is_empty());
-        assert_eq!(s.last, [p(2), p(0)]);
+        assert_eq!(s.last, [i2, i0]);
         // Taking one out of the workspace closes up the screen.
-        s.set_side(vec![p(1), p(2), p(3)]);
+        s.set_side(vec![i1, i2, i3]);
         s.remove(2);
         assert_eq!(s.on_screen(), [1, 2]);
         s.remove(1);
         assert!(s.on_screen().is_empty() && s.side.is_empty());
+    }
+
+    #[test]
+    fn one_file_can_be_the_base_of_two_blocks() {
+        let v = crate::viewer::tests::viewer();
+        let img = v.image.clone();
+        let p = PathBuf::from("/d/t1");
+        let a = Cell::open("t1".into(), p.clone(), img.clone());
+        let b = Cell::open("t1".into(), p.clone(), img.clone());
+        let (ia, ib) = (a.id, b.id);
+        assert_ne!(ia, ib);
+        let mut s = Subjects::new(vec![a, b], p.clone(), &*img);
+        // Side by side, both are there although they share the file.
+        assert_eq!(s.on_screen(), [0, 1]);
+        s.at = Some(ib);
+        assert_eq!(s.current(), Some(1));
+        s.remove(1);
+        assert_eq!(s.at, None);
+        assert_eq!(s.index(&p), Some(0));
     }
 
     #[test]

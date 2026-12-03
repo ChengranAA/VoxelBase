@@ -121,6 +121,7 @@ pub fn prune(keep: &[&str]) {
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if !keep.contains(&name.as_str()) {
+            super::worker::stop();
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
@@ -131,6 +132,7 @@ pub fn prune(keep: &[&str]) {
 /// projects and is left alone. Results, run records and proc.toml files
 /// live with the data and are kept (Menu ③ A).
 pub fn delete_all() -> std::io::Result<()> {
+    super::worker::stop();
     let r = root();
     if r.exists() {
         std::fs::remove_dir_all(&r)?;

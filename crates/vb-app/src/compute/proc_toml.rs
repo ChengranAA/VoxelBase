@@ -49,12 +49,33 @@ pub struct ProcToml {
     pub choices: BTreeMap<String, toml::Value>,
     /// Per subject (`sub-07`), on top of `choices`.
     pub subject: BTreeMap<String, BTreeMap<String, toml::Value>>,
+    /// Sidecar fields the dataset lacks, given here instead (NotBids 03,
+    /// ① A): per subject, per BIDS field. The dataset is not touched; at
+    /// RUN they become the ffs options that carry them ([`FILLED`]).
+    pub fill: BTreeMap<String, BTreeMap<String, Fill>>,
     /// Command-line words ffs did not know when imported, kept as they were
     /// and not passed on (Toml ⑤ A).
     pub unknown: Vec<String>,
     /// Every default of the table this was written against.
     pub lock: BTreeMap<String, toml::Value>,
 }
+
+/// A value given for a missing sidecar field, and when.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Fill {
+    pub value: toml::Value,
+    /// The day it was given (who: the person at this computer).
+    #[serde(default)]
+    pub date: String,
+}
+
+/// The BIDS fields that can be given in proc.toml, and the ffs_autoproc
+/// option that carries each to ffs.
+pub const FILLED: [(&str, &str); 3] = [
+    ("SliceTiming", "slicetiming"),
+    ("PhaseEncodingDirection", "fmap_pe_dir"),
+    ("TotalReadoutTime", "blip_opts"),
+];
 
 /// JSON (from ffs) to TOML. TOML has no null: None.
 pub fn to_toml(v: &serde_json::Value) -> Option<toml::Value> {
@@ -147,6 +168,7 @@ impl ProcToml {
         }
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, self.text())?;
+        self.write_fill_files()?;
         std::fs::rename(tmp, path)
     }
 
@@ -178,6 +200,7 @@ impl ProcToml {
         if let Some(own) = self.subject.get(subject) {
             merged.extend(own.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
+        self.carry_fills(subject, schema, &mut merged);
         for o in schema.options() {
             let Some(v) = merged.get(&o.dest) else { continue };
             match o.kind {
@@ -208,6 +231,129 @@ impl ProcToml {
             }
         }
         a
+    }
+
+    /// The values given for `subject`'s missing fields, as the options
+    /// that carry them: slice timing as a file of offsets (written beside
+    /// proc.toml), the fieldmaps' phase-encoding label as `-fmap_pe_dir`,
+    /// the readout time added to ffs_blipflip's options. What the person
+    /// set by hand for that option stays first.
+    fn carry_fills(
+        &self,
+        subject: &str,
+        schema: &Schema,
+        merged: &mut BTreeMap<String, toml::Value>,
+    ) {
+        let Some(fills) = self.fill.get(subject) else {
+            return;
+        };
+        for (field, f) in fills {
+            let Some((_, dest)) = FILLED.iter().find(|(name, _)| *name == field.as_str()) else {
+                continue;
+            };
+            let Some(o) = schema.get(dest) else { continue };
+            match field.as_str() {
+                "SliceTiming" => {
+                    let file = Self::fill_file(Path::new(&self.scope.dataset), subject, field);
+                    merged
+                        .entry(dest.to_string())
+                        .or_insert(toml::Value::String(file.display().to_string()));
+                }
+                "TotalReadoutTime" => {
+                    let base = merged
+                        .get(*dest)
+                        .and_then(|v| v.as_str().map(str::to_string))
+                        .or_else(|| o.default.as_str().map(str::to_string))
+                        .unwrap_or_default();
+                    let add = format!("-readout {}", word(&f.value));
+                    let all = if base.trim().is_empty() {
+                        add
+                    } else {
+                        format!("{} {add}", base.trim())
+                    };
+                    merged.insert(dest.to_string(), toml::Value::String(all));
+                }
+                _ => {
+                    merged.entry(dest.to_string()).or_insert(f.value.clone());
+                }
+            }
+        }
+    }
+
+    /// Where a filled field that ffs takes as a file is written.
+    pub fn fill_file(dataset: &Path, subject: &str, field: &str) -> PathBuf {
+        Self::path(dataset)
+            .with_file_name("fill")
+            .join(format!("{subject}_{field}.txt"))
+    }
+
+    /// Write the files the fills need (slice timing: one offset a line).
+    pub fn write_fill_files(&self) -> std::io::Result<()> {
+        let dataset = Path::new(&self.scope.dataset);
+        for (sub, fills) in &self.fill {
+            if let Some(f) = fills.get("SliceTiming") {
+                let lines: Vec<String> = match &f.value {
+                    toml::Value::Array(xs) => xs.iter().map(word).collect(),
+                    one => one_or_split(&word(one)),
+                };
+                let path = Self::fill_file(dataset, sub, "SliceTiming");
+                if let Some(d) = path.parent() {
+                    std::fs::create_dir_all(d)?;
+                }
+                std::fs::write(path, lines.join("\n") + "\n")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What `subject` has of its own, unlike everyone (its options and the
+    /// fields given for it), as (name, value) for reading.
+    pub fn own(&self, subject: &str) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = self
+            .subject
+            .get(subject)
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), word(v)))
+            .collect();
+        out.extend(
+            self.fill
+                .get(subject)
+                .into_iter()
+                .flatten()
+                .map(|(k, f)| (k.clone(), word(&f.value))),
+        );
+        out
+    }
+
+    pub fn own_count(&self, subject: &str) -> usize {
+        self.subject.get(subject).map_or(0, BTreeMap::len)
+            + self.fill.get(subject).map_or(0, BTreeMap::len)
+    }
+
+    /// Drop one of `subject`'s own values (an option or a filled field).
+    pub fn clear_own(&mut self, subject: &str, key: &str) {
+        for m in [self.subject.get_mut(subject)].into_iter().flatten() {
+            m.remove(key);
+        }
+        if let Some(m) = self.fill.get_mut(subject) {
+            m.remove(key);
+        }
+        self.subject.retain(|_, m| !m.is_empty());
+        self.fill.retain(|_, m| !m.is_empty());
+    }
+
+    /// Give `field` for each of `subjects` (NotBids 03).
+    pub fn set_fill(&mut self, subjects: &[String], field: &str, value: toml::Value, date: &str) {
+        for s in subjects {
+            self.fill.entry(s.clone()).or_default().insert(
+                field.to_string(),
+                Fill {
+                    value: value.clone(),
+                    date: date.to_string(),
+                },
+            );
+        }
     }
 
     /// The command a person would type for `subject` (Toml 01).

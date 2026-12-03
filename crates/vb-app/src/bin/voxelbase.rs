@@ -4,6 +4,8 @@
 //! `Viewer::compose_panes`; this file lays out the glass UI from the design
 //! canvas around them and maps input. Behaviour lives in `vb_app::Viewer`.
 
+#[path = "voxelbase/atlas_layers.rs"]
+mod atlas_layers;
 #[path = "voxelbase/chrome.rs"]
 mod chrome;
 /// The one animation clock (docs/design/motion.md).
@@ -57,6 +59,8 @@ mod pointer_ui;
 mod recent_ui;
 #[path = "voxelbase/rows.rs"]
 mod rows;
+#[path = "voxelbase/save_keep.rs"]
+mod save_keep;
 #[path = "voxelbase/screenshot.rs"]
 mod screenshot;
 #[path = "voxelbase/start.rs"]
@@ -436,6 +440,10 @@ struct VoxelBase {
     /// (FilesPicks P5 A); Esc or another double click goes back.
     desk_in: bool,
     saved_table: vb_app::LabelTable,
+    /// Other files' unsaved edits, kept in memory (board SaveKeep 02 A).
+    parked: std::collections::BTreeMap<PathBuf, save_keep::Parked>,
+    /// SAVE's springs, its name field and the +N list (SaveKeep 03 A, 04 A).
+    save_ui: save_keep::SaveUi,
     /// Feedback toast and its serial (to restart the animation / timer).
     toast: Option<(String, bool, u64)>,
     /// Label being renamed and the text typed so far.
@@ -647,6 +655,10 @@ struct VoxelBase {
     thresh_open: bool,
     thresh_fold: rows::Fold,
     thresh_heights: std::rc::Rc<std::cell::Cell<f32>>,
+    /// WORKSPACE's blocks folding open under its title (BrowseKeep 06 A,
+    /// the threshold details' fold), and their height when open.
+    desk_fold: rows::Fold,
+    desk_heights: std::rc::Rc<std::cell::Cell<f32>>,
     /// MAP's list open under ⋯ (board ColorMaps 01 B), on its way, and
     /// its height when open; the map chosen while another is pointed at
     /// in the list (R2); the maps used last and the user's own.
@@ -1273,6 +1285,11 @@ impl VoxelBase {
                 self.saved_table = self.viewer.seg.table.clone();
                 // Its progress dot turns from red to white (P2 A).
                 self.nav.saved_pulse = Some(clock::Instant::now());
+                // SAVE goes quiet a quarter beat after the ripple (07′ A).
+                self.save_hold();
+                if let Some(p) = self.image_path.clone() {
+                    self.saved_bloom(&p);
+                }
                 // Statuses change, and the saved file is now the one loaded.
                 self.labels_path = Some(self.save_path.clone());
                 let dicom = self.current_entry().is_some_and(|i| {
@@ -1311,10 +1328,14 @@ impl VoxelBase {
                 };
                 (format!("{prefix} · {name} + {labels}{note}"), true)
             }
-            Err(e) => (
-                format!("{}: {e}", self.tr("保存失败", "Save failed")),
-                false,
-            ),
+            Err(e) => {
+                // save.fail: a red dot on SAVE grows once; SAVE stays lit.
+                self.motion.play(vb_app::rhythm::Motif::Notice, 0);
+                (
+                    format!("{}: {e}", self.tr("保存失败", "Save failed")),
+                    false,
+                )
+            }
         };
         self.show_toast(text, ok, cx);
     }
@@ -1346,6 +1367,11 @@ impl VoxelBase {
             // Esc on the atlas page goes back to the menu (05‴ A).
             if e.keystroke.key == "escape" && self.workspace_menu_open && self.regions.page {
                 self.atlas_page_open(false);
+                return true;
+            }
+            // The sheet (SaveKeep 05 A): ↵ saves all and goes on.
+            if e.keystroke.key == "enter" && self.nav.guard.as_ref().is_some_and(|g| g.sheet()) {
+                self.proceed_guard(true, cx);
                 return true;
             }
             if e.keystroke.key == "escape" {
@@ -1385,6 +1411,7 @@ impl VoxelBase {
         }
         if self.palette_key(e, cx)
             || self.compute_key(e, cx)
+            || self.save_name_key(e, cx)
             || self.compose_key(e)
             || self.rename_key(e)
             || self.filter_key(e)
@@ -1436,9 +1463,18 @@ impl VoxelBase {
                 self.pick_all();
                 return true;
             }
+            // ⌘C: the readout's line with the region names (Pointer R7).
+            (true, "c") if !m.shift && !m.alt && self.copy_readout(cx) => {
+                return true;
+            }
             // ⌘⇧C: the compute window (ComputeOpen ④ A).
             (true, "c") if m.shift && self.compute.settings.enabled && (!self.start || self.idle_column()) => {
                 self.toggle_compute(cx);
+                return true;
+            }
+            // ⌘D: another block like the one with the focus (BrowseKeep
+            // 03 A).
+            (true, "d") if !m.shift && !m.alt && self.duplicate_block(cx) => {
                 return true;
             }
             (true, "k") => {
@@ -1566,8 +1602,23 @@ impl VoxelBase {
             }
             (true, false, "z") => return v.undo(),
             (true, true, "z") | (true, _, "y") => return v.redo(),
+            // ⌘Q: with unsaved edits, the sheet first (SaveKeep 05 A).
+            (true, false, "q") => {
+                if self.may_close(cx) {
+                    cx.quit();
+                }
+                return true;
+            }
+            (true, true, "s") => {
+                self.save_name_begin(cx);
+                return true;
+            }
+            (true, false, "s") if m.alt => {
+                self.save_all(cx);
+                return true;
+            }
             (true, _, "s") => {
-                self.save(cx);
+                self.save_pressed(cx);
                 return true;
             }
             (true, _, _) => return false,
@@ -1694,7 +1745,12 @@ impl VoxelBase {
 
     /// Start a note at the crosshair (filled in by the notes board).
     fn start_note(&mut self) {
-        self.composing = Some(String::new());
+        // The readout's line comes along, to keep or delete (Pointer R7).
+        self.composing = Some(
+            self.readout_line()
+                .map(|l| format!("{l} — "))
+                .unwrap_or_default(),
+        );
         self.renaming = None;
         // The note is written on the notes page: show it (Escape goes back).
         self.note_return = Some(self.open_section);
@@ -3904,15 +3960,6 @@ impl VoxelBase {
             grid = format!("{grid} · {} vol · tr {:.1} s", f.series.frames, f.series.tr);
         }
         let (rows, sentence, live) = self.glyph_state();
-        let unsaved = if self.unsaved() {
-            self.viewer
-                .seg
-                .undo_depth()
-                .abs_diff(self.saved_at.0)
-                .max(1)
-        } else {
-            0
-        };
         let swell =
             motion::Motion::playing(&self.motion.notice).map_or(1.0, |(ph, p)| ph.live_scale(p));
         let arrive = motion::Motion::playing(&self.motion.arrive);
@@ -4041,38 +4088,7 @@ impl VoxelBase {
                     })),
             )
             // Meshes alone have nothing to save (board MeshAlone).
-            .when(!self.viewer.mesh_only, |d| {
-                d.child(
-                    ui::primary("save")
-                        .h(px(30.0))
-                        .pl(px(12.0))
-                        .pr(px(if unsaved > 0 { 8.0 } else { 12.0 }))
-                        .gap(px(8.0))
-                        .text_size(px(11.0))
-                        .child("SAVE")
-                        .when(unsaved > 0, |d| {
-                            d.child(
-                                div()
-                                    .min_w(px(16.0))
-                                    .h(px(16.0))
-                                    .px(px(4.0))
-                                    .rounded(px(8.0))
-                                    .bg(c(INK))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(
-                                        ui::dots(unsaved.to_string(), 10.0)
-                                            .text_color(c(ui::SIGNAL)),
-                                    ),
-                            )
-                        })
-                        .tooltip(|_, cx| cx.new(|_| ui::Tip("save".into(), "⌘S".into())).into())
-                        .on_click(
-                            cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| this.save(cx)),
-                        ),
-                )
-            })
+            .when(!self.viewer.mesh_only, |d| d.child(self.save_button(cx)))
     }
 
     fn rail(&self, cx: &mut Context<Self>) -> Div {
@@ -5295,6 +5311,8 @@ impl VoxelBase {
                     .into_any_element();
                 grid = grid.child(hover(4, lit(4, "label", name).col_span(2)));
                 card = card.child(grid);
+                // The space over x y z, MNI ≈ under them (Pointer 03 A).
+                card = card.children(self.mni_line()).children(self.space_mark(cx));
                 // REGION: what the atlases call this place, its own row
                 // under LABEL (board Pointer 05′, 06‴ B).
                 if let Some(rows) = self.region_rows(w, cx) {
@@ -6705,10 +6723,12 @@ impl Render for VoxelBase {
             self.layer_carry = None;
         }
         let hanging = self.thresh_tick();
+        let saving = self.save_tick(cx);
         if !self.regions_started {
             self.regions_started = true;
             self.regions_init(cx);
         }
+        self.regions_follow(cx);
         let pointing = self.regions_tick(window);
         self.swap_trace();
         if (self.image_rows.moving()
@@ -6724,6 +6744,7 @@ impl Render for VoxelBase {
             || self.readout_glow.iter().any(|g| g.moving())
             || swapping
             || hanging
+            || saving
             || pointing)
             && !self.motion.reduced
         {
@@ -7544,6 +7565,12 @@ impl Render for VoxelBase {
             }))
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
                 this.drop_fold.set(false);
+                // An atlas joins the folder's ATLAS group (Pointer 05‴).
+                if let [one] = paths.paths()
+                    && this.drop_atlas(one, cx)
+                {
+                    return;
+                }
                 this.open_dropped(paths.paths(), cx);
             }))
             // A layer row dropped in LAYERS (board ThreshOn): anywhere,
@@ -7713,9 +7740,9 @@ impl Render for VoxelBase {
             .children(self.file_menu_panel(cx))
             .children(self.recent_menu_panel(cx))
             .children(self.sides_menu_panel(cx))
-            .when(matches!(self.nav.guard, Some(nav::Guard::Start)), |d| {
-                d.child(div().absolute().inset_0().occlude().bg(ca(INK, 0.24)))
-            })
+            .children(self.save_more_card(&layout, cx))
+            .children(self.drafts_card(&layout, cx))
+            .children(self.leave_sheet(cx))
             .children(self.guard_card(&layout, cx))
             .children(self.quick_overlay(window, cx))
             .children(self.pointer_overlay(window))
@@ -8072,6 +8099,8 @@ impl VoxelBase {
             3
         } else if self.compute.editing.is_some() {
             7
+        } else if self.save_ui.naming.is_some() {
+            save_keep::NAME_TYPING
         } else {
             0
         }
@@ -8176,6 +8205,9 @@ impl VoxelBase {
         if self.num_edit.is_some() {
             return self.num_text();
         }
+        if self.save_ui.naming.is_some() {
+            return self.save_name_text();
+        }
         if let Some((_, t)) = self.compute.editing.as_mut() {
             return Some(t);
         }
@@ -8200,6 +8232,7 @@ impl VoxelBase {
             && self.palette.is_none()
             && self.num_edit.is_none()
             && self.compute.editing.is_none()
+            && self.save_ui.naming.is_none()
         {
             return None;
         }
@@ -8624,6 +8657,12 @@ fn main() -> ExitCode {
                     cx.new(|cx| {
                         let focus = cx.focus_handle();
                         window.focus(&focus);
+                        // Closing with unsaved edits asks first (SaveKeep 05 A).
+                        let me = cx.weak_entity();
+                        window.on_window_should_close(cx, move |_, cx| {
+                            me.update(cx, |this: &mut VoxelBase, cx| this.may_close(cx))
+                                .unwrap_or(true)
+                        });
                         if session_opts.is_some() {
                             // Apply what collaborators send, ~30 times a second.
                             cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
@@ -8654,6 +8693,8 @@ fn main() -> ExitCode {
                             saved_tip: viewer.seg.undo_tip(),
                             desk_in: false,
                             saved_table: viewer.seg.table.clone(),
+                            parked: Default::default(),
+                            save_ui: Default::default(),
                             viewer,
                             backend,
                             panes: Vec::new(),
@@ -8793,6 +8834,9 @@ fn main() -> ExitCode {
                             thresh_open: false,
                             thresh_fold: rows::Fold::new(&vb_app::motion::THRESH_MORE).closing_faster(0.6),
                             thresh_heights: Default::default(),
+                            desk_fold: rows::Fold::new(&vb_app::motion::THRESH_MORE)
+                                .closing_faster(0.6),
+                            desk_heights: Default::default(),
                             map_open: false,
                             map_fold: rows::Fold::new(&vb_app::motion::THRESH_MORE).closing_faster(0.6),
                             map_heights: Default::default(),
@@ -8870,6 +8914,10 @@ fn main() -> ExitCode {
                             // Named on the command line (a script, the
                             // tests): a folder still opens on an image.
                             app.nav.pick_first = true;
+                            // What the command line laid on (--overlay,
+                            // --mesh) stays over it: not a new draft in the
+                            // browse slot, which would clear it (BrowseKeep).
+                            app.nav.open_target = Some(desk::Target::Same);
                             app.open_path_with(p, seg, cx);
                         }
                         app.nav.joining = folders.clone();

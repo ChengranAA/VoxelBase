@@ -1356,7 +1356,7 @@ thread_local! {
     /// Dropping them while painting, after a count of replacements, could
     /// free an atlas texture made in the same frame before its upload, and
     /// the renderer panicked at its flush.
-    static RETIRED: std::cell::RefCell<Vec<(std::time::Instant, std::sync::Arc<gpui::RenderImage>)>> = Default::default();
+    static RETIRED: std::cell::RefCell<Vec<(std::time::Instant, std::sync::Arc<gpui::RenderImage>)>> = Default::default(); // clock: real
 }
 
 /// Paint the field `id` over `bounds` on an opaque `ground`: drawn by

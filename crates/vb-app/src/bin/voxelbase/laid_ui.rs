@@ -293,20 +293,20 @@ impl VoxelBase {
             corr: self.corr.as_ref().map(|c| c.memory()),
             view3d: self.viewer.memory_3d(),
             cortex: self.cortex_memory(),
-            // Where the folder was left (board Idle R1): the image of this
-            // folder, and what else was put in the workspace.
-            last: self
-                .image_path
-                .clone()
-                .filter(|p| !self.viewer.mesh_only && self.nav.ws.as_ref().is_some_and(|w| w.find(p).is_some())),
-            desk: self.viewer.subjects.as_ref().map_or_else(Vec::new, |s| {
-                s.cells
-                    .iter()
-                    .filter(|c| c.kept && self.image_path.as_ref() != Some(&c.path))
-                    .map(|c| c.path.clone())
-                    .collect()
+            // Where the folder was left (board Idle R1): the browse slot's
+            // file of this folder (BrowseKeep: Idle's last), and the blocks.
+            last: self.browse_path().filter(|p| {
+                !self.viewer.mesh_only && self.nav.ws.as_ref().is_some_and(|w| w.find(p).is_some())
             }),
-            items: self.laid_items(),
+            desk: Vec::new(),
+            items: std::collections::BTreeMap::new(),
+            blocks: self.laid_blocks(),
+            folded: self.nav.desk_folded,
+            focus: self
+                .viewer
+                .subjects
+                .as_ref()
+                .and_then(|s| s.at.and_then(|id| s.cells.iter().position(|c| c.id == id))),
             looks: self
                 .viewer
                 .overlays
@@ -336,51 +336,47 @@ impl VoxelBase {
         }
     }
 
-    /// Every layer read back takes the look its file had (FilesOnly R5).
-    pub(crate) fn restore_looks_all(&mut self) {
-        let Some(root) = self.nav.ws.as_ref().map(|ws| ws.root.clone()) else {
+    /// `l` takes the look its file had in this folder, if any.
+    pub(crate) fn restore_folder_look(&self, l: &mut vb_app::overlays::Layer) {
+        let Some(root) = self.nav.ws.as_ref().map(|ws| &ws.root) else {
             return;
         };
-        if self.laid_root.as_ref() != Some(&root) {
+        if self.laid_root.as_ref() != Some(root) {
             return;
         }
-        let looks = self.laid_memory.get(&root).looks;
-        for l in &mut self.viewer.overlays {
-            if let Some(look) = look_key(l).and_then(|k| looks.get(&k)) {
-                l.set_look(look);
-            }
+        if let Some(look) =
+            look_key(l).and_then(|k| self.laid_memory.get(root).looks.get(&k).cloned())
+        {
+            l.set_look(&look);
         }
     }
 
-    /// What each block holds besides its base, by the base (R5): the
-    /// focus block's from the viewer, the others' as they keep them.
-    fn laid_items(&self) -> std::collections::BTreeMap<PathBuf, Vec<vb_app::laid::Item>> {
+    /// The workspace's blocks in order (BrowseKeep 03 A), each its base
+    /// and what is laid on it: the focus block's from the viewer, the
+    /// others' as they keep them.
+    pub(crate) fn laid_blocks(&self) -> Vec<vb_app::laid::Block> {
         let item = |l: &vb_app::overlays::Layer| {
-            l.path.clone().map(|path| vb_app::laid::Item { path, off: !l.visible })
+            l.path.clone().map(|path| vb_app::laid::Item {
+                look: (!l.look_is_default()).then(|| l.look()),
+                ..vb_app::laid::Item::new(path, !l.visible)
+            })
         };
-        let mut out = std::collections::BTreeMap::new();
-        if let Some(base) = self.image_path.clone().filter(|_| !self.viewer.mesh_only) {
-            let items: Vec<_> = self.viewer.overlays.iter().filter_map(item).collect();
-            if !items.is_empty() {
-                out.insert(base, items);
-            }
-        }
-        if let Some(s) = &self.viewer.subjects {
-            for c in &s.cells {
-                if self.image_path.as_ref() == Some(&c.path) {
-                    continue;
-                }
-                let items: Vec<_> = if c.layers.is_empty() {
+        let Some(s) = &self.viewer.subjects else {
+            return Vec::new();
+        };
+        s.cells
+            .iter()
+            .map(|c| vb_app::laid::Block {
+                base: c.path.clone(),
+                items: if s.at == Some(c.id) {
+                    self.viewer.overlays.iter().filter_map(item).collect()
+                } else if c.layers.is_empty() {
                     c.pending.clone()
                 } else {
                     c.layers.iter().filter_map(item).collect()
-                };
-                if !items.is_empty() {
-                    out.insert(c.path.clone(), items);
-                }
-            }
-        }
-        out
+                },
+            })
+            .collect()
     }
 
     /// Every frame: write down what the folder has laid on, once it is
@@ -389,7 +385,25 @@ impl VoxelBase {
         let Some(root) = self.nav.ws.as_ref().map(|ws| ws.root.clone()) else {
             return;
         };
-        if self.laid_root.as_ref() != Some(&root) || self.nav.opening.is_some() {
+        if self.nav.opening.is_some() {
+            return;
+        }
+        // Idle: only the workspace is written (BrowseKeep 01′); the rest
+        // waits for an image, so nothing else is overwritten.
+        if self.idle() || self.laid_root.as_ref() != Some(&root) {
+            if self.idle() {
+                let mut laid = self.laid_memory.get(&root);
+                laid.desk.clear();
+                laid.items.clear();
+                laid.blocks = self.laid_blocks();
+                laid.folded = self.nav.desk_folded;
+                laid.focus = None;
+                laid.last = None;
+                let file = vb_app::laid::Memory::default_path();
+                if let Err(e) = self.laid_memory.set(&file, &root, &laid) {
+                    log::warn!("laid: {e}");
+                }
+            }
             return;
         }
         let laid = self.laid();

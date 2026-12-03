@@ -118,7 +118,7 @@ impl VoxelBase {
                 continue;
             }
             let c = &s.cells[i];
-            let open = c.path == s.open || self.image_path.as_deref() == Some(c.path.as_path());
+            let open = s.at == Some(c.id);
             let state: AnyElement = if c.loading() {
                 ui::waiting_dots(3, 3.0, 3.0, true).into_any_element()
             } else if c.error.is_some() {

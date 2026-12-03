@@ -246,26 +246,7 @@ impl VoxelBase {
     /// Where edits go, as the files panel's foot says it: inside the folder
     /// relative to it, beside it with `../`, else the whole path.
     fn saves_to(&self, ws: &vb_app::files::Workspace) -> String {
-        let root_name = || {
-            ws.root
-                .file_name()
-                .map_or_else(|| ".".into(), |n| n.to_string_lossy().to_string())
-        };
-        let Some(p) = self.save_path.parent() else {
-            return format!("{}/", root_name());
-        };
-        let rel = if let Ok(r) = p.strip_prefix(&ws.root) {
-            r.display().to_string()
-        } else if let Some(r) = ws.root.parent().and_then(|up| p.strip_prefix(up).ok()) {
-            format!("../{}", r.display())
-        } else {
-            p.display().to_string()
-        };
-        if rel.is_empty() {
-            format!("{}/", root_name())
-        } else {
-            format!("{rel}/")
-        }
+        save_keep::rel_dir(Some(ws), self.save_path.parent())
     }
 
     /// The crosshair readout with nothing to read: its keys and a dash

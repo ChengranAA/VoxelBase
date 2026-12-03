@@ -797,6 +797,142 @@ pub const ATLAS_PAGE: Spec = Spec {
     trigger: "a click on Atlases › in the workspace menu; ‹ or Esc back",
 };
 
+// --- Saving (board SaveKeep 07, 07′ A) --------------------------------------
+
+/// SAVE between quiet and lit (03 A): lit while the open file has unsaved
+/// edits; after a save it turns back from a quarter beat in, so the
+/// ripple shows first that it was pressed.
+pub const SAVE_STATE: Spec = Spec {
+    id: "save.state",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: 0.5,
+    looping: false,
+    props: "SAVE: yellow ground o 0>1, thin frame o 1>0; the count's place width 0>w, then its figures o 0>1; after a save the other way, from 1/4 beat in",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "the first edit after a save; undo back to what was saved; a save",
+};
+
+/// A file's red dots coming on (02 A): every block of that file and its
+/// row in the tree together (MR3).
+pub const EDIT_DOT: Spec = Spec {
+    id: "edit.dot",
+    role: Role::Enter,
+    shape: Shape::Curve(SETTLE),
+    beats: 0.25,
+    looping: false,
+    props: "the file's red dots (each block, its row in the tree) together: o 0>1, scale 0.6>1",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "the first edit after a save",
+};
+
+/// The same dots on a save (R6, P2 A): they open once and turn white,
+/// then fade.
+pub const SAVED_BLOOM: Spec = Spec {
+    id: "saved.bloom",
+    role: Role::Phrase,
+    shape: Shape::Curve(SETTLE),
+    beats: 2.0,
+    looping: false,
+    props: "the file's red dots: r 1>1.6>1, red>white; in the second beat o 1>0",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a save",
+};
+
+/// The +N list growing down from SAVE (04 A).
+pub const SAVE_MORE: Spec = Spec {
+    id: "save.more",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: 0.5,
+    looping: false,
+    props: "the list under SAVE: height 0>rows; each row o 0>1, dy -4>0 px, STAGGER apart; closing on a stiffer spring (as thresh.more)",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "a click on +N beside SAVE",
+};
+
+/// A row of the +N list going once saved or dropped (04 A).
+pub const SAVE_ROW: Spec = Spec {
+    id: "save.row",
+    role: Role::Exit,
+    shape: Shape::Curve(LEAVE),
+    beats: 0.25,
+    looping: false,
+    props: "the row: its dot red>white when saved; height row>0, o 1>0; the +N figure changes at once",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "save / discard on a row of the list",
+};
+
+/// SAVE turning into a name field in place (03′).
+pub const SAVE_NAME: Spec = Spec {
+    id: "save.name",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: 0.5,
+    looping: false,
+    props: "SAVE widens leftwards to the name field (its right edge stays); SAVE o 1>0, the name and caret o 0>1; Esc back the same way",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "⌥-click on SAVE, ⇧⌘S",
+};
+
+/// The sheet asking before leaving with unsaved edits (05 A).
+pub const LEAVE_SHEET: Spec = Spec {
+    id: "leave.sheet",
+    role: Role::Enter,
+    shape: Shape::Curve(SETTLE),
+    beats: 0.5,
+    looping: false,
+    props: "the sheet o 0>1, dy 6>0 px, the interface behind dims to 0.4; it goes o 1>0 on LEAVE in 1/4 beat",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "closing a folder, going to the start page or quitting with unsaved edits",
+};
+
+/// Save all and go (05 A ↵): row by row, then the sheet leaves.
+pub const LEAVE_SAVEALL: Spec = Spec {
+    id: "leave.saveall",
+    role: Role::Phrase,
+    shape: Shape::Sequence,
+    beats: 1.0,
+    looping: false,
+    props: "rows saved one after another, STAGGER apart, each dot red>white; after the last the sheet leaves (LEAVE 1/4), then the leaving goes on (scene.leave …)",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "↵ on the sheet",
+};
+
+/// The browse slot's × asking in place (05 A, P3).
+pub const BROWSE_ASK: Spec = Spec {
+    id: "browse.ask",
+    role: Role::Respond,
+    shape: Shape::Follow,
+    beats: 0.25,
+    looping: false,
+    props: "the browse slot's × o 1>0; “save · discard” o 0>1, dx 4>0 px; back when the pointer leaves",
+    interrupt: Interrupt::Reverse,
+    reduced: Reduced::End,
+    trigger: "× on the browse slot while its file has unsaved edits",
+};
+
+/// A save that could not be written.
+pub const SAVE_FAIL: Spec = Spec {
+    id: "save.fail",
+    role: Role::Phrase,
+    shape: Shape::Motif(Motif::Notice),
+    beats: 2.0,
+    looping: false,
+    props: "a red dot on SAVE grows once and falls back (NOTICE); SAVE stays lit; the toast in red",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a file could not be written",
+};
+
 /// Every animation in the interface.
 pub const CATALOG: &[Spec] = &[
     SCENE_ENTER,
@@ -853,6 +989,16 @@ pub const CATALOG: &[Spec] = &[
     POINT_GO,
     REGION_ROW,
     ATLAS_PAGE,
+    SAVE_STATE,
+    EDIT_DOT,
+    SAVED_BLOOM,
+    SAVE_MORE,
+    SAVE_ROW,
+    SAVE_NAME,
+    LEAVE_SHEET,
+    LEAVE_SAVEALL,
+    BROWSE_ASK,
+    SAVE_FAIL,
 ];
 
 /// The card with this id.

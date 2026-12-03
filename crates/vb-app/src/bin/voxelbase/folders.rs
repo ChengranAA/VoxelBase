@@ -249,6 +249,16 @@ impl VoxelBase {
     /// Take a folder off the sidebar (05). Files on disk stay; what it
     /// remembers (looks, laid layers) is there when it comes back.
     pub(crate) fn unload_folder(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        // Its files' unsaved edits are asked about first (SaveKeep 05 A).
+        if self
+            .edited_files()
+            .iter()
+            .any(|e| e.image.starts_with(&root))
+        {
+            self.ask(nav::Guard::Unload(root));
+            cx.notify();
+            return;
+        }
         if self.nav.inside.as_ref().is_some_and(|(r, _)| *r == root) {
             self.nav.inside = None;
         }

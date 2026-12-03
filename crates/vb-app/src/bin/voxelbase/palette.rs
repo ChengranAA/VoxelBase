@@ -121,7 +121,12 @@ impl VoxelBase {
         match cmd {
             Cmd::Quick(a) => return self.run_quick(a, cx),
             Cmd::Shell(s) => match s {
-                ShellCmd::Save => return self.save(cx),
+                ShellCmd::Save => return self.save_pressed(cx),
+                ShellCmd::SaveAll => {
+                    self.save_all(cx);
+                    return;
+                }
+                ShellCmd::SaveAs => return self.save_name_begin(cx),
                 ShellCmd::OpenFile => return self.open_file_prompt(cx),
                 ShellCmd::OpenFolder => return self.open_folder(cx),
                 ShellCmd::AddFolder => return self.add_folder(cx),
@@ -224,6 +229,7 @@ impl VoxelBase {
                 ShellCmd::InstaCorr => return self.toggle_corr(cx),
                 ShellCmd::InstaCorrRun => return self.next_corr_run(cx),
                 ShellCmd::Pointer => return self.pointer_toggle(None, cx),
+                ShellCmd::CopyRegion => return self.copy_region(cx),
                 ShellCmd::ToggleCompute => return self.toggle_compute(cx),
                 ShellCmd::ImportCommand => return self.compute_import_from_palette(cx),
                 ShellCmd::ZoomIn => v.zoom_by(1.25),

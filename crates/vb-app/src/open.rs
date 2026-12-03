@@ -142,7 +142,13 @@ pub fn open_entry(
     let matched = entry
         .filter(|_| labels.is_none() && auto_labels)
         .and_then(|entry| {
-            let candidates: Vec<_> = entry.segmentations.iter().map(|s| s.path.clone()).collect();
+            // Atlas-like label images go to the ATLAS group (Pointer 05′).
+            let candidates: Vec<_> = entry
+                .segmentations
+                .iter()
+                .filter(|s| s.ours || !crate::atlas::is_reference(&s.path))
+                .map(|s| s.path.clone())
+                .collect();
             first_fitting(path, &candidates)
         });
     open(Some(path), labels.or(matched.as_deref()), cache, progress)

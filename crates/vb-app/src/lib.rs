@@ -20,6 +20,7 @@ pub mod depth;
 pub mod dicom;
 pub mod dots;
 pub mod dots3d;
+pub mod drafts;
 pub mod ease;
 mod edit;
 pub mod export;

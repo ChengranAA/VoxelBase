@@ -60,7 +60,7 @@ pub(crate) struct Regions {
     /// Bumped on each rescan: late results of an older one are dropped.
     serial: u64,
     /// The open image, its space and why.
-    image: Option<(PathBuf, Space, String)>,
+    pub image: Option<(PathBuf, Space, String)>,
     // ⌥ ---------------------------------------------------------------
     alt_down: Option<Instant>,
     /// The last short tap's release (for the double tap).
@@ -89,6 +89,26 @@ pub(crate) struct Regions {
     pub page: bool,
     page_at: Option<Instant>,
     open_row: Option<PathBuf>,
+    // The folder's ATLAS group (05 A, 05′) -------------------------------------
+    /// The folder and image the group was looked for under.
+    pub folder: Option<(PathBuf, PathBuf)>,
+    /// Atlases of this folder: found beside the image, or dropped in.
+    pub folder_checks: Vec<Check>,
+    /// Atlases being read.
+    pub pending: Vec<PathBuf>,
+    /// The image's way to MNI (03 A "MNI ≈"), per image.
+    pub to_mni: Option<(PathBuf, Option<Arc<atlas::ToMni>>)>,
+    /// A row of the group being dragged, and where it would go.
+    pub drag: Option<(PathBuf, usize)>,
+    /// The group's atlases that are read, in its order (kept, not
+    /// recomputed each frame).
+    group: Vec<Arc<Atlas>>,
+    /// The readout's ? open: spaces to pick from (03 C).
+    pub space_pick: bool,
+    /// GET pressed: where from, how big, the licence, then yes / no.
+    pub get_ask: Option<&'static str>,
+    /// Offers being fetched.
+    pub getting: Vec<&'static str>,
 }
 
 /// What one source says at the crosshair or the pointer.
@@ -97,6 +117,8 @@ pub(crate) struct Source {
     pub th: Threshold,
     /// Its answer, or why it cannot answer here (Chinese, English).
     pub answer: Result<Answer, (&'static str, &'static str)>,
+    /// Reached through a transform (≈, 03 A).
+    pub near: bool,
 }
 
 /// A region found by name in ⌘K.
@@ -111,7 +133,7 @@ pub(crate) struct RegionHit {
     pub right: Option<[f64; 3]>,
 }
 
-fn same_grid(a: &Check, dims: vb_core::Dims, affine: &vb_core::Affine) -> bool {
+pub(crate) fn same_grid(a: &Check, dims: vb_core::Dims, affine: &vb_core::Affine) -> bool {
     a.dims == dims
         && (0..3).all(|r| (0..4).all(|c| (a.affine.0[r][c] - affine.0[r][c]).abs() < 1e-3))
 }
@@ -168,8 +190,7 @@ impl VoxelBase {
         cx.notify();
     }
 
-    /// A scan came back: keep the atlases already read that are still
-    /// used, read the others.
+    /// A scan came back: keep its order, then read what the group needs.
     fn regions_loaded(&mut self, mut checks: Vec<Check>, cx: &mut Context<Self>) {
         let order = self.regions.settings.order.clone();
         let rank = |c: &Check| {
@@ -179,53 +200,125 @@ impl VoxelBase {
                 .unwrap_or(usize::MAX)
         };
         checks.sort_by_key(|c| rank(c));
-        let used: Vec<Check> = checks
-            .iter()
-            .filter(|c| atlas::used(c, &self.regions.settings.file(&c.path)))
-            .cloned()
-            .collect();
         self.regions.checks = checks;
-        let keep: Vec<Arc<Atlas>> = self
-            .regions
-            .atlases
-            .drain(..)
-            .filter(|a| {
-                used.iter()
-                    .any(|c| c.path == a.check.path && c.names == a.check.names && c.space == a.check.space)
+        self.regions_fill(cx);
+    }
+
+    /// The checks the folder's group is made of, in its order (05 A): the
+    /// folder's own atlases first (this subject's, R6), then those of the
+    /// atlas page, less the ones taken out; dragged order wins.
+    pub(crate) fn group_checks(&self) -> Vec<Check> {
+        let r = &self.regions;
+        let set = self.folder_set();
+        let mut out: Vec<Check> = Vec::new();
+        for c in r.folder_checks.iter().chain(r.checks.iter()) {
+            let used = atlas::used(c, &r.settings.file(&c.path));
+            if used && !set.removed.contains(&c.path) && !out.iter().any(|o| o.path == c.path) {
+                out.push(c.clone());
+            }
+        }
+        let rank = |c: &Check| {
+            set.order
+                .iter()
+                .position(|p| *p == c.path)
+                .unwrap_or(usize::MAX)
+        };
+        out.sort_by_key(|c| rank(c));
+        out
+    }
+
+    /// The atlases of the group that are read, in its order.
+    pub(crate) fn group(&self) -> Vec<Arc<Atlas>> {
+        self.regions.group.clone()
+    }
+
+    /// Work the group out again (after a read, a drag, a change).
+    pub(crate) fn regroup(&mut self) {
+        let group = self
+            .group_checks()
+            .iter()
+            .filter_map(|c| {
+                self.regions
+                    .atlases
+                    .iter()
+                    .find(|a| a.check.path == c.path)
+                    .cloned()
             })
             .collect();
-        self.regions.atlases = keep;
-        let serial = self.regions.serial;
-        for c in used {
-            if self.regions.atlases.iter().any(|a| a.check.path == c.path) {
+        self.regions.group = group;
+        self.dirty = true;
+    }
+
+    /// The open folder's settings (its ATLAS group).
+    pub(crate) fn folder_set(&self) -> atlas::FolderSet {
+        self.regions
+            .folder
+            .as_ref()
+            .and_then(|(root, _)| {
+                self.regions
+                    .settings
+                    .folders
+                    .get(&*root.to_string_lossy())
+                    .cloned()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn folder_set_mut(&mut self) -> Option<&mut atlas::FolderSet> {
+        let root = self
+            .regions
+            .folder
+            .as_ref()?
+            .0
+            .to_string_lossy()
+            .into_owned();
+        Some(self.regions.settings.folders.entry(root).or_default())
+    }
+
+    /// Read the group's atlases not read yet; forget those no longer in it.
+    pub(crate) fn regions_fill(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.group_checks();
+        self.regions.atlases.retain(|a| {
+            wanted.iter().any(|c| {
+                c.path == a.check.path && c.names == a.check.names && c.space == a.check.space
+            })
+        });
+        for c in wanted {
+            if self.regions.atlases.iter().any(|a| a.check.path == c.path)
+                || self.regions.pending.contains(&c.path)
+            {
                 continue;
             }
-            self.regions.loading += 1;
-            let task = cx.background_executor().spawn(async move { Atlas::load(&c) });
+            self.regions.pending.push(c.path.clone());
+            self.regions.loading = self.regions.pending.len();
+            let path = c.path.clone();
+            let task = cx
+                .background_executor()
+                .spawn(async move { Atlas::load(&c) });
             cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
                 let loaded = task.await;
                 let _ = this.update(cx, |this: &mut VoxelBase, cx| {
                     let r = &mut this.regions;
-                    r.loading = r.loading.saturating_sub(1);
-                    if r.serial == serial
-                        && let Ok(a) = loaded
+                    r.pending.retain(|p| *p != path);
+                    r.loading = r.pending.len();
+                    if let Ok(a) = loaded
+                        && !r.atlases.iter().any(|x| x.check.path == a.check.path)
                     {
                         r.atlases.push(Arc::new(a));
-                        let paths: Vec<PathBuf> = r.checks.iter().map(|c| c.path.clone()).collect();
-                        r.atlases.sort_by_key(|a| {
-                            paths.iter().position(|p| *p == a.check.path).unwrap_or(usize::MAX)
-                        });
                     }
+                    this.regroup();
                     cx.notify();
                 });
             })
             .detach();
         }
+        self.regions.loading = self.regions.pending.len();
+        self.regroup();
         cx.notify();
     }
 
     /// Save the settings, then look again.
-    fn regions_settings_changed(&mut self, rescan: bool, cx: &mut Context<Self>) {
+    pub(crate) fn regions_settings_changed(&mut self, rescan: bool, cx: &mut Context<Self>) {
         if let Err(e) = self.regions.settings.save() {
             let prefix = self.tr("无法保存图谱设置", "Could not save the atlas settings");
             self.show_toast(format!("{prefix}: {e}"), false, cx);
@@ -254,7 +347,7 @@ impl VoxelBase {
         (c.space, c.space_from)
     }
 
-    fn image_space_cached(&self) -> Space {
+    pub(crate) fn image_space_cached(&self) -> Space {
         match (&self.regions.image, &self.image_path) {
             (Some((p, s, _)), Some(q)) if p == q => *s,
             _ => Space::Unknown,
@@ -265,38 +358,59 @@ impl VoxelBase {
     pub(crate) fn regions_present(&self) -> bool {
         !self.viewer.mesh_only
             && self.image_path.is_some()
-            && (!self.regions.atlases.is_empty() || self.regions.loading > 0)
+            && (!self.group().is_empty() || self.regions.loading > 0)
+    }
+
+    /// How atlas `a` is reached from the open image (03 A), or why not.
+    pub(crate) fn reach_for(&self, a: &Check) -> Result<atlas::Reach, Words> {
+        let space = self.image_space_cached();
+        if same_grid(a, self.viewer.image.dims(), &self.viewer.image.affine()) {
+            return Ok(atlas::Reach::same(a.space));
+        }
+        if !a.space.standard() {
+            return Err(("和这张影像不在一个网格上", "Not on this image's grid")); // i18n: pair
+        }
+        match space {
+            Space::Mni | Space::Talairach => Ok(atlas::Reach {
+                from: space,
+                to: a.space,
+                via: None,
+            }),
+            Space::Native | Space::Unknown if self.to_mni_cached().is_some() => Ok(atlas::Reach {
+                from: Space::Native,
+                to: a.space,
+                via: self.to_mni_cached(),
+            }),
+            Space::Native => match self.to_mni_cached() {
+                Some(x) => Ok(atlas::Reach {
+                    from: Space::Native,
+                    to: a.space,
+                    via: Some(x),
+                }),
+                None => Err(("没有到 MNI 的变换", "No transform to MNI")), // i18n: pair
+            },
+            Space::Unknown => Err(("空间未知", "Space unknown")), // i18n: pair
+        }
     }
 
     /// What every source says at world point `w` of the image.
     pub(crate) fn sources_at(&self, w: [f64; 3]) -> Vec<Source> {
-        let space = self.image_space_cached();
-        let dims = self.viewer.image.dims();
-        let affine = self.viewer.image.affine();
         let settings = &self.regions.settings;
-        self.regions
-            .atlases
-            .iter()
+        self.group()
+            .into_iter()
             .map(|a| {
                 let th = settings.threshold(&a.check.path);
-                let answer = if a.check.space.standard() {
-                    match space {
-                        Space::Mni | Space::Talairach => {
-                            let q = atlas::convert(w, space, a.check.space).unwrap_or(w);
-                            Ok(a.answer(q, th))
-                        }
-                        Space::Native => Err(("没有到 MNI 的变换", "No transform to MNI")), // i18n: pair
-                        Space::Unknown => Err(("空间未知", "Space unknown")), // i18n: pair
-                    }
-                } else if same_grid(&a.check, dims, &affine) {
-                    Ok(a.answer(w, th))
-                } else {
-                    Err(("和这张影像不在一个网格上", "Not on this image's grid")) // i18n: pair
-                };
+                let reach = self.reach_for(&a.check);
+                let near = reach.as_ref().is_ok_and(|r| r.near());
+                let answer = reach.map(|r| match r.there(w) {
+                    Some(q) => a.answer(q, th),
+                    None => Answer::Outside,
+                });
                 Source {
-                    atlas: a.clone(),
+                    atlas: a,
                     th,
                     answer,
+                    near,
                 }
             })
             .collect()
@@ -316,7 +430,7 @@ impl VoxelBase {
         if sources.iter().any(|s| s.answer.is_ok()) {
             return None;
         }
-        if self.regions.atlases.is_empty() {
+        if self.group().is_empty() {
             return Some((
                 ("说不出这是哪 · 没有图谱", "Cannot say where this is · no atlas"),
                 ("工作区菜单 · 图谱 里加一个", "Add one in the workspace menu · Atlases"),
@@ -347,6 +461,7 @@ impl VoxelBase {
         if !present {
             self.regions.list.set(false);
         }
+        self.atlas_lines_tick();
         let mut moving = self.regions.row.moving() || self.regions.list.moving();
         // The crosshair gliding to a region (point.go).
         if let Some(g) = self.regions.go {
@@ -409,23 +524,24 @@ impl VoxelBase {
         self.viewer.world_under(&layout, x, y)
     }
 
+    /// The edge of region `key` of `a`, reached from the open image.
+    fn edge_of(&self, a: &Arc<Atlas>, key: u32, th: Threshold, dashed: bool) -> atlas::Edge {
+        let reach = self
+            .reach_for(&a.check)
+            .unwrap_or_else(|_| atlas::Reach::same(a.check.space));
+        atlas::Edge {
+            atlas: a.clone(),
+            key,
+            reach,
+            th,
+            alpha: 0.9,
+            dashed,
+            fill: 0.0,
+        }
+    }
+
     fn wanted_edge(&mut self, window: &Window) -> Option<atlas::Edge> {
-        let space = self.image_space_cached();
         let reduced = self.motion.reduced;
-        let make = |a: &Arc<Atlas>, key: u32, th: Threshold, dashed: bool| {
-            let to = a.check.space;
-            let from = if to.standard() && space.standard() { space } else { to };
-            atlas::Edge {
-                atlas: a.clone(),
-                key,
-                from,
-                to,
-                th,
-                alpha: 0.9,
-                dashed,
-                fill: 0.0,
-            }
-        };
         if self.pointer_shown()
             && let Some(w) = self.pointer_world(window)
         {
@@ -448,9 +564,17 @@ impl VoxelBase {
             if self.regions.edge_since.as_ref().is_none_or(|(k, _)| *k != id) {
                 self.regions.edge_since = Some((id, Instant::now()));
             }
-            let mut e = make(&s.atlas, key, s.th, dashed);
-            let t = self.regions.edge_since.as_ref().map_or(1.0, |(_, t)| t.elapsed().as_secs_f64());
-            e.alpha = if reduced || dashed { 0.9 } else { 0.9 * SETTLE.at(t / SETTLE.secs()) as f32 };
+            let mut e = self.edge_of(&s.atlas, key, s.th, dashed);
+            let t = self
+                .regions
+                .edge_since
+                .as_ref()
+                .map_or(1.0, |(_, t)| t.elapsed().as_secs_f64());
+            e.alpha = if reduced || dashed {
+                0.9
+            } else {
+                0.9 * SETTLE.at(t / SETTLE.secs()) as f32
+            };
             // Quantised so the slices redraw a few times, not every frame.
             e.alpha = (e.alpha * 8.0).round() / 8.0;
             return Some(e);
@@ -464,7 +588,7 @@ impl VoxelBase {
             return None;
         }
         let th = self.regions.settings.threshold(&a.check.path);
-        let mut e = make(&a, key, th, false);
+        let mut e = self.edge_of(&a, key, th, false);
         if t < 0.0 {
             e.alpha = 0.0;
             return Some(e);
@@ -642,7 +766,7 @@ impl VoxelBase {
                 } else {
                     (0.0, 0.0, 0.0)
                 }
-            } else if self.regions.loading > 0 && self.regions.atlases.is_empty() {
+            } else if self.regions.loading > 0 && self.group().is_empty() {
                 // Still reading: the ring stays open and turns (06′ "还在读").
                 (16.0, 0.7, 0.0)
             } else if t < 0.08 {
@@ -914,8 +1038,10 @@ impl VoxelBase {
                     .into_any_element()
             }
             None => {
-                let why = sources.iter().find_map(|s| s.answer.as_ref().err().copied());
-                let text = match (self.regions.loading > 0 && self.regions.atlases.is_empty(), why) {
+                let why = sources
+                    .iter()
+                    .find_map(|s| s.answer.as_ref().err().copied());
+                let text = match (self.regions.loading > 0 && self.group().is_empty(), why) {
                     (true, _) => self.tr("还在读图谱", "Reading atlases").to_string(),
                     (_, Some((zh, en))) => self.tr(zh, en).to_string(),
                     _ => "—".to_string(),
@@ -1026,7 +1152,12 @@ impl VoxelBase {
                 )
         };
         for (n, s) in sources.iter().enumerate() {
-            let short = s.atlas.check.short.clone();
+            // Through a transform the source says so (03 A, MNI ≈).
+            let short = if s.near {
+                format!("{} ≈", s.atlas.check.short)
+            } else {
+                s.atlas.check.short.clone()
+            };
             let id = |k: usize| format!("region-src-{n}-{k}");
             match &s.answer {
                 Ok(Answer::Here(hits)) => {
@@ -1078,12 +1209,9 @@ impl VoxelBase {
         if q.chars().count() < 2 {
             return Vec::new();
         }
-        let space = self.image_space_cached();
         let mut found: Vec<(u32, RegionHit)> = Vec::new();
-        for a in &self.regions.atlases {
-            let reach = a.check.space.standard() && space.standard()
-                || same_grid(&a.check, self.viewer.image.dims(), &self.viewer.image.affine());
-            if !reach {
+        for a in self.group() {
+            if self.reach_for(&a.check).is_err() {
                 continue;
             }
             for (key, name) in a.regions() {
@@ -1114,21 +1242,18 @@ impl VoxelBase {
             .into_iter()
             .take(5)
             .map(|(_, mut h)| {
-                let to_image = |p: [f64; 3]| {
-                    if h.atlas.check.space.standard() && space.standard() {
-                        atlas::convert(p, h.atlas.check.space, space)
-                    } else {
-                        Some(p)
-                    }
+                let Ok(reach) = self.reach_for(&h.atlas.check) else {
+                    return h;
                 };
+                let to_image = |p: [f64; 3]| reach.back(p);
                 if h.atlas.sides() {
                     h.left = h.atlas.innermost(h.key, -1).and_then(to_image);
                     h.right = h.atlas.innermost(h.key, 1).and_then(to_image);
                 } else {
-                    let p = h.atlas.innermost(h.key, 0).and_then(to_image);
-                    match p {
-                        Some(p) if p[0] < 0.0 => h.left = Some(p),
-                        p => h.right = p,
+                    // The side by the atlas's own x (an image may be turned).
+                    match h.atlas.innermost(h.key, 0) {
+                        Some(p) if p[0] < 0.0 => h.left = to_image(p),
+                        p => h.right = p.and_then(to_image),
                     }
                 }
                 h
@@ -1478,7 +1603,12 @@ impl VoxelBase {
         for (i, ch) in self.regions.checks.iter().enumerate() {
             list = list.child(self.atlas_row(i, ch, cx));
         }
+        let offers = self.offer_rows("page", cx);
         page.child(list)
+            .when(!offers.is_empty(), |d| {
+                d.child(head(self.tr("可下载", "To fetch")))
+            })
+            .children(offers)
     }
 
     /// One found file: use dot, name, space, verdict chip; a click opens
@@ -1529,6 +1659,10 @@ impl VoxelBase {
                             }
                             let s = this.regions.settings.file_mut(&path);
                             s.use_ = Some(!used);
+                            // Used again: back in this folder's group too.
+                            if !used && let Some(set) = this.folder_set_mut() {
+                                set.removed.retain(|p| *p != path);
+                            }
                             this.regions_settings_changed(true, cx);
                         }))
                 })

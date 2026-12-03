@@ -129,7 +129,11 @@ pub fn is_candidate(path: &Path) -> bool {
         .file_name()
         .map(|n| n.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    n.ends_with(".nii") || n.ends_with(".nii.gz") || (n.ends_with(".head") && n.contains("+tlrc"))
+    n.ends_with(".nii")
+        || n.ends_with(".nii.gz")
+        || n.ends_with(".mgz")
+        || n.ends_with(".mgh")
+        || (n.ends_with(".head") && n.contains("+tlrc"))
         || (n.ends_with(".head") && n.contains("+orig"))
 }
 
@@ -427,6 +431,115 @@ fn side_table(path: &Path) -> Option<(Names, String)> {
     None
 }
 
+/// FreeSurfer's names for `aseg`, `aparc+aseg`, `aparc.DKTatlas+aseg`
+/// and `wmparc` (05″: by convention, from its name): the subcortical
+/// labels of FreeSurferColorLUT and the Desikan-Killiany cortex
+/// (1000 + i left, 2000 + i right; white matter 3000 / 4000).
+pub fn freesurfer_names(path: &Path) -> Option<Names> {
+    let n = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if !["aseg", "aparc", "wmparc"].iter().any(|k| n.contains(k)) {
+        return None;
+    }
+    let mut out: Names = FS_ASEG.iter().map(|&(k, v)| (k, v.to_string())).collect();
+    for (i, name) in FS_DK.iter().enumerate() {
+        let i = i as u32 + 1;
+        out.insert(1000 + i, format!("ctx-lh-{name}"));
+        out.insert(2000 + i, format!("ctx-rh-{name}"));
+        if n.contains("wmparc") {
+            out.insert(3000 + i, format!("wm-lh-{name}"));
+            out.insert(4000 + i, format!("wm-rh-{name}"));
+        }
+    }
+    Some(out)
+}
+
+const FS_ASEG: [(u32, &str); 45] = [
+    (2, "Left-Cerebral-White-Matter"),
+    (3, "Left-Cerebral-Cortex"),
+    (4, "Left-Lateral-Ventricle"),
+    (5, "Left-Inf-Lat-Vent"),
+    (7, "Left-Cerebellum-White-Matter"),
+    (8, "Left-Cerebellum-Cortex"),
+    (10, "Left-Thalamus"),
+    (11, "Left-Caudate"),
+    (12, "Left-Putamen"),
+    (13, "Left-Pallidum"),
+    (14, "3rd-Ventricle"),
+    (15, "4th-Ventricle"),
+    (16, "Brain-Stem"),
+    (17, "Left-Hippocampus"),
+    (18, "Left-Amygdala"),
+    (24, "CSF"),
+    (26, "Left-Accumbens-area"),
+    (28, "Left-VentralDC"),
+    (30, "Left-vessel"),
+    (31, "Left-choroid-plexus"),
+    (41, "Right-Cerebral-White-Matter"),
+    (42, "Right-Cerebral-Cortex"),
+    (43, "Right-Lateral-Ventricle"),
+    (44, "Right-Inf-Lat-Vent"),
+    (46, "Right-Cerebellum-White-Matter"),
+    (47, "Right-Cerebellum-Cortex"),
+    (49, "Right-Thalamus"),
+    (50, "Right-Caudate"),
+    (51, "Right-Putamen"),
+    (52, "Right-Pallidum"),
+    (53, "Right-Hippocampus"),
+    (54, "Right-Amygdala"),
+    (58, "Right-Accumbens-area"),
+    (60, "Right-VentralDC"),
+    (62, "Right-vessel"),
+    (63, "Right-choroid-plexus"),
+    (72, "5th-Ventricle"),
+    (77, "WM-hypointensities"),
+    (85, "Optic-Chiasm"),
+    (251, "CC_Posterior"),
+    (252, "CC_Mid_Posterior"),
+    (253, "CC_Central"),
+    (254, "CC_Mid_Anterior"),
+    (255, "CC_Anterior"),
+    (5001, "Left-UnsegmentedWhiteMatter"),
+];
+
+/// Desikan-Killiany cortical names, 1–35.
+const FS_DK: [&str; 35] = [
+    "bankssts",
+    "caudalanteriorcingulate",
+    "caudalmiddlefrontal",
+    "corpuscallosum",
+    "cuneus",
+    "entorhinal",
+    "fusiform",
+    "inferiorparietal",
+    "inferiortemporal",
+    "isthmuscingulate",
+    "lateraloccipital",
+    "lateralorbitofrontal",
+    "lingual",
+    "medialorbitofrontal",
+    "middletemporal",
+    "parahippocampal",
+    "paracentral",
+    "parsopercularis",
+    "parsorbitalis",
+    "parstriangularis",
+    "pericalcarine",
+    "postcentral",
+    "posteriorcingulate",
+    "precentral",
+    "precuneus",
+    "rostralanteriorcingulate",
+    "rostralmiddlefrontal",
+    "superiorfrontal",
+    "superiorparietal",
+    "superiortemporal",
+    "supramarginal",
+    "frontalpole",
+    "temporalpole",
+    "transversetemporal",
+    "insula",
+];
+
 /// `index name …` rows (tab- or space-separated, a header allowed).
 pub fn parse_table(text: &str) -> Names {
     let mut names = Names::new();
@@ -480,6 +593,8 @@ fn short_title(path: &Path, title: &str, short: &str) -> String {
     let stem = stem.split('+').next().unwrap_or(stem);
     let low = stem.to_ascii_lowercase();
     let known = [
+        ("atlas-hocpa", "HO CORT"),
+        ("atlas-hospa", "HO SUB"),
         ("harvardoxford-cort", "HO CORT"),
         ("harvardoxford-sub", "HO SUB"),
         ("juelich", "JUELICH"),
@@ -554,6 +669,13 @@ pub fn check(path: &Path) -> Check {
             c.names = Some(n);
             c.names_from = "AFNI ATLAS_LABEL_TABLE".into();
         }
+    } else if lower.ends_with(".mgz") || lower.ends_with(".mgh") {
+        let Ok(h) = vb_core::volfmt::read_header(path) else {
+            return c;
+        };
+        c.dims = h.dims;
+        c.frames = h.frames;
+        c.affine = h.affine;
     } else {
         let Some(f) = read_nifti_facts(path) else { return c };
         c.dims = f.dims;
@@ -593,6 +715,10 @@ pub fn check(path: &Path) -> Check {
         } else if let Some((n, from)) = side_table(path) {
             c.names = Some(n);
             c.names_from = from;
+        } else if let Some(n) = freesurfer_names(path) {
+            c.names = Some(n);
+            c.names_from = "FreeSurferColorLUT".into();
+            c.title = "FreeSurfer".into();
         }
     }
     if let Some(n) = c.names.as_mut() {
@@ -1040,6 +1166,28 @@ impl Atlas {
         b
     }
 
+    /// Every voxel of region `key`, in the atlas's world (for copying a
+    /// region into the user's segmentation).
+    pub fn points(&self, key: u32, th: Threshold) -> Vec<[f64; 3]> {
+        let min = ((th.min * 100.0).round() as u8).max(1);
+        let idx: Vec<usize> = match &self.data {
+            Data::Hard(d) => d
+                .iter()
+                .enumerate()
+                .filter(|(_, k)| **k as u32 == key)
+                .map(|(i, _)| i)
+                .collect(),
+            Data::Prob { frame, p } => frame
+                .iter()
+                .zip(p)
+                .enumerate()
+                .filter(|(_, (f, q))| f[0] as u32 + 1 == key && q[0] >= min)
+                .map(|(i, _)| i)
+                .collect(),
+        };
+        idx.into_iter().map(|i| self.world_of(i)).collect()
+    }
+
     /// Which sides of region `key` exist (left, right) when the atlas
     /// names no side (for ⌘K's "L 14 mm · R 61 mm").
     pub fn sides(&self) -> bool {
@@ -1055,9 +1203,8 @@ impl Atlas {
 pub struct Edge {
     pub atlas: std::sync::Arc<Atlas>,
     pub key: u32,
-    /// The image's space and the atlas's (points are converted).
-    pub from: Space,
-    pub to: Space,
+    /// From the image's world to the atlas's.
+    pub reach: Reach,
     pub th: Threshold,
     /// Opacity of the edge, 0–1.
     pub alpha: f32,
@@ -1094,7 +1241,14 @@ pub fn draw_edge(edge: &Edge, view: &vb_render::View, img: &mut vb_render::Image
             if k & 2 == 0 { lo[1] } else { hi[1] },
             if k & 4 == 0 { lo[2] } else { hi[2] },
         ];
-        let Some(c) = convert(c, edge.to, edge.from) else { return };
+        // Through a warp the box cannot be carried back: the whole view.
+        let Some(c) = edge.reach.back(c) else {
+            x0 = i64::MIN / 4;
+            y0 = i64::MIN / 4;
+            x1 = i64::MAX / 4;
+            y1 = i64::MAX / 4;
+            break;
+        };
         let (px, py) = view.world_to_pixel(c);
         x0 = x0.min(px);
         y0 = y0.min(py);
@@ -1112,7 +1266,9 @@ pub fn draw_edge(edge: &Edge, view: &vb_render::View, img: &mut vb_render::Image
     for y in y0..y1 {
         for x in x0..x1 {
             let p = view.pixel_to_world(x as f64, y as f64);
-            let Some(q) = convert(p, edge.from, edge.to) else { return };
+            let Some(q) = edge.reach.there(p) else {
+                continue;
+            };
             if edge.atlas.key_at(q, edge.th) == Some(edge.key) {
                 inside[y * w + x] = true;
                 any = true;
@@ -1147,6 +1303,492 @@ pub fn draw_edge(edge: &Edge, view: &vb_render::View, img: &mut vb_render::Image
                 blend(img, i, edge.alpha * 0.9);
             } else if edge.fill > 0.0 {
                 blend(img, i, edge.fill);
+            }
+        }
+    }
+}
+
+/// A region lit in the 3D view (04 C: "区描边时 3D 里同一个区一起亮"):
+/// every pixel whose surface point lies in it, whitened by the edge's
+/// opacity.
+pub fn glow_3d(edge: &Edge, world: &[[f32; 3]], depth: &[f32], img: &mut vb_render::Image) {
+    use rayon::prelude::*;
+    let a = (edge.alpha * 0.35 + edge.fill * 2.0).min(0.6);
+    if a <= 0.01 || edge.dashed {
+        return;
+    }
+    let n = (img.width * img.height) as usize;
+    if world.len() < n || depth.len() < n {
+        return;
+    }
+    img.rgba[..4 * n]
+        .par_chunks_mut(4)
+        .enumerate()
+        .for_each(|(i, px)| {
+            if !depth[i].is_finite() {
+                return;
+            }
+            let inside = edge
+                .reach
+                .there(world[i].map(|x| x as f64))
+                .and_then(|q| edge.atlas.key_at(q, edge.th))
+                == Some(edge.key);
+            if inside {
+                for o in &mut px[..3] {
+                    let f = *o as f32;
+                    *o = (f + (255.0 - f) * a).round() as u8;
+                }
+            }
+        });
+}
+
+/// How a point of the image reaches an atlas (03 A): through the spaces
+/// (MNI ↔ Talairach), and for a native image with a transform to MNI
+/// through that transform ("MNI ≈").
+#[derive(Clone)]
+pub struct Reach {
+    pub from: Space,
+    pub to: Space,
+    pub via: Option<std::sync::Arc<ToMni>>,
+}
+
+impl Reach {
+    /// The same world on both sides (an atlas on the image's own grid).
+    pub fn same(space: Space) -> Reach {
+        Reach {
+            from: space,
+            to: space,
+            via: None,
+        }
+    }
+
+    /// Image world → atlas world.
+    pub fn there(&self, w: [f64; 3]) -> Option<[f64; 3]> {
+        match &self.via {
+            Some(x) if self.from == Space::Native => convert(x.apply(w)?, Space::Mni, self.to),
+            _ => convert(w, self.from, self.to),
+        }
+    }
+
+    /// Atlas world → image world.
+    pub fn back(&self, q: [f64; 3]) -> Option<[f64; 3]> {
+        match &self.via {
+            Some(x) if self.from == Space::Native => x.invert(convert(q, self.to, Space::Mni)?),
+            _ => convert(q, self.to, self.from),
+        }
+    }
+
+    /// Through a transform, not exact (the readout writes ≈).
+    pub fn near(&self) -> bool {
+        self.via.is_some() && self.from == Space::Native
+    }
+
+    /// Same way (nothing to redraw).
+    pub fn same_as(&self, o: &Reach) -> bool {
+        self.from == o.from
+            && self.to == o.to
+            && match (&self.via, &o.via) {
+                (None, None) => true,
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+}
+
+/// A native image's way to MNI (03 A "MNI ≈"): FreeSurfer's
+/// `talairach.xfm` (affine, to MNI305) or fMRIPrep's
+/// `from-MNI…_to-T1w_mode-image_xfm.h5` (affine and warp).
+pub struct ToMni {
+    /// The file it was read from, for the readout's hover.
+    pub file: PathBuf,
+    /// Affine only (FreeSurfer): about ±5 mm.
+    pub affine_only: bool,
+    /// ITK steps in file order, in LPS (an ITK composite applies the last
+    /// first); FreeSurfer's one affine is RAS.
+    steps: Vec<Step>,
+    lps: bool,
+    /// The file maps the other way (MNI → image): it is inverted.
+    inverted: bool,
+}
+
+enum Step {
+    Affine(Affine, Affine),
+    Warp(Warp),
+}
+
+impl Step {
+    fn apply(&self, p: [f64; 3]) -> [f64; 3] {
+        match self {
+            Step::Affine(m, _) => m.apply(p),
+            Step::Warp(w) => {
+                let d = w.at(p);
+                [p[0] + d[0], p[1] + d[1], p[2] + d[2]]
+            }
+        }
+    }
+
+    fn invert(&self, q: [f64; 3]) -> [f64; 3] {
+        match self {
+            Step::Affine(_, inv) => inv.apply(q),
+            // p + d(p) = q, by a few fixed-point steps.
+            Step::Warp(w) => {
+                let mut p = q;
+                for _ in 0..16 {
+                    let d = w.at(p);
+                    p = [q[0] - d[0], q[1] - d[1], q[2] - d[2]];
+                }
+                p
+            }
+        }
+    }
+}
+
+/// A displacement field on a grid (ITK: LPS points, LPS vectors).
+pub struct Warp {
+    dims: [usize; 3],
+    inv: Affine,
+    /// The displacement at each grid point, x fastest.
+    d: Vec<[f32; 3]>,
+}
+
+impl Warp {
+    /// `affine`: grid index → point.
+    pub fn new(dims: [usize; 3], affine: Affine, d: Vec<[f32; 3]>) -> Option<Warp> {
+        let inv = affine.inverse()?;
+        (d.len() == dims[0] * dims[1] * dims[2]).then_some(Warp { dims, inv, d })
+    }
+
+    /// The displacement at point `w`, trilinear (zero outside).
+    fn at(&self, w: [f64; 3]) -> [f64; 3] {
+        let v = self.inv.apply(w);
+        let mut out = [0.0; 3];
+        let f = v.map(|x| x.floor());
+        for corner in 0..8 {
+            let mut weight = 1.0;
+            let mut idx = [0usize; 3];
+            for a in 0..3 {
+                let up = (corner >> a) & 1 == 1;
+                let i = f[a] as i64 + up as i64;
+                if i < 0 || i >= self.dims[a] as i64 {
+                    weight = 0.0;
+                    break;
+                }
+                idx[a] = i as usize;
+                let t = v[a] - f[a];
+                weight *= if up { t } else { 1.0 - t };
+            }
+            if weight == 0.0 {
+                continue;
+            }
+            let d = self.d[idx[0] + self.dims[0] * (idx[1] + self.dims[1] * idx[2])];
+            for a in 0..3 {
+                out[a] += weight * d[a] as f64;
+            }
+        }
+        out
+    }
+}
+
+fn lps(p: [f64; 3]) -> [f64; 3] {
+    [-p[0], -p[1], p[2]]
+}
+
+impl ToMni {
+    /// One RAS affine, image world → MNI (FreeSurfer).
+    pub fn affine(file: PathBuf, m: Affine) -> Option<ToMni> {
+        let inv = m.inverse()?;
+        Some(ToMni {
+            file,
+            affine_only: true,
+            steps: vec![Step::Affine(m, inv)],
+            lps: false,
+            inverted: false,
+        })
+    }
+
+    fn forward(&self, p: [f64; 3]) -> [f64; 3] {
+        let mut p = if self.lps { lps(p) } else { p };
+        for s in self.steps.iter().rev() {
+            p = s.apply(p);
+        }
+        if self.lps { lps(p) } else { p }
+    }
+
+    fn backward(&self, q: [f64; 3]) -> [f64; 3] {
+        let mut q = if self.lps { lps(q) } else { q };
+        for s in &self.steps {
+            q = s.invert(q);
+        }
+        if self.lps { lps(q) } else { q }
+    }
+
+    /// Image world → MNI.
+    pub fn apply(&self, w: [f64; 3]) -> Option<[f64; 3]> {
+        Some(if self.inverted {
+            self.backward(w)
+        } else {
+            self.forward(w)
+        })
+    }
+
+    /// MNI → image world.
+    pub fn invert(&self, m: [f64; 3]) -> Option<[f64; 3]> {
+        Some(if self.inverted {
+            self.forward(m)
+        } else {
+            self.backward(m)
+        })
+    }
+}
+
+/// FreeSurfer's `talairach.xfm`: the `Linear_Transform` rows.
+pub fn parse_xfm(text: &str) -> Option<Affine> {
+    let at = text.find("Linear_Transform")?;
+    let body = &text[at..];
+    let body = &body[body.find('=')? + 1..];
+    let nums: Vec<f64> = body
+        .split(|c: char| c.is_whitespace() || c == ';')
+        .filter(|t| !t.is_empty())
+        .map_while(|t| t.parse().ok())
+        .take(12)
+        .collect();
+    (nums.len() == 12).then(|| {
+        Affine([
+            [nums[0], nums[1], nums[2], nums[3]],
+            [nums[4], nums[5], nums[6], nums[7]],
+            [nums[8], nums[9], nums[10], nums[11]],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+    })
+}
+
+/// An ITK transform file (`.h5`), its steps in file order.
+fn read_itk_h5(path: &Path) -> Result<Vec<Step>, String> {
+    let f = hdf5_reader::Hdf5File::open(path).map_err(|e| e.to_string())?;
+    let mut steps = Vec::new();
+    for i in 0..16 {
+        let base = format!("/TransformGroup/{i}");
+        let Ok(kind) = f.dataset(&format!("{base}/TransformType")) else {
+            if i == 0 {
+                return Err("no TransformGroup".into());
+            }
+            break;
+        };
+        let kind = kind
+            .read_strings()
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .or_else(|| kind.read_string().ok())
+            .unwrap_or_default();
+        if kind.starts_with("CompositeTransform") {
+            continue;
+        }
+        let read = |name: &str| -> Result<Vec<f64>, String> {
+            let d = f
+                .dataset(&format!("{base}/{name}"))
+                .map_err(|e| e.to_string())?;
+            match d.read_array::<f64>() {
+                Ok(a) => Ok(a.iter().copied().collect()),
+                Err(_) => d
+                    .read_array::<f32>()
+                    .map(|a| a.iter().map(|&x| x as f64).collect())
+                    .map_err(|e| e.to_string()),
+            }
+        };
+        let params = read("TransformParameters")?;
+        let fixed = read("TransformFixedParameters").unwrap_or_default();
+        if kind.starts_with("AffineTransform") || kind.starts_with("MatrixOffsetTransformBase") {
+            if params.len() != 12 {
+                return Err(format!("{kind}: {} parameters", params.len()));
+            }
+            let m = [
+                [params[0], params[1], params[2]],
+                [params[3], params[4], params[5]],
+                [params[6], params[7], params[8]],
+            ];
+            let t = [params[9], params[10], params[11]];
+            let c = if fixed.len() >= 3 {
+                [fixed[0], fixed[1], fixed[2]]
+            } else {
+                [0.0; 3]
+            };
+            // T(x) = M (x − c) + c + t.
+            let off = [0, 1, 2].map(|r| t[r] + c[r] - (0..3).map(|k| m[r][k] * c[k]).sum::<f64>());
+            let a = Affine([
+                [m[0][0], m[0][1], m[0][2], off[0]],
+                [m[1][0], m[1][1], m[1][2], off[1]],
+                [m[2][0], m[2][1], m[2][2], off[2]],
+                [0.0, 0.0, 0.0, 1.0],
+            ]);
+            let inv = a.inverse().ok_or("singular affine")?;
+            steps.push(Step::Affine(a, inv));
+        } else if kind.starts_with("DisplacementFieldTransform") {
+            if fixed.len() < 18 {
+                return Err("displacement field without its grid".into());
+            }
+            let dims = [fixed[0] as usize, fixed[1] as usize, fixed[2] as usize];
+            let (o, sp, dir) = (&fixed[3..6], &fixed[6..9], &fixed[9..18]);
+            let a = Affine([
+                [dir[0] * sp[0], dir[1] * sp[1], dir[2] * sp[2], o[0]],
+                [dir[3] * sp[0], dir[4] * sp[1], dir[5] * sp[2], o[1]],
+                [dir[6] * sp[0], dir[7] * sp[1], dir[8] * sp[2], o[2]],
+                [0.0, 0.0, 0.0, 1.0],
+            ]);
+            let d: Vec<[f32; 3]> = params
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|v| [v[0] as f32, v[1] as f32, v[2] as f32])
+                .collect();
+            steps.push(Step::Warp(Warp::new(dims, a, d).ok_or("field size")?));
+        } else {
+            return Err(format!("{kind} is not read"));
+        }
+    }
+    if steps.is_empty() {
+        return Err("no transform".into());
+    }
+    Ok(steps)
+}
+
+/// The open image's way to MNI, when one lies where the tools put it
+/// (03 A): FreeSurfer `mri/transforms/talairach.xfm` beside an `.mgz`, or
+/// fMRIPrep's `_xfm.h5` in the subject's `anat` folder for an image in
+/// T1w space. None when there is no such file.
+pub fn find_to_mni(image: &Path) -> Option<ToMni> {
+    let dir = image.parent()?;
+    let name = image.file_name()?.to_string_lossy().into_owned();
+    // FreeSurfer.
+    if dir.file_name().is_some_and(|d| d == "mri") {
+        let xfm = dir.join("transforms").join("talairach.xfm");
+        if let Ok(text) = std::fs::read_to_string(&xfm)
+            && let Some(m) = parse_xfm(&text)
+        {
+            return ToMni::affine(xfm, m);
+        }
+    }
+    // fMRIPrep: only for images in the T1w space.
+    let space = name.split('_').find_map(|p| p.strip_prefix("space-"));
+    if space.is_some_and(|s| s != "T1w") {
+        return None;
+    }
+    let sub = name.split('_').find(|p| p.starts_with("sub-"))?.to_string();
+    let mut dirs = vec![dir.to_path_buf()];
+    if let Some(up) = dir.parent() {
+        dirs.push(up.join("anat"));
+        if let Some(up2) = up.parent() {
+            dirs.push(up2.join("anat"));
+        }
+    }
+    let mut found: Vec<(u8, PathBuf, bool)> = Vec::new();
+    for d in dirs {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let f = e.file_name().to_string_lossy().into_owned();
+            if !f.starts_with(&sub) || !f.ends_with("_xfm.h5") || !f.contains("mode-image") {
+                continue;
+            }
+            let rank = |t: &str| match t {
+                t if t.starts_with("MNI152NLin2009cAsym") => Some(0),
+                t if t.starts_with("MNI152NLin6Asym") => Some(1),
+                t if t.starts_with("MNI") => Some(2),
+                _ => None,
+            };
+            let ent = |k: &str| {
+                f.split('_')
+                    .find_map(|p| p.strip_prefix(k))
+                    .map(str::to_string)
+            };
+            let (Some(from), Some(to)) = (ent("from-"), ent("to-")) else {
+                continue;
+            };
+            // from-MNI_to-T1w maps T1w points to MNI (ITK); preferred.
+            if to == "T1w"
+                && let Some(r) = rank(&from)
+            {
+                found.push((r * 2, e.path(), false));
+            } else if from == "T1w"
+                && let Some(r) = rank(&to)
+            {
+                found.push((r * 2 + 1, e.path(), true));
+            }
+        }
+    }
+    found.sort();
+    for (_, path, inverted) in found {
+        if let Ok(steps) = read_itk_h5(&path) {
+            let affine_only = steps.iter().all(|s| matches!(s, Step::Affine(..)));
+            return Some(ToMni {
+                file: path,
+                affine_only,
+                steps,
+                lps: true,
+                inverted,
+            });
+        }
+    }
+    None
+}
+
+/// An atlas's lines on the slices (05 A: the eye in LAYERS): every edge
+/// between regions in thin white, the region under the crosshair
+/// brighter; never filled (05′).
+#[derive(Clone)]
+pub struct Lines {
+    pub atlas: std::sync::Arc<Atlas>,
+    pub reach: Reach,
+    pub th: Threshold,
+    /// The region at the crosshair (drawn brighter).
+    pub current: Option<u32>,
+}
+
+impl Lines {
+    pub fn same(&self, o: &Lines) -> bool {
+        std::sync::Arc::ptr_eq(&self.atlas, &o.atlas)
+            && self.reach.same_as(&o.reach)
+            && self.current == o.current
+            && self.th.min == o.th.min
+    }
+}
+
+/// Draw an atlas's lines over a rendered view.
+pub fn draw_lines(l: &Lines, view: &vb_render::View, img: &mut vb_render::Image) {
+    use rayon::prelude::*;
+    let (w, h) = (img.width as usize, img.height as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let mut keys = vec![0u32; w * h];
+    keys.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, k) in row.iter_mut().enumerate() {
+            let p = view.pixel_to_world(x as f64, y as f64);
+            *k = l
+                .reach
+                .there(p)
+                .and_then(|q| l.atlas.key_at(q, l.th))
+                .unwrap_or(0);
+        }
+    });
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let k = keys[i];
+            let right = if x + 1 < w { keys[i + 1] } else { k };
+            let down = if y + 1 < h { keys[i + w] } else { k };
+            let other = if right != k {
+                right
+            } else if down != k {
+                down
+            } else {
+                continue;
+            };
+            let lit = l.current.is_some_and(|c| c == k || c == other);
+            let a = if lit { 0.85 } else { 0.38 };
+            for o in &mut img.rgba[4 * i..4 * i + 3] {
+                let f = *o as f32;
+                *o = (f + (255.0 - f) * a).round() as u8;
             }
         }
     }
@@ -1205,6 +1847,23 @@ pub struct Settings {
     pub prob: Threshold,
     pub files: BTreeMap<String, FileSet>,
     pub order: Vec<String>,
+    /// Each folder's ATLAS group (05 A): keyed by the folder's path.
+    pub folders: BTreeMap<String, FolderSet>,
+}
+
+/// One folder's ATLAS group in LAYERS (05 A): what it adds, what it draws,
+/// its own order.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderSet {
+    /// Atlases dropped into this folder (beside those found in it).
+    pub added: Vec<PathBuf>,
+    /// Taken out of this folder's group.
+    pub removed: Vec<PathBuf>,
+    /// Lines drawn (the eye).
+    pub shown: Vec<PathBuf>,
+    /// The group's order, dragged (the sources' order, 02 A).
+    pub order: Vec<PathBuf>,
 }
 
 impl Settings {
@@ -1267,6 +1926,18 @@ pub fn settled(mut c: Check, s: &FileSet) -> Check {
     c
 }
 
+/// A label image someone else made, with its names (05′ "分不清时"):
+/// opened as an atlas, read only, never picked as the segmentation on its
+/// own. Ours (a VoxelBase `.labels.txt` beside it) and nameless label
+/// images stay segmentations.
+pub fn is_reference(path: &Path) -> bool {
+    if crate::label_table_path(path).exists() {
+        return false;
+    }
+    let c = check(path);
+    c.names.is_some() && c.kind == Kind::Hard && c.verdict != Verdict::Not
+}
+
 /// Whether a checked file is used when pointing.
 pub fn used(c: &Check, s: &FileSet) -> bool {
     c.verdict == Verdict::Atlas && s.use_.unwrap_or(!c.variant)
@@ -1295,6 +1966,155 @@ pub fn files_under(root: &Path) -> Vec<PathBuf> {
         out.push(root.to_path_buf());
     }
     out
+}
+
+/// A standard atlas that can be fetched (board Pointer 05 A, R5): only
+/// when the user presses GET, after seeing where from, how big and under
+/// what licence. TemplateFlow's copies, each with its `.tsv` of names
+/// (checked: the table's index is the voxel value).
+pub struct Offer {
+    pub key: &'static str,
+    /// The row's name.
+    pub name: &'static str,
+    /// (URL, file name here) — the image first, then its names.
+    pub files: &'static [(&'static str, &'static str)],
+    pub bytes: u64,
+    /// Licence (Chinese, English).
+    pub licence: (&'static str, &'static str),
+}
+
+const TF: &str = "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/";
+
+pub const OFFERS: [Offer; 4] = [
+    Offer {
+        key: "ho-cort",
+        name: "Harvard-Oxford cortical",
+        files: &[
+            (
+                "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_res-01_atlas-HOCPA_desc-th25_dseg.nii.gz",
+                "tpl-MNI152NLin6Asym_res-01_atlas-HOCPA_desc-th25_dseg.nii.gz",
+            ),
+            (
+                "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_atlas-HOCPA_dseg.tsv",
+                "tpl-MNI152NLin6Asym_res-01_atlas-HOCPA_desc-th25_dseg.tsv",
+            ),
+        ],
+        bytes: 266_805 + 1_608,
+        licence: ("FSL 许可 · 非商用", "FSL licence · non-commercial"), // i18n: pair
+    },
+    Offer {
+        key: "ho-sub",
+        name: "Harvard-Oxford subcortical",
+        files: &[
+            (
+                "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_res-01_atlas-HOSPA_desc-th25_dseg.nii.gz",
+                "tpl-MNI152NLin6Asym_res-01_atlas-HOSPA_desc-th25_dseg.nii.gz",
+            ),
+            (
+                "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_atlas-HOSPA_dseg.tsv",
+                "tpl-MNI152NLin6Asym_res-01_atlas-HOSPA_desc-th25_dseg.tsv",
+            ),
+        ],
+        bytes: 258_131 + 678,
+        licence: ("FSL 许可 · 非商用", "FSL licence · non-commercial"), // i18n: pair
+    },
+    Offer {
+        key: "schaefer-400-7",
+        name: "Schaefer 2018 · 400 · 7",
+        files: &[
+            (
+                "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_res-01_atlas-Schaefer2018_desc-400Parcels7Networks_dseg.nii.gz",
+                "tpl-MNI152NLin6Asym_res-01_atlas-Schaefer2018_desc-400Parcels7Networks_dseg.nii.gz",
+            ),
+            (
+                "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_atlas-Schaefer2018_desc-400Parcels7Networks_dseg.tsv",
+                "tpl-MNI152NLin6Asym_res-01_atlas-Schaefer2018_desc-400Parcels7Networks_dseg.tsv",
+            ),
+        ],
+        bytes: 452_948 + 15_164,
+        licence: ("MIT", "MIT"),
+    },
+    Offer {
+        key: "schaefer-100-7",
+        name: "Schaefer 2018 · 100 · 7",
+        files: &[
+            (
+                "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_res-01_atlas-Schaefer2018_desc-100Parcels7Networks_dseg.nii.gz",
+                "tpl-MNI152NLin6Asym_res-01_atlas-Schaefer2018_desc-100Parcels7Networks_dseg.nii.gz",
+            ),
+            (
+                "https://templateflow.s3.amazonaws.com/tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_atlas-Schaefer2018_desc-100Parcels7Networks_dseg.tsv",
+                "tpl-MNI152NLin6Asym_res-01_atlas-Schaefer2018_desc-100Parcels7Networks_dseg.tsv",
+            ),
+        ],
+        bytes: 390_177 + 3_701,
+        licence: ("MIT", "MIT"),
+    },
+];
+
+impl Offer {
+    /// The image once fetched.
+    pub fn path(&self) -> PathBuf {
+        downloads_dir().join(self.files[0].1)
+    }
+
+    pub fn fetched(&self) -> bool {
+        self.files
+            .iter()
+            .all(|(_, f)| downloads_dir().join(f).is_file())
+    }
+
+    /// "0.5 MB".
+    pub fn size(&self) -> String {
+        format!("{:.1} MB", self.bytes as f64 / 1e6)
+    }
+
+    /// Where it comes from, for the confirmation (host and folder).
+    pub fn source(&self) -> &'static str {
+        TF
+    }
+}
+
+/// Where fetched atlases go: beside the settings.
+pub fn downloads_dir() -> PathBuf {
+    crate::config::path("atlases")
+}
+
+/// Fetch an offer's files (blocking; run off the main thread) with the
+/// system's `curl`, HTTPS only, each into a `.part` first. Returns the
+/// image's path.
+pub fn fetch(offer: &Offer) -> Result<PathBuf, String> {
+    let dir = downloads_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    for (url, name) in offer.files {
+        let to = dir.join(name);
+        if to.is_file() {
+            continue;
+        }
+        let part = dir.join(format!("{name}.part"));
+        let out = std::process::Command::new("curl")
+            .args([
+                "--fail",
+                "--location",
+                "--silent",
+                "--show-error",
+                "--proto",
+                "=https",
+                "--max-time",
+                "300",
+                "-o",
+            ])
+            .arg(&part)
+            .arg(url)
+            .output()
+            .map_err(|e| format!("curl: {e}"))?;
+        if !out.status.success() {
+            let _ = std::fs::remove_file(&part);
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        std::fs::rename(&part, &to).map_err(|e| e.to_string())?;
+    }
+    Ok(offer.path())
 }
 
 /// Places on this machine that hold atlases, when they exist (05‴ "本机还找到").
@@ -1476,5 +2296,112 @@ mod tests {
         assert!(text.contains("\"use\":null"), "{text}");
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn freesurfer_xfm_is_read() {
+        // Made-up numbers in the file's layout.
+        let t = "MNI Transform File\n\nTransform_Type = Linear;\nLinear_Transform =\n   1.5 0.25 0 -4\n  0 2 0.5 10\n   0 0 3 -6 ;\n";
+        let m = parse_xfm(t).unwrap();
+        assert_eq!(m.0[0], [1.5, 0.25, 0.0, -4.0]);
+        assert_eq!(m.0[2][3], -6.0);
+        assert!(parse_xfm("Linear_Transform = 1 2 3;").is_none());
+    }
+
+    #[test]
+    fn freesurfer_names_by_file_name() {
+        let n = freesurfer_names(Path::new("/s/mri/aparc+aseg.mgz")).unwrap();
+        assert_eq!(n[&17], "Left-Hippocampus");
+        assert_eq!(n[&1024], "ctx-lh-precentral");
+        assert_eq!(n[&2035], "ctx-rh-insula");
+        assert!(!n.contains_key(&3024));
+        let w = freesurfer_names(Path::new("/s/mri/wmparc.mgz")).unwrap();
+        assert_eq!(w[&4024], "wm-rh-precentral");
+        assert!(freesurfer_names(Path::new("/s/mri/T1.mgz")).is_none());
+    }
+
+    #[test]
+    fn reach_goes_there_and_back() {
+        let mni_tal = Reach {
+            from: Space::Mni,
+            to: Space::Talairach,
+            via: None,
+        };
+        let p = [-34.0, -28.0, 52.0];
+        let q = mni_tal.there(p).unwrap();
+        let b = mni_tal.back(q).unwrap();
+        assert!((0..3).all(|a| (b[a] - p[a]).abs() < 1e-6), "{b:?}");
+        assert!(!mni_tal.near());
+        // A native image through an affine to MNI.
+        let m = Affine([
+            [1.1, 0.0, 0.0, 2.0],
+            [0.0, 0.9, 0.1, -30.0],
+            [0.0, -0.1, 1.2, 20.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        let via = std::sync::Arc::new(ToMni::affine(PathBuf::from("talairach.xfm"), m).unwrap());
+        let r = Reach {
+            from: Space::Native,
+            to: Space::Mni,
+            via: Some(via),
+        };
+        assert!(r.near());
+        let q = r.there(p).unwrap();
+        assert!((q[0] - (1.1 * p[0] + 2.0)).abs() < 1e-9);
+        let b = r.back(q).unwrap();
+        assert!((0..3).all(|a| (b[a] - p[a]).abs() < 1e-6), "{b:?}");
+    }
+
+    #[test]
+    fn a_warp_is_undone() {
+        // A smooth shift on a 10 mm grid: 3 mm in x, 1 mm in z.
+        let dims = [12, 12, 12];
+        let grid = Affine([
+            [10.0, 0.0, 0.0, -60.0],
+            [0.0, 10.0, 0.0, -60.0],
+            [0.0, 0.0, 10.0, -60.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        let d: Vec<[f32; 3]> = (0..12 * 12 * 12)
+            .map(|i| {
+                let x = (i % 12) as f32;
+                [3.0 + 0.1 * x, 0.0, 1.0]
+            })
+            .collect();
+        let warp = Warp::new(dims, grid, d).unwrap();
+        let x = ToMni {
+            file: PathBuf::from("x_xfm.h5"),
+            affine_only: false,
+            steps: vec![Step::Warp(warp)],
+            lps: false,
+            inverted: false,
+        };
+        let p = [5.0, -12.0, 7.0];
+        let q = x.apply(p).unwrap();
+        assert!((q[2] - 8.0).abs() < 1e-6 && q[0] > 8.0, "{q:?}");
+        let b = x.invert(q).unwrap();
+        assert!((0..3).all(|a| (b[a] - p[a]).abs() < 1e-3), "{b:?}");
+        // LPS files: x and y flip on the way in and out.
+        let lps_x = ToMni {
+            lps: true,
+            inverted: true,
+            ..x
+        };
+        let back = lps_x.invert(lps_x.apply(p).unwrap()).unwrap();
+        assert!((0..3).all(|a| (back[a] - p[a]).abs() < 1e-3), "{back:?}");
+    }
+
+    #[test]
+    fn folder_sets_round_trip() {
+        let mut s = Settings::default();
+        let set = s.folders.entry("/data/ds".into()).or_default();
+        set.shown.push(PathBuf::from("/a/ho.nii.gz"));
+        set.order = vec![PathBuf::from("/a/ez.nii.gz"), PathBuf::from("/a/ho.nii.gz")];
+        let text = serde_json::to_string(&s).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, s);
+        // Old files without folders still read.
+        let old: Settings = serde_json::from_str("{\"paths\":[]}").unwrap();
+        assert!(old.folders.is_empty());
     }
 }
