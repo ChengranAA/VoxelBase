@@ -7,8 +7,8 @@
 #                                        # change touches (tools/ui-lint/pick.py),
 #                                        # smallest size, both languages
 #   tools/ui-lint/run.sh --all           # whole suite but the motion
-#                                        # tests, every size; what the
-#                                        # pre-push hook runs
+#                                        # tests, every size: a full
+#                                        # check, by hand (~6 min)
 #   tools/ui-lint/run.sh --motion        # only the motion tests (traces,
 #                                        # frozen transitions, the fold, the
 #                                        # notice); pre-push adds them when
@@ -38,7 +38,8 @@ for t in "${motion[@]}"; do
 done
 case "${1:-}" in
     "")
-        picked=$(python3 "$root/tools/ui-lint/pick.py")
+        # VB_PICK_BASE / VB_PICK_HEAD: the commits a push sends (pre-push).
+        picked=$(python3 "$root/tools/ui-lint/pick.py" ${VB_PICK_BASE:+"$VB_PICK_BASE"} ${VB_PICK_HEAD:+"$VB_PICK_HEAD"})
         if [ -z "$picked" ]; then
             echo "ui-lint: the change touches no UI test (tools/ui-lint/run.sh --all runs them all)"
             exit 0
@@ -102,8 +103,8 @@ fi
 docker build -q -t vb-ui-lint "$root/tools/ui-lint" >/dev/null
 status=0
 docker run --rm -v "$snap":/src -v vb-target:/target -v vb-cargo:/usr/local/cargo/registry \
-    -e CARGO_TARGET_DIR=/target -e VB_GUI_TEST=1 -e UPDATE_GOLDEN="${UPDATE_GOLDEN:-}" -e VB_LINT_QUICK="$quick" ${threads[@]+"${threads[@]}"} ${real[@]+"${real[@]}"} ${shots[@]+"${shots[@]}"} -w /src \
-    vb-ui-lint cargo test -p vb-app --test ui_lint -- ${filters[@]+"${filters[@]}"} ${skip[@]+"${skip[@]}"} 2>&1 | tail -${VB_LINT_TAIL:-200} || status=$?
+    -e CARGO_TARGET_DIR=/target -e VB_GUI_TEST=1 -e UPDATE_GOLDEN="${UPDATE_GOLDEN:-}" -e VB_LINT_QUICK="$quick" -e VB_LINT_TIMING="${VB_LINT_TIMING:-}" ${threads[@]+"${threads[@]}"} ${real[@]+"${real[@]}"} ${shots[@]+"${shots[@]}"} -w /src \
+    vb-ui-lint cargo test -p vb-app --test ui_lint -- ${VB_LINT_TIMING:+--nocapture} ${filters[@]+"${filters[@]}"} ${skip[@]+"${skip[@]}"} 2>&1 | tail -${VB_LINT_TAIL:-200} || status=$?
 # Golden traces written in the copy come back to the repository.
 if [ -n "${UPDATE_GOLDEN:-}" ] && [ -d "$snap/crates/vb-app/tests/motion" ]; then
     mkdir -p "$root/crates/vb-app/tests/motion"

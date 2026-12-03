@@ -656,6 +656,10 @@ struct App {
     probe: PathBuf,
     /// The window's size now (`resize_to` keeps it; `resize` does not).
     size: std::cell::Cell<(u32, u32)>,
+    /// What the last settle saw, and since when it had held still; any
+    /// input forgets it. A settle with nothing done since then goes on
+    /// counting the stillness instead of waiting it out again.
+    still: std::cell::RefCell<Option<(String, Instant)>>,
     _app: Kill,
     _xvfb: Kill,
 }
@@ -699,6 +703,7 @@ impl App {
     }
 
     fn launch_env(size: (u32, u32), args: &[&str], dir: &Path, env: &[(&str, &str)]) -> Self {
+        let _t = timed("launch");
         let mut xvfb = Command::new("Xvfb")
             .args(["-displayfd", "1", "-screen", "0", "2000x1300x24"])
             .args(["-extension", "COMPOSITE", "-nolisten", "tcp"])
@@ -753,6 +758,7 @@ impl App {
             shot: dir.join("shot.png"),
             probe,
             size: std::cell::Cell::new(size),
+            still: std::cell::RefCell::new(None),
             _app: app,
             _xvfb: xvfb,
         };
@@ -763,6 +769,7 @@ impl App {
     }
 
     fn xdotool(&self, args: &[&str]) {
+        self.still.take();
         run(Command::new("xdotool")
             .args(args)
             .env("DISPLAY", &self.display));
@@ -872,24 +879,44 @@ impl App {
     fn settle(&self) -> Dump {
         let t = Instant::now();
         let mut last = self.read();
-        let mut since = Instant::now();
+        let mut since = match self.still.take() {
+            Some((seen, at)) if seen == last => at,
+            _ => Instant::now(),
+        };
+        let mut moving = String::new();
         while t.elapsed() < Duration::from_secs(20) {
+            if !last.is_empty() && since.elapsed() > Duration::from_millis(400) {
+                break;
+            }
             sleep(Duration::from_millis(60));
             let now = self.read();
             if now != last {
+                if timing_on() {
+                    moving = now
+                        .lines()
+                        .zip(last.lines())
+                        .find(|(a, b)| a != b)
+                        .map(|(a, b)| format!("{b}  →  {a}"))
+                        .unwrap_or_default();
+                }
                 last = now;
                 since = Instant::now();
-            } else if !last.is_empty() && since.elapsed() > Duration::from_millis(400) {
-                break;
             }
+        }
+        // VB_LINT_TIMING=1: where the waiting goes (a screen that never
+        // holds still costs the whole 20 s).
+        if timing_on() {
+            eprintln!("timing settle {:.2}; last change: {moving}", t.elapsed().as_secs_f64());
         }
         let d = parse(&last);
         assert!(!d.probes.is_empty(), "no probes recorded");
+        self.still.replace(Some((last, since)));
         d
     }
 
     /// The window's pixels now.
     fn capture(&self) -> vb_render::Image {
+        let _t = timed("capture");
         run(Command::new("import")
             .args([
                 "-window",
@@ -916,9 +943,30 @@ impl App {
 
     /// Do something, then the settled frame.
     fn after(&self, act: impl FnOnce(&App)) -> Dump {
+        self.still.take();
         act(self);
+        self.still.take();
         sleep(Duration::from_millis(120));
         self.settle()
+    }
+}
+
+/// VB_LINT_TIMING=1: how long a step took, written when it ends.
+struct Timed(&'static str, Instant);
+
+fn timing_on() -> bool {
+    std::env::var_os("VB_LINT_TIMING").is_some_and(|v| !v.is_empty())
+}
+
+fn timed(what: &'static str) -> Timed {
+    Timed(what, Instant::now())
+}
+
+impl Drop for Timed {
+    fn drop(&mut self) {
+        if timing_on() {
+            eprintln!("timing {} {:.2}", self.0, self.1.elapsed().as_secs_f64());
+        }
     }
 }
 
@@ -2125,7 +2173,8 @@ fn a_layer_hangs_under_another() {
                 // Dragged away, it comes out, in place.
                 if let Some(b) = d.button("layer-on-0").map(|p| p.b) {
                     let (x, y) = b.centre();
-                    app.drag((x, y), (x - 40.0, y + 260.0));
+                    // Left, into the views (down would leave the window).
+                    app.drag((x, y), (x - 600.0, y));
                     app.rest();
                     d = app.settle();
                     // The row slides back in place: wait for it to land.

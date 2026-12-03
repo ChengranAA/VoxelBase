@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Which UI lint tests a change touches (day to day: only those run; the
-whole suite runs before a push, tools/hooks/pre-push).
+"""Which UI lint tests a change touches (day to day and before a push,
+tools/hooks/pre-push, only those run; the whole suite, run.sh --all, when
+a full check is wanted).
 
-    tools/ui-lint/pick.py [BASE]
+    tools/ui-lint/pick.py [BASE [HEAD]]
 
 The change is the working tree (staged, unstaged and untracked files)
-against BASE (default: where the branch left its upstream, else HEAD).
+against BASE (default: where the branch left its upstream, else HEAD);
+with HEAD, the commits BASE..HEAD alone (what a push sends).
 Prints one test name per line; `ALL` alone means "run everything"; nothing
 means no test is touched.
 
@@ -101,14 +103,19 @@ def literals(line):
 
 def main():
     base = base_ref(sys.argv[1] if len(sys.argv) > 1 else None)
-    changed = set(git("diff", "--name-only", base).split())
-    untracked = set(git("ls-files", "--others", "--exclude-standard").split())
+    head = sys.argv[2] if len(sys.argv) > 2 else None
+    span = [base, head] if head else [base]
+    changed = set(git("diff", "--name-only", *span).split())
+    untracked = set() if head else set(git("ls-files", "--others", "--exclude-standard").split())
     changed |= untracked
     if any(f.startswith(SHARED) for f in changed):
         print("ALL")
         return
-    with open(os.path.join(ROOT, LINT), encoding="utf-8") as f:
-        tests = tests_in(f.read())
+    if head:
+        tests = tests_in(git("show", f"{head}:{LINT}"))
+    else:
+        with open(os.path.join(ROOT, LINT), encoding="utf-8") as f:
+            tests = tests_in(f.read())
     picked = set()
     # Tests whose own lines changed.
     if LINT in changed:
@@ -116,7 +123,7 @@ def main():
             print("ALL")
             return
         for m in re.finditer(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@",
-                             git("diff", "-U0", base, "--", LINT), re.M):
+                             git("diff", "-U0", *span, "--", LINT), re.M):
             lo = int(m.group(1))
             hi = lo + max(int(m.group(2) or 1), 1) - 1
             for name, (a, b, _) in tests.items():
@@ -130,7 +137,7 @@ def main():
             with open(os.path.join(ROOT, f), encoding="utf-8") as h:
                 body = h.read().splitlines()
         else:
-            body = [l[1:] for l in git("diff", "-U0", base, "--", f).splitlines()
+            body = [l[1:] for l in git("diff", "-U0", *span, "--", f).splitlines()
                     if l[:1] in "+-" and not l.startswith(("+++", "---"))]
         for l in body:
             names |= literals(l)

@@ -1,8 +1,10 @@
 #!/bin/bash
-# Before a push: the whole UI lint, every test at every size
-# (tools/ui-lint/run.sh --all), and the motion tests (--motion) when the
-# pushed commits touch the motion code. Day to day only the tests a change touches
-# run (tools/ui-lint/run.sh). Installed with
+# Before a push: the UI lint tests the pushed commits touch
+# (tools/ui-lint/pick.py over what is pushed), smallest size, both
+# languages; and the motion tests (--motion) when the pushed commits touch
+# the motion code. The whole suite at every size (tools/ui-lint/run.sh
+# --all, ~6 min) is not run here: run it by hand, in the background, when a
+# full check is wanted. Installed with
 #   git config core.hooksPath tools/hooks
 # Skipped when the pushed commits touch no code; VB_SKIP_UI_LINT=1 skips it.
 set -euo pipefail
@@ -13,18 +15,24 @@ root=$(git rev-parse --show-toplevel)
 zero=0000000000000000000000000000000000000000
 need=""
 rev=""
+base=""
 motion=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
     [ "$local_sha" = "$zero" ] && continue # deleting a branch
-    # A new branch on the remote: always.
-    if [ "$remote_sha" = "$zero" ] \
-        || git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null \
+    from="$remote_sha"
+    if [ "$from" = "$zero" ]; then
+        # A new branch on the remote: from where it left main.
+        from=$(git merge-base "$local_sha" origin/main 2>/dev/null || echo "")
+    fi
+    if [ -z "$from" ] \
+        || git diff --name-only "$from" "$local_sha" 2>/dev/null \
             | grep -qE '^(crates/|tools/ui-lint/|vendor/|Cargo\.)'; then
         need=1
         rev="$local_sha"
+        base="$from"
     fi
-    if [ "$remote_sha" = "$zero" ] \
-        || git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null \
+    if [ -z "$from" ] \
+        || git diff --name-only "$from" "$local_sha" 2>/dev/null \
             | grep -qE '^crates/vb-app/(tests/motion/|src/motion\.rs|src/bin/voxelbase/motion\.rs)'; then
         motion=1
     fi
@@ -33,7 +41,7 @@ if [ -z "$need" ]; then
     exit 0
 fi
 if ! docker info >/dev/null 2>&1; then
-    echo "pre-push: Docker is not running, so the full UI lint cannot run." >&2
+    echo "pre-push: Docker is not running, so the UI lint cannot run." >&2
     echo "pre-push: start Docker, or push with VB_SKIP_UI_LINT=1 to skip it." >&2
     exit 1
 fi
@@ -45,16 +53,24 @@ if [ -n "$motion" ]; then
         exit 1
     fi
 fi
-echo "pre-push: full UI lint (tools/ui-lint/run.sh --all) …" >&2
-# What is pushed, exactly as committed (not the working tree).
+echo "pre-push: the UI lint tests these commits touch …" >&2
+# What is pushed, exactly as committed (not the working tree); without a
+# base (a new history) every test, smallest size.
 log=$(mktemp "${TMPDIR:-/tmp}/vb-pre-push.XXXXXX")
-if VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" --all 2>&1 | tee "$log"; then
+if [ -n "$base" ]; then
+    pick=(env VB_PICK_BASE="$base" VB_PICK_HEAD="$rev")
+    mode=()
+else
+    pick=(env)
+    mode=(--quick)
+fi
+if "${pick[@]}" VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" ${mode[@]+"${mode[@]}"} 2>&1 | tee "$log"; then
     rm -f "$log"
     exit 0
 fi
-# Many windows share one software renderer, so under the whole suite a test
-# can miss a frame. Each failed test runs again on its own; only a test that
-# fails alone too stops the push.
+# Many windows share one software renderer, so with several tests at once
+# a test can miss a frame. Each failed test runs once more on its own, at
+# the same (smallest) size; only a test that fails alone too stops the push.
 failed=$(awk '/^failures:$/ {n++; next} n == 2 && /^    [a-z_0-9]+$/ {print $1}' "$log")
 rm -f "$log"
 if [ -z "$failed" ]; then
@@ -65,8 +81,7 @@ fi
 still=""
 for t in $failed; do
     echo "pre-push: $t again, on its own …" >&2
-    if ! VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" "$t" >/dev/null 2>&1 \
-        && ! VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" "$t"; then
+    if ! VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" --quick "$t"; then
         still="$still $t"
     fi
 done
