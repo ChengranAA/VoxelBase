@@ -19,4 +19,4 @@ pub use brick::{
     BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, BrickSource, LabelSource,
     SEQUENTIAL_LABEL_BASE, level_affine, level_dims,
 };
-pub use volume::{Dims, IntensitySource, Volume, Voxel};
+pub use volume::{Dims, IntensitySource, Volume, Voxel, prefetch_around, prefetch_near};

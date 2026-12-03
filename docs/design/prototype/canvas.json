@@ -898,6 +898,13 @@
       "w": 1440,
       "h": 3940,
       "title": "ShareFlow · 分享出去的是什么：00 现在打开的东西分几层；01 五种用法；02 四种边界 × 五种用法；03 按工作区走一遍；04 分享来的块放哪；05 走的是什么；06 四种都要（SCOPE 行：文件 / 被试 / 工作区 / 文件夹）；07 本机临时 / 服务器一直在（WHERE 行）；定稿：1 四种都要、2 B 每次问、3–9 A、10 本机没送到的丢掉"
+    },
+    "ShareFiles.dc.html": {
+      "x": 7600,
+      "y": 23200,
+      "w": 1440,
+      "h": 3000,
+      "title": "ShareFiles · 分享之后的文件：00 三处不足（工具等块已改）；01 同事这边的缓存（上限、最粗一级常驻、KEEP 由分享的人定）；02 之后打开的东西权限从范围来；03 问的那一句；04 分享出去的看得见、收得回；待选 1–5"
     }
   },
   "createdOnFiles": {
@@ -1127,7 +1134,8 @@
     "ComputeTools.dc.html",
     "ServerSecure.dc.html",
     "ShareRoles.dc.html",
-    "ShareFlow.dc.html"
+    "ShareFlow.dc.html",
+    "ShareFiles.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

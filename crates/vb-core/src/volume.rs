@@ -77,6 +77,35 @@ pub trait IntensitySource: Send + Sync {
     fn spacing(&self) -> [f64; 3] {
         self.affine().spacing()
     }
+
+    /// Make the voxels in the box `lo..=hi` ready to read before reading
+    /// them one by one. A source read over the network asks for all
+    /// their bricks at once (one round trip instead of one per brick);
+    /// others need nothing.
+    fn prefetch(&self, _lo: Voxel, _hi: Voxel) {}
+}
+
+/// Prefetch the box around `voxels` (see [`IntensitySource::prefetch`]).
+pub fn prefetch_around(image: &dyn IntensitySource, voxels: impl IntoIterator<Item = Voxel>) {
+    let mut it = voxels.into_iter();
+    let Some(first) = it.next() else {
+        return;
+    };
+    let (lo, hi) = it.fold((first, first), |(lo, hi), v| {
+        ([0, 1, 2].map(|a| lo[a].min(v[a])), [0, 1, 2].map(|a| hi[a].max(v[a])))
+    });
+    image.prefetch(lo, hi);
+}
+
+/// Prefetch the box within `radius_mm` of `center`.
+pub fn prefetch_near(image: &dyn IntensitySource, center: Voxel, radius_mm: f64) {
+    let sp = image.spacing();
+    let d = image.dims().0;
+    let h = [0, 1, 2].map(|a| (radius_mm / sp[a]).ceil().max(1.0) as u32);
+    image.prefetch(
+        [0, 1, 2].map(|a| center[a].saturating_sub(h[a])),
+        [0, 1, 2].map(|a| (center[a] + h[a]).min(d[a].saturating_sub(1))),
+    );
 }
 
 impl IntensitySource for Volume<f32> {

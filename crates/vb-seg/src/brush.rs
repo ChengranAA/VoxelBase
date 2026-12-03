@@ -92,6 +92,7 @@ impl Default for AdaptiveBrush {
 
 impl AdaptiveBrush {
     pub fn voxels(&self, image: &dyn IntensitySource, center: Voxel) -> Vec<Voxel> {
+        vb_core::prefetch_near(image, center, self.radius_mm.max(self.sample_radius_mm));
         let Some((mean, sigma)) = local_stats(image, center, self.sample_radius_mm) else {
             return Vec::new();
         };

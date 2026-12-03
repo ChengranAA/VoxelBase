@@ -150,6 +150,11 @@ impl Viewer {
         voxels: impl IntoIterator<Item = Voxel>,
         label: u16,
     ) -> Option<StrokeOp> {
+        let voxels: Vec<Voxel> = voxels.into_iter().collect();
+        // The intensity window reads every voxel: all their bricks at once.
+        if self.edit.intensity.is_some() && label != 0 {
+            vb_core::prefetch_around(&*self.image, voxels.iter().copied());
+        }
         let mut writes: Vec<(Voxel, u16)> = voxels
             .into_iter()
             .filter(|&v| self.may_paint(v, self.seg.labels.get(v), label))

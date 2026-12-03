@@ -450,6 +450,9 @@ impl Viewer {
                 match flood(&self.seg.labels, center, scope, limit) {
                     FillResult::Region(r) => {
                         let window = if l == 0 { None } else { e.intensity };
+                        if window.is_some() {
+                            vb_core::prefetch_around(&*self.image, r.iter().copied());
+                        }
                         let changes: Vec<_> = r
                             .into_iter()
                             .filter(|&v| {
@@ -525,6 +528,9 @@ impl Viewer {
         // paints exactly the voxels visible in the pane.
         let n = self.plane_normal(stroke.plane);
         let on_slice = |v: Voxel| self.on_plane(n, w, v);
+        if e.intensity.is_some() {
+            vb_core::prefetch_around(&*self.image, writes.iter().map(|&(v, _)| v));
+        }
         let overlay = self.labels();
         let table = &self.seg.table;
         let changes: Vec<(Voxel, u16)> = writes

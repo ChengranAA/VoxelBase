@@ -1013,4 +1013,9 @@ fn a_share_serves_its_image_to_those_let_in() {
     }
     assert_eq!(remote.value([39, 32, 4]), 39.0 + 3200.0 + 40000.0);
     assert_eq!(remote.base_affine(), image.base_affine());
+    // A tool's box comes in one go.
+    let before = remote.bricks_here();
+    remote.prefetch([0, 0, 0], [39, 32, 4]);
+    assert!(remote.bricks_here() >= before.max(4));
+    assert_eq!(remote.value([33, 1, 0]), image.brick(0, BrickCoord([1, 0, 0]))[1 + 32]);
 }

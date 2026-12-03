@@ -211,10 +211,23 @@ impl RemoteImage {
         let all = self.all(level);
         let deadline = Instant::now() + timeout;
         loop {
-            self.request(level, all.iter().copied());
+            if self.wait_for(level, &all) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+        }
+    }
+
+    /// Ask for `coords` of `level` at once and wait (up to `wait`) until
+    /// they are all here.
+    fn wait_for(&self, level: u32, coords: &[[u32; 3]]) -> bool {
+        let deadline = Instant::now() + self.wait;
+        loop {
+            self.request(level, coords.iter().copied());
             let have = self.inbox.bricks.lock().unwrap();
-            let missing = all.iter().filter(|c| !have.contains_key(&(level, **c))).count();
-            if missing == 0 {
+            if coords.iter().all(|c| have.contains_key(&(level, *c))) {
                 return true;
             }
             let now = Instant::now();
@@ -284,6 +297,19 @@ impl IntensitySource for RemoteImage {
     fn value(&self, v: Voxel) -> f32 {
         self.read(0, BrickCoord::of(v).0)
             .map_or(0.0, |b| b[BrickCoord::local_index(v)])
+    }
+
+    fn prefetch(&self, lo: Voxel, hi: Voxel) {
+        let (a, b) = (BrickCoord::of(lo).0, BrickCoord::of(hi).0);
+        let mut want = Vec::new();
+        for z in a[2]..=b[2] {
+            for y in a[1]..=b[1] {
+                for x in a[0]..=b[0] {
+                    want.push([x, y, z]);
+                }
+            }
+        }
+        self.wait_for(0, &want);
     }
 }
 
