@@ -399,6 +399,10 @@ impl VoxelBase {
         for (i, e) in sc.entries.iter().enumerate() {
             let on = here.as_deref() == Some(e.room.as_str()) && !e.room.is_empty();
             let wanted = self.want_entry.as_deref() == Some(e.name.as_str());
+            // Read on their side, then coming: quiet dots where the size
+            // is (QuietProgress 01 A).
+            let coming = wanted
+                || (self.fetching.is_some() && self.their_opening.as_deref() == Some(e.name.as_str()));
             let open = !e.room.is_empty();
             let dot = div()
                 .flex_none()
@@ -428,10 +432,21 @@ impl VoxelBase {
                             .whitespace_nowrap()
                             .text_color(c(if on { TEXT } else { TEXT_2 })),
                     )
-                    .child(ui::mono(share_ui::size(e.bytes), 10.0).flex_none().text_color(c(TEXT_4)))
+                    .child(if coming {
+                        div()
+                            .flex_none()
+                            .child(ui::waiting_dots(3, 3.0, 3.0, true))
+                            .into_any_element()
+                    } else {
+                        ui::mono(share_ui::size(e.bytes), 10.0)
+                            .flex_none()
+                            .text_color(c(TEXT_4))
+                            .into_any_element()
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         // Into the browse slot (03 A): no block is the focus.
                         this.their_target = None;
+                        this.their_opening = Some(name.clone());
                         if room.is_empty() {
                             if let Some(s) = &this.session {
                                 s.ask_open(&name);

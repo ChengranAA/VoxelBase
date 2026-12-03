@@ -19,10 +19,10 @@ pub(crate) type Opening = (
 );
 
 const SCOPES: [(Scope, &str, &str); 4] = [
-    (Scope::File, "文件", "File"),
-    (Scope::Subject, "被试", "Subject"),
-    (Scope::Workspace, "工作区", "Workspace"),
-    (Scope::Folder, "文件夹", "Folder"),
+    (Scope::File, "文件", "File"), // i18n: with its English
+    (Scope::Subject, "被试", "Subject"), // i18n: with its English
+    (Scope::Workspace, "工作区", "Workspace"), // i18n: with its English
+    (Scope::Folder, "文件夹", "Folder"), // i18n: with its English
 ];
 
 impl VoxelBase {
@@ -337,7 +337,7 @@ impl VoxelBase {
                 }
                 (None, _) => self.tr("这里没有", "None here").to_string(),
                 (Some((title, _)), _) if scope == Scope::File => {
-                    if en {
+                    if vb_app::i18n::english() {
                         format!("{title} · pinned")
                     } else {
                         format!("{title} · 钉住这一个")
@@ -345,7 +345,7 @@ impl VoxelBase {
                 }
                 (Some((title, f)), _) => {
                     let bytes: u64 = f.iter().map(|f| f.bytes).sum();
-                    if en {
+                    if vb_app::i18n::english() {
                         format!("{title} · {} files · {}", f.len(), size(bytes))
                     } else {
                         format!("{title} · {} 个文件 · {}", f.len(), size(bytes))
@@ -378,9 +378,9 @@ impl VoxelBase {
         }
         if sharing.is_none() {
             for (k, zh, word) in [
-                ("RIGHTS", "敲门时给角色", "Role given at the knock"),
-                ("KEEP", "只放内存", "Memory only"),
-                ("ADMIT", "敲门 · 对码", "Knock · compare codes"),
+                ("RIGHTS", "敲门时给角色", "Role given at the knock"), // i18n: with its English
+                ("KEEP", "只放内存", "Memory only"), // i18n: with its English
+                ("ADMIT", "敲门 · 对码", "Knock · compare codes"), // i18n: with its English
             ] {
                 d = d.child(
                     row(SharedString::from(format!("scope-{k}")))

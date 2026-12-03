@@ -661,6 +661,7 @@ impl VoxelBase {
         self.brush_scale_drag = None;
         self.minimap_drag = false;
         self.load_recents(cx);
+        self.listen_nearby(cx);
     }
 
     pub(crate) fn proceed_guard(&mut self, save: bool, cx: &mut Context<Self>) {
@@ -1216,6 +1217,8 @@ impl VoxelBase {
         // …and come back when their file does.
         self.unpark_edits();
         self.start = start;
+        // NEARBY lives on the start page (Share 03): listen there only.
+        self.listen_nearby(cx);
         self.workspace_menu_open = false;
         self.workspace_menu_hover = None;
         // Meshes alone are remembered by the mesh, not its folder (whose

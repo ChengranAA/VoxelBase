@@ -48,6 +48,7 @@ pub mod solo3d;
 pub mod source3d;
 pub mod config;
 pub mod knife;
+pub mod known;
 mod session;
 pub mod share;
 pub mod subjects;

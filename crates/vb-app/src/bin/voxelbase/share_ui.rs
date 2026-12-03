@@ -188,6 +188,14 @@ impl VoxelBase {
                         this.show_toast(text, true, cx);
                         changed = true;
                     }
+                    // Let in after knocking: the sharer's device is known
+                    // from now on (ShareRoles 01′).
+                    if let Some(s) = this.session.as_mut()
+                        && std::mem::take(&mut s.let_in)
+                        && let Some(sh) = &this.joined_share
+                    {
+                        let _ = vb_app::known::remember(&sh.key, &sh.name, None);
+                    }
                     changed |= this.poll_scope(cx);
                     changed |= this.poll_theirs(cx);
                     changed |= this.poll_fetch(cx);
@@ -214,7 +222,8 @@ impl VoxelBase {
 
     /// Listen for shares while the 04 page is open and nothing is joined.
     pub(crate) fn listen_nearby(&mut self, cx: &mut Context<Self>) {
-        if self.open_section != 4 {
+        // The 04 page, and the start page's NEARBY (Share 03).
+        if self.open_section != 4 && !self.start {
             self.nearby = None;
             self.nearby_open = false;
             return;
@@ -256,7 +265,7 @@ impl VoxelBase {
         cx.notify();
     }
 
-    fn join_share(&mut self, share: vb_app::share::Share, cx: &mut Context<Self>) {
+    pub(crate) fn join_share(&mut self, share: vb_app::share::Share, cx: &mut Context<Self>) {
         // The same data open here: join with it. Otherwise knock, then
         // take the sharer's image (S2d).
         let Some(source) = self
@@ -310,6 +319,13 @@ impl VoxelBase {
             vb_app::share::Fetched::Waiting => f.knocking != knocking,
             vb_app::share::Fetched::Failed(e) => {
                 self.fetching = None;
+                // On the start page the NEARBY row says it once and comes
+                // back (Share 03).
+                if self.start {
+                    self.show_toast(e.clone(), true, cx);
+                    self.joined_share = None;
+                    self.listen_nearby(cx);
+                }
                 self.share_error = Some(e);
                 true
             }
@@ -323,6 +339,12 @@ impl VoxelBase {
                 } else if self.joined.is_some() {
                     self.nav.open_target = Some(super::desk::Target::Browse);
                 }
+                // In: the sharer's device is known from now on (01′).
+                if let Some(sh) = &self.joined_share
+                    && !matches!(vb_app::known::met(&sh.key, &sh.name), vb_app::known::Met::Known(_))
+                {
+                    let _ = vb_app::known::remember(&sh.key, &sh.name, None);
+                }
                 self.enter_joined(j.opened, j.session, j.remote, j.name, who, cx);
                 true
             }
@@ -333,7 +355,12 @@ impl VoxelBase {
     pub(crate) fn fetch_body(&self, cx: &mut Context<Self>) -> Div {
         let who = self.fetching.as_ref().map(|f| f.1.clone()).unwrap_or_default();
         let card = match self.fetching.as_ref().and_then(|f| f.0.knocking.clone()) {
-            Some(code) => self.wait_card(code, who, cx),
+            Some(code) => {
+                let known = self.joined_share.as_ref().is_some_and(|sh| {
+                    matches!(vb_app::known::met(&sh.key, &sh.name), vb_app::known::Met::Known(_))
+                });
+                self.wait_card((!known).then_some(code), who, cx)
+            }
             None => Self::notice_card()
                 .child(ui::mono(self.tr("CONNECTING · 正在连接", "CONNECTING"), 9.0).text_color(c(TEXT_3)))
                 .child(
@@ -532,64 +559,109 @@ impl VoxelBase {
         let mut cards = Vec::new();
         for (i, k) in s.knocks.iter().enumerate() {
             let key = k.key;
+            let en = vb_app::i18n::english();
+            // Known: no code, the role it had last lit (Enter gives it);
+            // a known name with another key: a new device, the code must
+            // match (ShareRoles 01′).
+            let (kicker, kc, line_, sub, code) = match k.met {
+                vb_app::known::Met::Known(r) => (
+                    if en { format!("KNOCK · {}", k.name.to_uppercase()) } else { format!("KNOCK · {}", k.name) },
+                    TEXT_3,
+                    if en { format!("{} wants to come in.", k.name) } else { format!("{} 想加入。", k.name) },
+                    match (r, en) {
+                        (Some(r), true) => format!("Known · last time {}", self.role_word(r)),
+                        (Some(r), false) => format!("认得 · 上次 {}", self.role_word(r)),
+                        (None, true) => "Known".to_string(),
+                        (None, false) => "认得".to_string(),
+                    },
+                    None,
+                ),
+                vb_app::known::Met::OtherKey => (
+                    self.tr("KNOCK · 钥匙和上次不同", "KNOCK · KEY DIFFERS").to_string(),
+                    LIVE,
+                    if vb_app::i18n::english() {
+                        format!("“{}” has another key than last time.", k.name)
+                    } else {
+                        format!("“{}”的钥匙和上次不同。", k.name)
+                    },
+                    self.tr(
+                        "重装了系统，还是有人冒充？对码再决定。",
+                        "A reinstall, or someone posing as it? Compare the code first.",
+                    )
+                    .to_string(),
+                    Some(k.code.clone()),
+                ),
+                vb_app::known::Met::New => (
+                    self.tr("KNOCK · 有人敲门", "KNOCK").to_string(),
+                    LIVE,
+                    if vb_app::i18n::english() {
+                        format!("{} wants to come in.", k.name)
+                    } else {
+                        format!("{} 想进来。", k.name)
+                    },
+                    self.tr(
+                        "对一下对方屏幕上的码，一样再放进来。",
+                        "Compare with the code on their screen; let them in only if it matches.",
+                    )
+                    .to_string(),
+                    Some(k.code.clone()),
+                ),
+            };
+            let last = match k.met {
+                vb_app::known::Met::Known(r) => Some(r.unwrap_or(Role::View)),
+                _ => None,
+            };
+            let lit = |r: Role| last.map_or(r == Role::Edit, |l| l == r);
+            let mut buttons = div().flex().justify_end().gap(px(6.0)).child(
+                self.small_button(
+                    SharedString::from(format!("knock-no-{i}")),
+                    self.tr("不让进", "Refuse"),
+                    false,
+                )
+                .on_click(answer(cx, key, None)),
+            );
+            if k.met == vb_app::known::Met::OtherKey {
+                let word = if vb_app::i18n::english() {
+                    format!("Code matches · {}", self.role_word(Role::View))
+                } else {
+                    format!("码对上了 · {}", self.role_word(Role::View))
+                };
+                buttons = buttons.child(
+                    self.small_button(SharedString::from(format!("knock-view-{i}")), &word, true)
+                        .on_click(answer(cx, key, Some(Role::View))),
+                );
+            } else {
+                let mut roles = vec![Role::View, Role::Edit];
+                if let Some(l) = last.filter(|l| !roles.contains(l)) {
+                    roles.insert(1, l);
+                }
+                for r in roles {
+                    buttons = buttons.child(
+                        self.small_button(
+                            SharedString::from(format!("knock-{r:?}-{i}")),
+                            self.role_word(r),
+                            lit(r),
+                        )
+                        .on_click(answer(cx, key, Some(r))),
+                    );
+                }
+            }
+            let mut card = Self::notice_card()
+                .child(ui::mono(kicker, 9.0).text_color(c(kc)))
+                .child(ui::prose(line_).text_size(px(12.0)).text_color(c(TEXT)));
+            if let Some(code) = code {
+                card = card.child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(10.0))
+                        .child(ui::mono(self.tr("码", "Code"), 9.0).text_color(c(TEXT_4)))
+                        .child(ui::dots(code, 18.0).text_color(c(TEXT))),
+                );
+            }
             cards.push(
-                Self::notice_card()
-                    .child(ui::mono(self.tr("KNOCK · 有人敲门", "KNOCK"), 9.0).text_color(c(LIVE)))
-                    .child(
-                        ui::prose(if vb_app::i18n::english() {
-                            format!("{} wants to come in.", k.name)
-                        } else {
-                            format!("{} 想进来。", k.name)
-                        })
-                        .text_size(px(12.0))
-                        .text_color(c(TEXT)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(10.0))
-                            .child(ui::mono(self.tr("码", "Code"), 9.0).text_color(c(TEXT_4)))
-                            .child(ui::dots(k.code.clone(), 18.0).text_color(c(TEXT))),
-                    )
-                    .child(
-                        ui::prose(self.tr(
-                            "对一下对方屏幕上的码，一样再放进来。",
-                            "Compare with the code on their screen; let them in only if it matches.",
-                        ))
-                        .text_size(px(11.0))
-                        .text_color(c(TEXT_3)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(6.0))
-                            .child(
-                                self.small_button(
-                                    SharedString::from(format!("knock-no-{i}")),
-                                    self.tr("不让进", "Refuse"),
-                                    false,
-                                )
-                                .on_click(answer(cx, key, None)),
-                            )
-                            .child(
-                                self.small_button(
-                                    SharedString::from(format!("knock-view-{i}")),
-                                    self.role_word(Role::View),
-                                    false,
-                                )
-                                .on_click(answer(cx, key, Some(Role::View))),
-                            )
-                            .child(
-                                self.small_button(
-                                    SharedString::from(format!("knock-edit-{i}")),
-                                    self.role_word(Role::Edit),
-                                    true,
-                                )
-                                .on_click(answer(cx, key, Some(Role::Edit))),
-                            ),
-                    ),
+                card.child(ui::prose(sub).text_size(px(11.0)).text_color(c(TEXT_3)))
+                    .child(buttons),
             );
         }
         cards
@@ -600,11 +672,24 @@ impl VoxelBase {
         let s = self.session.as_ref()?;
         let code = s.knocking.clone()?;
         let who = self.joined.clone().unwrap_or_default();
-        Some(self.wait_card(code, who, cx))
+        // A sharer this device knows: no code to compare (01′).
+        let known = self.joined_share.as_ref().is_some_and(|sh| {
+            matches!(vb_app::known::met(&sh.key, &sh.name), vb_app::known::Met::Known(_))
+        });
+        Some(self.wait_card((!known).then_some(code), who, cx))
     }
 
     /// KNOCKING: whom we wait for and the code to compare.
-    fn wait_card(&self, code: String, who: String, cx: &mut Context<Self>) -> Div {
+    fn wait_card(&self, code: Option<String>, who: String, cx: &mut Context<Self>) -> Div {
+        let known = code.is_none();
+        let code_row = code.map(|code| {
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(10.0))
+                .child(ui::mono(self.tr("码", "Code"), 9.0).text_color(c(TEXT_4)))
+                .child(ui::dots(code, 18.0).text_color(c(TEXT)))
+        });
         {
             Self::notice_card()
                 .child(ui::mono(self.tr("KNOCKING · 等对方让你进", "KNOCKING"), 9.0).text_color(c(TEXT_3)))
@@ -617,19 +702,13 @@ impl VoxelBase {
                     .text_size(px(12.0))
                     .text_color(c(TEXT)),
                 )
+                .children(code_row)
                 .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(px(10.0))
-                        .child(ui::mono(self.tr("码", "Code"), 9.0).text_color(c(TEXT_4)))
-                        .child(ui::dots(code, 18.0).text_color(c(TEXT))),
-                )
-                .child(
-                    ui::prose(self.tr(
-                        "对方屏幕上会出现同样的码。",
-                        "The same code shows on their screen.",
-                    ))
+                    ui::prose(if known {
+                        self.tr("认得 · 不用对码。", "Known · no code to compare.")
+                    } else {
+                        self.tr("对方屏幕上会出现同样的码。", "The same code shows on their screen.")
+                    })
                     .text_size(px(11.0))
                     .text_color(c(TEXT_3)),
                 )
@@ -783,7 +862,8 @@ impl VoxelBase {
         if names.is_empty() {
             self.tr("对方", "The others").to_string()
         } else {
-            names.join(if vb_app::i18n::english() { ", " } else { "、" })
+            let en = vb_app::i18n::english();
+            names.join(if en { ", " } else { "、" })
         }
     }
 

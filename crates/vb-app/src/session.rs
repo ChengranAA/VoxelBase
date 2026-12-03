@@ -82,6 +82,9 @@ pub struct Session {
     pub refused: bool,
     /// As the sharer: devices knocking, oldest first.
     pub knocks: Vec<Knock>,
+    /// Just let in after knocking (the app remembers the sharer's device,
+    /// ShareRoles 01′); taken by the app.
+    pub let_in: bool,
     /// Everyone else's role, by author.
     pub roles: BTreeMap<u32, Role>,
     /// Everyone else's device key, by author (to change their role).
@@ -181,6 +184,8 @@ pub struct Knock {
     pub name: String,
     /// Six digits its screen shows too.
     pub code: String,
+    /// Whether this device knows it (ShareRoles 01′).
+    pub met: crate::known::Met,
 }
 
 /// A server whose key differs from the one this device knew.
@@ -378,6 +383,7 @@ impl Session {
             knocking: None,
             refused: false,
             knocks: Vec::new(),
+            let_in: false,
             roles: BTreeMap::new(),
             keys: BTreeMap::new(),
             views: BTreeMap::new(),
@@ -444,6 +450,7 @@ impl Session {
             knocking: None,
             refused: false,
             knocks: Vec::new(),
+            let_in: false,
             roles: BTreeMap::new(),
             keys: BTreeMap::new(),
             views: BTreeMap::new(),
@@ -514,6 +521,10 @@ impl Session {
     /// As the sharer: let `key` in with `role`, change its role, or (None)
     /// refuse it / send it away.
     pub fn admit(&mut self, key: PublicKey, role: Option<Role>) {
+        // Let in: known from now on, with this role (ShareRoles 01′).
+        if let (Some(r), Some(k)) = (role, self.knocks.iter().find(|k| k.key == key)) {
+            let _ = crate::known::remember(&key, &k.name, Some(r));
+        }
         self.knocks.retain(|k| k.key != key);
         if role.is_none() {
             self.roles.remove(&vb_sync::identity::author_of(&key));
@@ -582,11 +593,13 @@ impl Session {
         }
     }
 
-    /// As the sharer: give the person `author` another role.
+    /// As the sharer: give the person `author` another role (remembered
+    /// for their device's next knock).
     pub fn set_role(&mut self, author: u32, role: Role) {
         if let Some(k) = self.keys.get(&author).copied() {
             self.roles.insert(author, role);
             self.client.admit(k, Some(role));
+            let _ = crate::known::set_role(&k, role);
         }
     }
 
@@ -803,7 +816,7 @@ impl Session {
                     self.link = Link::Online;
                     self.error = None;
                     self.role = Some(role);
-                    self.knocking = None;
+                    self.let_in |= self.knocking.take().is_some();
                     self.roles = peers.iter().map(|p| (p.author, p.role)).collect();
                     self.keys = peers.iter().map(|p| (p.author, p.key)).collect();
                     if !self.known_server {
@@ -870,7 +883,13 @@ impl Session {
                 }
                 Event::Knock { key, name, code } => {
                     if !self.knocks.iter().any(|k| k.key == key) {
-                        self.knocks.push(Knock { key, name, code });
+                        let met = crate::known::met(&key, &name);
+                        self.knocks.push(Knock {
+                            key,
+                            name,
+                            code,
+                            met,
+                        });
                     }
                 }
                 Event::KnockGone { key } => self.knocks.retain(|k| k.key != key),

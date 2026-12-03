@@ -570,6 +570,7 @@ impl VoxelBase {
                 .absolute()
                 .inset_0(),
             )
+            .children(self.start_nearby(cx))
             .child(
                 div()
                     .flex()
@@ -725,6 +726,95 @@ impl VoxelBase {
             recent = recent.child(list);
         }
         recent
+    }
+
+    /// NEARBY above RECENT (board Share 03): one row a share heard on the
+    /// network, only while there is one. Pointing shows “knock”; knocking,
+    /// the row waits in place.
+    fn start_nearby(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let knocking = self
+            .fetching
+            .as_ref()
+            .and_then(|_| self.joined_share.clone());
+        let mut shares = self.nearby.as_ref().map(|n| n.shares()).unwrap_or_default();
+        if let Some(k) = &knocking
+            && !shares.iter().any(|s| s.key == k.key && s.room == k.room)
+        {
+            shares.insert(0, k.clone());
+        }
+        if shares.is_empty() {
+            return None;
+        }
+        let mut d = div().flex().flex_col().gap(px(2.0)).pb(px(6.0)).child(
+            div()
+                .flex()
+                .text_color(c(TEXT_3))
+                .child(ui::mono("nearby", 11.0)),
+        );
+        for (i, s) in shares.into_iter().enumerate() {
+            let waiting = knocking
+                .as_ref()
+                .is_some_and(|k| k.key == s.key && k.room == s.room);
+            let group = SharedString::from(format!("start-nearby-{i}"));
+            let p = vb_app::peer_color(s.author);
+            let dot = ((p[0] as u32) << 16) | ((p[1] as u32) << 8) | p[2] as u32;
+            let state: AnyElement = if waiting {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(ui::waiting_dots(3, 3.0, 3.0, true))
+                    .child(
+                        ui::mono(
+                            if vb_app::i18n::english() {
+                                format!("waiting for {}", s.name)
+                            } else {
+                                format!("等 {} 同意", s.name)
+                            },
+                            10.0,
+                        )
+                        .text_color(c(TEXT_3)),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .opacity(0.0)
+                    .group_hover(group.clone(), |st| st.opacity(1.0))
+                    .child(ui::mono(self.tr("敲门 ›", "Knock ›"), 10.0).text_color(c(TEXT)))
+                    .into_any_element()
+            };
+            let share = s.clone();
+            d = d.child(
+                ui::hit(group.clone())
+                    .group(group.clone())
+                    .h(px(30.0))
+                    .px(px(8.0))
+                    .mx(px(-8.0))
+                    .rounded(px(5.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .when(!waiting, |r| r.cursor_pointer().hover(|st| st.bg(line(0.06))))
+                    .child(ui::dot(c(dot), 7.0))
+                    .child(ui::mono(s.name.clone(), 11.0).flex_none().text_color(c(TEXT)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(ui::mono(s.subject.clone(), 11.0).text_color(c(TEXT_3))),
+                    )
+                    .child(state)
+                    .when(!waiting, |r| {
+                        r.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.join_share(share.clone(), cx)
+                        }))
+                    }),
+            );
+        }
+        Some(d)
     }
 
     /// Where the views go, while the first image of a folder opens.

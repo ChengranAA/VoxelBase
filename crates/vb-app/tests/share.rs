@@ -217,3 +217,192 @@ fn a_colleague_without_the_file_gets_it_from_the_sharer() {
     });
     assert_eq!(sb.given_news, vec![("t-map".to_string(), false)]);
 }
+
+/// Knock on `heard` as device 2 and wait for the image; the sharer lets
+/// it in with `role` if it knocks. Whether it knocked.
+fn fetch_as_colleague(
+    heard: &vb_app::share::Share,
+    sa: &mut Session,
+    va: &mut Viewer,
+    role: vb_sync::Role,
+) -> (vb_app::share::Joined, bool) {
+    let mut fetch = vb_app::share::Fetch::with_key(
+        heard,
+        "李",
+        Some(Arc::new(vb_sync::DeviceKey::test_device(2))),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut knocked = false;
+    loop {
+        sa.pump(va);
+        match fetch.poll() {
+            vb_app::share::Fetched::Ready(j) => return (*j, knocked),
+            vb_app::share::Fetched::Failed(e) => panic!("{e}"),
+            vb_app::share::Fetched::Waiting => {}
+        }
+        if let Some(k) = sa.knocks.first().cloned() {
+            knocked = true;
+            sa.admit(k.key, Some(role));
+        }
+        assert!(Instant::now() < deadline, "the image did not come");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn rooms_open_on_demand_follow_across_and_close_when_the_scope_shrinks() {
+    use vb_app::share::{Scope, ScopeFile};
+    use vb_core::{BrickCoord, BrickSource};
+    let _one = CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+    let root = std::env::temp_dir().join(format!("vb-rooms-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    unsafe { std::env::set_var("VOXELBASE_CONFIG", root.join("config")) };
+
+    // The sharer's subject: two files, the first open.
+    let (src_a, mut va) = open();
+    let (mut img2, lab2) = mp2rage_phantom();
+    img2.data.iter_mut().for_each(|v| *v *= 2.0);
+    let w2 = vb_app::auto_window(&img2);
+    let src_2 = Arc::new(MemoryPyramid::from_volume(img2));
+    let mut va2 = Viewer::with_source(src_2.clone(), w2, Some(lab2));
+    let (pa, p2) = (root.join("sub-07/anat/t1.nii"), root.join("sub-07/anat/flair.nii"));
+
+    let mut share = Sharing::start("陈", "SUB-07", src_a.clone(), &va).unwrap();
+    share.pin(&pa);
+    share.set_scope(
+        Scope::Subject,
+        "SUB-07".into(),
+        vec![
+            ScopeFile { name: "anat/t1.nii".into(), path: pa.clone(), bytes: 1 },
+            ScopeFile { name: "anat/flair.nii".into(), path: p2.clone(), bytes: 2 },
+        ],
+    );
+    let mut own = share.own_session("陈");
+    own.journal_dir = Some(root.join("a"));
+    let mut sa = Session::start(&own, &*src_a, &mut va).unwrap();
+    let room_a = share.room_of(&pa).unwrap().to_string();
+    let (port, key) = (share.port(), own.server_key.unwrap());
+    let heard = |room: &str| vb_app::share::Share {
+        name: "陈".into(),
+        subject: "SUB-07".into(),
+        author: 0,
+        key,
+        room: room.to_string(),
+        addrs: vec![format!("127.0.0.1:{port}").parse().unwrap()],
+    };
+
+    // The colleague knocks once and is in the first room.
+    let (j, knocked) = fetch_as_colleague(&heard(&room_a), &mut sa, &mut va, vb_sync::Role::Edit);
+    assert!(knocked);
+    let (mut sb, mut vb) = (j.session, j.opened.viewer);
+    // Let in: this device is known from now on, with the role given.
+    assert_eq!(
+        vb_app::known::met(&vb_sync::DeviceKey::test_device(2).public(), "李"),
+        vb_app::known::Met::Known(Some(vb_sync::Role::Edit))
+    );
+    // It sees the scope: the second file not open on the sharer's side.
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |_, _, sb, _| {
+        sb.scope.as_ref().is_some_and(|s| s.entries.len() == 2)
+    });
+    let entry = |s: &Session, name: &str| {
+        s.scope
+            .as_ref()
+            .and_then(|sc| sc.entries.iter().find(|e| e.name == name).map(|e| e.room.clone()))
+    };
+    assert_eq!(entry(&sb, "anat/flair.nii"), Some(String::new()));
+
+    // It asks for the second file: the sharer reads it and opens its room.
+    sb.ask_open("anat/flair.nii");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let asked = loop {
+        sa.pump(&mut va);
+        sb.pump(&mut vb);
+        let r = share.take_requests();
+        if !r.is_empty() {
+            break r;
+        }
+        assert!(Instant::now() < deadline, "the request did not come");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(asked, vec![p2.clone()]);
+    let room_2 = share.offer_file(&p2, src_2.clone(), &va2);
+    assert_ne!(room_2, room_a);
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |_, _, sb, _| {
+        entry(sb, "anat/flair.nii").as_deref() == Some(room_2.as_str())
+    });
+
+    // Into that room: no second knock (the gate is per device).
+    let (j2, knocked) = fetch_as_colleague(&heard(&room_2), &mut sa, &mut va, vb_sync::Role::Edit);
+    assert!(!knocked, "one knock lets a device into every room");
+    let c = BrickCoord([2, 2, 2]);
+    assert_eq!(j2.opened.source.brick(0, c), src_2.brick(0, c), "the second file's voxels");
+    drop(j2);
+
+    // The sharer moves to the second file; the first file's session says
+    // where it went, and the colleague following is asked to go there.
+    let mut sa2 = Session::start_in(&own, Some(&room_2), &*src_2, &mut va2).unwrap();
+    sa.looking_at = Some(room_2.clone());
+    let sharer = sb.sharer().expect("the sharer is known");
+    sb.follow(Some(sharer));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        sa.pump(&mut va);
+        sa2.pump(&mut va2);
+        sb.pump(&mut vb);
+        if sb.followed_block.as_deref() == Some(room_2.as_str()) {
+            break;
+        }
+        // The view goes out when it changes: nudge the sharer's crosshair.
+        va.cursor[0] += 0.5;
+        assert!(Instant::now() < deadline, "the follower was not moved");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // The scope shrinks to the first file: the second room is withdrawn
+    // and the colleague's scope no longer lists it.
+    share.set_scope(
+        Scope::Subject,
+        "SUB-07".into(),
+        vec![ScopeFile { name: "anat/t1.nii".into(), path: pa.clone(), bytes: 1 }],
+    );
+    assert_eq!(share.room_of(&p2), None);
+    settle((&mut sa, &mut va), (&mut sb, &mut vb), |_, _, sb, _| {
+        sb.scope.as_ref().is_some_and(|s| s.entries.len() == 1)
+            && entry(sb, "anat/flair.nii").is_none()
+    });
+    drop(sa2);
+
+    // Another share later: the known device knocks without a code to
+    // compare, the role it had lit.
+    let share2 = Sharing::start("陈", "SUB-08", src_a.clone(), &va).unwrap();
+    let mut own2 = share2.own_session("陈");
+    own2.journal_dir = Some(root.join("a2"));
+    let (src_c, mut vc) = open();
+    let mut sc = Session::start(&own2, &*src_c, &mut vc).unwrap();
+    let heard2 = vb_app::share::Share {
+        name: "陈".into(),
+        subject: "SUB-08".into(),
+        author: 0,
+        key: own2.server_key.unwrap(),
+        room: vb_sync::room_id(&*src_c, &vc.seg.labels),
+        addrs: vec![format!("127.0.0.1:{}", share2.port()).parse().unwrap()],
+    };
+    let _fetch = vb_app::share::Fetch::with_key(
+        &heard2,
+        "李",
+        Some(Arc::new(vb_sync::DeviceKey::test_device(2))),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while sc.knocks.is_empty() {
+        sc.pump(&mut vc);
+        assert!(Instant::now() < deadline, "no knock");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        sc.knocks[0].met,
+        vb_app::known::Met::Known(Some(vb_sync::Role::Edit))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

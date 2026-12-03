@@ -10,6 +10,8 @@ use super::*;
 pub(crate) struct DevicesView {
     pub me: Result<vb_app::ThisDevice, String>,
     pub servers: Vec<vb_app::KnownServer>,
+    /// Devices met on a share (01′), most recent first.
+    pub devices: Vec<vb_app::known::KnownDevice>,
     pub error: Option<String>,
 }
 
@@ -18,6 +20,7 @@ impl DevicesView {
         Self {
             me: vb_app::this_device(),
             servers: vb_app::known_server_list(),
+            devices: vb_app::known::devices(),
             error: None,
         }
     }
@@ -50,6 +53,14 @@ impl VoxelBase {
         cx.notify();
     }
 
+    fn forget_device(&mut self, key: String, cx: &mut Context<Self>) {
+        let result = vb_app::known::forget(&key);
+        let mut view = DevicesView::load();
+        view.error = result.err();
+        self.devices = Some(view);
+        cx.notify();
+    }
+
     fn forget_server(&mut self, address: String, cx: &mut Context<Self>) {
         let result = vb_app::forget_server(&address);
         let mut view = DevicesView::load();
@@ -61,7 +72,7 @@ impl VoxelBase {
     /// The 04 page row that opens the list (hollow dot, like the other
     /// entries of the page).
     pub(crate) fn devices_entry(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let n = vb_app::known_server_list().len();
+        let n = vb_app::known_server_list().len() + vb_app::known::devices().len();
         row("devices-open")
             .cursor_pointer()
             .hover(|s| s.bg(line(0.06)))
@@ -107,11 +118,52 @@ impl VoxelBase {
                 .child(ui::mono(where_, 10.0).text_color(c(TEXT_4))),
         );
         list = list.child(div().h(px(8.0)));
-        if view.servers.is_empty() {
+        // Devices met on a share: name, when last seen; pointing shows
+        // “forget” (01′, 02 A).
+        for (i, d) in view.devices.iter().enumerate() {
+            let group = SharedString::from(format!("devices-dev-{i}"));
+            let key = d.key.clone();
+            let author = (0..d.key.len())
+                .step_by(2)
+                .filter_map(|k| d.key.get(k..k + 2).and_then(|b| u8::from_str_radix(b, 16).ok()))
+                .collect::<Vec<u8>>()
+                .try_into()
+                .ok()
+                .map_or(1, |k: vb_sync::PublicKey| vb_sync::identity::author_of(&k));
+            let p = vb_app::peer_color(author);
+            let dot = ((p[0] as u32) << 16) | ((p[1] as u32) << 8) | p[2] as u32;
+            list = list.child(
+                row(group.clone())
+                    .group(group.clone())
+                    .relative()
+                    .hover(|st| st.bg(line(0.06)))
+                    .child(ui::dot(c(dot), 7.0))
+                    .child(ui::mono(d.name.clone(), 11.0).text_color(c(TEXT_2)))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .child(ui::mono(self.seen_word(d.seen), 10.0).text_color(c(TEXT_4)))
+                            .group_hover(group.clone(), |st| st.opacity(0.0)),
+                    )
+                    .child(
+                        ui::hit(SharedString::from(format!("devices-dev-forget-{i}")))
+                            .absolute()
+                            .right(px(8.0))
+                            .opacity(0.0)
+                            .group_hover(group, |st| st.opacity(1.0))
+                            .cursor_pointer()
+                            .child(ui::mono(self.tr("除名", "Forget"), 10.0).text_color(c(TEXT)))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.forget_device(key.clone(), cx)
+                            })),
+                    ),
+            );
+        }
+        if view.servers.is_empty() && view.devices.is_empty() {
             list = list.child(
                 ui::prose(self.tr(
-                    "还没有认得的服务器。第一次连上时记下它的钥匙。",
-                    "No servers known yet. A server's key is remembered the first time it is reached.",
+                    "还没有认得的设备。第一次对上码、或第一次连上服务器时记下它的钥匙。",
+                    "No devices known yet. A key is remembered once its code matched, or the first time a server is reached.",
                 ))
                 .py(px(6.0))
                 .text_size(px(12.0))
@@ -171,6 +223,25 @@ impl VoxelBase {
             );
         }
         list
+    }
+
+    /// When a device was last seen: today, n days ago, or the date.
+    fn seen_word(&self, seen: u64) -> String {
+        let now = vb_app::now_secs();
+        let days = now.saturating_sub(seen) / 86_400;
+        match days {
+            0 => self.tr("今天", "Today").to_string(),
+            1..=13 if vb_app::i18n::english() => format!("{days} days ago"),
+            1..=13 => format!("{days} 天前"),
+            _ => {
+                let weeks = days / 7;
+                if vb_app::i18n::english() {
+                    format!("{weeks} weeks ago")
+                } else {
+                    format!("{weeks} 周前")
+                }
+            }
+        }
     }
 
     /// A server showed another key than the one this device knew: it is

@@ -647,6 +647,8 @@ struct VoxelBase {
     their_scope: Option<vb_sync::ScopeWire>,
     /// Joined: the ⋯ of their file open, where (J3).
     their_menu: Option<(f32, f32)>,
+    /// Joined: the file of their source last clicked, while it comes (J2).
+    their_opening: Option<String>,
     share_error: Option<String>,
     /// The collaboration pump runs.
     pumping: bool,
@@ -1457,6 +1459,23 @@ impl VoxelBase {
                 return true;
             }
             return false;
+        }
+        // A known device knocking: Enter gives it the role it had last
+        // (ShareRoles 01′).
+        if e.keystroke.key == "enter" && self.share.is_some() {
+            let known = self.share_session().and_then(|s| {
+                s.knocks.iter().find_map(|k| match k.met {
+                    vb_app::known::Met::Known(r) => Some((k.key, r.unwrap_or(vb_sync::Role::View))),
+                    _ => None,
+                })
+            });
+            if let Some((key, role)) = known
+                && let Some(s) = self.share_session_mut()
+            {
+                s.admit(key, Some(role));
+                cx.notify();
+                return true;
+            }
         }
         if self.their_menu.is_some() && e.keystroke.key == "escape" {
             self.their_menu = None;
@@ -9018,6 +9037,7 @@ fn main() -> ExitCode {
                             their_fetch: Vec::new(),
                             their_scope: None,
                             their_menu: None,
+                            their_opening: None,
                             share_error: None,
                             pumping,
                             my_name: my_name.clone(),
@@ -9135,6 +9155,7 @@ fn main() -> ExitCode {
                             });
                         } else {
                             app.load_recents(cx);
+                            app.listen_nearby(cx);
                         }
                         if let Some((p, labels)) = &initial {
                             let seg = labels.clone().map(SegChoice::File);
