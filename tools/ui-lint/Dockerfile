@@ -1,4 +1,4 @@
-FROM rust:1.99-bookworm
+FROM rust:1.100-bookworm
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     xvfb xdotool imagemagick x11-utils libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
     libxcb-xfixes0-dev libxcb-render0-dev libxcb-shape0-dev libx11-xcb-dev libwayland-dev \

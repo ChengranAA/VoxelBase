@@ -256,7 +256,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 
 **测试状态**：工作区共 251 个测试，GUI 测试 10 个，全部通过；clippy 无警告。
 
-当前 `codex/dot-field-extension` 在 macOS / Rust 1.99 上复跑 workspace 测试与 Clippy，构建输出均无警告。GPUI 传递依赖的兼容补丁见 `vendor/README.md`。本次图形检查使用原生启动页截图，未运行 Linux Xvfb 套件。
+GPUI 来自 zed 仓库（2026-12-04 起，不再用 crates.io 的 0.2.2），钉在一个提交上，见 §5。工具链 Rust 1.100（zed 要求）；`vendor/` 里给旧 GPUI 打的补丁已删。
 
 ### 4.1 Crates
 
@@ -335,7 +335,13 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 
 ---
 
-## 5. 技术约束与坑（GPUI 0.2.2）
+## 5. 技术约束与坑（GPUI，zed 仓库）
+
+- **来源：** `crates/vb-app/Cargo.toml` 里 `gpui` 和 `gpui_platform` 都指向 `zed-industries/zed` 的同一个 `rev`（2026-12-04 为 `bbe8099`，当天 main 的最新）。crates.io 上的 gpui 停在 0.2.2（2025-10），之后的修复（例如 macOS 右键拖动 `rightMouseDragged:`，zed#52689）只在仓库里有。
+  - 升级：把两处 `rev` 改成 zed main 的新提交，`cargo update -p gpui`，编译改 API，跑测试、clippy 和 UI lint。zed 的 `rust-toolchain.toml` 要求的 Rust 版本也要跟上（本机 `rustup update stable`，`tools/ui-lint/Dockerfile` 的 `FROM rust:…`）。
+  - 启动：`gpui_platform::application()`（不再是 `Application::new()`）；特性 `font-kit`（macOS 字形）、`x11`、`wayland`。
+  - 2026-12-04 迁移时改的 API：`BoxShadow` 多了 `inset`；`paint_image` 多了 `image_bounds`（和 `bounds` 相同即原来的画法）；`paint_svg` 多了 `data`（传 `None`）；`flex_grow` / `flex_shrink` 要给数值；`focus` 要带 `cx`；`ScrollHandle::max_offset` 是 `Point`（`.y`）；`ScrollWheelEvent` / `on_scroll_wheel` 改名为 `ScrollEvent` / `on_scroll`。
+  - UI lint 的容器把 cargo 的 git 缓存放在 `vb-cargo-git` 卷里（zed 仓库很大，不缓存每次都要重新拉）。
 
 - **没有的能力：** 自定义 shader、背景滤镜、字距 API。
   - 磨砂由我们自己做；

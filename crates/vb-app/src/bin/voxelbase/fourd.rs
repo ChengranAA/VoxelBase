@@ -771,7 +771,7 @@ impl VoxelBase {
                     // what is left, and what still does not fit is cut.
                     ui::probe(div(), ui::Probe::Region, "timeline-legend")
                         .flex()
-                        .flex_shrink()
+                        .flex_shrink(1.0)
                         .min_w_0()
                         .overflow_hidden()
                         .items_center()
@@ -804,7 +804,7 @@ impl VoxelBase {
                                     // own room (names.md F3).
                                     div()
                                         .flex()
-                                        .flex_shrink()
+                                        .flex_shrink(1.0)
                                         .min_w(px(24.0))
                                         .items_center()
                                         .gap(px(6.0))

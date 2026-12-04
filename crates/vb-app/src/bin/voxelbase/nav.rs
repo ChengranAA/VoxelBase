@@ -1878,7 +1878,7 @@ impl VoxelBase {
                 this.composing = None;
                 this.renaming = None;
                 this.preedit.clear();
-                this.focus.focus(window);
+                this.focus.focus(window, cx);
                 cx.notify();
             }));
         let add = corner("nav-add")
@@ -1964,7 +1964,7 @@ impl VoxelBase {
                 this.composing = None;
                 this.renaming = None;
                 this.preedit.clear();
-                this.focus.focus(window);
+                this.focus.focus(window, cx);
                 cx.notify();
             }))
             .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
@@ -3535,6 +3535,7 @@ impl VoxelBase {
                             offset: gpui::point(px(0.0), px(16.0)),
                             blur_radius: px(40.0),
                             spread_radius: px(0.0),
+                            inset: false,
                         }])
                         .child(
                             div()

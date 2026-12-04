@@ -545,6 +545,7 @@ impl VoxelBase {
                             offset: gpui::point(px(0.0), px(24.0)),
                             blur_radius: px(60.0),
                             spread_radius: px(0.0),
+                            inset: false,
                         }])
                         .overflow_hidden()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

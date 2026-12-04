@@ -77,7 +77,7 @@ fn seg_name(id: String, name: String, on: bool) -> Stateful<Div> {
         .id(SharedString::from(id))
         .max_w(px(160.0))
         .min_w_0()
-        .flex_shrink()
+        .flex_shrink(1.0)
         .overflow_hidden()
         .px(px(6.0))
         .py(px(2.0))

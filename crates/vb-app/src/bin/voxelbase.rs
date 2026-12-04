@@ -112,9 +112,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Application, Bounds, ClickEvent, Context, Div,
+    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div,
     FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, RenderImage, ScrollDelta, ScrollWheelEvent, TitlebarOptions, Window,
+    MouseUpEvent, RenderImage, ScrollDelta, ScrollEvent, TitlebarOptions, Window,
     WindowBounds, WindowOptions, canvas, div, img, prelude::*, px, size,
 };
 
@@ -2737,6 +2737,7 @@ impl VoxelBase {
                 offset: gpui::point(px(0.0), px(24.0)),
                 blur_radius: px(60.0),
                 spread_radius: px(0.0),
+                inset: false,
             }]);
         let well = at(cx0 - well_r, cy0 - well_r, 2.0 * well_r, 2.0 * well_r)
             .rounded(px(well_r as f32))
@@ -2947,6 +2948,7 @@ impl VoxelBase {
                             offset: gpui::point(px(0.0), px(16.0)),
                             blur_radius: px(40.0),
                             spread_radius: px(0.0),
+                            inset: false,
                         }])
                         .child(
                             div()
@@ -5682,6 +5684,7 @@ impl VoxelBase {
             offset: gpui::point(px(0.0), px(0.0)),
             blur_radius: px(blur),
             spread_radius: px(0.0),
+            inset: false,
         };
         ui::probe(div(), ui::Probe::Region, "column-handle")
             .id("column-handle")
@@ -7991,6 +7994,7 @@ impl Render for VoxelBase {
                             offset: gpui::point(px(0.0), px(16.0)),
                             blur_radius: px(40.0),
                             spread_radius: px(0.0),
+                            inset: false,
                         }])
                         .text_size(px(13.0))
                         .text_color(c(INK))
@@ -8305,7 +8309,7 @@ impl Render for VoxelBase {
                     }
                 }
             }))
-            .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
                 this.finish_navigator_motion(cx);
                 if this.workspace_modal() {
                     return;
@@ -8453,6 +8457,7 @@ impl Render for VoxelBase {
                                 offset: gpui::point(px(0.0), px(12.0)),
                                 blur_radius: px(40.0),
                                 spread_radius: px(0.0),
+                                inset: false,
                             }])
                         })
                         .child(self.navigator(elapsed, cx))
@@ -8832,6 +8837,7 @@ impl VoxelBase {
                             offset: gpui::point(px(0.0), px(16.0)),
                             blur_radius: px(40.0),
                             spread_radius: px(0.0),
+                            inset: false,
                         }])
                         .child(ui::dot(c(LIVE), 7.0).mt(px(5.0)))
                         .child(
@@ -9468,7 +9474,7 @@ fn main() -> ExitCode {
         ..Default::default()
     };
     let capture_path = args.screenshot;
-    Application::new()
+    gpui_platform::application()
         .with_assets(ui::Icons)
         .run(move |cx: &mut App| {
             if let Err(e) = cx.text_system().add_fonts(ui::fonts()) {
@@ -9495,7 +9501,7 @@ fn main() -> ExitCode {
                 |window, cx| {
                     cx.new(|cx| {
                         let focus = cx.focus_handle();
-                        window.focus(&focus);
+                        window.focus(&focus, cx);
                         // Closing with unsaved edits asks first (SaveKeep 05 A).
                         let me = cx.weak_entity();
                         window.on_window_should_close(cx, move |_, cx| {

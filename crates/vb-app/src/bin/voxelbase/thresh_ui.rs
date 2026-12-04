@@ -56,6 +56,7 @@ impl Render for LayerGhost {
                 offset: gpui::point(px(0.0), px(10.0)),
                 blur_radius: px(26.0),
                 spread_radius: px(0.0),
+                inset: false,
             }])
             .child(self.0.clone())
     }
@@ -588,7 +589,7 @@ impl VoxelBase {
                 .w(px(FRAME_W))
                 .h(px(view))
                 .overflow_hidden()
-                .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
                     let dy = match e.delta {
                         ScrollDelta::Lines(p) => p.y * FRAME_H,
                         ScrollDelta::Pixels(p) => f32::from(p.y),

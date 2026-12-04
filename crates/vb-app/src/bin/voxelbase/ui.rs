@@ -1414,7 +1414,7 @@ pub fn paint_raster(
         size(px((w as f32 - 0.02) / s), px((h as f32 - 0.02) / s)),
     );
     window
-        .paint_image(at, gpui::Corners::default(), image, 0, false)
+        .paint_image(at, at, gpui::Corners::default(), image, 0, false)
         .ok();
 }
 
@@ -1538,7 +1538,7 @@ pub fn icon_rotated(name: &'static str, side: f32, color: Rgba, radians: f32) ->
                     .rotate(gpui::radians(radians))
                     .translate(center * -1.0);
             }
-            if let Err(err) = window.paint_svg(bounds, path, matrix, color.into(), cx) {
+            if let Err(err) = window.paint_svg(bounds, path, None, matrix, color.into(), cx) {
                 log::error!("could not paint icon {name}: {err}");
             }
         },
@@ -1891,7 +1891,7 @@ pub enum Under {
 /// covered, not as crammed.
 pub fn scroll_edges(handle: &gpui::ScrollHandle, id: &str, under: Under) -> [AnyElement; 2] {
     let above = f32::from(-handle.offset().y).max(0.0);
-    let below = f32::from(handle.max_offset().height + handle.offset().y).max(0.0);
+    let below = f32::from(handle.max_offset().y + handle.offset().y).max(0.0);
     [
         edge(
             handle.clone(),
@@ -1921,7 +1921,7 @@ fn edge(
         let beyond = if top {
             -f32::from(handle.offset().y)
         } else {
-            f32::from(handle.max_offset().height + handle.offset().y)
+            f32::from(handle.max_offset().y + handle.offset().y)
         };
         (beyond / EDGE_FADE).clamp(0.0, 1.0)
     };
@@ -1979,6 +1979,7 @@ fn edge(
                                         Some(gpui::ContentMask { bounds }),
                                         |window| {
                                             let _ = window.paint_image(
+                                                panel,
                                                 panel,
                                                 px(radius).into(),
                                                 image,

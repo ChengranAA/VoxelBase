@@ -548,7 +548,7 @@ impl VoxelBase {
         for (name, k) in &carpet.groups {
             names = names.child(
                 div()
-                    .flex_grow()
+                    .flex_grow(1.0)
                     .flex_basis(px(0.0))
                     .h(px(0.0))
                     .min_h(px(0.0))

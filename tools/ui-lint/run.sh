@@ -102,7 +102,7 @@ if [ -n "${RUST_TEST_THREADS:-}" ]; then
 fi
 docker build -q -t vb-ui-lint "$root/tools/ui-lint" >/dev/null
 status=0
-docker run --rm -v "$snap":/src -v vb-target:/target -v vb-cargo:/usr/local/cargo/registry \
+docker run --rm -v "$snap":/src -v vb-target:/target -v vb-cargo:/usr/local/cargo/registry -v vb-cargo-git:/usr/local/cargo/git \
     -e CARGO_TARGET_DIR=/target -e VB_GUI_TEST=1 -e UPDATE_GOLDEN="${UPDATE_GOLDEN:-}" -e VB_LINT_QUICK="$quick" -e VB_LINT_TIMING="${VB_LINT_TIMING:-}" ${threads[@]+"${threads[@]}"} ${real[@]+"${real[@]}"} ${shots[@]+"${shots[@]}"} -w /src \
     vb-ui-lint cargo test -p vb-app --test ui_lint -- ${VB_LINT_TIMING:+--nocapture} ${filters[@]+"${filters[@]}"} ${skip[@]+"${skip[@]}"} 2>&1 | tail -${VB_LINT_TAIL:-200} || status=$?
 # Golden traces written in the copy come back to the repository.

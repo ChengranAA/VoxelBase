@@ -680,7 +680,7 @@ impl VoxelBase {
                     )
                     .min_w(px(24.0))
                     .max_w(px(120.0))
-                    .flex_shrink()
+                    .flex_shrink(1.0)
                     .opacity(0.7)
                 }))
                 .child(ui::mono(kind, 9.0).flex_none().opacity(0.7))
