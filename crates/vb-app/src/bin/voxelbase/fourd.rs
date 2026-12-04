@@ -229,6 +229,7 @@ impl VoxelBase {
         let both = f.tables.fd_alt.is_some();
         let head = ui::probe_button(div(), "timeline-fd-card")
             .id("timeline-fd-card")
+            .px(px(3.0))
             .cursor_pointer()
             .text_color(if f.fd_card { c(TEXT) } else { c(TEXT_3) })
             .hover(|s| s.text_color(c(TEXT)))
@@ -241,6 +242,7 @@ impl VoxelBase {
             }));
         let source = ui::probe_button(div(), "timeline-fd-source")
             .id("timeline-fd-source")
+            .px(px(3.0))
             .text_color(c(TEXT_3))
             .child(ui::mono(format!("· {word}"), 10.0))
             .when(both, |d| {
@@ -274,6 +276,7 @@ impl VoxelBase {
             );
             ui::probe_button(div(), "timeline-fd-peak")
                 .id("timeline-fd-peak")
+                .px(px(3.0))
                 .cursor_pointer()
                 .text_color(if lit { c(TEXT) } else { c(TEXT_3) })
                 .hover(|s| s.text_color(c(TEXT)))
@@ -284,10 +287,12 @@ impl VoxelBase {
                     cx.notify();
                 }))
         });
+        // Each word keeps 3 px either side (the lint's room for text in
+        // a button), so they need no gap between them.
         div()
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(5.0))
             .child(head)
             .child(source)
             .children(peak)
@@ -768,10 +773,15 @@ impl VoxelBase {
                 row.child(
                     // The legend gives way, never the chips after it
                     // (issue #26): it shrinks, condition names fading in
-                    // what is left, and what still does not fit is cut.
+                    // what is left, and what still does not fit is cut
+                    // (a Clip: cut on purpose).
                     ui::probe(div(), ui::Probe::Region, "timeline-legend")
                         .flex()
                         .flex_shrink(1.0)
+                        .min_w_0()
+                        .child(
+                    ui::probe(div(), ui::Probe::Clip, "timeline-legend-cut")
+                        .flex()
                         .min_w_0()
                         .overflow_hidden()
                         .items_center()
@@ -819,14 +829,15 @@ impl VoxelBase {
                                         ))
                                 }),
                         )
-                        .when_some(fd_chip.filter(|_| width >= 700.0), |legend, chip| {
-                            legend.child(chip)
-                        })
                         .when(width >= 870.0 && f.tables.conditions.is_empty(), |legend| {
                             legend.child(hover(ui::mono("⇧drag add", 10.0)))
                         }),
+                        ),
                 )
             })
+            // FD after the legend, not in it: the legend gives way, the
+            // FD words never do.
+            .when_some(fd_chip.filter(|_| width >= 700.0), |row, chip| row.child(chip))
             .child(chip("drawer-open", "drawer ▴").flex_none().on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.set_drawer(Some(super::drawer::Page::Grid), cx);

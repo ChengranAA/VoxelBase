@@ -3603,7 +3603,7 @@ impl VoxelBase {
             let word = |id: &'static str, w: &'static str, on: bool| {
                 ui::probe_button(div(), id)
                     .id(id)
-                    .px(px(6.0))
+                    .px(px(10.0))
                     .py(px(1.0))
                     .rounded(px(3.0))
                     .cursor_pointer()
@@ -7765,8 +7765,11 @@ impl Render for VoxelBase {
                 self.stale.push((now, old));
             }
             self.surface = self.viewer.surface_image(layout.surface).map(|i| {
+                let t = vb_mesh::stage::start();
                 self.raw.push((layout.surface, i.clone()));
-                (layout.surface, to_render_image(i))
+                let img = (layout.surface, to_render_image(i));
+                vb_mesh::stage::mark("3d.to_image", t);
+                img
             });
             frames::note("surface", t0); // clock: real (frame timing)
             self.dirty = false;
@@ -7783,8 +7786,11 @@ impl Render for VoxelBase {
             }
             self.raw.retain(|(r, _)| *r != layout.surface);
             self.surface = self.viewer.surface_image(layout.surface).map(|i| {
+                let t = vb_mesh::stage::start();
                 self.raw.push((layout.surface, i.clone()));
-                (layout.surface, to_render_image(i))
+                let img = (layout.surface, to_render_image(i));
+                vb_mesh::stage::mark("3d.to_image", t);
+                img
             });
             self.raw_serial += 1;
         }

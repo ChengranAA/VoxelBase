@@ -266,13 +266,16 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
             continue;
         }
         for t in &texts {
-            let (cx, cy) = t.b.centre();
+            // What is seen of the text: a name cut short by its own clip
+            // (a fading legend name) does not reach a button beside it.
+            let tv = t.b.intersect(&t.m);
+            let (cx, cy) = tv.centre();
             // Only text drawn in the visible part of the button.
             let vb = b.b.intersect(&b.m);
             if !(cx > vb.x && cx < vb.right() && cy > vb.y && cy < vb.bottom()) {
                 continue;
             }
-            let (l, r) = (t.b.x - b.b.x, b.b.right() - t.b.right());
+            let (l, r) = (tv.x - b.b.x, b.b.right() - tv.right());
             if l < 3.0 - TOL || r < 3.0 - TOL {
                 out.push(format!(
                     "{ctx}: button {:?} too tight around {:?}: {l:.1} px left, {r:.1} px right",
