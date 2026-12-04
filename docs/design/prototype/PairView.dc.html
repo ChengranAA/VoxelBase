@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PairView</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.tg{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;flex:none}
+.pane{position:relative;flex:1;height:170px;background:#000;border-radius:4px;overflow:hidden}
+.brain{position:absolute;border-radius:48% 48% 44% 44%}
+.hl{position:absolute;left:0;right:0;height:1px;background:rgba(255,255,255,0.35)}
+.vl{position:absolute;top:0;bottom:0;width:1px;background:rgba(255,255,255,0.35)}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3100px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">PAIR VIEW · 并排的两格 · issue #21 · 第一版，待确认</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">每一格有自己的对比度；两张图在同一个空间里，十字线才联动。不在同一个空间时，并排那一格自己定位，并写明为什么不联动。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · issue #21（ds000102 sub-01）</span>
+      <span>MNI 的 T1w 和本人空间的 T1w 并排时，两格共用一个十字线，界面上没有任何提示，本人那张有一部分跑出画面。原始 T1w 和预处理后的 T1w 并排时位置对得上，但右边那张明显更暗。</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">今天</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">右边那格用整张图的最小值到最大值做窗：几个很亮的体素就能把整张图压暗。两格共用一个世界坐标的十字线，不问两张图是不是在同一个空间。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{now}}" as="p" hint-placeholder-count="2">
+        <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{p.tag}}</span>
+          <div class="scr" style="padding: 8px; display: flex; gap: 6px">
+            <sc-for list="{{p.panes}}" as="q" hint-placeholder-count="2">
+              <div class="pane">
+                <div class="brain" style="left: {{q.x}}px; top: {{q.y}}px; width: 120px; height: 140px; background: {{q.fill}}"></div>
+                <div class="hl" style="top: 84px"></div>
+                <div class="vl" style="left: 90px"></div>
+                <span class="tg" style="position: absolute; left: 8px; top: 7px; color: #9B9D9D">{{q.name}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{p.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">每一格自己的窗</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">打开并排时，右边那格用和主图打开时一样的自动窗（去掉两头的极端值），不再用最小到最大。窗位行调的是最后点过的那一格，行首写是哪一格（主图 / 并排）。</span>
+      <span class="cap" style="margin-top: 6px">决定 1 · 两格的窗怎么连</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{win}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div class="scr" style="padding: 8px; display: flex; gap: 6px">
+            <sc-for list="{{o.panes}}" as="q" hint-placeholder-count="2">
+              <div class="pane" style="height: 120px">
+                <div class="brain" style="left: 30px; top: 14px; width: 84px; height: 98px; background: {{q.fill}}"></div>
+                <span class="tg" style="position: absolute; right: 8px; bottom: 7px; color: #9B9D9D">{{q.wl}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">先看是不是同一个空间</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">和 SpaceCheck 同一套判断：看名字里的 space-、FreeSurfer 文件夹、头里的空间码，不看坐标，也不比网格。右格左上角写右边那张图的空间。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{agree}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{o.tag}}</span>
+          <div class="scr" style="padding: 8px; display: flex; gap: 6px">
+            <sc-for list="{{o.panes}}" as="q" hint-placeholder-count="2">
+              <div class="pane" style="height: 130px">
+                <div class="brain" style="left: {{q.x}}px; top: 16px; width: 84px; height: 100px; background: rgba(244,244,244,0.32)"></div>
+                <div class="hl" style="top: {{q.cy}}px; background: {{q.cc}}"></div>
+                <div class="vl" style="left: {{q.cx}}px; background: {{q.cc}}"></div>
+                <span class="tg" style="position: absolute; left: 8px; top: 7px; color: {{q.sc}}">{{q.space}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span class="mono" style="font-size: 10px; color: {{o.lc}}">{{o.line}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">不在同一个空间时</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">右边那格放到它自己那张图的中间，有自己的十字线；在右格里点，只动右格。右格底边一行灰字写为什么不联动，后面跟一个可点的字。</span>
+      <span class="cap" style="margin-top: 6px">决定 2 · 不同空间时</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{differ}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div class="scr" style="padding: 8px 12px; display: flex; gap: 8px; align-items: center">
+            <span class="tg" style="color: #858787">{{o.say}}</span>
+            <span style="flex: 1"></span>
+            <span class="tg" style="color: #F4F4F4; border-bottom: 1px solid #F4F4F4">{{o.act}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">复位</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">今天复位只照主图。</span>
+      <span class="cap" style="margin-top: 6px">决定 3 · 复位作用在哪</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{reset}}" as="o" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 rules -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">规矩</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 44px minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{r.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 06 steps -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">06</span>
+      <span style="font-size: 15px">分两步做</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{steps}}" as="p" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px">{{p.k}}</span>
+            <span style="font-size: 14px">{{p.name}}</span>
+          </div>
+          <sc-for list="{{p.items}}" as="i" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">· {{i}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 9px; line-height: 1.6; color: #858787; margin-top: 4px">TEST · {{p.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDE · 需要你定的三件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3100}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4';
+    const grey = (a) => `rgba(244,244,244,${a})`;
+    const now = [
+      { tag: 'MNI T1w ‖ 本人 T1w · 今天联动', panes: [
+          { name: 'MNI152NLin2009cAsym', x: 30, y: 14, fill: grey(0.34) },
+          { name: 'sub-01_T1w', x: 92, y: 38, fill: grey(0.34) },
+        ], text: '两格共用一个十字线，没有任何提示两边不在同一个空间。本人那张的原点不在大脑中间，有一部分跑出画面；复位也不会把它放回中间。' },
+      { tag: '原始 T1w ‖ 预处理 T1w · 同一空间', panes: [
+          { name: 'sub-01_T1w', x: 30, y: 14, fill: grey(0.34) },
+          { name: 'desc-preproc_T1w', x: 30, y: 14, fill: grey(0.12) },
+        ], text: '位置对得上，但右边那张用最小到最大做窗，几个亮点就把整张压暗，没法比。' },
+    ];
+    const card = (rec) => ({ tc: rec ? W : '#9B9D9D', bd: rec ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.10)', mark: rec ? '推荐' : '' });
+    const win = [
+      { ...card(true), tag: 'A · 各管各的', panes: [ { fill: grey(0.34), wl: 'W 900 · L 450' }, { fill: grey(0.34), wl: 'W 1.2k · L 610' } ],
+        text: '两格各自自动窗，各自调。右格调过以后，右下角写它的 W/L，写法和主图一样；没调过就不写。' },
+      { ...card(false), tag: 'B · 按百分位一起动', panes: [ { fill: grey(0.40), wl: 'p2–p98' }, { fill: grey(0.40), wl: 'p2–p98' } ],
+        text: '两格的窗都用百分位表示，调一格另一格跟着移到同一个百分位。适合原始和预处理这种比较，但数值不同的两张图看起来会一样亮，容易让人以为数值也一样。' },
+      { ...card(false), tag: 'C · 共用一个窗', panes: [ { fill: grey(0.34), wl: 'W 900 · L 450' }, { fill: grey(0.10), wl: 'W 900 · L 450' } ],
+        text: '两格同一个 W/L（数值单位相同时有用，比如同一张图的两个版本）。T1w 的数值没有单位，一般对不上。' },
+    ];
+    const agree = [
+      { tag: '同一个空间 · 联动', line: '十字线联动（今天这样）', lc: '#D6D8D8',
+        panes: [ { x: 30, cx: 72, cy: 66, cc: grey(0.35), space: 'MNI152NLin2009cAsym', sc: '#858787' }, { x: 30, cx: 72, cy: 66, cc: grey(0.35), space: 'MNI152NLin2009cAsym', sc: '#858787' } ],
+        text: '两张都说 MNI152NLin2009cAsym，或同一个被试的本人空间：一个世界坐标，一个十字线。' },
+      { tag: '不同空间 · 不联动', line: '本人 sub-01 ≠ MNI152NLin2009cAsym · 不联动', lc: '#F4F4F4',
+        panes: [ { x: 30, cx: 72, cy: 66, cc: grey(0.35), space: 'MNI152NLin2009cAsym', sc: '#858787' }, { x: 30, cx: 60, cy: 52, cc: 'rgba(244,244,244,0.6)', space: '本人 sub-01', sc: '#F4F4F4' } ],
+        text: '右格放到它自己那张图的中间，十字线是它自己的（亮一点，表示不是同一根）。空间字变亮。' },
+      { tag: '没说空间 · 联动、标出来', line: '空间? · 联动', lc: '#D6D8D8',
+        panes: [ { x: 30, cx: 72, cy: 66, cc: grey(0.35), space: 'MNI152NLin2009cAsym', sc: '#858787' }, { x: 30, cx: 72, cy: 66, cc: grey(0.35), space: '空间?', sc: '#D6D8D8' } ],
+        text: '和 SpaceCheck 05 一样：说不清的照常联动，但写“空间?”，不假装确认过。' },
+    ];
+    const differ = [
+      { ...card(true), tag: 'A · 各自定位，可以联动', say: '本人 sub-01 ≠ MNI152NLin2009cAsym · 不联动', act: '仍然联动',
+        text: '默认不联动。点“仍然联动”就按世界坐标联动（今天的样子），字变成“仍然联动 · 不联动”可点回去。只对这一对图，不记进工作区。',
+        cost: '和 SpaceCheck 的“仍然叠上”同一种做法。' },
+      { ...card(false), tag: 'B · 照样联动，只提示', say: '本人 sub-01 ≠ MNI152NLin2009cAsym', act: '不联动',
+        text: '和今天一样联动，只是写出来空间不同，让用户自己点“不联动”。',
+        cost: '改动小；但默认还是会把本人的那张推出画面。' },
+      { ...card(false), tag: 'C · 不让并排', say: '不同空间，不能并排', act: '',
+        text: '不同空间就不打开并排。',
+        cost: '最安全，但看 MNI 和本人两张图的整体形状本来就是一个正当的用法。' },
+    ];
+    const reset = [
+      { ...card(true), tag: 'A · 各复位各的', text: '联动时复位两格一起（同一个十字线）；不联动时，复位视图作用在最后点过的那一格；双击右格空白处也复位右格。', cost: '“复位”永远只管看得见的那一张图的中间。' },
+      { ...card(false), tag: 'B · 一次复位全部', text: '不管联不联动，复位把两格都放回各自图的中间。', cost: '简单；但指着右格时按了复位，左格也跳。' },
+    ];
+    const rules = [
+      { k: 'P1', t: '右格默认用自动窗（去掉两头极端值），不用最小到最大。比较 PROC 两次运行时的 B 也一样。' },
+      { k: 'P2', t: '空间判断和 SpaceCheck 是同一个函数（vb_app::space），只看文件说自己在哪，不看坐标、不比网格。' },
+      { k: 'P3', t: '不联动时两格各自有十字线和中心；联动时只有一个。并排关掉再开，按 P2 重查一次。' },
+      { k: 'P4', t: '“仍然联动”只对这一对图，不写进工作区；换了右边那张就重查。' },
+      { k: 'P5', t: '右格的窗和定位跟着 #19 记下来的 pair 一起记：重开同一张图时，右格回到上次的样子。' },
+      { k: 'P6', t: '协作跟随时，跟随的人看到的是分享者那边“联不联动”的结果，不自己重判。' },
+    ];
+    const steps = [
+      { k: 'S1', name: '各自的窗', items: ['右格用自动窗', '窗位行调最后点过的那一格（决定 1）', '右格调过就写 W/L'], test: '原始 ‖ 预处理 T1w：右边不再发暗' },
+      { k: 'S2', name: '空间与联动', items: ['打开并排时用 space::agree 判断', '不联动时右格有自己的中心和十字线', '底边一行字和“仍然联动”（决定 2），复位（决定 3）；UI lint 两种语言'], test: 'MNI ‖ 本人：右格居中、写“不联动”；点“仍然联动”回到今天的样子' },
+    ];
+    const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '两格的窗（01）', opts: [
+        { k: 'A', name: '各管各的', text: '各自动窗，各自调。', ...opt(true) },
+        { k: 'B', name: '按百分位一起动', text: '看起来一样亮，可能误导。', ...opt(false) },
+        { k: 'C', name: '共用一个窗', text: '只适合同单位。', ...opt(false) },
+      ] },
+      { n: '2', title: '不同空间时（03）', opts: [
+        { k: 'A', name: '各自定位，可以联动', text: '默认不联动，可点“仍然联动”。', ...opt(true) },
+        { k: 'B', name: '照样联动，只提示', text: '默认还是会跑出画面。', ...opt(false) },
+        { k: 'C', name: '不让并排', text: '挡掉正当用法。', ...opt(false) },
+      ] },
+      { n: '3', title: '复位（04）', opts: [
+        { k: 'A', name: '各复位各的', text: '最后点过哪格复位哪格。', ...opt(true) },
+        { k: 'B', name: '一次复位全部', text: '简单，但另一格也会跳。', ...opt(false) },
+      ] },
+    ];
+    return { now, win, agree, differ, reset, rules, steps, decisions };
+  }
+}
+</script>
+</body>
+</html>

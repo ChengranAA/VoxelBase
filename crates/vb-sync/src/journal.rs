@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use vb_seg::{OpId, StrokeOp};
 
-use crate::protocol::{LabelWire, NoteWire, StrokeWire, encode};
+use crate::protocol::{LabelWire, NoteWire, NoteWireV9, StrokeWire, encode};
 use crate::server::read_records;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,7 +23,10 @@ enum Entry {
     Op { op: StrokeWire, seq: Option<u64> },
     Ack { lamport: u64, seq: u64 },
     Label(LabelWire),
-    Note(NoteWire),
+    /// A note from before frames (protocol 9): read, never written.
+    Note(NoteWireV9),
+    /// A note with the frame it was made on (issue #22).
+    NoteFramed(NoteWire),
 }
 
 /// What a journal held.
@@ -121,8 +124,12 @@ impl Journal {
                         }
                     }
                 }
-                Entry::Note(n) => {
-                    let d = n.decode();
+                Entry::Note(_) | Entry::NoteFramed(_) => {
+                    let d = match e {
+                        Entry::Note(n) => n.clone().upgrade().decode(),
+                        Entry::NoteFramed(n) => n.decode(),
+                        _ => unreachable!(),
+                    };
                     match notes.get(&d.id) {
                         Some(cur) if cur.stamp >= d.stamp => {}
                         _ => {
@@ -181,7 +188,7 @@ impl Journal {
             write(&Entry::Label(LabelWire::encode(d)))?;
         }
         for d in &restored.notes {
-            write(&Entry::Note(NoteWire::encode(d)))?;
+            write(&Entry::NoteFramed(NoteWire::encode(d)))?;
         }
         file.sync_data()?;
         let file = OpenOptions::new().append(true).open(path)?;
@@ -218,7 +225,7 @@ impl Journal {
     }
 
     pub fn record_note(&mut self, def: &vb_seg::NoteDef) {
-        self.append(&Entry::Note(NoteWire::encode(def)));
+        self.append(&Entry::NoteFramed(NoteWire::encode(def)));
     }
 
     pub fn record_label(&mut self, def: &vb_seg::LabelDef) {

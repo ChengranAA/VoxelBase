@@ -395,11 +395,13 @@ impl VoxelBase {
                 (name.clone(), file)
             })
             .collect();
+        let roi_file = self.depth_region().1.and_then(|k| self.viewer.overlays[k].path.clone());
         let settings = depth::sidecar(&depth::Settings {
             image: self.image_path.as_deref(),
             labels: self.labels_path.as_deref(),
             params,
             region: &region,
+            roi_file: roi_file.as_deref(),
             seed: self.viewer.cursor,
             series: files,
         });

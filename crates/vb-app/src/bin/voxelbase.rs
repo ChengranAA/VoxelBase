@@ -551,6 +551,9 @@ struct VoxelBase {
     /// The file compared side by side (PAIR) and the image it was beside:
     /// reopening that image brings it back (issue #19).
     pair_file: Option<(PathBuf, PathBuf, String)>,
+    /// The image whose notes are kept on disk and what they were when
+    /// last written (issue #20); None in a shared session.
+    notes_kept: Option<(PathBuf, (usize, Option<vb_seg::OpId>))>,
     /// DEPTH: the patch radius around the crosshair, mm (3, 5 or 10).
     depth_radius: f64,
     /// ON SURFACE: the current layer coloured onto the surfaces.
@@ -1323,6 +1326,42 @@ impl VoxelBase {
     /// Hold back the layers and meshes whose space is not the base's, and
     /// let them back when it is again (board SpaceCheck 02 A, 04): run
     /// before each frame, reading each file's space once.
+    /// Write the image's notes when they changed (issue #20): only alone,
+    /// and only for the image they were read for.
+    fn keep_notes(&mut self) {
+        if self.session.is_some() {
+            self.notes_kept = None;
+            return;
+        }
+        let Some((image, sig)) = &mut self.notes_kept else {
+            return;
+        };
+        if self.image_path.as_ref() != Some(image) {
+            return;
+        }
+        let now = vb_app::local_notes::signature(&self.viewer);
+        if now != *sig {
+            *sig = now;
+            if let Err(e) = vb_app::local_notes::save(image, &self.viewer) {
+                let t = format!("{}{e}", self.tr("注释没能存下：", "Notes not saved: "));
+                self.viewer.notice = Some(t);
+            }
+        }
+    }
+
+    /// After an image is in: its notes kept from before (issue #20).
+    pub(crate) fn bring_back_notes(&mut self) {
+        self.notes_kept = None;
+        if self.session.is_some() {
+            return;
+        }
+        let Some(image) = self.image_path.clone() else {
+            return;
+        };
+        vb_app::local_notes::load(&image, &mut self.viewer);
+        self.notes_kept = Some((image, vb_app::local_notes::signature(&self.viewer)));
+    }
+
     fn check_spaces(&mut self) {
         let base = self.image_path.clone().filter(|_| !self.viewer.mesh_only);
         let paths: Vec<PathBuf> = base
@@ -1940,6 +1979,26 @@ impl VoxelBase {
     // --- Panels -------------------------------------------------------------
 
     /// Start a note at the crosshair (filled in by the notes board).
+    /// The 4D frame a note made now belongs to: the one shown, while a
+    /// frame (not the mean) is shown (issue #22).
+    fn note_frame_now(&self) -> Option<u32> {
+        self.fourd
+            .as_ref()
+            .filter(|f| f.show == fourd::Show::Frame)
+            .map(|f| f.frame as u32)
+    }
+
+    /// The crosshair on a note, and its frame when it has one.
+    fn go_to_note(&mut self, id: vb_seg::OpId) {
+        let frame = self.viewer.note_frame(id);
+        self.viewer.go_to_note(id);
+        if let Some(t) = frame
+            && self.fourd.is_some()
+        {
+            self.fourd_set_frame(t as usize);
+        }
+    }
+
     fn start_note(&mut self) {
         // A share role below NOTE writes no notes (ShareRoles 4 B).
         if self.viewer.no_notes {
@@ -1966,7 +2025,7 @@ impl VoxelBase {
             "enter" => {
                 let t = text.clone();
                 self.composing = None;
-                self.viewer.add_note(&t);
+                self.viewer.add_note_on(&t, self.note_frame_now());
             }
             "escape" => {
                 self.composing = None;
@@ -2084,7 +2143,7 @@ impl VoxelBase {
             .on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| match this.composing.take() {
                     Some(t) if !t.trim().is_empty() => {
-                        this.viewer.add_note(&t);
+                        this.viewer.add_note_on(&t, this.note_frame_now());
                         this.changed(cx);
                     }
                     Some(_) | None => {
@@ -2204,6 +2263,11 @@ impl VoxelBase {
                             )
                             .text_color(c(TEXT_3)),
                         )
+                        // The frame it was made on, one-based like the
+                        // timeline (issue #22).
+                        .children(n.frame.map(|t| {
+                            ui::mono(format!("t {}", t + 1), 11.0).text_color(c(TEXT_3))
+                        }))
                         .child(div().flex_1())
                         .child(
                             div()
@@ -2239,7 +2303,7 @@ impl VoxelBase {
                         .map(|r| ui::mono(format!("resolved by {r}"), 10.0).text_color(c(TEXT_4))),
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.viewer.go_to_note(id);
+                    this.go_to_note(id);
                     this.changed(cx);
                 }));
             body = body.child(row);
@@ -6966,6 +7030,7 @@ impl Render for VoxelBase {
         self.idle_wake_step(window);
         self.start_step_pipe(cx);
         self.check_spaces();
+        self.keep_notes();
         self.compare_follow_threshold();
         // Meshes alone have nothing to paint on (board MeshAlone 04 T2).
         if self.viewer.mesh_only {
@@ -8327,7 +8392,7 @@ impl VoxelBase {
                                 .cursor_pointer()
                                 .child(ui::mono("go >", 11.0))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.viewer.go_to_note(id);
+                                    this.go_to_note(id);
                                     this.ask = None;
                                     this.changed(cx);
                                 })),
@@ -9083,6 +9148,7 @@ fn main() -> ExitCode {
                             labels_path,
                             labels_offered: false,
                             pair_file: None,
+                            notes_kept: None,
                             depth_radius: 5.0,
                             on_surface: false,
                             fit_slab_pending: true,

@@ -42,7 +42,7 @@ use crate::protocol::{
 
 /// The version in room log file names: the records have not changed since
 /// protocol 5, so logs written then still load.
-const LOG_VERSION: u32 = 5;
+const LOG_VERSION: u32 = 6;
 use crate::transport::{self, Link, Listener};
 
 struct Peer {

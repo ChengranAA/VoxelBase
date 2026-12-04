@@ -103,7 +103,7 @@ pub fn open_entry(
                     Some(label)
                 }
                 Err(e) => {
-                    warnings.push(e);
+                    warnings.push(rejected(p, e));
                     None
                 }
             },
@@ -206,7 +206,7 @@ pub fn open(
                     Some(l)
                 }
                 Err(e) => {
-                    warnings.push(e);
+                    warnings.push(rejected(p, e));
                     None
                 }
             },
@@ -373,7 +373,7 @@ fn labels_for(
         Ok(l) => match fits(&l, dims, affine) {
             Ok(()) => (Some(l), Some(p.to_path_buf())),
             Err(e) => {
-                warnings.push(e);
+                warnings.push(rejected(p, e));
                 (None, None)
             }
         },
@@ -425,7 +425,13 @@ fn series_document(
     }
 }
 
-/// The warning when a segmentation does not fit its image.
+/// A segmentation asked for and turned down, named (issue #23: the
+/// warning says which file, and the app says what is shown instead).
+fn rejected(p: &Path, why: String) -> String {
+    let name = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+    format!("{name}: {why}")
+}
+
 /// Whether a segmentation sits on the image's grid: the same dimensions
 /// and the same voxel-to-world matrix (to 1e-3), at every way in (issue
 /// #13). The message says which differs, and by how much where it is the
@@ -434,9 +440,9 @@ pub fn fits(labels: &vb_core::Volume<u16>, dims: vb_core::Dims, affine: &vb_core
     let (seg, image) = (labels.dims.0, dims.0);
     if labels.dims != dims {
         return Err(if crate::i18n::english() {
-            format!("Segmentation grid {seg:?} does not match the image {image:?}; opened the image only")
+            format!("Segmentation grid {seg:?} does not match the image {image:?}; not loaded")
         } else {
-            format!("分割 {seg:?} 与图像 {image:?} 网格不一致，只打开了图像")
+            format!("分割 {seg:?} 与图像 {image:?} 网格不一致，没有载入")
         });
     }
     let worst = labels
@@ -452,10 +458,10 @@ pub fn fits(labels: &vb_core::Volume<u16>, dims: vb_core::Dims, affine: &vb_core
         let at = format!("{:+.1}, {:+.1}, {:+.1} mm", shift[0], shift[1], shift[2]);
         return Err(if crate::i18n::english() {
             format!(
-                "The segmentation has the image's grid {seg:?} but sits elsewhere in space (origin {at}, or turned); opened the image only. Resample or register it onto the image first."
+                "The segmentation has the image's grid {seg:?} but sits elsewhere in space (origin {at}, or turned); not loaded. Resample or register it onto the image first."
             )
         } else {
-            format!("分割与图像网格 {seg:?} 相同，但在空间里的位置不同（原点 {at}，或有旋转），只打开了图像。先把它重采样或配准到这张图像上。")
+            format!("分割与图像网格 {seg:?} 相同，但在空间里的位置不同（原点 {at}，或有旋转），没有载入。先把它重采样或配准到这张图像上。")
         });
     }
     Ok(())

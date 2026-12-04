@@ -233,10 +233,20 @@ pub struct Settings<'a> {
     pub labels: Option<&'a std::path::Path>,
     pub params: vb_layers::LayerParams,
     pub region: &'a Region,
+    /// The file an ROI's mask was read from (issue #24: two masks of one
+    /// name are told apart by their file and its digest).
+    pub roi_file: Option<&'a std::path::Path>,
     /// The crosshair, scanner mm.
     pub seed: [f64; 3],
     /// Each series: its name and the file it was read from.
     pub series: Vec<(String, Option<std::path::PathBuf>)>,
+}
+
+/// A file's SHA-256, hex.
+fn sha256(path: &std::path::Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let bytes = std::fs::read(path).ok()?;
+    Some(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The settings as JSON.
@@ -244,7 +254,13 @@ pub fn sidecar(s: &Settings) -> serde_json::Value {
     use serde_json::json;
     let path = |p: Option<&std::path::Path>| p.map(|p| p.to_string_lossy().to_string());
     let region = match s.region {
-        Region::Roi { name, value } => json!({ "kind": "roi", "mask": name, "value": value }),
+        Region::Roi { name, value } => json!({
+            "kind": "roi",
+            "mask": name,
+            "value": value,
+            "file": path(s.roi_file),
+            "sha256": s.roi_file.and_then(sha256),
+        }),
         Region::Patch { radius_mm } => json!({ "kind": "patch", "radius_mm": radius_mm }),
     };
     let method = match s.params.method {
@@ -351,6 +367,7 @@ mod tests {
             labels: Some(std::path::Path::new("/d/rim.nii.gz")),
             params,
             region: &Region::Patch { radius_mm: 10.0 },
+            roi_file: None,
             seed: [1.0, 2.0, 3.0],
             series: vec![("z".into(), Some("/d/z.nii.gz".into()))],
         });
@@ -359,5 +376,31 @@ mod tests {
         assert_eq!(j["region"]["radius_mm"], 10.0);
         assert_eq!(j["seed_mm"][2], 3.0);
         assert_eq!(j["layers"]["segmentation"], "/d/rim.nii.gz");
+        // Two ROIs of one name from two folders (issue #24).
+        let dir = std::env::temp_dir().join(format!("vb-depth-roi-{}", std::process::id()));
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let (fa, fb) = (a.join("mask.nii"), b.join("mask.nii"));
+        std::fs::write(&fa, b"ten").unwrap();
+        std::fs::write(&fb, b"fifteen").unwrap();
+        let roi = Region::Roi { name: "mask".into(), value: 1.0 };
+        let side = |f: &std::path::Path| {
+            sidecar(&Settings {
+                image: None,
+                labels: None,
+                params,
+                region: &roi,
+                roi_file: Some(f),
+                seed: [0.0; 3],
+                series: vec![],
+            })
+        };
+        let (ja, jb) = (side(&fa), side(&fb));
+        assert_ne!(ja, jb);
+        assert_eq!(ja["region"]["file"], fa.to_string_lossy().as_ref());
+        assert_eq!(ja["region"]["sha256"].as_str().map(str::len), Some(64));
+        assert_ne!(ja["region"]["sha256"], jb["region"]["sha256"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

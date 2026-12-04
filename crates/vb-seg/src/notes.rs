@@ -21,6 +21,9 @@ pub struct Note {
     pub resolved: bool,
     /// Who resolved it, when resolved.
     pub resolved_by: Option<String>,
+    /// The 4D frame (0-based) it was made on; `None` for the whole
+    /// series or a 3D image (issue #22).
+    pub frame: Option<u32>,
 }
 
 /// One change to the board.
@@ -108,6 +111,7 @@ mod tests {
             to: None,
             resolved: false,
             resolved_by: None,
+            frame: None,
         }
     }
 

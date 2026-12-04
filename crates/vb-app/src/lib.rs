@@ -50,6 +50,7 @@ pub mod source3d;
 pub mod compare;
 pub mod config;
 pub mod knife;
+pub mod local_notes;
 pub mod known;
 mod session;
 pub mod share;

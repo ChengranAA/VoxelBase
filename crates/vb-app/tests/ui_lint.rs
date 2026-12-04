@@ -3849,6 +3849,7 @@ fn a_note_for_me_plays_notice() {
             to: Some("me".into()),
             resolved: false,
             resolved_by: None,
+            frame: None,
         }),
     });
     let t0 = Instant::now();

@@ -45,6 +45,12 @@ impl Viewer {
 
     /// Pin `text` at the crosshair. A leading `@name` addresses someone.
     pub fn add_note(&mut self, text: &str) -> Option<OpId> {
+        self.add_note_on(text, None)
+    }
+
+    /// The same on a 4D frame (0-based), which Go to brings back (issue
+    /// #22); `None` for the whole series.
+    pub fn add_note_on(&mut self, text: &str, frame: Option<u32>) -> Option<OpId> {
         if self.no_notes {
             return None;
         }
@@ -60,6 +66,7 @@ impl Viewer {
             to,
             resolved: false,
             resolved_by: None,
+            frame,
         };
         let def = self.seg.add_note(note);
         self.note_outbox.push(def.clone());
@@ -98,6 +105,11 @@ impl Viewer {
             self.note_focus = None;
         }
         true
+    }
+
+    /// The frame note `id` was made on, if it belongs to one.
+    pub fn note_frame(&self, id: OpId) -> Option<u32> {
+        self.seg.notes.get(id).and_then(|n| n.frame)
     }
 
     /// Put the crosshair on note `id`.
@@ -319,6 +331,7 @@ mod tests {
                 to: to.map(String::from),
                 resolved: false,
                 resolved_by: None,
+                frame: None,
             }),
         };
         assert!(v.apply_note_def(&def(5, Some("ana")), false));

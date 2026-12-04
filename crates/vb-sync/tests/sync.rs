@@ -738,6 +738,8 @@ fn notes_reach_everyone_converge_and_persist() {
         to: Some("ben".into()),
         resolved: false,
         resolved_by: None,
+        // The frame crosses too (issue #22).
+        frame: Some(31),
     };
     let d = a.rep.add_note(note("WM border leaks here"));
     a.client.send_note(&d);

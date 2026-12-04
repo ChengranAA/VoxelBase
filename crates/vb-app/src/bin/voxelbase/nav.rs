@@ -1310,7 +1310,22 @@ impl VoxelBase {
         self.ask = None;
         self.expand_to_current();
         self.dirty = true;
+        let came_with_labels = self.labels_path.is_some();
+        self.bring_back_notes();
         self.restore_laid(cx);
+        // A segmentation asked for and turned down, then the folder's own
+        // laid on again: say which is shown (issue #23).
+        if !came_with_labels
+            && !warnings.is_empty()
+            && let Some(name) = self.labels_path.as_ref().and_then(|p| p.file_name())
+        {
+            let name = name.to_string_lossy();
+            warnings.push(if vb_app::i18n::english() {
+                format!("showing this folder's segmentation {name}")
+            } else {
+                format!("现在显示的是文件夹里的分割 {name}")
+            });
+        }
         if !start {
             if warnings.is_empty() {
                 let prefix = self.tr("已打开", "Opened");

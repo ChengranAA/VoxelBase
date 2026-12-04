@@ -17,7 +17,7 @@ use vb_seg::{OpId, StrokeOp};
 use crate::identity::{DeviceKey, PublicKey};
 
 /// Bump when messages change incompatibly.
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 
 /// What a person in a room may do (board ShareRoles 03). On a server
 /// without a gate everyone may edit; on a share the sharer gives each
@@ -86,7 +86,7 @@ impl Kind for LabelWire {
     const TAG: &'static str = "voxelbase label v5";
 }
 impl Kind for NoteWire {
-    const TAG: &'static str = "voxelbase note v5";
+    const TAG: &'static str = "voxelbase note v6";
 }
 
 /// `body` with its author's signature over (kind, room, body).
@@ -239,6 +239,39 @@ pub struct NoteWire {
         bool,
         Option<String>,
     )>,
+    /// The 4D frame it was made on, when it belongs to one (issue #22).
+    pub frame: Option<u32>,
+}
+
+/// A note as protocol 9 and earlier journals wrote it: no frame. Read
+/// only, so a journal from before keeps its notes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoteWireV9 {
+    pub id: (u32, u64),
+    pub author: u32,
+    pub lamport: u64,
+    #[allow(clippy::type_complexity)]
+    pub note: Option<(
+        [f64; 3],
+        String,
+        String,
+        u64,
+        Option<String>,
+        bool,
+        Option<String>,
+    )>,
+}
+
+impl NoteWireV9 {
+    pub fn upgrade(self) -> NoteWire {
+        NoteWire {
+            id: self.id,
+            author: self.author,
+            lamport: self.lamport,
+            note: self.note,
+            frame: None,
+        }
+    }
 }
 
 impl NoteWire {
@@ -258,6 +291,7 @@ impl NoteWire {
                     n.resolved_by.clone(),
                 )
             }),
+            frame: d.note.as_ref().and_then(|n| n.frame),
         }
     }
 
@@ -280,6 +314,7 @@ impl NoteWire {
                     to: to.clone(),
                     resolved: *resolved,
                     resolved_by: resolved_by.clone(),
+                    frame: self.frame,
                 },
             ),
         }
