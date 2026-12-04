@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-12-04（3D 改进三批已实现并补齐，§7.54；#43、#45–#47 已修，#44 FsShapes 已实现），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-12-04（3D 改进三批已实现并补齐，§7.54；#43、#45–#47 已修，#44 FsShapes 已实现；画板 LayersTidy 待确认），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -1415,3 +1415,4 @@ ALIGN 的闪回键已做（按住 `，见下）。
     - **RGB 的 KIND 只到切片**：NIfTI RGB24（datatype 128）读成每体素一个打包颜色 `r<<16|g<<8|b`，切片多一种 RGB 色图（CPU `shade.rs` 和 GPU `slice.wgsl` 同一套），打开时按文件头自动选上；FILE 页 KIND 改成 IMAGE / LABELS / RGB 三档。限制：粗层级是 2×2×2 平均，会把颜色混坏，所以 RGB 强制用第 0 层（大图慢一些）；3D（玻璃、等值面、raymarch）不认 RGB，仍按打包值当灰度；窗宽窗位对 RGB 无效。
     - 形态插值在 CPU 上（不是 GPU 按 t 混）。
     - UI lint（Xvfb，quick，中英）24 个全过。动效测试：fold、transitions 过；notice、cadence、leave、revert.flash 的轨迹多出 `fill-touch.p`（指针在 Xvfb 里的起始位置不同）。在原始提交上跑同一个测试也一样失败，所以是环境原因，不是这次的改动；golden 没有改。
+- **LayersTidy**（2026-12-04，画板，待确认）：用户截图说 LAYERS 页要收拾：ATLAS 能折起来、颜色 / 切的帧名能滚、底图的 WINDOW 难看。画板三个决定：1 ATLAS 怎么折（推荐 A：点标题“ATLAS · 4 ▸”开合，折起时一行列名字，按文件夹记住；同名图谱补区别字）；2 帧名怎么看全（推荐 A：两列各自滚，六行高、边缘渐隐，标题分两行不再叠，连线滚出去时停在边上）；3 WINDOW 怎么排（推荐 A：两行，数字和 AUTO 一行，整宽点阵一行，端点是竖线；直方图不数 0、按对数）。未实现。
