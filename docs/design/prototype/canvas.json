@@ -1046,6 +1046,13 @@
       "h": 1640,
       "title": "12 · 表面的 parcellation"
     },
+    "SurfStats.dc.html": {
+      "x": 85280,
+      "y": 18560,
+      "w": 1440,
+      "h": 3040,
+      "title": "SurfStats · 按 ffs 的方式在表面上显示 stats：00 两种结果；01 几列是时间还是子块；02 哪个网格；03 体积统计上表面；03′ 深度；04 切片；05 簇；06 R1–R8；07 六个决定；待确认"
+    },
     "CollabSwitch.dc.html": {
       "x": 83760,
       "y": 18560,
@@ -1324,6 +1331,7 @@
     "FsShapes.dc.html",
     "LayersTidy.dc.html",
     "CollabSwitch.dc.html",
+    "SurfStats.dc.html",
     "I3DOverview.dc.html",
     "I3DConflicts.dc.html",
     "I3DMain.dc.html",
