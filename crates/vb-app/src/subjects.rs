@@ -796,7 +796,7 @@ impl Viewer {
                     img_r.h,
                     draw,
                     self.cell_window(s, c),
-                    g.auto_level,
+                    crate::volume3d::glass_ramp(g.auto_level),
                     &clip,
                     background,
                 ),

@@ -12,7 +12,49 @@ use vb_mesh::{Camera, Frame, SurfaceMesher};
 use vb_render::OverlayStyle;
 
 use crate::viewer::Viewer;
-use crate::volume3d::{Clip, Cut, Draw, Grid, LayerGrid};
+use crate::volume3d::{Clean, Clip, Cut, Draw, Grid, LayerGrid};
+
+/// At most this many LEVELs (board I3DStructures 01 A).
+pub const MAX_LEVELS: usize = 4;
+
+/// Greys of the levels after the first, outside in.
+const LEVEL_GREYS: [[u8; 3]; 3] = [[150, 150, 146], [228, 226, 220], [255, 252, 244]];
+
+/// What colours the image's surface (board I3DColorBy 03 A): a layer
+/// lends its own colour map and threshold; below it the surface is grey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorBy {
+    Gray,
+    /// The segmentation's label colours where it has a label.
+    Label,
+    /// Layer `i` of LAYERS.
+    Layer(usize),
+}
+
+impl ColorBy {
+    fn key(self) -> u64 {
+        match self {
+            ColorBy::Gray => 1,
+            ColorBy::Label => 2,
+            ColorBy::Layer(i) => 3 + i as u64,
+        }
+    }
+}
+
+/// The grey of the `i`th LEVEL after the first.
+pub fn level_grey(i: usize) -> [u8; 3] {
+    LEVEL_GREYS[i.min(LEVEL_GREYS.len() - 1)]
+}
+
+/// A LEVEL after the first: its own iso-surface (board I3DStructures 01 A;
+/// a row of IN 3D, I3DConflicts 22).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Level3d {
+    pub level: f32,
+    pub opacity: f32,
+    pub shown: bool,
+    pub color: [u8; 3],
+}
 
 /// The image grid's budget (voxels): ~128³.
 pub const GRID_VOXELS: usize = 2 << 20;
@@ -23,22 +65,46 @@ const ISO_GREY: [u8; 3] = [200, 200, 196];
 /// (volume pointer, style) of the layer drawn in 3D.
 type LayerKey = (usize, OverlayStyle);
 
-/// Iso vertex colours (per chunk, per vertex) for (level, layer).
-type IsoColors = ((u32, Option<LayerKey>), Vec<Vec<[u8; 3]>>);
+/// Iso vertex colours (per chunk, per vertex) for (level, layer, colour
+/// choice and the labels' undo depth).
+type IsoColors = ((u32, Option<LayerKey>, u64), Vec<Vec<[u8; 3]>>);
 
-#[derive(Default)]
 pub struct Vol3d {
     /// None: the segmentation when there is one, else SURFACE.
     pub draw: Option<Draw>,
     pub cut: Cut,
     /// None: the grid's own level (Otsu).
     pub level: Option<f32>,
+    /// The first level's opacity and whether it is drawn.
+    pub first: (f32, bool),
+    /// More levels, each its own surface.
+    pub extra: Vec<Level3d>,
+    /// Islands left out of the image's surfaces.
+    pub clean: Clean,
+    /// SPHERE: radius (mm) and whether only its inside is kept.
+    pub sphere: (f64, bool),
+    /// GLASS FROM / TO (None: about the level).
+    pub glass: Option<(f32, f32)>,
+    /// GLASS's colour ramp (None: grey, board I3DColorBy 04 B).
+    pub glass_map: Option<vb_render::OverlayMap>,
+    /// None: the layer shown (the current one, else the first).
+    pub color_by: Option<ColorBy>,
+    /// BY: only what lies in this label is drawn from the image (board
+    /// I3DCutLook 05 B; the 2D "cut by" in 3D).
+    pub by: Option<u16>,
+    /// The grid within BY, for (grid, label, labels' undo depth).
+    by_grid: Option<((usize, u16, usize), Arc<Grid>)>,
     /// The image grid and the image it was sampled from.
     grid: Option<(usize, Arc<Grid>)>,
     grid_job: Option<(usize, Receiver<Grid>)>,
     /// The iso-surface and its level.
     iso: Option<(u32, Arc<SurfaceMesher>)>,
     iso_job: Option<(u32, Receiver<SurfaceMesher>)>,
+    /// The extra levels' surfaces, by (level bits, clean) key.
+    extra_iso: Vec<(u64, Arc<SurfaceMesher>)>,
+    extra_job: Option<(u64, Receiver<SurfaceMesher>)>,
+    /// The clean the iso was built with.
+    iso_clean: Clean,
     /// Something else the 3D pane waits for (subjects loading).
     pub(crate) waiting: bool,
     /// Bumped whenever the grid or the iso-surface changes.
@@ -49,13 +115,67 @@ pub struct Vol3d {
     iso_colors: RefCell<Option<IsoColors>>,
 }
 
+impl Default for Vol3d {
+    fn default() -> Vol3d {
+        Vol3d {
+            draw: None,
+            cut: Cut::default(),
+            level: None,
+            first: (1.0, true),
+            extra: Vec::new(),
+            clean: Clean::default(),
+            sphere: (32.0, false),
+            glass: None,
+            glass_map: None,
+            color_by: None,
+            by: None,
+            by_grid: None,
+            grid: None,
+            grid_job: None,
+            iso: None,
+            iso_job: None,
+            extra_iso: Vec::new(),
+            extra_job: None,
+            iso_clean: Clean::default(),
+            waiting: false,
+            generation: 0,
+            layer: RefCell::new(None),
+            iso_colors: RefCell::new(None),
+        }
+    }
+}
+
+fn extra_key(level: f32, clean: Clean) -> u64 {
+    u64::from(level.to_bits()) ^ clean.key() << 32
+}
+
 impl Vol3d {
     pub fn grid(&self) -> Option<&Grid> {
+        if self.by.is_some()
+            && let Some((_, g)) = &self.by_grid
+        {
+            return Some(g);
+        }
         self.grid.as_ref().map(|(_, g)| &**g)
     }
 
+    /// The grid the surfaces are built from (BY applied), shared.
+    fn grid_arc(&self) -> Option<Arc<Grid>> {
+        if self.by.is_some()
+            && let Some((_, g)) = &self.by_grid
+        {
+            return Some(g.clone());
+        }
+        self.grid.as_ref().map(|(_, g)| g.clone())
+    }
+
+    /// A number standing for BY in surface keys.
+    fn by_key(&self) -> u32 {
+        self.by.map_or(0, |l| u32::from(l) + 1)
+    }
+
     pub fn building(&self) -> bool {
-        self.grid_job.is_some() || self.iso_job.is_some() || self.waiting
+        self.grid_job.is_some() || self.iso_job.is_some() || self.extra_job.is_some() || self.waiting
     }
 }
 
@@ -153,6 +273,189 @@ impl Viewer {
         self.surface.vol.level.is_none()
     }
 
+    /// Every LEVEL: (value, opacity, drawn, colour), the first first.
+    pub fn levels_3d(&self) -> Vec<Level3d> {
+        let v = &self.surface.vol;
+        let Some(first) = self.level_3d() else {
+            return Vec::new();
+        };
+        std::iter::once(Level3d { level: first, opacity: v.first.0, shown: v.first.1, color: ISO_GREY })
+            .chain(v.extra.iter().copied())
+            .collect()
+    }
+
+    /// Add a LEVEL in the widest gap between the ones there are (board
+    /// I3DStructures 01 A; at most four). The outer one of the first two
+    /// goes to 30 %, as skin over brain.
+    pub fn add_level_3d(&mut self) -> bool {
+        let Some(g) = self.surface.vol.grid() else {
+            return false;
+        };
+        let range = g.range;
+        let mut at: Vec<f32> = self.levels_3d().iter().map(|l| l.level).collect();
+        if at.len() >= MAX_LEVELS {
+            return false;
+        }
+        at.push(range.0);
+        at.push(range.1);
+        at.sort_by(f32::total_cmp);
+        let (lo, hi) = at
+            .windows(2)
+            .map(|w| (w[0], w[1]))
+            .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+            .unwrap_or(range);
+        let level = (lo + hi) / 2.0;
+        let first = self.level_3d().unwrap_or(level);
+        let v = &mut self.surface.vol;
+        let color = level_grey(v.extra.len());
+        let mut opacity = 1.0;
+        if v.extra.is_empty() {
+            if first < level {
+                v.first.0 = 0.3;
+            } else {
+                opacity = 0.3;
+            }
+        }
+        v.extra.push(Level3d { level, opacity, shown: true, color });
+        true
+    }
+
+    /// Take LEVEL `i` (≥ 1) away.
+    pub fn remove_level_3d(&mut self, i: usize) {
+        let v = &mut self.surface.vol;
+        if i >= 1 && i <= v.extra.len() {
+            v.extra.remove(i - 1);
+            if v.extra.is_empty() {
+                v.first = (1.0, true);
+            }
+        }
+    }
+
+    /// LEVEL `i` at `frac` of the image's range (0 is the first level).
+    pub fn set_level_3d_at(&mut self, i: usize, frac: f32) {
+        if i == 0 {
+            return self.set_level_3d_frac(frac);
+        }
+        let Some(g) = self.surface.vol.grid() else {
+            return;
+        };
+        let l = g.range.0 + (g.range.1 - g.range.0) * frac.clamp(0.0, 1.0);
+        if let Some(x) = self.surface.vol.extra.get_mut(i - 1) {
+            x.level = l;
+        }
+    }
+
+    /// LEVEL `i` in or out of 3D (its swatch, like a label's).
+    pub fn toggle_level_3d(&mut self, i: usize) {
+        let v = &mut self.surface.vol;
+        if i == 0 {
+            v.first.1 = !v.first.1;
+        } else if let Some(x) = v.extra.get_mut(i - 1) {
+            x.shown = !x.shown;
+        }
+    }
+
+    /// LEVEL `i`'s opacity.
+    pub fn set_level_opacity_3d(&mut self, i: usize, o: f32) {
+        let o = o.clamp(0.0, 1.0);
+        let v = &mut self.surface.vol;
+        if i == 0 {
+            v.first.0 = o;
+        } else if let Some(x) = v.extra.get_mut(i - 1) {
+            x.opacity = o;
+        }
+    }
+
+    /// Back to one automatic LEVEL (⌘K "3D: levels back to automatic").
+    pub fn levels_auto_3d(&mut self) {
+        let v = &mut self.surface.vol;
+        v.level = None;
+        v.extra.clear();
+        v.first = (1.0, true);
+    }
+
+    /// GLASS FROM / TO (board I3DColorBy 04 B): set, or the ramp about
+    /// the level.
+    pub fn glass_ramp_3d(&self) -> Option<(f32, f32)> {
+        self.surface
+            .vol
+            .glass
+            .or_else(|| self.level_3d().map(crate::volume3d::glass_ramp))
+    }
+
+    /// GLASS's colour ramp (None: the window's grey).
+    pub fn glass_map_3d(&self) -> Option<vb_render::OverlayMap> {
+        self.surface.vol.glass_map
+    }
+
+    /// GLASS in `map`'s colours, or grey (board I3DColorBy 04 B).
+    pub fn set_glass_map_3d(&mut self, map: Option<vb_render::OverlayMap>) {
+        self.surface.vol.glass_map = map;
+    }
+
+    /// Whether FROM / TO are the user's (not from the level).
+    pub fn glass_set_3d(&self) -> bool {
+        self.surface.vol.glass.is_some()
+    }
+
+    /// FROM (`to` false) or TO at `frac` of the image's range; FROM stays
+    /// under TO. None goes back to the level's ramp.
+    pub fn set_glass_3d(&mut self, to: bool, frac: Option<f32>) {
+        let Some(frac) = frac else {
+            self.surface.vol.glass = None;
+            return;
+        };
+        let (Some(g), Some(now)) = (self.surface.vol.grid(), self.glass_ramp_3d()) else {
+            return;
+        };
+        let v = g.range.0 + (g.range.1 - g.range.0) * frac.clamp(0.0, 1.0);
+        let (mut a, mut b) = now;
+        if to {
+            b = v;
+            a = a.min(b);
+        } else {
+            a = v;
+            b = b.max(a);
+        }
+        self.surface.vol.glass = Some((a, b));
+    }
+
+    /// SPHERE's radius (mm) and whether it keeps its inside.
+    pub fn sphere_3d(&self) -> (f64, bool) {
+        self.surface.vol.sphere
+    }
+
+    /// The label 3D is drawn BY, if any.
+    pub fn by_3d(&self) -> Option<u16> {
+        self.surface.vol.by
+    }
+
+    /// SPHERE's radius, 2–120 mm.
+    pub fn set_sphere_radius_3d(&mut self, mm: f64) {
+        self.surface.vol.sphere.0 = mm.clamp(2.0, 120.0);
+    }
+
+    /// SPHERE keeps its inside (else its outside).
+    pub fn set_sphere_inside_3d(&mut self, inside: bool) {
+        self.surface.vol.sphere.1 = inside;
+    }
+
+    /// BY: draw only what lies in label `l` (None: all).
+    pub fn set_by_3d(&mut self, l: Option<u16>) {
+        let v = &mut self.surface.vol;
+        v.by = l.filter(|&l| l != 0);
+        v.by_grid = None;
+        v.generation += 1;
+    }
+
+    pub fn clean_3d(&self) -> Clean {
+        self.surface.vol.clean
+    }
+
+    pub fn set_clean_3d(&mut self, c: Clean) {
+        self.surface.vol.clean = c;
+    }
+
     /// Whether the image grid is needed: drawing from the image, or cut.
     fn needs_grid(&self) -> bool {
         self.draw_3d().from_image() || self.surface.vol.cut != Cut::Off
@@ -189,6 +492,26 @@ impl Viewer {
             });
             v.grid_job = Some((key, rx));
         }
+        // BY: the grid within the label, rebuilt when the labels change.
+        if fresh && let Some(by) = self.surface.vol.by {
+            let key = (key, by, self.seg.undo_depth());
+            if self.surface.vol.by_grid.as_ref().is_none_or(|(k, _)| *k != key) {
+                let base = self.surface.vol.grid.as_ref().unwrap().1.clone();
+                let labels = &self.seg.labels;
+                let inv = self.image.affine().inverse();
+                let dims = self.image.dims();
+                let g = base.within(|p| {
+                    inv.is_some_and(|inv| {
+                        let v = inv.apply(p).map(|x| (x + 0.5).floor() as i64);
+                        dims.contains(v) && labels.get(v.map(|x| x as u32)) == by
+                    })
+                });
+                let v = &mut self.surface.vol;
+                v.by_grid = Some((key, Arc::new(g)));
+                v.generation += 1;
+                changed = true;
+            }
+        }
         if self.draw_3d() != Draw::Surface || !fresh {
             return changed;
         }
@@ -206,16 +529,50 @@ impl Viewer {
                 Err(TryRecvError::Disconnected) => v.iso_job = None,
             }
         }
-        let bits = level.to_bits();
+        // The level's bits with the clean folded in (one key).
+        let bits = level.to_bits() ^ (v.clean.key() as u32).rotate_left(7) ^ v.by_key().rotate_left(19);
         let have = v.iso.as_ref().is_some_and(|(l, _)| *l == bits);
         // One job at a time; the newest level is started when it is done.
         if !have && v.iso_job.is_none() {
-            let grid = v.grid.as_ref().unwrap().1.clone();
+            let grid = v.grid_arc().unwrap();
+            let clean = v.clean;
+            v.iso_clean = clean;
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let _ = tx.send(crate::volume3d::iso_surface(&grid, level));
+                let _ = tx.send(crate::volume3d::iso_surface_clean(&grid, level, clean));
             });
             v.iso_job = Some((bits, rx));
+        }
+        // The other levels, one job at a time.
+        if let Some((k, rx)) = &v.extra_job {
+            match rx.try_recv() {
+                Ok(m) => {
+                    v.extra_iso.push((*k, Arc::new(m)));
+                    v.extra_job = None;
+                    v.generation += 1;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => v.extra_job = None,
+            }
+        }
+        let clean = v.clean;
+        let by = u64::from(v.by_key()) << 50;
+        let wanted: Vec<u64> = v.extra.iter().map(|l| extra_key(l.level, clean) ^ by).collect();
+        v.extra_iso.retain(|(k, _)| wanted.contains(k));
+        if v.extra_job.is_none()
+            && let Some(l) = v
+                .extra
+                .iter()
+                .find(|l| !v.extra_iso.iter().any(|(k, _)| *k == extra_key(l.level, clean) ^ by))
+        {
+            let grid = v.grid_arc().unwrap();
+            let level = l.level;
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::volume3d::iso_surface_clean(&grid, level, clean));
+            });
+            v.extra_job = Some((extra_key(level, clean) ^ by, rx));
         }
         changed
     }
@@ -239,6 +596,14 @@ impl Viewer {
                 v.iso = Some((l, Arc::new(m)));
                 v.generation += 1;
             }
+            while let Some((k, rx)) = self.surface.vol.extra_job.take() {
+                if let Ok(m) = rx.recv() {
+                    let v = &mut self.surface.vol;
+                    v.extra_iso.push((k, Arc::new(m)));
+                    v.generation += 1;
+                }
+                self.update_volume3d();
+            }
             if !self.surface.vol.building() {
                 self.update_volume3d();
                 if !self.surface.vol.building() {
@@ -255,6 +620,49 @@ impl Viewer {
             .get(self.current_overlay)
             .filter(shown)
             .or_else(|| self.overlays.iter().find(shown))
+    }
+
+    /// The layer that colours the image's surface.
+    fn iso_layer(&self) -> Option<&crate::overlays::Layer> {
+        match self.surface.vol.color_by {
+            None => self.layer_3d(),
+            Some(ColorBy::Layer(i)) => self
+                .overlays
+                .get(i)
+                .filter(|l| !l.missing && !l.held),
+            Some(_) => None,
+        }
+    }
+
+    /// The image's surfaces drawn now (each LEVEL shown): mesh, grey,
+    /// opacity — for export (board I3DOutIn 07).
+    pub(crate) fn image_surfaces(&self) -> Vec<(Arc<SurfaceMesher>, [u8; 3], f32, f32)> {
+        let v = &self.surface.vol;
+        if self.draw_3d() != Draw::Surface {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if v.first.1
+            && let (Some((_, iso)), Some(l)) = (&v.iso, self.level_3d())
+        {
+            out.push((iso.clone(), ISO_GREY, v.first.0, l));
+        }
+        let by = u64::from(v.by_key()) << 50;
+        for l in v.extra.iter().filter(|l| l.shown) {
+            if let Some((_, m)) = v.extra_iso.iter().find(|(k, _)| *k == extra_key(l.level, v.clean) ^ by) {
+                out.push((m.clone(), l.color, l.opacity, l.level));
+            }
+        }
+        out
+    }
+
+    /// What colours the image's surface now (None: the automatic choice).
+    pub fn color_by_3d(&self) -> Option<ColorBy> {
+        self.surface.vol.color_by
+    }
+
+    pub fn set_color_by_3d(&mut self, c: Option<ColorBy>) {
+        self.surface.vol.color_by = c;
     }
 
     fn layer_key(&self) -> Option<LayerKey> {
@@ -302,17 +710,35 @@ impl Viewer {
                 ^ (s.sign as u64) << 55
         });
         [
-            self.draw_3d() as u64 | (v.cut as u64) << 4 | (self.show_labels as u64) << 8,
-            self.level_3d().map_or(0, |l| l.to_bits() as u64),
-            v.generation,
-            lk,
+            self.draw_3d() as u64
+                | (v.cut as u64) << 4
+                | (self.show_labels as u64) << 8
+                | (v.sphere.1 as u64) << 9
+                | v.sphere.0.to_bits().rotate_left(13) & !0x3ff
+                ^ u64::from(v.by_key()) << 20,
+            self.levels_3d().iter().enumerate().fold(v.clean.key(), |h, (i, l)| {
+                h.rotate_left(13)
+                    ^ u64::from(l.level.to_bits())
+                    ^ u64::from(l.opacity.to_bits()) << 17
+                    ^ u64::from(l.shown) << (40 + i)
+            }),
+            v.generation ^ (self.seg.undo_depth() as u64) << 40,
+            lk ^ v.glass.map_or(0, |(a, b)| u64::from(a.to_bits()) ^ u64::from(b.to_bits()) << 31)
+                ^ v.glass_map.map_or(0, |m| {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    m.hash(&mut h);
+                    h.finish() | 1
+                })
+                ^ v.color_by.map_or(0, ColorBy::key).rotate_left(33)
+                ^ self.iso_layer().map_or(0, |l| l.drawn().key() as u64).rotate_left(21),
             self.window.0.to_bits() as u64 | (self.window.1.to_bits() as u64) << 32,
             image_key(&self.image) as u64,
         ]
     }
 
     /// The cut for this camera (None when off, or no grid yet).
-    fn clip_3d(&self, camera: &Camera) -> Option<Clip> {
+    pub(crate) fn clip_3d(&self, camera: &Camera) -> Option<Clip> {
         let cut = self.surface.vol.cut;
         if cut == Cut::Off || self.surface.vol.grid().is_none() {
             return None;
@@ -322,7 +748,12 @@ impl Viewer {
         let axis = (0..3)
             .max_by(|&a, &b| f[a].abs().total_cmp(&f[b].abs()))
             .unwrap_or(2);
-        Some(Clip::new(cut, self.cursor, camera, axis).with_normal(self.knife()))
+        let (radius, inside) = self.surface.vol.sphere;
+        Some(
+            Clip::new(cut, self.cursor, camera, axis)
+                .with_normal(self.knife())
+                .with_sphere(radius, inside),
+        )
     }
 
     /// Draw the 3D frame for the drawing modes that come from the image,
@@ -359,12 +790,33 @@ impl Viewer {
             Draw::Seg => seg(clip_fn),
             Draw::Surface => match &v.iso {
                 Some((bits, iso)) => {
-                    let lk = self.layer_key();
-                    let ck = (*bits, lk);
+                    let lk = self.iso_layer().map(|l| {
+                        let d = l.drawn();
+                        (d.key(), d.style)
+                    });
+                    let by_label = v.color_by == Some(ColorBy::Label);
+                    let ck = (
+                        *bits,
+                        lk,
+                        v.color_by.map_or(0, ColorBy::key) ^ (self.seg.undo_depth() as u64) << (8 * u64::from(by_label)),
+                    );
                     let mut cache = v.iso_colors.borrow_mut();
                     if cache.as_ref().is_none_or(|(k, _)| *k != ck) {
                         use rayon::prelude::*;
-                        let layer = self.layer_3d();
+                        let layer = self.iso_layer();
+                        // LABEL: the label under each vertex, a step in.
+                        let labels = &self.seg.labels;
+                        let palette = &self.palette;
+                        let inv = self.image.affine().inverse();
+                        let dims = self.image.dims();
+                        let label_at = |p: [f64; 3]| -> Option<[u8; 3]> {
+                            let v = inv?.apply(p).map(|x| (x + 0.5).floor() as i64);
+                            if !dims.contains(v) {
+                                return None;
+                            }
+                            let l = labels.get(v.map(|x| x as u32));
+                            (l != 0).then(|| palette.get(l).0)
+                        };
                         let chunks: Vec<&vb_mesh::Chunk> = iso.chunks().collect();
                         let cols = chunks
                             .par_iter()
@@ -372,8 +824,12 @@ impl Viewer {
                                 ch.positions
                                     .iter()
                                     .map(|p| {
+                                        let p = p.map(|x| x as f64);
+                                        if by_label {
+                                            return label_at(p).unwrap_or(ISO_GREY);
+                                        }
                                         layer
-                                            .and_then(|l| Self::layer_hit(l, p.map(|x| x as f64)))
+                                            .and_then(|l| Self::layer_hit(l, p))
                                             .map_or(ISO_GREY, |(c, _)| c)
                                     })
                                     .collect()
@@ -382,16 +838,52 @@ impl Viewer {
                         *cache = Some((ck, cols));
                     }
                     let cols = &cache.as_ref().unwrap().1;
-                    let solid = |_: usize, _: u16| 1.0;
+                    // Every level drawn: the first's chunks, then each
+                    // other level's in turn, with its grey and opacity.
+                    let first = v.first;
+                    let n0 = if first.1 { cols.len() } else { 0 };
+                    let clean = v.clean;
+                    let by = u64::from(v.by_key()) << 50;
+                    let mut spans: Vec<(usize, [u8; 3], f32)> = Vec::new();
+                    let mut chunks: Vec<&vb_mesh::Chunk> = Vec::new();
+                    if first.1 {
+                        chunks.extend(iso.chunks());
+                    }
+                    for l in v.extra.iter().filter(|l| l.shown) {
+                        if let Some((_, m)) = v.extra_iso.iter().find(|(k, _)| *k == extra_key(l.level, clean) ^ by) {
+                            let before = chunks.len();
+                            chunks.extend(m.chunks());
+                            spans.push((chunks.len() - before, l.color, l.opacity));
+                        }
+                    }
+                    let mut owner: Vec<(usize, [u8; 3], f32)> = Vec::with_capacity(chunks.len());
+                    for k in 0..n0 {
+                        owner.push((k, ISO_GREY, first.0));
+                    }
+                    for &(n, c, o) in &spans {
+                        for _ in 0..n {
+                            owner.push((usize::MAX, c, o));
+                        }
+                    }
+                    let thin = owner.iter().any(|o| o.2 < 1.0);
+                    let opacity = |k: usize, _: u16| owner.get(k).map_or(1.0, |o| o.2);
+                    let mut look = self.mesh_look(camera, &opacity);
+                    if thin {
+                        look.opacity = Some(&opacity);
+                    }
                     vb_mesh::draw(
-                        iso.chunks(),
+                        chunks,
                         camera,
                         w,
                         h,
                         background,
-                        |k: usize, _: &vb_mesh::Chunk, i: usize| cols[k][i],
+                        |k: usize, _: &vb_mesh::Chunk, i: usize| match owner.get(k) {
+                            Some(&(c, _, _)) if c != usize::MAX => cols[c][i],
+                            Some(&(_, rgb, _)) => rgb,
+                            None => ISO_GREY,
+                        },
                         clip_fn,
-                        self.mesh_look(camera, &solid),
+                        look,
                     )
                 }
                 None => empty(),
@@ -419,7 +911,11 @@ impl Viewer {
                         h,
                         draw,
                         self.window,
-                        self.level_3d().unwrap_or(g.auto_level),
+                        crate::volume3d::Ramp::from(
+                            self.glass_ramp_3d()
+                                .unwrap_or_else(|| crate::volume3d::glass_ramp(g.auto_level)),
+                        )
+                        .with_map(self.surface.vol.glass_map),
                         clip.as_ref().unwrap_or(&off),
                         background,
                     )
@@ -495,6 +991,7 @@ fn map_key(m: vb_render::OverlayMap) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use super::ColorBy;
     use crate::layout::Layout;
     use crate::volume3d::{Cut, Draw};
 
@@ -534,6 +1031,95 @@ mod tests {
         assert!(v.level_3d().unwrap() > auto && !v.level_3d_auto());
         v.nudge_level_3d(0);
         assert_eq!(v.level_3d(), Some(auto));
+    }
+
+    #[test]
+    fn a_sphere_cut_and_by_a_label_change_the_picture() {
+        let mut v = crate::viewer::tests::viewer();
+        v.update_surface();
+        v.set_draw_3d(Draw::Surface);
+        v.wait_volume3d();
+        assert_eq!(v.draw_3d(), Draw::Surface);
+        let l = Layout::new(800, 600);
+        let whole = v.surface_image(l.surface).unwrap();
+        v.set_cut_3d(Cut::Sphere);
+        // Big enough to break through the head.
+        v.set_sphere_radius_3d(40.0);
+        v.wait_volume3d();
+        let out = v.surface_image(l.surface).unwrap();
+        assert_ne!(whole.rgba, out.rgba, "the ball is taken out");
+        v.set_sphere_inside_3d(true);
+        let inside = v.surface_image(l.surface).unwrap();
+        assert_ne!(out.rgba, inside.rgba, "only the ball kept");
+        let clip = crate::volume3d::Clip::new(Cut::Sphere, [0.0; 3], &v.surface.camera, 2).with_sphere(5.0, false);
+        assert!(clip.removed([1.0, 1.0, 1.0]) && !clip.removed([9.0, 0.0, 0.0]));
+        // BY: the image only inside a label.
+        v.set_cut_3d(Cut::Off);
+        let label = (1..200u16).find(|&k| v.label_name(k) != format!("{k}") || k == 1).unwrap_or(1);
+        v.set_by_3d(Some(label));
+        v.wait_volume3d();
+        let by = v.surface_image(l.surface).unwrap();
+        assert_ne!(whole.rgba, by.rgba);
+        v.set_by_3d(None);
+        assert_eq!(v.by_3d(), None);
+    }
+
+    #[test]
+    fn glass_from_to_and_surface_colour_change_the_picture() {
+        let mut v = crate::viewer::tests::viewer();
+        v.update_surface();
+        v.set_draw_3d(Draw::Glass);
+        v.wait_volume3d();
+        let l = Layout::new(640, 480);
+        let auto = v.surface_image(l.surface).unwrap();
+        v.set_glass_3d(false, Some(0.8));
+        let (a, b) = v.glass_ramp_3d().unwrap();
+        assert!(a <= b && v.glass_set_3d());
+        let thin = v.surface_image(l.surface).unwrap();
+        assert_ne!(auto.rgba, thin.rgba, "FROM high: less of the head shows");
+        v.set_glass_3d(false, None);
+        assert!(!v.glass_set_3d());
+        // GLASS along a colour map.
+        v.set_glass_map_3d(Some(vb_render::OverlayMap::Inferno));
+        let warm = v.surface_image(l.surface).unwrap();
+        let tinted = warm.rgba.chunks(4).any(|p| p[0] as i32 - p[2] as i32 > 20);
+        assert!(tinted, "INFERNO tints the glass");
+        v.set_glass_map_3d(None);
+        // SURFACE by the labels' colours, then grey.
+        v.set_draw_3d(Draw::Surface);
+        v.wait_volume3d();
+        v.set_color_by_3d(Some(ColorBy::Gray));
+        let grey = v.surface_image(l.surface).unwrap();
+        v.set_color_by_3d(Some(ColorBy::Label));
+        v.set_cut_3d(Cut::Corner);
+        v.wait_volume3d();
+        let labelled = v.surface_image(l.surface).unwrap();
+        assert_ne!(grey.rgba, labelled.rgba);
+    }
+
+    #[test]
+    fn more_levels_draw_more_surfaces() {
+        let mut v = crate::viewer::tests::viewer();
+        v.replace_labels(None).unwrap();
+        v.update_surface();
+        v.wait_volume3d();
+        let l = Layout::new(800, 600);
+        let one = v.surface_image(l.surface).unwrap();
+        assert!(v.add_level_3d());
+        v.wait_volume3d();
+        let levels = v.levels_3d();
+        assert_eq!(levels.len(), 2);
+        assert!(levels.iter().any(|l| l.opacity < 1.0), "the outer one is see-through");
+        let two = v.surface_image(l.surface).unwrap();
+        assert_ne!(one.rgba, two.rgba);
+        for _ in 0..5 {
+            v.add_level_3d();
+        }
+        assert_eq!(v.levels_3d().len(), crate::view3d::MAX_LEVELS);
+        v.remove_level_3d(1);
+        assert_eq!(v.levels_3d().len(), crate::view3d::MAX_LEVELS - 1);
+        v.levels_auto_3d();
+        assert_eq!(v.levels_3d().len(), 1);
     }
 }
 

@@ -31,7 +31,7 @@ pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-const BRUSH_RING: [u8; 3] = [120, 220, 255];
+pub(crate) const BRUSH_RING: [u8; 3] = [120, 220, 255];
 
 /// Another person in the session.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,6 +84,8 @@ pub struct Viewer {
     pub edit: EditSettings,
     /// Last pointer position over a pane (device px), for the brush outline.
     pub hover: Option<(f64, f64)>,
+    /// The pointer over the 3D pane, for the brush's ring there.
+    pub hover_3d: Option<(f64, f64)>,
     /// Collaborators by author id.
     pub peers: BTreeMap<u32, Peer>,
     /// The view last clicked (keyboard focus, highlighted frame).
@@ -145,6 +147,8 @@ pub struct Viewer {
     pub meshes: Vec<crate::meshes::MeshLayer>,
     /// Bumped whenever the meshes or their colours change (3D cache).
     pub meshes_generation: u64,
+    /// Regions drawn on FreeSurfer surfaces (board I3DFlatmap 02).
+    pub surface_rois: crate::surface_roi::SurfaceRois,
     /// No image: an empty grid around the meshes stands in for one
     /// (board MeshAlone). Brushes, window and frames do not apply.
     pub mesh_only: bool,
@@ -347,6 +351,7 @@ impl Viewer {
             current_overlay: 0,
             meshes: Vec::new(),
             meshes_generation: 0,
+            surface_rois: Default::default(),
             mesh_only: false,
             read_only: false,
             no_notes: false,
@@ -380,6 +385,7 @@ impl Viewer {
             voxel_grid: false,
             edit: EditSettings::default(),
             hover: None,
+            hover_3d: None,
             peers: BTreeMap::new(),
             active_plane: Plane::Axial,
             stroke: None,
@@ -981,7 +987,9 @@ impl Viewer {
         let knife = held.is_none() && self.knife_hover(layout, x, y);
         let old_hover = self.hover;
         self.hover = layout.pane_at(x, y).map(|_| (x, y));
-        let hover_changed = old_hover != self.hover
+        let old_3d = self.hover_3d;
+        self.hover_3d = layout.surface.contains(x, y).then_some((x, y));
+        let hover_changed = (old_hover != self.hover || old_3d != self.hover_3d)
             && (self.edit.tool.uses_brush() || self.montage_tile_changed(layout, old_hover));
         match held {
             Some(Button::Primary) if self.lasso.is_some() => self.lasso_extend(x, y),
@@ -1625,6 +1633,7 @@ impl Viewer {
                     m.draw(&view, &mut img);
                 }
             }
+            self.draw_surface_rois(&view, &mut img);
             self.draw_conflicts(plane, &view, &mut img, &conflicts);
             self.draw_lasso(plane, &mut img);
             self.draw_notes(plane, &view, &mut img);
@@ -1715,6 +1724,7 @@ impl Viewer {
                     m.draw(&view, &mut img);
                 }
             }
+            self.draw_surface_rois(&view, &mut img);
             self.draw_regions(&view, &mut img);
             blit(&mut out, r, tile, &img);
         }

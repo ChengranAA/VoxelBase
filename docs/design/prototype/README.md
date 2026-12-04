@@ -156,3 +156,4 @@
 - 2026-12-04 PairView 定稿：三个决定全按推荐（用户：“按推荐”）。
 - 2026-12-04 新增并已发布：WindowLevel（手动窗宽窗位：LAYERS 底图行展开 WINDOW、直方图点阵、调过的格子写 W/L、按文件记、4D 两套窗；三个决定），待确认。
 - 2026-12-04 WindowLevel 定稿：三个决定全按推荐（用户：“按推荐”），已实现。
+- 2026-12-04 新增：I3D*（3D 改进十一张：I3DOverview、I3DConflicts、I3DMain、I3DStructures、I3DColorBy、I3DCutLook、I3DOutIn、I3DDraw3D、I3DFlatmap、I3DRoiMotion、I3DParc）。展示在单独的画布 https://claude.ai/artifact/6gYEfDhQtQqUdFLhP13EcD ，未发布到主设计画布。用户“按推荐”定稿，状态见 HANDOFF §7.54。

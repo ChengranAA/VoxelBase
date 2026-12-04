@@ -515,11 +515,15 @@ impl VoxelBase {
         moving && !reduced
     }
 
-    /// The world point under the mouse, when it is over a slice.
+    /// The world point under the mouse, when it is over a slice or over
+    /// a surface in 3D (there the surface point, board I3DConflicts 7).
     fn pointer_world(&self, window: &Window) -> Option<[f64; 3]> {
         let s = window.scale_factor() as f64;
         let (x, y) = (self.pointer.0 * s, self.pointer.1 * s);
         let layout = self.layout();
+        if let Some(w) = self.viewer.world_under_3d(&layout, x, y) {
+            return Some(w);
+        }
         layout.pane_at(x, y)?;
         self.viewer.world_under(&layout, x, y)
     }

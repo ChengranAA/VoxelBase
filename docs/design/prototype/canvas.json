@@ -968,6 +968,83 @@
       "w": 1440,
       "h": 3300,
       "title": "WindowLevel · 窗宽窗位（接 PairView 01）：00 今天；01 在哪里调；02 窗的那一行；03 调过的那一格写 W/L；04 记多久；05 4D；06 W1–W6；07 两步；定稿：全按推荐，已实现"
+    },
+    "I3DOverview.dc.html": {
+      "x": 0,
+      "y": 43460,
+      "w": 2240,
+      "h": 1700,
+      "title": "3D 改进 · 一张图（按工作流程）"
+    },
+    "I3DConflicts.dc.html": {
+      "x": 2320,
+      "y": 43460,
+      "w": 1600,
+      "h": 2100,
+      "title": "和现有界面的冲突（已有的说了算）"
+    },
+    "I3DMain.dc.html": {
+      "x": 0,
+      "y": 45860,
+      "w": 1440,
+      "h": 1440,
+      "title": "00 · 借什么、不借什么"
+    },
+    "I3DStructures.dc.html": {
+      "x": 1520,
+      "y": 45860,
+      "w": 1440,
+      "h": 1640,
+      "title": "01–02 · 一张图多层结构、清掉碎块"
+    },
+    "I3DColorBy.dc.html": {
+      "x": 3040,
+      "y": 45860,
+      "w": 1440,
+      "h": 1400,
+      "title": "03–04 · 按另一张图上色、GLASS 色带"
+    },
+    "I3DCutLook.dc.html": {
+      "x": 4560,
+      "y": 45860,
+      "w": 1440,
+      "h": 1500,
+      "title": "05–06 · 球形切开、线描画法"
+    },
+    "I3DOutIn.dc.html": {
+      "x": 6080,
+      "y": 45860,
+      "w": 1440,
+      "h": 1100,
+      "title": "07–08 · 导出给 Blender、导入的细节"
+    },
+    "I3DDraw3D.dc.html": {
+      "x": 7600,
+      "y": 45860,
+      "w": 1440,
+      "h": 1560,
+      "title": "09 · 在 3D 里画"
+    },
+    "I3DFlatmap.dc.html": {
+      "x": 9120,
+      "y": 45860,
+      "w": 1440,
+      "h": 2380,
+      "title": "10 · Flatmap：画 ROI，看它在各种表面上"
+    },
+    "I3DRoiMotion.dc.html": {
+      "x": 10640,
+      "y": 45860,
+      "w": 1440,
+      "h": 1500,
+      "title": "11 · ROI 和统计图：用动效分开"
+    },
+    "I3DParc.dc.html": {
+      "x": 12160,
+      "y": 45860,
+      "w": 1440,
+      "h": 1640,
+      "title": "12 · 表面的 parcellation"
     }
   },
   "createdOnFiles": {
@@ -1074,6 +1151,14 @@
       "w": 240,
       "x": 0,
       "y": 37440
+    },
+    "ti3d": {
+      "kind": "title1",
+      "maxW": 13600,
+      "text": "3D improvement — 从 BioxelNodes 借来的看法、在 3D 里画、flatmap、ROI 动效、parcellation（2026-12-04 按推荐定稿，冲突以 I3DConflicts 为准）",
+      "w": 240,
+      "x": 0,
+      "y": 43160
     }
   },
   "order": [
@@ -1207,7 +1292,18 @@
     "FDSource.dc.html",
     "ProcCompare.dc.html",
     "PairView.dc.html",
-    "WindowLevel.dc.html"
+    "WindowLevel.dc.html",
+    "I3DOverview.dc.html",
+    "I3DConflicts.dc.html",
+    "I3DMain.dc.html",
+    "I3DStructures.dc.html",
+    "I3DColorBy.dc.html",
+    "I3DCutLook.dc.html",
+    "I3DOutIn.dc.html",
+    "I3DDraw3D.dc.html",
+    "I3DFlatmap.dc.html",
+    "I3DRoiMotion.dc.html",
+    "I3DParc.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

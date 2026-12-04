@@ -209,4 +209,7 @@
 | `leave.saveall` | Phrase | SEQUENCE | 1 | 625 | Finish | End | rows saved one after another, STAGGER apart, each dot red>white; after the last the sheet leaves (LEAVE 1/4), then the leaving goes on (scene.leave …) | ↵ on the sheet |
 | `browse.ask` | Respond | FOLLOW | 0.25 | 156 | Reverse | End | the browse slot's × o 1>0; “save · discard” o 0>1, dx 4>0 px; back when the pointer leaves | × on the browse slot while its file has unsaved edits |
 | `save.fail` | Phrase | MOTIF NOTICE | 2 | 1250 | Finish | End | a red dot on SAVE grows once and falls back (NOTICE); SAVE stays lit; the toast in red | a file could not be written |
+| `surface.morph` | Move | GLIDE | 2 | 1250 | Finish | End | FreeSurfer surface: every vertex from its place on one shape (pial, white, inflated, sphere, flat) to the same vertex on the next | a click on a word of the SURFACE strip in the 3D card |
+| `roi.march` | Phrase | CUSTOM: linear: one dot pitch per beat | 1 (loop) | 625 | Runs | Off | the chosen region's dotted edge on the surface | MOTION PEN with a brush or the lasso held, or MOTION ON |
+| `roi.breathe` | Phrase | CUSTOM: cosine: 100 % → 62 % → 100 % | 4 (loop) | 2500 | Runs | Off | surface colour outside the chosen region | as roi.march |
 <!-- /catalog -->

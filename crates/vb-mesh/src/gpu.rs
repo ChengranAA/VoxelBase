@@ -89,7 +89,12 @@ struct RayU {
     cut_away: [f32; 4],
     cut_n: [f32; 4],
     bg: [f32; 4],
+    /// GLASS colours from FROM to TO (`target.w` 1: in use).
+    colors: [[f32; 4]; RAMP_STOPS],
 }
+
+/// Colours a GLASS ramp carries to the card.
+pub const RAMP_STOPS: usize = 16;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -177,7 +182,11 @@ pub struct Volume<'a> {
 pub struct March {
     pub glass: bool,
     pub window: (f32, f32),
-    pub level: f32,
+    /// GLASS: below `.0` clear, above `.1` at full density (FROM / TO,
+    /// board I3DColorBy 04 B).
+    pub ramp: (f32, f32),
+    /// GLASS: colours from FROM to TO (None: the window's grey).
+    pub colors: Option<[[u8; 3]; RAMP_STOPS]>,
     pub t0: f64,
     pub step: f64,
     pub steps: u32,
@@ -195,6 +204,11 @@ fn cut_uniform(cut: Option<&Cutaway>) -> ([f32; 4], [f32; 4], [f32; 4]) {
             (v4(*at, 2.0), v4(*away, (*axis).min(2) as f32), [0.0; 4])
         }
         Some(Cutaway::Plane { at, normal }) => (v4(*at, 3.0), [0.0; 4], v4(*normal, 0.0)),
+        Some(Cutaway::Sphere { at, radius, keep_inside }) => (
+            v4(*at, 4.0),
+            [0.0, 0.0, 0.0, if *keep_inside { 1.0 } else { 0.0 }],
+            [0.0, 0.0, 0.0, *radius as f32],
+        ),
     }
 }
 
@@ -1036,7 +1050,7 @@ impl Gpu {
             right: v4(right, 0.0),
             up: v4(up, 0.0),
             fwd: v4(forward, 0.0),
-            target: v4(camera.target, 0.0),
+            target: v4(camera.target, if march.colors.is_some() { 1.0 } else { 0.0 }),
             view: [size.0 as f32, size.1 as f32, s as f32, size.0 as f32 / 2.0],
             view2: [
                 size.1 as f32 / 2.0,
@@ -1048,7 +1062,7 @@ impl Gpu {
                 if march.glass { 2.0 } else { 1.0 },
                 march.window.0,
                 march.window.1,
-                march.level,
+                march.ramp.0,
             ],
             inv0: row(vol.inv[0]),
             inv1: row(vol.inv[1]),
@@ -1066,8 +1080,11 @@ impl Gpu {
                 background[0] as f32,
                 background[1] as f32,
                 background[2] as f32,
-                0.0,
+                march.ramp.1,
             ],
+            colors: march
+                .colors
+                .map_or([[0.0; 4]; RAMP_STOPS], |c| c.map(|[r, g, b]| [r as f32, g as f32, b as f32, 0.0])),
         };
         let dev = &self.device;
         let rbuf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {

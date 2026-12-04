@@ -39,17 +39,35 @@ impl VoxelBase {
                 }),
             );
             let kind = if g.roi { "roi" } else { "stat" };
+            // A region: its own colour, a red dot while not written, and
+            // a click chooses it to draw into (board I3DConflicts 6).
+            let first = g.members.first().copied();
+            let (swatch, dirty) = match (roi, first) {
+                (true, Some((k, j))) => {
+                    let r = &self.viewer.meshes[k].rois[j];
+                    (Some(r.color), g.members.iter().any(|&(k, j)| self.viewer.meshes[k].rois[j].dirty))
+                }
+                _ => (None, false),
+            };
+            let chosen = roi && g.members.iter().any(|m| self.viewer.surface_rois.current == Some(*m));
             out.push(
-                map_row(SharedId(format!("surface-map-{g_i}")), &g, kind, on)
+                map_row(SharedId(format!("surface-map-{g_i}")), &g, kind, on || chosen, swatch, dirty)
                     .child(eye)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if !roi {
+                        if roi {
+                            if let Some((k, j)) = first {
+                                this.viewer.choose_surface_roi(k, j);
+                            }
+                        } else {
                             this.surface_map = Some(key.clone());
                         }
-                        cx.notify();
+                        this.changed(cx);
                     }))
                     .into_any_element(),
             );
+            if chosen && let Some((k, j)) = first {
+                out.push(self.roi_detail(g_i, k, j, cx).into_any_element());
+            }
         }
         // ON SURFACE as a layer of its own: the current volume layer
         // sampled at a depth (02 A).
@@ -78,12 +96,111 @@ impl VoxelBase {
                 }),
             );
             out.push(
-                map_row(SharedId("surface-projected".into()), &g, "stat", false)
+                map_row(SharedId("surface-projected".into()), &g, "stat", false, None, false)
+                    .child(eye)
+                    .into_any_element(),
+            );
+        }
+        // The parcellations beside the surfaces sit in the ATLAS group:
+        // read only, a dashed square, the eye draws their borders (board
+        // I3DConflicts 5; §7.48).
+        let annots = self.viewer.surface_annots();
+        if !annots.is_empty() {
+            out.push(
+                div()
+                    .px(px(6.0))
+                    .pt(px(8.0))
+                    .pb(px(2.0))
+                    .child(ui::mono(self.tr("ATLAS · 只读", "ATLAS · READ ONLY"), 9.0).text_color(c(TEXT_4)))
+                    .into_any_element(),
+            );
+        }
+        for (a_i, (_, path)) in annots.into_iter().enumerate() {
+            let shown = self.viewer.surface_rois.annot_shown.contains(&path);
+            let name = vb_app::source3d::file_name(&path);
+            let p2 = path.clone();
+            let eye = eye_dot(SharedId(format!("surface-annot-eye-{a_i}")), shown, false).on_click(
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.viewer.toggle_annot(&p2);
+                    this.changed(cx);
+                }),
+            );
+            out.push(
+                ui::hit(SharedId(format!("surface-annot-{a_i}")))
+                    .h(px(28.0))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .rounded(px(5.0))
+                    .text_color(c(TEXT))
+                    .child(
+                        div()
+                            .w(px(22.0))
+                            .h(px(6.0))
+                            .flex_none()
+                            .border_1()
+                            .border_dashed()
+                            .border_color(c(TEXT_3)),
+                    )
+                    .child(ui::long_name("layer-row-name", name.clone(), name, 12.0, c(ui::FROSTED)))
+                    .child(ui::mono(self.tr("本被试 · FS", "SUBJECT · FS"), 9.0).flex_none().opacity(0.7))
                     .child(eye)
                     .into_any_element(),
             );
         }
         out
+    }
+
+    /// Under the chosen region: CAPT and ABOVE against the statistic shown
+    /// (board I3DConflicts 15), and how slices draw it, FILL or LINE (18).
+    fn roi_detail(&self, g_i: usize, k: usize, j: usize, cx: &mut Context<Self>) -> Div {
+        let v = &self.viewer;
+        let fill = v.meshes[k].rois[j].fill;
+        // FILL needs both white and pial of the hemisphere.
+        let ribbon = v.roi_ribbon(k).is_some();
+        let seg_word = |id: String, word: &'static str, on: bool, live: bool| {
+            ui::probe_button(div(), id.clone())
+                .id(SharedString::from(id))
+                .px(px(6.0))
+                .py(px(2.0))
+                .rounded(px(3.0))
+                .when(live, |d| d.cursor_pointer())
+                .child(ui::tracked(word, ui::MONO, 10.0, 0.08))
+                .when(on && live, |d| d.bg(c(TEXT)).text_color(c(INK)))
+                .when(!(on && live), |d| d.text_color(c(TEXT_4)))
+                .when(!live, |d| d.opacity(0.4))
+        };
+        let mut row = div().pl(px(36.0)).pr(px(14.0)).h(px(24.0)).flex().items_center().gap(px(8.0));
+        if let Some((capt, above)) = v.roi_capt_above(k, j) {
+            let pct = |x: f32| format!("{:.0}%", x * 100.0);
+            row = row
+                .child(ui::caption(self.tr("收进", "CAPT")))
+                .child(ui::dots(pct(capt), 12.0).text_color(c(TEXT)))
+                .child(ui::caption(self.tr("过阈", "ABOVE")))
+                .child(ui::dots(pct(above), 12.0).text_color(c(TEXT)));
+        }
+        row.child(div().flex_1()).child(
+            seg_word(format!("roi-fill-{g_i}"), "FILL", fill, ribbon).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    if this.viewer.roi_ribbon(k).is_some() {
+                        this.viewer.meshes[k].rois[j].fill = true;
+                        this.viewer.meshes_generation += 1;
+                        this.changed(cx);
+                    }
+                },
+            )),
+        )
+        .child(
+            seg_word(format!("roi-line-{g_i}"), "LINE", !fill || !ribbon, true).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.viewer.meshes[k].rois[j].fill = false;
+                    this.viewer.meshes_generation += 1;
+                    this.changed(cx);
+                },
+            )),
+        )
     }
 
     /// The chosen surface statistic's threshold: the volume layer's strip
@@ -181,9 +298,19 @@ fn eye_dot(id: SharedId, visible: bool, on: bool) -> Stateful<Div> {
         )
 }
 
-/// A row as the layer rows are drawn: ramp, name, kind.
-fn map_row(id: SharedId, g: &MapGroup, kind: &'static str, on: bool) -> Stateful<Div> {
-    let ramp = if g.roi {
+/// A row as the layer rows are drawn: ramp (a region's swatch), name,
+/// kind.
+fn map_row(
+    id: SharedId,
+    g: &MapGroup,
+    kind: &'static str,
+    on: bool,
+    swatch: Option<[u8; 3]>,
+    dirty: bool,
+) -> Stateful<Div> {
+    let ramp = if let Some([r, gg, b]) = swatch {
+        div().bg(c((u32::from(r) << 16) | (u32::from(gg) << 8) | u32::from(b)))
+    } else if g.roi {
         div().border_1().border_color(c(TEXT))
     } else {
         div().bg(gpui::linear_gradient(
@@ -210,5 +337,8 @@ fn map_row(id: SharedId, g: &MapGroup, kind: &'static str, on: bool) -> Stateful
             12.0,
             c(if on { TEXT } else { ui::FROSTED }),
         ))
+        .when(dirty, |d| {
+            d.child(div().size(px(4.0)).rounded(px(2.0)).flex_none().bg(c(ui::LIVE)))
+        })
         .child(ui::mono(kind, 9.0).flex_none().opacity(0.7))
 }

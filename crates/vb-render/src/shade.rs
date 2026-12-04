@@ -144,6 +144,12 @@ fn clamp01(x: f32) -> f32 {
     x.clamp(0.0, 1.0)
 }
 
+/// A packed RGB24 value (`r << 16 | g << 8 | b`) as colour.
+fn unpack_rgb(v: f32) -> [f32; 3] {
+    let k = v.max(0.0) as u32;
+    [(k >> 16) & 255, (k >> 8) & 255, k & 255].map(|b| b as f32 / 255.0)
+}
+
 fn colormap(code: u32, t: f32) -> [f32; 3] {
     match code {
         1 => [
@@ -212,8 +218,13 @@ pub(crate) fn shade(
     let cont = p.pixel_voxel(x, y);
     if let Some(vox) = p.inside(cont) {
         let (lo, hi) = (p.window[0], p.window[1]);
-        let t = clamp01((sample(cont, vox) - lo) / (hi - lo).max(1e-20));
-        c = colormap(p.size[2], t);
+        let v = sample(cont, vox);
+        if p.size[2] == 2 {
+            c = unpack_rgb(v);
+        } else {
+            let t = clamp01((v - lo) / (hi - lo).max(1e-20));
+            c = colormap(p.size[2], t);
+        }
         if p.dims[3] != 0 {
             let l = label(vox);
             // Outlines: only where a pixel's neighbour (left, right, up,
@@ -254,4 +265,13 @@ pub(crate) fn shade(
     }
     let q = |v: f32| (clamp01(v) * 255.0 + 0.5).floor() as u32;
     q(c[0]) | q(c[1]) << 8 | q(c[2]) << 16 | 255 << 24
+}
+
+#[cfg(test)]
+mod rgb_tests {
+    #[test]
+    fn a_packed_colour_unpacks_to_its_channels() {
+        assert_eq!(super::unpack_rgb(0xFF8000 as f32), [1.0, 128.0 / 255.0, 0.0]);
+        assert_eq!(super::unpack_rgb(-3.0), [0.0; 3]);
+    }
 }

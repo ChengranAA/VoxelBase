@@ -18,6 +18,9 @@ fn removed(p: vec3f, at: vec4f, away: vec4f, n: vec4f) -> bool {
     if mode == 3u {
         return dot(d, n.xyz) > 0.0;
     }
+    if mode == 4u {
+        return (dot(d, d) < n.w * n.w) != (away.w > 0.5);
+    }
     return false;
 }
 
@@ -258,7 +261,7 @@ struct RayU {
     view: vec4f,
     // cy, t0, step, n
     view2: vec4f,
-    // mode (1 MIP, 2 GLASS), window lo, window hi, level
+    // mode (1 MIP, 2 GLASS), window lo, window hi, GLASS from
     params: vec4f,
     inv0: vec4f,
     inv1: vec4f,
@@ -269,9 +272,19 @@ struct RayU {
     cut_away: vec4f,
     cut_n: vec4f,
     bg: vec4f,
+    // GLASS colours from FROM to TO (centre.w 1: in use)
+    colors: array<vec4f, 16>,
 }
 
 @group(0) @binding(0) var<uniform> R: RayU;
+
+// The GLASS ramp's colour at `t` in 0..=1, as Stops::at on the CPU.
+fn ramp_at(t: f32) -> vec3f {
+    let f = clamp(t, 0.0, 1.0) * 15.0;
+    let i = min(u32(floor(f)), 14u);
+    let w = f - f32(i);
+    return round(R.colors[i].xyz * (1.0 - w) + R.colors[i + 1u].xyz * w);
+}
 @group(0) @binding(1) var<storage, read> grid: array<f32>;
 @group(0) @binding(2) var<storage, read> layer: array<u32>;
 
@@ -359,9 +372,9 @@ fn fs_ray(@builtin(position) pos: vec4f) -> RayOut {
     } else {
         var acc = vec3f(0.0);
         var al = 0.0;
-        let level = R.params.w;
-        let s0 = level * 0.5;
-        let s1 = level * 1.5;
+        // FROM and TO (bg.w carries TO).
+        let s0 = R.params.w;
+        let s1 = R.bg.w;
         for (var k = 0u; k < n; k++) {
             let t = t0 + (f32(k) + 0.5) * step;
             let p = o + f * t;
@@ -375,8 +388,13 @@ fn fs_ray(@builtin(position) pos: vec4f) -> RayOut {
                 c = vec3f(sm.l.xyz);
                 a = 0.35;
             } else {
-                a = clamp((sm.v - s0) / max(s1 - s0, 1e-6), 0.0, 1.0) * 0.035;
-                c = vec3f(clamp((sm.v - lo) / span, 0.0, 1.0) * 255.0);
+                let u = clamp((sm.v - s0) / max(s1 - s0, 1e-6), 0.0, 1.0);
+                a = u * 0.035;
+                if R.centre.w > 0.5 {
+                    c = ramp_at(u);
+                } else {
+                    c = vec3f(clamp((sm.v - lo) / span, 0.0, 1.0) * 255.0);
+                }
             }
             if a <= 0.0 {
                 continue;

@@ -728,6 +728,8 @@ struct VoxelBase {
     /// The six sides offered under the 3D strip's word (board Look3D
     /// 07 C): where it opened.
     sides_menu: Option<(f32, f32)>,
+    /// The 3D strip's ⋯ list open, where.
+    export_3d_menu: Option<(f32, f32)>,
     /// The dot strip under the pointer and its dot (board Look3D 01 A).
     scrub_hover: Option<(SharedString, usize)>,
     /// The hovered strip's swell (the brush scale's hover).
@@ -788,6 +790,8 @@ struct VoxelBase {
     cortex_present: std::cell::RefCell<Option<((Option<PathBuf>, usize), std::rc::Rc<Vec<(u16, u64)>>)>>,
     /// IN 3D: the segmentation's labels folded under its head.
     seg_folded: bool,
+    /// IN 3D's LEVELS group folded.
+    levels_folded: bool,
     compact: compact::Compact,
     /// The workspace ⇄ compact screen fold.
     fold: transition::Fold,
@@ -1545,9 +1549,25 @@ impl VoxelBase {
         (self.viewer.seg.undo_depth(), self.viewer.seg.redo_depth()) != self.saved_at
             || self.viewer.seg.undo_tip() != self.saved_tip
             || self.viewer.seg.table != self.saved_table
+            || self.viewer.surface_rois_dirty() > 0
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
+        // Surface regions go to the subject's own voxelbase/ folder, never
+        // FreeSurfer's label/ (board I3DConflicts 21, §7.52).
+        if self.viewer.surface_rois_dirty() > 0 {
+            match self.viewer.save_surface_rois() {
+                Ok(n) => {
+                    let word = self.tr("区域已保存", "Regions saved");
+                    self.show_toast(format!("{word} · {n}"), true, cx);
+                }
+                Err(e) => {
+                    let prefix = self.tr("保存失败", "Save failed");
+                    self.show_toast(format!("{prefix}: {e}"), false, cx);
+                    return;
+                }
+            }
+        }
         // Meshes alone: no segmentation to write (board MeshAlone).
         if self.viewer.mesh_only {
             return;
@@ -1682,6 +1702,14 @@ impl VoxelBase {
                 self.workspace_menu_hover = None;
                 self.nav.guard = None;
                 self.nav.pending_layers = None;
+                return true;
+            }
+            return false;
+        }
+        if self.export_3d_menu.is_some() {
+            if e.keystroke.key == "escape" {
+                self.export_3d_menu = None;
+                cx.notify();
                 return true;
             }
             return false;
@@ -1995,6 +2023,7 @@ impl VoxelBase {
                 v.colormap = match v.colormap {
                     Colormap::Gray => Colormap::Hot,
                     Colormap::Hot => Colormap::Gray,
+                    Colormap::Rgb => Colormap::Rgb,
                 }
             }
             (_, _, "t" | "tab") => v.edit.tool = v.edit.tool.next(),
@@ -3553,6 +3582,64 @@ impl VoxelBase {
                     ),
             );
         }
+        // KIND: how the file is read; when the guess is wrong (an integer
+        // probability map read as labels, labels read as an image) it is
+        // changed here (board I3DOutIn 08).
+        if !self.viewer.mesh_only && self.session.is_none() && let Some(path) = self.image_path.clone() {
+            let as_labels = self.labels_path.as_deref() == Some(path.as_path());
+            let as_rgb = !as_labels && self.viewer.colormap == Colormap::Rgb;
+            let word = |id: &'static str, w: &'static str, on: bool| {
+                ui::probe_button(div(), id)
+                    .id(id)
+                    .px(px(6.0))
+                    .py(px(1.0))
+                    .rounded(px(3.0))
+                    .cursor_pointer()
+                    .child(ui::mono(w, 10.0))
+                    .when(on, |d| d.bg(c(TEXT)).text_color(c(INK)))
+                    .when(!on, |d| d.text_color(c(TEXT_4)).hover(|s| s.text_color(c(TEXT))))
+            };
+            let p2 = path.clone();
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(ui::mono("KIND", 10.0).w(px(74.0)).flex_none().text_color(c(TEXT_4)))
+                    .child(word("file-kind-image", "IMAGE", !as_labels && !as_rgb).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            if this.viewer.colormap == Colormap::Rgb {
+                                this.viewer.colormap = Colormap::Gray;
+                                this.changed(cx);
+                            }
+                            if this.labels_path.as_deref() == this.image_path.as_deref() {
+                                this.use_labels(nav::SegChoice::Empty);
+                                this.changed(cx);
+                            }
+                        },
+                    )))
+                    .child(word("file-kind-labels", "LABELS", as_labels).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            if this.viewer.colormap == Colormap::Rgb {
+                                this.viewer.colormap = Colormap::Gray;
+                            }
+                            this.use_labels(nav::SegChoice::File(p2.clone()));
+                            this.changed(cx);
+                        },
+                    )))
+                    // RGB: each value a packed colour (an RGB24 file, or
+                    // one read wrong), board I3DOutIn 08.
+                    .child(word("file-kind-rgb", "RGB", as_rgb).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            if this.labels_path.as_deref() == this.image_path.as_deref() {
+                                this.use_labels(nav::SegChoice::Empty);
+                            }
+                            this.viewer.colormap = Colormap::Rgb;
+                            this.changed(cx);
+                        },
+                    ))),
+            );
+        }
         if let Some(issue) = &info.issue {
             rows = rows.child(
                 div()
@@ -3959,8 +4046,85 @@ impl VoxelBase {
             .filter(|m| m.placed())
             .map(|m| m.file_name())
             .collect();
-        let files = has_seg as usize + meshes.len();
+        // LEVELS: the image's own surfaces, one row a level, beside the
+        // segmentation and the meshes (board I3DStructures 01 A).
+        let levels = if v.draw_3d() == vb_app::volume3d::Draw::Surface {
+            v.levels_3d()
+        } else {
+            Vec::new()
+        };
+        let has_levels = !levels.is_empty();
+        let files = has_seg as usize + has_levels as usize + meshes.len();
         let mut rows = div().flex().flex_col().gap(px(1.0));
+        if has_levels {
+            let open = !self.levels_folded;
+            let all = levels.iter().any(|l| l.shown);
+            let n = levels.len();
+            rows = rows.child(self.in3d_row(
+                "in3d-levels".into(),
+                Some(open),
+                None,
+                0xD6D8D8,
+                all,
+                (
+                    div().font_family(ui::MONO).text_size(px(10.0)).child("LEVELS"),
+                    "LEVELS".into(),
+                    ui::need_plain("LEVELS", ui::MONO, 10.0),
+                ),
+                None,
+                true,
+                0.0,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.levels_folded = !this.levels_folded;
+                    cx.notify();
+                }),
+                Self::act(cx, move |v| {
+                    let ls = v.levels_3d();
+                    let to = !ls.iter().any(|l| l.shown);
+                    for (i, l) in ls.iter().enumerate() {
+                        if l.shown != to {
+                            v.toggle_level_3d(i);
+                        }
+                    }
+                }),
+                move |v, o| {
+                    for i in 0..n {
+                        v.set_level_opacity_3d(i, o.unwrap_or(1.0));
+                    }
+                },
+                cx,
+            ));
+            if open {
+                let fmt = |l: f32| if l.abs() >= 100.0 { format!("{l:.0}") } else { format!("{l:.2}") };
+                for (i, l) in levels.iter().enumerate() {
+                    let name = fmt(l.level);
+                    rows = rows.child(self.in3d_row(
+                        SharedString::from(format!("in3d-level-{i}")),
+                        None,
+                        None,
+                        rgb(l.color),
+                        l.shown,
+                        (
+                            div().font_family(ui::MONO).text_size(px(10.0)).child(name.clone()),
+                            name.clone().into(),
+                            ui::need_plain(name, ui::MONO, 10.0),
+                        ),
+                        l.shown.then_some(l.opacity),
+                        false,
+                        12.0,
+                        |_, _, _| {},
+                        Self::act(cx, move |v| v.toggle_level_3d(i)),
+                        move |v, o| {
+                            if !v.levels_3d().get(i).is_some_and(|l| l.shown) {
+                                v.toggle_level_3d(i);
+                            }
+                            v.set_level_opacity_3d(i, o.unwrap_or(1.0));
+                        },
+                        cx,
+                    ));
+                }
+            }
+        }
         if has_seg {
             let open = !self.seg_folded;
             let shown = !solo.seg_hidden;
@@ -4505,7 +4669,10 @@ impl VoxelBase {
                     })),
             )
             // Meshes alone have nothing to save (board MeshAlone).
-            .when(!self.viewer.mesh_only, |d| d.child(self.save_button(cx)))
+            .when(
+                !self.viewer.mesh_only || self.viewer.surface_rois_dirty() > 0,
+                |d| d.child(self.save_button(cx)),
+            )
     }
 
     fn rail(&self, cx: &mut Context<Self>) -> Div {
@@ -4773,6 +4940,78 @@ impl VoxelBase {
                             ),
                     ),
             ))
+            // In 3D the brush paints a skin under the surface or the
+            // whole ball (board I3DDraw3D 09 A); only while 3D is open.
+            .when(v.surface.shown && matches!(e.tool, Tool::Paint(_)), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(ui::caption(self.tr("3D 深度", "3D depth")))
+                        .child(
+                            ui::segmented()
+                                .child(
+                                    ui::segment("brush-3d-skin", "SKIN", e.skin_3d)
+                                        .on_click(Self::act(cx, |v| v.edit.skin_3d = true)),
+                                )
+                                .child(
+                                    ui::segment("brush-3d-ball", "BALL", !e.skin_3d)
+                                        .on_click(Self::act(cx, |v| v.edit.skin_3d = false)),
+                                ),
+                        ),
+                )
+            })
+            // The lasso in 3D: the first structure seen, or everything
+            // through to the back (board I3DDraw3D 09 B).
+            .when(v.surface.shown && e.tool == Tool::Lasso && !v.mesh_only, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(ui::caption(self.tr("3D 穿过", "3D through")))
+                        .child(
+                            ui::segmented()
+                                .child(
+                                    ui::segment("lasso-3d-first", "FIRST", !e.through_all)
+                                        .on_click(Self::act(cx, |v| v.edit.through_all = false)),
+                                )
+                                .child(
+                                    ui::segment("lasso-3d-all", "ALL", e.through_all)
+                                        .on_click(Self::act(cx, |v| v.edit.through_all = true)),
+                                ),
+                        ),
+                )
+            })
+            // A surface region chosen: how its dotted edge moves (board
+            // I3DConflicts 4 and 16). PEN = only while drawing.
+            .when(v.surface_rois.current.is_some() && v.surface.shown, |d| {
+                use vb_app::surface_roi::RoiMotion;
+                let m = v.surface_rois.motion;
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(ui::caption(self.tr("区域动效", "motion")))
+                        .child(
+                            ui::segmented()
+                                .child(
+                                    ui::segment("roi-motion-off", "OFF", m == RoiMotion::Off)
+                                        .on_click(Self::act(cx, |v| v.surface_rois.motion = RoiMotion::Off)),
+                                )
+                                .child(
+                                    ui::segment("roi-motion-pen", "PEN", m == RoiMotion::Pen)
+                                        .on_click(Self::act(cx, |v| v.surface_rois.motion = RoiMotion::Pen)),
+                                )
+                                .child(
+                                    ui::segment("roi-motion-on", "ON", m == RoiMotion::On)
+                                        .on_click(Self::act(cx, |v| v.surface_rois.motion = RoiMotion::On)),
+                                ),
+                        ),
+                )
+            })
             .when(show(Opt::Label), |d| d.child(
                 div()
                     .flex()
@@ -6704,6 +6943,14 @@ impl VoxelBase {
             // 3D: one word, the side it is seen from; a click offers the
             // six (board Look3D 07 C). It stays at rest.
             let from = three_d.then(|| {
+                // FLAT is a map: it says so, and which hemisphere.
+                if self.viewer.on_flat() {
+                    return match self.viewer.hemi() {
+                        vb_app::source3d::Hemi::Lh => self.tr("展平 · LH", "FLAT · LH"),
+                        vb_app::source3d::Hemi::Rh => self.tr("展平 · RH", "FLAT · RH"),
+                        vb_app::source3d::Hemi::Both => self.tr("展平", "FLAT"),
+                    };
+                }
                 let (zh, en) = vb_app::solo3d::Side::nearest(&self.viewer.surface.camera).words();
                 self.tr(zh, en)
             });
@@ -6802,6 +7049,7 @@ impl VoxelBase {
                     )
                 })
                 .when(show_from, |d| d.children(from.map(|w| self.view3d_from(w, cx))))
+                .when(show_from && from.is_some() && active, |d| d.child(self.view3d_more(cx)))
                 .child(div().flex_1())
                 .when(active && plane.is_some(), |d| d.children(self.pointer_chip(cx)))
                 .when(show_scale, |d| {
@@ -6925,6 +7173,7 @@ impl VoxelBase {
         out.extend(self.minimaps_overlay(layout, cx));
         out.extend(self.drop_zone_overlay());
         out.extend(self.subjects_captions(layout, cx));
+        out.extend(self.shape_captions(layout));
         out
     }
 
@@ -7528,6 +7777,15 @@ impl Render for VoxelBase {
         }
         // The 3D camera on its way to a new view.
         if self.viewer.step_camera_glide() {
+            window.request_animation_frame();
+        }
+        // The SURFACE strip on its way to another shape.
+        if self.viewer.step_surface_glide() {
+            window.request_animation_frame();
+        }
+        // Regions march and breathe while they move (board I3DRoiMotion).
+        self.viewer.surface_rois.reduced = self.motion.reduced;
+        if self.viewer.rois_moving() {
             window.request_animation_frame();
         }
         if self.tab_run.is_some_and(|r| r.done()) {
@@ -8212,6 +8470,7 @@ impl Render for VoxelBase {
             .children(self.their_menu_panel(cx))
             .children(self.recent_menu_panel(cx))
             .children(self.sides_menu_panel(cx))
+            .children(self.export_3d_panel(cx))
             .children(self.save_more_card(&layout, cx))
             .children(self.drafts_card(&layout, cx))
             .children(self.leave_sheet(cx))
@@ -9349,6 +9608,7 @@ fn main() -> ExitCode {
                             brush_scale_drag: None,
                             light_drag: None,
                             sides_menu: None,
+                            export_3d_menu: None,
                             scrub_hover: None,
                             scrub_dot: ui::DotHover::default(),
                             scrub_drag: None,
@@ -9382,6 +9642,7 @@ fn main() -> ExitCode {
                             cortex_for: None,
                             cortex_present: Default::default(),
                             seg_folded: false,
+                            levels_folded: false,
                             compact: compact::Compact::default(),
                             fold: transition::Fold::default(),
                             warming_start_backend: false,

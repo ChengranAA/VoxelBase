@@ -117,8 +117,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let n = vec3<f32>(p.dims.xyz);
     if all(vox >= vec3(0.0)) && all(vox < n) {
         let v = vec3<u32>(vox);
-        let t = clamp((sample(cont, v) - p.window.x) / max(p.window.y - p.window.x, 1e-20), 0.0, 1.0);
-        c = colormap(p.size.z, t);
+        let sv = sample(cont, v);
+        if p.size.z == 2u {
+            // A packed RGB24 value, as unpack_rgb in shade.rs.
+            let k = u32(max(sv, 0.0));
+            c = vec3<f32>(f32((k >> 16u) & 255u), f32((k >> 8u) & 255u), f32(k & 255u)) / 255.0;
+        } else {
+            let t = clamp((sv - p.window.x) / max(p.window.y - p.window.x, 1e-20), 0.0, 1.0);
+            c = colormap(p.size.z, t);
+        }
         if p.dims.w != 0u {
             let l = label_at(v);
             // Outlines: only where a neighbouring pixel is another label.

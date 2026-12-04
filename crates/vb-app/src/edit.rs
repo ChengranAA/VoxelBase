@@ -110,7 +110,16 @@ pub struct EditSettings {
     /// Only paint voxels whose intensity lies in this range (erasing is
     /// not restricted).
     pub intensity: Option<(f32, f32)>,
+    /// In 3D the brush paints only a skin under the surface (DEPTH SKIN,
+    /// board I3DDraw3D 09 A), else the whole ball.
+    pub skin_3d: bool,
+    /// The lasso in 3D reaches through everything inside it (THROUGH ALL,
+    /// board I3DDraw3D 09 B), else only the first structure seen.
+    pub through_all: bool,
 }
+
+/// How deep SKIN reaches under the surface, mm.
+pub const SKIN_MM: f64 = 2.0;
 
 impl Default for EditSettings {
     fn default() -> Self {
@@ -125,6 +134,8 @@ impl Default for EditSettings {
             shrink_fill: rim::GM,
             fill_limit_3d: FILL_LIMIT_3D,
             intensity: None,
+            skin_3d: true,
+            through_all: false,
         }
     }
 }
@@ -204,6 +215,10 @@ pub(crate) struct Stroke {
     plane: Plane,
     pub(crate) pending: HashMap<Voxel, u16>,
     last: [f64; 3],
+    /// Drawn in 3D on a surface (board I3DDraw3D 09 A): the unit
+    /// direction towards the eye. The brush is a ball there; SKIN keeps
+    /// the layer just under the surface.
+    toward: Option<[f64; 3]>,
 }
 
 impl Viewer {
@@ -216,9 +231,39 @@ impl Viewer {
             plane,
             pending: HashMap::new(),
             last: w,
+            toward: None,
         });
         self.dab(w);
         true
+    }
+
+    /// Begin a brush stroke on a 3D surface at world `w`, `toward` the eye
+    /// (board I3DDraw3D 09 A): into the current segmentation and label,
+    /// one undo with the slices'.
+    pub fn stroke_begin_3d(&mut self, w: [f64; 3], toward: [f64; 3]) -> bool {
+        if !matches!(self.edit.tool, Tool::Paint(_)) {
+            return false;
+        }
+        self.cancel_stroke();
+        self.stroke = Some(Stroke {
+            plane: Plane::Axial,
+            pending: HashMap::new(),
+            last: w,
+            toward: Some(toward),
+        });
+        // The crosshair follows the brush; the slices turn there.
+        self.cursor = w;
+        self.dab(w)
+    }
+
+    /// Carry a 3D stroke on to `w`.
+    pub fn stroke_extend_3d(&mut self, w: [f64; 3], toward: [f64; 3]) -> bool {
+        match &mut self.stroke {
+            Some(s) if s.toward.is_some() => s.toward = Some(toward),
+            _ => return false,
+        }
+        self.cursor = w;
+        self.sweep(w)
     }
 
     pub(crate) fn stroke_extend(&mut self, layout: &Layout, x: f64, y: f64) -> bool {
@@ -267,6 +312,7 @@ impl Viewer {
         let mut writes: Vec<_> = stroke.pending.into_iter().collect();
         writes.sort_unstable_by_key(|(v, _)| (v[2], v[1], v[0]));
         let op = self.seg.commit(writes);
+        self.surface_rois.seg_painted = Some(std::time::Instant::now());
         self.outbox.push(op.clone());
         Some(op)
     }
@@ -297,6 +343,7 @@ impl Viewer {
         }
         let bricks: Vec<BrickCoord> = writes.iter().map(|(v, _)| BrickCoord::of(*v)).collect();
         let op = self.seg.commit(writes);
+        self.surface_rois.seg_painted = Some(std::time::Instant::now());
         self.mark_dirty(bricks);
         self.outbox.push(op.clone());
         (Some(op), left)
@@ -316,6 +363,11 @@ impl Viewer {
 
     pub fn undo(&mut self) -> bool {
         self.cancel_stroke();
+        // A region drawn on a surface after the last stroke comes back
+        // first (board I3DFlatmap 02).
+        if self.roi_undo_first() {
+            return self.undo_surface_roi();
+        }
         match self.seg.undo() {
             Some(op) => {
                 self.note_revert(&op, false);
@@ -328,6 +380,9 @@ impl Viewer {
 
     pub fn redo(&mut self) -> bool {
         self.cancel_stroke();
+        if self.roi_redo_first() {
+            return self.redo_surface_roi();
+        }
         match self.seg.redo() {
             Some(op) => {
                 self.note_revert(&op, true);
@@ -387,6 +442,7 @@ impl Viewer {
             plane,
             pending: HashMap::new(),
             last: from,
+            toward: None,
         });
         self.dab(from);
         self.sweep(w);
@@ -533,6 +589,20 @@ impl Viewer {
         // paints exactly the voxels visible in the pane.
         let n = self.plane_normal(stroke.plane);
         let on_slice = |v: Voxel| self.on_plane(n, w, v);
+        // In 3D: the whole ball, or (SKIN) the voxels at most SKIN_MM
+        // under the surface point, measured towards the eye.
+        let toward = stroke.toward;
+        let affine = self.image.affine();
+        let in_skin = |v: Voxel| {
+            let Some(t) = toward else { return true };
+            if !e.skin_3d {
+                return true;
+            }
+            let p = affine.apply([f64::from(v[0]), f64::from(v[1]), f64::from(v[2])]);
+            let d = dot([p[0] - w[0], p[1] - w[1], p[2] - w[2]], t);
+            (-SKIN_MM..=0.5).contains(&d)
+        };
+        let three_d = e.three_d || toward.is_some();
         if e.intensity.is_some() {
             vb_core::prefetch_around(&*self.image, writes.iter().map(|&(v, _)| v));
         }
@@ -548,7 +618,8 @@ impl Viewer {
                     && (l == 0
                         || e.intensity
                             .is_none_or(|(lo, hi)| (lo..=hi).contains(&self.image.value(v))))
-                    && (e.three_d || on_slice(v))
+                    && (three_d || on_slice(v))
+                    && in_skin(v)
             })
             .collect();
 

@@ -184,7 +184,7 @@ impl VoxelBase {
                 ShellCmd::ResetSurface => v.surface.reset_camera(),
                 ShellCmd::Draw3d(d) => v.set_draw_3d(d),
                 ShellCmd::Cut3d(k) => v.set_cut_3d(k),
-                ShellCmd::Level3dAuto => v.nudge_level_3d(0),
+                ShellCmd::Level3dAuto => v.levels_auto_3d(),
                 ShellCmd::LookFrom(side) => {
                     let reduced = self.motion.reduced;
                     self.viewer.look_from(side, reduced);
@@ -212,6 +212,7 @@ impl VoxelBase {
                     v.colormap = match v.colormap {
                         Colormap::Gray => Colormap::Hot,
                         Colormap::Hot => Colormap::Gray,
+                        Colormap::Rgb => Colormap::Rgb,
                     }
                 }
                 ShellCmd::ToggleLayerMethod => {
@@ -230,6 +231,24 @@ impl VoxelBase {
                 ShellCmd::InstaCorrRun => return self.next_corr_run(cx),
                 ShellCmd::Pointer => return self.pointer_toggle(None, cx),
                 ShellCmd::CopyRegion => return self.copy_region(cx),
+                ShellCmd::ExportMesh(format) => return self.export_mesh(format, cx),
+                ShellCmd::ExportVdb => return self.export_vdb(cx),
+                ShellCmd::Level3dAdd => {
+                    v.add_level_3d();
+                }
+                ShellCmd::RoiFromRegion | ShellCmd::RoiFromCluster => {
+                    let r = if matches!(cmd, Cmd::Shell(ShellCmd::RoiFromRegion)) {
+                        v.roi_from_region()
+                    } else {
+                        v.roi_from_cluster()
+                    };
+                    let (text, ok) = match r {
+                        Ok(name) => (format!("{} · {name}", self.tr("新 ROI", "New ROI")), true),
+                        Err(e) => (e, false),
+                    };
+                    self.show_toast(text, ok, cx);
+                    return self.changed(cx);
+                }
                 ShellCmd::ToggleCompute => return self.toggle_compute(cx),
                 ShellCmd::ImportCommand => return self.compute_import_from_palette(cx),
                 ShellCmd::ZoomIn => v.zoom_by(1.25),

@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-12-03（补 PROC 的缺口，§7.50），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-12-04（3D 改进三批已实现并补齐，§7.54），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -1332,3 +1332,62 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - **计算窗口里放不下的字都淡出**（2026-12-03，用户：“所有后边没有显示完全的都没有模糊……不用 hover，因为打开就能看见全部了”）：用已有的 `ui::cut`（尾巴淡进底色、没有提示框）。用在：对象行的文件名、工具行的命令名和说明、RUNS 行、运行日志的几行（淡进 well 的底色）、数据块左边的键、PROC 选项的名字。已 build 和 clippy，未跑 lint，未在 App 里看过，已提交（7ccbae5）。
 - **菜单里“删除计算环境”不再出界**（2026-12-03，用户截图“text overflow”）：大小从名字后面挪到行尾（暗一级，和“图谱 › 0”的个数一样），名字放不下时尾巴淡出。已 build 和 clippy，未跑 lint，未在 App 里看过，未提交。
 - **没打开影像时不再拿合成体模占位**（2026-12-03，用户截图：idle 时标题栏写着“合成 MP2RAGE 体模 · 0.80 mm · 96×96×80”；用户：“可以不占位”）：新增 `vb_app::open::empty()`（一块 2×2×2 的空体积、没有分割），起始页背后、文件夹 idle（`enter_idle`）、卸下打开的文件（`browse_unload`）、回起始页都用它；体模只在 `--phantom`（GUI 与渲染测试）时载入。idle 时标题栏只写文件夹名，不显示网格。已 build、clippy，`cargo test --workspace` 已过，未在应用里看，未提交。
+
+### 7.54 3D 改进（画板 I3D*，2026-12-04；用户“就按推荐吧”定稿；三批已实现并补齐，未提交）
+
+用户 2026-12-04：从 BioxelNodes（Blender 体数据插件）找 3D 的灵感，另画一张画布（不和设计画布混）；之后加“在 3D 里画”，主要是 **flatmap**：在展平的皮层上画 ROI，看它在 PIAL / WHITE / INFL / SPHERE 之间怎么变；表面可单独用，也可挂进影像的图层，挂进时切片也显示 ROI；ROI 和统计图要分得开（“我们的优势是动效”）；表面的 parcellation；最后“综合成一张图，考虑合理的工作流程”，再“解决和原来的 UI 的冲突”。
+
+- 画板：I3DOverview（按工作流程的一张图：影像 / 表面两条路线 × 打开、看形状、切开、叠数据、画 ROI、对照、带走）、**I3DConflicts（23 条和现有界面的冲突，已有的说了算；和其余画板有出入时以它为准）**、I3DMain、I3DStructures（01–02）、I3DColorBy（03–04）、I3DCutLook（05–06）、I3DOutIn（07–08）、I3DDraw3D（09）、I3DFlatmap（10）、I3DRoiMotion（11）、I3DParc（12）。展示副本在单独的画布 https://claude.ai/artifact/6gYEfDhQtQqUdFLhP13EcD （没有发布到主设计画布）。
+- 定稿（各节按推荐）：01 A 多个 LEVEL（= IN 3D 里 IMAGE 组下的行）；02 A CLEAN MIN；03 A COLOR 跟图层（只对 IMAGE 来源）；04 B GLASS FROM / TO；05 A + B CUT SPHERE + BY 一个标签；06 A + B LOOK SHADED / LINE / DOTS；07 导出 GLB / OBJ / STL / VDB；08 导入细节；09 A 3D 笔刷（贴表面的球，DEPTH SKIN / BALL）+ 套索工具在 3D 里也能用；10 flatmap 全按推荐；11 A + B ROI 走动点线 + 圈外呼吸；12 .annot 进 ATLAS 组。
+- 冲突的结论（详见 I3DConflicts）：
+  - **SURFACE** 一行原地变成五档点阵条 PIAL · WHITE · INFL · SPHERE · FLAT（按形状排；默认仍 PIAL；laid.json 按名字读，旧文件不坏）；点字 = 滑过去 2 拍（新动效卡 `surface.morph`），拖 = 停在中间；没有 patch 时 FLAT 空心，点它 = PROC 后台 mris_flatten。FLAT 档时 CUT、LIGHT 收起，标题条写“FLAT · LH”。
+  - **COLOR**（FS 来源）只管底色：CURV / THICK / ANNOT，去掉 STAT。ANNOT = 图谱颜色填色。
+  - **不加卡、不加修饰键**：笔刷半径用笔卡那条（在 white 上量 mm）；擦除 = 笔卡选“擦除”；3D 套索 = 已有的套索工具；⌥ 在表面上就是脑区指针（§7.48）；去掉“空格 + 拖”。⌘K 多两条：“把这个区做成 ROI”“把这个团块做成 ROI”。
+  - 拿着笔刷 / 套索在 3D 里：从表面起拖 = 画，从背景起拖 = 转（表面占满画面时转不了，用户接受）；刀的圈和针不出现。FLAT 像一张切片：左点 = 十字线到那个顶点，右拖平移，滚轮缩放，不转。
+  - **ROI 行**保留“x.label → lh”的样子（改写成半球，不写某个形态），眼睛前加色块；选中时行下出 **收进 CAPT**（统计团块有多少在 ROI 里）/ **过阈 ABOVE**（ROI 里有多少过阈），避开看法 COVERAGE 的名字。行尾 FILL / LINE 管切片上怎么画（FILL = white 与 pial 之间的皮层带；只挂一个表面时 FILL 灰掉）。
+  - **颜色与动效**：ROI 不再画白（白只给指针正指着的）；ROI 颜色避开当前色带（正负 HOT 时取绿、紫）。ROI 轮廓是点线：MOTION（TOOL 页，选中表面 ROI 时）OFF / **PEN（默认，只在画时动）** / ON；走 = 每拍一个点距，圈外呼吸 = 每 4 拍压暗到 62% 再回来；只有选中的 ROI 动；截图、导出出静止点线；UI lint 固定 OFF；系统减少动态 = OFF。
+  - **规则表加两条例外**：形态滑动、ROI 动效（“影像上不放动画”之外，和 view3d.glide 同类，用户触发；滚轮或按下直接到终点）。
+  - .annot 进 LAYERS 的 ATLAS 组（签“本被试 · FS”），眼睛 = 白细边；切片上不另画（ATLAS 已经画）。五种形态并排用已有的并排格。ROI 保存按 §7.52，存到我们自己的地方，不改 FreeSurfer 的 `label/`。
+- 实现顺序（第一批 = 表面路线打通）：① SURFACE 点阵条与形态插值（顶点一一对应，GPU 上按 t 混两套位置）② FLAT（读 patch，没有就 PROC）与 FLAT 的切片式输入 ③ 表面 ROI 的笔刷 / 套索 / 擦除、撤销、存 .label ④ ROI 点线、MOTION、CAPT / ABOVE ⑤ .annot 进 ATLAS 组、⌘K 两条 ⑥ 切片上的 ROI FILL / LINE；再做影像路线的 01、02、09。第二批 03–06，第三批 07、08。
+- **实现情况**（用户 2026-12-04 /goal“直接完成三批就行了”；`cargo test --workspace`、clippy 通过；未在 App 里看过；未提交——提交被自动模式拦下）：
+  - 第一批 · 表面路线：
+    - `morph.rs`：五档 `Stop`；形态插值在 CPU 上按 t 混位置（不是 GPU），每档以 pial / white 为中心对齐，SPHERE 放大到折叠半径的 1.15 倍。
+    - FLAT：读 FreeSurfer patch（`?h.*.patch.flat`），没有就把 sphere 绕外侧极点做 Lambert 等面积投影（**没有接 PROC 的 mris_flatten**）。
+    - FLAT 的输入：左点 / 拖 = 十字线（`Grip::Point`）。
+    - 3D 卡 SURFACE 行是点阵条（`surface_strip`）：点字 = 滑过去（动效卡 `surface.morph`，2 拍），双击回 PIAL；FLAT 时 CUT / LIGHT 等收起，标题条写“展平 · LH”。
+    - `surface_roi.rs`：
+      - 绘制：笔刷 / 套索 / 擦除画到半球的 white（没有就 pial）上；撤销和分割共用 ⌘Z（按时间先后）。
+      - 保存：⌘S 存到 `<被试>/voxelbase/lh.roiN.label`，未保存算进红点。
+      - 颜色：`ROI_COLORS` 绿紫系。
+      - 动效：点线走 + 圈外呼吸（动效卡 `roi.march`、`roi.breathe`）；MOTION OFF / PEN / ON 在笔卡里，只在选中表面 ROI 时出现。
+      - ROI 行：“x → lh”、色块、红点；选中时行下出收进 / 过阈 + FILL / LINE。
+      - 切片：FILL 填 white–pial 之间的皮层带（三棱柱截面的凸包），LINE 画 white、pial 的交线（`draw_surface_rois`）。
+      - .annot 进 ATLAS 组（“本被试 · FS”），眼睛 = 表面上的浅色边界。
+      - ⌘K 两条：“把这个区做成 ROI”“把这个团块做成 ROI”。
+      - FS 的 COLOR 去掉 STAT。
+  - 第一批 · 影像路线：
+    - 01：LEVEL 最多四层，每层一行（色块 = 进出 3D、点阵条、双击：第一层回自动 / 其余拿掉）+“+ 加一层”；加第二层时外层 30%。⌘K“3D：加一层”“3D：层回到自动”。各层记进 laid.json。
+    - 02：CLEAN OFF / MIN（对数点阵条 10–10⁵，默认 200）/ LARGEST，6 连通。
+    - 09：拿笔刷从表面起按下 = 画进分割（`stroke_begin_3d`，同一个撤销栈，十字线跟着笔走）；笔卡多“3D 深度”SKIN（表面下 2 mm）/ BALL。
+  - 第二批：
+    - 03：SURFACE 的 COLOR 行 GRAY / LABEL / 各图层名。
+    - 04：GLASS 时 FROM / TO 两条（GPU 和 CPU 都改了，TO 借 `bg.w` 传）；GLASS 的 COLOR 行 GRAY / INFERNO / VIRIDIS（色带 16 个色标经 uniform 传上显卡，`volume3d::Ramp`；GPU 与 CPU 逐像素一致），随文件记进 laid.json（`glass_map`）。
+    - 05：CUT 第五档 SPHERE（RADIUS 2–120 mm 对数、KEEP OUTSIDE / INSIDE，球面上画切片）；BY ALL / 当前标签（把网格里标签外的体素压成背景）。
+    - 06：LIGHT 下 LOOK SHADED / LINE / DOTS（`look3d.rs`，CPU 后处理）。
+  - 第三批：
+    - 07：⌘K“导出表面 · GLB / OBJ / STL”（`mesh_export.rs`，每个标签 / 层 / 网格一个对象，切掉的不导出，写到保存的地方）；⌘K“导出体积 · VDB”（`vdb.rs`，自己写的 OpenVDB 写出器：一个 `density` float 网格、5-4-3 树、不压缩；内容 = 3D 网格按 GLASS FROM / TO 归一到 0–1，刀切掉的为 0；已用 OpenVDB 10 的 pyopenvdb 读回核对体素数、数值和变换）。3D 标题条方位词后多一个 ⋯（只在当前窗格）：导出表面 GLB / OBJ / STL、导出体积 VDB、各形态并排。
+    - 08：
+      - 0 帧的 DICOM 序列不再列出；
+      - FILE 页多一行 KIND IMAGE / LABELS（LABELS = 把这个文件当分割读）；
+      - 3D 标题条的方位词悬停写“3D · 128×128×… 网格”。
+  - 补齐（同一天，第二轮）：
+    - 01：每个 LEVEL 行尾一个透明度读数（点一下 100 → 70 → 50 → 30 → 15 → 100）；IN 3D 多一组 LEVELS（组头 = 全部进出 / 统一透明度，每层一行：色块、数值、点阵透明度）。
+    - 09 A：拿笔刷悬停在 3D 表面上时，指针处一圈点贴着表面（远处的表面和背景上的点不画，`draw_brush_ring_3d`）；Viewer 多 `hover_3d`。
+    - 09 B：拿套索从分割表面起拖 = 3D 套索（`Grip::SegLasso`，`lasso_seg_3d`）：圈里沿视线，FIRST 只动看得见的那个标签、每条视线只到它断开为止，ALL 穿到底；擦除时改成 0，否则改成当前标签（只改已有标签的体素）；刀切掉的不动；同一个撤销栈。笔卡多一行“3D 穿过”FIRST / ALL（只在 3D 打开、拿套索时）。3D 里画套索时圈线可见（表面 ROI 的套索也用这条线）。拖的时候圈里将被改的分割表面先压暗。
+    - ⌥ 指针在 3D 表面上：指针下的表面点（换回影像空间）去问图谱，名字牌和区的白边照旧（`world_under_3d`）。用的是体积图谱（如 aparc+aseg），**不读 .annot 的区名**。
+    - 各形态并排：3D 标题条 ⋯ 里“各形态并排”，3D 窗格按形态分格（宽时一行，否则两行），同一个相机一起转，每格以自己的中心对齐，FLAT 从上看；格子左上角写形态名（`shape_tiles`、`shapes_image`）。没有走 subjects 的并排格（那套绑在文件块上）；只画，格子里不能点。
+  - 偏离 / 没做：
+    - FLAT 没有 patch 时**不接 PROC 的 mris_flatten**：PROC 是 ffs 流水线，mris_flatten 本身也要先有切好的 patch；现在用 sphere 的 Lambert 投影顶上。
+    - **RGB 的 KIND 只到切片**：NIfTI RGB24（datatype 128）读成每体素一个打包颜色 `r<<16|g<<8|b`，切片多一种 RGB 色图（CPU `shade.rs` 和 GPU `slice.wgsl` 同一套），打开时按文件头自动选上；FILE 页 KIND 改成 IMAGE / LABELS / RGB 三档。限制：粗层级是 2×2×2 平均，会把颜色混坏，所以 RGB 强制用第 0 层（大图慢一些）；3D（玻璃、等值面、raymarch）不认 RGB，仍按打包值当灰度；窗宽窗位对 RGB 无效。
+    - 形态插值在 CPU 上（不是 GPU 按 t 混）。
+    - UI lint（Xvfb，quick，中英）24 个全过。动效测试：fold、transitions 过；notice、cadence、leave、revert.flash 的轨迹多出 `fill-touch.p`（指针在 Xvfb 里的起始位置不同）。在原始提交上跑同一个测试也一样失败，所以是环境原因，不是这次的改动；golden 没有改。

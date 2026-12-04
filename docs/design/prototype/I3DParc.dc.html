@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>表面的 parcellation</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.view{position:relative;background:#040404;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden}
+.edge{fill:none;stroke:#409CFF;stroke-width:2.6;stroke-linecap:round;stroke-dasharray:0 7}
+.halo{fill:none;stroke:#040404;stroke-width:6;stroke-linecap:round;stroke-dasharray:0 7}
+.march{animation:march .625s linear infinite}
+@keyframes march{to{stroke-dashoffset:-7}}
+.spot{opacity:0;animation:spot 2.5s ease-in-out infinite}
+@keyframes spot{0%,100%{opacity:0}50%{opacity:.62}}
+.fill{opacity:0;animation:fill 2.5s ease-in-out infinite}
+@keyframes fill{0%,100%{opacity:0}50%{opacity:.5}}
+.sw{width:10px;height:10px;border-radius:2px;flex:none}
+@media (prefers-reduced-motion:reduce){.march,.spot,.fill{animation:none}}
+.tag{position:absolute;transform:translate(-50%,-50%);font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.06em;color:#040404;background:#F4F4F4;padding:2px 6px;border-radius:3px;white-space:nowrap}
+</style>
+</helmet>
+<div style="width:1440px;min-height:1640px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">12 · 表面的 PARCELLATION</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">脑区只画边界，名字按需出现</h1>
+  <p class="note" style="max-width:920px;font-size:13px">读 FreeSurfer 的 <b>.annot</b>（aparc、a2009s，以及 HCP-MMP1、Schaefer 这类图谱）。和 11 一样按通道分：<b>统计图用颜色填满，ROI 用会走的点线，parcellation 用静止的细实线</b>，红点只给十字线和笔尖。三层同时开着也各说各的。</p>
+</header>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">A · 推荐 · 三层同时开 · aparc + zstat1 + roi1</span>
+    <div class="view" style="width:600px;height:400px"><img src="assets/i3d-parca.png" alt="展平的左半球：灰色细线是脑区边界，红黄团块是统计图，蓝色点线是走动的 ROI；指针所在的 precentral 边界亮成白色，标着名字" style="display:block;width:600px;height:400px"><svg viewBox="0 0 600 400" width="600" height="400" style="position:absolute;left:0;top:0"><path class="halo march" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/><path class="edge march" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/></svg><span class="tag" style="left:299px;top:150px">precentral</span></div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px;flex:1">
+    <div class="card rec">
+      <span class="cap">A · 推荐</span>
+      <b style="font-weight:500">边界：1 px 静止浅灰线</b>
+      <p class="note">不用图谱自带的颜色，把颜色留给统计图。形态之间滑动时边界跟着顶点走：FLAT 上平铺，PIAL 上折进沟里。</p>
+      <p class="note">悬停一个脑区，它的边界亮成白色，指针旁出现名字（白底小签，只在悬停时）。</p>
+    </div>
+    <div class="card" style="gap:6px;padding:14px">
+      <span class="cap">悬停读数 · precentral</span>
+      <div class="vrow"><span class="vrk">AREA</span><span class="num" style="font-size:14px">2814</span><span class="cap">MM²</span></div>
+      <div class="vrow"><span class="vrk">THICK</span><span class="num" style="font-size:14px">2.61</span><span class="cap">MM</span></div>
+      <div class="vrow"><span class="vrk">zstat1</span><span class="num" style="font-size:14px">3.4</span><span class="cap">MEAN</span><span class="num" style="font-size:14px">6.2</span><span class="cap">PEAK</span></div>
+    </div>
+    <div class="card" style="gap:6px;padding:14px">
+      <span class="cap">LAYERS · 表面行下面</span>
+      <div class="vrow"><span class="sw" style="background:#9B9D9D"></span><span style="flex:1">lh.white</span><span class="cap">SURFACE</span></div>
+      <div class="vrow" style="padding-left:18px"><span style="flex:1">PARC</span><span class="vseg on">aparc ▾</span><span class="vseg">EDGE</span></div>
+      <div class="vrow" style="padding-left:18px"><span class="sw" style="background:#409CFF"></span><span style="flex:1">roi1</span><span class="cap">precentral 56% · postcentral 30%</span></div>
+      <p class="note">同一个表面可挂几套图谱，下拉换当前一套。EDGE / FILL / HOVER 是 A / B / C 三档，默认 EDGE。</p>
+    </div>
+  </div>
+</section>
+
+<section style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px">
+  <div style="display:flex;gap:16px;align-items:flex-start">
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <span class="cap">B · FILL · 没开统计图时</span>
+      <div class="view" style="width:360px;height:240px"><img src="assets/i3d-parcb.png" alt="按 aparc 颜色表填色的展平半球，脑区之间暗线分隔" style="display:block;width:360px;height:240px"><svg viewBox="0 0 600 400" width="360" height="240" style="position:absolute;left:0;top:0"></svg></div>
+    </div>
+    <div class="card" style="flex:1"><span class="cap">B</span><b style="font-weight:500">填图谱自带的颜色</b><p class="note">只有 parcellation 时按 .annot 的颜色表填，熟悉 Freeview 的人一看就懂；颜色压在曲率明暗上，沟回仍可见。</p><p class="note"><b>打开任何统计图层，自动退回 EDGE</b>，颜色让给统计图，不用手动切。</p></div>
+  </div>
+  <div style="display:flex;gap:16px;align-items:flex-start">
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <span class="cap">C · HOVER · 最安静</span>
+      <div class="view" style="width:360px;height:240px"><img src="assets/i3d-parcc.png" alt="只有曲率的展平半球，指针下的 precentral 一块边界是白线、略微提亮" style="display:block;width:360px;height:240px"><svg viewBox="0 0 600 400" width="360" height="240" style="position:absolute;left:0;top:0"></svg><span class="tag" style="left:179px;top:90px">precentral</span></div>
+    </div>
+    <div class="card" style="flex:1"><span class="cap">C</span><b style="font-weight:500">平时不显示，悬停才出现</b><p class="note">只有指针下的那个脑区画边界、略提亮、出名字。适合偶尔查“这是哪个区”。</p></div>
+  </div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">和画 ROI 的配合</span>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+    <div class="card rec"><span class="cap">推荐</span><b style="font-weight:500">⌥ 点脑区 → ROI</b><p class="note">拿着笔刷时 ⌥ 点一个脑区，整块变成新 ROI（名字沿用脑区名），再用笔刷加减。和“⌥ 点统计团块 → ROI”同一个手势：点在超阈值的团块上取团块，点在别处取脑区。</p></div>
+    <div class="card rec"><span class="cap">推荐</span><b style="font-weight:500">ROI 成分</b><p class="note">ROI 行悬停时显示它落在哪几个区：<b>precentral 56% · postcentral 30% · caudalmiddlefrontal 8%</b>。和 COVER / IN 放在一起，导出表里也有。</p></div>
+    <div class="card"><span class="cap">可选</span><b style="font-weight:500">⌘ 笔刷不越界</b><p class="note">拿着笔刷按住 ⌘，只涂起笔那个脑区，碰到边界就停，方便沿解剖边界画。松开 ⌘ 照常。</p></div>
+  </div>
+</section>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+  <div class="card"><span class="cap">读哪些</span><p class="note">.annot（带颜色表）；也读 .label 目录当作一套图谱；GIfTI 的 .label.gii 第二批。顶点数和表面对不上时，行里写明，不硬画。</p></div>
+  <div class="card"><span class="cap">切片上</span><p class="note">挂在影像图层里时，切片上不再画 parcellation：影像本身的 aparc+aseg 分割已经在显示同一件事，画两遍就重复了。</p></div>
+  <div class="card"><span class="cap">截图和导出</span><p class="note">截图按当前档出（EDGE 出细线，FILL 出填色），悬停的白边和名字签不进截图。</p></div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1640}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

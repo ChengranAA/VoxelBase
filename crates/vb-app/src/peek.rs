@@ -34,6 +34,7 @@ fn data_type(t: vb_core::nifti::DataType) -> &'static str {
         U32 => "UINT32",
         F32 => "FLOAT32",
         F64 => "FLOAT64",
+        Rgb24 => "RGB24",
     }
 }
 

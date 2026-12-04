@@ -13,6 +13,9 @@ pub enum Plane {
 pub enum Colormap {
     Gray,
     Hot,
+    /// The value is a packed colour, `r << 16 | g << 8 | b` (an RGB24
+    /// image); the window does not apply.
+    Rgb,
 }
 
 impl Colormap {
@@ -20,6 +23,7 @@ impl Colormap {
         match self {
             Self::Gray => 0,
             Self::Hot => 1,
+            Self::Rgb => 2,
         }
     }
 }

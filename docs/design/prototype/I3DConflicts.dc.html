@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>和现有界面的冲突</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.view{position:relative;background:#040404;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden}
+.edge{fill:none;stroke:#409CFF;stroke-width:2.6;stroke-linecap:round;stroke-dasharray:0 7}
+.halo{fill:none;stroke:#040404;stroke-width:6;stroke-linecap:round;stroke-dasharray:0 7}
+.march{animation:march .625s linear infinite}
+@keyframes march{to{stroke-dashoffset:-7}}
+.spot{opacity:0;animation:spot 2.5s ease-in-out infinite}
+@keyframes spot{0%,100%{opacity:0}50%{opacity:.62}}
+.fill{opacity:0;animation:fill 2.5s ease-in-out infinite}
+@keyframes fill{0%,100%{opacity:0}50%{opacity:.5}}
+.sw{width:10px;height:10px;border-radius:2px;flex:none}
+@media (prefers-reduced-motion:reduce){.march,.spot,.fill{animation:none}}
+.grid{display:grid;grid-template-columns:120px repeat(7,minmax(0,1fr));gap:10px}
+.lane{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D;padding-top:10px}
+.cell{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10);min-height:40px}
+.cell.empty{background:transparent;border:1px dashed rgba(255,255,255,.08)}
+.it{display:flex;gap:8px;align-items:baseline;font-size:12px;line-height:1.5;color:#D6D8D8}
+.it .n{font-family:'Doto',monospace;font-weight:700;font-size:13px;color:#F4F4F4;width:20px;flex:none}
+.it.p1 .n::after{content:'●';color:#C8102E;font-size:6px;vertical-align:top;margin-left:1px}
+.th{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;border:1px solid rgba(255,255,255,.08);display:block}
+.stepH{display:flex;flex-direction:column;gap:4px;padding:4px 2px}
+.stepH .num{font-size:26px;line-height:1}
+.ch{display:flex;align-items:center;gap:10px;font-size:12px;color:#D6D8D8}
+table.c{border-collapse:collapse;width:100%;font-size:12px;line-height:1.6;color:#D6D8D8}
+table.c td,table.c th{border-top:1px solid rgba(255,255,255,.08);padding:9px 12px;text-align:left;vertical-align:top}
+table.c th{font-family:'Geist Mono',monospace;font-weight:400;font-size:10px;letter-spacing:.08em;color:#9B9D9D}
+table.c td.n{font-family:'Doto',monospace;font-weight:700;font-size:14px;color:#F4F4F4;width:28px}
+table.c td.old{color:#B1B3B3;width:300px}
+table.c td.new{color:#B1B3B3;width:280px}
+table.c td.fix b,table.c td b{color:#F4F4F4;font-weight:500}
+table.c tr.g td{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D;padding-top:22px;border-top:none}
+.ref{font-family:'Geist Mono',monospace;font-size:10px;color:#858787}
+.drop{color:#858787;text-decoration:line-through}
+</style>
+</helmet>
+<div style="width:1600px;min-height:2100px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:32px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">和现有界面的冲突 · 对照 HANDOFF §7.27–§7.52</span>
+  <h1 style="margin:0;font-size:36px;font-weight:500">已经有的说了算，新设计让路</h1>
+  <p class="note" style="max-width:1200px;font-size:13px">逐条对过仓库里已经实现的 3D、表面、LAYERS、指针和保存。原则：<b>能放进已有的行就不加行，能用已有的手势就不加手势，同一件事只说一次</b>。结果：新增的卡 0 张、修饰键 0 个，⌘K 多 2 条；只有 SURFACE 一行从一排字变成点阵条。</p>
+</header>
+
+<table class="c">
+  <tr><th></th><th>现在已经有（以它为准）</th><th>12 张画板里的设计</th><th>改成</th></tr>
+  <tr class="g"><td colspan="4">A · 控件放在哪</td></tr><tr><td class="n">1</td><td class="old">§7.44 FS 来源下 SURFACE 一行：WHITE / PIAL / INFL / SPHERE，一次一个，默认 PIAL</td><td class="new">10 另起一条五档 SURFACE 点阵条</td><td class="fix"><b>就在这一行原地改成点阵条</b>，不另起。顺序按形状改成 PIAL · WHITE · INFL · SPHERE · FLAT，默认仍 PIAL。点字 = 滑过去（2 拍，新动效卡 surface.morph），拖 = 停在中间。没有 patch 时 FLAT 空心，点它 = PROC 后台展平。</td></tr><tr><td class="n">2</td><td class="old">§7.44 FS 下 COLOR：CURV / THICK / STAT / ANNOT</td><td class="new">03 COLOR 跟图层；12 B 用图谱颜色填</td><td class="fix">统计图在表面上已经是图层（§7.44 SurfaceData），所以 <b>COLOR 只管底色：CURV / THICK / ANNOT</b>，去掉 STAT（统计图行的眼睛管）。ANNOT 就是 12 的 FILL，不另设。03 的“跟图层”只用于 IMAGE 来源的等值面，同一行名、按来源给选项。</td></tr><tr><td class="n">3</td><td class="old">05 · 3D 卡的 CUT、LIGHT、LOOK、标题条“从左看”</td><td class="new">FLAT 是平面</td><td class="fix">FLAT 档时这几行收起（行只在相关时出现），标题条的词换成 <b>FLAT · LH</b>，FIT 照旧。</td></tr><tr><td class="n">4</td><td class="old">笔卡已有半径条（0.2–30 mm，对数）</td><td class="new">我画的 FLAT 卡：BRUSH、MOTION</td><td class="fix"><b>不加 FLAT 卡。</b>半径就用笔卡那条（同一个 mm，在 white 上量）；MOTION 放进 TOOL 页，只在选中表面 ROI 时出现。</td></tr><tr><td class="n">5</td><td class="old">§7.48 LAYERS 的 ATLAS 组：只读、白细边、从不填色、眼睛默认空心</td><td class="new">12 在表面行下另开 PARC 行，三档 EDGE / FILL / HOVER</td><td class="fix"><b>.annot 进 ATLAS 组</b>，空间签写“本被试 · FS”，眼睛 = 边界。不另开 PARC 行，三档取消：EDGE = ATLAS 眼睛，FILL = COLOR ANNOT，HOVER = ⌥ 指针。</td></tr><tr><td class="n">6</td><td class="old">§7.44 ROI 行“lh.x.label → lh.pial”、眼睛、白色轮廓</td><td class="new">ROI 行带色块、收进 / 过阈两个数</td><td class="fix">保留行的样子，<b>眼睛前加色块</b>（ROI 有自己的颜色）；两个数只在选中这行时出现在行下，像图层的阈值条。“→ lh.pial”改成 <b>“→ lh”</b>：五种形态共用顶点，ROI 不属于某一个形态。</td></tr><tr class="g"><td colspan="4">B · 手势</td></tr><tr><td class="n">7</td><td class="old">⌥ 已有意思：切片里 ⌥ = 脑区指针（§7.48），3D 里 ⌥ 点 = 标签透明度 0（§7.39），“⌥ = 标签”（§7.38）</td><td class="new">09 / 10 用 ⌥ 擦；12 用 ⌥ 点脑区变 ROI</td><td class="fix"><b>撤掉这两种 ⌥。</b>擦 = 笔卡里选“擦除”，和切片一样。变 ROI = ⌘K <b>“把这个区做成 ROI”</b>、<b>“把这个团块做成 ROI”</b>，和已有的“把这个区复制到我的分割”成对。表面上的 ⌥ 就是指针：名字牌 + 区的白边。</td></tr><tr><td class="n">8</td><td class="old">§7.48 名字要按 ⌥ 才出，⌥⌥ 常开</td><td class="new">12 悬停就出名字</td><td class="fix"><b>跟指针走</b>：不按 ⌥ 不出名字。</td></tr><tr><td class="n">9</td><td class="old">§7.38 新增键 0 个；3D 左拖 = 绕十字线转</td><td class="new">09 空格 + 拖 = 转</td><td class="fix"><b>去掉空格。</b>拿着笔刷时：从表面起拖 = 画，从背景起拖 = 转。</td></tr><tr><td class="n">10</td><td class="old">已有套索工具（GUI 套索测试）；⇧ 的意思是“倾斜平面”（⇧ 右拖）</td><td class="new">09 B ⇧ 左拖 = 3D 套索</td><td class="fix"><b>不占 ⇧。</b>3D 套索就是工具栏里已有的套索工具，拿起它时在 3D 里也能用；THROUGH 放在套索的 TOOL 页。</td></tr><tr><td class="n">11</td><td class="old">§7.39 CUT = PLANE 时十字线附近出圈和针</td><td class="new">09 笔刷落在十字线附近</td><td class="fix">拿着笔刷 / 套索时刀的把手不出现；⇧ 右拖照旧能斜刀。</td></tr><tr><td class="n">12</td><td class="old">3D 左拖 = 转；§7.44 在 INFL / SPHERE 上点一下，十字线去 white 上同一顶点</td><td class="new">10 FLAT 里相机锁定</td><td class="fix"><b>FLAT 像一张切片</b>：左点 = 十字线到那个顶点，右拖平移，滚轮缩放，不转。拿笔刷左拖 = 画。</td></tr><tr class="g"><td colspan="4">C · 颜色与动效</td></tr><tr><td class="n">13</td><td class="old">§7.44 ROI 画白色轮廓；§7.48 白边 = 指针指着的区</td><td class="new">11 ROI 用自己的颜色</td><td class="fix">ROI 不再用白；<b>白只给“正指着的”</b>（指针的区、悬停的行）。</td></tr><tr><td class="n">14</td><td class="old">§7.44 表面统计是正负 HOT，负值是蓝</td><td class="new">11 ROI 默认蓝 #409CFF</td><td class="fix">ROI 颜色避开当前色带：有正负 HOT 时从<b>绿、紫</b>里取；没有统计图层时可以用蓝。</td></tr><tr><td class="n">15</td><td class="old">§7.27 看法 COVERAGE（功能像覆盖）</td><td class="new">11 COVER / IN</td><td class="fix">改名，免得撞上：<b>收进 CAPT</b>（统计团块有多少在 ROI 里）、<b>过阈 ABOVE</b>（ROI 里有多少过阈值）。</td></tr><tr><td class="n">16</td><td class="old">§7.2 静止的界面；UI lint 靠窗口静止才不出新帧</td><td class="new">11 点线一直走、圈外呼吸</td><td class="fix">默认 <b>PEN</b>：只在拿着笔刷画的时候动，放下就静止。ON 由用户自己选；lint 里固定 OFF；系统“减少动态效果”= OFF。</td></tr><tr><td class="n">17</td><td class="old">“影像上不放动画”；view3d.glide 是用户触发的例外</td><td class="new">10 形态滑动</td><td class="fix"><b>归到 glide 一类</b>：用户触发、2 拍、有动效卡；滚轮或按下直接到终点（§7.38 规则）。写进规则表作第二条例外，ROI 动效是第三条。</td></tr><tr class="g"><td colspan="4">D · 切片、并排、保存</td></tr><tr><td class="n">18</td><td class="old">§7.44 分割行尾已有 FILL / LINE</td><td class="new">10 · 04 切片上自动选：皮层带填色或交线</td><td class="fix"><b>不自动选</b>：ROI 行尾也是 FILL / LINE，和分割行一样；只挂一个表面时 FILL 灰掉。</td></tr><tr><td class="n">19</td><td class="old">§7.48 ATLAS 组的白细边已画在切片上</td><td class="new">12 切片上画 parcellation</td><td class="fix">已经有了，不另画。</td></tr><tr><td class="n">20</td><td class="old">已有并排格（多被试、布局条）</td><td class="new">10 ⌘K 五种形态并排</td><td class="fix"><b>用已有的并排格</b>，五格同一相机；⌘K 只是入口。</td></tr><tr><td class="n">21</td><td class="old">§7.52 保存跟着文件走：未保存 = 文件行红点 + 保存键角上一点，黄只给保存</td><td class="new">10 ROI 存 .label</td><td class="fix">同一套规则。存到我们自己的地方，<b>不改 FreeSurfer 的 label/</b>。</td></tr><tr class="g"><td colspan="4">E · 影像路线</td></tr><tr><td class="n">22</td><td class="old">§7.39 IN 3D 按文件分组，最具体的说了算</td><td class="new">01 多个 LEVEL</td><td class="fix"><b>每个 LEVEL 是 IN 3D 里 IMAGE 组下的一行</b>（色块、条、数字），透明度同一套规则。</td></tr><tr><td class="n">23</td><td class="old">§7.46 挂层 = “由 zstat1 切”</td><td class="new">05 WITHIN 一个标签</td><td class="fix">叫法统一：CUT 下一行 <b>BY</b>（中文“由”），和 2D 的挂层同一个词。</td></tr>
+</table>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start">
+  <div class="card">
+    <span class="cap">05 · 3D 卡 · 来源 FS 时（改后）</span>
+    <div class="vrow"><span class="vrk">SOURCE</span><span class="vseg">SEG</span><span class="vseg on">FS</span><span class="vseg">IMAGE</span></div>
+    <div class="vrow"><span class="vrk">SURFACE</span>
+      <span style="display:inline-flex;flex-direction:column;gap:3px">
+        <span style="display:inline-flex;align-items:center"><span style="display:inline-block;width:91px;height:4px;background:radial-gradient(circle,#F4F4F4 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:7px;height:4px;background:radial-gradient(circle,#C8102E 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:42px;height:4px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2.0px) 0 0/7px 4px"></span></span>
+        <span style="display:inline-flex;gap:7px"><span class="cap">PIAL</span><span class="cap">WHITE</span><span class="cap">INFL</span><span class="cap" style="color:#F4F4F4">SPH</span><span class="cap">FLAT</span></span>
+      </span></div>
+    <div class="vrow"><span class="vrk">HEMI</span><span class="vseg on">LH</span><span class="vseg">RH</span><span class="vseg">BOTH</span></div>
+    <div class="vrow"><span class="vrk">COLOR</span><span class="vseg on">CURV</span><span class="vseg">THICK</span><span class="vseg">ANNOT</span></div>
+    <div class="vrow"><span class="vrk">CUT</span><span class="vseg on">OFF</span><span class="vseg">CORNER</span><span class="vseg">HALF</span><span class="vseg">PLANE</span></div>
+    <p class="note">FLAT 档时 CUT、LIGHT 收起。统计图、ROI、图谱都不在这张卡里，在 LAYERS。</p>
+  </div>
+  <div class="card">
+    <span class="cap">LAYERS（改后）</span>
+    <div class="vrow"><span class="cap" style="width:62px">UNDER</span><span style="flex:1">T1.mgz</span></div>
+    <div class="vrow"><span class="sw" style="background:linear-gradient(90deg,#3050FF,#8C0000,#FFB000)"></span><span style="flex:1">sig.mgh → lh</span><span class="cap">&gt; 2.0</span></div>
+    <div class="vrow"><span class="sw" style="background:#5BC873"></span><span style="flex:1">roi1.label → lh</span><span class="vseg on">FILL</span><span class="vseg">LINE</span></div>
+    <div class="vrow" style="padding-left:18px"><span class="cap">收进 CAPT</span><span class="num" style="font-size:13px">59%</span><span class="cap" style="margin-left:10px">过阈 ABOVE</span><span class="num" style="font-size:13px">51%</span></div>
+    <div class="vrow"><span class="sw" style="background:#B07CE8"></span><span style="flex:1">roi2.label → lh</span><span class="vseg on">FILL</span><span class="vseg">LINE</span></div>
+    <span class="cap" style="margin-top:8px">ATLAS · 只读</span>
+    <div class="vrow"><span class="sw" style="border:1px dashed #9B9D9D;background:transparent"></span><span style="flex:1">lh.aparc.annot</span><span class="cap">本被试 · FS</span></div>
+    <div class="vrow"><span class="sw" style="border:1px dashed #9B9D9D;background:transparent"></span><span style="flex:1">aparc+aseg.mgz</span><span class="cap">本被试 · FS</span></div>
+  </div>
+  <div class="card">
+    <span class="cap">⌘K 只多两条</span>
+    <p class="note"><b>把这个区做成 ROI</b>：十字线（或 ⌥ 指着）所在的脑区，在表面上变成新 ROI。</p>
+    <p class="note"><b>把这个团块做成 ROI</b>：十字线所在的过阈团块。</p>
+    <p class="note">原有的“把这个区复制到我的分割”不变（体积）。“五种形态并排”是并排格的一个入口，不算新命令。</p>
+    <span class="cap" style="margin-top:6px">TOOL 页（笔刷 / 套索）只在选中表面 ROI 时多一行</span>
+    <div class="vrow"><span class="vrk">MOTION</span><span class="vseg">OFF</span><span class="vseg on">PEN</span><span class="vseg">ON</span></div>
+  </div>
+</section>
+
+<section class="card">
+  <span class="cap">还要你定（剩下的）</span>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+    <p class="note"><b>17</b>：形态滑动、ROI 动效写进规则表，作为“影像上不放动画”的第二、第三条例外，可以吗？</p>
+    <p class="note"><b>9</b>：拿着笔刷时“从背景起拖才转”，在表面占满画面时会转不了。可以接受，还是拿笔刷时右拖改成转、平移交给滚轮按下？</p>
+    <p class="note"><b>1</b>：SURFACE 的顺序从 WHITE 在前改成 PIAL 在前（按形状），会影响已经习惯的人和 laid.json 的旧值（读的时候按名字，不按位置，所以旧文件不坏）。</p>
+  </div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1600,"height":2100}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

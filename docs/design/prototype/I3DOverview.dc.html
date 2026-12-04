@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>3D 改进 · 一张图</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.view{position:relative;background:#040404;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden}
+.edge{fill:none;stroke:#409CFF;stroke-width:2.6;stroke-linecap:round;stroke-dasharray:0 7}
+.halo{fill:none;stroke:#040404;stroke-width:6;stroke-linecap:round;stroke-dasharray:0 7}
+.march{animation:march .625s linear infinite}
+@keyframes march{to{stroke-dashoffset:-7}}
+.spot{opacity:0;animation:spot 2.5s ease-in-out infinite}
+@keyframes spot{0%,100%{opacity:0}50%{opacity:.62}}
+.fill{opacity:0;animation:fill 2.5s ease-in-out infinite}
+@keyframes fill{0%,100%{opacity:0}50%{opacity:.5}}
+.sw{width:10px;height:10px;border-radius:2px;flex:none}
+@media (prefers-reduced-motion:reduce){.march,.spot,.fill{animation:none}}
+.grid{display:grid;grid-template-columns:120px repeat(7,minmax(0,1fr));gap:10px}
+.lane{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D;padding-top:10px}
+.cell{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10);min-height:40px}
+.cell.empty{background:transparent;border:1px dashed rgba(255,255,255,.08)}
+.it{display:flex;gap:8px;align-items:baseline;font-size:12px;line-height:1.5;color:#D6D8D8}
+.it .n{font-family:'Doto',monospace;font-weight:700;font-size:13px;color:#F4F4F4;width:20px;flex:none}
+.it.p1 .n::after{content:'●';color:#C8102E;font-size:6px;vertical-align:top;margin-left:1px}
+.th{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;border:1px solid rgba(255,255,255,.08);display:block}
+.stepH{display:flex;flex-direction:column;gap:4px;padding:4px 2px}
+.stepH .num{font-size:26px;line-height:1}
+.ch{display:flex;align-items:center;gap:10px;font-size:12px;color:#D6D8D8}
+</style>
+</helmet>
+<div style="width:2240px;min-height:1700px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:32px">
+
+<header style="display:flex;gap:48px;align-items:flex-end">
+  <div style="flex:1;display:flex;flex-direction:column;gap:10px">
+    <span class="cap">3D IMPROVEMENT · 一张图</span>
+    <h1 style="margin:0;font-size:40px;font-weight:500">按做事的顺序，把 01–12 排成一条路</h1>
+    <p class="note" style="max-width:1100px;font-size:14px">两条路线：<b>影像路线</b>从一张 MRI / CT 出发，看形状、切开、画分割；<b>表面路线</b>从 FreeSurfer 被试出发，在 flatmap 上画 ROI，在各种形态之间对照。两条在“切开、叠数据、带走”处共用同一套控件；表面挂进影像的图层时，两条合成一条。每一步都放进已有的行和手势里，T0 不变；和现有界面怎么对上，见右边“和现有界面的冲突”。</p>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end"><span class="cap">待确认 · 未进仓库</span><span class="cap">2026-12-04</span></div>
+</header>
+
+<section class="grid">
+  <div></div><div class="stepH"><span class="num">1</span><b style="font-weight:500;font-size:15px">打开</b><span class="cap">OPEN</span></div><div class="stepH"><span class="num">2</span><b style="font-weight:500;font-size:15px">看形状</b><span class="cap">SHAPE</span></div><div class="stepH"><span class="num">3</span><b style="font-weight:500;font-size:15px">切开</b><span class="cap">CUT</span></div><div class="stepH"><span class="num">4</span><b style="font-weight:500;font-size:15px">叠数据</b><span class="cap">OVERLAY</span></div><div class="stepH"><span class="num">5</span><b style="font-weight:500;font-size:15px">画 ROI</b><span class="cap">DRAW</span></div><div class="stepH"><span class="num">6</span><b style="font-weight:500;font-size:15px">对照</b><span class="cap">COMPARE</span></div><div class="stepH"><span class="num">7</span><b style="font-weight:500;font-size:15px">带走</b><span class="cap">OUT</span></div>
+  <div class="lane">影像路线<br>VOLUME</div><div class="cell"><div class="it"><span class="n">08</span><span>导入时说清：DICOM 序列、读错的类型在哪改、3D 网格多大</span></div></div><div class="cell"><img class="th" src="assets/i3d-head.png" alt="头部多层结构"><div class="it p1"><span class="n">01</span><span>一张图剪出多层：皮肤半透、骨头实心（多个 LEVEL）</span></div><div class="it p1"><span class="n">02</span><span>CLEAN 去掉小于 N 体素的碎块</span></div><div class="it"><span class="n">04</span><span>GLASS 用 FROM / TO 两条 + 色带</span></div></div><div class="cell"><img class="th" src="assets/i3d-bite.png" alt="球形切开"><div class="it"><span class="n">05</span><span>CUT 多一档 SPHERE，球心是十字线；KEEP 反选</span></div><div class="it"><span class="n">05</span><span>WITHIN 一个标签：只画标签里的</span></div></div><div class="cell"><img class="th" src="assets/i3d-brain.png" alt="按统计图上色"><div class="it"><span class="n">03</span><span>COLOR 跟图层：等值面取图层的色带与阈值；DEPTH 往里取</span></div></div><div class="cell"><img class="th" src="assets/i3d-brush.png" alt="3D 笔刷"><div class="it p1"><span class="n">09</span><span>拿着笔刷，3D 也能涂（贴表面的球）；套索工具也能用在 3D</span></div></div><div class="cell"><img class="th" src="assets/i3d-line.png" alt="线描"><div class="it"><span class="n">06</span><span>LOOK：SHADED / LINE / DOTS，讲结构用 LINE</span></div></div><div class="cell"><div class="it"><span class="n">07</span><span>表面出 GLB / OBJ / STL，体积出 VDB</span></div></div>
+  <div class="lane">表面路线<br>SURFACE</div><div class="cell"><div class="it p1"><span class="n">10</span><span>读 FreeSurfer 被试：white / pial / infl / sphere、patch；没有 flat 就后台 mris_flatten（PROC）</span></div><div class="it p1"><span class="n">10</span><span>表面可单独用，也可挂进影像的图层</span></div></div><div class="cell empty"></div><div class="cell"><div class="it"><span class="n">05</span><span>同一套 CUT 对表面也有效</span></div></div><div class="cell"><img class="th" src="assets/i3d-parca.png" alt="脑区边界、统计图和 ROI 三层"><div class="it p1"><span class="n">12</span><span>.annot 进 ATLAS 组：只画静止细边界，⌥ 出名字</span></div><div class="it"><span class="n">03</span><span>统计图叠在表面上，仍是颜色填满</span></div></div><div class="cell"><div style="position:relative"><img class="th" src="assets/i3d-flatstat.png" alt="flat 上画 ROI"><svg viewBox="0 0 600 400" style="position:absolute;left:0;top:0;width:100%;aspect-ratio:4/3"><path class="halo march" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z" style="stroke-width:9"/><path class="edge march" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z" style="stroke-width:4.5;stroke-dasharray:0 11"/></svg></div><div class="it p1"><span class="n">10</span><span>在 FLAT 上画：笔刷、套索、擦除都是已有工具；FLAT 像一张切片</span></div><div class="it p1"><span class="n">12</span><span>⌘K 把脑区或统计团块做成 ROI，再修</span></div><div class="it p1"><span class="n">11</span><span>画的时候 ROI 是会走的点线、圈外呼吸；收进 / 过阈随画随变</span></div></div><div class="cell"><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px"><img class="th" src="assets/i3d-pial.png" alt="pial"><img class="th" src="assets/i3d-infl.png" alt="inflated"><img class="th" src="assets/i3d-sphere.png" alt="sphere"><img class="th" src="assets/i3d-ribbon.png" alt="切片上的 ROI"></div><div class="it p1"><span class="n">10</span><span>SURFACE 五档点阵条 PIAL·WHITE·INFL·SPHERE·FLAT，拖着变形，点档滑 2 拍</span></div><div class="it p1"><span class="n">10</span><span>挂在影像里：切片上皮层带填 ROI</span></div></div><div class="cell"><div class="it p1"><span class="n">10</span><span>ROI 存 .label；ROI → 分割（有影像时）</span></div><div class="it"><span class="n">12</span><span>导出表：收进 / 过阈 / 成分 / 统计</span></div></div>
+  <div class="lane">控件在哪</div><div class="cap" style="padding:4px 2px">影像：文件 · PROC</div><div class="cap" style="padding:4px 2px">05 · 3D 卡</div><div class="cap" style="padding:4px 2px">05 · 3D 卡</div><div class="cap" style="padding:4px 2px">05 · 3D 卡 · LAYERS</div><div class="cap" style="padding:4px 2px">笔刷卡 · FLAT 卡 · LAYERS</div><div class="cap" style="padding:4px 2px">05 · 3D 卡 · ⌘K 并排</div><div class="cap" style="padding:4px 2px">保存（黄）· ⌘K</div>
+</section>
+
+<section style="display:grid;grid-template-columns:1.1fr 1fr 1fr 1fr;gap:16px;align-items:start">
+  <div class="card">
+    <span class="cap">一个典型的下午 · 表面路线</span>
+    <p class="note"><b>1</b> 拖进被试目录 → lh 的五种表面、aparc、patch 一起进来，FLAT 没有就在 PROC 里后台展平。</p>
+    <p class="note"><b>2</b> 拖进 zstat1 → 表面上叠成颜色；ATLAS 里的 aparc 画细边界。</p>
+    <p class="note"><b>3</b> 切到 FLAT，拿起笔刷：⌥ 指着 precentral，⌘K“把这个区做成 ROI”得到 roi1，笔刷补上团块漏掉的一角。边线在走，圈外呼吸，收进从 41% 涨到 59%。</p>
+    <p class="note"><b>4</b> 放下笔刷，拖 SURFACE 条从 FLAT 到 PIAL，看 roi1 折进中央沟；⌘K 五种并排截一张图。</p>
+    <p class="note"><b>5</b> 把 T1 拖进来，表面挂进它的图层：切片上皮层带显示 roi1。存 .label，需要时 ROI → 分割。</p>
+  </div>
+  <div class="card">
+    <span class="cap">05 · 3D 卡 · 合起来的样子</span>
+    <div class="vrow"><span class="vrk">DRAW</span><span class="vseg on">SURFACE</span><span class="vseg">MIP</span><span class="vseg">GLASS</span></div>
+    <div class="vrow"><span class="vrk">LEVEL</span><span class="num" style="font-size:13px">2</span><span class="cap">层 · 在 LAYERS 里</span></div>
+    <div class="vrow"><span class="vrk">CLEAN</span><span class="vseg">OFF</span><span class="vseg on">MIN</span><span class="vseg">LARGEST</span></div>
+    <div class="vrow"><span class="vrk">COLOR</span><span class="vseg">GRAY</span><span class="vseg">LABEL</span><span class="vseg on">zstat1</span></div>
+    <div class="vrow"><span class="vrk">CUT</span><span class="vseg">CORNER</span><span class="vseg">HALF</span><span class="vseg">PLANE</span><span class="vseg on">SPHERE</span></div>
+    <div class="vrow"><span class="vrk">LOOK</span><span class="vseg on">SHADED</span><span class="vseg">LINE</span><span class="vseg">DOTS</span></div>
+    <div class="vrow"><span class="vrk">SURFACE</span><span style="display:inline-flex;gap:9px;align-items:center"><span class="cap">PIAL</span><span class="cap">WHITE</span><span class="cap">INFL</span><span class="cap">SPHERE</span><span class="cap" style="color:#F4F4F4">● FLAT</span></span><span class="cap">· 来源 FS 时</span></div>
+    <p class="note">行只在相关时出现：CUT 的 RADIUS / KEEP / WITHIN 只在选了 SPHERE 后；SURFACE 条只在有表面时；GLASS 的 FROM / TO 只在 GLASS 下。</p>
+  </div>
+  <div class="card">
+    <span class="cap">LAYERS · 表面那一组</span>
+    
+    <div class="vrow" style="padding-left:18px"><span class="sw" style="background:#5BC873"></span><span style="flex:1">roi1.label → lh</span><span class="num" style="font-size:13px">59%</span><span class="cap">收进</span></div>
+    <div class="vrow" style="padding-left:18px"><span class="sw" style="background:#B07CE8"></span><span style="flex:1">roi2.label → lh</span><span class="cap">画着</span></div>
+    <div class="vrow"><span class="sw" style="background:linear-gradient(90deg,#8C0000,#FFB000)"></span><span style="flex:1">zstat1</span><span class="cap">&gt; 3.1</span></div>
+    <span class="cap" style="margin-top:6px">ATLAS · 只读</span>
+    <div class="vrow"><span class="sw" style="border:1px dashed #9B9D9D;background:transparent"></span><span style="flex:1">lh.aparc.annot</span><span class="cap">本被试 · FS</span></div>
+    <span class="cap" style="margin-top:6px">TOOL 页（选中表面 ROI 时）</span>
+    <div class="vrow"><span class="vrk">MOTION</span><span class="vseg">OFF</span><span class="vseg on">PEN</span><span class="vseg">ON</span></div>
+  </div>
+  <div class="card">
+    <span class="cap">每样东西一条通道</span>
+    <div class="ch"><span class="sw" style="background:#9B9D9D"></span>灰：解剖（曲率、强度）</div>
+    <div class="ch"><span class="sw" style="background:linear-gradient(90deg,#8C0000,#FFB000)"></span>颜色填满：统计图、数据</div>
+    <div class="ch"><span class="sw" style="background:radial-gradient(circle,#409CFF 2px,transparent 2.4px) 0 0/5px 10px"></span>会走的点线：ROI</div>
+    <div class="ch"><span class="sw" style="border-top:1px solid #B1B3B3;height:0;margin-top:5px"></span>静止细线：脑区边界</div>
+    <div class="ch"><span class="sw" style="background:radial-gradient(circle,#C8102E 3px,transparent 3.4px)"></span>红点：十字线、笔尖</div>
+    <div class="ch"><span class="sw" style="background:#E8B500"></span>黄：只给保存</div>
+    <p class="note" style="margin-top:6px">图像像素永远不动；动的只有 ROI 叠加层和用户拖出来的相机、形态滑动。</p>
+  </div>
+</section>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec"><span class="cap"><span style="color:#C8102E">●</span> 第一批 · 表面路线打通</span><p class="note"><b>10</b> flatmap 与五档形态 · <b>11</b> ROI 动效与 COVER · <b>12</b> parcellation 边界与 ⌥ 点变 ROI · 再加影像路线最常用的 <b>01</b> 多层、<b>02</b> CLEAN、<b>09</b> 3D 笔刷。</p></div>
+  <div class="card"><span class="cap">第二批 · 看得更清楚</span><p class="note"><b>03</b> COLOR 跟图层 · <b>04</b> GLASS 色带 · <b>05</b> SPHERE 与 WITHIN · <b>06</b> LOOK。</p></div>
+  <div class="card"><span class="cap">第三批 · 进出</span><p class="note"><b>07</b> 导出给 Blender · <b>08</b> 导入细节。</p></div>
+</section>
+
+<section class="card">
+  <span class="cap">还要你定</span>
+  <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px">
+    <p class="note"><b>形态滑动和 ROI 动效</b>算“影像上不放动画”的两条写明的例外，可以吗？</p>
+    <p class="note"><b>09 · 3D 笔刷</b>：有了 flatmap 之后，还排在第一批吗？还是放到第二批？</p>
+    <p class="note"><b>空格 + 拖 = 转</b>：空格现在有没有被别的功能占用？</p>
+    <p class="note"><b>表面路线的入口</b>：拖进被试目录时自动认出 surf/、label/，还是要从菜单打开？</p>
+  </div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2240,"height":1700}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -542,6 +542,50 @@ pub const VIEW3D_GLIDE: Spec = Spec {
     trigger: "a double click on the 3D surface; R L A P S I or FIT on the 3D strip",
 };
 
+/// The SURFACE strip gliding from one shape to another (board
+/// I3DFlatmap 03 A): the vertices' positions blend; user-started, like
+/// the camera's glide, the written exception to "no motion on images".
+pub const SURFACE_MORPH: Spec = Spec {
+    id: "surface.morph",
+    role: Role::Move,
+    shape: Shape::Curve(GLIDE),
+    beats: 2.0,
+    looping: false,
+    props: "FreeSurfer surface: every vertex from its place on one shape (pial, white, inflated, sphere, flat) to the same vertex on the next",
+    interrupt: Interrupt::Finish,
+    reduced: Reduced::End,
+    trigger: "a click on a word of the SURFACE strip in the 3D card",
+};
+
+/// A chosen surface region's dotted edge marching, one dot pitch a beat
+/// (board I3DRoiMotion): the third written exception to "no motion on
+/// images", off unless asked (MOTION PEN draws, ON always).
+pub const ROI_MARCH: Spec = Spec {
+    id: "roi.march",
+    role: Role::Phrase,
+    shape: Shape::Custom("linear: one dot pitch per beat"),
+    beats: 1.0,
+    looping: true,
+    props: "the chosen region's dotted edge on the surface",
+    interrupt: Interrupt::Runs,
+    reduced: Reduced::Off,
+    trigger: "MOTION PEN with a brush or the lasso held, or MOTION ON",
+};
+
+/// Outside the chosen region dims to 62 % and back every 4 beats, so the
+/// coverage reads while drawing (board I3DRoiMotion).
+pub const ROI_BREATHE: Spec = Spec {
+    id: "roi.breathe",
+    role: Role::Phrase,
+    shape: Shape::Custom("cosine: 100 % → 62 % → 100 %"),
+    beats: 4.0,
+    looping: true,
+    props: "surface colour outside the chosen region",
+    interrupt: Interrupt::Runs,
+    reduced: Reduced::Off,
+    trigger: "as roi.march",
+};
+
 pub const CARD_NAME: Spec = Spec {
     id: "card.name",
     role: Role::Respond,
@@ -999,6 +1043,9 @@ pub const CATALOG: &[Spec] = &[
     LEAVE_SAVEALL,
     BROWSE_ASK,
     SAVE_FAIL,
+    SURFACE_MORPH,
+    ROI_MARCH,
+    ROI_BREATHE,
 ];
 
 /// The card with this id.

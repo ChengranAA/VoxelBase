@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ROI 动起来</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.view{position:relative;background:#040404;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden}
+.edge{fill:none;stroke:#409CFF;stroke-width:2.6;stroke-linecap:round;stroke-dasharray:0 7}
+.halo{fill:none;stroke:#040404;stroke-width:6;stroke-linecap:round;stroke-dasharray:0 7}
+.march{animation:march .625s linear infinite}
+@keyframes march{to{stroke-dashoffset:-7}}
+.spot{opacity:0;animation:spot 2.5s ease-in-out infinite}
+@keyframes spot{0%,100%{opacity:0}50%{opacity:.62}}
+.fill{opacity:0;animation:fill 2.5s ease-in-out infinite}
+@keyframes fill{0%,100%{opacity:0}50%{opacity:.5}}
+.sw{width:10px;height:10px;border-radius:2px;flex:none}
+@media (prefers-reduced-motion:reduce){.march,.spot,.fill{animation:none}}
+</style>
+</helmet>
+<div style="width:1440px;min-height:1500px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">11 · ROI 和统计图 · 用动效分开</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">颜色给统计图，动效给 ROI</h1>
+  <p class="note" style="max-width:900px;font-size:13px">统计图和 ROI 都要颜色，叠在一起就混。我们有动效这条别人没用的通道：统计图静止，ROI 在动，眼睛自然把两者分开，谁也不必盖住谁。动效可开可关；关掉时 ROI 是静止的点线轮廓，仍然不填色。</p>
+</header>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">推荐 · 边线走 + 圈外呼吸 · LH · FLAT · zstat1 &gt; 3.1</span>
+    <div class="view" style="width:600px;height:400px"><img src="assets/i3d-flatstat.png" alt="展平的左半球叠着红黄的统计团块；蓝色点线圈出 ROI，点沿边线走；每四拍圈外变暗一次，圈里的统计图露出来" style="display:block;width:600px;height:400px"><svg viewBox="0 0 600 400" width="600" height="400" style="position:absolute;left:0;top:0"><path class="spot" fill-rule="evenodd" fill="#040404" d="M0 0H600V400H0Z M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/><path class="halo march" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/><path class="edge march" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/></svg></div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px;flex:1">
+    <div class="card" style="gap:6px;padding:14px">
+      <span class="cap">FLAT 卡里多一行</span>
+      <div class="vrow"><span class="vrk">MOTION</span><span class="vseg">OFF</span><span class="vseg on">PEN</span><span class="vseg">ON</span></div>
+      <p class="note">PEN（默认）：拿着笔刷时才动，放下就停成静止点线。ON：一直动。OFF：永远静止。系统打开“减少动态效果”时等同 OFF。</p>
+    </div>
+    <div class="card" style="gap:8px;padding:14px">
+      <span class="cap">LAYERS · ROI 行，边画边变</span>
+      <div class="vrow"><span class="sw" style="background:#409CFF"></span><span style="flex:1">V5 · roi1</span><span class="num" style="font-size:15px">59%</span><span class="cap" style="width:46px">COVER</span><span class="num" style="font-size:15px">51%</span><span class="cap" style="width:24px">IN</span></div>
+      <p class="note"><b>COVER</b>：统计图超过阈值的部分，有多少落在 ROI 里。<b>IN</b>：ROI 里有多少超过阈值。笔刷每抬一次笔就更新，拖着时每拍更新一次，数字不乱跳。</p>
+    </div>
+    <div class="card rec">
+      <span class="cap">A + B · 推荐</span>
+      <p class="note"><b>边线走</b>：ROI 轮廓是一串点，沿边每拍走一个点距（96 BPM，一拍 625 ms）。点用 ROI 自己的颜色，外面包一圈 #040404，落在黄、红、灰上都看得清。</p>
+      <p class="note"><b>圈外呼吸</b>：每四拍（2.5 s）圈外慢慢暗下去再亮回来。暗的那一刻只剩 ROI 里的统计图，一眼看出覆盖得够不够；亮的时候看圈外还漏了什么。画的时候不用切任何开关。</p>
+    </div>
+  </div>
+</section>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">A · 边线走</span>
+    <div class="view" style="width:400px;height:267px"><img src="assets/i3d-flatstat.png" alt="只有蓝色点线沿 ROI 边走" style="display:block;width:400px;height:267px"><svg viewBox="0 0 600 400" width="400" height="267" style="position:absolute;left:0;top:0"><path class="halo march" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/><path class="edge march" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/></svg></div>
+    <p class="note">只有边在动，统计图一个像素都不被盖。最安静，ON 的时候用它。</p>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">B · 圈外呼吸</span>
+    <div class="view" style="width:400px;height:267px"><img src="assets/i3d-flatstat.png" alt="静止的点线轮廓，圈外每四拍变暗一次" style="display:block;width:400px;height:267px"><svg viewBox="0 0 600 400" width="400" height="267" style="position:absolute;left:0;top:0"><path class="spot" fill-rule="evenodd" fill="#040404" d="M0 0H600V400H0Z M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/><path class="halo" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/><path class="edge" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/></svg></div>
+    <p class="note">看覆盖最清楚：暗下去时圈里的统计图被“挑”出来。只压暗，从不上色，颜色仍然只属于统计图。</p>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">C · 填色呼吸 · 不推荐</span>
+    <div class="view" style="width:400px;height:267px"><img src="assets/i3d-flatstat.png" alt="ROI 填成蓝色，每四拍淡入淡出一次" style="display:block;width:400px;height:267px"><svg viewBox="0 0 600 400" width="400" height="267" style="position:absolute;left:0;top:0"><path class="fill" fill="#409CFF" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/><path class="halo" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/><path class="edge" d="M387.2 177.0 L386.6 181.9 L384.7 186.6 L382.0 191.0 L378.9 195.2 L375.7 199.0 L372.6 202.9 L369.6 206.7 L366.7 210.6 L363.6 214.6 L360.1 218.3 L355.9 221.7 L351.0 224.3 L345.4 225.9 L339.4 226.4 L333.4 225.7 L327.5 224.1 L322.1 221.9 L317.3 219.5 L312.9 217.3 L308.9 215.5 L304.9 214.4 L300.7 213.8 L296.2 213.6 L291.2 213.5 L286.0 213.1 L280.8 212.2 L275.8 210.5 L271.5 208.1 L268.0 204.9 L265.4 201.2 L263.5 197.3 L262.1 193.3 L260.8 189.2 L259.4 185.3 L257.7 181.2 L255.6 177.0 L253.4 172.5 L251.4 167.6 L250.0 162.4 L249.8 157.1 L250.9 152.0 L253.6 147.2 L257.7 143.3 L263.0 140.2 L269.1 138.0 L275.5 136.7 L281.8 136.0 L287.7 135.6 L293.2 135.2 L298.2 134.5 L302.9 133.6 L307.6 132.5 L312.3 131.4 L317.3 130.6 L322.3 130.3 L327.3 130.9 L332.0 132.4 L336.3 134.6 L340.0 137.4 L343.3 140.5 L346.1 143.6 L349.0 146.4 L352.1 148.8 L355.7 150.9 L360.0 152.8 L365.0 154.7 L370.3 157.0 L375.6 159.8 L380.3 163.3 L384.0 167.5 L386.4 172.1 Z"/></svg></div>
+    <p class="note">ROI 的蓝色一半时间盖在统计图上，正好是要避免的“混”。只在没有统计图层时可以考虑。</p>
+  </div>
+</section>
+
+<section style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">
+  <div class="card"><span class="cap">动的只是叠加层</span><p class="note">“影像上不放动画”仍然成立：统计图、曲率、切片的像素永远静止，动的只有 ROI 这一层叠加。这是一条写明的例外，和相机滑动一样由用户触发。</p></div>
+  <div class="card"><span class="cap">处处一样</span><p class="note">PIAL / INFL / SPHERE 和形态之间的滑动里，边线照样走；挂在影像图层里时，切片上皮层带的两条边也走。形态滑动的 2 拍里圈外呼吸暂停，免得两种动同时发生。</p></div>
+  <div class="card"><span class="cap">多个 ROI</span><p class="note">只有选中的 ROI 走和呼吸；其他 ROI 是静止点线。眼睛只跟一个东西。</p></div>
+  <div class="card"><span class="cap">截图和导出</span><p class="note">截图、导出图片永远出静止点线轮廓，不带呼吸的暗。数字（COVER / IN）可以一起写进导出的表。</p></div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

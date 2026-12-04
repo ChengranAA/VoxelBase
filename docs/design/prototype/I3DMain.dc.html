@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>借什么、不借什么</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700;font-size:28px;line-height:1}
+.step{font-family:'Geist Mono',monospace;font-size:11px;letter-spacing:.1em;padding:10px 14px;border:1px solid rgba(255,255,255,.18);border-radius:6px;color:#F4F4F4}
+.arrow{color:#858787;font-family:'Geist Mono',monospace}
+</style>
+</helmet>
+<div style="width:1440px;min-height:1440px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;gap:48px;align-items:flex-end">
+  <div style="flex:1;display:flex;flex-direction:column;gap:12px">
+    <span class="cap">00 · BIOXELNODES → VOXELBASE</span>
+    <h1 style="margin:0;font-size:40px;font-weight:500;letter-spacing:-.01em">从 BioxelNodes 借什么</h1>
+    <p class="note" style="max-width:760px;font-size:14px">BioxelNodes 是 Blender 插件，把 CT、MRI、冷冻电镜的体数据做成写实渲染。它追的是出一张好看的图，我们要做的是读片。所以只借它 3D 的<b>看法</b>和导入时的几处细心，不借它的节点和渲染器。</p>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
+    <span class="cap">待确认 · 未进仓库</span>
+    <span class="cap">2026-12-04</span>
+  </div>
+</header>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">它的流程</span>
+  <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+    <span class="step">LAYER 数据层</span><span class="arrow">→</span>
+    <span class="step">CUTOUT 按阈值剪</span><span class="arrow">→</span>
+    <span class="step">STRUCTURE 结构（带颜色、密度）</span><span class="arrow">→</span>
+    <span class="step">CUT 切割器</span><span class="arrow">→</span>
+    <span class="step">REALIZE 呈现</span>
+  </div>
+  <p class="note">一张图可以剪出好几个结构，各自上色再合起来。我们的 3D 现在是一张图出一层等值面（LEVEL），分割才有多层。下面 01–08 都是在这条差距上找能借的；09–12 是另加的：在 3D 里画、最主要的 flatmap、让 ROI 用动效和统计图分开、表面的 parcellation。</p>
+</section>
+
+<section style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px">
+  <div class="card rec"><span class="num">01</span><b style="font-weight:500">一张图，多层结构</b><p class="note">不做分割，也能骨头实心、皮肤半透明。多个 LEVEL，每个是 IN 3D 里的一组。</p><span class="cap">● 第一批</span></div>
+  <div class="card rec"><span class="num">02</span><b style="font-weight:500">清掉碎块</b><p class="note">小于 N 体素的岛去掉。治 §7.30 的“噪声围成盒子”。</p><span class="cap">● 第一批</span></div>
+  <div class="card"><span class="num">03</span><b style="font-weight:500">按另一张图上色</b><p class="note">等值面的颜色取自统计图、T2 值，用已有色带。</p><span class="cap">第二批</span></div>
+  <div class="card"><span class="num">04</span><b style="font-weight:500">GLASS 的色带</b><p class="note">§7.30 欠下的传递函数：色带上每个点带透明度。</p><span class="cap">第二批</span></div>
+  <div class="card"><span class="num">05</span><b style="font-weight:500">球形切开</b><p class="note">以十字线为心的球，可反选；也能用一个标签去切。</p><span class="cap">第二批</span></div>
+  <div class="card"><span class="num">06</span><b style="font-weight:500">线描画法</b><p class="note">剪影线 + 平涂。单色的我们比写实更像自己。</p><span class="cap">第二批</span></div>
+  <div class="card"><span class="num">07</span><b style="font-weight:500">导出给 Blender</b><p class="note">表面出 OBJ / STL / GLB，体积出 VDB。电影级渲染交给别人。</p><span class="cap">第三批</span></div>
+  <div class="card"><span class="num">08</span><b style="font-weight:500">导入的细节</b><p class="note">DICOM 序列怎么列、读错类型时在哪改、3D 用的是多大的网格。</p><span class="cap">第三批</span></div>
+  <div class="card rec"><span class="num">09</span><b style="font-weight:500">在 3D 里画</b><p class="note">不是从 BioxelNodes 借的，是你加的。拿起笔刷时，3D 也能涂（贴表面的球）和套索擦。</p><span class="cap">● 第一批</span></div>
+  <div class="card rec"><span class="num">10</span><b style="font-weight:500">Flatmap · 主要</b><p class="note">在展平的皮层上画 ROI，拖着看它折起（PIAL）、鼓起（INFL）、变成球（SPHERE）。</p><span class="cap">● 第一批</span></div>
+  <div class="card rec"><span class="num">11</span><b style="font-weight:500">ROI 动起来</b><p class="note">颜色给统计图，动效给 ROI：边线走、圈外呼吸，边画边看覆盖。可关。</p><span class="cap">● 第一批</span></div>
+  <div class="card rec"><span class="num">12</span><b style="font-weight:500">表面的 parcellation</b><p class="note">脑区只画静止细边界，悬停出名字；⌥ 点脑区变 ROI，ROI 显示成分。</p><span class="cap">● 第一批</span></div>
+</section>
+
+<section style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px">
+  <div class="card">
+    <span class="cap">不借</span>
+    <p class="note"><b>节点连线</b>：和“安静、细节按需”正相反。</p>
+    <p class="note"><b>Performance / Balance / Quality 渲染预设、Bioxel Size 旋钮</b>：这是 Blender 用户的说法，不是读片的人的。</p>
+    <p class="note"><b>路径追踪的写实渲染</b>：不划算，交给 07 导出。</p>
+    <p class="note"><b>文件传进度的后台进程</b>：PROC（§7.50）已经更完整。</p>
+  </div>
+  <div class="card">
+    <span class="cap">守住的规矩</span>
+    <p class="note"><b>不加常驻的东西</b>：新增的都在 05 · 3D 卡（T2）和 ⌘K（T3）里，T0 不变。</p>
+    <p class="note"><b>十字线是中心</b>：球形刀的球心就是十字线，不在影像上放手柄。</p>
+    <p class="note"><b>点阵条照旧</b>：新增的数值（LEVEL、MIN SIZE、半径）都用 §7.39 的点阵条，悬停、按下、拖、双击复原。</p>
+    <p class="note"><b>颜色只给数据</b>：结构的颜色是数据的颜色；界面仍是单色。</p>
+  </div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1440}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
