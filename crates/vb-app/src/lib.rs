@@ -83,4 +83,4 @@ pub use vb_mesh::{Issue, IssueKind, Topology};
 pub use vb_seg::Resolution;
 pub use vb_seg::{LabelDef, LabelInfo, LabelTable};
 pub use vb_seg::{Note, NoteDef, OpId};
-pub use viewer::{Button, Peer, Viewer, auto_window, peer_color};
+pub use viewer::{Button, PairOwn, Peer, Viewer, auto_window, peer_color};

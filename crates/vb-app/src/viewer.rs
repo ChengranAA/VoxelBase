@@ -728,7 +728,39 @@ impl Viewer {
         };
         view.label_opacity = 0.0;
         let empty = vb_render::Palette::default();
-        Some(vb_render::render_cpu_palette(&*source, None, &view, &empty))
+        let mut img = vb_render::render_cpu_palette(&*source, None, &view, &empty);
+        // Its own crosshair, not the image's: drawn brighter (PairView 02).
+        if let Some(o) = self.pair_own.filter(|_| self.pair.is_some()) {
+            let (cx, cy) = view.world_to_pixel(o.cursor);
+            let (w, h) = (img.width as i64, img.height as i64);
+            let mut lift = |x: i64, y: i64| {
+                if (0..w).contains(&x) && (0..h).contains(&y) {
+                    let i = 4 * (y * w + x) as usize;
+                    for c in &mut img.rgba[i..i + 3] {
+                        *c = ((*c as u16 + 3 * 230) / 4) as u8;
+                    }
+                }
+            };
+            for x in 0..w {
+                lift(x, cy);
+            }
+            for y in 0..h {
+                lift(cx, y);
+            }
+        }
+        Some(img)
+    }
+
+    /// The paired pane alone back to the middle of its image (not linked;
+    /// a double click there, or reset after pressing there).
+    pub fn reset_pair(&mut self) -> bool {
+        match (&self.pair, &mut self.pair_own) {
+            (Some((_, v)), Some(o)) => {
+                o.pan = pair_middle(v);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// World point under device pixel `(x, y)`, with the pane it is in.
@@ -945,6 +977,17 @@ impl Viewer {
         let Some((plane, _)) = layout.pane_at(x, y) else {
             return false;
         };
+        // Not linked: through the paired image's own slices.
+        if layout.pair.contains(x, y) && self.pair_own.is_some() {
+            let n = self.plane_normal(plane);
+            let step = self.pair.as_ref().map_or(self.step, |(_, v)| {
+                v.affine.spacing().iter().cloned().fold(f64::INFINITY, f64::min)
+            });
+            if let Some(o) = &mut self.pair_own {
+                o.cursor = add(o.cursor, n, slices as f64 * step);
+            }
+            return true;
+        }
         self.cursor = self.clamp_to_volume(add(
             self.cursor,
             self.plane_normal(plane),
@@ -1017,6 +1060,9 @@ impl Viewer {
     pub fn zoom_by(&mut self, factor: f64) {
         self.zoom = (self.zoom * factor).clamp(0.5, 64.0);
         self.pan = self.cursor;
+        if let Some(o) = &mut self.pair_own {
+            o.pan = o.cursor;
+        }
     }
 
     /// Show another intensity image on the same grid (a 4D series' frame,
@@ -1065,6 +1111,20 @@ impl Viewer {
         let Some((plane, w)) = self.world_at(layout, x, y) else {
             return self.zoom_by(factor);
         };
+        // Not linked: the zoom is shared, the paired pane keeps the point
+        // under the pointer about its own centre.
+        if layout.pair.contains(x, y) && self.pair_own.is_some() {
+            let old = self.zoom;
+            self.zoom = (self.zoom * factor).clamp(0.5, 64.0);
+            let k = old / self.zoom - 1.0;
+            let (u, v, _) = self.pane_frame(plane);
+            if let Some(o) = &mut self.pair_own {
+                let d = [0, 1, 2].map(|a| o.pan[a] - w[a]);
+                let (du, dv) = (dot(d, u), dot(d, v));
+                o.pan = [0, 1, 2].map(|a| o.pan[a] + k * (du * u[a] + dv * v[a]));
+            }
+            return;
+        }
         let old = self.zoom;
         self.zoom = (self.zoom * factor).clamp(0.5, 64.0);
         let k = old / self.zoom - 1.0;
@@ -1127,11 +1187,7 @@ impl Viewer {
     pub fn reset_view(&mut self) {
         // Not linked and last pressed there: the paired pane alone, back
         // to the middle of its image (PairView 04 A).
-        if self.pair_focus
-            && let Some((_, v)) = &self.pair
-            && let Some(o) = &mut self.pair_own
-        {
-            o.pan = pair_middle(v);
+        if self.pair_focus && self.reset_pair() {
             return;
         }
         self.zoom = 1.0;
@@ -1865,9 +1921,17 @@ pub(crate) mod tests {
         assert!(v.pair_focus);
         let own = v.pair_own.unwrap();
         assert_ne!(own.cursor, main);
-        v.zoom = 2.0;
+        // Scrolling there: its own slices; zooming there: its own centre.
+        let (main_pan, own0) = (v.pan, v.pair_own.unwrap());
+        assert!(v.scroll(&l, cx, cy, 3));
+        assert_eq!(v.cursor, main);
+        assert_ne!(v.pair_own.unwrap().cursor, own0.cursor);
+        v.zoom_at(&l, cx, cy, 2.0);
+        assert_eq!(v.pan, main_pan);
+        assert_ne!(v.pair_own.unwrap().pan, own0.pan);
         v.reset_view();
         assert_eq!(v.zoom, 2.0, "only the paired pane");
+        assert_eq!(v.pair_own.unwrap().pan, own0.pan, "back to its middle");
         v.link_pair(true);
         assert!(v.pair_own.is_none());
     }

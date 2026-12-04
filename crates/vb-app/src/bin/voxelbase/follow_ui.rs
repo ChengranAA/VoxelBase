@@ -23,6 +23,9 @@ struct ViewLook {
     hot: bool,
     /// Shared layers by item id, and whether each is shown.
     layers: Vec<(u32, bool)>,
+    /// The paired pane's own crosshair and centre when it is not linked
+    /// (board PairView P6: followers take this, they do not judge again).
+    pair_own: Option<([f64; 3], [f64; 3])>,
 }
 
 fn plane_index(p: Plane) -> usize {
@@ -66,6 +69,7 @@ impl VoxelBase {
             window: v.window,
             hot: v.colormap == Colormap::Hot,
             layers,
+            pair_own: v.pair_own.map(|o| (o.cursor, o.pan)),
         };
         serde_json::to_string(&look).unwrap_or_default()
     }
@@ -100,6 +104,11 @@ impl VoxelBase {
             self.viewer.window = look.window;
         }
         self.viewer.colormap = if look.hot { Colormap::Hot } else { Colormap::Gray };
+        if self.viewer.pair.is_some() {
+            self.viewer.pair_own = look
+                .pair_own
+                .map(|(cursor, pan)| vb_app::PairOwn { cursor, pan });
+        }
         for (id, shown) in look.layers {
             if let Some(l) = self.viewer.overlays.iter_mut().find(|l| l.given == Some(id)) {
                 l.visible = shown;

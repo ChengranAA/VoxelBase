@@ -7731,6 +7731,12 @@ impl Render for VoxelBase {
                         if this.desk_in && this.desk_back(cx) {
                             return;
                         }
+                        // The paired pane on its own: back to the middle
+                        // of its image (board PairView 04 A).
+                        if layout.pair.contains(x, y) && this.viewer.reset_pair() {
+                            this.changed(cx);
+                            return;
+                        }
                         if let Some((_, r)) = layout.pane_at(x, y)
                             && let Some((i, _, _)) = this
                                 .viewer
