@@ -20,6 +20,8 @@ pub(crate) const STRIP_W: f32 = 152.0;
 /// The number after a strip of the card: a column this wide, the number
 /// at its right, so the strip never moves as the number grows.
 pub(crate) const FIGURE_W: f32 = 58.0;
+/// The end of a LEVEL row: `auto` on the first, × on the others.
+const LEVEL_END_W: f32 = 34.0;
 /// The name column of the card's rows.
 pub(crate) const NAME_W: f32 = 62.0;
 
@@ -50,6 +52,42 @@ fn seg(id: SharedString, word: &str, on: bool) -> Stateful<Div> {
     } else {
         base.text_color(c(TEXT_4))
             .hover(|s| s.text_color(c(TEXT)).bg(line(0.06)))
+    }
+}
+
+/// [`seg`] for a name that may be long (a layer's file): it fades at the
+/// end of its box and says the whole on hover (names.md F2, F3).
+fn seg_name(id: String, name: String, on: bool) -> Stateful<Div> {
+    let need: ui::Need = {
+        let t = name.clone();
+        std::rc::Rc::new(move |cx| ui::tracked_width(cx, &t, ui::MONO, 10.0, 0.08))
+    };
+    let ground = if on { c(TEXT) } else { c(ui::FROSTED) };
+    let label = ui::faded_tip(
+        format!("{id}-name"),
+        ui::tracked(&name, ui::MONO, 10.0, 0.08).whitespace_nowrap(),
+        need,
+        name.clone(),
+        ground,
+        true,
+    )
+    .min_w_0()
+    .overflow_hidden();
+    let base = ui::probe_button(div(), id.clone())
+        .id(SharedString::from(id))
+        .max_w(px(160.0))
+        .min_w_0()
+        .flex_shrink()
+        .overflow_hidden()
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(3.0))
+        .cursor_pointer()
+        .child(label);
+    if on {
+        base.bg(c(TEXT)).text_color(c(INK))
+    } else {
+        base.text_color(c(TEXT_4)).hover(|s| s.text_color(c(TEXT)))
     }
 }
 
@@ -490,7 +528,7 @@ impl VoxelBase {
                     {
                         use vb_app::view3d::ColorBy;
                         let now = v.color_by_3d();
-                        let mut r = div().flex().flex_wrap().items_center().gap(px(2.0)).child(
+                        let mut r = div().min_w_0().flex().flex_wrap().items_center().gap(px(2.0)).child(
                             seg("d3-colorby-gray".into(), "GRAY", now == Some(ColorBy::Gray))
                                 .on_click(Self::act(cx, |v| v.set_color_by_3d(Some(ColorBy::Gray)))),
                         );
@@ -504,7 +542,7 @@ impl VoxelBase {
                             let on = now == Some(ColorBy::Layer(i)) || (now.is_none() && l.visible && i == v.current_overlay);
                             let name = vb_app::names::short(&l.name);
                             r = r.child(
-                                seg(format!("d3-colorby-layer-{i}").into(), &name, on)
+                                seg_name(format!("d3-colorby-layer-{i}"), name, on)
                                     .on_click(Self::act(cx, move |v| v.set_color_by_3d(Some(ColorBy::Layer(i))))),
                             );
                         }
@@ -774,7 +812,7 @@ impl VoxelBase {
                 after: false,
                 follows: false,
                 dot: 4.0,
-                w: STRIP_W - if n > 1 { 54.0 } else { 0.0 },
+                w: STRIP_W - if n > 1 { 54.0 } else { 0.0 } - LEVEL_END_W,
                 figure_w: FIGURE_W,
                 edit: None,
             },
@@ -828,6 +866,42 @@ impl VoxelBase {
                         .child(ui::caption(pct))
                         .on_click(Self::act(cx, move |v| v.set_level_opacity_3d(i, next))),
                 )
+            })
+            // Its end: the first level back to its own value when moved
+            // (as WINDOW's auto), any other taken away (×).
+            .child({
+                let slot = div().w(px(LEVEL_END_W)).flex_none().flex().justify_end();
+                if i == 0 && !self.viewer.level_3d_auto() {
+                    let tip = self.tr("回到自动的值", "Back to the automatic value");
+                    slot.child(
+                        ui::hit("d3-level-auto")
+                            .px(px(4.0))
+                            .cursor_pointer()
+                            .border_b_1()
+                            .border_color(c(TEXT))
+                            .child(ui::mono("auto", 9.0).text_color(c(TEXT)))
+                            .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.into(), "".into())).into())
+                            .on_click(Self::act(cx, |v| v.nudge_level_3d(0))),
+                    )
+                } else if i > 0 {
+                    let tip = self.tr("去掉这一层", "Remove this level");
+                    slot.child(
+                        ui::hit(SharedId(format!("d3-level-remove-{i}")))
+                            .size(px(20.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(3.0))
+                            .cursor_pointer()
+                            .text_color(c(TEXT_4))
+                            .hover(|s| s.bg(line(0.10)).text_color(c(TEXT)))
+                            .child(ui::mono("×", 12.0))
+                            .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.into(), "".into())).into())
+                            .on_click(Self::act(cx, move |v| v.remove_level_3d(i))),
+                    )
+                } else {
+                    slot
+                }
             })
     }
 
