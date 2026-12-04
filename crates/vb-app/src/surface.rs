@@ -367,6 +367,9 @@ impl Viewer {
     pub fn update_surface(&mut self) -> usize {
         // Regions saved for these surfaces come back (issue #46).
         self.restore_surface_rois();
+        if crate::meshes::keep_hemispheres_apart(&mut self.meshes) {
+            self.meshes_generation += 1;
+        }
         self.collect_dirty();
         self.update_volume3d();
         let three_d = self.surface.shown;
@@ -1438,6 +1441,33 @@ mod tests {
             }
         }
         std::fs::write(path, b).unwrap();
+    }
+
+    /// Both hemispheres' INFL opened as files move apart at the midline,
+    /// once (a second update leaves them).
+    #[test]
+    fn inflated_hemispheres_opened_as_files_keep_apart() {
+        let dir = std::env::temp_dir().join(format!("vb-apart-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths: Vec<_> = [("lh.inflated", -30.0f32), ("rh.inflated", 30.0)]
+            .into_iter()
+            .map(|(n, x)| {
+                let p = dir.join(n);
+                octahedron(&p, [x, 0.0, 0.0], 45.0);
+                p
+            })
+            .collect();
+        let mut v = crate::open::open_meshes(&paths).unwrap().viewer;
+        let edge = |v: &Viewer, i: usize, max: bool| {
+            v.meshes[i].chunk.positions.iter().map(|q| q[0]).fold(if max { f32::MIN } else { f32::MAX }, |a, x| {
+                if max { a.max(x) } else { a.min(x) }
+            })
+        };
+        assert!(edge(&v, 0, true) > edge(&v, 1, false), "they overlap as opened");
+        v.update_surface();
+        assert!((edge(&v, 0, true) + 1.0).abs() < 1e-3 && (edge(&v, 1, false) - 1.0).abs() < 1e-3);
+        assert!(!crate::meshes::keep_hemispheres_apart(&mut v.meshes), "already apart");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A statistic that arrives after the surface is drawn colours it in

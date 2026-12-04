@@ -1450,7 +1450,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - 不做：macOS 专用的直接显示（`NativeView` + `CAMetalLayer`，不读回）。用户 2026-12-04：“我不想对 mac 多做一层适配”。只走各平台共用的路。
 - 规矩照旧：CPU 版是后备和测试参考，显卡图和 CPU 图差 ≤ 2/255；界面不加东西。
 - 已做（2026-12-04，未提交，未跑测试）：分段计时。`VOXELBASE_FRAMES=<文件>` 时每帧那一行多出 `3d.resident`、`3d.colours`（逐顶点取色 + 指纹）、`3d.card+readback`、`3d.unpack`（拆读回 + 算坐标）、`3d.surface_colours`（FreeSurfer 表面逐顶点着色，每帧都算）、`3d.frame`、`3d.overlays`、`3d.to_image`（拷贝 + BGRA + RenderImage），来自新的 `vb_mesh::stage`。看代码已知的嫌疑：FreeSurfer 表面的颜色每帧全量重算再全量哈希；读回缓冲每帧新建。
-- 同时修了 INFL / SPHERE 两个半球在中线穿插（`morph::to_its_side`：膨胀面、球面的内侧边对齐 PIAL 的内侧边）。直接打开的 `lh.inflated` / `rh.inflated`（不经形状条）仍按文件里的坐标，会叠在一起。
+- 同时修了 INFL / SPHERE 两个半球在中线穿插（`morph::to_its_side`：膨胀面、球面的内侧边对齐 PIAL 的内侧边）。直接打开的 `lh.inflated` / `rh.inflated`（或 sphere，不经形状条）也分开了：`meshes::keep_hemispheres_apart`（`update_surface` 里，两边都在时以两中心的中点为中线，各自外移到留 2 mm 缝）。
 - 量过（2026-12-04，`surface::bench::freesurfer_sized_parts`，ignore；合成的 ico7 左右半球各 16.4 万顶点 / 32.8 万三角形，显卡，转 20 帧取平均，计时时绘制和读回分开等待，所以总数略偏大）：
 
   | 尺寸 | 外观 | 一帧 | 表面着色 | 取色 + 指纹 | 显卡 | 读回 | 拆包 + 坐标 | 叠加 |

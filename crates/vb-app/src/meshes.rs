@@ -1072,6 +1072,44 @@ pub fn annot_name_at(mesh: &MeshLayer, v: usize) -> Option<String> {
         .cloned()
 }
 
+/// Both hemispheres' INFL (or SPHERE) opened as files sit where
+/// FreeSurfer leaves them, each about its folded centre, and so run into
+/// each other at the midline. Each moves out to its side until a 2 mm gap
+/// is left between them (the midline halfway between their centres).
+/// Idempotent; true when something moved.
+pub fn keep_hemispheres_apart(meshes: &mut [MeshLayer]) -> bool {
+    use crate::source3d::{fs_kind, FsSurface, Hemi};
+    const GAP: f32 = 2.0;
+    let mut moved = false;
+    for kind in [FsSurface::Inflated, FsSurface::Sphere] {
+        let find = |h: Hemi| {
+            meshes
+                .iter()
+                .position(|m| m.placed() && !m.chunk.positions.is_empty() && fs_kind(&m.file_name()) == Some((h, kind)))
+        };
+        let (Some(l), Some(r)) = (find(Hemi::Lh), find(Hemi::Rh)) else {
+            continue;
+        };
+        let xs = |m: &MeshLayer| {
+            let p = &m.chunk.positions;
+            let (lo, hi, sum) = p.iter().fold((f32::MAX, f32::MIN, 0.0f64), |(lo, hi, s), q| {
+                (lo.min(q[0]), hi.max(q[0]), s + f64::from(q[0]))
+            });
+            (lo, hi, (sum / p.len() as f64) as f32)
+        };
+        let ((_, l_in, l_c), (r_in, _, r_c)) = (xs(&meshes[l]), xs(&meshes[r]));
+        let mid = (l_c + r_c) / 2.0;
+        // RAS: the left hemisphere's inner edge is its largest x.
+        for (i, dx) in [(l, (mid - GAP / 2.0 - l_in).min(0.0)), (r, (mid + GAP / 2.0 - r_in).max(0.0))] {
+            if dx.abs() > 1e-3 {
+                meshes[i].chunk.positions.iter_mut().for_each(|q| q[0] += dx);
+                moved = true;
+            }
+        }
+    }
+    moved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
