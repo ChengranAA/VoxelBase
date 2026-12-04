@@ -788,7 +788,7 @@ impl VoxelBase {
                 SegShow::Off => "off",
             };
             let look = ui::hit("layer-seg-look")
-                .w(px(32.0))
+                .w(px(36.0))
                 .h(px(20.0))
                 .flex()
                 .flex_none()
