@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WindowLevel</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.tg{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;flex:none}
+.pane{position:relative;flex:1;height:150px;background:#000;border-radius:4px;overflow:hidden}
+.brain{position:absolute;border-radius:48% 48% 44% 44%}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3300px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">WINDOW · 窗宽窗位 · 接 PairView 01 · 第一版，待确认</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">平时是自动窗，什么也不显示。要调的时候，在 LAYERS 底图那一行展开一条窗的点阵条，拖两端；调过的那一格角上写 W/L，点一下就回到自动。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY</span>
+      <span>今天的窗只有自动一种：去掉 0.5% 和 99.5% 以外的值。FLAIR 上的小病灶、对比度低的 EPI、并排时想让两张一样亮，都没法调。PairView 01 的“调过就写 W/L”也因此没有对象。</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">今天</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">打开时算一次自动窗，换 4D 的帧、平均像、tSNR 时重算。没有地方看到窗是多少，也没有地方改。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{now}}" as="p" hint-placeholder-count="2">
+        <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{p.tag}}</span>
+          <div class="scr" style="padding: 8px; display: flex; gap: 6px">
+            <div class="pane">
+              <div class="brain" style="left: 50px; top: 10px; width: 120px; height: 130px; background: {{p.fill}}"></div>
+              <span style="position: absolute; left: {{p.lx}}px; top: {{p.ly}}px; width: 14px; height: 10px; border-radius: 50%; background: {{p.lesion}}"></span>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{p.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">在哪里调</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">平时安静：不多一行、不多一个数。</span>
+      <span class="cap" style="margin-top: 6px">决定 1 · 入口</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{entry}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">窗的那一行</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">底图行展开后多一行 WINDOW，和图层的 THRESHOLD 行同一种样子（DotSliders：多少用末端白点，红点只给位置）。背后是这张图的直方图，点阵画。拖左端是下限，拖右端是上限，拖中间整段平移（就是窗位）。</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 16px">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{r.tag}}</span>
+          <div class="scr" style="padding: 10px 12px; display: flex; gap: 12px; align-items: center">
+            <span class="tg" style="color: #858787; width: 54px">WINDOW</span>
+            <span class="tg" style="color: {{r.whoC}}; width: 40px">{{r.who}}</span>
+            <div style="position: relative; flex: 1; height: 34px">
+              <div style="position: absolute; inset: 0; display: flex; align-items: flex-end; gap: 2px">
+                <sc-for list="{{r.hist}}" as="h" hint-placeholder-count="60">
+                  <span style="flex: 1; height: {{h.h}}px; border-radius: 1px; background: {{h.c}}"></span>
+                </sc-for>
+              </div>
+              <span style="position: absolute; left: {{r.lo}}%; bottom: -3px; width: 7px; height: 7px; margin-left: -3px; border-radius: 50%; background: #F4F4F4"></span>
+              <span style="position: absolute; left: {{r.hi}}%; bottom: -3px; width: 7px; height: 7px; margin-left: -3px; border-radius: 50%; background: #F4F4F4"></span>
+            </div>
+            <span class="tg" style="color: #D6D8D8; width: 110px; text-align: right">{{r.nums}}</span>
+            <span class="tg" style="color: {{r.autoC}}; border-bottom: {{r.autoU}}; width: 30px; text-align: right">auto</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">调过的那一格</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">自动时格子里什么也不写。调过以后，那一格右下角写 W/L（窗宽 · 窗位），和读数一样的等宽小字。并排时两格各写各的。</span>
+    </div>
+    <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+      <div class="scr" style="padding: 8px; display: flex; gap: 6px">
+        <sc-for list="{{panes}}" as="q" hint-placeholder-count="2">
+          <div class="pane">
+            <div class="brain" style="left: 60px; top: 10px; width: 120px; height: 130px; background: {{q.fill}}"></div>
+            <span class="tg" style="position: absolute; left: 8px; top: 7px; color: #9B9D9D">{{q.name}}</span>
+            <span class="tg" style="position: absolute; right: 8px; bottom: 7px; color: #D6D8D8">{{q.wl}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">左格调过（W 420 · L 310），右格还是自动，所以不写。点 W/L 那几个字就回到自动，和 WINDOW 行的 auto 一样。</span>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">记多久</span>
+      <span class="cap" style="margin-top: 6px">决定 2 · 调过的窗留到什么时候</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{keep}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">4D</span>
+      <span class="cap" style="margin-top: 6px">决定 3 · 换帧、换平均像时</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{fourd}}" as="o" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #D6D8D8">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 06 rules -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">06</span>
+      <span style="font-size: 15px">规矩</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 44px minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{r.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 07 steps -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">07</span>
+      <span style="font-size: 15px">分两步做</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{steps}}" as="p" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px">{{p.k}}</span>
+            <span style="font-size: 14px">{{p.name}}</span>
+          </div>
+          <sc-for list="{{p.items}}" as="i" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">· {{i}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 9px; line-height: 1.6; color: #858787; margin-top: 4px">TEST · {{p.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDE · 需要你定的三件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3300}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4';
+    const grey = (a) => `rgba(244,244,244,${a})`;
+    const now = [
+      { tag: 'FLAIR · 自动窗', fill: grey(0.30), lesion: grey(0.36), lx: 120, ly: 60, text: '小病灶只比周围亮一点，自动窗把它压在灰里，看不出来。' },
+      { tag: 'FLAIR · 想要的', fill: grey(0.22), lesion: grey(0.85), lx: 120, ly: 60, text: '把窗收窄到白质和病灶之间，病灶就跳出来。今天做不到。' },
+    ];
+    const card = (rec) => ({ tc: rec ? W : '#9B9D9D', bd: rec ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.10)', mark: rec ? '推荐' : '' });
+    const entry = [
+      { ...card(true), tag: 'A · LAYERS 底图行展开', text: '底图那一行和图层行一样能展开，展开后多一行 WINDOW。调的是最后点过的那一格（主图或并排），行首写是哪一格。',
+        cost: '和图层的阈值同一个地方、同一种手势，不用新学。要先展开一行才能调。' },
+      { ...card(false), tag: 'B · 在图上按住键拖', text: '按住 ⌃ 在图上拖：左右是窗宽，上下是窗位（放射科常用）。',
+        cost: '快；但看不见、要记，⌥ 和 ⇧ 已经被取标签和画线占了。可以以后再加在 A 上面。' },
+      { ...card(false), tag: 'C · FILE 页一行', text: 'FILE 页里加一行 WINDOW。',
+        cost: 'FILE 页是这个文件的信息，不是怎么看它；并排那一格也没有自己的 FILE 页。' },
+    ];
+    const hist = (peak, spread, lo, hi) => {
+      const out = [];
+      for (let i = 0; i < 60; i++) {
+        const x = (i - peak) / spread;
+        const bg = i < 4 ? 30 : 0;
+        const h = Math.max(2, Math.round(bg + 26 * Math.exp(-x * x) + 6 * Math.exp(-Math.pow((i - 44) / 6, 2))));
+        const inside = i / 60 * 100 >= lo && i / 60 * 100 <= hi;
+        out.push({ h: Math.min(32, h), c: inside ? grey(0.75) : grey(0.22) });
+      }
+      return out;
+    };
+    const rows = [
+      { tag: '自动（打开时）', who: '主图', whoC: '#858787', hist: hist(22, 7, 3, 92), lo: 3, hi: 92, nums: '12 – 1 480', autoC: '#858787', autoU: 'none',
+        text: '两端在自动窗的位置，auto 是灰的（已经是自动）。' },
+      { tag: '调过', who: '主图', whoC: '#858787', hist: hist(22, 7, 30, 62), lo: 30, hi: 62, nums: '310 – 730', autoC: W, autoU: '1px solid #F4F4F4',
+        text: '拖过以后 auto 亮起、可点：点了回到自动。窗外的直方图点变暗，一眼看出切掉了多少。' },
+      { tag: '并排那一格', who: '并排', whoC: W, hist: hist(30, 9, 10, 80), lo: 10, hi: 80, nums: '40 – 2 100', autoC: '#858787', autoU: 'none',
+        text: '最后点的是右格时，这一行调右格，行首写“并排”，直方图换成右边那张的。' },
+    ];
+    const panes = [
+      { name: 'sub-01_FLAIR', fill: grey(0.26), wl: 'W 420 · L 310' },
+      { name: 'sub-01_T1w', fill: grey(0.34), wl: '' },
+    ];
+    const keep = [
+      { ...card(true), tag: 'A · 跟着文件夹记', text: '调过的窗按文件记进这个文件夹的 laid.json，下次打开同一个文件还是这个窗。回到自动就删掉那条。',
+        cost: '和 LAYERS、3D 的样子一样“文件夹记得你怎么看”。别人打开同一个文件夹看到的也是这个窗（写着 W/L，不会以为是自动）。' },
+      { ...card(false), tag: 'B · 只到关掉', text: '只在这次打开里有效，换文件或重开就回到自动。',
+        cost: '最安静；但每次都要重调。' },
+      { ...card(false), tag: 'C · 按图像类型记', text: '记住“FLAIR 用这个窗”，同一类的文件都用。',
+        cost: '省事；但不同扫描的数值不能比，一个被试合适的窗放到另一个上可能全黑。' },
+    ];
+    const fourd = [
+      { ...card(true), tag: 'A · 换帧不动，换平均像回自动', text: '同一个 BOLD 换帧时调过的窗留着（数值单位一样）。换到平均像、tSNR 时回到自动（单位不同），换回帧时再用帧上调过的那个。',
+        cost: '两套窗：帧的、平均像的。' },
+      { ...card(false), tag: 'B · 一律回自动', text: '换帧、换平均像都重算自动窗（今天的样子）。',
+        cost: '放电影时亮度会跟着每帧跳。' },
+    ];
+    const rules = [
+      { k: 'W1', t: '默认自动，格子里不写 W/L；调过才写，点它回到自动。' },
+      { k: 'W2', t: '窗只改显示，不改文件、不改统计、不改阈值。导出截图照屏幕上的窗。' },
+      { k: 'W3', t: '主图和并排各有一个窗；WINDOW 行调最后点过的那一格，行首写是哪一格。' },
+      { k: 'W4', t: '图层（统计图）不用这一行：它们有自己的 THRESHOLD 和 MAX。' },
+      { k: 'W5', t: '协作跟随时窗照分享者的（今天已经跟），调过的 W/L 也写出来。' },
+      { k: 'W6', t: '拖动时数字跟着走，松手 SETTLE ½ 拍；减少动效时直接到。' },
+    ];
+    const steps = [
+      { k: 'S1', name: '能调、看得见', items: ['底图行展开出 WINDOW（决定 1）', '直方图点阵、两端白点、拖中间平移', 'auto 回自动；调过的格子写 W/L'], test: 'FLAIR：收窄后病灶亮；点 auto 回到 12 – 1 480' },
+      { k: 'S2', name: '并排、记住、4D', items: ['并排格自己的窗走同一行', '按文件记进 laid.json（决定 2）', '4D 两套窗（决定 3）；UI lint 两种语言'], test: '重开同一个 FLAIR：还是 W 420 · L 310' },
+    ];
+    const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '在哪里调（01）', opts: [
+        { k: 'A', name: 'LAYERS 底图行展开', text: '和阈值同一个地方。', ...opt(true) },
+        { k: 'B', name: '在图上按住键拖', text: '快，但看不见。', ...opt(false) },
+        { k: 'C', name: 'FILE 页一行', text: '位置不对。', ...opt(false) },
+      ] },
+      { n: '2', title: '记多久（04）', opts: [
+        { k: 'A', name: '跟着文件夹记', text: '按文件进 laid.json。', ...opt(true) },
+        { k: 'B', name: '只到关掉', text: '每次重调。', ...opt(false) },
+        { k: 'C', name: '按图像类型记', text: '跨被试可能全黑。', ...opt(false) },
+      ] },
+      { n: '3', title: '4D（05）', opts: [
+        { k: 'A', name: '换帧不动，换平均像回自动', text: '两套窗。', ...opt(true) },
+        { k: 'B', name: '一律回自动', text: '放电影时会跳。', ...opt(false) },
+      ] },
+    ];
+    return { now, entry, rows, panes, keep, fourd, rules, steps, decisions };
+  }
+}
+</script>
+</body>
+</html>
