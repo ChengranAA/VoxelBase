@@ -593,7 +593,7 @@ impl VoxelBase {
             ));
         }
         let mine = v.notes_for_me();
-        if self.session.is_some() || mine > 0 {
+        if self.session.is_some() || (mine > 0 && self.collab_on()) {
             let people = self.session.as_ref().map_or(0, |_| v.peers.len() + 1);
             out.push((
                 "collab",

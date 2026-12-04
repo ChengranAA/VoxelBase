@@ -222,8 +222,9 @@ impl VoxelBase {
 
     /// Listen for shares while the 04 page is open and nothing is joined.
     pub(crate) fn listen_nearby(&mut self, cx: &mut Context<Self>) {
-        // The 04 page, and the start page's NEARBY (Share 03).
-        if self.open_section != 4 && !self.start {
+        // The 04 page, and the start page's NEARBY (Share 03); never
+        // while collaboration is off (CollabSwitch R3).
+        if !self.collab_on() || (self.open_section != 4 && !self.start) {
             self.nearby = None;
             self.nearby_open = false;
             return;

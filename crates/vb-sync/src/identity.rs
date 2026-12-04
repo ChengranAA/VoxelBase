@@ -128,6 +128,21 @@ impl DeviceKey {
         Self::load_or_create(file).map(|k| (k, KeyPlace::File))
     }
 
+    /// Forget this device's key: the keychain's item (where there is one,
+    /// with `secure`) and `file`. Nothing there is not an error.
+    pub fn forget(file: &Path, secure: bool) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        if secure {
+            keychain::delete()?;
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = secure;
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     pub fn public(&self) -> PublicKey {
         self.pair
             .public_key()
@@ -156,7 +171,9 @@ mod keychain {
     use std::io;
     use std::path::Path;
 
-    use security_framework::passwords::{get_generic_password, set_generic_password};
+    use security_framework::passwords::{
+        delete_generic_password, get_generic_password, set_generic_password,
+    };
 
     use super::DeviceKey;
 
@@ -167,6 +184,14 @@ mod keychain {
 
     fn refused(e: security_framework::base::Error) -> io::Error {
         io::Error::new(io::ErrorKind::PermissionDenied, format!("keychain: {e}"))
+    }
+
+    /// Take the key out of the keychain (none there is fine).
+    pub(super) fn delete() -> io::Result<()> {
+        match delete_generic_password(SERVICE, ACCOUNT) {
+            Err(e) if e.code() != NOT_FOUND => Err(refused(e)),
+            _ => Ok(()),
+        }
     }
 
     /// The key in the keychain; one from `file` (or a new one) put there
@@ -287,6 +312,19 @@ pub fn fingerprint(key: &PublicKey) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forgotten_key_is_gone_and_the_next_is_new() {
+        let dir = std::env::temp_dir().join(format!("vb-forget-{}", std::process::id()));
+        let file = dir.join("device.key");
+        let first = DeviceKey::load_or_create(&file).unwrap().public();
+        DeviceKey::forget(&file, false).unwrap();
+        assert!(!file.exists());
+        // Forgetting twice is fine.
+        DeviceKey::forget(&file, false).unwrap();
+        assert_ne!(DeviceKey::load_or_create(&file).unwrap().public(), first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_signature_verifies_only_with_its_key_and_message() {

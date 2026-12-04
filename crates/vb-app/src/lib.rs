@@ -81,7 +81,7 @@ pub use notes::{NOTE_DONE, NOTE_OPEN, ago, now_secs};
 pub use qc::{CURVATURE, Coloring, NO_VALUE, THICKNESS_MM, describe_issue};
 pub use session::{
     ChangedServer, Knock, KnownServer, Link, Session, SessionOptions, ThisDevice, forget_server,
-    known_server_list, this_device,
+    forget_collaboration, known_server_list, this_device,
 };
 pub use surface::{SURFACE_BACKGROUND, SURFACE_ZOOM_STEPS, Surface};
 pub use vb_mesh::LabelSet;

@@ -103,6 +103,8 @@ mod view3d_ui;
 mod window_ui;
 #[path = "voxelbase/workspace_menu.rs"]
 mod workspace_menu;
+#[path = "voxelbase/collab_switch.rs"]
+mod collab_switch;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -753,6 +755,8 @@ struct VoxelBase {
     /// The frame columns' scroll and the lit frame each was kept around,
     /// for layer `.0` (LayersTidy 02 A).
     frame_scroll: std::cell::Cell<(usize, [(f32, usize); 2])>,
+    /// Turning collaboration off asks first (CollabSwitch 04 A).
+    collab_asking_off: bool,
     /// The threshold's details open under THRESHOLD (board ThreshMore 01
     /// A), on their way (05 A), and their height when open.
     thresh_open: bool,
@@ -4655,7 +4659,8 @@ impl VoxelBase {
             })
             .child(div().flex_1())
             .child(self.layout_bar(cx))
-            .child(
+            // Collaboration off: no Glyph (CollabSwitch 02 A).
+            .when(self.collab_on(), |d| d.child(
                 ui::hit("glyph")
                     .flex()
                     .items_center()
@@ -4682,7 +4687,7 @@ impl VoxelBase {
                         this.listen_nearby(cx);
                         cx.notify();
                     })),
-            )
+            ))
             // Meshes alone have nothing to save (board MeshAlone).
             .when(
                 !self.viewer.mesh_only || self.viewer.surface_rois_dirty() > 0,
@@ -5536,10 +5541,15 @@ impl VoxelBase {
                 (4, "collab", collab_alert),
                 (8, "file", false),
             ]);
+            // Collaboration off: no COLLAB tab (CollabSwitch 02 A).
+            if !self.collab_on() {
+                pages.retain(|p| p.0 != 4);
+            }
             // CORTEX only when there is something to layer (board
             // SegLayer 02 A + C), after TOOL.
             if self.has_labels() && vb_app::cortex::layerable(&self.cortex_present()) {
-                pages.insert(pages.len() - 5, (3, "cortex", false));
+                let after_tool = pages.iter().position(|p| p.0 == 2).map_or(pages.len(), |k| k + 1);
+                pages.insert(after_tool, (3, "cortex", false));
             }
         }
         if sample {
@@ -9699,6 +9709,7 @@ fn main() -> ExitCode {
                             cut_fade: None,
                             frame_glide: None,
                             frame_scroll: std::cell::Cell::new((usize::MAX, [(0.0, usize::MAX); 2])),
+                            collab_asking_off: false,
                             thresh_open: false,
                             thresh_fold: rows::Fold::new(&vb_app::motion::THRESH_MORE).closing_faster(0.6),
                             thresh_heights: Default::default(),

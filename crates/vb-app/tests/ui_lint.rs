@@ -693,7 +693,11 @@ fn scratch_lang(name: &str, lang: &str) -> PathBuf {
     let cfg = p.join("config");
     std::fs::create_dir_all(&cfg).unwrap();
     let code = if lang == "en" { "en" } else { "zh-CN" };
-    std::fs::write(cfg.join("interface.json"), format!("{{\"language\": \"{code}\"}}\n")).unwrap();
+    std::fs::write(
+        cfg.join("interface.json"),
+        format!("{{\"language\": \"{code}\", \"collab\": true}}\n"),
+    )
+    .unwrap();
     p
 }
 
@@ -719,6 +723,7 @@ impl App {
         let xvfb = Kill(xvfb);
         let probe = dir.join("probe.tsv");
         let _ = std::fs::remove_file(&probe);
+        collab_on(&dir.join("config"));
         let app = Kill(
             Command::new(env!("CARGO_BIN_EXE_voxelbase"))
                 .args(["--size", &format!("{}x{}", size.0, size.1)])
@@ -5965,4 +5970,14 @@ fn compute_tools_pages() {
         drop(app);
     }
     report(problems);
+}
+
+/// Collaboration is off until turned on (board CollabSwitch); the app in
+/// these tests has it on, as before, unless the settings say otherwise.
+fn collab_on(cfg: &std::path::Path) {
+    std::fs::create_dir_all(cfg).unwrap();
+    let f = cfg.join("interface.json");
+    if !f.exists() {
+        std::fs::write(f, "{\"collab\": true}\n").unwrap();
+    }
 }

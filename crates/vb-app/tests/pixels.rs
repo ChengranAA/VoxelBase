@@ -137,6 +137,7 @@ impl Win {
             (scale * 100.0) as u32
         ));
         std::fs::create_dir_all(&dir).unwrap();
+        collab_on(&dir.join("config"));
         let app = Kill(
             Command::new(env!("CARGO_BIN_EXE_voxelbase"))
                 .args(["--size", &format!("{}x{}", logical.0, logical.1)])
@@ -346,4 +347,14 @@ fn the_screen_shows_the_render_exactly() {
         "the screen differs from the render:\n{}",
         problems.join("\n")
     );
+}
+
+/// Collaboration is off until turned on (board CollabSwitch); the app in
+/// these tests has it on, as before, unless the settings say otherwise.
+fn collab_on(cfg: &std::path::Path) {
+    std::fs::create_dir_all(cfg).unwrap();
+    let f = cfg.join("interface.json");
+    if !f.exists() {
+        std::fs::write(f, "{\"collab\": true}\n").unwrap();
+    }
 }

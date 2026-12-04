@@ -732,6 +732,9 @@ impl VoxelBase {
     /// network, only while there is one. Pointing shows “knock”; knocking,
     /// the row waits in place.
     fn start_nearby(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.collab_on() {
+            return None;
+        }
         let knocking = self
             .fetching
             .as_ref()

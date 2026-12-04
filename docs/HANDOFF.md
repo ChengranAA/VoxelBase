@@ -1426,4 +1426,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - **3D 面板两处**（2026-12-04，用户截图）：
   - COLOR 里图层的名字很长时会伸出面板。现在按惯例处理：最宽 160 px，末尾渐隐，悬停出全名（`seg_name`，names.md F2、F3）。
   - LEVEL 能加不能去：原来只有双击条（第一层回自动、其他层去掉），看不出来。现在每行末尾留一格：第一层调过时写 `auto`（同 WINDOW），点一下回到自动的值；其他层是 ×，点一下去掉。双击照旧。没在 App 里点过。
-- **CollabSwitch**（2026-12-04，画板，待确认）：用户“collab 应该只有被设置打开才能使用，默认是关掉，然后软件记住设定，关掉之后清除 key”。四个决定：1 开关在哪（推荐 A 工作区菜单，计算下面，记在 interface.json）；2 关着时（推荐 A COLLAB 页签、Glyph 的 SOLO、起始页 NEARBY、⌘K 入口全藏，不联网、不碰钥匙串）；3 停用时清什么（推荐 A 只删钥匙串那项和 device.key，servers.json / devices.json 留着）；4 点停用时（推荐 A 菜单里问一句，正在分享先结束）。规则：默认关（升级后也是关）；升级不删已有钥匙，只有从开到关才删。未实现。
+- **CollabSwitch**（2026-12-04）：画板定稿（用户“AABA”：1 A 工作区菜单、2 A 全藏、3 B 不留痕迹、4 A 先问一句），已实现。
+  - `interface.json` 多了 `collab`（默认 false，升级后也是关）。工作区菜单“计算”下面一段“协作 · 启用 / 停用”（`collab_switch.rs`），停用先出确认卡（正在分享时多一句“会先结束分享”），“停用并删除”后：结束分享 / 离开 / 断开服务器的会话，停掉 NEARBY，关 04 页，`vb_app::forget_collaboration` 删钥匙串那一项（`DeviceKey::forget`，`$VOXELBASE_CONFIG` 时只删文件）、`device.key`、`servers.json`、`devices.json`、`share-cache.json`。升级本身不删已有钥匙。
+  - 关着时（`collab_on()` = 开关开，或已经在会话里，例如命令行 `--join`）：没有 COLLAB 页签、Glyph、起始页 NEARBY、紧凑读数里的协作行；`listen_nearby` 不起。⌘K 里本来就没有分享 / 加入，“下一处冲突”“记录”留着。命令行 `--join` 照常能用（脚本和测试）。
+  - 测试：`DeviceKey::forget`（vb-sync）、`tests/collab_off.rs`（删干净、别的设置留着、再用是新钥匙）。gui / pixels / ui_lint 的设置目录里写 `"collab": true`，原来的截图和 lint 不变；没加“关着”的 lint 用例。没在 App 里点过。
