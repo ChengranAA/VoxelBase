@@ -480,7 +480,7 @@ impl Viewer {
                     .filter(|m| {
                         m.visible
                             && m.placed()
-                            && !s.solo.mesh_hidden.contains(&m.file_name())
+                            && !s.solo.mesh_hidden.contains(&m.key())
                             && self.mesh_in_source(m)
                     })
                     .collect();
@@ -493,7 +493,7 @@ impl Viewer {
                     s.mesher.chunks().collect()
                 };
                 let n = seg.len();
-                let names: Vec<String> = meshes.iter().map(|m| m.file_name()).collect();
+                let names: Vec<String> = meshes.iter().map(|m| m.key()).collect();
                 let opacity = |k: usize, l: u16| {
                     if k < n {
                         solo.opacity_of(l)

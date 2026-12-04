@@ -3953,11 +3953,20 @@ impl VoxelBase {
             .map(|(id, i)| (id, i.clone()))
             .collect();
         let has_seg = !entries.is_empty() && !v.mesh_only;
-        let meshes: Vec<String> = v
-            .meshes
+        // (key, name shown): the key is the path (issue #40); two files
+        // with one name show their folder too.
+        let placed: Vec<&vb_app::meshes::MeshLayer> = v.meshes.iter().filter(|m| m.placed()).collect();
+        let meshes: Vec<(String, String)> = placed
             .iter()
-            .filter(|m| m.placed())
-            .map(|m| m.file_name())
+            .map(|m| {
+                let name = m.file_name();
+                let twin = placed.iter().filter(|o| o.file_name() == name).count() > 1;
+                let shown = match m.path.parent().and_then(|d| d.file_name()) {
+                    Some(d) if twin => format!("{}/{name}", d.to_string_lossy()),
+                    _ => name,
+                };
+                (m.key(), shown)
+            })
             .collect();
         let files = has_seg as usize + meshes.len();
         let mut rows = div().flex().flex_col().gap(px(1.0));
@@ -4019,19 +4028,19 @@ impl VoxelBase {
                 }
             }
         }
-        for m in meshes {
+        for (k, (m, name)) in meshes.into_iter().enumerate() {
             let shown = !solo.mesh_hidden.contains(&m);
             let (a, b) = (m.clone(), m.clone());
             rows = rows.child(self.in3d_row(
-                SharedString::from(format!("in3d-mesh-{m}")),
+                SharedString::from(format!("in3d-mesh-{k}")),
                 None,
                 None,
                 0xD6D8D8,
                 shown,
                 (
-                    div().font_family(ui::MONO).text_size(px(10.0)).child(m.to_uppercase()),
+                    div().font_family(ui::MONO).text_size(px(10.0)).child(name.to_uppercase()),
                     m.clone().into(),
-                    ui::need_plain(m.to_uppercase(), ui::MONO, 10.0),
+                    ui::need_plain(name.to_uppercase(), ui::MONO, 10.0),
                 ),
                 shown.then(|| solo.mesh_opacity_of(&m)),
                 !solo.mesh_opacity.contains_key(&m),

@@ -169,7 +169,17 @@ fn subject_tkr_to_scanner(surface: &Path) -> Option<Affine> {
 }
 
 impl MeshLayer {
-    /// The file's name: the key of its 3D opacity (board Look3D 03 A).
+    /// The key of its 3D visibility and opacity: the whole path, so two
+    /// files with one name stay apart (issue #40).
+    pub fn key(&self) -> String {
+        if self.path.as_os_str().is_empty() {
+            self.name.clone()
+        } else {
+            self.path.to_string_lossy().to_string()
+        }
+    }
+
+    /// The file's name.
     pub fn file_name(&self) -> String {
         self.path
             .file_name()
@@ -874,6 +884,18 @@ pub fn read_annot(path: &Path, vertices: usize) -> Result<Vec<[u8; 3]>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_files_with_one_name_have_their_own_key() {
+        // Issue #40: hiding left/cortex.surf.gii hid right/cortex.surf.gii.
+        let tri = || (vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], vec![0, 1, 2]);
+        let (r, i) = tri();
+        let l = MeshLayer::build("cortex".into(), Path::new("/s/left/cortex.surf.gii"), r, i, None);
+        let (r, i) = tri();
+        let rt = MeshLayer::build("cortex".into(), Path::new("/s/right/cortex.surf.gii"), r, i, None);
+        assert_eq!(l.file_name(), rt.file_name());
+        assert_ne!(l.key(), rt.key());
+    }
 
     /// A unit octahedron, scaled.
     fn octahedron(dir: &Path, scale: f32) -> PathBuf {

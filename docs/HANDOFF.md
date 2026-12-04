@@ -1300,6 +1300,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - #31 复测：只平移的情况已经通过，但 qform 和 sform 体素大小不同时，qform 的缩放被写成了 sform 的。现在写 qform 时 pixdim[1..3] 用 qform 自己的体素大小（sform 自带完整矩阵，不受影响）。
   - #32 标签锁：ITK-SNAP 表里加一行注释 `# VoxelBase locked: 3 5`（ITK-SNAP 不读注释），读回时恢复锁。
   - 都没在 app 里点过或量过。
+- **#40**（2026-12-04）：IN 3D 的显示开关和单独透明度原来按网格的文件名记，`left/cortex.surf.gii` 和 `right/cortex.surf.gii` 共用一个开关。现在按完整路径记（`MeshLayer::key`）；同名的两行在名字前加上文件夹（`LEFT/CORTEX.SURF.GII`）。文件夹记住的 3D 设置（laid.json）里旧的按名字记的隐藏和透明度对不上了，会回到默认。测试 `two_files_with_one_name_have_their_own_key`；没跑 UI lint，没在 app 里看过。
 - **#36–#39**（2026-12-04）：
   - #39 并排的格子在后台读完后，切片不重画（`update_subjects` 的“到了”被丢掉，读的时候也不安排重画），只有原来打开的那张有图，换一次平面才出来。现在 `Viewer.subjects_arrived` 记下来，下一帧重画切片；还有格子在读时每 0.1 s 再看一次。测试 `a_cell_that_arrives_after_the_slices_asks_for_them_again`。
   - #37 并排格子上方的名字不再画到旁边一格：名字行裁在自己格子里，放不下时尾巴淡进底色，悬停看全名（`faded_tip`，只在被截断时出提示）。
