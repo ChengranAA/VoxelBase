@@ -2922,8 +2922,10 @@ impl VoxelBase {
             );
         // Dragged (DeskAdd 02 B): onto ON SCREEN it goes on the desk, onto
         // the views it is a layer. A picked row carries every pick.
-        let row = if parked.is_none() {
-            let carry = if picked {
+        // In another open folder only what joins as a layer is carried
+        // (a surface, a map onto the views); its images open by a click.
+        let row = if parked.is_none() || !e.class.opens() {
+            let carry = if picked && parked.is_none() {
                 self.nav.picked.clone()
             } else {
                 vec![e.path.clone()]
@@ -2947,6 +2949,7 @@ impl VoxelBase {
             _ => row,
         };
         let opens = e.class.opens();
+        let class = e.class;
         let puts = super::desk::puttable(e);
         let table = e.class == vb_app::files::Class::Table;
         row.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
@@ -2955,6 +2958,10 @@ impl VoxelBase {
             if parked.is_some() {
                 if opens {
                     this.request_open(path.clone(), SegChoice::Default, cx);
+                } else if this.image_path.is_some() || this.viewer.mesh_only {
+                    // A surface, map or annotation there joins the open
+                    // document as a layer, as in its own folder.
+                    this.add_layer_file(&path, class, cx);
                 }
                 return;
             }

@@ -1318,17 +1318,33 @@ impl VoxelBase {
         if over_drawer || !over_views || self.image_path.is_none() {
             return;
         }
-        let Some(ws) = self.nav.ws.as_ref() else {
-            return;
-        };
-        let ids: Vec<usize> = d
-            .0
-            .iter()
-            .filter(|p| self.image_path.as_ref() != Some(*p))
-            .filter_map(|p| ws.images.iter().position(|e| &e.path == p))
-            .collect();
-        for i in ids {
+        // From the image's own folder by its row (a DICOM series too),
+        // from another open folder by its path and class.
+        let mut own = Vec::new();
+        let mut other = Vec::new();
+        for p in d.0.iter().filter(|p| self.image_path.as_ref() != Some(*p)) {
+            if let Some(i) = self
+                .nav
+                .ws
+                .as_ref()
+                .and_then(|ws| ws.images.iter().position(|e| &e.path == p))
+            {
+                own.push(i);
+            } else if let Some(e) = self
+                .nav
+                .more
+                .iter()
+                .find_map(|ws| ws.images.iter().find(|e| &e.path == p))
+                .filter(|e| e.dicom.is_none())
+            {
+                other.push((e.path.clone(), e.class));
+            }
+        }
+        for i in own {
             self.add_layer(i, cx);
+        }
+        for (p, class) in other {
+            self.add_layer_file(&p, class, cx);
         }
     }
 
