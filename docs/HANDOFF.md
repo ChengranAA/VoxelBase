@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-12-03（补 PROC 的缺口，§7.50），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-12-04（用户手册与走查发现，§7.54），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -1339,3 +1339,25 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - **计算窗口里放不下的字都淡出**（2026-12-03，用户：“所有后边没有显示完全的都没有模糊……不用 hover，因为打开就能看见全部了”）：用已有的 `ui::cut`（尾巴淡进底色、没有提示框）。用在：对象行的文件名、工具行的命令名和说明、RUNS 行、运行日志的几行（淡进 well 的底色）、数据块左边的键、PROC 选项的名字。已 build 和 clippy，未跑 lint，未在 App 里看过，已提交（7ccbae5）。
 - **菜单里“删除计算环境”不再出界**（2026-12-03，用户截图“text overflow”）：大小从名字后面挪到行尾（暗一级，和“图谱 › 0”的个数一样），名字放不下时尾巴淡出。已 build 和 clippy，未跑 lint，未在 App 里看过，未提交。
 - **没打开影像时不再拿合成体模占位**（2026-12-03，用户截图：idle 时标题栏写着“合成 MP2RAGE 体模 · 0.80 mm · 96×96×80”；用户：“可以不占位”）：新增 `vb_app::open::empty()`（一块 2×2×2 的空体积、没有分割），起始页背后、文件夹 idle（`enter_idle`）、卸下打开的文件（`browse_unload`）、回起始页都用它；体模只在 `--phantom`（GUI 与渲染测试）时载入。idle 时标题栏只写文件夹名，不显示网格。已 build、clippy，`cargo test --workspace` 已过，未在应用里看，未提交。
+
+### 7.54 用户手册与走查（2026-12-04，用户：“写一份非常详细的功能文档……图片展示具体每一步怎么做……你也可以做一遍看看有没有问题”；“注意这个文档是给人看”）
+
+- **手册**：[`docs/manual/README.md`](manual/README.md)，中文，写给用户（不讲代码），19 节 + 三个附录（按键、格式、存在哪），72 张图在 `docs/manual/img/`（WebP，约 5 MB）。截图在 Xvfb 里用真实 7T 数据一步步操作得到；皮层分层一节用合成体模（真实数据的自动 rim 太粗，分层看不清）。
+- **截图工具**：`tools/manual/vb.py`（说明在 `tools/manual/README.md`）在 shell 里一条条驱动 App：按探针 id 点、按键、拖、滚轮、截图，每步等画面静止。以后改了界面可以用它重拍、也可以用它“走一遍”查问题。xdotool 在这里打不出 ⇧ 字符（@、大写）和中文。
+- **走过的**：起始页、Recent、Idle 与名片、FILES（+ 菜单、筛选、⋯ 菜单）、工作区留块与并排、十字线 / 翻层 / 缩放 / 倍率条、布局条（SINGLE、MONTAGE、PAIR）、邻层条、斜切、色图、FILE 页、WINDOW、加图层、CLUSTER、阈值输入（p .001）与细节、色带清单、分割载入与三种显示、画笔一笔、撤销 / 重做、SAVE 提示与保存（写到 `derivatives/voxelbase/…`）、⌘K、快捷环、3D（开关、HALF、从哪面看、转、IMAGE / MIP）、皮层分层与 DEPTH、4D 时间轴、抽屉 GRID / TRACE / CARPET / INSTA、COURSE、显示菜单、所有被试并排、工作区菜单、图谱页、英文界面、记录板、COLLAB 与分享展开、计算窗口（未装环境）、单独打开网格、小窗口点阵屏。
+- **没走的（手册里按 HANDOFF 写）**：DICOM 与 MOSAIC 的默认、挂层“切 / 限”、自定义色带、标签表导入导出、导出菜单、+N 与离开单子、草稿恢复、TOPOLOGY、CUT PLANE、FS 表面与表面统计、ON SURFACE、COVERAGE、结构像上的 InstaCorr、⌥ 指针与 REGION（没有可用的 MNI 图谱）、真正的两台设备分享与服务器、安装计算环境与 PROC / TOOLS / 运行比较、换被试带图层、events 表格行点开。
+- **走查发现的问题**（都没改，等用户定）：
+  1. 打开提示“已打开 sub-01_ses-1_T1w.nii.gz”在“nii.”和“gz”之间折行。
+  2. Linux 上界面里的按键提示全写 ⌘（起始页 ⌘⇧O、状态线“⌘ WHEEL”、各处 tip），实际要按 Ctrl。
+  3. 文件菜单“在访达中显示”在 Linux / Windows 上也叫“访达”。
+  4. FILES 里 `events.tsv` 那一行名字显示成“events.”（多一个点）。
+  5. FILES 底部“SAVES TO derivatives/voxelb”硬截断，没有淡出。
+  6. LAYERS 的 WINDOW 点阵条：调过窗位后右边的“0 – 2301”压在直方图点上。
+  7. LAYERS 页里 ATLAS 组四行“GET”排在当前层的 THRESHOLD / MAP 前面：1440×900 下阈值条被挤到页底要滚动，不用图谱的人每次都看到这四行。
+  8. 阈值输入框：输入比框宽时，开头的字溢出到框左边外面。
+  9. 读坏的文件（例：0 字节的分割）时，状态线直接显示整条路径加原始错误“io: failed to fill whole buffer”。
+  10. 画一笔再 ⌘Z 撤回到没改的状态，SAVE 仍是黄色“1”。
+  11. 4D 时间轴：150 帧的点行和条件行刚打开时放不下，最后约 10 个点折到第二行（1440×900，FILES 关着）。
+  12. Linux / Windows 上“⌘ 点”的鼠标操作只认 Super / Win 键、不认 Ctrl：工作区 ⌘ 点块并排（`desk.rs:962`）、FILES ⌘ 点多选（`nav.rs:2964`）、InstaCorr ⌘ 点放种子（`voxelbase.rs:7735`）、Idle 的 ⌘↵（`voxelbase.rs:1752`）。键盘快捷键认 Ctrl，两边不一致；Linux 桌面一般把 Super 留给系统。实测 Ctrl 点块只是换焦点。手册里暂时照实写了“Linux 上要按 Super”。
+  13. Idle 时 FILES 底部和右上文件夹卡写“SAVES TO demo/”，打开影像后同一处写“derivatives/voxelbase”（BIDS 的实际位置）。
+- **USAGE.md 有过时处**（手册已按现状写，USAGE 没改）：`l` 现在是 填色 → 轮廓 → 隐藏 循环；协作地址是 `vb://host:7878`；数字键不再换布局。

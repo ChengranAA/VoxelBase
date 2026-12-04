@@ -80,7 +80,8 @@ re-meshes brick by brick under your stroke.
 cargo run --release -p vb-app -- path/to/folder-or-image
 ```
 
-<sub><code>KEYS · FORMATS · EDITING TOGETHER · LIBRARY APIS · TESTS</code> → [docs/USAGE.md](docs/USAGE.md)
+<sub><code>USER MANUAL (中文, step by step)</code> → [docs/manual/README.md](docs/manual/README.md)
+&nbsp;·&nbsp; <code>KEYS · FORMATS · EDITING TOGETHER · LIBRARY APIS · TESTS</code> → [docs/USAGE.md](docs/USAGE.md)
 &nbsp;·&nbsp; <code>DESIGN LANGUAGE</code> → [docs/design/language.md](docs/design/language.md)
 &nbsp;·&nbsp; <code>ARCHITECTURE</code> → [docs/DESIGN.md](docs/DESIGN.md)
 &nbsp;·&nbsp; <code>PROGRESS</code> → [docs/HANDOFF.md](docs/HANDOFF.md)</sub>
