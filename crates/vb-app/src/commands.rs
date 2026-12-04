@@ -105,6 +105,9 @@ pub enum ShellCmd {
     ExportMesh(crate::mesh_export::MeshFormat),
     /// The image's volume as OpenVDB, for Blender (board I3DOutIn 07 B).
     ExportVdb,
+    /// The FreeSurfer shapes side by side, or one again (board
+    /// I3DConflicts 16; the ⋯ can be crowded out, issue #43).
+    ShapesSide3d,
     /// The compute window open or closed (board ComputeOpen).
     ToggleCompute,
     /// Paste an ffs_autoproc command into PROC (board ComputeToml 03).
@@ -512,6 +515,14 @@ pub fn all() -> Vec<Command> {
             "导出体积 · VDB",
             "Export volume · VDB",
             "export volume vdb openvdb blender glass density save",
+            "",
+        ),
+        c(
+            s(S::ShapesSide3d),
+            "3D",
+            "3D：各形态并排 / 回到一个",
+            "3D: shapes side by side / one again",
+            "3d shapes side by side pial white inflated sphere flat compare tiles",
             "",
         ),
         c(

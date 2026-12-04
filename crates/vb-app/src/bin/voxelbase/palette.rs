@@ -233,6 +233,14 @@ impl VoxelBase {
                 ShellCmd::CopyRegion => return self.copy_region(cx),
                 ShellCmd::ExportMesh(format) => return self.export_mesh(format, cx),
                 ShellCmd::ExportVdb => return self.export_vdb(cx),
+                ShellCmd::ShapesSide3d => {
+                    // Only with FreeSurfer surfaces of more than one shape,
+                    // as in the 3D title's ⋯.
+                    if v.sources_3d().has(vb_app::source3d::Source::Fs) && v.surface_stops().len() > 1 {
+                        let on = v.shapes_side_3d();
+                        v.set_shapes_side_3d(!on);
+                    }
+                }
                 ShellCmd::Level3dAdd => {
                     v.add_level_3d();
                 }

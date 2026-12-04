@@ -1441,6 +1441,39 @@ fn transitions_hold_their_shape() {
     report(problems);
 }
 
+/// The 3D title's ⋯ is there in the four views, though the 3D pane is
+/// never the active slice (issue #43), and opens its menu.
+#[test]
+fn the_3d_title_offers_its_menu_in_four_views() {
+    if !enabled() {
+        return;
+    }
+    for lang in LANGS {
+        let (app, _dir) = phantom_lang((1360, 935), "d3-more", lang);
+        let (x, y) = app.settle().button("page-5").expect("3D page").b.centre();
+        let d = app.after(|a| a.click(x, y));
+        let (x, y) = d.button("d3-show").expect("3D switch").b.centre();
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        let (x, y) = d.button("d3-more").expect("the 3D title's ⋯").b.centre();
+        let d = app.after(|a| {
+            a.move_to(x, y);
+            a.click(x, y);
+        });
+        assert!(
+            d.panels().any(|p| p.id == "export-3d-menu"),
+            "{lang}: the 3D ⋯ opened no menu"
+        );
+        let d = app.after(|a| a.key("Escape"));
+        assert!(
+            !d.panels().any(|p| p.id == "export-3d-menu"),
+            "{lang}: Escape left the 3D menu open"
+        );
+    }
+}
+
 #[test]
 fn topology_statistics_stay_inside_the_qc_panel() {
     let (volume, mut mask) = vb_core::synthetic::mp2rage_phantom();

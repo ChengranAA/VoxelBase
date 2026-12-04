@@ -6964,6 +6964,9 @@ impl VoxelBase {
                 self.tr(zh, en)
             });
             let show_from = from.is_some_and(|w| fits(7.0 * w.chars().count() as f32));
+            // Its ⋯ (exports, shapes side by side) goes with it in every
+            // layout: the 3D pane is never the active slice (issue #43).
+            let show_more = show_from && fits(MORE_3D_W);
             let group = SharedString::from(format!("pane-{i}"));
             let on_hover = |d: Div| {
                 let g = group.clone();
@@ -7058,7 +7061,11 @@ impl VoxelBase {
                     )
                 })
                 .when(show_from, |d| d.children(from.map(|w| self.view3d_from(w, cx))))
-                .when(show_from && from.is_some() && active, |d| d.child(self.view3d_more(cx)))
+                .when(show_more, |d| {
+                    let more = div().flex_none().child(self.view3d_more(cx));
+                    // Calm at rest: shown on hover, and while its menu is open.
+                    d.child(if self.export_3d_menu.is_some() { more } else { on_hover(more) })
+                })
                 .child(div().flex_1())
                 .when(active && plane.is_some(), |d| d.children(self.pointer_chip(cx)))
                 .when(show_scale, |d| {
@@ -9746,3 +9753,5 @@ fn main() -> ExitCode {
 
 /// The zoom scale's dot strip in a view's bar (board DotSliders).
 const ZOOM_STRIP_W: f32 = 56.0;
+/// The 3D title's ⋯: its glyph, padding and gap.
+const MORE_3D_W: f32 = 20.0;
