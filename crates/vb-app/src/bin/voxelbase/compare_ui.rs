@@ -302,6 +302,8 @@ impl VoxelBase {
         for (k, s) in f.stages.iter().enumerate() {
             let word = if s.same {
                 self.tr("相同", "same").to_string()
+            } else if !s.result_differs() && s.unread > 0 {
+                self.tr("无法比较", "can't compare").to_string()
             } else if !s.result_differs() {
                 self.tr("仅元数据", "metadata only").to_string()
             } else if Some(k) == first {
@@ -320,6 +322,9 @@ impl VoxelBase {
             }
             if s.only_one > 0 {
                 parts.push(format!("{} {}", s.only_one, self.tr("个只在一边", "on one side only")));
+            }
+            if s.unread > 0 {
+                parts.push(format!("{} {}", s.unread, self.tr("个读不出数值", "not readable as numbers")));
             }
             if s.metadata_only > 0 {
                 parts.push(format!("{} {}", s.metadata_only, self.tr("个只差元数据", "metadata only")));

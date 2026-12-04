@@ -55,3 +55,6 @@ path = "src/bin/motion-sheet.rs"
 name = "voxelbase"
 path = "src/bin/voxelbase.rs"
 required-features = ["gui"]
+
+[dev-dependencies]
+zstd = "0.14"

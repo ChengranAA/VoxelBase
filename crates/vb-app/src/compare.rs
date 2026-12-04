@@ -78,6 +78,9 @@ pub struct Stage {
     pub numeric: usize,
     /// Images whose grid or affine differ.
     pub spatial: usize,
+    /// Files whose bytes differ but which could not be read as numbers:
+    /// not known to differ in result, said apart (issue #11).
+    pub unread: usize,
     /// Over the files that differ: the largest |B − A| and the voxels
     /// (over all frames) that differ.
     pub max_abs: f64,
@@ -89,7 +92,7 @@ pub struct Stage {
 
 impl Stage {
     /// A result differs here: values, grid, or a file only one run has —
-    /// not only bytes of metadata.
+    /// not only bytes of metadata, nor bytes it could not read.
     pub fn result_differs(&self) -> bool {
         self.numeric > 0 || self.spatial > 0 || self.only_one > 0
     }
@@ -179,7 +182,8 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
 
 fn is_nifti(p: &Path) -> bool {
     let n = p.to_string_lossy().to_ascii_lowercase();
-    n.ends_with(".nii") || n.ends_with(".nii.gz")
+    // FFS writes its stage outputs as `.nii.zst` (issue #11).
+    n.ends_with(".nii") || n.ends_with(".nii.gz") || n.ends_with(".nii.zst")
 }
 
 /// Two images, every frame: values, then grid. None when one cannot be
@@ -304,7 +308,7 @@ pub fn stages(a: &Path, b: &Path) -> Vec<Stage> {
                 st.spatial += 1;
                 st.max_affine = st.max_affine.max(moved);
             }
-            Change::Opaque => st.numeric += 1,
+            Change::Opaque => st.unread += 1,
         }
     }
     // `final` (what no stage names) last.
@@ -580,6 +584,12 @@ mod tests {
         let v = vol(&[1.0, 2.0, 3.0]);
         vb_core::nifti::write_volume(a.join("stage02.moco.mean.nii"), &v).unwrap();
         vb_core::nifti::write_volume(b.join("stage02.moco.mean.nii"), &v).unwrap();
+        // FFS's own compressed outputs: the same values, written at
+        // different levels so the bytes differ.
+        vb_core::nifti::write_volume(a.join("stage02.moco.max.nii.zst"), &v).unwrap();
+        let raw = std::fs::read(a.join("stage02.moco.max.nii.zst")).unwrap();
+        let plain = zstd::decode_all(&raw[..]).unwrap();
+        std::fs::write(b.join("stage02.moco.max.nii.zst"), zstd::encode_all(&plain[..], 19).unwrap()).unwrap();
         // The same values, a different description in the header.
         let pb = b.join("stage02.moco.mean.nii");
         let mut bytes = std::fs::read(&pb).unwrap();
@@ -592,7 +602,7 @@ mod tests {
         let s = stages(&a, &b);
         assert_eq!(s[0].name, "stage02.moco");
         assert!(!s[0].same && !s[0].result_differs());
-        assert_eq!(s[0].metadata_only, 2);
+        assert_eq!(s[0].metadata_only, 3, "the .nii.zst too");
         assert_eq!(first_bytes_differing(&s), Some(0));
         assert_eq!(first_differing(&s), Some(1));
         assert_eq!(s[1].spatial, 1);
