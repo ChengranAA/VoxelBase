@@ -543,7 +543,7 @@ impl Viewer {
         s.seg_hidden = !s.seg_hidden;
     }
 
-    /// Leave a mesh out of 3D, or bring it back (by its file name).
+    /// Leave a mesh out of 3D, or bring it back (by its key, the path).
     pub fn toggle_mesh_3d(&mut self, name: &str) {
         let h = &mut self.surface.solo.mesh_hidden;
         if !h.remove(name) {
@@ -551,7 +551,7 @@ impl Viewer {
         }
     }
 
-    /// A mesh's own opacity (None: as all), by its file name.
+    /// A mesh's own opacity (None: as all), by its key.
     pub fn set_mesh_opacity(&mut self, name: &str, o: Option<f32>) {
         let m = &mut self.surface.solo.mesh_opacity;
         match o {
@@ -631,7 +631,7 @@ pub struct Memory3d {
     pub seg_hidden: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub label_opacity: BTreeMap<u16, f32>,
-    /// Surface meshes by file name.
+    /// Surface meshes by path ([`MeshLayer::key`](crate::meshes::MeshLayer::key)).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub mesh_opacity: BTreeMap<String, f32>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]

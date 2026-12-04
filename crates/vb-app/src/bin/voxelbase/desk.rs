@@ -1411,17 +1411,21 @@ impl VoxelBase {
     }
 
     /// The bar that replaces the drawer's foot while rows are picked
-    /// (DeskAdd 02 A): how many, and the button that puts them on screen.
+    /// (DeskAdd 02 A): how many and the clear control on one line, the
+    /// buttons that put them on screen under it, sharing the drawer's
+    /// width so neither is cut in English (issue #36).
     pub(crate) fn pick_bar(&self, cx: &mut Context<Self>) -> Div {
         let n = self.nav.picked.len();
         let primary = self.tr("加入工作区", "Add to workspace");
         let button = |id: &'static str, label: &str, lit: bool| {
             ui::hit(id)
-                .flex_none()
-                .h(px(24.0))
-                .px(px(9.0))
+                .flex_1()
+                .min_w_0()
+                .h(px(26.0))
+                .px(px(10.0))
                 .flex()
                 .items_center()
+                .justify_center()
                 .gap(px(6.0))
                 .rounded(px(4.0))
                 .cursor_pointer()
@@ -1430,23 +1434,38 @@ impl VoxelBase {
                 .child(
                     div()
                         .text_size(px(12.0))
+                        .whitespace_nowrap()
                         .text_color(if lit { c_(INK) } else { c_(TEXT_2) })
                         .child(label.to_string()),
                 )
         };
-        div()
-            .flex_none()
-            .h(px(44.0))
-            .px(px(14.0))
+        let head = div()
             .flex()
             .items_center()
             .gap(px(8.0))
-            .border_t_1()
-            .border_color(line(0.12))
-            .bg(c_(PICK_GROUND))
             .child(ui::dots(format!("{n:02}"), 13.0))
             .child(ui::mono(self.tr("已选", "picked"), 10.0).text_color(c_(TEXT_3)))
             .child(div().flex_1())
+            .child(
+                ui::hit("pick-clear")
+                    .flex_none()
+                    .h(px(18.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(line(0.08)))
+                    .child(ui::mono("esc", 9.0).text_color(c_(TEXT_4)))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.pick_clear();
+                        cx.notify();
+                    })),
+            );
+        let buttons = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
             .when(n >= 2, |d| {
                 d.child(
                     button("pick-side", self.tr("并排看", "Side by side"), false).on_click(
@@ -1458,18 +1477,20 @@ impl VoxelBase {
                 button("pick-place", primary, true)
                     .child(ui::mono("↵", 10.0).text_color(ca(INK, 0.5)))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_place(false, cx))),
-            )
-            .child(
-                ui::hit("pick-clear")
-                    .flex_none()
-                    .px(px(4.0))
-                    .cursor_pointer()
-                    .child(ui::mono("esc", 9.0).text_color(c_(TEXT_4)))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.pick_clear();
-                        cx.notify();
-                    })),
-            )
+            );
+        div()
+            .flex_none()
+            .px(px(14.0))
+            .pt(px(10.0))
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .border_t_1()
+            .border_color(line(0.12))
+            .bg(c_(PICK_GROUND))
+            .child(head)
+            .child(buttons)
     }
 }
 

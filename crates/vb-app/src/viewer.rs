@@ -183,6 +183,9 @@ pub struct Viewer {
     pub pair_focus: bool,
     /// The same file from every subject, side by side (board Volume3D 03).
     pub subjects: Option<crate::subjects::Subjects>,
+    /// A cell of side by side arrived (or failed) after the slices were
+    /// drawn: they must be drawn again (issue #39).
+    pub subjects_arrived: bool,
     /// The InstaCorr seed (world mm): a red ring on the slices through it.
     pub seed: Option<[f64; 3]>,
     /// The last undo or redo: a count that grows with each, the panes
@@ -369,6 +372,7 @@ impl Viewer {
             pair_own: None,
             pair_focus: false,
             subjects: None,
+            subjects_arrived: false,
             seed: None,
             seg: Replica::new(1, labels),
             image,

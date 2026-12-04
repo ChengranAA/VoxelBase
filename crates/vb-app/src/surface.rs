@@ -353,7 +353,9 @@ impl Viewer {
         self.collect_dirty();
         self.update_volume3d();
         let three_d = self.surface.shown;
-        self.update_subjects(three_d);
+        if self.update_subjects(three_d) {
+            self.subjects_arrived = true;
+        }
         self.surface.vol.waiting = self.subjects.as_ref().is_some_and(|s| s.busy());
         let s = &mut self.surface;
         if !s.shown {
@@ -494,7 +496,7 @@ impl Viewer {
                         let m = &self.meshes[i];
                         m.visible
                             && m.placed()
-                            && !s.solo.mesh_hidden.contains(&m.file_name())
+                            && !s.solo.mesh_hidden.contains(&m.key())
                             && self.mesh_in_source(m)
                     })
                     .collect();
@@ -540,8 +542,8 @@ impl Viewer {
                     .collect();
                 let names: Vec<String> = meshes
                     .iter()
-                    .map(|m| m.file_name())
-                    .chain(drawn.iter().map(|d| self.meshes[d.mesh].file_name()))
+                    .map(|m| m.key())
+                    .chain(drawn.iter().map(|d| self.meshes[d.mesh].key()))
                     .collect();
                 let opacity = |k: usize, l: u16| {
                     if k < n {

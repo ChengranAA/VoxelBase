@@ -137,7 +137,7 @@ impl Viewer {
                     normals,
                     indices,
                     color: m.color,
-                    opacity: self.surface.solo.mesh_opacity_of(&m.file_name()),
+                    opacity: self.surface.solo.mesh_opacity_of(&m.key()),
                 });
             }
         }

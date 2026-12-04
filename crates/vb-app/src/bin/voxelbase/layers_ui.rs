@@ -582,10 +582,12 @@ impl VoxelBase {
             .enumerate()
             .filter(|(_, l)| !l.missing)
             .map(|(k, l)| {
-                let value = l.value_at(v.cursor);
+                // Held in another space (issue #42): the crosshair is not
+                // a place in its map, so it gives no value.
+                let value = if l.held { None } else { l.value_at(v.cursor) };
                 // Cut by a hanging layer: its value is written too, and the
                 // row dims where it does not pass (board ThreshOn R6).
-                let cut = l.cut_at(v.cursor);
+                let cut = if l.held { None } else { l.cut_at(v.cursor) };
                 let own = value.is_some_and(|x| {
                     x.is_finite() && l.style.sign.allows(x) && x.abs() >= l.style.threshold
                 });
@@ -624,6 +626,7 @@ impl VoxelBase {
                         match value {
                             Some(x) if l.stat == Stat::R => format!("{x:+.2}"),
                             Some(x) => format!("{x:+.2}"),
+                            None if l.held => self.tr("不同空间", "other space").to_string(),
                             None => "—".into(),
                         },
                         11.0,
@@ -1279,30 +1282,42 @@ impl VoxelBase {
                 .child(cell("XYZ".into(), 5)),
         );
         let cursor = self.viewer.cursor;
+        // Held in another space (issue #42): its peaks are in its own
+        // space, not places on this image; the rows do not move the
+        // crosshair.
+        let held = l.held;
         for (k, cl) in clusters.iter().take(12).enumerate() {
             let at = cl.at;
-            let here = (0..3).all(|a| (cursor[a] - at[a]).abs() < 0.5);
+            let here = !held && (0..3).all(|a| (cursor[a] - at[a]).abs() < 0.5);
             list = list.child(
                 grid(ui::hit(SharedId(format!("cluster-{k}"))))
                     .h(px(28.0))
                     .px(px(6.0))
                     .rounded(px(5.0))
                     .text_size(px(11.0))
-                    .cursor_pointer()
+                    .when(!held, |d| d.cursor_pointer())
                     .when(here, |d| d.bg(c(TEXT)).text_color(c(INK)))
-                    .when(!here, |d| d.text_color(c(TEXT)).hover(|s| s.bg(line(0.06))))
+                    .when(!here && !held, |d| d.text_color(c(TEXT)).hover(|s| s.bg(line(0.06))))
+                    .when(held, |d| d.text_color(c(TEXT_3)))
                     .child(cell(format!("{}", k + 1), 1))
                     .child(cell(format!("{}", cl.voxels), 3))
                     .child(cell(format!("{:+.1}", cl.peak), 3))
                     .child(cell(format!("{:.0} {:.0} {:.0}", at[0], at[1], at[2]), 5))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.viewer.cursor = at;
-                        this.viewer.pan = at;
-                        this.changed(cx);
-                    })),
+                    .when(!held, |d| {
+                        d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.viewer.cursor = at;
+                            this.viewer.pan = at;
+                            this.changed(cx);
+                        }))
+                    }),
             );
         }
-        let note = if clusters.is_empty() {
+        let note = if held && !clusters.is_empty() {
+            self.tr(
+                "这张图在另一个空间，坐标是它自己空间里的；没有配准，不能跳到这张影像上。",
+                "This map is in another space: the coordinates are in its own space. With no registration, rows do not move this image's crosshair.",
+            )
+        } else if clusters.is_empty() {
             self.tr("阈上没有体素。", "Nothing above the threshold.")
         } else {
             self.tr(
