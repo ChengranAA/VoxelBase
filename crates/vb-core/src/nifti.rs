@@ -582,7 +582,9 @@ fn decode(raw: &[u8], dt: DataType, be: bool, slope: f64, inter: f64) -> Vec<f32
         DataType::F64 => conv!(f64, 8),
         // Packed, not scaled: the colour is the value.
         DataType::Rgb24 => raw
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| ((u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2])) as f32)
             .collect(),
     }
