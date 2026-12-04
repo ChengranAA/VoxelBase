@@ -4,6 +4,7 @@ description = "Headless wgpu slice renderer with a CPU reference implementation"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 vb-core.workspace = true

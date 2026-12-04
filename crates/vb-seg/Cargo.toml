@@ -4,6 +4,7 @@ description = "Bricked label volumes, collaborative stroke operations and smart 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 thiserror.workspace = true

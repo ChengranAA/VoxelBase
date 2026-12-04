@@ -852,12 +852,12 @@ fn write_frames_ext<T: NiftiElement>(
             put(&mut h, 256 + 4 * i, &(*v as f32).to_le_bytes());
         }
     }
-    for r in 0..3 {
-        for c in 0..4 {
+    for (r, row) in vol.affine.0.iter().take(3).enumerate() {
+        for (c, x) in row.iter().enumerate() {
             put(
                 &mut h,
                 280 + 16 * r + 4 * c,
-                &(vol.affine.0[r][c] as f32).to_le_bytes(),
+                &(*x as f32).to_le_bytes(),
             );
         }
     }
@@ -1130,8 +1130,8 @@ mod tests {
         // beside the 2 mm sform keeps its scales.
         let mut scaled = q;
         for (c, k) in [1.8 / 2.0, 1.0, 2.2 / 2.0].iter().enumerate() {
-            for r in 0..3 {
-                scaled.0[r][c] *= k;
+            for row in scaled.0.iter_mut().take(3) {
+                row[c] *= k;
             }
         }
         write_volume_in(&p, &v, Forms { qform: 1, sform: 4, kept: Some((scaled, v.affine)) }).unwrap();
