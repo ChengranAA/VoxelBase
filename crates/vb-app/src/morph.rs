@@ -267,6 +267,8 @@ pub struct Shapes {
     pub stops: [Option<Vec<[f32; 3]>>; 5],
     /// Vertices on the flat map.
     pub on_flat: Vec<bool>,
+    /// Where FLAT came from, when there is a FLAT.
+    pub flat_from: Option<FlatFrom>,
     pub indices: Vec<u32>,
 }
 
@@ -321,51 +323,72 @@ pub fn lerp(a: &[[f32; 3]], b: &[[f32; 3]], t: f32) -> Vec<[f32; 3]> {
         .collect()
 }
 
+/// One shape's geometry, for `shapes_from`.
+pub struct ShapeIn<'a> {
+    pub kind: FsSurface,
+    pub positions: &'a [[f32; 3]],
+    pub indices: &'a [u32],
+}
+
 /// Gather a hemisphere's shapes from the open meshes (`patch`: a flat
 /// map read beside them, if any).
 pub fn shapes(meshes: &[MeshLayer], h: Hemi, patch: Option<&Patch>) -> Option<Shapes> {
-    let of = |k: FsSurface| {
-        meshes.iter().find(|m| {
-            m.placed() && fs_kind(&m.file_name()) == Some((h, k))
+    let ins: Vec<ShapeIn> = FsSurface::ALL
+        .into_iter()
+        .filter_map(|k| {
+            meshes
+                .iter()
+                .find(|m| m.placed() && fs_kind(&m.file_name()) == Some((h, k)))
+                .map(|m| ShapeIn { kind: k, positions: &m.chunk.positions, indices: &m.chunk.indices })
         })
-    };
+        .collect();
+    shapes_from(&ins, h, patch)
+}
+
+/// A hemisphere's shapes from what there is of it (one per kind; the
+/// folded one, pial else white, is the anchor). A patch whose vertices
+/// are not all on this surface is not used: FLAT is then the sphere's
+/// projection (board FsShapes 02).
+pub fn shapes_from(ins: &[ShapeIn], h: Hemi, patch: Option<&Patch>) -> Option<Shapes> {
+    let of = |k: FsSurface| ins.iter().find(|s| s.kind == k);
     // The folded surface everything is centred on.
     let anchor = of(FsSurface::Pial).or_else(|| of(FsSurface::White))?;
-    let n = anchor.vertices();
-    let centre = centroid(&anchor.chunk.positions);
-    let folded_r = mean_radius(&anchor.chunk.positions);
+    let n = anchor.positions.len();
+    let centre = centroid(anchor.positions);
+    let folded_r = mean_radius(anchor.positions);
     let mut stops: [Option<Vec<[f32; 3]>>; 5] = Default::default();
     for k in FsSurface::ALL {
-        let Some(m) = of(k).filter(|m| m.vertices() == n) else {
+        let Some(m) = of(k).filter(|m| m.positions.len() == n) else {
             continue;
         };
-        let p = &m.chunk.positions;
+        let p = m.positions;
         stops[Stop::of(k) as usize] = Some(match k {
-            FsSurface::Pial | FsSurface::White => p.clone(),
+            FsSurface::Pial | FsSurface::White => p.to_vec(),
             FsSurface::Inflated => recentre(p, centre, 1.0),
             // The sphere a little bigger than the folded brain.
             FsSurface::Sphere => recentre(p, centre, 1.15 * folded_r / mean_radius(p).max(1e-6)),
         });
     }
     let projected;
-    let patch = match patch {
-        Some(p) => Some(p),
+    let (patch, flat) = match patch.filter(|p| patch_fits(p, n)) {
+        Some(p) => (Some(p), FlatFrom::Patch),
         None => match &stops[Stop::Sphere as usize] {
             Some(s) => {
                 projected = project_sphere(s, h);
-                Some(&projected)
+                (Some(&projected), FlatFrom::Projected)
             }
-            None => None,
+            None => (None, FlatFrom::Projected),
         },
     };
     let mut on_flat = vec![false; n];
+    let mut flat_from = None;
     if let Some(patch) = patch {
-        let flat = flat_positions(patch, n, h, centre);
-        if flat.iter().any(Option::is_some) {
+        let fp = flat_positions(patch, n, h, centre);
+        if fp.iter().any(Option::is_some) {
             // Off the map: where the sphere (else the folded one) has it,
             // dropped with its triangles near FLAT.
-            let base = stops[Stop::Sphere as usize].as_ref().unwrap_or(&anchor.chunk.positions);
-            let pos = flat
+            let base = stops[Stop::Sphere as usize].as_deref().unwrap_or(anchor.positions);
+            let pos = fp
                 .iter()
                 .enumerate()
                 .map(|(i, f)| {
@@ -374,14 +397,170 @@ pub fn shapes(meshes: &[MeshLayer], h: Hemi, patch: Option<&Patch>) -> Option<Sh
                 })
                 .collect();
             stops[Stop::Flat as usize] = Some(pos);
+            flat_from = Some(flat);
         }
     }
     Some(Shapes {
         hemi: h,
         stops,
         on_flat,
-        indices: anchor.chunk.indices.clone(),
+        flat_from,
+        indices: anchor.indices.to_vec(),
     })
+}
+
+/// Whether every vertex of the patch is on a surface of `n` vertices.
+pub fn patch_fits(p: &Patch, n: usize) -> bool {
+    !p.points.is_empty() && p.points.iter().all(|&(v, _, _)| v < n)
+}
+
+/// Where FLAT comes from (board FsShapes 03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlatFrom {
+    /// A FreeSurfer patch beside the surface.
+    Patch,
+    /// The sphere's equal-area projection about the lateral pole.
+    Projected,
+}
+
+/// A surface's vertex and face counts from its header (FreeSurfer or
+/// GIfTI), without reading the rest.
+pub fn surface_counts(path: &Path) -> Option<(usize, usize)> {
+    if crate::source3d::file_name(path).to_ascii_lowercase().ends_with(".gii") {
+        vb_mesh::gifti::surface_counts(path).ok()
+    } else {
+        vb_mesh::import::freesurfer_counts(path).ok()
+    }
+}
+
+/// A shape of an open surface found in its folder (board FsShapes 01 A).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beside {
+    pub kind: FsSurface,
+    pub path: PathBuf,
+    /// Vertices and faces from its header (None: unreadable).
+    pub counts: Option<(usize, usize)>,
+    /// The same vertices as the open one: a stop on the strip.
+    pub fits: bool,
+}
+
+/// The file names the other shapes of `anchor` would have beside it,
+/// per kind: FreeSurfer's `lh.white` … (pial also `lh.pial.T1`), or
+/// fMRIPrep's GIfTI with the same prefix (`…_hemi-L_inflated.surf.gii`).
+/// sphere.reg, orig and smoothwm are not shapes of the strip (R2).
+pub fn names_beside(anchor: &str, h: Hemi) -> Vec<(FsSurface, Vec<String>)> {
+    let words = [
+        (FsSurface::Pial, "pial"),
+        (FsSurface::White, "white"),
+        (FsSurface::Inflated, "inflated"),
+        (FsSurface::Sphere, "sphere"),
+    ];
+    let lower = anchor.to_ascii_lowercase();
+    let hw = if h == Hemi::Rh { "rh" } else { "lh" };
+    if lower.starts_with("lh.") || lower.starts_with("rh.") {
+        return words
+            .iter()
+            .map(|&(k, w)| {
+                let mut names = vec![format!("{hw}.{w}")];
+                if k == FsSurface::Pial {
+                    names.push(format!("{hw}.pial.T1"));
+                }
+                (k, names)
+            })
+            .collect();
+    }
+    if !lower.ends_with(".gii") || lower.contains("desc-reg") {
+        return Vec::new();
+    }
+    // `<prefix>_<word><suffix>`: the last word that names a shape.
+    let Some((at, w)) = words
+        .iter()
+        .filter_map(|&(_, w)| lower.rfind(&format!("_{w}")).map(|i| (i + 1, w)))
+        .max_by_key(|x| x.0)
+    else {
+        return Vec::new();
+    };
+    let (prefix, suffix) = (&anchor[..at], &anchor[at + w.len()..]);
+    if !suffix.to_ascii_lowercase().starts_with('.') {
+        return Vec::new();
+    }
+    words.iter().map(|&(k, w)| (k, vec![format!("{prefix}{w}{suffix}")])).collect()
+}
+
+/// The other shapes of the open surface `anchor` in its folder, with
+/// their headers checked against `counts`; kinds in `open` are skipped.
+pub fn beside(anchor: &Path, h: Hemi, counts: (usize, usize), open: &[FsSurface]) -> Vec<Beside> {
+    let Some(dir) = anchor.parent() else {
+        return Vec::new();
+    };
+    let name = crate::source3d::file_name(anchor);
+    let mut out = Vec::new();
+    for (kind, names) in names_beside(&name, h) {
+        if open.contains(&kind) {
+            continue;
+        }
+        let Some(path) = names.iter().map(|n| dir.join(n)).find(|p| p.is_file() && *p != anchor) else {
+            continue;
+        };
+        let c = surface_counts(&path);
+        out.push(Beside { kind, fits: c == Some(counts), counts: c, path });
+    }
+    out
+}
+
+/// A line of the SURFACE row's hover (board FsShapes 01 A, 02, 03).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShapeNote {
+    /// A stop from a surface the user opened.
+    Open(Stop, PathBuf),
+    /// A stop from a surface found beside it (read when first needed).
+    Beside(Stop, PathBuf),
+    /// FLAT from this patch.
+    Patch(PathBuf),
+    /// FLAT projected from this sphere.
+    Projected(PathBuf),
+    /// Beside it but other vertices (or unreadable): not a stop.
+    Differs {
+        path: PathBuf,
+        counts: Option<(usize, usize)>,
+        want: (usize, usize),
+    },
+    /// A patch beside it that is not on this surface (or unreadable).
+    PatchOff { path: PathBuf, read: bool },
+}
+
+impl ShapeNote {
+    /// The file it is about.
+    pub fn path(&self) -> &Path {
+        match self {
+            ShapeNote::Open(_, p)
+            | ShapeNote::Beside(_, p)
+            | ShapeNote::Patch(p)
+            | ShapeNote::Projected(p)
+            | ShapeNote::Differs { path: p, .. }
+            | ShapeNote::PatchOff { path: p, .. } => p,
+        }
+    }
+}
+
+/// What the strip found for a hemisphere: the shapes beside the open
+/// surface and the patch (board FsShapes 01, 02).
+#[derive(Debug, Clone, Default)]
+pub struct Found {
+    /// The open surface the others were checked against: its file and
+    /// counts.
+    pub anchor: Option<(PathBuf, (usize, usize))>,
+    pub beside: Vec<Beside>,
+    /// The patch beside it, read (None in the result: unreadable).
+    pub patch: Option<(PathBuf, Option<Patch>)>,
+}
+
+impl Found {
+    /// The patch, if it is on this surface.
+    pub fn good_patch(&self) -> Option<&Patch> {
+        let n = self.anchor.as_ref()?.1.0;
+        self.patch.as_ref()?.1.as_ref().filter(|p| patch_fits(p, n))
+    }
 }
 
 /// Unit normals of a triangle mesh.
@@ -431,6 +610,11 @@ pub struct Cache {
     /// (key, place) → per hemisphere (hemisphere, chunk, nearest mesh);
     /// the last few places (the shapes side by side ask for five).
     chunks: Vec<(u64, u32, std::sync::Arc<Vec<Drawn>>)>,
+    /// (key, hemisphere) → what was found beside its open surface.
+    found: Vec<(u64, Hemi, std::sync::Arc<Found>)>,
+    /// Shapes found beside, read when the strip first needed them
+    /// (None: could not be read).
+    read: Vec<(PathBuf, Option<std::sync::Arc<MeshLayer>>)>,
 }
 
 /// A hemisphere drawn by the strip.
@@ -453,6 +637,15 @@ impl crate::Viewer {
             .collect()
     }
 
+    /// The hemisphere the strip draws: the one there is, when only one
+    /// is open, else the choice (FLAT's title names it).
+    pub fn strip_hemi(&self) -> Hemi {
+        match self.strip_hemis()[..] {
+            [h] => h,
+            _ => self.hemi(),
+        }
+    }
+
     /// A key that changes when the FreeSurfer meshes do.
     fn shapes_key(&self) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -468,35 +661,225 @@ impl crate::Viewer {
         h.finish()
     }
 
+    /// The open surface of a hemisphere the others are checked against:
+    /// pial, else white, else any.
+    fn hemi_anchor(&self, h: Hemi) -> Option<&MeshLayer> {
+        let of = |k: FsSurface| {
+            self.meshes
+                .iter()
+                .find(|m| m.placed() && fs_kind(&m.file_name()) == Some((h, k)))
+        };
+        of(FsSurface::Pial)
+            .or_else(|| of(FsSurface::White))
+            .or_else(|| of(FsSurface::Inflated))
+            .or_else(|| of(FsSurface::Sphere))
+    }
+
+    /// The open shapes of a hemisphere with the anchor's vertices.
+    fn open_kinds(&self, h: Hemi) -> Vec<FsSurface> {
+        let Some(n) = self.hemi_anchor(h).map(MeshLayer::vertices) else {
+            return Vec::new();
+        };
+        FsSurface::ALL
+            .into_iter()
+            .filter(|&k| {
+                self.meshes
+                    .iter()
+                    .any(|m| m.placed() && fs_kind(&m.file_name()) == Some((h, k)) && m.vertices() == n)
+            })
+            .collect()
+    }
+
+    /// What is beside a hemisphere's open surface: its other shapes,
+    /// checked by their headers only, and the patch (board FsShapes 01 A,
+    /// 02). Looked for once per set of open meshes.
+    pub fn found(&self, h: Hemi) -> std::sync::Arc<Found> {
+        let key = self.shapes_key();
+        if let Some((_, _, f)) = self.surface.morph.borrow().found.iter().find(|(k, x, _)| *k == key && *x == h) {
+            return f.clone();
+        }
+        let f = match self.hemi_anchor(h) {
+            Some(a) => {
+                let counts = (a.vertices(), a.chunk.indices.len() / 3);
+                let patch = patch_beside(&a.path, h).map(|p| {
+                    let read = read_patch(&p).ok();
+                    (p, read)
+                });
+                Found {
+                    anchor: Some((a.path.clone(), counts)),
+                    beside: beside(&a.path, h, counts, &self.open_kinds(h)),
+                    patch,
+                }
+            }
+            None => Found::default(),
+        };
+        let f = std::sync::Arc::new(f);
+        let mut cache = self.surface.morph.borrow_mut();
+        cache.found.retain(|(k, _, _)| *k == key);
+        cache.found.push((key, h, f.clone()));
+        f
+    }
+
+    /// A shape found beside, read once (placed as its open sibling is).
+    fn read_beside(&self, b: &Beside, like: &MeshLayer) -> Option<std::sync::Arc<MeshLayer>> {
+        if let Some((_, m)) = self.surface.morph.borrow().read.iter().find(|(p, _)| *p == b.path) {
+            return m.clone();
+        }
+        let m = MeshLayer::open(&b.path).ok().map(|mut m| {
+            if let Some(a) = like.align.filter(|a| m.align != Some(*a)) {
+                m.set_align(a, &self.image.affine());
+            }
+            std::sync::Arc::new(m)
+        });
+        self.surface.morph.borrow_mut().read.push((b.path.clone(), m.clone()));
+        m
+    }
+
     fn hemi_shapes(&self, h: Hemi) -> Option<std::sync::Arc<Shapes>> {
         let key = self.shapes_key();
-        let mut cache = self.surface.morph.borrow_mut();
-        if let Some((_, _, s)) = cache.shapes.iter().find(|(k, x, _)| *k == key && *x == h) {
+        if let Some((_, _, s)) = self.surface.morph.borrow().shapes.iter().find(|(k, x, _)| *k == key && *x == h) {
             return s.clone();
         }
-        let patch = self
-            .meshes
-            .iter()
-            .find(|m| fs_kind(&m.file_name()).is_some_and(|(x, _)| x == h))
-            .and_then(|m| patch_beside(&m.path, h))
-            .and_then(|p| read_patch(&p).ok());
-        let s = shapes(&self.meshes, h, patch.as_ref()).map(std::sync::Arc::new);
+        let found = self.found(h);
+        // The shapes beside are read now: the strip is being used.
+        let anchor = self.hemi_anchor(h);
+        let read: Vec<(FsSurface, std::sync::Arc<MeshLayer>)> = anchor
+            .map(|a| {
+                found
+                    .beside
+                    .iter()
+                    .filter(|b| b.fits)
+                    .filter_map(|b| self.read_beside(b, a).map(|m| (b.kind, m)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let n = anchor.map(MeshLayer::vertices);
+        let mut ins: Vec<ShapeIn> = Vec::new();
+        for k in FsSurface::ALL {
+            let open = self
+                .meshes
+                .iter()
+                .find(|m| m.placed() && fs_kind(&m.file_name()) == Some((h, k)) && Some(m.vertices()) == n);
+            let m = open.or_else(|| read.iter().find(|(x, m)| *x == k && Some(m.vertices()) == n).map(|(_, m)| &**m));
+            if let Some(m) = m {
+                ins.push(ShapeIn { kind: k, positions: &m.chunk.positions, indices: &m.chunk.indices });
+            }
+        }
+        let s = shapes_from(&ins, h, found.good_patch()).map(std::sync::Arc::new);
+        let mut cache = self.surface.morph.borrow_mut();
         cache.shapes.retain(|(k, _, _)| *k == key);
         cache.shapes.push((key, h, s.clone()));
         s
     }
 
-    /// The stops on the strip: the shapes any drawn hemisphere has.
+    /// A hemisphere's stops without reading the shapes beside it: from
+    /// the open ones and the headers of the others.
+    fn hemi_stops(&self, h: Hemi) -> [bool; 5] {
+        let key = self.shapes_key();
+        if let Some((_, _, s)) = self.surface.morph.borrow().shapes.iter().find(|(k, x, _)| *k == key && *x == h) {
+            let mut have = [false; 5];
+            for k in s.as_ref().map(|s| s.present()).unwrap_or_default() {
+                have[k as usize] = true;
+            }
+            return have;
+        }
+        let found = self.found(h);
+        let mut kinds = self.open_kinds(h);
+        kinds.extend(found.beside.iter().filter(|b| b.fits).map(|b| b.kind));
+        let mut have = [false; 5];
+        // The strip needs a folded surface to stand on.
+        if !kinds.iter().any(|k| matches!(k, FsSurface::Pial | FsSurface::White)) {
+            return have;
+        }
+        for &k in &kinds {
+            have[Stop::of(k) as usize] = true;
+        }
+        have[Stop::Flat as usize] = found.good_patch().is_some() || kinds.contains(&FsSurface::Sphere);
+        have
+    }
+
+    /// The stops on the strip: the shapes any drawn hemisphere has, open
+    /// or beside it.
     pub fn surface_stops(&self) -> Vec<Stop> {
         let mut have = [false; 5];
         for h in self.strip_hemis() {
-            if let Some(s) = self.hemi_shapes(h) {
-                for k in s.present() {
-                    have[k as usize] = true;
-                }
+            for (i, x) in self.hemi_stops(h).into_iter().enumerate() {
+                have[i] |= x;
             }
         }
         Stop::ALL.into_iter().filter(|s| have[*s as usize]).collect()
+    }
+
+    /// Where FLAT comes from for the drawn hemispheres (None: mixed, one
+    /// from a patch and one projected; board FsShapes R5).
+    pub fn flat_from(&self) -> Option<FlatFrom> {
+        let froms: Vec<FlatFrom> = self
+            .strip_hemis()
+            .into_iter()
+            .filter_map(|h| self.hemi_shapes(h).and_then(|s| s.flat_from))
+            .collect();
+        let first = *froms.first()?;
+        froms.iter().all(|&f| f == first).then_some(first)
+    }
+
+    /// Where each stop of the strip comes from, and what beside the open
+    /// surface was not used and why (the SURFACE row's hover, board
+    /// FsShapes 01 A, 02), per drawn hemisphere in the strip's order.
+    pub fn surface_notes(&self) -> Vec<(Hemi, ShapeNote)> {
+        let mut out = Vec::new();
+        for h in self.strip_hemis() {
+            let have = self.hemi_stops(h);
+            let found = self.found(h);
+            let want = found.anchor.as_ref().map_or((0, 0), |a| a.1);
+            let n = want.0;
+            let mut sphere = None;
+            for stop in Stop::ALL {
+                let Some(k) = stop.surface() else {
+                    continue;
+                };
+                let open = self
+                    .meshes
+                    .iter()
+                    .find(|m| m.placed() && fs_kind(&m.file_name()) == Some((h, k)) && m.vertices() == n);
+                let note = match open {
+                    Some(m) => Some(ShapeNote::Open(stop, m.path.clone())),
+                    None => found
+                        .beside
+                        .iter()
+                        .find(|b| b.kind == k && b.fits)
+                        .map(|b| ShapeNote::Beside(stop, b.path.clone())),
+                };
+                if let Some(note) = note.filter(|_| have[stop as usize]) {
+                    if k == FsSurface::Sphere {
+                        sphere = Some(note.path().to_path_buf());
+                    }
+                    out.push((h, note));
+                }
+            }
+            if have[Stop::Flat as usize] {
+                out.push((
+                    h,
+                    match (found.good_patch(), &found.patch) {
+                        (Some(_), Some((p, _))) => ShapeNote::Patch(p.clone()),
+                        _ => ShapeNote::Projected(sphere.unwrap_or_default()),
+                    },
+                ));
+            }
+            for b in found.beside.iter().filter(|b| !b.fits) {
+                out.push((h, ShapeNote::Differs { path: b.path.clone(), counts: b.counts, want }));
+            }
+            if let Some((p, read)) = &found.patch
+                && found.good_patch().is_none()
+            {
+                out.push((h, ShapeNote::PatchOff { path: p.clone(), read: read.is_some() }));
+            }
+        }
+        out
+    }
+
+    /// Whether the open surfaces have a kind (any drawn hemisphere).
+    fn kind_open(&self, k: FsSurface) -> bool {
+        self.strip_hemis().into_iter().any(|h| self.open_kinds(h).contains(&k))
     }
 
     /// Where on the strip the surface is (0..=4).
@@ -522,7 +905,9 @@ impl crate::Viewer {
     pub fn morphing(&self) -> bool {
         self.sources_3d().has(crate::source3d::Source::Fs)
             && self.surface.solo.surface_at.is_some()
-            && self.surface_stop().and_then(Stop::surface).is_none()
+            // On a stop whose shape is open, that mesh is drawn; on one
+            // only found beside it (board FsShapes 01 A), the strip draws.
+            && self.surface_stop().and_then(Stop::surface).is_none_or(|k| !self.kind_open(k))
             && !self.surface_stops().is_empty()
     }
 
@@ -538,7 +923,7 @@ impl crate::Viewer {
         // crosshair's surface, laid.json).
         let near = stops
             .iter()
-            .filter_map(|s| s.surface().map(|k| (k, (s.at() - at).abs())))
+            .filter_map(|s| s.surface().filter(|&k| self.kind_open(k)).map(|k| (k, (s.at() - at).abs())))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|x| x.0);
         if near.is_some() {
@@ -666,6 +1051,100 @@ impl crate::Viewer {
 mod tests {
     use super::*;
 
+    /// A FreeSurfer surface file of these vertices and triangles.
+    fn write_surface(path: &Path, v: &[[f32; 3]], f: &[[u32; 3]]) {
+        let mut b = vec![0xFF, 0xFF, 0xFE];
+        b.extend_from_slice(b"created by test\n\n");
+        b.extend_from_slice(&(v.len() as i32).to_be_bytes());
+        b.extend_from_slice(&(f.len() as i32).to_be_bytes());
+        for p in v {
+            for x in p {
+                b.extend_from_slice(&x.to_be_bytes());
+            }
+        }
+        for t in f {
+            for k in t {
+                b.extend_from_slice(&k.to_be_bytes());
+            }
+        }
+        std::fs::write(path, b).unwrap();
+    }
+
+    fn octahedron(r: f32) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+        let v = [[1., 0., 0.], [-1., 0., 0.], [0., 1., 0.], [0., -1., 0.], [0., 0., 1.], [0., 0., -1.]]
+            .map(|p: [f32; 3]| p.map(|x| x * r))
+            .to_vec();
+        let f = vec![[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]];
+        (v, f)
+    }
+
+    #[test]
+    fn the_names_of_the_other_shapes() {
+        let fs = names_beside("lh.pial", Hemi::Lh);
+        assert_eq!(fs.len(), 4);
+        assert!(fs.iter().any(|(k, n)| *k == FsSurface::Pial && n.contains(&"lh.pial.T1".to_string())));
+        assert!(fs.iter().any(|(k, n)| *k == FsSurface::Inflated && n == &["lh.inflated"]));
+        let g = names_beside("sub-01_hemi-R_white.surf.gii", Hemi::Rh);
+        assert!(g.iter().any(|(k, n)| *k == FsSurface::Sphere && n == &["sub-01_hemi-R_sphere.surf.gii"]));
+        assert!(names_beside("sub-01_hemi-L_desc-reg_sphere.surf.gii", Hemi::Lh).is_empty());
+        assert!(names_beside("cortex.obj", Hemi::Lh).is_empty());
+    }
+
+    /// Board FsShapes 01 A, 02, 03 (issue #44): one pial opened, the
+    /// shapes beside it are stops; read only when the strip goes there;
+    /// one with other vertices is not; FLAT says where it comes from.
+    #[test]
+    fn the_shapes_beside_an_open_surface_are_stops() {
+        let dir = std::env::temp_dir().join(format!("vb-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (n, r) in [("lh.pial", 25.0), ("lh.white", 20.0), ("lh.sphere", 60.0)] {
+            let (v, f) = octahedron(r);
+            write_surface(&dir.join(n), &v, &f);
+        }
+        // Resampled: other vertices.
+        let (mut v, mut f) = octahedron(30.0);
+        v.push([0.0, 0.0, 31.0]);
+        f.push([0, 2, 6]);
+        write_surface(&dir.join("lh.inflated"), &v, &f);
+        let mut viewer = crate::open::open_meshes(&[dir.join("lh.pial")]).unwrap().viewer;
+        viewer.surface.shown = true;
+        assert_eq!(viewer.surface_stops(), [Stop::Pial, Stop::White, Stop::Sphere, Stop::Flat]);
+        assert!(viewer.surface.morph.borrow().read.is_empty(), "nothing read before the strip is used");
+        let notes = viewer.surface_notes();
+        assert!(notes.iter().any(|(_, n)| matches!(n, ShapeNote::Open(Stop::Pial, _))));
+        assert!(notes.iter().any(|(_, n)| matches!(n, ShapeNote::Beside(Stop::White, _))));
+        assert!(notes.iter().any(|(_, n)| matches!(n, ShapeNote::Projected(p) if p.ends_with("lh.sphere"))));
+        assert!(notes.iter().any(
+            |(_, n)| matches!(n, ShapeNote::Differs { path, counts: Some((7, 9)), want: (6, 8) } if path.ends_with("lh.inflated"))
+        ));
+        // To the sphere: the strip draws it, read now.
+        viewer.set_surface_at(Stop::Sphere.at());
+        assert!(viewer.morphing(), "a stop only found beside is drawn by the strip");
+        assert_eq!(viewer.fs_surface(), Some(FsSurface::Pial), "the open one stands for it");
+        let drawn = viewer.morph_drawn();
+        assert_eq!(drawn.len(), 1);
+        let r = mean_radius(&drawn[0].chunk.positions);
+        assert!(r > 25.0, "the sphere is drawn, not the pial ({r})");
+        assert!(!viewer.surface.morph.borrow().read.is_empty());
+        viewer.set_surface_at(Stop::Flat.at());
+        assert!(viewer.on_flat());
+        assert_eq!(viewer.flat_from(), Some(FlatFrom::Projected));
+        // A patch on this surface: FLAT is the patch; one beyond it is not.
+        let patch = Patch { points: (0..5).map(|i| (i, i as f32, 0.0)).collect() };
+        std::fs::write(dir.join("lh.cortex.patch.flat"), write_patch(&patch)).unwrap();
+        let viewer = crate::open::open_meshes(&[dir.join("lh.pial")]).unwrap().viewer;
+        assert!(viewer.surface_notes().iter().any(|(_, n)| matches!(n, ShapeNote::Patch(_))));
+        assert_eq!(viewer.flat_from(), Some(FlatFrom::Patch));
+        let off = Patch { points: vec![(0, 0.0, 0.0), (99, 1.0, 0.0)] };
+        std::fs::write(dir.join("lh.cortex.patch.flat"), write_patch(&off)).unwrap();
+        let viewer = crate::open::open_meshes(&[dir.join("lh.pial")]).unwrap().viewer;
+        let notes = viewer.surface_notes();
+        assert!(notes.iter().any(|(_, n)| matches!(n, ShapeNote::PatchOff { read: true, .. })));
+        assert!(notes.iter().any(|(_, n)| matches!(n, ShapeNote::Projected(_))));
+        assert_eq!(viewer.flat_from(), Some(FlatFrom::Projected));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn a_patch_reads_back_what_was_written() {
         let p = Patch {
@@ -712,6 +1191,7 @@ mod tests {
             hemi: Hemi::Lh,
             stops: s,
             on_flat: vec![true, true, false],
+            flat_from: None,
             indices: vec![0, 1, 2],
         }
     }

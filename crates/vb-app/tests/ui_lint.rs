@@ -1441,6 +1441,134 @@ fn transitions_hold_their_shape() {
     report(problems);
 }
 
+/// A FreeSurfer surface: a UV sphere of radius `r` about `c` (the same
+/// vertices whatever `r`, so its shapes blend).
+fn write_fs_sphere(path: &Path, c: [f32; 3], r: f32) {
+    let (rings, segs) = (12u32, 24u32);
+    let mut v = vec![[c[0], c[1], c[2] + r]];
+    for i in 1..rings {
+        let t = std::f32::consts::PI * i as f32 / rings as f32;
+        for j in 0..segs {
+            let p = 2.0 * std::f32::consts::PI * j as f32 / segs as f32;
+            v.push([c[0] + r * t.sin() * p.cos(), c[1] + r * t.sin() * p.sin(), c[2] + r * t.cos()]);
+        }
+    }
+    v.push([c[0], c[1], c[2] - r]);
+    let last = v.len() as u32 - 1;
+    let at = |i: u32, j: u32| 1 + (i - 1) * segs + j % segs;
+    let mut f = Vec::new();
+    for j in 0..segs {
+        f.push([0, at(1, j), at(1, j + 1)]);
+        f.push([last, at(rings - 1, j + 1), at(rings - 1, j)]);
+    }
+    for i in 1..rings - 1 {
+        for j in 0..segs {
+            f.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+            f.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+        }
+    }
+    let mut b = vec![0xFF, 0xFF, 0xFE];
+    b.extend_from_slice(b"created by test\n\n");
+    b.extend_from_slice(&(v.len() as i32).to_be_bytes());
+    b.extend_from_slice(&(f.len() as i32).to_be_bytes());
+    for p in &v {
+        for x in p {
+            b.extend_from_slice(&x.to_be_bytes());
+        }
+    }
+    for t in &f {
+        for x in t {
+            b.extend_from_slice(&x.to_be_bytes());
+        }
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+/// Issue #44 (board FsShapes): only lh.pial opened, the shapes beside it
+/// are on the SURFACE strip; FLAT without a patch says it is projected.
+#[test]
+fn the_shapes_beside_one_pial_make_the_strip() {
+    if !enabled() {
+        return;
+    }
+    let dir = scratch("fs-shapes");
+    let surf = dir.join("surf");
+    std::fs::create_dir_all(&surf).unwrap();
+    for (n, r) in [("lh.pial", 40.0), ("lh.white", 34.0), ("lh.inflated", 46.0), ("lh.sphere", 100.0)] {
+        write_fs_sphere(&surf.join(n), [-30.0, 0.0, 0.0], r);
+    }
+    let pial = surf.join("lh.pial");
+    let gallery = std::env::var_os("VB_GALLERY").map(PathBuf::from);
+    let mut problems = Vec::new();
+    for lang in LANGS {
+        let ctx = format!("fs shapes {lang}");
+        let run = scratch_lang("fs-shapes", lang);
+        let app = App::launch((1360, 935), &[pial.to_str().unwrap()], &run);
+        let mut d = app.settle();
+        for _ in 0..20 {
+            if d.button("page-5").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        let Some((x, y)) = d.button("page-5").map(|p| p.b.centre()) else {
+            problems.push(format!("{ctx}: no 3D page"));
+            continue;
+        };
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        problems.extend(lint(&d, &format!("{ctx} · 3D page")));
+        for stop in ["pial", "white", "infl", "sphere", "flat"] {
+            if d.button(&format!("d3-fs-{stop}")).is_none() {
+                problems.push(format!("{ctx}: no {stop} on the SURFACE strip"));
+            }
+        }
+        // The SURFACE name says on hover where each stop comes from.
+        if let Some((x, y)) = d.of("Text").find(|p| p.id == "SURFACE").map(|p| p.b.centre()) {
+            let h = app.after(|a| {
+                a.move_to(x, y);
+                std::thread::sleep(Duration::from_millis(300));
+                a.move_to(x + 2.0, y);
+                std::thread::sleep(Duration::from_millis(900));
+            });
+            // A line per stop, keyed by the stop (the files beside them
+            // wrap in pieces).
+            let tip = h.of("Tip").next().map(|t| t.b);
+            for stop in ["PIAL", "WHITE", "INFL", "SPHERE", "FLAT"] {
+                if !h.of("Text").any(|p| p.id == stop && tip.is_some_and(|t| t.contains(&p.b, TOL))) {
+                    problems.push(format!("{ctx}: the SURFACE hover has no {stop} line"));
+                }
+            }
+            problems.extend(lint(&h, &format!("{ctx} · SURFACE hover")));
+            if let Some(out) = &gallery {
+                std::fs::create_dir_all(out).unwrap();
+                app.capture().save_png(out.join(format!("fs-shapes-tip-{lang}.png"))).unwrap();
+            }
+        } else {
+            problems.push(format!("{ctx}: no SURFACE name"));
+        }
+        let Some((x, y)) = d.button("d3-fs-flat").map(|p| p.b.centre()) else {
+            continue;
+        };
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+            a.rest();
+        });
+        if let Some(out) = &gallery {
+            app.capture().save_png(out.join(format!("fs-shapes-flat-{lang}.png"))).unwrap();
+        }
+        problems.extend(lint(&d, &format!("{ctx} · FLAT")));
+        let word = if lang == "en" { "FLAT · LH · PROJECTED" } else { "展平 · LH · 投影" };
+        if !d.texts().iter().any(|t| t.starts_with(&format!("{word} @"))) {
+            problems.push(format!("{ctx}: the title does not say {word}: {:?}", d.texts()));
+        }
+    }
+    report(problems);
+}
+
 /// The 3D title's ⋯ is there in the four views, though the 3D pane is
 /// never the active slice (issue #43), and opens its menu.
 #[test]

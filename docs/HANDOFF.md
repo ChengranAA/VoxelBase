@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-12-04（3D 改进三批已实现并补齐，§7.54；#43 已修，#44 画板 FsShapes 待选），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-12-04（3D 改进三批已实现并补齐，§7.54；#43 已修，#44 FsShapes 已实现），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -1300,7 +1300,13 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - #31 复测：只平移的情况已经通过，但 qform 和 sform 体素大小不同时，qform 的缩放被写成了 sform 的。现在写 qform 时 pixdim[1..3] 用 qform 自己的体素大小（sform 自带完整矩阵，不受影响）。
   - #32 标签锁：ITK-SNAP 表里加一行注释 `# VoxelBase locked: 3 5`（ITK-SNAP 不读注释），读回时恢复锁。
   - 都没在 app 里点过或量过。
-- **#44**（2026-12-04）：画板 FsShapes 已发布到主设计画布，待用户选。决定 1 同文件夹的形态（推荐 A：SURFACE 条自己认得同一半球的 pial / white / inflated / sphere，只读文件头核对顶点数和面数，用到才读整个文件，不多成行）；决定 2 FLAT 的来源（推荐 A：标题条写“FLAT · LH · PATCH / 投影”，悬停说文件名或投影方法）。规矩 R1–R6、两步 S1、S2 在画板上。未实现。
+- **#44**（2026-12-04）：画板 FsShapes 定稿（用户“按推荐”：决定 1 A、决定 2 A），已实现。
+  - 同文件夹的形态：打开 FS 表面时，`morph::beside` 在同一文件夹找同一半球的 pial（含 pial.T1）/ white / inflated / sphere（fMRIPrep GIFTI 按前缀换词；desc-reg、sphere.reg、orig、smoothwm 不算），只读文件头（`vb_mesh::import::freesurfer_counts`、`gifti::surface_counts`）比顶点数和面数，对得上才成站（`Viewer::found`，按网格集合缓存）。SURFACE 条的站点从文件头算（`hemi_stops`），不读整个文件；条第一次被用到（拖、点站点、各形态并排）时才读（`read_beside`，跟着打开的那个的 ALIGN），不进 FILES / IN 3D。停在只有“旁边”的站上时由条来画（`morphing` 改了条件），打开的那个照旧代表它（十字线、laid.json）。
+  - patch 的顶点不全在这张皮上时不用（`patch_fits`），FLAT 退回 sphere 投影。
+  - SURFACE 名字悬停（`ShapesTip`）：每站一行写来自哪个文件（打开的写“打开的”），FLAT 写 PATCH 文件或“lh.sphere 的等面积投影”；顶点数 / 面数不同、读不了、patch 不在这张皮上的各一行说为什么没用。
+  - FLAT 的来源：`Shapes.flat_from`、`Viewer::flat_from`（两个半球不同时为“混合”）。标题条写“展平 · LH · PATCH / 投影”（只开了一个半球时也写它，`strip_hemi`），窄时依次“展平 · 投影”“展平 ≈”，再和方位词一起让位；悬停（`FlatTip`，走 `ui::prose`）说 patch 文件名或投影方法、为什么没用 patch。
+  - 测试：`the_names_of_the_other_shapes`、`the_shapes_beside_an_open_surface_are_stops`（只读文件头、用到才读、顶点数不同不成站、patch / 投影 / 越界 patch），UI `the_shapes_beside_one_pial_make_the_strip`（1360×935 中英：五站、SURFACE 悬停每站一行、FLAT 标题写投影）。UI lint quick 26 个全过。
+  - 偏离：画板说第一次读时“那一站的点闪一下”，没做（读四个文件头之外的读取是同步的，合成数据上看不出等待）；没在 ds000102 真数据上试过。
 - **#43**（2026-12-04）：四格布局里 3D 标题条的 ⋯ 从来不出：它要求窗格是 `active`，而 3D 窗格没有切面（`plane = None`），永远不算 active。现在方位词显示时 ⋯ 跟着出（宽度 `MORE_3D_W` 计入标题条的空间），平时悬停才显，菜单开着时常显。窗格太窄、方位词都挤掉时 ⋯ 也没有，所以 ⌘K 多一条“3D：各形态并排 / 回到一个”（`ShellCmd::ShapesSide3d`，只在 FS 且多于一个形态时起作用）。测试 `the_3d_title_offers_its_menu_in_four_views`（1360×935，中英；不改修复时会失败）。UI lint quick 25 个全过。
 - **#41、#42**（2026-12-04）：
   - #41 COMPUTE 里 GROUP（组分析）不再把左边打开的序列预填进 `-setA`（`tools::fill` 对 `Wants::Maps` 不填）。没写进 `-setA` 之前 RUN 是暗的，卡上提示“选被试层面的效应图或对比图：在 CMD 里写进 -setA”（`tools::maps_missing`）。测试 `a_group_test_never_takes_the_run_on_the_left`。现在只能在 CMD 里写文件；要在卡上点选效应图，得先画板。

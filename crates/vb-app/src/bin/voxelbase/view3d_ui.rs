@@ -386,7 +386,25 @@ impl VoxelBase {
             // to it, a double click goes back to PIAL.
             let stops = v.surface_stops();
             if stops.len() > 1 {
-                rows = rows.child(row("SURFACE").child(self.surface_strip(&stops, cx)));
+                // Its name says on hover where each stop comes from, and
+                // what beside the open surface was not used (board
+                // FsShapes 01 A, 02).
+                let lines = self.surface_tip_lines();
+                let name = div()
+                    .id("d3-surface-name")
+                    .w(px(NAME_W))
+                    .flex_none()
+                    .child(ui::caption("SURFACE"))
+                    .tooltip(move |_, cx| cx.new(|_| ShapesTip(lines.clone())).into());
+                rows = rows.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .min_h(px(26.0))
+                        .child(name)
+                        .child(self.surface_strip(&stops, cx)),
+                );
             }
             if v.fs_hemis() {
                 let now = v.hemi();
@@ -1101,9 +1119,14 @@ impl VoxelBase {
             .child(ui::mono(word, 10.0))
             // What 3D draws from the image is a coarser grid than the
             // slices (board I3DOutIn 08): said on hover.
+            // FLAT: where the map comes from (board FsShapes 03 A).
+            .when_some(self.flat_tip(), |d, text| {
+                d.tooltip(move |_, cx| cx.new(|_| FlatTip(text.clone(), word)).into())
+            })
             .when_some(
                 self.viewer
                     .grid_3d()
+                    .filter(|_| !self.viewer.on_flat())
                     .filter(|_| self.viewer.draw_3d().from_image())
                     .map(|g| g.dims.0),
                 |d, [x, y, z]| {
@@ -1347,5 +1370,147 @@ impl VoxelBase {
                 )
                 .child(div().absolute().left(px(x)).top(px(y)).child(list)),
         )
+    }
+}
+
+/// The FLAT title's hover: where the map comes from, over the word.
+pub(crate) struct FlatTip(pub String, pub &'static str);
+
+impl gpui::Render for FlatTip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        ui::probe(div(), ui::Probe::Tip, "tip")
+            .w(px(280.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .rounded(px(4.0))
+            .bg(c(TEXT))
+            .text_color(c(INK))
+            .child(div().text_size(px(12.0)).line_height(px(16.0)).child(ui::prose(&self.0)))
+            .child(ui::mono(self.1, 9.0).opacity(0.6))
+    }
+}
+
+/// The SURFACE row's hover: a key and a file or a sentence per line.
+pub(crate) struct ShapesTip(pub Vec<(String, String)>);
+
+impl gpui::Render for ShapesTip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        ui::probe(div(), ui::Probe::Tip, "tip")
+            .w(px(300.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .rounded(px(4.0))
+            .bg(c(TEXT))
+            .text_color(c(INK))
+            .children(self.0.iter().map(|(k, v)| {
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(ui::mono(k.clone(), 9.0).w(px(64.0)).flex_none().opacity(0.6))
+                    .child(ui::breakable(v).font_family(ui::MONO).text_size(px(10.0)).min_w_0())
+            }))
+    }
+}
+
+impl VoxelBase {
+    /// On FLAT, where the map comes from, per drawn hemisphere (the 3D
+    /// title's hover, board FsShapes 03 A).
+    pub(crate) fn flat_tip(&self) -> Option<String> {
+        use vb_app::morph::ShapeNote;
+        use vb_app::source3d::Hemi;
+        if !self.viewer.on_flat() {
+            return None;
+        }
+        let notes = self.viewer.surface_notes();
+        let both = notes.iter().any(|(h, _)| *h != notes[0].0);
+        let file = |p: &std::path::Path| vb_app::source3d::file_name(p);
+        let mut parts = Vec::new();
+        for (h, n) in &notes {
+            let text = match n {
+                ShapeNote::Patch(p) => self.tr("FreeSurfer 剪好的 patch：{f}。", "A FreeSurfer patch: {f}.").replace("{f}", &file(p)),
+                ShapeNote::Projected(p) => {
+                    let mut t = self
+                        .tr(
+                            "{f} 的等面积投影，以外侧为中心：内侧被拉开，面积不变。",
+                            "The equal-area projection of {f} about the lateral side: the medial side is stretched, areas are kept.",
+                        )
+                        .replace("{f}", &file(p));
+                    if !notes.iter().any(|(x, m)| x == h && matches!(m, ShapeNote::PatchOff { .. })) {
+                        t.push(' ');
+                        t.push_str(self.tr("旁边没有 patch。", "No patch beside it."));
+                    }
+                    t
+                }
+                ShapeNote::PatchOff { path, read } => if *read {
+                    self.tr("{f} 的顶点不在这张皮上，没用。", "{f} is not on this surface: not used.")
+                } else {
+                    self.tr("{f} 读不了，没用。", "{f} could not be read: not used.")
+                }
+                .replace("{f}", &file(path)),
+                _ => continue,
+            };
+            parts.push(if both {
+                format!("{}: {text}", if *h == Hemi::Rh { "RH" } else { "LH" })
+            } else {
+                text
+            });
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+
+    /// The SURFACE hover's lines (board FsShapes 01 A, 02, 03).
+    pub(crate) fn surface_tip_lines(&self) -> Vec<(String, String)> {
+        use vb_app::morph::ShapeNote;
+        use vb_app::source3d::Hemi;
+        let notes = self.viewer.surface_notes();
+        let both = notes.iter().any(|(h, _)| *h != notes[0].0);
+        let hemi = |h: Hemi| match h {
+            Hemi::Rh => "RH",
+            _ => "LH",
+        };
+        let key = |h: Hemi, word: &str| if both { format!("{} · {word}", hemi(h)) } else { word.to_string() };
+        let file = |p: &std::path::Path| vb_app::source3d::file_name(p);
+        notes
+            .iter()
+            .map(|(h, n)| match n {
+                ShapeNote::Open(stop, p) => (key(*h, stop.word()), format!("{} · {}", file(p), self.tr("打开的", "open"))),
+                ShapeNote::Beside(stop, p) => (key(*h, stop.word()), file(p)),
+                ShapeNote::Patch(p) => (key(*h, "FLAT"), format!("PATCH · {}", file(p))),
+                ShapeNote::Projected(p) => (
+                    key(*h, "FLAT"),
+                    self.tr("{f} 的等面积投影", "equal-area projection of {f}").replace("{f}", &file(p)),
+                ),
+                ShapeNote::Differs { path, counts, want } => (
+                    key(*h, "—"),
+                    match counts {
+                        Some((v, f)) if *v != want.0 => self
+                            .tr("{f} 顶点数不同（{a} ≠ {b}），没用", "{f}: other vertices ({a} ≠ {b}), not used")
+                            .replace("{a}", &v.to_string())
+                            .replace("{b}", &want.0.to_string()),
+                        Some((_, f)) => self
+                            .tr("{f} 面数不同（{a} ≠ {b}），没用", "{f}: other faces ({a} ≠ {b}), not used")
+                            .replace("{a}", &f.to_string())
+                            .replace("{b}", &want.1.to_string()),
+                        None => self.tr("{f} 读不了，没用", "{f}: unreadable, not used").to_string(),
+                    }
+                    .replace("{f}", &file(path)),
+                ),
+                ShapeNote::PatchOff { path, read } => (
+                    key(*h, "—"),
+                    if *read {
+                        self.tr("{f} 的顶点不在这张皮上，FLAT 用投影", "{f}: not on this surface, FLAT is projected")
+                    } else {
+                        self.tr("{f} 读不了，FLAT 用投影", "{f}: unreadable, FLAT is projected")
+                    }
+                    .replace("{f}", &file(path)),
+                ),
+            })
+            .collect()
     }
 }

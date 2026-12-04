@@ -43,6 +43,24 @@ pub struct FreeSurferSurface {
     pub reference: Option<Geometry>,
 }
 
+/// A FreeSurfer surface's vertex and face counts, from its header alone
+/// (whether two files are shapes of one surface, board FsShapes 02).
+pub fn freesurfer_counts(path: impl AsRef<Path>) -> io::Result<(usize, usize)> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let mut magic = [0; 3];
+    reader.read_exact(&mut magic)?;
+    if magic != [0xff, 0xff, 0xfe] {
+        return Err(invalid("expected a FreeSurfer binary triangle surface"));
+    }
+    let mut line = Vec::new();
+    for _ in 0..2 {
+        read_line(&mut reader, &mut line)?;
+    }
+    let mut counts = [0; 8];
+    reader.read_exact(&mut counts)?;
+    Ok((count(&counts[..4])?, count(&counts[4..])?))
+}
+
 /// Read a FreeSurfer binary triangle surface, such as `lh.white` or `rh.pial`.
 /// Positions and winding are kept exactly as stored. Ordinary recon-all
 /// surfaces are in tkReg RAS. Use the embedded reference geometry when
