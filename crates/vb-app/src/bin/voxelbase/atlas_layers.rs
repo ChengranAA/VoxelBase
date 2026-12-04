@@ -228,17 +228,7 @@ impl VoxelBase {
         }
         let checks = self.group_checks();
         let set = self.folder_set();
-        let mut out = vec![
-            div()
-                .px(px(6.0))
-                .pt(px(8.0))
-                .pb(px(2.0))
-                .child(
-                    ui::mono(self.tr("ATLAS · 只读", "ATLAS · READ ONLY"), 9.0)
-                        .text_color(c(TEXT_4)),
-                )
-                .into_any_element(),
-        ];
+        let mut out = Vec::new();
         let dragging = self.regions.drag.clone();
         for (k, ch) in checks.iter().enumerate() {
             let path = ch.path.clone();
@@ -330,16 +320,7 @@ impl VoxelBase {
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    let p = out_path.clone();
-                    if let Some(set) = this.folder_set_mut() {
-                        set.added.retain(|x| *x != p);
-                        set.shown.retain(|x| *x != p);
-                        if !set.removed.contains(&p) {
-                            set.removed.push(p.clone());
-                        }
-                    }
-                    this.regions.folder_checks.retain(|c| c.path != p);
-                    this.folder_changed(cx);
+                    this.atlas_take_out(&out_path, cx);
                 }));
             // This subject's label image: open it as my segmentation (a copy).
             let as_seg = (subject && ch.kind == Kind::Hard && reach.is_ok()).then(|| {
@@ -466,18 +447,163 @@ impl VoxelBase {
                 }));
             out.push(row.into_any_element());
         }
-        // Below a line, the standard atlases not fetched yet (05 A).
-        let offers = self.offer_rows("layers", cx);
-        if !offers.is_empty() {
+        // Below a line, what can join the group: atlases taken out of
+        // this folder (ADD), then the standard ones not fetched yet (GET)
+        // (05 A, AtlasBack 01 A).
+        let mut extra = self.add_rows(cx);
+        extra.extend(self.offer_rows("layers", cx));
+        // The heading only when something is under it (AtlasBack 03 A).
+        if out.is_empty() && extra.is_empty() {
+            return out;
+        }
+        out.insert(
+            0,
+            div()
+                .px(px(6.0))
+                .pt(px(8.0))
+                .pb(px(2.0))
+                .child(
+                    ui::mono(self.tr("ATLAS · 只读", "ATLAS · READ ONLY"), 9.0)
+                        .text_color(c(TEXT_4)),
+                )
+                .into_any_element(),
+        );
+        if !extra.is_empty() {
+            if out.len() > 1 {
+                out.push(
+                    div()
+                        .mx(px(6.0))
+                        .my(px(4.0))
+                        .h(px(1.0))
+                        .bg(line(0.08))
+                        .into_any_element(),
+                );
+            }
+            out.extend(extra);
+        }
+        out
+    }
+
+    /// Whether `path` is in this folder's ATLAS group now.
+    pub(crate) fn in_folder_group(&self, path: &Path) -> bool {
+        self.group_checks().iter().any(|c| c.path == path)
+    }
+
+    /// Atlases known here (found beside the image, dropped in, or on the
+    /// atlas page) that were taken out of this folder's group.
+    fn taken_out(&self) -> Vec<Check> {
+        let r = &self.regions;
+        let set = self.folder_set();
+        let mut out: Vec<Check> = Vec::new();
+        for c in r.folder_checks.iter().chain(r.checks.iter()) {
+            if c.verdict == Verdict::Atlas
+                && set.removed.contains(&c.path)
+                && !out.iter().any(|o| o.path == c.path)
+            {
+                out.push(c.clone());
+            }
+        }
+        out
+    }
+
+    /// Take an atlas out of this folder's group (the row's ×). It stays
+    /// known, so it can come back from ADD or the atlas page.
+    pub(crate) fn atlas_take_out(&mut self, p: &Path, cx: &mut Context<Self>) {
+        if let Some(set) = self.folder_set_mut() {
+            set.shown.retain(|x| x != p);
+            if !set.removed.iter().any(|x| x == p) {
+                set.removed.push(p.to_path_buf());
+            }
+        }
+        self.folder_changed(cx);
+    }
+
+    /// Put an atlas back in this folder's group (ADD, the atlas page's
+    /// "Use in this folder"); one switched off everywhere is switched on.
+    pub(crate) fn atlas_put_back(&mut self, p: &Path, cx: &mut Context<Self>) {
+        let off = self.regions.settings.file(p).use_ == Some(false);
+        if off {
+            self.regions.settings.file_mut(p).use_ = Some(true);
+        }
+        if let Some(set) = self.folder_set_mut() {
+            set.removed.retain(|x| x != p);
+        }
+        if off {
+            self.regions_settings_changed(true, cx);
+        } else {
+            self.folder_changed(cx);
+        }
+    }
+
+    /// The ADD rows: one per atlas taken out of this folder, laid out like
+    /// the GET rows under them (AtlasBack 01 A).
+    fn add_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        for (k, ch) in self.taken_out().into_iter().enumerate() {
+            let name = if ch.short.is_empty() {
+                vb_app::names::short(
+                    &ch.path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                )
+            } else {
+                ch.short.clone()
+            };
+            let note = format!(
+                "{} · {}",
+                ch.space.mark(),
+                self.tr("不在这个文件夹", "not in this folder")
+            );
+            let path = ch.path.clone();
+            let button = ui::hit(SharedId(format!("atlas-add-{k}")))
+                .px(px(10.0))
+                .h(px(20.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .rounded(px(3.0))
+                .border_1()
+                .border_color(line(0.25))
+                .cursor_pointer()
+                .text_color(c(TEXT))
+                .hover(|s| s.bg(line(0.10)))
+                .child(ui::mono("ADD", 9.0))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.atlas_put_back(&path, cx);
+                }));
             out.push(
                 div()
-                    .mx(px(6.0))
-                    .my(px(4.0))
-                    .h(px(1.0))
-                    .bg(line(0.08))
+                    .min_h(px(28.0))
+                    .py(px(4.0))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_color(c(TEXT_3))
+                    .child(
+                        div().w(px(22.0)).flex().flex_none().justify_center().child(
+                            div()
+                                .size(px(9.0))
+                                .border_1()
+                                .border_dashed()
+                                .border_color(line(0.25)),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(ui::prose(name).text_size(px(12.0)).line_height(px(16.0)))
+                            .child(ui::prose(note.to_uppercase()).font_family(ui::MONO).text_size(px(9.0)).text_color(c(TEXT_4))),
+                    )
+                    .child(button)
                     .into_any_element(),
             );
-            out.extend(offers);
         }
         out
     }

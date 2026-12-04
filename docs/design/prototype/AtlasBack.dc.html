@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AtlasBack</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.panel{width:340px;flex:none;border-radius:8px;background:#111;border:1px solid rgba(255,255,255,0.10);padding:14px 10px 12px;display:flex;flex-direction:column;gap:2px}
+.head{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.14em;color:#9B9D9D;padding:0 6px 10px}
+.grp{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.12em;color:#6E7070;padding:8px 6px 4px}
+.row{display:flex;align-items:center;gap:10px;height:30px;padding:0 6px;border-radius:5px;font-size:13px}
+.sq{width:9px;height:9px;flex:none;border:1px dashed rgba(255,255,255,0.35);box-sizing:border-box}
+.tg{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;color:#858787;flex:none}
+.offer{display:flex;align-items:center;gap:10px;padding:6px 6px;font-size:13px}
+.btn{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.12em;padding:4px 9px;border-radius:3px;border:1px solid rgba(255,255,255,0.25);color:#B1B3B3;flex:none}
+.line{height:1px;background:rgba(255,255,255,0.08);margin:4px 6px}
+.empty{font-size:12px;line-height:1.6;color:#858787;padding:8px 6px 4px}
+.go{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.12em;color:#858787;padding:10px 6px 0;border-top:1px solid rgba(255,255,255,0.08);margin-top:8px}
+.note{font-size:12px;line-height:1.6;color:#9B9D9D}
+.opt{display:flex;flex-direction:column;gap:12px;padding:14px;border-radius:8px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2780px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">ATLAS BACK · 拿出这个文件夹的图谱怎么回来 · 定稿：三个都选 A（推荐）</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">在哪里拿掉，就在哪里加回来；不需要知道文件放在哪。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · 用真实数据走到的死角</span>
+      <span>下载的 HO SUB 挂在图层页，点 × 拿出这个文件夹。之后图层页下面不再有它的 GET（已经下载过），图谱页“找到的”里只有“不是图谱”，没有加回来的按钮；唯一的路是把 ~/.config 里的文件拖进窗口。组空了，“ATLAS · 只读”的标题还空挂着。</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">今天</span>
+      <span class="note">三步走进去，走不出来。</span>
+    </div>
+    <div style="display: flex; gap: 20px; align-items: flex-start">
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <span class="cap">1 · 下载后挂上</span>
+        <div class="panel">
+          <div class="head">LAYERS</div>
+          <div class="row" style="background: rgba(255,255,255,0.04)"><span style="width: 22px; height: 6px; border-radius: 3px; background: linear-gradient(90deg,#222,#F4F4F4)"></span><span style="flex: 1">T1w</span><span class="tg">UNDER</span></div>
+          <div class="grp">ATLAS · 只读</div>
+          <div class="row"><span class="sq"></span><span style="flex: 1">HO SUB</span><span class="tg">MNI</span><span class="tg">−</span><span class="tg" style="color: #F4F4F4">×</span></div>
+          <div class="go">CAN GO ON · 2 ▸</div>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <span class="cap">2 · 点 × 之后</span>
+        <div class="panel">
+          <div class="head">LAYERS</div>
+          <div class="row" style="background: rgba(255,255,255,0.04)"><span style="width: 22px; height: 6px; border-radius: 3px; background: linear-gradient(90deg,#222,#F4F4F4)"></span><span style="flex: 1">T1w</span><span class="tg">UNDER</span></div>
+          <div class="grp" style="outline: 1px dashed #C8102E; outline-offset: 2px">ATLAS · 只读</div>
+          <div class="empty">还没有叠加层。在文件导航的 ⋯ 里选“加为图层”。</div>
+          <div class="go">CAN GO ON · 2 ▸</div>
+        </div>
+        <span class="note" style="width: 340px">标题空挂；没有 GET，也没有别的东西能把它叫回来。</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <span class="cap">3 · 图谱页 · 找到的</span>
+        <div class="panel" style="width: 380px">
+          <div class="row"><span style="width: 7px; height: 7px; border-radius: 50%; background: #F4F4F4"></span><span style="flex: 1; overflow: hidden; white-space: nowrap">tpl-MNI152NLin6Asym_res-01_atlas-HOSPA…</span><span class="tg">MNI</span><span class="btn">ATLAS</span></div>
+          <div style="padding: 4px 6px 8px 30px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #9B9D9D">
+            <span>Space · MNI · tpl-MNI152NLin6Asym</span>
+            <span>Shape · hard labels · int</span>
+            <div style="display: flex; gap: 8px"><span style="font-size: 12px; padding: 5px 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.2); color: #F4F4F4">不是图谱</span></div>
+          </div>
+        </div>
+        <span class="note" style="width: 380px">认得是图谱，却只能说“不是”；没有“用在这里”。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 01 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">图层页：在拿掉的地方加回来</span>
+      <span class="note">线下现在只列没下载的（GET）。三种做法。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <div class="opt" style="background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.18)">
+        <div style="display: flex; gap: 10px; align-items: baseline"><span class="mono" style="font-size: 11px; color: #858787">A</span><span style="font-size: 14px">线下多一种：本机有、组里没有</span><span class="mono" style="font-size: 9px; color: #F4F4F4; border: 1px solid rgba(255,255,255,0.3); padding: 2px 6px; border-radius: 3px">推荐</span></div>
+        <div class="panel" style="width: auto">
+          <div class="grp">ATLAS · 只读</div>
+          <div class="row"><span class="sq"></span><span style="flex: 1">HO CORT</span><span class="tg">MNI</span><span class="tg">−</span><span class="tg">×</span></div>
+          <div class="line"></div>
+          <div class="offer"><span class="sq"></span><div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span>Harvard-Oxford subcortical</span><span class="tg" style="color: #6E7070">本机 · 已下载</span></div><span class="btn" style="color: #F4F4F4">ADD</span></div>
+          <div class="offer"><span class="sq"></span><div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span>Schaefer 2018 · 400</span><span class="tg" style="color: #6E7070">0.5 MB · MIT</span></div><span class="btn">GET</span></div>
+        </div>
+        <span class="note">下载过的和没下载的排在同一组里，一个写 ADD、一个写 GET。ADD 一点就回到组里，不问、不下载。拖进来的、文件夹里认出的图谱被拿掉后也在这里。</span>
+      </div>
+      <div class="opt" style="border: 1px solid rgba(255,255,255,0.06)">
+        <div style="display: flex; gap: 10px; align-items: baseline"><span class="mono" style="font-size: 11px; color: #858787">B</span><span style="font-size: 14px">拿掉后留在组里，变暗</span></div>
+        <div class="panel" style="width: auto">
+          <div class="grp">ATLAS · 只读</div>
+          <div class="row"><span class="sq"></span><span style="flex: 1">HO CORT</span><span class="tg">MNI</span><span class="tg">−</span><span class="tg">×</span></div>
+          <div class="row" style="opacity: 0.4"><span class="sq"></span><span style="flex: 1; text-decoration: line-through">HO SUB</span><span class="tg">↺</span></div>
+        </div>
+        <span class="note">撤销最直接，但拿掉的东西永远占一行；拿掉三个就三行灰的，不安静。</span>
+      </div>
+      <div class="opt" style="border: 1px solid rgba(255,255,255,0.06)">
+        <div style="display: flex; gap: 10px; align-items: baseline"><span class="mono" style="font-size: 11px; color: #858787">C</span><span style="font-size: 14px">只在图谱页加回</span></div>
+        <div class="panel" style="width: auto">
+          <div class="grp">ATLAS · 只读</div>
+          <div class="row"><span class="sq"></span><span style="flex: 1">HO CORT</span><span class="tg">MNI</span><span class="tg">−</span><span class="tg">×</span></div>
+          <div class="line"></div>
+          <div class="offer"><span style="flex: 1; color: #858787; font-size: 12px">更多图谱在工作区菜单 · 图谱</span><span class="tg">›</span></div>
+        </div>
+        <span class="note">图层页最干净；拿掉和加回在两个地方，要知道去菜单里找。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">图谱页：找到的每一行都能用在这里</span>
+      <span class="note">展开后，“不是图谱”旁边多一个按钮，跟着这个文件夹现在的状态变。</span>
+    </div>
+    <div style="display: flex; gap: 20px; align-items: flex-start">
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <span class="cap">不在这个文件夹的组里</span>
+        <div class="panel" style="width: 420px">
+          <div class="row"><span style="width: 7px; height: 7px; border-radius: 50%; border: 1px solid #F4F4F4; box-sizing: border-box"></span><span style="flex: 1; overflow: hidden; white-space: nowrap">tpl-MNI152NLin6Asym_res-01_atlas-HOSPA…</span><span class="tg">MNI</span><span class="btn">ATLAS</span></div>
+          <div style="padding: 4px 6px 8px 30px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #9B9D9D">
+            <span>Space · MNI · tpl-MNI152NLin6Asym</span>
+            <span>Shape · hard labels · int</span>
+            <div style="display: flex; gap: 8px"><span style="font-size: 12px; padding: 5px 10px; border-radius: 4px; background: #F4F4F4; color: #0A0A0A">用在这个文件夹</span><span style="font-size: 12px; padding: 5px 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.2); color: #B1B3B3">不是图谱</span></div>
+          </div>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <span class="cap">已经在组里</span>
+        <div class="panel" style="width: 420px">
+          <div class="row"><span style="width: 7px; height: 7px; border-radius: 50%; background: #F4F4F4"></span><span style="flex: 1; overflow: hidden; white-space: nowrap">tpl-MNI152NLin6Asym_res-01_atlas-HOCPA…</span><span class="tg">MNI</span><span class="btn">ATLAS</span></div>
+          <div style="padding: 4px 6px 8px 30px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #9B9D9D">
+            <span>Space · MNI · tpl-MNI152NLin6Asym</span>
+            <span>Shape · hard labels · int</span>
+            <div style="display: flex; gap: 8px"><span style="font-size: 12px; padding: 5px 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.2); color: #B1B3B3">拿出这个文件夹</span><span style="font-size: 12px; padding: 5px 10px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.2); color: #B1B3B3">不是图谱</span></div>
+          </div>
+        </div>
+      </div>
+      <div style="width: 300px; display: flex; flex-direction: column; gap: 8px; padding-top: 24px">
+        <span class="note">行首的点：实心 = 在这个文件夹的组里，空心 = 认得但没用在这里。今天的点只说“认得”。</span>
+        <span class="note">没打开图像时没有“这个文件夹”，按钮不出现。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">组是空的</span>
+      <span class="note">标题只在下面有东西时出现。</span>
+    </div>
+    <div style="display: flex; gap: 20px; align-items: flex-start">
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <span class="cap">组空 · 线下有可加的 → 标题留着</span>
+        <div class="panel">
+          <div class="head">LAYERS</div>
+          <div class="row" style="background: rgba(255,255,255,0.04)"><span style="width: 22px; height: 6px; border-radius: 3px; background: linear-gradient(90deg,#222,#F4F4F4)"></span><span style="flex: 1">T1w</span><span class="tg">UNDER</span></div>
+          <div class="grp">ATLAS · 只读</div>
+          <div class="offer"><span class="sq"></span><div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span>Harvard-Oxford subcortical</span><span class="tg" style="color: #6E7070">本机 · 已下载</span></div><span class="btn" style="color: #F4F4F4">ADD</span></div>
+          <div class="empty">还没有叠加层。在文件导航的 ⋯ 里选“加为图层”。</div>
+          <div class="go">CAN GO ON · 2 ▸</div>
+        </div>
+        <span class="note" style="width: 340px">组里没有行时不画分隔线，可加的直接排在标题下。</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <span class="cap">组空 · 线下也没有 → 不写标题</span>
+        <div class="panel">
+          <div class="head">LAYERS</div>
+          <div class="row" style="background: rgba(255,255,255,0.04)"><span style="width: 22px; height: 6px; border-radius: 3px; background: linear-gradient(90deg,#222,#F4F4F4)"></span><span style="flex: 1">T1w</span><span class="tg">UNDER</span></div>
+          <div class="empty">还没有叠加层。在文件导航的 ⋯ 里选“加为图层”。</div>
+          <div class="go">CAN GO ON · 2 ▸</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- decisions -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">◇</span>
+      <span style="font-size: 15px">三个决定 · 定稿</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+        <span style="font-size: 14px">1 · 图层页怎么加回（01）</span>
+        <span class="note"><b style="color: #F4F4F4">A 线下写 ADD</b>（推荐）· B 留在组里变暗 · C 只在图谱页</span>
+      </div>
+      <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+        <span style="font-size: 14px">2 · 图谱页“用在这个文件夹”（02）</span>
+        <span class="note"><b style="color: #F4F4F4">A 要，点分实心空心</b>（推荐）· B 要，点不变 · C 不要</span>
+      </div>
+      <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 8px">
+        <span style="font-size: 14px">3 · 空组的标题（03）</span>
+        <span class="note"><b style="color: #F4F4F4">A 下面有东西才写</b>（推荐）· B 一直写 · C 组空就连可加的一起收起</span>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2780}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

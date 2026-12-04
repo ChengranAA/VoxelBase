@@ -1208,6 +1208,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - **图谱页**：菜单向左滑走、图谱页从右滑进，两者交错时同时在场。
   - 单元测试（未跑）：xfm、FreeSurfer 名字、Reach 往返、位移场求逆与 LPS、folders 的 JSON。
   - **GET 下载**（用户 2026-12-03 同意做）：`atlas::OFFERS` 四份 TemplateFlow（MNI152NLin6Asym, res-01）图谱，各带 `.tsv` 名字表：Harvard-Oxford 皮层（HOCPA th25，FSL 许可 · 非商用）、皮层下（HOSPA th25，同上）、Schaefer 2018 400 · 7 与 100 · 7（MIT）。只在点 GET 后出确认（来源、大小、许可、放在哪），再点“下载”才联网；用系统 `curl`（只 https，先写 `.part`），放进 `atlases/`（和 atlases.json 同处），这个文件夹自动加进图谱路径。图谱页底部“可下载”一段和 LAYERS 的 ATLAS 组线下各列一遍没下的。已用下载到 `target/atlas-check` 的公开文件核对：HOCPA 的 tsv index 1–48 = 体素值，HOSPA 0–21（0 = Background），Schaefer 1–400；**HOCPAL（分左右的皮层）的 tsv 只有 52 行、坐标处的值对不上，不提供**。
+  - **拿掉的图谱怎么回来**（画板 AtlasBack，用户 2026-12-04 定稿：三个都选 A）：行上的 × 只把它记进这个文件夹的 `removed`，不再从 `folder_checks` 和 `added` 里删；LAYERS 的 ATLAS 组线下先列拿掉的（`MNI · 不在这个文件夹`，按钮 ADD，一点就回组里；全局关掉的会顺便打开），再列没下载的（GET）。图谱页“找到的”：打开图像时行首的点 = 在不在这个文件夹的组里（点它就拿出 / 用上），展开后多一个“用在这个文件夹 / 拿出这个文件夹”；没打开图像时点照旧是全局“用不用”。ATLAS 标题只在下面有东西时出现，组里没行时不画分隔线。
 - **还没做**：随包（不进仓库，等用户定）、FSL `highres2standard.mat`（要两张影像的头，未做）、ui lint 的长名守护（tests/ui_lint.rs 在别的对话手里）、fMRIPrep h5 的方向和 LPS 只按 ITK 约定写，本机没有 h5 可以验证。
 - **风险**：本机 `~/abin` 有几十个 1 mm 图谱，全部“用”时内存约每个 14 MB；默认只用非变体（FSL 的 maxprob、有 2 mm 时的 1 mm 不用）。读图谱在后台一个一个读，读的时候 ⌥ 点环转圈。
 
