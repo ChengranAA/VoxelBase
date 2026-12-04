@@ -34,7 +34,7 @@ body{margin:0;background:#040404}
 
   <header style="display: flex; gap: 48px; align-items: flex-end">
     <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
-      <span class="mono" style="font-size: 11px; color: #9B9D9D">SURFACE STATS · 按 ffs 的方式 · 待确认</span>
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">SURFACE STATS · 按 ffs 的方式 · 定稿 2026-12-05：1–5 A、6 B、7 C、8 A、9 A</span>
       <span style="font-size: 30px; line-height: 1.35; max-width: 900px">表面上的统计，和体积上的统计用同一套图层：哪一帧上色、哪一帧切，在 3D、切片、CLUSTER 里是同一个数。</span>
     </div>
     <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
@@ -287,7 +287,7 @@ body{margin:0;background:#040404}
       </div>
       <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
         <div class="card rec" style="padding:14px;display:flex;flex-direction:column;gap:12px">
-          <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">决定 6 · A · 网格加进来，stats 自己上去</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
+          <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">决定 6 · A · 网格加进来，stats 自己上去</span><span style="flex:1"></span><span class="sm">推荐 · 未选</span></div>
           <div class="panel" style="width:100%">
             <span class="sm">LAYERS</span>
             <div class="row" style="background:#F4F4F4;color:#040404;border-radius:5px;padding:0 6px"><span class="ramp"></span><span style="flex:1">stats.sub-01</span><span class="k" style="color:#040404;opacity:0.7">Coef ← Tstat</span></div>
@@ -299,8 +299,8 @@ body{margin:0;background:#040404}
         </div>
         <div style="display:flex;flex-direction:column;gap:16px">
           <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
-            <span class="mono" style="font-size:10px;color:#9B9D9D">决定 6 · B · 自己挂（今天）</span>
-            <span class="note">网格加进来是灰的曲率；在 stats 层上开 ON SURFACE 才挂上去。</span>
+            <span class="mono" style="font-size:10px;color:#F4F4F4">决定 6 · B · 自己挂（今天） · ● 定</span>
+            <span class="note">网格加进来是灰的曲率；在 stats 层上开 ON SURFACE 才投上去。没有网格时 ON SURFACE 不出现。</span>
             <span class="dim">多一步，而且要知道有 ON SURFACE；“同时看”不是默认。</span>
           </div>
           <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
@@ -312,7 +312,7 @@ body{margin:0;background:#040404}
       </div>
       <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
         <div class="card rec" style="padding:14px;display:flex;flex-direction:column;gap:12px">
-          <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">决定 7 · A · 四格里一格是 3D</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
+          <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">决定 7 · A · 四格里一格是 3D</span><span style="flex:1"></span><span class="sm">推荐 · 未选</span></div>
           <div style="display:grid;grid-template-columns:repeat(2,180px);grid-template-rows:repeat(2,120px);gap:4px">
             <div style="background:#040404;border:1px solid rgba(255,255,255,0.10);border-radius:6px;position:relative;overflow:hidden">
               <span class="sm" style="position:absolute;left:8px;top:6px">AX</span>
@@ -335,7 +335,7 @@ body{margin:0;background:#040404}
             <span class="dim">看表面舒服，切片太小，读不出体素。</span>
           </div>
           <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
-            <span class="mono" style="font-size:10px;color:#9B9D9D">决定 7 · C · 不改布局</span>
+            <span class="mono" style="font-size:10px;color:#F4F4F4">决定 7 · C · 不改布局 · ● 定</span>
             <span class="note">表面只在 3D 窗格里，自己切过去。</span>
             <span class="dim">不能“同时”看，正是这条工作流要解决的。</span>
           </div>
@@ -423,8 +423,8 @@ body{margin:0;background:#040404}
       <div class="card" style="padding:12px 14px"><span class="cap">3′ · 深度</span><p class="note" style="margin:6px 0 0">● A 整条带 + DEPTH<br>B 中间一层</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">4 · 切片</span><p class="note" style="margin:6px 0 0">● A 填回皮层带<br>B 轮廓上色<br>C 不上</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">5 · 簇</span><p class="note" style="margin:6px 0 0">● A 网格上按面积<br>B 体素上</p></div>
-      <div class="card" style="padding:12px 14px"><span class="cap">6 · stats 上网格</span><p class="note" style="margin:6px 0 0">● A 自己挂上<br>B 自己开 ON SURFACE<br>C 拖到网格行</p></div>
-      <div class="card" style="padding:12px 14px"><span class="cap">7 · 布局</span><p class="note" style="margin:6px 0 0">● A 四格里一格 3D<br>B 3D 为主<br>C 不改</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">6 · stats 上网格</span><p class="note" style="margin:6px 0 0">A 自己挂上<br>● B 自己开 ON SURFACE（没网格不出现）<br>C 拖到网格行</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">7 · 布局</span><p class="note" style="margin:6px 0 0">A 四格里一格 3D<br>B 3D 为主<br>● C 不改</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">8 · 找不到路</span><p class="note" style="margin:6px 0 0">● A 拦下 + 仍然叠上<br>B 照叠，未核实</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">9 · 本人未配准</span><p class="note" style="margin:6px 0 0">● A 表面要同一参考像或配准<br>B 同被试就读</p></div>
     </div>
