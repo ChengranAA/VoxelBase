@@ -275,38 +275,38 @@ body{margin:0;background:#040404}
     <div style="display: flex; flex-direction: column; gap: 8px">
       <span class="doto" style="font-size: 22px">06</span>
       <span style="font-size: 15px">一条工作流：本人 anat + stats + FS</span>
-      <span class="dim">目标：同一份统计，在切片和表面上同时看，同一个阈值、同一个十字线。00–05 是零件，这里是把它们串起来。</span>
+      <span class="dim">目标：同一份统计，在切片和表面上同时看，同一个阈值、同一个十字线。网格由你自己加到图层上，VoxelBase 不去找 FreeSurfer 目录。00–05 是零件，这里是把它们串起来。</span>
       <span class="cap" style="margin-top: 6px">决定 6、7</span>
     </div>
     <div style="display: flex; flex-direction: column; gap: 16px">
       <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px">
-        <div class="card" style="padding:12px 14px"><span class="cap">W1 · 打开</span><p class="note" style="margin:6px 0 0">打开被试文件夹（BIDS、fMRIPrep、ffs 的输出都行），或者先开 anat 再把 stats 拖上去。和今天一样。</p></div>
-        <div class="card" style="padding:12px 14px"><span class="cap">W2 · 认出这一套</span><p class="note" style="margin:6px 0 0">找这个被试的 FS：<span class="mono" style="font-size:10px">derivatives/freesurfer/sub-01</span>、<span class="mono" style="font-size:10px">sourcedata/freesurfer</span>、ffs 的 SUMA 目录、旁边的 <span class="mono" style="font-size:10px">surf/</span>。核对：FS 的 <span class="mono" style="font-size:10px">orig</span> 几何和 anat 是同一个解剖空间（07 的路 P0）。</p></div>
-        <div class="card" style="padding:12px 14px"><span class="cap">W3 · 一起看</span><p class="note" style="margin:6px 0 0">切片上：stats 照常着色，white 黄、pial 红的细轮廓。3D：pial（或 INFL）按 03 A 每像素读同一份 stats。一个阈值、一对“色 / 切”帧（R5）。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">W1 · 打开</span><p class="note" style="margin:6px 0 0">打开 anat，把 stats 拖上去（或打开被试文件夹）。和今天一样。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">W2 · 自己加网格</span><p class="note" style="margin:6px 0 0">VoxelBase 不去找 FreeSurfer 目录：网格是你自己加到 LAYERS 上的（FILES 里点 lh.pial、拖上来、⋯ 加为图层，今天都有）。加进来时核对：网格文件尾的体积几何和底图 anat 是同一个解剖空间（07 P0），不是就按 07 走。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">W3 · 一起看</span><p class="note" style="margin:6px 0 0">切片上：stats 照常着色，网格画细轮廓。3D：网格按 03 A 每像素读 stats。一个阈值、一对“色 / 切”帧（R5）。</p></div>
         <div class="card" style="padding:12px 14px"><span class="cap">W4 · 联动</span><p class="note" style="margin:6px 0 0">点表面：十字线跳到那个顶点在当前深度的位置（INFL 上点也一样，按顶点号回到 white–pial）。点切片：3D 在最近的顶点放一个小环。CLUSTER 点一行，两边一起到。</p></div>
       </div>
       <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
         <div class="card rec" style="padding:14px;display:flex;flex-direction:column;gap:12px">
-          <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">决定 6 · A · 认出来，提一句，点一下</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
+          <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">决定 6 · A · 网格加进来，stats 自己上去</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
           <div class="panel" style="width:100%">
             <span class="sm">LAYERS</span>
             <div class="row" style="background:#F4F4F4;color:#040404;border-radius:5px;padding:0 6px"><span class="ramp"></span><span style="flex:1">stats.sub-01</span><span class="k" style="color:#040404;opacity:0.7">Coef ← Tstat</span></div>
-            <div class="row"><span style="width:22px;display:flex;justify-content:center"><span class="dot"></span></span><span style="flex:1;color:#858787">表面 · FreeSurfer sub-01</span><span class="k" style="color:#F4F4F4">+ 加上</span></div>
-            <div class="row"><span style="width:22px"></span><span class="sm" style="flex:1">white · pial · inflated · 和 anat 同一空间</span></div>
+            <div class="row"><span style="width:22px;display:flex;justify-content:center"><span class="dot white"></span></span><span style="flex:1;color:#F4F4F4">lh.pial  rh.pial</span><span class="k">同一空间</span></div>
+            <div class="row"><span style="width:22px"></span><span class="sm" style="flex:1">ON · stats.sub-01 ▾</span><span class="k">×</span></div>
           </div>
-          <span class="note">加 stats 时找到这个被试的 FS，就在 stats 下面一行灰字“表面 · FreeSurfer sub-01 ＋ 加上”。点了：两半球的 white、pial 作为轮廓，3D 窗格亮起并显示 pial，stats 同时上表面。不点就一直是一行灰字，不打扰。</span>
-          <span class="dim">找到几套（不同版本的 recon）时，“加上”后面一个 ▾ 选哪套。核对不过（P0 失败）不提。</span>
+          <span class="note">你把网格加到图层上时，下面已有的统计层（和网格对得上空间、最上面那张看得见的）自己挂上表面，网格行下一行灰字“ON · stats.sub-01 ▾”：▾ 换一张，× 拿掉。之后再拖来的 stats 不自动换掉已挂的，只在 ▾ 里多一项。</span>
+          <span class="dim">底下只有 anat、没有统计层时什么都不挂，网格照今天显示曲率。</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:16px">
           <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
-            <span class="mono" style="font-size:10px;color:#9B9D9D">决定 6 · B · 找到就全加上</span>
-            <span class="note">打开 stats 时直接带上表面和 3D。</span>
-            <span class="dim">最快，但只想看切片的人每次都要关；FS 读入几百 MB，打开变慢。</span>
+            <span class="mono" style="font-size:10px;color:#9B9D9D">决定 6 · B · 自己挂（今天）</span>
+            <span class="note">网格加进来是灰的曲率；在 stats 层上开 ON SURFACE 才挂上去。</span>
+            <span class="dim">多一步，而且要知道有 ON SURFACE；“同时看”不是默认。</span>
           </div>
           <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
-            <span class="mono" style="font-size:10px;color:#9B9D9D">决定 6 · C · 手动（今天）</span>
-            <span class="note">自己到 FILES 里找 lh.pial、rh.pial 拖上来，再挂 ON SURFACE。</span>
-            <span class="dim">要知道 FS 在哪、要拖四次；挂错半球不报错。</span>
+            <span class="mono" style="font-size:10px;color:#9B9D9D">决定 6 · C · 拖 stats 到网格行上</span>
+            <span class="note">把 stats 行拖到网格行上就挂上，拖走就拿掉。</span>
+            <span class="dim">直观，但和今天拖到别的层上“切 / 限”的意思撞了。</span>
           </div>
         </div>
       </div>
@@ -325,7 +325,7 @@ body{margin:0;background:#040404}
             <div style="background:#040404;border:1px solid rgba(255,255,255,0.10);border-radius:6px;position:relative"><span class="sm" style="position:absolute;left:8px;top:6px">COR</span></div>
             <div style="background:#040404;border:1px solid rgba(255,255,255,0.10);border-radius:6px;position:relative"><span class="sm" style="position:absolute;left:8px;top:6px">SAG</span></div>
           </div>
-          <span class="note">“加上”之后用现有的四格布局，右上那格换成 3D；十字线在切片上，白色小环在表面上，同一个点。</span>
+          <span class="note">网格加进来时（还没有 3D 窗格的话）用现有的四格布局，右上那格换成 3D；十字线在切片上，白色小环在表面上，同一个点。</span>
           <span class="dim">已经是别的布局时不动布局，只让 3D 窗格亮起（今天的 3D 页签照旧）。</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:16px">
@@ -423,7 +423,7 @@ body{margin:0;background:#040404}
       <div class="card" style="padding:12px 14px"><span class="cap">3′ · 深度</span><p class="note" style="margin:6px 0 0">● A 整条带 + DEPTH<br>B 中间一层</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">4 · 切片</span><p class="note" style="margin:6px 0 0">● A 填回皮层带<br>B 轮廓上色<br>C 不上</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">5 · 簇</span><p class="note" style="margin:6px 0 0">● A 网格上按面积<br>B 体素上</p></div>
-      <div class="card" style="padding:12px 14px"><span class="cap">6 · 认出 FS</span><p class="note" style="margin:6px 0 0">● A 提一句，点一下<br>B 找到就全加<br>C 手动</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">6 · stats 上网格</span><p class="note" style="margin:6px 0 0">● A 自己挂上<br>B 自己开 ON SURFACE<br>C 拖到网格行</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">7 · 布局</span><p class="note" style="margin:6px 0 0">● A 四格里一格 3D<br>B 3D 为主<br>C 不改</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">8 · 找不到路</span><p class="note" style="margin:6px 0 0">● A 拦下 + 仍然叠上<br>B 照叠，未核实</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">9 · 本人未配准</span><p class="note" style="margin:6px 0 0">● A 表面要同一参考像或配准<br>B 同被试就读</p></div>
