@@ -728,7 +728,10 @@ impl VoxelBase {
                     cx.notify();
                 }));
         }
-        let mut out = div().child(mark);
+        // Pinned to the card's top right: a plain child would sit where it
+        // falls in the column (over the REGION row), since an absolute box
+        // is placed against its own parent.
+        let mut out = div().absolute().top_0().right_0().child(mark);
         if open {
             let mut menu = div()
                 .absolute()
@@ -766,7 +769,8 @@ impl VoxelBase {
                         })),
                 );
             }
-            out = out.child(menu);
+            // Drawn last, over the rows that follow in the card.
+            out = out.child(gpui::deferred(menu.occlude()).with_priority(1));
         }
         Some(out.into_any_element())
     }
@@ -947,23 +951,22 @@ impl VoxelBase {
                     .into_any_element(),
             );
             if asking && !getting {
-                let file = o.files[0].0.rsplit('/').next().unwrap_or_default();
+                // The atlas is named on the row above; its file name and
+                // the full address are long unbroken strings that would run
+                // out of the panel, so the sentence names neither.
+                let kept = nav::short_path(&atlas::downloads_dir());
                 let words = match vb_app::i18n::english() {
                     false => format!(
-                        "从 TemplateFlow（{}）下载 {} 和它的名字表，共 {}，{}。放在 {}，加入图谱。",
-                        o.source(),
-                        file,
+                        "从 TemplateFlow 下载这个图谱和它的名字表，共 {}，{}。放在 {}，加入图谱。",
                         o.size(),
                         lz,
-                        atlas::downloads_dir().display()
+                        kept
                     ),
                     true => format!(
-                        "Fetch {} and its names from TemplateFlow ({}), {} in all, {}. Kept in {}, added to the atlases.",
-                        file,
-                        o.source(),
+                        "Fetch this atlas and its names from TemplateFlow, {} in all, {}. Kept in {}, added to the atlases.",
                         o.size(),
                         le,
-                        atlas::downloads_dir().display()
+                        kept
                     ),
                 };
                 let choice = |id: String, label: &'static str, strong: bool| {
