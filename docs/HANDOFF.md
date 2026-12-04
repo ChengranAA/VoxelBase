@@ -1300,6 +1300,10 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - #31 复测：只平移的情况已经通过，但 qform 和 sform 体素大小不同时，qform 的缩放被写成了 sform 的。现在写 qform 时 pixdim[1..3] 用 qform 自己的体素大小（sform 自带完整矩阵，不受影响）。
   - #32 标签锁：ITK-SNAP 表里加一行注释 `# VoxelBase locked: 3 5`（ITK-SNAP 不读注释），读回时恢复锁。
   - 都没在 app 里点过或量过。
+- **#41、#42**（2026-12-04）：
+  - #41 COMPUTE 里 GROUP（组分析）不再把左边打开的序列预填进 `-setA`（`tools::fill` 对 `Wants::Maps` 不填）。没写进 `-setA` 之前 RUN 是暗的，卡上提示“选被试层面的效应图或对比图：在 CMD 里写进 -setA”（`tools::maps_missing`）。测试 `a_group_test_never_takes_the_run_on_the_left`。现在只能在 CMD 里写文件；要在卡上点选效应图，得先画板。
+  - #42 空间对不上、被拦下（`held`）的图层：读数卡的图层行不再取值，写“不同空间”；CLUSTER 列表照列（坐标是它自己空间的），行变暗、点了不动十字线，下面说明为什么；DEPTH 的 ROI 和剖面也不用它。点“仍然叠上”后一切照旧。
+  - 单元测试和 clippy 通过；没跑 UI lint，没在 app 里看过。
 - **#40**（2026-12-04）：IN 3D 的显示开关和单独透明度原来按网格的文件名记，`left/cortex.surf.gii` 和 `right/cortex.surf.gii` 共用一个开关。现在按完整路径记（`MeshLayer::key`）；同名的两行在名字前加上文件夹（`LEFT/CORTEX.SURF.GII`）。文件夹记住的 3D 设置（laid.json）里旧的按名字记的隐藏和透明度对不上了，会回到默认。测试 `two_files_with_one_name_have_their_own_key`；没跑 UI lint，没在 app 里看过。
 - **#36–#39**（2026-12-04）：
   - #39 并排的格子在后台读完后，切片不重画（`update_subjects` 的“到了”被丢掉，读的时候也不安排重画），只有原来打开的那张有图，换一次平面才出来。现在 `Viewer.subjects_arrived` 记下来，下一帧重画切片；还有格子在读时每 0.1 s 再看一次。测试 `a_cell_that_arrives_after_the_slices_asks_for_them_again`。
