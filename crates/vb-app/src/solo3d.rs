@@ -341,6 +341,8 @@ impl Viewer {
             opacity: s.see_through().then_some(opacity),
             soft: s.light.soft,
             gloss: s.light.gloss,
+            colours: None,
+            picture_only: false,
         }
     }
 

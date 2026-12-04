@@ -421,8 +421,11 @@ impl Backend {
 
 fn to_render_image(img: Image) -> Arc<RenderImage> {
     let mut bgra = img.rgba;
+    // Red and blue swapped a word at a time (it vectorises: half the time
+    // of swapping bytes).
     for p in bgra.as_chunks_mut::<4>().0 {
-        p.swap(0, 2);
+        let x = u32::from_le_bytes(*p);
+        *p = (x & 0xFF00_FF00 | (x & 0xFF) << 16 | (x >> 16) & 0xFF).to_le_bytes();
     }
     let buf = image::RgbaImage::from_raw(img.width, img.height, bgra).expect("frame size");
     Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))
@@ -7872,6 +7875,11 @@ impl Render for VoxelBase {
         if self.viewer.surface.camera != camera {
             self.surface_dirty = true;
             window.request_animation_frame();
+        }
+        // The turn is over: the frame drawn without labels and points is
+        // drawn whole again, for picking.
+        if !self.viewer.surface_dragging() && self.viewer.surface_picture_only() {
+            self.surface_dirty = true;
         }
         if self.viewer.surface_at() != at {
             self.surface_dirty = true;

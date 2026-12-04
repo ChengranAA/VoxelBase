@@ -248,6 +248,25 @@ pub fn recentre(p: &[[f32; 3]], to: [f32; 3], k: f32) -> Vec<[f32; 3]> {
         .collect()
 }
 
+/// Moves a hemisphere's grown shape (INFL, SPHERE) out to its side, so
+/// its inner edge is where the folded one's is: centred where the folded
+/// one is, the two hemispheres' grown shapes would run into each other
+/// at the midline. Unknown sides stay put.
+fn to_its_side(mut p: Vec<[f32; 3]>, folded: &[[f32; 3]], h: Hemi) -> Vec<[f32; 3]> {
+    let x = |s: &[[f32; 3]]| s.iter().map(|q| q[0]).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let ((flo, fhi), (lo, hi)) = (x(folded), x(&p));
+    let dx = match h {
+        // RAS: the left hemisphere's inner edge is its right (largest x).
+        Hemi::Lh => (fhi - hi).min(0.0),
+        Hemi::Rh => (flo - lo).max(0.0),
+        Hemi::Both => 0.0,
+    };
+    if dx.is_finite() && dx != 0.0 {
+        p.iter_mut().for_each(|q| q[0] += dx);
+    }
+    p
+}
+
 /// The mean distance from the centroid.
 pub fn mean_radius(p: &[[f32; 3]]) -> f32 {
     let c = centroid(p);
@@ -367,9 +386,11 @@ pub fn shapes_from(ins: &[ShapeIn], h: Hemi, patch: Option<&Patch>) -> Option<Sh
         let p = m.positions;
         stops[Stop::of(k) as usize] = Some(match k {
             FsSurface::Pial | FsSurface::White => p.to_vec(),
-            FsSurface::Inflated => recentre(p, centre, 1.0),
+            FsSurface::Inflated => to_its_side(recentre(p, centre, 1.0), anchor.positions, h),
             // The sphere a little bigger than the folded brain.
-            FsSurface::Sphere => recentre(p, centre, 1.15 * folded_r / mean_radius(p).max(1e-6)),
+            FsSurface::Sphere => {
+                to_its_side(recentre(p, centre, 1.15 * folded_r / mean_radius(p).max(1e-6)), anchor.positions, h)
+            }
         });
     }
     let projected;
@@ -1124,6 +1145,32 @@ mod tests {
             turned.push(s.flat_turned);
         }
         assert_ne!(turned[0], turned[1], "one of the two is turned over to be drawn");
+    }
+
+    /// The two hemispheres' INFL and SPHERE keep apart at the midline,
+    /// as their folded shapes do.
+    #[test]
+    fn grown_hemispheres_do_not_run_into_each_other() {
+        let (v, f) = octahedron(10.0);
+        let indices: Vec<u32> = f.iter().flatten().copied().collect();
+        let side = |h: Hemi, dx: f32| {
+            let pial: Vec<[f32; 3]> = v.iter().map(|q| [q[0] + dx, q[1], q[2]]).collect();
+            let grown: Vec<[f32; 3]> = v.iter().map(|q| q.map(|c| c * 3.0)).collect();
+            let ins = [
+                ShapeIn { kind: FsSurface::Pial, positions: &pial, indices: &indices },
+                ShapeIn { kind: FsSurface::Inflated, positions: &grown, indices: &indices },
+                ShapeIn { kind: FsSurface::Sphere, positions: &grown, indices: &indices },
+            ];
+            shapes_from(&ins, h, None).unwrap()
+        };
+        let (lh, rh) = (side(Hemi::Lh, -12.0), side(Hemi::Rh, 12.0));
+        for stop in [Stop::Inflated, Stop::Sphere] {
+            let l = lh.stops[stop as usize].as_ref().unwrap();
+            let r = rh.stops[stop as usize].as_ref().unwrap();
+            let l_in = l.iter().map(|q| q[0]).fold(f32::MIN, f32::max);
+            let r_in = r.iter().map(|q| q[0]).fold(f32::MAX, f32::min);
+            assert!((l_in + 2.0).abs() < 1e-3 && (r_in - 2.0).abs() < 1e-3, "{stop:?}: {l_in} {r_in}");
+        }
     }
 
     #[test]

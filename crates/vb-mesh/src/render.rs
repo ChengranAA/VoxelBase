@@ -152,6 +152,14 @@ pub struct Look<'a> {
     pub soft: f32,
     /// How bright and small the highlight is (0 matte).
     pub gloss: f32,
+    /// The colours' version: the same as the last frame's, with the same
+    /// chunks, and the card keeps the colours it has without asking for
+    /// them again (only the camera moved). None: ask every frame.
+    pub colours: Option<u64>,
+    /// Only the picture and its depth are wanted (the camera turning):
+    /// the card leaves labels and world positions out of the frame. The
+    /// CPU draws them anyway.
+    pub picture_only: bool,
 }
 
 /// The default softness and gloss.
@@ -164,6 +172,8 @@ impl Look<'_> {
         opacity: None,
         soft: SOFT,
         gloss: GLOSS,
+        colours: None,
+        picture_only: false,
     };
 }
 
@@ -177,9 +187,11 @@ pub struct Frame {
     pub rgba: Vec<u8>,
     /// Along the view direction; `f32::INFINITY` where nothing was drawn.
     pub depth: Vec<f32>,
-    /// World position of the surface under each pixel.
+    /// World position of the surface under each pixel; empty in a
+    /// picture-only frame (`Look::picture_only`).
     pub world: Vec<[f32; 3]>,
-    /// Label of the surface under each pixel (0 where nothing is drawn).
+    /// Label of the surface under each pixel (0 where nothing is drawn);
+    /// empty in a picture-only frame.
     pub label: Vec<u16>,
 }
 
@@ -190,9 +202,12 @@ impl Frame {
             return None;
         }
         let i = (y * self.width + x) as usize;
-        self.depth[i]
-            .is_finite()
-            .then(|| self.world[i].map(|v| v as f64))
+        (self.depth[i].is_finite() && i < self.world.len()).then(|| self.world[i].map(|v| v as f64))
+    }
+
+    /// Only the picture and its depth: no labels or world positions.
+    pub fn picture_only(&self) -> bool {
+        self.label.is_empty() || self.world.is_empty()
     }
 
     /// Label of the surface at pixel (`x`, `y`), if any.
@@ -201,7 +216,7 @@ impl Frame {
             return None;
         }
         let i = (y * self.width + x) as usize;
-        self.depth[i].is_finite().then(|| self.label[i])
+        (self.depth[i].is_finite() && i < self.label.len()).then(|| self.label[i])
     }
 
     /// Number of pixels showing the surface.

@@ -20,6 +20,7 @@ pub mod gpu;
 pub mod gifti;
 pub mod import;
 pub mod render;
+pub mod stage;
 pub mod topology;
 
 use std::collections::{BTreeSet, HashMap};

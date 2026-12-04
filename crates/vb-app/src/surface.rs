@@ -32,7 +32,15 @@ pub(crate) struct Key {
     cursor: [f64; 3],
     /// Draw mode, cut, level, layer (board Volume3D).
     vol: [u64; 6],
+    /// Turning: the picture and its depth only (`Look::picture_only`);
+    /// the frame after the turn has everything again.
+    picture_only: bool,
 }
+
+/// Everything the picture depends on but the camera and size.
+pub(crate) type FsColorState = (u64, (crate::qc::Coloring, u64), [f64; 3], [u64; 6]);
+/// Per drawn mesh, its FreeSurfer colours (None: not FreeSurfer).
+pub(crate) type FsColors = Vec<Option<Vec<[u8; 3]>>>;
 
 /// What per-vertex colours depend on.
 /// (mesh generation, colouring, thickness field version, palette version).
@@ -74,6 +82,9 @@ pub struct Surface {
     /// Per-vertex colours for (mesh generation, colouring, field version),
     /// reused while only the camera moves.
     pub(crate) colors: RefCell<Option<(ColorKey, VertexColorCache)>>,
+    /// The FreeSurfer surfaces' colours and their version, kept while only
+    /// the camera moves (the frame's key without camera and size).
+    pub(crate) fs_colors: RefCell<Option<(FsColorState, u64, std::sync::Arc<FsColors>)>>,
     /// Last topology check and the mesh generation it saw.
     pub(crate) topology: Option<(u64, vb_mesh::Topology)>,
     pub(crate) issue_focus: Option<usize>,
@@ -134,6 +145,7 @@ impl Surface {
             field_gen: 0,
             field_building: None,
             colors: RefCell::new(None),
+            fs_colors: RefCell::new(None),
             topology: None,
             issue_focus: None,
             slow: std::cell::Cell::new(false),
@@ -447,7 +459,16 @@ impl Viewer {
         };
         let started = std::time::Instant::now();
         let c = s.camera;
+        // Turning or moving the view, the shaded look, nothing lit by
+        // the pointer: nobody asks the frame for labels or points.
+        // A press that has not moved yet keeps everything: its release
+        // may be a click that picks the point under it.
+        let picture_only = s.drag.is_some_and(|d| d.2)
+            && matches!(s.solo.grip, crate::solo3d::Grip::Turn | crate::solo3d::Grip::Pan)
+            && s.solo.look == crate::look3d::Look::Shaded
+            && self.region_edge.is_none();
         let key = Key {
+            picture_only,
             generation: s.mesher.generation() ^ (self.meshes_generation << 40),
             coloring: (s.coloring, s.field_gen ^ (self.palette_generation << 32)),
             camera: [
@@ -473,6 +494,7 @@ impl Viewer {
         };
         let mut last = s.last.borrow_mut();
         if last.as_ref().is_none_or(|(k, _)| *k != key) {
+            let t_frame = vb_mesh::stage::start();
             let frame = self.render_3d(&c, rect.w, rect.h, SURFACE_BACKGROUND, |clip| {
                 let ckey = (
                     s.mesher.generation(),
@@ -527,21 +549,47 @@ impl Viewer {
                 // FreeSurfer surfaces coloured here (the viewer cannot go
                 // to the drawing threads): data, then the hemisphere's
                 // regions.
-                let mesh_cols: Vec<Option<Vec<[u8; 3]>>> = mesh_ix
+                let t_cols = vb_mesh::stage::start();
+                let sources: Vec<(usize, &Vec<[f32; 3]>)> = mesh_ix
                     .iter()
                     .map(|&i| (i, &self.meshes[i].chunk.positions))
                     .chain(drawn.iter().map(|d| (d.mesh, &d.chunk.positions)))
-                    .map(|(i, pos)| {
-                        fs(i).then(|| {
-                            let rois = self.rois_on(i);
-                            let borders = self.annot_borders(i);
-                            let borders = borders.as_deref().map(Vec::as_slice);
-                            (0..pos.len())
-                                .map(|v| self.fs_vertex_color(i, v, pos[v], &look, &rois, borders))
-                                .collect()
-                        })
-                    })
                     .collect();
+                // Only the camera moved: last frame's colours, the same
+                // version.
+                let state: FsColorState = (key.generation, key.coloring, key.cursor, key.vol);
+                let mut kept = s.fs_colors.borrow_mut();
+                let fits = |c: &FsColors| {
+                    c.len() == sources.len()
+                        && c.iter().zip(&sources).all(|(c, (i, p))| match c {
+                            Some(c) => fs(*i) && c.len() == p.len(),
+                            None => !fs(*i),
+                        })
+                };
+                let (version, mesh_cols) = match kept.as_ref() {
+                    Some((st, v, c)) if *st == state && fits(c) => (*v, c.clone()),
+                    _ => {
+                        let cols: FsColors = sources
+                            .iter()
+                            .map(|&(i, pos)| {
+                                fs(i).then(|| {
+                                    let rois = self.rois_on(i);
+                                    let borders = self.annot_borders(i);
+                                    let borders = borders.as_deref().map(Vec::as_slice);
+                                    (0..pos.len())
+                                        .map(|v| self.fs_vertex_color(i, v, pos[v], &look, &rois, borders))
+                                        .collect()
+                                })
+                            })
+                            .collect();
+                        let v = kept.as_ref().map_or(1, |k| k.1 + 1);
+                        let cols = std::sync::Arc::new(cols);
+                        *kept = Some((state, v, cols.clone()));
+                        (v, cols)
+                    }
+                };
+                drop(kept);
+                vb_mesh::stage::mark("3d.surface_colours", t_cols);
                 let names: Vec<String> = meshes
                     .iter()
                     .map(|m| m.key())
@@ -554,7 +602,11 @@ impl Viewer {
                         solo.mesh_opacity_of(&names[k - n])
                     }
                 };
-                let look = self.mesh_look(&c, &opacity);
+                let mut look = self.mesh_look(&c, &opacity);
+                look.picture_only = picture_only;
+                // The version covers the segmentation's colours too (their
+                // key is part of the state).
+                look.colours = Some(version);
                 vb_mesh::draw(
                     seg.into_iter()
                         .chain(meshes.iter().map(|m| &m.chunk))
@@ -576,12 +628,14 @@ impl Viewer {
                     look,
                 )
             });
+            vb_mesh::stage::mark("3d.frame", t_frame);
             *last = Some((key, frame));
             if !coarse {
                 s.slow
                     .set(started.elapsed().as_secs_f64() * 1000.0 > SMOOTH_MS);
             }
         }
+        let t_over = vb_mesh::stage::start();
         let frame = &last.as_ref().unwrap().1;
         let mut img = Image {
             width: frame.width,
@@ -678,7 +732,13 @@ impl Viewer {
         }
         self.draw_issue_markers(&c, frame, &mut img);
         self.draw_notes_3d(&c, frame, &mut img);
+        vb_mesh::stage::mark("3d.overlays", t_over);
         Some(img)
+    }
+
+    /// The last frame was drawn while turning, without labels and points.
+    pub fn surface_picture_only(&self) -> bool {
+        self.surface.last.borrow().as_ref().is_some_and(|(k, _)| k.picture_only)
     }
 
     /// The shapes side by side: on, and more than one to show.
@@ -1372,6 +1432,31 @@ mod tests {
         std::fs::write(path, b).unwrap();
     }
 
+    /// Turning draws the picture alone; the turn over, the frame is whole
+    /// again (labels, points for picking).
+    #[test]
+    fn a_turn_draws_the_picture_alone_until_it_ends() {
+        let mut v = crate::viewer::tests::viewer();
+        v.surface.shown = true;
+        v.update_surface();
+        v.wait_surface();
+        let r = crate::layout::Rect { x: 0, y: 0, w: 160, h: 120 };
+        v.surface.solo.grip = crate::solo3d::Grip::Turn;
+        v.surface.drag = Some(((0.0, 0.0), (0.0, 0.0), false));
+        let _ = v.surface_image(r);
+        assert!(!v.surface_picture_only(), "a press that has not moved may be a click");
+        v.surface.drag = Some(((0.0, 0.0), (5.0, 0.0), true));
+        v.surface.camera.yaw += 0.1;
+        let _ = v.surface_image(r);
+        assert!(v.surface_picture_only());
+        v.surface.drag = None;
+        let _ = v.surface_image(r);
+        assert!(!v.surface_picture_only());
+        let last = v.surface.last.borrow();
+        let f = &last.as_ref().unwrap().1;
+        assert_eq!(f.label.len(), (f.width * f.height) as usize);
+    }
+
     #[test]
     fn the_shapes_side_by_side_each_take_a_tile() {
         let dir = std::env::temp_dir().join(format!("vb-shapes-{}", std::process::id()));
@@ -1806,6 +1891,134 @@ mod smooth {
 
 #[cfg(test)]
 mod bench {
+    /// FreeSurfer-sized hemispheres (ico7: 163 842 vertices, 327 680
+    /// triangles each, as `lh.pial` / `rh.pial` are), turned on the card
+    /// at a pane's size and at Retina's twice that: where each frame's
+    /// time goes (`vb_mesh::stage`, the parts `VOXELBASE_FRAMES` logs).
+    #[test]
+    #[ignore]
+    fn freesurfer_sized_parts() {
+        vb_mesh::use_gpu(true);
+        if !vb_mesh::on_gpu() {
+            eprintln!("no graphics card");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("vb-fs-bench-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (v, f) = ico(7);
+        let paths: Vec<_> = [("lh.pial", -38.0f32), ("rh.pial", 38.0)]
+            .into_iter()
+            .map(|(n, dx)| {
+                // A wrinkled half-brain: stretched front to back, bumpy.
+                let pos: Vec<[f32; 3]> = v
+                    .iter()
+                    .map(|q| {
+                        let r = 1.0 + 0.06 * (q[0] * 23.0).sin() * (q[1] * 19.0).sin() * (q[2] * 17.0).sin();
+                        [dx + 34.0 * q[0] * r, 80.0 * q[1] * r, 60.0 * q[2] * r]
+                    })
+                    .collect();
+                let p = dir.join(n);
+                write(&p, &pos, &f);
+                p
+            })
+            .collect();
+        let mut viewer = crate::open::open_meshes(&paths).unwrap().viewer;
+        viewer.surface.shown = true;
+        vb_mesh::stage::collect(true);
+        for (w, h) in [(530, 740), (1060, 1480)] {
+            let r = crate::layout::Rect { x: 0, y: 0, w, h };
+            for see_through in [false, true] {
+                viewer.set_opacity_3d(see_through.then_some(0.4));
+                let _ = viewer.surface_image(r);
+                let _ = vb_mesh::stage::take();
+                // Turning, as a drag does.
+                viewer.surface.drag = Some(((0.0, 0.0), (1.0, 0.0), true));
+                viewer.surface.solo.grip = crate::solo3d::Grip::Turn;
+                let n = 20;
+                let t = std::time::Instant::now();
+                for _ in 0..n {
+                    viewer.surface.camera.yaw += 0.03;
+                    let _ = viewer.surface_image(r);
+                }
+                let total = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
+                viewer.surface.drag = None;
+                let mut parts: Vec<(&str, f64)> = Vec::new();
+                for (k, ms) in vb_mesh::stage::take() {
+                    match parts.iter_mut().find(|p| p.0 == k) {
+                        Some(p) => p.1 += ms,
+                        None => parts.push((k, ms)),
+                    }
+                }
+                let parts: Vec<String> = parts.iter().map(|(k, ms)| format!("{k} {:.1}", ms / n as f64)).collect();
+                eprintln!(
+                    "{w}×{h} · {} · {total:.1} ms per frame · {}",
+                    if see_through { "opacity 0.4" } else { "solid" },
+                    parts.join(" · ")
+                );
+            }
+        }
+        vb_mesh::stage::collect(false);
+        vb_mesh::use_gpu(false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A unit icosphere, `n` times subdivided.
+    fn ico(n: u32) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+        let t = (1.0 + 5f32.sqrt()) / 2.0;
+        let mut v: Vec<[f32; 3]> = [
+            [-1.0, t, 0.0], [1.0, t, 0.0], [-1.0, -t, 0.0], [1.0, -t, 0.0],
+            [0.0, -1.0, t], [0.0, 1.0, t], [0.0, -1.0, -t], [0.0, 1.0, -t],
+            [t, 0.0, -1.0], [t, 0.0, 1.0], [-t, 0.0, -1.0], [-t, 0.0, 1.0],
+        ]
+        .to_vec();
+        let mut f: Vec<[u32; 3]> = vec![
+            [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4],
+            [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8],
+            [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+        ];
+        for _ in 0..n {
+            let mut mid = std::collections::HashMap::new();
+            let mut at = |a: u32, b: u32, v: &mut Vec<[f32; 3]>| {
+                *mid.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                    let (p, q) = (v[a as usize], v[b as usize]);
+                    v.push([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0, (p[2] + q[2]) / 2.0]);
+                    v.len() as u32 - 1
+                })
+            };
+            f = f
+                .iter()
+                .flat_map(|&[a, b, c]| {
+                    let (ab, bc, ca) = (at(a, b, &mut v), at(b, c, &mut v), at(c, a, &mut v));
+                    [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]]
+                })
+                .collect();
+        }
+        for p in &mut v {
+            let l = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+            *p = p.map(|x| x / l);
+        }
+        (v, f)
+    }
+
+    /// A FreeSurfer triangle surface file.
+    fn write(path: &std::path::Path, v: &[[f32; 3]], f: &[[u32; 3]]) {
+        let mut b = vec![0xFF, 0xFF, 0xFE];
+        b.extend_from_slice(b"created by bench\n\n");
+        b.extend_from_slice(&(v.len() as i32).to_be_bytes());
+        b.extend_from_slice(&(f.len() as i32).to_be_bytes());
+        for p in v {
+            for x in p {
+                b.extend_from_slice(&x.to_be_bytes());
+            }
+        }
+        for t in f {
+            for k in t {
+                b.extend_from_slice(&(*k as i32).to_be_bytes());
+            }
+        }
+        std::fs::write(path, b).unwrap();
+    }
+
     /// A real segmentation (the rim of target/real-data) through the
     /// viewer, as the app draws it: the CPU against the graphics card,
     /// solid and see-through (board GPU3D).
