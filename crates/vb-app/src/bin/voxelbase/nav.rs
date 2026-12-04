@@ -2975,11 +2975,7 @@ impl VoxelBase {
                 this.nav.pick_anchor = None;
             }
             if table {
-                let t = this.tr(
-                    "这个表格属于时间抽屉（P2），时间抽屉的设计确认后接入。",
-                    "This table belongs in the time drawer (P2), which comes once its design is approved.",
-                );
-                this.show_toast(t.into(), false, cx);
+                this.table_to_drawer(&path, cx);
                 return;
             }
             if !opens {
@@ -2996,6 +2992,65 @@ impl VoxelBase {
                 cx.notify();
             }
         }))
+    }
+
+    /// A table row clicked (issue #38): the time drawer opens on the page
+    /// that uses it, and a toast says whether the open run reads this very
+    /// file.
+    pub(crate) fn table_to_drawer(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let same = |a: &Path| {
+            a == path
+                || matches!(
+                    (std::fs::canonicalize(a), std::fs::canonicalize(path)),
+                    (Ok(x), Ok(y)) if x == y
+                )
+        };
+        let Some(f) = &self.fourd else {
+            let t = self.tr(
+                "先打开这个表格所属的 BOLD 序列，时间抽屉才会用它。",
+                "Open the BOLD run this table belongs to; the time drawer uses it there.",
+            );
+            self.show_toast(t.into(), false, cx);
+            return;
+        };
+        let t = &f.tables;
+        let events = t.events_from.as_deref().is_some_and(same);
+        let fd = t.fd_file.as_deref().is_some_and(same)
+            || t.fd_alt.as_ref().is_some_and(|a| same(&a.file));
+        let (page, words) = if events {
+            (
+                drawer::Page::Trace,
+                self.tr(
+                    "这个事件表接在当前序列上：TRACE 用它拟合。",
+                    "These events are attached to the open run: TRACE fits them.",
+                ),
+            )
+        } else if fd {
+            (
+                drawer::Page::Carpet,
+                self.tr(
+                    "这个表格接在当前序列上：CARPET 用它的 FD。",
+                    "This table is attached to the open run: CARPET shows its FD.",
+                ),
+            )
+        } else {
+            (
+                drawer::Page::Trace,
+                match &t.events_from {
+                    Some(_) => self.tr(
+                        "这个表格没有接在当前序列上，当前序列用的是另一个事件表。",
+                        "This table is not attached to the open run, which uses another events table.",
+                    ),
+                    None => self.tr(
+                        "这个表格没有接在当前序列上。",
+                        "This table is not attached to the open run.",
+                    ),
+                },
+            )
+        };
+        let ok = events || fd;
+        self.set_drawer(Some(page), cx);
+        self.show_toast(words.into(), ok, cx);
     }
 
     /// Under the open image: which segmentation is loaded, and the others.

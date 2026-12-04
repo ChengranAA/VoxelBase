@@ -7427,6 +7427,14 @@ impl Render for VoxelBase {
             let t0 = std::time::Instant::now(); // clock: real (frame timing)
             // 3D surface: re-mesh what was edited, render (cached when unchanged).
             self.viewer.update_surface();
+            // Side by side: cells still loading are polled, and one that
+            // arrived after the slices were drawn draws them again (issue
+            // #39: they stayed blank until the plane changed).
+            if std::mem::take(&mut self.viewer.subjects_arrived) {
+                self.retry_render(cx, 0.0);
+            } else if self.viewer.subjects.as_ref().is_some_and(|s| s.cells.iter().any(|c| c.loading())) {
+                self.retry_render(cx, if entering_workspace { entry_wait } else { 0.1 });
+            }
             if self.viewer.surface.building()
                 || self.viewer.thickness_building()
                 || self.viewer.layers_progress().is_some()

@@ -977,6 +977,31 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_that_arrives_after_the_slices_asks_for_them_again() {
+        // Issue #39: cells loaded after the first draw stayed blank until
+        // the plane changed.
+        let mut v = crate::viewer::tests::viewer();
+        let img = v.image.clone();
+        let p = PathBuf::from("/d/open");
+        let open = Cell::open("open".into(), p.clone(), img.clone());
+        let late = Cell::load("late".into(), &entry("sub-09/anat/missing_T1w.nii.gz", "09"));
+        v.subjects = Some(Subjects::new(vec![open, late], p, &*img));
+        let mut arrived = false;
+        for _ in 0..2000 {
+            v.update_surface();
+            if std::mem::take(&mut v.subjects_arrived) {
+                arrived = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(arrived);
+        let s = v.subjects.as_ref().unwrap();
+        assert!(!s.cells[1].loading());
+        assert!(s.cells[1].error.is_some());
+    }
+
+    #[test]
     fn the_same_file_is_found_in_every_subject() {
         let images = vec![
             entry("sub-01/anat/sub-01_T1w.nii.gz", "01"),

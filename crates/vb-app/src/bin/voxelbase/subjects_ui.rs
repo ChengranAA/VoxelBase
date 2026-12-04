@@ -138,13 +138,25 @@ impl VoxelBase {
                 .items_center()
                 .gap(px(8.0))
                 .px(px(6.0))
+                .overflow_hidden()
                 .cursor_pointer()
-                .child(
-                    ui::mono(c.name.to_uppercase(), 10.0)
-                        .text_color(c_(if open { TEXT } else { TEXT_3 }))
-                        .hover(|st| st.text_color(c_(TEXT))),
-                )
-                .child(state)
+                // A long name stays in its own cell (issue #37): its end
+                // fades into the ground, the whole name in a tip.
+                .child({
+                    let name = c.name.to_uppercase();
+                    ui::faded_tip(
+                        format!("subject-name-{i}"),
+                        ui::mono(name.clone(), 10.0)
+                            .text_color(c_(if open { TEXT } else { TEXT_3 }))
+                            .hover(|st| st.text_color(c_(TEXT))),
+                        ui::need_mono(name, 10.0),
+                        c.name.clone(),
+                        c_(INK),
+                        true,
+                    )
+                    .flex_initial()
+                })
+                .child(div().flex_none().child(state))
                 // A colleague's: a dot in their colour (ShareJoin J3).
                 .when(c.theirs.is_some(), |d| {
                     d.child(

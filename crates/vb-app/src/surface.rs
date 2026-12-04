@@ -345,7 +345,9 @@ impl Viewer {
         self.collect_dirty();
         self.update_volume3d();
         let three_d = self.surface.shown;
-        self.update_subjects(three_d);
+        if self.update_subjects(three_d) {
+            self.subjects_arrived = true;
+        }
         self.surface.vol.waiting = self.subjects.as_ref().is_some_and(|s| s.busy());
         let s = &mut self.surface;
         if !s.shown {
