@@ -20,7 +20,9 @@ pub(crate) const HUNG_H: f32 = 24.0;
 pub(crate) const INDENT: f32 = 22.0;
 /// The frame pair list: row height, frames shown per column, column width.
 const FRAME_H: f32 = 17.0;
-const FRAME_ROWS: usize = 7;
+const FRAME_ROWS: usize = 6;
+/// The two-line head over the columns: kind and place, then the file.
+const FRAME_HEAD: f32 = 30.0;
 const FRAME_W: f32 = 120.0;
 const FRAME_GAP: f32 = 62.0;
 
@@ -533,8 +535,31 @@ impl VoxelBase {
             .is_some_and(|c| !c.drag.hung && c.drag.k == k)
     }
 
+    /// Each column's scroll (px), kept so the lit frame stays in view when
+    /// it moves; centred when the layer changes (LayersTidy 02 A).
+    fn frame_scrolls(&self, i: usize, lit: [(usize, usize); 2]) -> [f32; 2] {
+        let (was, mut s) = self.frame_scroll.get();
+        for side in 0..2 {
+            let (k, n) = lit[side];
+            let view = FRAME_ROWS.min(n) as f32 * FRAME_H;
+            let top = k as f32 * FRAME_H;
+            let (mut at, seen) = s[side];
+            if was != i || seen == usize::MAX {
+                at = top - view / 2.0 + FRAME_H / 2.0;
+            } else if seen != k && (top < at || top + FRAME_H > at + view) {
+                // Stepped out of view: bring it in by the side it left.
+                at = if top < at { top } else { top + FRAME_H - view };
+            }
+            let most = (n as f32 * FRAME_H - view).max(0.0);
+            s[side] = (at.clamp(0.0, most), k);
+        }
+        self.frame_scroll.set((i, s));
+        [s[0].0, s[1].0]
+    }
+
     /// The frame pair list (board ThreshOn 03 A) for the current layer,
-    /// when it has a layer hanging under it and either has frames.
+    /// when it has a layer hanging under it and either has frames. Each
+    /// column scrolls on its own, six rows high (LayersTidy 02 A).
     pub(crate) fn frame_pairs(&self, cx: &mut Context<Self>) -> Option<Div> {
         let i = self.viewer.current_overlay;
         let l = self.viewer.overlays.get(i)?;
@@ -544,16 +569,45 @@ impl VoxelBase {
         }
         let ys = self.frame_pair_ys()?;
         let follows = l.follows;
+        let scroll = self.frame_scrolls(
+            i,
+            [(l.frame, l.frames.len()), (on.frame, on.frames.len())],
+        );
         let column = |side: usize, layer: &vb_app::overlays::Layer, x: f32, cx: &mut Context<Self>| {
             let n = layer.frames.len();
-            let first = window_start(layer.frame, n);
-            let mut col = div().absolute().left(px(x)).top(px(18.0)).w(px(FRAME_W));
-            for (row, k) in (first..n.min(first + FRAME_ROWS)).enumerate() {
+            let s = scroll[side];
+            let view = FRAME_ROWS.min(n) as f32 * FRAME_H;
+            let most = (n as f32 * FRAME_H - view).max(0.0);
+            let first = (s / FRAME_H).floor() as usize;
+            let last = (((s + view) / FRAME_H).ceil() as usize).min(n);
+            let mut col = div()
+                .id(SharedId(format!("frame-col-{side}")))
+                .absolute()
+                .left(px(x))
+                .top(px(FRAME_HEAD))
+                .w(px(FRAME_W))
+                .h(px(view))
+                .overflow_hidden()
+                .on_scroll_wheel(cx.listener(move |this, e: &ScrollWheelEvent, _, cx| {
+                    let dy = match e.delta {
+                        ScrollDelta::Lines(p) => p.y * FRAME_H,
+                        ScrollDelta::Pixels(p) => f32::from(p.y),
+                    };
+                    cx.stop_propagation();
+                    if most <= 0.0 {
+                        return;
+                    }
+                    let (k, mut sc) = this.frame_scroll.get();
+                    sc[side].0 = (sc[side].0 - dy).clamp(0.0, most);
+                    this.frame_scroll.set((k, sc));
+                    cx.notify();
+                }));
+            for k in first..last {
                 let name = layer.frames[k].clone();
                 col = col.child(
                     ui::hit(SharedId(format!("frame-{side}-{k}")))
                         .absolute()
-                        .top(px(row as f32 * FRAME_H))
+                        .top(px(k as f32 * FRAME_H - s))
                         .h(px(FRAME_H))
                         .w(px(FRAME_W))
                         .px(px(6.0))
@@ -583,11 +637,10 @@ impl VoxelBase {
             }
             // The lit frame, gliding: a white pill with its name in ink.
             let lit = layer.frames[layer.frame].clone();
-            let y = ys[side] - first as f32 * FRAME_H;
-            col.child(
+            col = col.child(
                 div()
                     .absolute()
-                    .top(px(y))
+                    .top(px(ys[side] - s))
                     .h(px(FRAME_H))
                     .w(px(FRAME_W))
                     .px(px(6.0))
@@ -597,14 +650,45 @@ impl VoxelBase {
                     .bg(c(TEXT))
                     .text_color(c(INK))
                     .child(ui::mono(lit, 10.0)),
-            )
+            );
+            // More above or below: the edge fades (as other lists do).
+            let fade = |top: bool| {
+                let (a, b) = if top { (1.0, 0.0) } else { (0.0, 1.0) };
+                let id = format!("frame-col-{side}-fade{}", if top { "-top" } else { "" });
+                ui::probe(div(), ui::Probe::Overlay, id)
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .h(px(ui::EDGE_FADE))
+                    .when(top, |d| d.top_0())
+                    .when(!top, |d| d.bottom_0())
+                    .bg(gpui::linear_gradient(
+                        180.0,
+                        gpui::linear_color_stop(ca(ui::FROSTED, a), 0.0),
+                        gpui::linear_color_stop(ca(ui::FROSTED, b), 1.0),
+                    ))
+            };
+            col.when(s > 0.5, |d| d.child(fade(true)))
+                .when(s < most - 0.5, |d| d.child(fade(false)))
         };
         let left = column(0, l, 0.0, cx);
         let right = column(1, on, FRAME_W + FRAME_GAP, cx);
-        let rows = l.frames.len().min(FRAME_ROWS).max(on.frames.len().min(FRAME_ROWS));
-        let h = 18.0 + rows as f32 * FRAME_H;
-        let ly = 18.0 + ys[0] - window_start(l.frame, l.frames.len()) as f32 * FRAME_H + FRAME_H / 2.0;
-        let ry = 18.0 + ys[1] - window_start(on.frame, on.frames.len()) as f32 * FRAME_H + FRAME_H / 2.0;
+        let views = [l.frames.len(), on.frames.len()].map(|n| FRAME_ROWS.min(n) as f32 * FRAME_H);
+        let h = FRAME_HEAD + views[0].max(views[1]);
+        // The link's ends: on the lit frames, or stopped at the edge a lit
+        // frame scrolled past, as a small arrow (▴ ▾).
+        let end = |side: usize| {
+            let y = ys[side] - scroll[side] + FRAME_H / 2.0;
+            let off = if y < 0.0 {
+                -1.0
+            } else if y > views[side] {
+                1.0
+            } else {
+                0.0
+            };
+            (FRAME_HEAD + y.clamp(0.0, views[side]), off)
+        };
+        let ((ly, loff), (ry, roff)) = (end(0), end(1));
         let link = gpui::canvas(
             |_, _, _| {},
             move |b, _, window, _| {
@@ -627,15 +711,27 @@ impl VoxelBase {
                         window.paint_path(p, colour);
                     }
                 }
-                for (x, y) in [a, z] {
-                    let r = 2.0;
-                    window.paint_quad(
-                        gpui::fill(
-                            gpui::Bounds::new(pt(x - r, y - r), gpui::size(px(2.0 * r), px(2.0 * r))),
-                            colour,
-                        )
-                        .corner_radii(px(r)),
-                    );
+                for ((x, y), off) in [(a, loff), (z, roff)] {
+                    if off == 0.0 {
+                        let r = 2.0;
+                        window.paint_quad(
+                            gpui::fill(
+                                gpui::Bounds::new(pt(x - r, y - r), gpui::size(px(2.0 * r), px(2.0 * r))),
+                                colour,
+                            )
+                            .corner_radii(px(r)),
+                        );
+                    } else {
+                        // Pointing the way the lit frame went.
+                        let mut path = gpui::PathBuilder::fill();
+                        path.move_to(pt(x, y + 3.5 * off));
+                        path.line_to(pt(x - 3.0, y - 1.5 * off));
+                        path.line_to(pt(x + 3.0, y - 1.5 * off));
+                        path.close();
+                        if let Ok(p) = path.build() {
+                            window.paint_path(p, colour);
+                        }
+                    }
                 }
             },
         )
@@ -645,9 +741,9 @@ impl VoxelBase {
         let toggle = ui::hit("frame-link")
             .absolute()
             .left(px(FRAME_W))
-            .top(px(18.0))
+            .top(px(FRAME_HEAD))
             .w(px(FRAME_GAP))
-            .h(px(h - 18.0))
+            .h(px(h - FRAME_HEAD))
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 let i = this.viewer.current_overlay;
@@ -656,15 +752,31 @@ impl VoxelBase {
                 }
                 this.changed(cx);
             }));
-        let head = |t: String, x: f32| {
-            ui::mono(t, 9.0)
+        // Two lines, nothing over anything (R1): "COLOUR · 1/14", then the
+        // file, quiet; the cut's file is "the same file" when it is.
+        let head = |id: &'static str, kind: String, file: String, full: String, x: f32| {
+            div()
                 .absolute()
                 .left(px(x + 6.0))
                 .top(px(0.0))
-                .text_color(c(TEXT_4))
+                .w(px(FRAME_W - 6.0))
+                .flex()
+                .flex_col()
+                .child(ui::mono(kind, 9.0).text_color(c(TEXT_4)).whitespace_nowrap())
+                .child(ui::long_name(id, file, full, 10.0, c(ui::FROSTED)).text_color(c(TEXT_4)))
         };
-        let colour = format!("{} · {}", self.tr("色", "colour"), vb_app::names::short(&l.name));
-        let cut = format!("{} · {}", self.tr("切", "cut"), vb_app::names::short(&on.name));
+        let count = |layer: &vb_app::overlays::Layer| {
+            format!("{}/{}", layer.frame + 1, layer.frames.len())
+        };
+        let colour = format!("{} · {}", self.tr("色", "colour"), count(l));
+        let cut = format!("{} · {}", self.tr("切", "cut"), count(on));
+        let same = l.path.is_some() && l.path == on.path;
+        let lname = vb_app::names::short(&l.name);
+        let rname = if same {
+            self.tr("同一个文件", "same file").to_string()
+        } else {
+            vb_app::names::short(&on.name)
+        };
         let (word, hint) = if follows {
             (
                 self.tr("━ 跟着", "━ follows"),
@@ -687,8 +799,14 @@ impl VoxelBase {
                         .relative()
                         .w(px(2.0 * FRAME_W + FRAME_GAP))
                         .h(px(h))
-                        .child(head(colour, 0.0))
-                        .child(head(cut, FRAME_W + FRAME_GAP))
+                        .child(head("frame-head-0", colour, lname, l.name.clone(), 0.0))
+                        .child(head(
+                            "frame-head-1",
+                            cut,
+                            rname,
+                            on.name.clone(),
+                            FRAME_W + FRAME_GAP,
+                        ))
                         .child(left)
                         .child(right)
                         .child(link)
@@ -708,14 +826,9 @@ impl VoxelBase {
     }
 }
 
-/// The first frame shown in a column of `n` frames around frame `k`.
-fn window_start(k: usize, n: usize) -> usize {
-    k.saturating_sub(FRAME_ROWS / 2).min(n.saturating_sub(FRAME_ROWS))
-}
-
-/// The lit frame's top, counted from the column's first row of frames.
-fn frame_y(k: usize, n: usize) -> f32 {
-    window_start(k, n) as f32 * FRAME_H + (k - window_start(k, n)) as f32 * FRAME_H
+/// The lit frame's top, counted from the column's first frame.
+fn frame_y(k: usize, _n: usize) -> f32 {
+    k as f32 * FRAME_H
 }
 
 fn rgb(c3: [u8; 3]) -> u32 {

@@ -750,6 +750,9 @@ struct VoxelBase {
     cut_fade: Option<clock::Instant>,
     /// The frame pair list's lit frames gliding from where they were.
     frame_glide: Option<(clock::Instant, [f32; 2])>,
+    /// The frame columns' scroll and the lit frame each was kept around,
+    /// for layer `.0` (LayersTidy 02 A).
+    frame_scroll: std::cell::Cell<(usize, [(f32, usize); 2])>,
     /// The threshold's details open under THRESHOLD (board ThreshMore 01
     /// A), on their way (05 A), and their height when open.
     thresh_open: bool,
@@ -765,6 +768,9 @@ struct VoxelBase {
     map_open: bool,
     map_fold: rows::Fold,
     map_heights: std::rc::Rc<std::cell::Cell<f32>>,
+    /// LAYERS' ATLAS group open or folded to a line (LayersTidy 01 A).
+    atlas_fold: rows::Fold,
+    atlas_heights: std::rc::Rc<std::cell::Cell<f32>>,
     map_peek: Option<vb_render::OverlayMap>,
     colormaps: vb_app::colormaps::Colormaps,
     /// A colour map being made under "Mine" (ColorMaps 04 A).
@@ -7500,6 +7506,7 @@ impl Render for VoxelBase {
             || self.d3_fold.moving()
             || self.thresh_fold.moving()
             || self.map_fold.moving()
+            || self.atlas_fold.moving()
             || self.cortex_list.moving()
             || self.drop_fold.moving()
             || self.name_reveal.moving()
@@ -9691,6 +9698,7 @@ fn main() -> ExitCode {
                             nest: None,
                             cut_fade: None,
                             frame_glide: None,
+                            frame_scroll: std::cell::Cell::new((usize::MAX, [(0.0, usize::MAX); 2])),
                             thresh_open: false,
                             thresh_fold: rows::Fold::new(&vb_app::motion::THRESH_MORE).closing_faster(0.6),
                             thresh_heights: Default::default(),
@@ -9700,6 +9708,12 @@ fn main() -> ExitCode {
                             map_open: false,
                             map_fold: rows::Fold::new(&vb_app::motion::THRESH_MORE).closing_faster(0.6),
                             map_heights: Default::default(),
+                            atlas_fold: {
+                                let mut f = rows::Fold::new(&vb_app::motion::THRESH_MORE);
+                                f.snap(true);
+                                f
+                            },
+                            atlas_heights: Default::default(),
                             map_peek: None,
                             map_edit: None,
                             colormaps: vb_app::colormaps::Colormaps::load(

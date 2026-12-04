@@ -25,17 +25,17 @@ impl Hist {
         ((t * n as f32) as usize).min(n - 1)
     }
 
-    /// Each bin's height in `levels` steps (0 empty), on a square-root
-    /// scale so the tail is still seen beside the background's peak.
+    /// Each bin's height in `levels` steps (0 empty), on a log scale so
+    /// the tissue's peaks are seen beside the tallest (LayersTidy 03 A).
     pub fn heights(&self, levels: u32) -> Vec<u32> {
-        let top = self.counts.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let top = (self.counts.iter().copied().max().unwrap_or(0).max(1) as f32).ln_1p();
         self.counts
             .iter()
             .map(|&c| {
                 if c == 0 {
                     0
                 } else {
-                    ((c as f32 / top).sqrt() * levels as f32).ceil().clamp(1.0, levels as f32) as u32
+                    ((c as f32).ln_1p() / top * levels as f32).ceil().clamp(1.0, levels as f32) as u32
                 }
             })
             .collect()
@@ -62,9 +62,14 @@ pub fn sample(src: &dyn IntensitySource) -> Vec<f32> {
 }
 
 /// `n` bins from the 0.1st to the 99.9th percentile of `values`, widened
-/// to hold `window` (so the strip's ends are always on it).
+/// to hold `window` (so the strip's ends are always on it). Values of
+/// exactly 0 are the background and are not counted, when there are
+/// others (LayersTidy 03 A).
 pub fn histogram(mut values: Vec<f32>, n: usize, window: (f32, f32)) -> Hist {
     let n = n.max(1);
+    if values.iter().any(|&x| x != 0.0) {
+        values.retain(|&x| x != 0.0);
+    }
     if values.is_empty() {
         return Hist { lo: window.0, hi: window.1.max(window.0 + 1.0), counts: vec![0; n] };
     }
@@ -134,8 +139,15 @@ mod tests {
         let values: Vec<f32> = (0..1000).map(|i| i as f32).collect();
         let h = histogram(values, 50, (100.0, 900.0));
         assert!(h.lo <= 1.0 && h.hi >= 998.0);
-        // Past the 99.9th percentile is left out (the single 999).
-        assert_eq!(h.counts.iter().sum::<u32>(), 999);
+        // The 0 is background, past the 99.9th percentile is left out
+        // (the single 999).
+        assert_eq!(h.counts.iter().sum::<u32>(), 998);
+        // A head in a sea of zeros: the strip is the head's.
+        let mut head = vec![0.0; 9000];
+        head.extend((0..1000).map(|i| 200.0 + i as f32));
+        let hh = histogram(head, 10, (300.0, 900.0));
+        assert!(hh.lo >= 200.0 && hh.counts.iter().all(|&c| c > 0));
+        assert_eq!(histogram(vec![0.0; 5], 4, (0.0, 1.0)).counts.iter().sum::<u32>(), 5);
         // A window wider than the values: the strip widens to hold it.
         let wide = histogram(vec![5.0; 10], 10, (-100.0, 100.0));
         assert_eq!((wide.lo, wide.hi), (-100.0, 100.0));

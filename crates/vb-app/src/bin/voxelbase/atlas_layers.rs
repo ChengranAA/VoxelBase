@@ -61,6 +61,8 @@ impl VoxelBase {
             return;
         }
         self.regions.folder = Some(key.clone());
+        let open = !self.folder_set().folded;
+        self.atlas_fold.snap(open);
         self.regions.folder_checks.clear();
         self.regions.to_mni = None;
         let mut paths: Vec<PathBuf> = found
@@ -230,6 +232,8 @@ impl VoxelBase {
         let set = self.folder_set();
         let mut out = Vec::new();
         let dragging = self.regions.drag.clone();
+        let names = group_names(&checks);
+        let files: Vec<String> = checks.iter().map(|c| file_name(&c.path)).collect();
         for (k, ch) in checks.iter().enumerate() {
             let path = ch.path.clone();
             let shown = set.shown.contains(&path);
@@ -254,21 +258,8 @@ impl VoxelBase {
                 .as_ref()
                 .err()
                 .map(|(zh, en)| self.tr(zh, en).to_string());
-            let name = if ch.short.is_empty() {
-                vb_app::names::short(
-                    &ch.path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                )
-            } else {
-                ch.short.clone()
-            };
-            let full = ch
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let name = names[k].clone();
+            let full = files[k].clone();
             let ghost: SharedString = name.clone().into();
             let eye_path = path.clone();
             let eye = ui::hit(SharedId(format!("atlas-eye-{k}")))
@@ -456,20 +447,9 @@ impl VoxelBase {
         if out.is_empty() && extra.is_empty() {
             return out;
         }
-        out.insert(
-            0,
-            div()
-                .px(px(6.0))
-                .pt(px(8.0))
-                .pb(px(2.0))
-                .child(
-                    ui::mono(self.tr("ATLAS · 只读", "ATLAS · READ ONLY"), 9.0)
-                        .text_color(c(TEXT_4)),
-                )
-                .into_any_element(),
-        );
+        let count = out.len();
         if !extra.is_empty() {
-            if out.len() > 1 {
+            if count > 0 {
                 out.push(
                     div()
                         .mx(px(6.0))
@@ -481,7 +461,99 @@ impl VoxelBase {
             }
             out.extend(extra);
         }
-        out
+        // Folded, a head and one line of names; open, the rows
+        // (LayersTidy 01 A). Both ways on one spring.
+        let p = self.atlas_fold.eased(self.motion.reduced);
+        let moving = self.atlas_fold.moving();
+        let open = self.atlas_fold.target();
+        let head = ui::hit("atlas-fold")
+            .px(px(6.0))
+            .pt(px(8.0))
+            .pb(px(2.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .cursor_pointer()
+            .text_color(c(TEXT_4))
+            .hover(|s| s.text_color(c(TEXT_3)))
+            .child(ui::mono(format!("ATLAS · {count}"), 9.0))
+            .child(ui::mono(if open { "▾" } else { "▸" }, 9.0))
+            .child(div().flex_1())
+            .child(
+                ui::mono(self.tr("只读", "READ ONLY"), 9.0)
+                    .text_color(c(TEXT_4))
+                    .opacity(p),
+            )
+            .tooltip({
+                let tip = if open {
+                    self.tr("折起来", "Fold")
+                } else {
+                    self.tr("展开", "Unfold")
+                };
+                move |_, cx| cx.new(|_| ui::Tip(tip.into(), "".into())).into()
+            })
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                let folded = this.atlas_fold.target();
+                this.atlas_fold.set(!folded);
+                if let Some(set) = this.folder_set_mut() {
+                    set.folded = folded;
+                }
+                if let Err(e) = this.regions.settings.save() {
+                    let prefix =
+                        this.tr("无法保存图谱设置", "Could not save the atlas settings");
+                    this.show_toast(format!("{prefix}: {e}"), false, cx);
+                }
+                cx.notify();
+            }));
+        let mut all = vec![head.into_any_element()];
+        // The names on one quiet line, those drawn a little brighter.
+        if p < 0.999 && count > 0 {
+            let set = self.folder_set();
+            let mut line_el = div()
+                .px(px(6.0))
+                .h(px(18.0 * (1.0 - p)))
+                .overflow_hidden()
+                .opacity(1.0 - p)
+                .flex()
+                .items_center()
+                .whitespace_nowrap();
+            for (k, ch) in checks.iter().enumerate() {
+                if k > 0 {
+                    line_el = line_el.child(ui::mono(" · ", 9.0).text_color(c(TEXT_4)));
+                }
+                let lit = set.shown.contains(&ch.path);
+                line_el = line_el.child(
+                    ui::mono(names[k].clone(), 9.0)
+                        .flex_none()
+                        .text_color(c(if lit { TEXT_3 } else { TEXT_4 })),
+                );
+            }
+            all.push(line_el.into_any_element());
+        }
+        if p > 0.001 || moving {
+            let full = self.atlas_heights.get().max(28.0 * count as f32);
+            let still = p >= 0.999 && !moving;
+            let heights = self.atlas_heights.clone();
+            all.push(
+                div()
+                    .when(!still, |d| d.h(px(full * p)).overflow_hidden().opacity(p))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .children(out)
+                            .on_children_prepainted(move |b, _, _| {
+                                let sum: f32 =
+                                    b.iter().map(|r| f32::from(r.size.height)).sum();
+                                if sum > 0.0 {
+                                    heights.set(sum);
+                                }
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        all
     }
 
     /// Whether `path` is in this folder's ATLAS group now.
@@ -1197,4 +1269,31 @@ impl VoxelBase {
         .detach();
         cx.notify();
     }
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The rows' names: the short name, and what tells apart two of one name
+/// (LayersTidy 01: SCHAEFER 100, SCHAEFER 400).
+fn group_names(checks: &[Check]) -> Vec<String> {
+    let base: Vec<String> = checks
+        .iter()
+        .map(|ch| {
+            if ch.short.is_empty() {
+                vb_app::names::short(&file_name(&ch.path))
+            } else {
+                ch.short.clone()
+            }
+        })
+        .collect();
+    let files: Vec<String> = checks.iter().map(|c| file_name(&c.path)).collect();
+    let apart = atlas::tell_apart(&base, &files);
+    base.into_iter()
+        .zip(apart)
+        .map(|(b, a)| if a.is_empty() { b } else { format!("{b} {a}") })
+        .collect()
 }

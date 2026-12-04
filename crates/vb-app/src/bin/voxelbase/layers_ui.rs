@@ -666,7 +666,23 @@ impl VoxelBase {
                         c(if on { TEXT } else { ui::FROSTED }),
                     ),
                 )
-                .children(by.map(|b| ui::mono(b, 9.0).flex_none().opacity(0.7)))
+                // What it hangs on: shrinks and fades before it would leave
+                // the panel (LayersTidy R4), the whole on hover.
+                .children(by.map(|b| {
+                    let need = ui::need_mono(b.clone(), 9.0);
+                    ui::faded_tip(
+                        "layer-row-by",
+                        ui::mono(b.clone(), 9.0).whitespace_nowrap(),
+                        need,
+                        b,
+                        c(if on { TEXT } else { ui::FROSTED }),
+                        true,
+                    )
+                    .min_w(px(24.0))
+                    .max_w(px(120.0))
+                    .flex_shrink()
+                    .opacity(0.7)
+                }))
                 .child(ui::mono(kind, 9.0).flex_none().opacity(0.7))
         };
         let under = if v.mesh_only {

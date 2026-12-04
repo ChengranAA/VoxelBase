@@ -13,7 +13,9 @@ use vb_app::window as win;
 
 /// Bins (dot columns) across the strip, and dots up each.
 const BINS: usize = 48;
-const LEVELS: u32 = 4;
+const LEVELS: u32 = 6;
+/// The strip's height: six dots of 3 px, 1 px apart, and room for the ends.
+const STRIP_H: f32 = 28.0;
 
 /// `x` short: whole numbers from 100, else two decimals.
 fn num(x: f32) -> String {
@@ -22,6 +24,28 @@ fn num(x: f32) -> String {
     } else {
         format!("{x:.2}")
     }
+}
+
+/// A window's ends for the WINDOW row (LayersTidy 03 A): whole numbers
+/// grouped by thousands with a space, decimals only when the window is
+/// narrower than 10.
+fn ends(w: (f32, f32)) -> String {
+    let one = |x: f32| {
+        if (w.1 - w.0).abs() < 10.0 {
+            return format!("{x:.2}");
+        }
+        let n = x.round() as i64;
+        let digits = n.unsigned_abs().to_string();
+        let mut out = String::new();
+        for (i, ch) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                out.push(' ');
+            }
+            out.push(ch);
+        }
+        if n < 0 { format!("-{out}") } else { out }
+    };
+    format!("{} – {}", one(w.0), one(w.1))
 }
 
 /// W/L words for a window: width and centre.
@@ -99,7 +123,15 @@ impl VoxelBase {
         let (w, set) = self.viewer.window_of(pair);
         let (a, b) = (h.bin(w.0), h.bin(w.1));
         let heights = h.heights(LEVELS);
-        let mut cols = div().absolute().left_0().right_0().top_0().h(px(18.0)).flex().items_end().gap(px(1.0));
+        let mut cols = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(2.0))
+            .h(px(STRIP_H - 4.0))
+            .flex()
+            .items_end()
+            .gap(px(1.0));
         for (k, &n) in heights.iter().enumerate() {
             let lit = k >= a && k <= b;
             let mut col = div().flex_1().flex().flex_col().justify_end().items_center().gap(px(1.0));
@@ -108,14 +140,25 @@ impl VoxelBase {
             }
             cols = cols.child(col);
         }
+        // The window's place, faintly; its ends white bars through the
+        // dots, the height of the strip.
+        let place = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(gpui::relative(a as f32 / BINS as f32))
+            .w(gpui::relative((b + 1 - a) as f32 / BINS as f32))
+            .rounded(px(2.0))
+            .bg(line(0.04));
         let end = |k: usize| {
             div()
                 .absolute()
-                .top(px(19.0))
+                .top_0()
+                .bottom_0()
                 .left(gpui::relative((k as f32 + 0.5) / BINS as f32))
-                .ml(px(-3.5))
-                .size(px(7.0))
-                .rounded_full()
+                .ml(px(-1.0))
+                .w(px(2.0))
+                .rounded(px(1.0))
                 .bg(c(TEXT))
         };
         let bounds = Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
@@ -123,9 +166,10 @@ impl VoxelBase {
         let strip = ui::probe_button(div(), "window-strip")
             .id("window-strip")
             .relative()
-            .flex_1()
-            .h(px(28.0))
+            .w_full()
+            .h(px(STRIP_H))
             .cursor_pointer()
+            .child(place)
             .child(cols)
             .child(end(a))
             .child(end(b))
@@ -164,22 +208,28 @@ impl VoxelBase {
                     this.changed(cx);
                 }))
             });
+        // Two lines (LayersTidy 03 A): the words and numbers, then the
+        // strip across the whole width; nothing over anything (R1).
         Some(
             div()
                 .px(px(14.0))
                 .py(px(4.0))
                 .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(ui::mono("window", 10.0).w(px(54.0)).flex_none().text_color(c(TEXT_4)))
-                .children(who.map(|t| ui::mono(t, 9.0).flex_none().text_color(c(TEXT_2))))
-                .child(strip)
+                .flex_col()
+                .gap(px(4.0))
                 .child(
-                    ui::mono(format!("{} – {}", num(w.0), num(w.1)), 10.0)
-                        .flex_none()
-                        .text_color(c(TEXT_2)),
+                    div()
+                        .h(px(18.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(ui::mono("window", 9.0).flex_none().text_color(c(TEXT_4)))
+                        .children(who.map(|t| ui::mono(t, 9.0).flex_none().text_color(c(TEXT_2))))
+                        .child(div().flex_1())
+                        .child(ui::mono(ends(w), 10.0).flex_none().text_color(c(TEXT_2)))
+                        .child(auto),
                 )
-                .child(auto),
+                .child(strip),
         )
     }
 
@@ -222,5 +272,18 @@ impl VoxelBase {
             put("window-wl-pair", layout.pair, w, true, 16.0);
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ends;
+
+    #[test]
+    fn the_ends_read_as_numbers() {
+        assert_eq!(ends((0.0, 1135.0)), "0 – 1 135");
+        assert_eq!(ends((-32768.0, 32767.0)), "-32 768 – 32 767");
+        assert_eq!(ends((0.25, 1.5)), "0.25 – 1.50");
+        assert_eq!(ends((120.0, 999.0)), "120 – 999");
     }
 }
