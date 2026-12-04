@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>FsShapes</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.scr{position:relative;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:#000;overflow:hidden}
+.tg{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;flex:none}
+.rk{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;color:#858787;width:58px;flex:none}
+.stop{width:7px;height:7px;border-radius:50%;flex:none}
+.run{flex:1;height:3px;background:radial-gradient(circle,rgba(244,244,244,.22) 1.2px,transparent 1.6px) 0 0/6px 3px}
+.title{display:flex;align-items:center;gap:10px;height:24px;padding:0 10px;border-bottom:1px solid rgba(255,255,255,0.06)}
+.tip{position:absolute;padding:8px 10px;border-radius:6px;background:rgba(20,20,20,0.92);border:1px solid rgba(255,255,255,0.14);font-size:11px;line-height:1.55;color:#D6D8D8}
+</style>
+</helmet>
+<div style="width: 1440px; height: 3000px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">FS SHAPES · 同一个半球的几种形态、FLAT 从哪来 · issue #44 · 第一版，待确认</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">打开一个 pial，同一个文件夹里的 white、inflated、sphere 就是它的另外几种样子：SURFACE 条该知道它们在。FLAT 是 FreeSurfer 剪好的 patch 还是我们从球面投影出来的，要看得出来。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · issue #44（ds000102 sub-01）</span>
+      <span>只打开 lh.pial、rh.pial 时没有 SURFACE 条，虽然 surf/ 里 white、inflated、sphere 都在；一个个手动加上才出现。这个被试没有 .patch.flat，FLAT 用的是 sphere 的投影，标题照样写 FLAT · LH。在 FLAT 上改 PIAL 的 ROI 并存回原 .label 是对的，不用改。</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">今天</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">SURFACE 条只认已经打开的网格。FLAT 先找旁边的 patch，没有就用 sphere 做等面积投影（I3DFlatmap 01 C），但两种都叫 FLAT。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{now}}" as="p" hint-placeholder-count="2">
+        <div class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #9B9D9D">{{p.tag}}</span>
+          <div class="scr" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 6px">
+            <sc-for list="{{p.lines}}" as="l" hint-placeholder-count="3">
+              <div style="display: flex; gap: 10px; align-items: baseline">
+                <span class="rk">{{l.k}}</span>
+                <span class="tg" style="color: {{l.c}}">{{l.v}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{p.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 01 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">同一个文件夹里的形态</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">打开 FreeSurfer 的一个表面（lh.pial、lh.white…）时，看它旁边有没有同一个半球的另外几种：pial、white、inflated、sphere，以及 patch。只看同一个半球、同一个文件夹，不碰另一个半球。</span>
+      <span class="cap" style="margin-top: 6px">决定 1 · 找到了怎么用</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{sib}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div class="scr" style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
+            <div style="display: flex; align-items: center; gap: 8px">
+              <span class="rk">SURFACE</span>
+              <div style="flex: 1; display: flex; flex-direction: column; gap: 5px">
+                <div style="display: flex; align-items: center">
+                  <sc-for list="{{o.stops}}" as="s" hint-placeholder-count="5">
+                    <span class="run" style="display: {{s.run}}"></span>
+                    <span class="stop" style="background: {{s.dot}}; border: 1px solid {{s.ring}}"></span>
+                  </sc-for>
+                </div>
+                <div style="display: flex; justify-content: space-between">
+                  <sc-for list="{{o.stops}}" as="s" hint-placeholder-count="5">
+                    <span class="tg" style="font-size: 8px; color: {{s.wc}}">{{s.w}}</span>
+                  </sc-for>
+                </div>
+              </div>
+            </div>
+            <div style="display: {{o.lineShow}}; gap: 8px; align-items: baseline; padding-left: 66px">
+              <span class="tg" style="color: #858787">{{o.say}}</span>
+              <span class="tg" style="color: #F4F4F4; border-bottom: 1px solid #F4F4F4">{{o.act}}</span>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">先核对是不是同一张皮</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">几种形态能互相变，是因为顶点是同一组。只读每个文件的头（顶点数、面数），不读整个文件：对得上才算一站。对不上的不进条，但不悄悄丢掉。</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{topo}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{o.tag}}</span>
+          <div class="scr" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 5px">
+            <sc-for list="{{o.rows}}" as="r" hint-placeholder-count="4">
+              <div style="display: flex; gap: 10px; align-items: baseline">
+                <span class="tg" style="width: 92px; color: #9B9D9D">{{r.f}}</span>
+                <span class="tg" style="flex: 1; color: #858787">{{r.n}}</span>
+                <span class="tg" style="color: {{r.c}}">{{r.s}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">FLAT 写清从哪来</span>
+      <span style="font-size: 12px; line-height: 1.55; color: #9B9D9D">两种 FLAT 都能画 ROI、存 .label（顶点是同一组）。不同在剪口：patch 是做的人沿内侧壁剪好的；投影是我们从 sphere 外侧极点做等面积（Lambert）展开，内侧会被拉开。</span>
+      <span class="cap" style="margin-top: 6px">决定 2 · 写在哪</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{flat}}" as="o" hint-placeholder-count="3">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-color: {{o.bd}}">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="mono" style="font-size: 10px; color: {{o.tc}}">{{o.tag}}</span>
+            <span style="flex: 1"></span>
+            <span class="mono" style="font-size: 9px; color: #858787">{{o.mark}}</span>
+          </div>
+          <div class="scr" style="height: 176px">
+            <div class="title">
+              <span class="tg" style="color: #9B9D9D">3D</span>
+              <span class="tg" style="color: {{o.t1c}}">{{o.t1}}</span>
+              <span style="flex: 1"></span>
+              <span class="tg" style="color: #858787">⋯</span>
+            </div>
+            <div style="position: absolute; left: 50%; top: 92px; width: 150px; height: 74px; margin-left: -75px; margin-top: -30px; border-radius: 50% / 46%; background: rgba(244,244,244,0.16)"></div>
+            <div class="tip" style="display: {{o.tipShow}}; left: 12px; top: 32px; width: 236px">{{o.tip}}</div>
+            <div style="position: absolute; left: 10px; right: 10px; bottom: 8px; display: {{o.stripShow}}; align-items: center; gap: 0">
+              <span class="stop" style="background: rgba(244,244,244,.4)"></span><span class="run"></span>
+              <span class="stop" style="background: rgba(244,244,244,.4)"></span><span class="run"></span>
+              <span class="stop" style="background: rgba(244,244,244,.4)"></span><span class="run"></span>
+              <span class="stop" style="background: rgba(244,244,244,.4)"></span><span class="run"></span>
+              <span class="stop" style="background: #C8102E"></span>
+              <span class="tg" style="margin-left: 8px; color: #F4F4F4">{{o.stripWord}}</span>
+            </div>
+          </div>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{o.text}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #858787">{{o.cost}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 04 rules -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">规矩</span>
+    </div>
+    <div class="card" style="padding: 8px 16px">
+      <sc-for list="{{rules}}" as="r" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 44px minmax(0,1fr); gap: 16px; padding: 9px 0; align-items: baseline; border-bottom: 1px solid rgba(255,255,255,0.04)">
+          <span class="mono" style="font-size: 10px; color: #D6D8D8">{{r.k}}</span>
+          <span style="font-size: 12px; line-height: 1.55; color: #B1B3B3">{{r.t}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <!-- 05 steps -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">分两步做</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px">
+      <sc-for list="{{steps}}" as="p" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px">{{p.k}}</span>
+            <span style="font-size: 14px">{{p.name}}</span>
+          </div>
+          <sc-for list="{{p.items}}" as="i" hint-placeholder-count="3">
+            <span style="font-size: 12px; line-height: 1.5; color: #B1B3B3">· {{i}}</span>
+          </sc-for>
+          <span class="mono" style="font-size: 9px; line-height: 1.6; color: #858787; margin-top: 4px">TEST · {{p.test}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 12px">
+    <span class="cap" style="font-size: 11px; color: #9B9D9D">DECIDE · 需要你定的两件事（● 为推荐）</span>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+      <sc-for list="{{decisions}}" as="q" hint-placeholder-count="2">
+        <div class="card" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; gap: 10px; align-items: baseline">
+            <span class="doto" style="font-size: 20px; color: #858787">{{q.n}}</span>
+            <span style="font-size: 14px">{{q.title}}</span>
+          </div>
+          <sc-for list="{{q.opts}}" as="o" hint-placeholder-count="3">
+            <div style="display: flex; gap: 10px; padding: 9px; border-radius: 6px; background: {{o.bg}}; border: 1px solid {{o.bd}}">
+              <span style="flex: none; width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: {{o.dot}}; border: 1px solid #858787; box-sizing: border-box"></span>
+              <div style="display: flex; flex-direction: column; gap: 3px">
+                <span style="font-size: 13px"><span class="mono" style="font-size: 11px; color: #858787">{{o.k}}</span>  {{o.name}}</span>
+                <span style="font-size: 12px; line-height: 1.5; color: #9B9D9D">{{o.text}}</span>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = '#F4F4F4';
+    const now = [
+      { tag: '只打开 lh.pial、rh.pial', lines: [
+          { k: 'FILE', v: 'surf/lh.pial · surf/rh.pial', c: '#D6D8D8' },
+          { k: '同文件夹', v: 'lh.white · lh.inflated · lh.sphere · rh.…', c: '#858787' },
+          { k: 'SURFACE', v: '（没有这一行）', c: '#858787' },
+        ], text: 'SURFACE 条只有一站时不出现。旁边明明有三种形态，界面上没有任何线索，要自己猜该加哪几个文件。' },
+      { tag: '没有 .patch.flat 的被试，停在 FLAT', lines: [
+          { k: 'TITLE', v: 'FLAT · LH', c: '#D6D8D8' },
+          { k: '实际', v: 'lh.sphere 的等面积投影（外侧极点）', c: '#858787' },
+          { k: '有 patch 时', v: 'FLAT · LH（一模一样）', c: '#858787' },
+        ], text: '两种来源写法一样。看图的人会以为是 FreeSurfer 剪好的平面图，内侧被拉开的样子会被误读成数据。' },
+    ];
+    const card = (rec) => ({ tc: rec ? W : '#9B9D9D', bd: rec ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.10)', mark: rec ? '推荐' : '' });
+    // A stop on the strip: open (bright), found beside (same), missing (hollow).
+    const st = (w, kind, first) => ({
+      w, run: first ? 'none' : 'block',
+      dot: kind === 'now' ? '#C8102E' : kind === 'have' ? 'rgba(244,244,244,.55)' : 'transparent',
+      ring: kind === 'none' ? 'rgba(244,244,244,.25)' : 'transparent',
+      wc: kind === 'none' ? '#555757' : kind === 'now' ? W : '#9B9D9D',
+    });
+    const five = (kinds) => ['PIAL', 'WHITE', 'INFL', 'SPHERE', 'FLAT'].map((w, i) => st(w, kinds[i], i === 0));
+    const sib = [
+      { ...card(true), tag: 'A · 条自己认得，用到才读', stops: five(['now', 'have', 'have', 'have', 'have']), lineShow: 'none', say: '', act: '',
+        text: '找到的形态直接成为 SURFACE 条上的站，和打开的那个一样亮。拖到或点到那一站时才读那个文件（第一次有一拍的等待，条上那一站的点闪一下）。它们不进 FILES 的“已打开”，也不在 IN 3D 多出行：是同一张皮的样子，不是新图层。',
+        cost: '打开时只多列一次文件夹、读四个文件头，不多占内存。悬停 SURFACE 写每一站来自哪个文件。' },
+      { ...card(false), tag: 'B · 一行提示，点了才加', stops: five(['now', 'none', 'none', 'none', 'none']), lineShow: 'flex', say: '同文件夹还有 WHITE · INFL · SPHERE', act: '加上',
+        text: '条照样出现，找到的站是空心的；条下一行灰字，点“加上”把它们读进来。不点就一直只有 PIAL。',
+        cost: '多一步，也多一行字；但用户清楚什么时候读了什么。' },
+      { ...card(false), tag: 'C · 只告诉缺哪几个', stops: five(['now', 'none', 'none', 'none', 'none']), lineShow: 'flex', say: '要变形，再打开 lh.white、lh.inflated、lh.sphere', act: '',
+        text: '不替用户读，只把文件名写出来，让他们自己从 FILES 拖进来。',
+        cost: '最省事，但用户已经告诉了我们这是 FreeSurfer 被试，还要手动加三次。' },
+    ];
+    const ok = '#D6D8D8', bad = '#F4F4F4', dim = '#858787';
+    const topo = [
+      { tag: '对得上 · 都成站', rows: [
+          { f: 'lh.pial', n: '140 382 顶点 · 280 760 面', s: '打开的', c: dim },
+          { f: 'lh.white', n: '140 382 · 280 760', s: '站', c: ok },
+          { f: 'lh.inflated', n: '140 382 · 280 760', s: '站', c: ok },
+          { f: 'lh.sphere', n: '140 382 · 280 760', s: '站', c: ok },
+        ], text: '一般的 recon-all 输出就是这样。sphere.reg 不算一站（它是配准用的，和 sphere 长得一样）。' },
+      { tag: '有一个对不上 · 不进条', rows: [
+          { f: 'lh.pial', n: '140 382 · 280 760', s: '打开的', c: dim },
+          { f: 'lh.white', n: '140 382 · 280 760', s: '站', c: ok },
+          { f: 'lh.inflated', n: '163 842 · 327 680', s: '不同', c: bad },
+          { f: 'lh.sphere', n: '140 382 · 280 760', s: '站', c: ok },
+        ], text: 'inflated 被重采样过（顶点数是 fsaverage 的）。INFL 不成站；悬停 SURFACE 写“lh.inflated 顶点数不同（163 842 ≠ 140 382），没用”。' },
+      { tag: 'patch 对不上 · FLAT 退回投影', rows: [
+          { f: 'lh.sphere', n: '140 382', s: '站', c: ok },
+          { f: 'lh.cortex.patch.flat', n: '顶点号到 152 001', s: '不同', c: bad },
+          { f: 'FLAT', n: '用 lh.sphere 投影', s: '投影', c: ok },
+        ], text: 'patch 里的顶点号超出这张皮：不用它，FLAT 用投影，并按 03 写“投影”；悬停说 patch 为什么没用。' },
+    ];
+    const flat = [
+      { ...card(true), tag: 'A · 标题条写全，悬停说细节', t1: 'FLAT · LH · 投影', t1c: W, tipShow: 'block',
+        tip: 'lh.sphere 的等面积投影，以外侧为中心。没有找到 patch（lh.cortex.patch.flat、lh.full.flat.patch.3d）。内侧被拉开，面积不变。', stripShow: 'none', stripWord: '',
+        text: '有 patch 时写“FLAT · LH · PATCH”，悬停给出 patch 的文件名。窄了先省掉 LH，再把“投影”缩成“≈”，最后才和方位词一起让位。',
+        cost: '标题条多一个词；但是来源就写在图的正上方，截图里也看得见。' },
+      { ...card(false), tag: 'B · 只在 SURFACE 条上', t1: 'FLAT · LH', t1c: '#D6D8D8', tipShow: 'none', tip: '', stripShow: 'flex', stripWord: 'FLAT ≈',
+        text: '标题照旧，SURFACE 条 FLAT 那一站写“FLAT ≈”（投影）或“FLAT”（patch），悬停解释。',
+        cost: '标题最安静；但条在 3D 卡里，看图的时候不在眼前，截图里没有。' },
+      { ...card(false), tag: 'C · 两处都写', t1: 'FLAT · LH · 投影', t1c: W, tipShow: 'none', tip: '', stripShow: 'flex', stripWord: 'FLAT ≈',
+        text: '标题和条都写。',
+        cost: '同一件事说两遍。' },
+    ];
+    const rules = [
+      { k: 'R1', t: '只找同一个半球、同一个文件夹（FreeSurfer 的 surf/）；另一个半球是新图层，要用户自己打开。' },
+      { k: 'R2', t: '只认这几种名字：FreeSurfer 的 lh.pial（含 pial.T1）、lh.white、lh.inflated、lh.sphere；fMRIPrep 的 GIFTI 要前缀相同（sub-01_hemi-L_pial.surf.gii ↔ sub-01_hemi-L_inflated.surf.gii…）。sphere.reg、orig、smoothwm 不算站。patch 沿用今天的找法。' },
+      { k: 'R3', t: '对得上才成站：顶点数和面数都相同，只读文件头。对不上的写进 SURFACE 的悬停，不弹 toast。' },
+      { k: 'R4', t: '用户自己打开的那个形态，在 FILES 和 IN 3D 里照旧是一行；找来的形态不成行，跟着它显隐、透明度、ROI。' },
+      { k: 'R5', t: 'FLAT 的来源（PATCH / 投影）跟着这一半球：两个半球一个有 patch、一个没有时，两边各写各的；BOTH 时写“FLAT · 混合”，悬停分开说。' },
+      { k: 'R6', t: 'ROI 坐标和 .label 不因来源而变（issue 里验证过，不改）。' },
+    ];
+    const steps = [
+      { k: 'S1', name: '同文件夹的形态', items: ['打开 FS 表面时列文件夹、读文件头（R1–R3）', 'SURFACE 条按决定 1 出现；用到才读（A）', '悬停 SURFACE 写每站的文件和没用的原因；UI lint 两种语言'], test: 'ds000102 sub-01 只开 lh.pial：条上五站；拖到 INFL 读 lh.inflated；顶点数不同的不成站' },
+      { k: 'S2', name: 'FLAT 写来源', items: ['morph 记下 FLAT 用的是 patch 还是投影（和为什么）', '标题条按决定 2 写，窄时按 03 A 的顺序让位', 'BOTH 时“混合”（R5）'], test: '有 patch 的被试写 PATCH，没有的写 投影；悬停文字对；窄格不挤出画面' },
+    ];
+    const opt = (rec) => ({ dot: rec ? W : 'transparent', bg: rec ? 'rgba(255,255,255,0.04)' : 'transparent', bd: rec ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.06)' });
+    const decisions = [
+      { n: '1', title: '同文件夹的形态（01）', opts: [
+        { k: 'A', name: '条自己认得，用到才读', text: '打开一个就有整条；不多行、不多占内存。', ...opt(true) },
+        { k: 'B', name: '一行提示，点了才加', text: '多一步，读什么由用户定。', ...opt(false) },
+        { k: 'C', name: '只告诉缺哪几个', text: '还是要手动加三次。', ...opt(false) },
+      ] },
+      { n: '2', title: 'FLAT 的来源写在哪（03）', opts: [
+        { k: 'A', name: '标题条写全，悬停说细节', text: '写在图上方，截图里也有。', ...opt(true) },
+        { k: 'B', name: '只在 SURFACE 条上', text: '最安静，但看图时不在眼前。', ...opt(false) },
+        { k: 'C', name: '两处都写', text: '说两遍。', ...opt(false) },
+      ] },
+    ];
+    return { now, sib, topo, flat, rules, steps, decisions };
+  }
+}
+</script>
+</body>
+</html>

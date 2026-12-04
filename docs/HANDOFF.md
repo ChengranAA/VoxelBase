@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-12-04（3D 改进三批已实现并补齐，§7.54；#43 已修，#44 出画板待定），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-12-04（3D 改进三批已实现并补齐，§7.54；#43 已修，#44 画板 FsShapes 待选），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -1300,6 +1300,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - #31 复测：只平移的情况已经通过，但 qform 和 sform 体素大小不同时，qform 的缩放被写成了 sform 的。现在写 qform 时 pixdim[1..3] 用 qform 自己的体素大小（sform 自带完整矩阵，不受影响）。
   - #32 标签锁：ITK-SNAP 表里加一行注释 `# VoxelBase locked: 3 5`（ITK-SNAP 不读注释），读回时恢复锁。
   - 都没在 app 里点过或量过。
+- **#44**（2026-12-04）：画板 FsShapes 已发布到主设计画布，待用户选。决定 1 同文件夹的形态（推荐 A：SURFACE 条自己认得同一半球的 pial / white / inflated / sphere，只读文件头核对顶点数和面数，用到才读整个文件，不多成行）；决定 2 FLAT 的来源（推荐 A：标题条写“FLAT · LH · PATCH / 投影”，悬停说文件名或投影方法）。规矩 R1–R6、两步 S1、S2 在画板上。未实现。
 - **#43**（2026-12-04）：四格布局里 3D 标题条的 ⋯ 从来不出：它要求窗格是 `active`，而 3D 窗格没有切面（`plane = None`），永远不算 active。现在方位词显示时 ⋯ 跟着出（宽度 `MORE_3D_W` 计入标题条的空间），平时悬停才显，菜单开着时常显。窗格太窄、方位词都挤掉时 ⋯ 也没有，所以 ⌘K 多一条“3D：各形态并排 / 回到一个”（`ShellCmd::ShapesSide3d`，只在 FS 且多于一个形态时起作用）。测试 `the_3d_title_offers_its_menu_in_four_views`（1360×935，中英；不改修复时会失败）。UI lint quick 25 个全过。
 - **#41、#42**（2026-12-04）：
   - #41 COMPUTE 里 GROUP（组分析）不再把左边打开的序列预填进 `-setA`（`tools::fill` 对 `Wants::Maps` 不填）。没写进 `-setA` 之前 RUN 是暗的，卡上提示“选被试层面的效应图或对比图：在 CMD 里写进 -setA”（`tools::maps_missing`）。测试 `a_group_test_never_takes_the_run_on_the_left`。现在只能在 CMD 里写文件；要在卡上点选效应图，得先画板。
