@@ -228,6 +228,7 @@ impl VoxelBase {
             crossings: vec![(&s.crossing).into()],
             stages: found.stages.clone(),
             first_differing_stage: compare::first_differing(&found.stages).map(|k| found.stages[k].name.clone()),
+            first_bytes_differing_stage: compare::first_bytes_differing(&found.stages).map(|k| found.stages[k].name.clone()),
         };
         let rx = cx.prompt_for_new_path(&dir, Some(&file));
         cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
@@ -295,25 +296,35 @@ impl VoxelBase {
                     .child(mono(format!("A {a} · B {b}"), TEXT).flex_1().min_w_0().overflow_hidden().whitespace_nowrap()),
             );
         }
-        // 04: the stages; the first that differs lit.
+        // 04: the stages; the first whose results differ lit. Bytes that
+        // differ only in metadata are said, not lit (issue #11).
         let first = compare::first_differing(&f.stages);
         for (k, s) in f.stages.iter().enumerate() {
             let word = if s.same {
                 self.tr("相同", "same").to_string()
+            } else if !s.result_differs() {
+                self.tr("仅元数据", "metadata only").to_string()
             } else if Some(k) == first {
                 self.tr("第一个不同", "first to differ").to_string()
             } else {
                 self.tr("不同", "differs").to_string()
             };
-            let detail = if s.same || s.voxels == 0 {
-                if s.only_one > 0 {
-                    format!("{} {}", s.only_one, self.tr("个只在一边", "on one side only"))
-                } else {
-                    String::new()
-                }
-            } else {
-                format!("max |B−A| {:.3e} · {} vx", s.max_abs, s.voxels)
-            };
+            let mut parts: Vec<String> = Vec::new();
+            if s.spatial > 0 {
+                parts.push(format!("{} {} · max Δaffine {:.3e}", s.spatial, self.tr("个网格不同", "grid moved"), s.max_affine));
+            }
+            if s.voxels > 0 {
+                parts.push(format!("max |B−A| {:.3e} · {} vx", s.max_abs, s.voxels));
+            } else if s.numeric > 0 {
+                parts.push(format!("{} {}", s.numeric, self.tr("个数值不同", "values differ")));
+            }
+            if s.only_one > 0 {
+                parts.push(format!("{} {}", s.only_one, self.tr("个只在一边", "on one side only")));
+            }
+            if s.metadata_only > 0 {
+                parts.push(format!("{} {}", s.metadata_only, self.tr("个只差元数据", "metadata only")));
+            }
+            let detail = parts.join(" · ");
             let lit = Some(k) == first;
             out = out.child(
                 div()

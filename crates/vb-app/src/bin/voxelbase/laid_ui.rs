@@ -341,6 +341,7 @@ impl VoxelBase {
                 .collect(),
             more: self.thresh_open,
             windows: self.laid_windows(),
+            pairs: self.laid_pairs(),
         }
     }
 
@@ -368,6 +369,55 @@ impl VoxelBase {
             };
         }
         all
+    }
+
+    /// The folder's side-by-side files with this image's as it is now:
+    /// kept while PAIR shows the file beside it, dropped when the image
+    /// is left in another layout (issue #19).
+    fn laid_pairs(&self) -> std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf> {
+        let mut all = self
+            .nav
+            .ws
+            .as_ref()
+            .map(|ws| self.laid_memory.get(&ws.root).pairs)
+            .unwrap_or_default();
+        if let Some(image) = &self.image_path {
+            match &self.pair_file {
+                Some((on, file, _))
+                    if on == image
+                        && self.arrangement == vb_app::Arrangement::Pair
+                        && self.viewer.pair.is_some() =>
+                {
+                    all.insert(image.clone(), file.clone());
+                }
+                _ => {
+                    all.remove(image);
+                }
+            }
+        }
+        all
+    }
+
+    /// The file this image was compared with, from its folder (issue
+    /// #19): PAIR again, with that file beside it (`restore_pair` reads
+    /// it once the folder is laid).
+    fn restore_pair_memory(&mut self, root: &std::path::Path) {
+        let Some(image) = self.image_path.clone() else { return };
+        if self.pair_file.as_ref().is_some_and(|(on, _, _)| *on == image) {
+            return;
+        }
+        let Some(file) = self.laid_memory.get(root).pairs.get(&image).cloned() else { return };
+        if !file.is_file() {
+            return;
+        }
+        let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let stem = name
+            .strip_suffix(".nii.gz")
+            .or_else(|| name.rsplit_once('.').map(|(s, _)| s))
+            .unwrap_or(&name)
+            .to_string();
+        self.pair_file = Some((image, file, stem));
+        self.arrangement = vb_app::Arrangement::Pair;
     }
 
     /// This image's hand-set window from its folder (WindowLevel 04 A).
@@ -496,6 +546,7 @@ impl VoxelBase {
         };
         let want = self.laid_memory.get(&root);
         self.restore_window(&root);
+        self.restore_pair_memory(&root);
         if want.seg != SegShow::Off {
             self.load_default_labels();
             if self.has_labels() {

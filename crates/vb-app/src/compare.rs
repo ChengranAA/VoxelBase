@@ -71,10 +71,42 @@ pub struct Stage {
     pub only_one: usize,
     /// Every file in both is byte for byte the same (04 · 3 A).
     pub same: bool,
-    /// Over the images that differ: the largest |B − A| and the voxels
+    /// Files whose bytes differ but whose values and grid are the same:
+    /// only the header's or table's words changed (issue #11).
+    pub metadata_only: usize,
+    /// Files whose values differ.
+    pub numeric: usize,
+    /// Images whose grid or affine differ.
+    pub spatial: usize,
+    /// Over the files that differ: the largest |B − A| and the voxels
     /// (over all frames) that differ.
     pub max_abs: f64,
     pub voxels: u64,
+    /// The largest difference of one affine element (images whose grid
+    /// moved).
+    pub max_affine: f64,
+}
+
+impl Stage {
+    /// A result differs here: values, grid, or a file only one run has —
+    /// not only bytes of metadata.
+    pub fn result_differs(&self) -> bool {
+        self.numeric > 0 || self.spatial > 0 || self.only_one > 0
+    }
+}
+
+/// How one file differs between the runs, once its bytes do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Change {
+    /// Values and grid the same; only words around them changed.
+    Metadata,
+    /// Values differ: the largest |B − A| and how many.
+    Numeric(f64, u64),
+    /// The grid moved: the largest affine element difference, and the
+    /// values' difference when they can still be compared.
+    Spatial(f64, f64, u64),
+    /// Can't be read as numbers: counted as differing.
+    Opaque,
 }
 
 /// The stage a file belongs to: `stage06.align_runs.r01.nii.gz` →
@@ -150,15 +182,19 @@ fn is_nifti(p: &Path) -> bool {
     n.ends_with(".nii") || n.ends_with(".nii.gz")
 }
 
-/// Two images of one grid, every frame: the largest |B − A| and how many
-/// voxels differ. None when they cannot be read or their grids differ.
-fn value_diff(a: &Path, b: &Path) -> Option<(f64, u64)> {
+/// Two images, every frame: values, then grid. None when one cannot be
+/// read.
+fn image_change(a: &Path, b: &Path) -> Option<Change> {
     use vb_core::nifti::SliceReader;
     let mut ra = SliceReader::open(a, 0).ok()?;
     let mut rb = SliceReader::open(b, 0).ok()?;
     let (ha, hb) = (ra.header().clone(), rb.header().clone());
+    let moved = (0..3)
+        .flat_map(|r| (0..4).map(move |c| (r, c)))
+        .map(|(r, c)| (ha.affine.0[r][c] - hb.affine.0[r][c]).abs())
+        .fold(0.0f64, f64::max);
     if ha.dims != hb.dims || ha.frames != hb.frames {
-        return None;
+        return Some(Change::Spatial(moved, 0.0, 0));
     }
     let (mut max, mut n) = (0.0f64, 0u64);
     for f in 0..ha.frames {
@@ -182,7 +218,50 @@ fn value_diff(a: &Path, b: &Path) -> Option<(f64, u64)> {
             }
         }
     }
-    Some((max, n))
+    Some(if moved > 1e-6 {
+        Change::Spatial(moved, max, n)
+    } else if n > 0 {
+        Change::Numeric(max, n)
+    } else {
+        Change::Metadata
+    })
+}
+
+/// A text table (motion, affine `.1D`, `.txt`, `.tsv`): its numbers in
+/// order, comment lines (`#`) and the words between them left out.
+fn numbers(p: &Path) -> Option<Vec<f64>> {
+    let text = std::fs::read_to_string(p).ok()?;
+    Some(
+        text.lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .flat_map(|l| l.split(|c: char| c.is_whitespace() || c == ',' || c == ';'))
+            .filter_map(|t| t.parse::<f64>().ok())
+            .collect(),
+    )
+}
+
+/// How two files whose bytes differ differ.
+fn change(a: &Path, b: &Path) -> Change {
+    if is_nifti(a) {
+        return image_change(a, b).unwrap_or(Change::Opaque);
+    }
+    match (numbers(a), numbers(b)) {
+        (Some(x), Some(y)) if x.len() != y.len() => Change::Numeric(f64::NAN, x.len().abs_diff(y.len()) as u64),
+        (Some(x), Some(y)) if !x.is_empty() => {
+            let (mut max, mut n) = (0.0f64, 0u64);
+            for (p, q) in x.iter().zip(&y) {
+                if p.to_bits() != q.to_bits() {
+                    n += 1;
+                    let d = (q - p).abs();
+                    if d.is_finite() && d > max {
+                        max = d;
+                    }
+                }
+            }
+            if n == 0 { Change::Metadata } else { Change::Numeric(max, n) }
+        }
+        _ => Change::Opaque,
+    }
 }
 
 /// Every stage's outputs in the two run folders, in stage order (04).
@@ -208,11 +287,24 @@ pub fn stages(a: &Path, b: &Path) -> Vec<Stage> {
             continue;
         }
         st.same = false;
-        if is_nifti(&pa)
-            && let Some((m, n)) = value_diff(&pa, &pb)
-        {
-            st.max_abs = st.max_abs.max(m);
+        let mut values = |m: f64, n: u64| {
+            if m.is_finite() {
+                st.max_abs = st.max_abs.max(m);
+            }
             st.voxels += n;
+        };
+        match change(&pa, &pb) {
+            Change::Metadata => st.metadata_only += 1,
+            Change::Numeric(m, n) => {
+                values(m, n);
+                st.numeric += 1;
+            }
+            Change::Spatial(moved, m, n) => {
+                values(m, n);
+                st.spatial += 1;
+                st.max_affine = st.max_affine.max(moved);
+            }
+            Change::Opaque => st.numeric += 1,
         }
     }
     // `final` (what no stage names) last.
@@ -221,8 +313,14 @@ pub fn stages(a: &Path, b: &Path) -> Vec<Stage> {
     out
 }
 
-/// The first stage whose outputs differ.
+/// The first stage whose results differ: values, grid or a missing file,
+/// not only metadata (issue #11).
 pub fn first_differing(stages: &[Stage]) -> Option<usize> {
+    stages.iter().position(Stage::result_differs)
+}
+
+/// The first stage whose bytes differ at all (perhaps metadata only).
+pub fn first_bytes_differing(stages: &[Stage]) -> Option<usize> {
     stages.iter().position(|s| !s.same)
 }
 
@@ -329,7 +427,10 @@ pub struct Report {
     pub pairing: Pairing,
     pub crossings: Vec<CrossingCount>,
     pub stages: Vec<Stage>,
+    /// The first stage whose values, grid or files differ.
     pub first_differing_stage: Option<String>,
+    /// The first stage whose bytes differ at all (perhaps metadata only).
+    pub first_bytes_differing_stage: Option<String>,
 }
 
 /// A crossing as counts, for the report.
@@ -372,15 +473,28 @@ pub fn export(path: &Path, diff: &Volume<f32>, forms: vb_core::nifti::Forms, rep
     Ok(json)
 }
 
-/// The statistics files a PROC run folder holds (`stats.*`), relative.
+/// Whether a file name is a statistics output: `stats.*`, or FFS's own
+/// `stageNN.stats-*` (`stage12.stats-reml.task-flanker.nii.gz`, issue #11).
+fn is_stats(n: &str) -> bool {
+    let rest = match n.strip_prefix("stage") {
+        Some(r) => r.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix('.').unwrap_or(n),
+        None => n,
+    };
+    rest.starts_with("stats.") || rest.starts_with("stats-")
+}
+
+/// The statistics files a PROC run folder holds, relative; REML before
+/// OLS, as the final result.
 pub fn stats_files(dir: &Path) -> Vec<PathBuf> {
-    files(dir)
+    let mut v: Vec<PathBuf> = files(dir)
         .into_iter()
         .filter(|r| {
             let n = r.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            n.starts_with("stats.") && (is_nifti(r) || n.ends_with(".HEAD"))
+            is_stats(&n) && (is_nifti(r) || n.ends_with(".HEAD"))
         })
-        .collect()
+        .collect();
+    v.sort_by_key(|r| !r.to_string_lossy().to_ascii_lowercase().contains("reml"));
+    v
 }
 
 #[cfg(test)]
@@ -397,6 +511,10 @@ mod tests {
         assert_eq!(stage_of("stage06.align_runs.r01.nii.gz"), "stage06.align_runs");
         assert_eq!(stage_of("stage02.moco.task-loc.run-02.motion.1D"), "stage02.moco");
         assert_eq!(stage_of("stats.sub-01_REML.nii"), "final");
+        assert!(is_stats("stage12.stats-reml.task-flanker.nii.gz"));
+        assert!(is_stats("stats.reml.task-flanker.nii.gz"));
+        assert!(!is_stats("stage06.align_runs.r01.nii.gz"));
+        assert!(!is_stats("stage12.statsfoo.nii"));
     }
 
     #[test]
@@ -444,6 +562,41 @@ mod tests {
         assert_eq!(first_differing(&s), Some(1));
         assert_eq!((s[1].voxels, s[1].max_abs), (1, 0.5));
         assert_eq!(s[2].only_one, 1);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn metadata_alone_is_not_a_result_difference() {
+        // Issue #11: stage02's bytes differ (a date in the header and a
+        // comment in the motion table) but its numbers don't; stage06's
+        // affine moved.
+        let root = std::env::temp_dir().join(format!("vb-compare-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("stage02.moco.motion.1D"), "# run at 10:00\n0.1 0.2 0.3\n").unwrap();
+        std::fs::write(b.join("stage02.moco.motion.1D"), "# run at 11:00\n0.1 0.2 0.3\n").unwrap();
+        let v = vol(&[1.0, 2.0, 3.0]);
+        vb_core::nifti::write_volume(a.join("stage02.moco.mean.nii"), &v).unwrap();
+        vb_core::nifti::write_volume(b.join("stage02.moco.mean.nii"), &v).unwrap();
+        // The same values, a different description in the header.
+        let pb = b.join("stage02.moco.mean.nii");
+        let mut bytes = std::fs::read(&pb).unwrap();
+        bytes[148..152].copy_from_slice(b"note");
+        std::fs::write(&pb, bytes).unwrap();
+        let mut w = v.clone();
+        w.affine.0[0][3] += 0.008;
+        vb_core::nifti::write_volume(a.join("stage06.align_runs.r02.nii"), &v).unwrap();
+        vb_core::nifti::write_volume(b.join("stage06.align_runs.r02.nii"), &w).unwrap();
+        let s = stages(&a, &b);
+        assert_eq!(s[0].name, "stage02.moco");
+        assert!(!s[0].same && !s[0].result_differs());
+        assert_eq!(s[0].metadata_only, 2);
+        assert_eq!(first_bytes_differing(&s), Some(0));
+        assert_eq!(first_differing(&s), Some(1));
+        assert_eq!(s[1].spatial, 1);
+        assert!((s[1].max_affine - 0.008).abs() < 1e-6);
         std::fs::remove_dir_all(&root).ok();
     }
 }

@@ -525,7 +525,9 @@ impl VoxelBase {
     /// beside this image comes back; with nothing to show beside it (no
     /// such file, no layer), the four views instead of an empty pane.
     pub(crate) fn restore_pair(&mut self) {
-        if self.arrangement != vb_app::Arrangement::Pair || self.viewer.pair.is_some() {
+        // The start screen (no image) keeps PAIR for the image that comes
+        // back (issue #19: Return to Start, then Recent).
+        if self.arrangement != vb_app::Arrangement::Pair || self.viewer.pair.is_some() || self.image_path.is_none() {
             return;
         }
         if let Some((image, file, name)) = self.pair_file.clone()
@@ -1239,7 +1241,6 @@ impl VoxelBase {
         }
         self.fit_slab_pending = !start;
         self.labels_offered = false;
-        self.restore_pair();
         // Around the new image (never on it), the interface plays ARRIVE.
         if let Some(p) = &self.image_path {
             self.motion
@@ -1313,6 +1314,8 @@ impl VoxelBase {
         let came_with_labels = self.labels_path.is_some();
         self.bring_back_notes();
         self.restore_laid(cx);
+        // After the folder is laid: it may name the file compared beside.
+        self.restore_pair();
         // A segmentation asked for and turned down, then the folder's own
         // laid on again: say which is shown (issue #23).
         if !came_with_labels

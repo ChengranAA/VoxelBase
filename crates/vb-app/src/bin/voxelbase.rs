@@ -558,7 +558,8 @@ struct VoxelBase {
     notes_kept: Option<(PathBuf, (usize, Option<vb_seg::OpId>))>,
     /// The file shown in the paired pane, when it is one (board PairView).
     pair_path: Option<PathBuf>,
-    /// Linked although the spaces differ (PairView 03 A), for this pair.
+    /// The default link turned over for this pair: linked although the
+    /// spaces differ (PairView 03 A), or unlinked though unverified (#21).
     pair_anyway: bool,
     /// LAYERS' under row open on its WINDOW strip (board WindowLevel 02).
     window_open: bool,
@@ -1382,7 +1383,9 @@ impl VoxelBase {
             }
             _ => false,
         };
-        self.viewer.link_pair(!differ || self.pair_anyway);
+        // `pair_anyway` turns the default over: different spaces linked
+        // anyway, an unverified space unlinked (issue #21).
+        self.viewer.link_pair(differ == self.pair_anyway);
     }
 
     /// The line along the paired pane's foot (PairView 02, 03 A): why it
@@ -1395,10 +1398,16 @@ impl VoxelBase {
         let (agree, pair, base) = self.space_against(self.pair_path.as_deref())?;
         let (say, act) = match agree {
             vb_app::space::Agree::Same => return None,
-            vb_app::space::Agree::Unknown => (
-                format!("{} · {}", self.tr("空间?", "space?"), self.tr("联动", "linked")),
-                None,
-            ),
+            vb_app::space::Agree::Unknown => {
+                // Unverified: linked, as one that says nothing is; it can
+                // be unlinked (issue #21).
+                let (state, act) = if self.pair_anyway {
+                    (self.tr("不联动", "not linked"), self.tr("联动", "link"))
+                } else {
+                    (self.tr("联动", "linked"), self.tr("不联动", "unlink"))
+                };
+                (format!("{} · {state}", self.tr("空间?", "space?")), Some(act))
+            }
             vb_app::space::Agree::Differ => {
                 let (state, act) = if self.pair_anyway {
                     (self.tr("仍然联动", "linked anyway"), self.tr("不联动", "unlink"))
