@@ -1297,6 +1297,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - #27 GRID：行平分抽屉高度（`grid_rows`）；格子矮于 34 px 时去掉角标，把地方留给曲线。
   - #28 CARPET / TRACE：每行都是“标签 40 + 图 + 尾列 56”，帧线画在格子正中，点击换帧用同样的边距，CARPET 的列、FD 点、DVARS 点落在同一个 x 上。
   - #31 存分割：`Forms.kept` 带着原文件自己的 qform 矩阵；在同一网格上存时 qform 写原矩阵，不再拿 sform 顶替。文件菜单导出也一样。
+  - #31 复测：只平移的情况已经通过，但 qform 和 sform 体素大小不同时，qform 的缩放被写成了 sform 的。现在写 qform 时 pixdim[1..3] 用 qform 自己的体素大小（sform 自带完整矩阵，不受影响）。
   - #32 标签锁：ITK-SNAP 表里加一行注释 `# VoxelBase locked: 3 5`（ITK-SNAP 不读注释），读回时恢复锁。
   - 都没在 app 里点过或量过。
 - **#33–#35**（2026-12-04）：

@@ -828,6 +828,13 @@ fn write_frames_ext<T: NiftiElement>(
     {
         put(&mut h, 252, &(forms.qform as i16).to_le_bytes());
         put(&mut h, 76, &(qfac as f32).to_le_bytes());
+        // The qform takes its axis scales from pixdim: the qform's own
+        // (issue #31: a 1.8 × 2.0 × 2.2 mm scanner qform beside a 2 mm
+        // MNI sform); the sform holds its own matrix whole.
+        let qs = qaffine.spacing();
+        for (i, v) in qs.iter().enumerate() {
+            put(&mut h, 80 + 4 * i, &(*v as f32).to_le_bytes());
+        }
         for (i, v) in q.iter().chain(off.iter()).enumerate() {
             put(&mut h, 256 + 4 * i, &(*v as f32).to_le_bytes());
         }
@@ -1079,6 +1086,23 @@ mod tests {
         // Read back, its forms carry the qform on.
         let again = Forms::of(&p).unwrap();
         assert!((again.kept.unwrap().0.0[0][3] - q.0[0][3]).abs() < 1e-4);
+        // Distinct scales too (the retest): a 1.8 × 2.0 × 2.2 mm qform
+        // beside the 2 mm sform keeps its scales.
+        let mut scaled = q;
+        for (c, k) in [1.8 / 2.0, 1.0, 2.2 / 2.0].iter().enumerate() {
+            for r in 0..3 {
+                scaled.0[r][c] *= k;
+            }
+        }
+        write_volume_in(&p, &v, Forms { qform: 1, sform: 4, kept: Some((scaled, v.affine)) }).unwrap();
+        let h = read_header(&p).unwrap();
+        let back = h.qform_affine.unwrap();
+        for r in 0..3 {
+            for c in 0..4 {
+                assert!((back.0[r][c] - scaled.0[r][c]).abs() < 1e-4, "qform [{r}][{c}]");
+                assert!((h.affine.0[r][c] - v.affine.0[r][c]).abs() < 1e-4, "sform [{r}][{c}]");
+            }
+        }
         // Another grid: the qform takes the new affine, not the old one.
         let mut moved = v.clone();
         moved.affine.0[1][3] += 5.0;
