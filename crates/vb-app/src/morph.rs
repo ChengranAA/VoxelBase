@@ -269,6 +269,11 @@ pub struct Shapes {
     pub on_flat: Vec<bool>,
     /// Where FLAT came from, when there is a FLAT.
     pub flat_from: Option<FlatFrom>,
+    /// FLAT's triangles, as wound, face down: near FLAT they are drawn
+    /// turned over so the map faces the camera above it (issue #45: a
+    /// patch wound the other way was blank from above). Vertices and
+    /// their positions stay as they are.
+    pub flat_turned: bool,
     pub indices: Vec<u32>,
 }
 
@@ -298,19 +303,17 @@ impl Shapes {
     /// The triangles drawn at `at`: near FLAT (past halfway from the stop
     /// before it), only those on the flat map.
     pub fn indices_at(&self, at: f32) -> Vec<u32> {
-        let near_flat = self.stops[Stop::Flat as usize].is_some()
-            && at > Stop::Flat.at() - 0.5
-            && self.on_flat.iter().any(|x| !x);
+        let near_flat = self.stops[Stop::Flat as usize].is_some() && at > Stop::Flat.at() - 0.5;
         if !near_flat {
             return self.indices.clone();
         }
+        let cut = self.on_flat.iter().any(|x| !x);
         self.indices
             .as_chunks::<3>()
             .0
             .iter()
-            .filter(|t| t.iter().all(|&i| self.on_flat[i as usize]))
-            .flatten()
-            .copied()
+            .filter(|t| !cut || t.iter().all(|&i| self.on_flat[i as usize]))
+            .flat_map(|&[a, b, c]| if self.flat_turned { [a, c, b] } else { [a, b, c] })
             .collect()
     }
 }
@@ -400,11 +403,28 @@ pub fn shapes_from(ins: &[ShapeIn], h: Hemi, patch: Option<&Patch>) -> Option<Sh
             flat_from = Some(flat);
         }
     }
+    // Which way the map's triangles face: up (+z, seen from above) when
+    // their area in x, y is positive.
+    let flat_turned = stops[Stop::Flat as usize].as_ref().is_some_and(|p| {
+        let area: f64 = anchor
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|t| t.iter().all(|&i| on_flat[i as usize]))
+            .map(|t| {
+                let [a, b, c] = t.map(|i| p[i as usize]);
+                f64::from((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+            })
+            .sum();
+        area < 0.0
+    });
     Some(Shapes {
         hemi: h,
         stops,
         on_flat,
         flat_from,
+        flat_turned,
         indices: anchor.indices.to_vec(),
     })
 }
@@ -1078,6 +1098,34 @@ mod tests {
         (v, f)
     }
 
+    /// Issue #45: a patch wound either way faces up on FLAT; its vertices
+    /// and their flat positions are the same.
+    #[test]
+    fn a_flat_map_faces_up_whichever_way_it_is_wound() {
+        // A square of two triangles, folded and as a patch.
+        let pial = vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 1.0], [0.0, 10.0, 0.0]];
+        let indices = vec![0, 1, 2, 0, 2, 3];
+        let up = |s: &Shapes| {
+            let c = chunk_at(s, Stop::Flat.at()).unwrap();
+            c.normals.iter().all(|n| n[2] > 0.9)
+        };
+        let ins = [ShapeIn { kind: FsSurface::Pial, positions: &pial, indices: &indices }];
+        let mut turned = Vec::new();
+        for flip in [1.0f32, -1.0] {
+            let patch = Patch { points: (0..4).map(|i| (i, pial[i][0], flip * pial[i][1])).collect() };
+            let s = shapes_from(&ins, Hemi::Lh, Some(&patch)).unwrap();
+            assert_eq!(s.flat_from, Some(FlatFrom::Patch));
+            assert!(up(&s), "the map faces the camera above (flip {flip})");
+            assert_eq!(s.indices, indices, "the surface's own triangles are kept");
+            // The positions are the patch's own, untouched.
+            let want: Vec<[f32; 3]> =
+                flat_positions(&patch, 4, Hemi::Lh, centroid(&pial)).into_iter().map(Option::unwrap).collect();
+            assert_eq!(s.stops[Stop::Flat as usize].as_deref(), Some(&want[..]));
+            turned.push(s.flat_turned);
+        }
+        assert_ne!(turned[0], turned[1], "one of the two is turned over to be drawn");
+    }
+
     #[test]
     fn the_names_of_the_other_shapes() {
         let fs = names_beside("lh.pial", Hemi::Lh);
@@ -1192,6 +1240,7 @@ mod tests {
             stops: s,
             on_flat: vec![true, true, false],
             flat_from: None,
+            flat_turned: false,
             indices: vec![0, 1, 2],
         }
     }

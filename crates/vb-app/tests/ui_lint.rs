@@ -1569,6 +1569,82 @@ fn the_shapes_beside_one_pial_make_the_strip() {
     report(problems);
 }
 
+/// Issue #47: a click on INFL draws the inflated surface without another
+/// input in the 3D view, with motion and without.
+#[test]
+fn a_click_on_a_shape_draws_it() {
+    if !enabled() {
+        return;
+    }
+    let dir = scratch("fs-infl");
+    let image = dir.join("sub-01_T1w.nii.gz");
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &img).unwrap();
+    let c = img.affine.apply(img.dims.0.map(|n| (n as f64 - 1.0) / 2.0)).map(|x| x as f32);
+    let surf = dir.join("surf");
+    std::fs::create_dir_all(&surf).unwrap();
+    for (n, r) in [("lh.pial", 20.0), ("lh.white", 17.0), ("lh.inflated", 40.0), ("lh.sphere", 60.0)] {
+        write_fs_sphere(&surf.join(n), c, r);
+    }
+    let mut args = vec![image.to_str().unwrap().to_string()];
+    for n in ["lh.pial", "lh.white", "lh.inflated", "lh.sphere"] {
+        args.push("--mesh".into());
+        args.push(surf.join(n).to_str().unwrap().to_string());
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut problems = Vec::new();
+    for reduced in ["1", "0"] {
+        let ctx = format!("INFL, reduced motion {reduced}");
+        let run = scratch_lang(&format!("fs-infl-{reduced}"), "en");
+        let app = App::launch_env((1360, 935), &args, &run, &[("VOXELBASE_REDUCED_MOTION", reduced)]);
+        let click = |d: &Dump, id: &str| -> Option<Dump> {
+            let (x, y) = d.button(id)?.b.centre();
+            Some(app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            }))
+        };
+        let d = app.settle();
+        let Some(d) = click(&d, "page-5") else {
+            problems.push(format!("{ctx}: no 3D page"));
+            continue;
+        };
+        let d = if d.of("Image").any(|p| p.id == "image-3d") { Some(d) } else { click(&d, "d3-show") };
+        let Some(d) = d.and_then(|d| if d.button("d3-source-fs").is_some() { click(&d, "d3-source-fs") } else { Some(d) })
+        else {
+            problems.push(format!("{ctx}: no 3D switch"));
+            continue;
+        };
+        let Some(view) = d.of("Image").find(|p| p.id == "image-3d").map(|p| p.b) else {
+            problems.push(format!("{ctx}: no 3D view"));
+            continue;
+        };
+        let crop = |img: &vb_render::Image| -> Vec<[u8; 4]> {
+            let (x0, y0) = (view.x as u32 + 10, view.y as u32 + 30);
+            let (w, h) = ((view.w as u32).saturating_sub(20), (view.h as u32).saturating_sub(40));
+            (y0..y0 + h).flat_map(|y| (x0..x0 + w).map(move |x| (x, y))).map(|(x, y)| img.pixel(x, y)).collect()
+        };
+        let before = crop(&app.capture());
+        let Some((x, y)) = d.button("d3-fs-infl").map(|p| p.b.centre()) else {
+            problems.push(format!("{ctx}: no INFL on the strip"));
+            continue;
+        };
+        // Click INFL, then leave the pointer where it is: no input in 3D.
+        app.click(x, y);
+        std::thread::sleep(Duration::from_millis(1500));
+        let after = crop(&app.capture());
+        let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+        if changed < before.len() / 50 {
+            problems.push(format!("{ctx}: the 3D view did not change after INFL ({changed} of {} pixels)", before.len()));
+        }
+        if let Some(out) = std::env::var_os("VB_GALLERY").map(PathBuf::from) {
+            std::fs::create_dir_all(&out).unwrap();
+            app.capture().save_png(out.join(format!("fs-infl-{reduced}.png"))).unwrap();
+        }
+    }
+    report(problems);
+}
+
 /// The 3D title's ⋯ is there in the four views, though the 3D pane is
 /// never the active slice (issue #43), and opens its menu.
 #[test]

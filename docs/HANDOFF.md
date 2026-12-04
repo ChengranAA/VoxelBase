@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-12-04（3D 改进三批已实现并补齐，§7.54；#43 已修，#44 FsShapes 已实现），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-12-04（3D 改进三批已实现并补齐，§7.54；#43、#45–#47 已修，#44 FsShapes 已实现），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -1300,6 +1300,10 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - #31 复测：只平移的情况已经通过，但 qform 和 sform 体素大小不同时，qform 的缩放被写成了 sform 的。现在写 qform 时 pixdim[1..3] 用 qform 自己的体素大小（sform 自带完整矩阵，不受影响）。
   - #32 标签锁：ITK-SNAP 表里加一行注释 `# VoxelBase locked: 3 5`（ITK-SNAP 不读注释），读回时恢复锁。
   - 都没在 app 里点过或量过。
+- **#45、#46、#47**（2026-12-04）：
+  - #47 点 INFL 后 3D 还是 PIAL，要再动一下 3D 才换：shell 先画 3D 图，再推进相机 / SURFACE 的滑动，滑动只要下一帧、没把 3D 标脏，最后一步连下一帧都没要。现在相机或 SURFACE 位置一变就 `surface_dirty`（滑到头时 `dirty`，切片上的表面可能换了），并要下一帧。UI 测试 `a_click_on_a_shape_draws_it`（T1w + 四个表面、四格、FS，动效开 / 关，点 INFL 后不碰 3D，看 3D 像素变了；不改时“动效开”那次 0 像素变化）。
+  - #45 Autoflatten 的 patch 从上面看是空的：两个渲染器都按法线投票定正面，平面图的法线全由绕向定，绕向反了从上面看全被剔除。`Shapes.flat_turned`：FLAT 三角形在 x、y 上的有向面积为负时，靠近 FLAT 画的三角形翻过来（`indices_at`），顶点号和坐标不动。测试 `a_flat_map_faces_up_whichever_way_it_is_wound`。没在真的 Autoflatten 输出上试过。
+  - #46 存过的表面 ROI 重开后不回来：原来没有恢复这一步。`Viewer::restore_surface_rois`（`update_surface` 里调，按打开的 FS 表面集合只找一次）在 `<subject>/voxelbase/` 里找 `lh.*.label` / `rh.*.label`，顶点号都在表面上、且坐标是这一半球某个打开的表面自己的（0.01 mm 内）才挂上，挂在 ROI 的 home（white，否则 pial）；别的被试、别的网格不挂。名字回到存之前的样子（`roi1.label`），再存写回原文件，新画的 ROI 不会占它的名字。测试 `a_saved_region_comes_back_with_its_surfaces`。
 - **#44**（2026-12-04）：画板 FsShapes 定稿（用户“按推荐”：决定 1 A、决定 2 A），已实现。
   - 同文件夹的形态：打开 FS 表面时，`morph::beside` 在同一文件夹找同一半球的 pial（含 pial.T1）/ white / inflated / sphere（fMRIPrep GIFTI 按前缀换词；desc-reg、sphere.reg、orig、smoothwm 不算），只读文件头（`vb_mesh::import::freesurfer_counts`、`gifti::surface_counts`）比顶点数和面数，对得上才成站（`Viewer::found`，按网格集合缓存）。SURFACE 条的站点从文件头算（`hemi_stops`），不读整个文件；条第一次被用到（拖、点站点、各形态并排）时才读（`read_beside`，跟着打开的那个的 ALIGN），不进 FILES / IN 3D。停在只有“旁边”的站上时由条来画（`morphing` 改了条件），打开的那个照旧代表它（十字线、laid.json）。
   - patch 的顶点不全在这张皮上时不用（`patch_fits`），FLAT 退回 sphere 投影。

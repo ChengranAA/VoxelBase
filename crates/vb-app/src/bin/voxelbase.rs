@@ -7833,12 +7833,26 @@ impl Render for VoxelBase {
         if self.page_rise() < 1.0 {
             window.request_animation_frame();
         }
-        // The 3D camera on its way to a new view.
-        if self.viewer.step_camera_glide() {
+        // The 3D camera on its way to a new view, and the SURFACE strip on
+        // its way to another shape. The 3D image was drawn above, before
+        // they moved: what they moved is drawn on the next frame, the last
+        // step too (issue #47: INFL stayed PIAL until the next input).
+        let (camera, at) = (self.viewer.surface.camera, self.viewer.surface_at());
+        let turning = self.viewer.step_camera_glide();
+        let morphing = self.viewer.step_surface_glide();
+        if turning || morphing {
             window.request_animation_frame();
         }
-        // The SURFACE strip on its way to another shape.
-        if self.viewer.step_surface_glide() {
+        if self.viewer.surface.camera != camera {
+            self.surface_dirty = true;
+            window.request_animation_frame();
+        }
+        if self.viewer.surface_at() != at {
+            self.surface_dirty = true;
+            // At its end the slices' surface may be another.
+            if !morphing {
+                self.dirty = true;
+            }
             window.request_animation_frame();
         }
         // Regions march and breathe while they move (board I3DRoiMotion).

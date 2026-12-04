@@ -82,6 +82,8 @@ pub struct SurfaceRois {
     pub seg_painted: Option<Instant>,
     /// The lasso being drawn over the 3D pane (pane pixels).
     pub lasso: Vec<(f64, f64)>,
+    /// The open surfaces whose saved regions were looked for (issue #46).
+    restored: u64,
 }
 
 impl Default for SurfaceRois {
@@ -98,6 +100,7 @@ impl Default for SurfaceRois {
             annot_shown: Vec::new(),
             annot_edges: RefCell::new(Vec::new()),
             seg_painted: None,
+            restored: 0,
             lasso: Vec::new(),
         }
     }
@@ -147,6 +150,21 @@ pub fn own_dir(surface: &Path) -> PathBuf {
         Some(d) => d.join("voxelbase"),
         None => PathBuf::from("voxelbase"),
     }
+}
+
+/// A FreeSurfer `.label`'s vertices and their positions (tkReg mm).
+pub fn read_label(path: &Path) -> Option<Vec<(usize, [f32; 3])>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+    let count: usize = lines.next()?.trim().parse().ok()?;
+    let mut out = Vec::with_capacity(count);
+    for l in lines.take(count) {
+        let w: Vec<&str> = l.split_whitespace().collect();
+        let v = w.first()?.parse().ok()?;
+        let p = [1, 2, 3].map(|k| w.get(k).and_then(|x| x.parse().ok()).unwrap_or(f32::NAN));
+        out.push((v, p));
+    }
+    (out.len() == count).then_some(out)
 }
 
 /// A FreeSurfer `.label`: vertex, x, y, z (tkReg mm), value.
@@ -610,6 +628,91 @@ impl Viewer {
         true
     }
 
+    /// The regions VoxelBase saved for the open subject (`<subject>/
+    /// voxelbase/lh.roi1.label` …) come back with its surfaces (issue
+    /// #46), each on the surface it was drawn on: only when every vertex
+    /// is on it and its positions are that surface's own (another subject
+    /// or another mesh is left alone). Looked for once per set of open
+    /// surfaces; a region already there is not read again.
+    pub fn restore_surface_rois(&mut self) {
+        use std::hash::{Hash, Hasher};
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        for m in &self.meshes {
+            if fs_kind(&m.file_name()).is_some() {
+                m.path.hash(&mut key);
+                m.vertices().hash(&mut key);
+                m.placed().hash(&mut key);
+            }
+        }
+        let key = key.finish() | 1;
+        if self.surface_rois.restored == key {
+            return;
+        }
+        self.surface_rois.restored = key;
+        let mut added = false;
+        for m in 0..self.meshes.len() {
+            let Some((h, _)) = fs_kind(&self.meshes[m].file_name()) else {
+                continue;
+            };
+            if self.roi_home(m) != m || !self.meshes[m].placed() {
+                continue;
+            }
+            let hw = if h == Hemi::Rh { "rh." } else { "lh." };
+            let dir = own_dir(&self.meshes[m].path);
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut files: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    let n = crate::source3d::file_name(p);
+                    n.starts_with(hw) && n.ends_with(".label")
+                })
+                .collect();
+            files.sort();
+            let n = self.meshes[m].vertices();
+            for path in files {
+                let name = crate::source3d::file_name(&path)[hw.len()..].to_string();
+                let siblings = self.roi_siblings(m);
+                let there = siblings.iter().any(|&i| {
+                    self.meshes[i].rois.iter().any(|r| r.name == name || r.path.as_deref() == Some(&path))
+                });
+                if there {
+                    continue;
+                }
+                let Some(points) = read_label(&path) else {
+                    continue;
+                };
+                if points.is_empty() || points.iter().any(|&(v, _)| v >= n) {
+                    continue;
+                }
+                // Written with the positions of the surface it was drawn
+                // on: one of this hemisphere's open shapes.
+                let fits = |i: usize| {
+                    let raw = self.meshes[i].raw_positions();
+                    points.iter().all(|&(v, p)| (0..3).all(|k| (raw[v][k] - p[k]).abs() < 0.01))
+                };
+                if !siblings.iter().any(|&i| fits(i)) {
+                    continue;
+                }
+                let mut inside = vec![false; n];
+                for &(v, _) in &points {
+                    inside[v] = true;
+                }
+                let mesh = &mut self.meshes[m];
+                let color = ROI_COLORS[mesh.rois.len() % ROI_COLORS.len()];
+                let mut roi = Roi::new(name, inside, &mesh.chunk.indices, color);
+                roi.path = Some(path);
+                mesh.rois.push(roi);
+                added = true;
+            }
+        }
+        if added {
+            self.meshes_generation += 1;
+        }
+    }
+
     /// Regions changed and not written.
     pub fn surface_rois_dirty(&self) -> usize {
         self.meshes.iter().map(|m| m.rois.iter().filter(|r| r.dirty).count()).sum()
@@ -1042,6 +1145,72 @@ pub fn annot_names(mesh: &MeshLayer) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A FreeSurfer surface file of an octahedron of radius `r`.
+    fn octahedron(path: &Path, r: f32) {
+        let v: [[f32; 3]; 6] = [[1., 0., 0.], [-1., 0., 0.], [0., 1., 0.], [0., -1., 0.], [0., 0., 1.], [0., 0., -1.]];
+        let f: [[u32; 3]; 8] = [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]];
+        let mut b = vec![0xFF, 0xFF, 0xFE];
+        b.extend_from_slice(b"created by test\n\n");
+        b.extend_from_slice(&6i32.to_be_bytes());
+        b.extend_from_slice(&8i32.to_be_bytes());
+        for p in v {
+            for x in p {
+                b.extend_from_slice(&(r * x).to_be_bytes());
+            }
+        }
+        for t in f {
+            for k in t {
+                b.extend_from_slice(&k.to_be_bytes());
+            }
+        }
+        std::fs::write(path, b).unwrap();
+    }
+
+    /// Issue #46: a region saved for a subject comes back when its
+    /// surfaces are opened again, under its own name, saved to the same
+    /// file; one written for another surface does not.
+    #[test]
+    fn a_saved_region_comes_back_with_its_surfaces() {
+        let dir = std::env::temp_dir().join(format!("vb-roi-back-{}", std::process::id()));
+        let surf = dir.join("sub-01").join("surf");
+        std::fs::create_dir_all(&surf).unwrap();
+        octahedron(&surf.join("lh.white"), 20.0);
+        octahedron(&surf.join("lh.pial"), 25.0);
+        let paths = [surf.join("lh.pial"), surf.join("lh.white")];
+        let open = || crate::open::open_meshes(&paths).unwrap().viewer;
+        let mut v = open();
+        let home = v.roi_home(0);
+        v.new_surface_roi(home, None, vec![true, true, false, false, true, false]);
+        assert_eq!(v.save_surface_rois().unwrap(), 1);
+        let saved = dir.join("sub-01").join("voxelbase").join("lh.roi1.label");
+        assert!(saved.is_file());
+        // Another subject's region beside it (other positions), and one
+        // beyond these surfaces' vertices: neither attaches.
+        std::fs::write(
+            dir.join("sub-01/voxelbase/lh.other.label"),
+            "#!ascii label\n2\n0 99.000 0.000 0.000 0.0\n1 -99.000 0.000 0.000 0.0\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("sub-01/voxelbase/lh.far.label"), "#!ascii label\n1\n40 0.0 0.0 0.0 0.0\n").unwrap();
+        let mut v = open();
+        v.restore_surface_rois();
+        let rois: Vec<&crate::meshes::Roi> = v.meshes.iter().flat_map(|m| &m.rois).collect();
+        assert_eq!(rois.len(), 1, "{:?}", rois.iter().map(|r| &r.name).collect::<Vec<_>>());
+        assert_eq!(rois[0].name, "roi1.label");
+        assert_eq!(rois[0].inside, [true, true, false, false, true, false]);
+        assert!(!rois[0].dirty);
+        // Not read twice; a new region does not take its name.
+        v.restore_surface_rois();
+        assert_eq!(v.meshes.iter().map(|m| m.rois.len()).sum::<usize>(), 1);
+        let home = v.roi_home(0);
+        let r = v.new_surface_roi(home, None, vec![false; 6]);
+        assert_eq!(v.meshes[home].rois[r].name, "roi2.label");
+        // Saved again, it goes back to its own file.
+        let k = v.meshes[home].rois.iter().position(|r| r.name == "roi1.label").unwrap();
+        assert_eq!(v.roi_save_path(home, k), saved);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn a_ribbon_cut_fills_its_hull() {

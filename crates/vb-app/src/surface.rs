@@ -350,6 +350,8 @@ impl Viewer {
     /// Bring the surface up to date with the labels (and the stroke in
     /// progress). Returns the number of bricks re-meshed.
     pub fn update_surface(&mut self) -> usize {
+        // Regions saved for these surfaces come back (issue #46).
+        self.restore_surface_rois();
         self.collect_dirty();
         self.update_volume3d();
         let three_d = self.surface.shown;
