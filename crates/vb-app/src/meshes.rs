@@ -703,6 +703,53 @@ impl MeshLayer {
     }
 
     /// The statistic over the colouring, without the regions.
+    /// A cheap fingerprint of everything its colours come from (maps,
+    /// statistics, regions, parcellation, projection, its colour): the
+    /// 3D frame and its kept colours change with it, whatever loaded or
+    /// changed them.
+    pub fn colour_sig(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        // A vector by where it is, its length and a sample of it.
+        fn vec_sig<T: Copy>(h: &mut impl Hasher, v: &[T], bits: impl Fn(T) -> u64) {
+            h.write_usize(v.as_ptr() as usize);
+            h.write_usize(v.len());
+            let step = (v.len() / 61).max(1);
+            for x in v.iter().step_by(step) {
+                h.write_u64(bits(*x));
+            }
+        }
+        let map = |h: &mut std::collections::hash_map::DefaultHasher, m: &VertexMap| {
+            m.name.hash(h);
+            vec_sig(h, &m.values, |x: f32| u64::from(x.to_bits()));
+            (m.frame, m.visible, m.threshold.to_bits(), m.peak.to_bits()).hash(h);
+        };
+        self.color.hash(&mut h);
+        self.stats_shown.hash(&mut h);
+        if let Some(m) = &self.map {
+            map(&mut h, m);
+        }
+        self.stats.len().hash(&mut h);
+        for m in &self.stats {
+            map(&mut h, m);
+        }
+        self.rois.len().hash(&mut h);
+        for r in &self.rois {
+            (r.visible, r.color, r.fill).hash(&mut h);
+            // Painted in place: the whole edge (bits, cheap).
+            r.edge.hash(&mut h);
+            r.inside.hash(&mut h);
+        }
+        if let Some(a) = &self.annotation {
+            a.name.hash(&mut h);
+            vec_sig(&mut h, &a.colors, |c: [u8; 3]| u64::from(u32::from_le_bytes([c[0], c[1], c[2], 0])));
+        }
+        if let Some(p) = &self.projection {
+            vec_sig(&mut h, p, |c: Option<[u8; 3]>| c.map_or(1 << 40, |c| u64::from(u32::from_le_bytes([c[0], c[1], c[2], 0]))));
+        }
+        h.finish()
+    }
+
     pub fn data_color(&self, i: usize) -> [u8; 3] {
         for s in self.stats.iter().rev().filter(|s| s.visible && self.stats_shown) {
             let v = s.values.get(i).copied().unwrap_or(f32::NAN);

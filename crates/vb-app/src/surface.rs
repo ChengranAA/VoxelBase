@@ -35,10 +35,13 @@ pub(crate) struct Key {
     /// Turning: the picture and its depth only (`Look::picture_only`);
     /// the frame after the turn has everything again.
     picture_only: bool,
+    /// What the meshes' colours come from (`MeshLayer::colour_sig`): a
+    /// curvature or statistic loaded after the mesh draws it at once.
+    meshes_sig: u64,
 }
 
 /// Everything the picture depends on but the camera and size.
-pub(crate) type FsColorState = (u64, (crate::qc::Coloring, u64), [f64; 3], [u64; 6]);
+pub(crate) type FsColorState = (u64, (crate::qc::Coloring, u64), [f64; 3], [u64; 6], u64);
 /// Per drawn mesh, its FreeSurfer colours (None: not FreeSurfer).
 pub(crate) type FsColors = Vec<Option<Vec<[u8; 3]>>>;
 
@@ -467,8 +470,13 @@ impl Viewer {
             && matches!(s.solo.grip, crate::solo3d::Grip::Turn | crate::solo3d::Grip::Pan)
             && s.solo.look == crate::look3d::Look::Shaded
             && self.region_edge.is_none();
+        let meshes_sig = self
+            .meshes
+            .iter()
+            .fold(0u64, |a, m| a.rotate_left(7) ^ m.colour_sig());
         let key = Key {
             picture_only,
+            meshes_sig,
             generation: s.mesher.generation() ^ (self.meshes_generation << 40),
             coloring: (s.coloring, s.field_gen ^ (self.palette_generation << 32)),
             camera: [
@@ -557,7 +565,7 @@ impl Viewer {
                     .collect();
                 // Only the camera moved: last frame's colours, the same
                 // version.
-                let state: FsColorState = (key.generation, key.coloring, key.cursor, key.vol);
+                let state: FsColorState = (key.generation, key.coloring, key.cursor, key.vol, key.meshes_sig);
                 let mut kept = s.fs_colors.borrow_mut();
                 let fits = |c: &FsColors| {
                     c.len() == sources.len()
@@ -1430,6 +1438,35 @@ mod tests {
             }
         }
         std::fs::write(path, b).unwrap();
+    }
+
+    /// A statistic that arrives after the surface is drawn colours it in
+    /// the next frame, the camera unmoved (the kept colours follow what
+    /// they come from).
+    #[test]
+    fn data_arriving_later_colours_the_next_frame() {
+        let dir = std::env::temp_dir().join(format!("vb-late-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("lh.pial");
+        octahedron(&p, [0.0; 3], 20.0);
+        let mut v = crate::open::open_meshes(&[p]).unwrap().viewer;
+        v.surface.shown = true;
+        let r = crate::layout::Rect { x: 0, y: 0, w: 120, h: 120 };
+        let before = v.surface_image(r).unwrap();
+        let n = v.meshes[0].vertices();
+        v.meshes[0].stats.push(crate::meshes::VertexMap {
+            name: "sig".into(),
+            values: vec![10.0; n],
+            range: (0.0, 10.0),
+            frames: Vec::new(),
+            frame: 0,
+            threshold: 2.0,
+            peak: 10.0,
+            visible: true,
+        });
+        let after = v.surface_image(r).unwrap();
+        assert_ne!(before.rgba, after.rgba, "the statistic shows without a turn");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Turning draws the picture alone; the turn over, the frame is whole
