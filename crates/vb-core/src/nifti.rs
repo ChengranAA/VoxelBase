@@ -339,17 +339,29 @@ pub struct AfniBricks {
 
 /// The AFNI extension of a NIfTI file, when it has one.
 pub fn read_afni_extension(path: impl AsRef<Path>) -> Result<Option<AfniBricks>> {
+    let path = path.as_ref();
+    let frames = read_header(path)?.frames as usize;
+    Ok(read_extensions(path)?
+        .into_iter()
+        .find(|(code, _)| *code == 4)
+        .map(|(_, data)| afni_xml(&String::from_utf8_lossy(&data), frames)))
+}
+
+/// Every header extension of a NIfTI file, its code and data, in order
+/// (what an export carries on, issue #35).
+pub fn read_extensions(path: impl AsRef<Path>) -> Result<Vec<(i32, Vec<u8>)>> {
+    let mut out = Vec::new();
     let mut r = open(path.as_ref())?;
     let h = parse_header(&mut *r)?;
     let start = if h.version == 1 { 348u64 } else { 540 };
     // The extender (four bytes, the first not 0 when extensions follow),
     // then esize (a multiple of 16, its own 8 bytes included), ecode, data.
     if h.vox_offset < start + 4 + 8 {
-        return Ok(None);
+        return Ok(out);
     }
     let mut ext = [0u8; 4];
     if r.read_exact(&mut ext).is_err() || ext[0] == 0 {
-        return Ok(None);
+        return Ok(out);
     }
     let mut at = start + 4;
     let word = |b: [u8; 4]| {
@@ -372,12 +384,13 @@ pub fn read_afni_extension(path: impl AsRef<Path>) -> Result<Option<AfniBricks>>
         let mut data = vec![0u8; size as usize - 8];
         r.read_exact(&mut data)?;
         at += size as u64;
-        if code == 4 {
-            let text = String::from_utf8_lossy(&data);
-            return Ok(Some(afni_xml(&text, h.frames as usize)));
+        // The padding to 16 bytes is the writer's, not the data's.
+        while data.last() == Some(&0) {
+            data.pop();
         }
+        out.push((code, data));
     }
-    Ok(None)
+    Ok(out)
 }
 
 /// Put one header extension (`code`, `data`) into an uncompressed
@@ -723,11 +736,34 @@ pub fn write_series_in<T: NiftiElement>(
     write_frames(path, &refs, tr, forms)
 }
 
+/// [`write_series_in`] with header extensions carried on from a source
+/// (an AFNI bucket's labels and statistics, issue #35).
+pub fn write_series_with<T: NiftiElement>(
+    path: impl AsRef<Path>,
+    frames: &[Volume<T>],
+    tr: f64,
+    forms: Forms,
+    extensions: &[(i32, Vec<u8>)],
+) -> Result<()> {
+    let refs: Vec<&Volume<T>> = frames.iter().collect();
+    write_frames_ext(path, &refs, tr, forms, extensions)
+}
+
 fn write_frames<T: NiftiElement>(
     path: impl AsRef<Path>,
     frames: &[&Volume<T>],
     tr: f64,
     forms: Forms,
+) -> Result<()> {
+    write_frames_ext(path, frames, tr, forms, &[])
+}
+
+fn write_frames_ext<T: NiftiElement>(
+    path: impl AsRef<Path>,
+    frames: &[&Volume<T>],
+    tr: f64,
+    forms: Forms,
+    extensions: &[(i32, Vec<u8>)],
 ) -> Result<()> {
     let path = path.as_ref();
     let vol = frames[0];
@@ -806,6 +842,20 @@ fn write_frames<T: NiftiElement>(
         }
     }
     put(&mut h, 344, b"n+1\0");
+    if !extensions.is_empty() {
+        h[348] = 1;
+        for (code, data) in extensions {
+            let mut data = data.clone();
+            while !(data.len() + 8).is_multiple_of(16) {
+                data.push(0);
+            }
+            h.extend((data.len() as i32 + 8).to_le_bytes());
+            h.extend(code.to_le_bytes());
+            h.extend(&data);
+        }
+        let at = h.len() as f32;
+        put(&mut h, 108, &at.to_le_bytes());
+    }
 
     let mut body = Vec::with_capacity(n * vol.data.len() * dt.size());
     for f in frames {

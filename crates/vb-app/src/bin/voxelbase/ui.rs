@@ -1777,8 +1777,39 @@ pub fn faded(
     full: impl Into<SharedString>,
     ground: Rgba,
 ) -> gpui::Stateful<Div> {
+    faded_tip(id, el, need, full, ground, false)
+}
+
+/// [`faded`], its tip only while the name is cut when `only_when_cut`
+/// (the name shown is the whole name).
+pub fn faded_tip(
+    id: impl Into<String>,
+    el: impl IntoElement,
+    need: Need,
+    full: impl Into<SharedString>,
+    ground: Rgba,
+    only_when_cut: bool,
+) -> gpui::Stateful<Div> {
     let id: String = id.into();
     let full: SharedString = full.into();
+    // Whether the name is cut, as last painted: with `only_when_cut`,
+    // only a cut name has a tip (issue #33: a name that fits needs none
+    // over its neighbours).
+    let cut = std::rc::Rc::new(std::cell::Cell::new(false));
+    let measure = {
+        let (cut, need) = (cut.clone(), need.clone());
+        canvas(
+            |_, _, _| (),
+            move |b, _, _, cx| {
+                let w = f32::from(b.size.width);
+                cut.set(w > 0.0 && need(cx) > w + 0.5);
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    };
     probe(div(), Probe::Clip, id.clone())
         .id(SharedString::from(id))
         .relative()
@@ -1788,8 +1819,31 @@ pub fn faded(
         .overflow_hidden()
         .whitespace_nowrap()
         .child(el)
+        .child(measure)
         .child(name_fade(ground, need, 1.0))
-        .tooltip(move |_, cx| gpui::AppContext::new(cx, |_| NameTip(full.clone(), "".into())).into())
+        // GPUI takes a tip away only while drawing a frame: leaving the
+        // name asks for one (issue #33: it stayed over the image).
+        .on_hover(|hovered, window, _| {
+            if !*hovered {
+                window.refresh();
+            }
+        })
+        .tooltip(move |_, cx| {
+            if cut.get() || !only_when_cut {
+                gpui::AppContext::new(cx, |_| NameTip(full.clone(), "".into())).into()
+            } else {
+                gpui::AppContext::new(cx, |_| NoTip).into()
+            }
+        })
+}
+
+/// No tip: what a name that fits shows (issue #33).
+pub struct NoTip;
+
+impl gpui::Render for NoTip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+    }
 }
 
 /// A name in a narrow place (names.md F2, F3): one line of `size_px`
@@ -1805,8 +1859,10 @@ pub fn long_name(
     ground: Rgba,
 ) -> gpui::Stateful<Div> {
     let shown: SharedString = shown.into();
+    let full: SharedString = full.into();
     let need = need_plain(shown.clone(), SANS, size_px);
-    faded(id, div().text_size(px(size_px)).child(shown), need, full, ground)
+    let whole = shown == full;
+    faded_tip(id, div().text_size(px(size_px)).child(shown), need, full, ground, whole)
 }
 
 // --- Scroll edges -------------------------------------------------------------

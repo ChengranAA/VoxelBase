@@ -69,13 +69,29 @@ pub fn target(ws: &Workspace, i: usize, format: Format) -> PathBuf {
         Some(s) => s.file_stem(),
         None => e.name.stem.clone(),
     };
-    let path = dir.join(format!("{stem}{}", format.extension()));
-    // Never onto the original (a plain folder keeps exports beside it).
-    if path == e.path {
-        dir.join(format!("{stem}_export{}", format.extension()))
-    } else {
-        path
-    }
+    // Never onto the original, nor onto any file already there (issue
+    // #34: `anatomy.nii` exported beside a different `anatomy.nii.gz`):
+    // the first free name of `stem`, `stem_export`, `stem_export-2`, …
+    // (with the sidecar free too).
+    let ext = format.extension();
+    let taken = |p: &Path| {
+        p == e.path
+            || p.exists()
+            || (format == Format::GzipJson
+                && p.with_file_name(format!("{}.json", nifti_stem(p))).exists())
+    };
+    std::iter::once(format!("{stem}{ext}"))
+        .chain(std::iter::once(format!("{stem}_export{ext}")))
+        .chain((2..).map(|k| format!("{stem}_export-{k}{ext}")))
+        .map(|name| dir.join(name))
+        .find(|p| !taken(p))
+        .unwrap_or_else(|| dir.join(format!("{stem}_export{ext}")))
+}
+
+/// A NIfTI path's name without `.nii`, `.nii.gz` or `.nii.zst`.
+fn nifti_stem(p: &Path) -> String {
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    vb_core::nifti::file_stem(&name).unwrap_or(&name).to_string()
 }
 
 /// Export entry `i`; `progress` gets 0..1. Returns the written image.
@@ -136,7 +152,15 @@ pub fn export(
                 tr = Some(secs);
             }
             let forms = vb_core::nifti::Forms::of_header(&h);
-            write(&out, &frames, secs.max(f64::MIN_POSITIVE), forms)?;
+            // The header extensions go along (issue #35: an AFNI bucket's
+            // frame labels and degrees of freedom).
+            let ext = vb_core::nifti::read_extensions(&e.path).unwrap_or_default();
+            if ext.is_empty() {
+                write(&out, &frames, secs.max(f64::MIN_POSITIVE), forms)?;
+            } else {
+                vb_core::nifti::write_series_with(&out, &frames, secs.max(f64::MIN_POSITIVE), forms, &ext)
+                    .map_err(|err| err.to_string())?;
+            }
         }
     }
     if format == Format::GzipJson {
@@ -332,6 +356,36 @@ mod tests {
         assert_eq!(vb_core::nifti::read_volume(&zst).unwrap().data, img.data);
         assert_eq!(vb_core::nifti::Forms::of(&zst).map(|f| f.codes()), Some(mni.codes()));
         assert_eq!(vb_core::nifti::Forms::of(&out).map(|f| f.codes()), Some(mni.codes()));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_export_never_lands_on_a_file_that_is_there() {
+        // Issue #34: anatomy.nii exported beside a different
+        // anatomy.nii.gz; issue #35: an AFNI bucket keeps its labels.
+        let dir = std::env::temp_dir().join(format!("vb-export-free-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let v = Volume::filled(vb_core::Dims([3, 3, 3]), vb_core::Affine::from_spacing([1.0; 3]), 1.0f32);
+        let w = Volume::filled(v.dims, v.affine, 2.0f32);
+        let src = dir.join("anatomy.nii");
+        vb_core::nifti::write_volume(&src, &v).unwrap();
+        let xml = "<AFNI_attributes>\n<AFNI_atr ni_type=\"String\" ni_dimen=\"1\" atr_name=\"BRICK_LABS\" >\n \"T_stat\"\n</AFNI_atr>\n</AFNI_attributes>";
+        vb_core::nifti::add_extension(&src, 4, xml.as_bytes()).unwrap();
+        let other = dir.join("anatomy.nii.gz");
+        vb_core::nifti::write_volume(&other, &w).unwrap();
+        let before = std::fs::read(&other).unwrap();
+        let ws = Workspace::scan(&dir);
+        let i = ws.images.iter().position(|e| e.path == src).unwrap();
+        let out = export(&ws, i, Format::Gzip, |_| {}).unwrap();
+        assert_eq!(out, dir.join("anatomy_export.nii.gz"));
+        assert_eq!(std::fs::read(&other).unwrap(), before, "the other file untouched");
+        // Again: a third name, not over the first export.
+        let ws = Workspace::scan(&dir);
+        let i = ws.images.iter().position(|e| e.path == src).unwrap();
+        assert_eq!(export(&ws, i, Format::Gzip, |_| {}).unwrap(), dir.join("anatomy_export-2.nii.gz"));
+        let labels = vb_core::nifti::read_afni_extension(&out).unwrap().unwrap().labels;
+        assert_eq!(labels, ["T_stat"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }
