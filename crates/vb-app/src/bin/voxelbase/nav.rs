@@ -528,11 +528,11 @@ impl VoxelBase {
         if self.arrangement != vb_app::Arrangement::Pair || self.viewer.pair.is_some() {
             return;
         }
-        if let Some((image, file, name)) = &self.pair_file
-            && self.image_path.as_ref() == Some(image)
-            && let Ok(v) = vb_app::volumes::read_frame(file, 0)
+        if let Some((image, file, name)) = self.pair_file.clone()
+            && self.image_path.as_ref() == Some(&image)
+            && let Ok(v) = vb_app::volumes::read_frame(&file, 0)
         {
-            self.viewer.pair = Some((name.clone(), std::sync::Arc::new(v)));
+            self.show_pair(name, std::sync::Arc::new(v), Some(file));
             return;
         }
         if self.viewer.overlays.is_empty() {

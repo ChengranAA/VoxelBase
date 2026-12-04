@@ -554,6 +554,10 @@ struct VoxelBase {
     /// The image whose notes are kept on disk and what they were when
     /// last written (issue #20); None in a shared session.
     notes_kept: Option<(PathBuf, (usize, Option<vb_seg::OpId>))>,
+    /// The file shown in the paired pane, when it is one (board PairView).
+    pair_path: Option<PathBuf>,
+    /// Linked although the spaces differ (PairView 03 A), for this pair.
+    pair_anyway: bool,
     /// DEPTH: the patch radius around the crosshair, mm (3, 5 or 10).
     depth_radius: f64,
     /// ON SURFACE: the current layer coloured onto the surfaces.
@@ -1347,6 +1351,86 @@ impl VoxelBase {
                 self.viewer.notice = Some(t);
             }
         }
+    }
+
+    /// Show `volume` from `path` beside the image (PAIR): its own window,
+    /// linked only when both say the same space or one says nothing
+    /// (board PairView 02, 03 A).
+    pub(crate) fn show_pair(&mut self, name: String, volume: std::sync::Arc<vb_core::Volume<f32>>, path: Option<PathBuf>) {
+        if self.pair_path != path {
+            self.pair_anyway = false;
+        }
+        self.pair_path = path;
+        self.viewer.set_pair(name, volume);
+        self.settle_pair_link();
+    }
+
+    /// The paired pane linked or on its own, by the two spaces.
+    pub(crate) fn settle_pair_link(&mut self) {
+        let differ = match (self.image_path.clone(), self.pair_path.clone()) {
+            (Some(b), Some(p)) => {
+                let (bs, ps) = (self.space_of(&b), self.space_of(&p));
+                vb_app::space::agree(&bs, &ps) == vb_app::space::Agree::Differ
+            }
+            _ => false,
+        };
+        self.viewer.link_pair(!differ || self.pair_anyway);
+    }
+
+    /// The line along the paired pane's foot (PairView 02, 03 A): why it
+    /// is not linked, with "link anyway"; or that a space is unverified.
+    fn pair_space_line(&self, layout: &Layout, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let r = layout.pair;
+        if r.w == 0 || self.viewer.pair.is_none() {
+            return None;
+        }
+        let (agree, pair, base) = self.space_against(self.pair_path.as_deref())?;
+        let (say, act) = match agree {
+            vb_app::space::Agree::Same => return None,
+            vb_app::space::Agree::Unknown => (
+                format!("{} · {}", self.tr("空间?", "space?"), self.tr("联动", "linked")),
+                None,
+            ),
+            vb_app::space::Agree::Differ => {
+                let (state, act) = if self.pair_anyway {
+                    (self.tr("仍然联动", "linked anyway"), self.tr("不联动", "unlink"))
+                } else {
+                    (self.tr("不联动", "not linked"), self.tr("仍然联动", "link anyway"))
+                };
+                (format!("{} ≠ {} · {state}", pair.words(), base.words()), Some(act))
+            }
+        };
+        let s = self.scale as f32;
+        let lp = |v: u32| px(v as f32 / s);
+        Some(
+            div()
+                .absolute()
+                .left(lp(r.x) + px(8.0))
+                .w(lp(r.w) - px(16.0))
+                .top(lp(r.y + r.h) - px(20.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(ui::mono(say, 9.0).text_color(c(TEXT_3))),
+                )
+                .children(act.map(|t| {
+                    compute_ui::link("pair-link".into(), t).on_click(cx.listener(
+                        |this, _: &ClickEvent, _, cx| {
+                            this.pair_anyway = !this.pair_anyway;
+                            this.settle_pair_link();
+                            this.dirty = true;
+                            this.changed(cx);
+                        },
+                    ))
+                }))
+                .into_any_element(),
+        )
     }
 
     /// After an image is in: its notes kept from before (issue #20).
@@ -6460,6 +6544,7 @@ impl VoxelBase {
         }
         // Drawn over the images (pushed after them below).
         let mut marks: Vec<AnyElement> = Vec::new();
+        marks.extend(self.pair_space_line(layout, cx));
         // MOSAIC (board Mosaic 03 B): the crosshair's tile framed in red
         // with a dot, the tile under the pointer in white; both say their
         // slice number, no other tile does.
@@ -9149,6 +9234,8 @@ fn main() -> ExitCode {
                             labels_offered: false,
                             pair_file: None,
                             notes_kept: None,
+                            pair_path: None,
+                            pair_anyway: false,
                             depth_radius: 5.0,
                             on_surface: false,
                             fit_slab_pending: true,

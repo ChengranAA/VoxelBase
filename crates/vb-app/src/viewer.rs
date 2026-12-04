@@ -163,6 +163,14 @@ pub struct Viewer {
     /// A second image shown beside the first in PAIR (else the current
     /// layer), with its name.
     pub pair: Option<(String, Arc<vb_core::Volume<f32>>)>,
+    /// The paired image's own window (board PairView 01 A): its own
+    /// automatic window, not the first image's.
+    pub pair_window: (f32, f32),
+    /// The paired pane's own crosshair and centre when it is not linked
+    /// to the first image (PairView 03 A: another space).
+    pub pair_own: Option<PairOwn>,
+    /// The last press was in the paired pane: reset acts there (04 A).
+    pub pair_focus: bool,
     /// The same file from every subject, side by side (board Volume3D 03).
     pub subjects: Option<crate::subjects::Subjects>,
     /// The InstaCorr seed (world mm): a red ring on the slices through it.
@@ -344,6 +352,9 @@ impl Viewer {
             montage_press: None,
             strip: false,
             pair: None,
+            pair_window: (0.0, 1.0),
+            pair_own: None,
+            pair_focus: false,
             subjects: None,
             seed: None,
             seg: Replica::new(1, labels),
@@ -447,12 +458,14 @@ impl Viewer {
 
     /// The view shown in `rect` for `plane`.
     pub fn view(&self, plane: Plane, rect: crate::Rect) -> View {
+        self.view_from(plane, rect, self.cursor, self.pan)
+    }
+
+    /// [`Viewer::view`] about another crosshair and centre (the paired
+    /// pane when it is not linked).
+    fn view_from(&self, plane: Plane, rect: crate::Rect, cursor: [f64; 3], pan: [f64; 3]) -> View {
         let (u, vv, n) = self.pane_frame(plane);
-        let center = add(
-            self.pan,
-            n,
-            dot([0, 1, 2].map(|a| self.cursor[a] - self.pan[a]), n),
-        );
+        let center = add(pan, n, dot([0, 1, 2].map(|a| cursor[a] - pan[a]), n));
         let mut mm = self.extent / (rect.w.min(rect.h).max(1) as f64) / self.zoom;
         let mut center = center;
         self.snap_to_pixels(plane, rect, &mut mm, &mut center);
@@ -479,8 +492,37 @@ impl Viewer {
         } else {
             0.0
         };
-        v.crosshair = Some(self.cursor);
+        v.crosshair = Some(cursor);
         v
+    }
+
+    /// Show `volume` beside the image (PAIR), in its own window, linked.
+    pub fn set_pair(&mut self, name: String, volume: Arc<vb_core::Volume<f32>>) {
+        let (lo, hi) = volume.range();
+        // Signed maps (a difference, a statistic) symmetric about 0; an
+        // image its own automatic window, never min to max (issue #21).
+        self.pair_window = if lo < 0.0 {
+            let m = hi.abs().max(lo.abs());
+            (-m, m)
+        } else {
+            auto_window(&volume)
+        };
+        self.pair = Some((name, volume));
+        self.pair_own = None;
+        self.pair_focus = false;
+    }
+
+    /// Link the paired pane to the image's crosshair, or give it its own,
+    /// centred on its image (PairView 03 A).
+    pub fn link_pair(&mut self, linked: bool) {
+        if linked {
+            self.pair_own = None;
+        } else if self.pair_own.is_none()
+            && let Some((_, v)) = &self.pair
+        {
+            let mid = pair_middle(v);
+            self.pair_own = Some(PairOwn { cursor: mid, pan: mid });
+        }
     }
 
     /// Zoomed in on an untilted pane with square in-plane voxels: make
@@ -655,7 +697,10 @@ impl Viewer {
             return None;
         }
         let plane = layout.pane_at(r.x as f64, r.y as f64)?.0;
-        let mut view = self.view(plane, r);
+        let mut view = match &self.pair_own {
+            Some(o) if self.pair.is_some() => self.view_from(plane, r, o.cursor, o.pan),
+            _ => self.view(plane, r),
+        };
         let blank = || Image {
             width: r.w,
             height: r.h,
@@ -666,15 +711,20 @@ impl Viewer {
             .get(self.current_overlay)
             .filter(|l| !l.missing);
         let source: Arc<vb_core::Volume<f32>> = match (&self.pair, current) {
-            (Some((_, v)), _) => v.clone(),
-            (None, Some(l)) => l.volume.clone(),
+            (Some((_, v)), _) => {
+                view.window = self.pair_window;
+                v.clone()
+            }
+            (None, Some(l)) => {
+                let (lo, hi) = l.volume.range();
+                view.window = if lo < 0.0 {
+                    (-hi.abs().max(lo.abs()), hi.abs().max(lo.abs()))
+                } else {
+                    (lo, hi)
+                };
+                l.volume.clone()
+            }
             (None, None) => return Some(blank()),
-        };
-        let (lo, hi) = source.range();
-        view.window = if lo < 0.0 {
-            (-hi.abs().max(lo.abs()), hi.abs().max(lo.abs()))
-        } else {
-            (lo, hi)
         };
         view.label_opacity = 0.0;
         let empty = vb_render::Palette::default();
@@ -717,7 +767,10 @@ impl Viewer {
                 view.pixel_to_world((x - tile.x as f64).floor(), (y - tile.y as f64).floor()),
             ));
         }
-        let view = self.view(plane, r);
+        let view = match &self.pair_own {
+            Some(o) if r == layout.pair && self.pair.is_some() => self.view_from(plane, r, o.cursor, o.pan),
+            _ => self.view(plane, r),
+        };
         Some((
             plane,
             view.pixel_to_world((x - r.x as f64).floor(), (y - r.y as f64).floor()),
@@ -726,6 +779,15 @@ impl Viewer {
 
     /// Move the crosshair to device pixel `(x, y)`.
     pub fn point(&mut self, layout: &Layout, x: f64, y: f64) -> bool {
+        // Not linked: a point in the paired pane moves only its own.
+        if layout.pair.contains(x, y)
+            && self.pair_own.is_some()
+            && let Some((_, w)) = self.world_at(layout, x, y)
+            && let Some(o) = &mut self.pair_own
+        {
+            o.cursor = w;
+            return true;
+        }
         match self.world_at(layout, x, y) {
             Some((_, w)) => {
                 self.cursor = self.clamp_to_volume(w);
@@ -796,6 +858,7 @@ impl Viewer {
         self.hover = layout.pane_at(x, y).map(|_| (x, y));
         if let Some((plane, _)) = layout.pane_at(x, y) {
             self.active_plane = plane;
+            self.pair_focus = layout.pair.contains(x, y);
         }
         if button == Button::Secondary && mods.shift {
             return self.tilt_begin(layout, x, y);
@@ -1062,6 +1125,15 @@ impl Viewer {
     }
 
     pub fn reset_view(&mut self) {
+        // Not linked and last pressed there: the paired pane alone, back
+        // to the middle of its image (PairView 04 A).
+        if self.pair_focus
+            && let Some((_, v)) = &self.pair
+            && let Some(o) = &mut self.pair_own
+        {
+            o.pan = pair_middle(v);
+            return;
+        }
         self.zoom = 1.0;
         let d = self.image.dims().0.map(|d| (d as f64 - 1.0) / 2.0);
         self.pan = self.image.affine().apply(d);
@@ -1717,6 +1789,18 @@ impl Viewer {
     }
 }
 
+/// The paired pane's own crosshair and centre (world mm).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PairOwn {
+    pub cursor: [f64; 3],
+    pub pan: [f64; 3],
+}
+
+/// The middle of a volume, world mm.
+fn pair_middle(v: &vb_core::Volume<f32>) -> [f64; 3] {
+    v.affine.apply(v.dims.0.map(|d| (d as f64 - 1.0) / 2.0))
+}
+
 /// 0.5–99.5 percentile window of the image (sampled), robust to MP2RAGE's
 /// salt-and-pepper background.
 pub fn auto_window(image: &Volume<f32>) -> (f32, f32) {
@@ -1756,6 +1840,36 @@ pub(crate) mod tests {
     pub(crate) fn viewer() -> Viewer {
         let (img, lab) = mp2rage_phantom();
         Viewer::new(img, Some(lab))
+    }
+
+    #[test]
+    fn a_pair_in_another_space_keeps_its_own_crosshair_and_window() {
+        let mut v = viewer();
+        let l = crate::Layout::new(1440, 900).arranged(crate::Arrangement::Pair, Plane::Axial);
+        // A brighter copy, its window its own (issue #21), not min–max.
+        let mut b = mp2rage_phantom().0;
+        b.data.iter_mut().for_each(|x| *x *= 10.0);
+        let hi = b.range().1;
+        v.set_pair("b".into(), Arc::new(b));
+        assert!(v.pair_window.1 > v.window.1 * 5.0 && v.pair_window.1 <= hi);
+        // Linked: a press in the pair moves the one crosshair.
+        let (cx, cy) = (l.pair.x as f64 + l.pair.w as f64 * 0.3, l.pair.y as f64 + l.pair.h as f64 * 0.4);
+        let before = v.cursor;
+        v.point(&l, cx, cy);
+        assert_ne!(v.cursor, before);
+        // Not linked: only its own moves; reset there leaves the image's.
+        v.link_pair(false);
+        let main = v.cursor;
+        v.pointer_down(&l, cx + 30.0, cy + 20.0, Button::Secondary);
+        assert_eq!(v.cursor, main);
+        assert!(v.pair_focus);
+        let own = v.pair_own.unwrap();
+        assert_ne!(own.cursor, main);
+        v.zoom = 2.0;
+        v.reset_view();
+        assert_eq!(v.zoom, 2.0, "only the paired pane");
+        v.link_pair(true);
+        assert!(v.pair_own.is_none());
     }
 
     #[test]

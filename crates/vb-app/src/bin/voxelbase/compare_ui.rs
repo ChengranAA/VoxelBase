@@ -161,7 +161,8 @@ impl VoxelBase {
         overlays.push(a_layer);
         overlays.push(d_layer);
         self.viewer.current_overlay = overlays.len() - 1;
-        self.viewer.pair = Some((format!("B · {name}"), Arc::new(vb)));
+        // Two runs of one analysis: one space, linked.
+        self.show_pair(format!("B · {name}"), Arc::new(vb), None);
         self.pair_file = None;
         if let Some(c) = &mut self.compare {
             c.shown = Some(Shown { brick: k, a: Arc::new(va), diff: Arc::new(diff), crossing, next: 0 });

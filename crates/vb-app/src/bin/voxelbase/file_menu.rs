@@ -466,7 +466,8 @@ impl VoxelBase {
                     (None, Some(image)) => Some((image.clone(), e.path.clone(), e.name.stem.clone())),
                     _ => None,
                 };
-                self.viewer.pair = Some((e.name.stem.clone(), std::sync::Arc::new(v)));
+                let path = e.dicom.is_none().then(|| e.path.clone());
+                self.show_pair(e.name.stem.clone(), std::sync::Arc::new(v), path);
                 self.set_arrangement(vb_app::Arrangement::Pair, cx);
                 self.dirty = true;
                 cx.notify();
