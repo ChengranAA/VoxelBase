@@ -30,7 +30,7 @@ body{margin:0;background:#040404}
 .vline{position:absolute;width:1px;background:rgba(255,255,255,0.22)}
 </style>
 </helmet>
-<div style="width: 1440px; height: 3040px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+<div style="width: 1440px; height: 4760px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
 
   <header style="display: flex; gap: 48px; align-items: flex-end">
     <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
@@ -39,7 +39,7 @@ body{margin:0;background:#040404}
     </div>
     <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
       <span class="cap">WHY · 用户 2026-12-04</span>
-      <span>“我有 ffs_autoproc 的结果，和 freesurfer 的 surface”；“画个画板，按 ffs 的方式在表面上显示 stats”。参考 fastfuncstuff 的 <span class="mono" style="font-size:10px">viewer/surfacelayers.py</span>、<span class="mono" style="font-size:10px">surface3d.py</span>、<span class="mono" style="font-size:10px">surface/ribbon.py</span>、<span class="mono" style="font-size:10px">processing/surface_projection.py</span>。</span>
+      <span>“我有 ffs_autoproc 的结果，和 freesurfer 的 surface”；“画个画板，按 ffs 的方式在表面上显示 stats”；“我主要是要形成这样一条工作流，本人 anat+stats+fs 可以在 volume 和 surface 同时看 stats”（06），且不只是 ffs 的结果（07）。参考 fastfuncstuff 的 <span class="mono" style="font-size:10px">viewer/surfacelayers.py</span>、<span class="mono" style="font-size:10px">surface3d.py</span>、<span class="mono" style="font-size:10px">surface/ribbon.py</span>、<span class="mono" style="font-size:10px">processing/surface_projection.py</span>。</span>
     </div>
   </header>
 
@@ -274,12 +274,134 @@ body{margin:0;background:#040404}
   <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
     <div style="display: flex; flex-direction: column; gap: 8px">
       <span class="doto" style="font-size: 22px">06</span>
+      <span style="font-size: 15px">一条工作流：本人 anat + stats + FS</span>
+      <span class="dim">目标：同一份统计，在切片和表面上同时看，同一个阈值、同一个十字线。00–05 是零件，这里是把它们串起来。</span>
+      <span class="cap" style="margin-top: 6px">决定 6、7</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 16px">
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px">
+        <div class="card" style="padding:12px 14px"><span class="cap">W1 · 打开</span><p class="note" style="margin:6px 0 0">打开被试文件夹（BIDS、fMRIPrep、ffs 的输出都行），或者先开 anat 再把 stats 拖上去。和今天一样。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">W2 · 认出这一套</span><p class="note" style="margin:6px 0 0">找这个被试的 FS：<span class="mono" style="font-size:10px">derivatives/freesurfer/sub-01</span>、<span class="mono" style="font-size:10px">sourcedata/freesurfer</span>、ffs 的 SUMA 目录、旁边的 <span class="mono" style="font-size:10px">surf/</span>。核对：FS 的 <span class="mono" style="font-size:10px">orig</span> 几何和 anat 是同一个解剖空间（07 的路 P0）。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">W3 · 一起看</span><p class="note" style="margin:6px 0 0">切片上：stats 照常着色，white 黄、pial 红的细轮廓。3D：pial（或 INFL）按 03 A 每像素读同一份 stats。一个阈值、一对“色 / 切”帧（R5）。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">W4 · 联动</span><p class="note" style="margin:6px 0 0">点表面：十字线跳到那个顶点在当前深度的位置（INFL 上点也一样，按顶点号回到 white–pial）。点切片：3D 在最近的顶点放一个小环。CLUSTER 点一行，两边一起到。</p></div>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+        <div class="card rec" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">决定 6 · A · 认出来，提一句，点一下</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
+          <div class="panel" style="width:100%">
+            <span class="sm">LAYERS</span>
+            <div class="row" style="background:#F4F4F4;color:#040404;border-radius:5px;padding:0 6px"><span class="ramp"></span><span style="flex:1">stats.sub-01</span><span class="k" style="color:#040404;opacity:0.7">Coef ← Tstat</span></div>
+            <div class="row"><span style="width:22px;display:flex;justify-content:center"><span class="dot"></span></span><span style="flex:1;color:#858787">表面 · FreeSurfer sub-01</span><span class="k" style="color:#F4F4F4">+ 加上</span></div>
+            <div class="row"><span style="width:22px"></span><span class="sm" style="flex:1">white · pial · inflated · 和 anat 同一空间</span></div>
+          </div>
+          <span class="note">加 stats 时找到这个被试的 FS，就在 stats 下面一行灰字“表面 · FreeSurfer sub-01 ＋ 加上”。点了：两半球的 white、pial 作为轮廓，3D 窗格亮起并显示 pial，stats 同时上表面。不点就一直是一行灰字，不打扰。</span>
+          <span class="dim">找到几套（不同版本的 recon）时，“加上”后面一个 ▾ 选哪套。核对不过（P0 失败）不提。</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
+            <span class="mono" style="font-size:10px;color:#9B9D9D">决定 6 · B · 找到就全加上</span>
+            <span class="note">打开 stats 时直接带上表面和 3D。</span>
+            <span class="dim">最快，但只想看切片的人每次都要关；FS 读入几百 MB，打开变慢。</span>
+          </div>
+          <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
+            <span class="mono" style="font-size:10px;color:#9B9D9D">决定 6 · C · 手动（今天）</span>
+            <span class="note">自己到 FILES 里找 lh.pial、rh.pial 拖上来，再挂 ON SURFACE。</span>
+            <span class="dim">要知道 FS 在哪、要拖四次；挂错半球不报错。</span>
+          </div>
+        </div>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+        <div class="card rec" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">决定 7 · A · 四格里一格是 3D</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
+          <div style="display:grid;grid-template-columns:repeat(2,180px);grid-template-rows:repeat(2,120px);gap:4px">
+            <div style="background:#040404;border:1px solid rgba(255,255,255,0.10);border-radius:6px;position:relative;overflow:hidden">
+              <span class="sm" style="position:absolute;left:8px;top:6px">AX</span>
+              <svg width="180" height="120" viewBox="0 0 180 120"><ellipse cx="90" cy="64" rx="52" ry="44" fill="none" stroke="#FFE36B" stroke-width="1"/><ellipse cx="90" cy="64" rx="60" ry="51" fill="none" stroke="#D71921" stroke-width="1"/><circle cx="58" cy="44" r="9" fill="#FF9A3C" opacity="0.85"/><line x1="0" y1="44" x2="180" y2="44" stroke="#F4F4F4" stroke-opacity="0.35"/><line x1="58" y1="0" x2="58" y2="120" stroke="#F4F4F4" stroke-opacity="0.35"/></svg>
+            </div>
+            <div style="background:#040404;border:1px solid rgba(255,255,255,0.10);border-radius:6px;position:relative;overflow:hidden">
+              <span class="sm" style="position:absolute;left:8px;top:6px">3D · PIAL</span>
+              <svg width="180" height="120" viewBox="0 0 180 120"><path d="M30 70 C30 30 70 18 100 22 C135 26 155 45 152 70 C150 92 120 102 90 100 C60 98 30 92 30 70 Z" fill="#2A2A2A" stroke="#3A3A3A"/><ellipse cx="70" cy="50" rx="14" ry="10" fill="#FF9A3C" opacity="0.9"/><ellipse cx="72" cy="51" rx="6" ry="4" fill="#FFE36B"/><circle cx="66" cy="48" r="5" fill="none" stroke="#F4F4F4" stroke-width="1"/></svg>
+            </div>
+            <div style="background:#040404;border:1px solid rgba(255,255,255,0.10);border-radius:6px;position:relative"><span class="sm" style="position:absolute;left:8px;top:6px">COR</span></div>
+            <div style="background:#040404;border:1px solid rgba(255,255,255,0.10);border-radius:6px;position:relative"><span class="sm" style="position:absolute;left:8px;top:6px">SAG</span></div>
+          </div>
+          <span class="note">“加上”之后用现有的四格布局，右上那格换成 3D；十字线在切片上，白色小环在表面上，同一个点。</span>
+          <span class="dim">已经是别的布局时不动布局，只让 3D 窗格亮起（今天的 3D 页签照旧）。</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
+            <span class="mono" style="font-size:10px;color:#9B9D9D">决定 7 · B · 3D 单独一页，切片缩成一条</span>
+            <span class="note">表面占大半，下面一行三张小切片。</span>
+            <span class="dim">看表面舒服，切片太小，读不出体素。</span>
+          </div>
+          <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
+            <span class="mono" style="font-size:10px;color:#9B9D9D">决定 7 · C · 不改布局</span>
+            <span class="note">表面只在 3D 窗格里，自己切过去。</span>
+            <span class="dim">不能“同时”看，正是这条工作流要解决的。</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">07</span>
+      <span style="font-size: 15px">别的空间：把读点送过去</span>
+      <span class="dim">ffs 能直接读，是因为它的流程保证 stats 和 FS 的解剖像在同一个扫描仪空间。我们不只看 ffs 的结果。做法推广成一条：体积不搬，表面上的读点（每个顶点的 white、pial 点）换到体积的空间再读。顶点上换一次，缓存；着色器不变。</span>
+      <span class="cap" style="margin-top: 6px">决定 8、9</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 16px">
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px">
+        <div class="card" style="padding:12px 14px"><span class="cap">P0 · 同一个解剖像</span><p class="note" style="margin:6px 0 0">本人 T1w（fMRIPrep <span class="mono" style="font-size:10px">space-T1w</span>、ffs <span class="mono" style="font-size:10px">$ANAT</span>、AFNI +orig 对过 anat 的）。直接读。核对：FS 文件尾的体积几何和 anat 的 affine 落在同一处（中心差 &lt; 2 mm、轴向一致），否则当 P2。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">P1 · MNI 等模板</span><p class="note" style="margin:6px 0 0">读点经 fMRIPrep 的 <span class="mono" style="font-size:10px">from-T1w_to-MNI…_xfm.h5</span>（仿射 + 位移场）送到 MNI 再读；Pointer 已有这段代码（<span class="mono" style="font-size:10px">atlas::ToMni</span>）。只有 <span class="mono" style="font-size:10px">talairach.xfm</span>（线性）时也能读，行尾写“≈”。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">P2 · 本人，但没配准</span><p class="note" style="margin:6px 0 0">原始 EPI、另一次扫描、另一个参考像。找配准文件：<span class="mono" style="font-size:10px">from-boldref_to-T1w</span>、<span class="mono" style="font-size:10px">.lta</span> / <span class="mono" style="font-size:10px">register.dat</span>、AFNI <span class="mono" style="font-size:10px">.aff12.1D</span>，找到就送过去。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">P3 · 表面数据</span><p class="note" style="margin:6px 0 0">本来就在顶点上：按 02 认网格；模板网格上的经 <span class="mono" style="font-size:10px">sphere.reg</span> 映回本人。不读体积。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">P4 · 模板表面 + MNI 体积</span><p class="note" style="margin:6px 0 0">没有本人 FS、只有 fsaverage：fsaverage 大致在 MNI305，不完全是 MNI152。能读，行尾写“≈”，悬停说为什么。</p></div>
+        <div class="card" style="padding:12px 14px"><span class="cap">P5 · 普通网格</span><p class="note" style="margin:6px 0 0">OBJ、STL、不说空间的 GIfTI：坐标照文件，空间是“未核实”，按 SpaceCheck 05 A 画上去，不上统计，除非自己说它在哪。</p></div>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+        <div class="card rec" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">决定 8 · A · 找不到路：拦下，能“仍然叠上”</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
+          <div class="panel" style="width:100%">
+            <span class="sm">LAYERS</span>
+            <div class="row"><span class="ramp"></span><span style="flex:1;color:#F4F4F4">zstat1 · MNI152NLin2009cAsym</span><span class="k">经 xfm.h5</span></div>
+            <div class="row"><span class="ramp" style="opacity:0.4"></span><span style="flex:1;color:#858787">stats.run-1 · 本人 EPI</span><span class="k">不同空间</span></div>
+            <div class="row"><span style="width:22px"></span><span class="sm" style="flex:1">没有到 T1w 的配准文件 · 仍然叠上</span></div>
+          </div>
+          <span class="note">和 SpaceCheck 一样：切片和表面都不画，行暗着，说缺什么；“仍然叠上”按扫描仪坐标叠，只对这一对。走 P1 / P2 时行尾写经哪个文件，悬停是完整路径。</span>
+        </div>
+        <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
+          <span class="mono" style="font-size:10px;color:#9B9D9D">决定 8 · B · 找不到路也按扫描仪坐标叠</span>
+          <span class="note">标“未核实”，照画。</span>
+          <span class="dim">同一次扫描的 EPI 和 T1 大致对得上，但差几毫米就是另一层皮层，表面上的颜色会错得很像真的。</span>
+        </div>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px">
+        <div class="card rec" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">决定 9 · A · 上表面比上切片严一点</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
+          <span class="note">今天 <span class="mono" style="font-size:10px">space::agree</span> 只比空间名：原始 EPI 和 T1w 都是“本人 sub-01”，算同一空间。切片上这只是偏一点；表面上偏一点就读到别的皮层。所以上表面要多一步：同一个参考像（P0 的核对），或者有配准文件（P2）。不满足时切片照画，表面不读，行尾写“未配准到 T1w”。</span>
+        </div>
+        <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
+          <span class="mono" style="font-size:10px;color:#9B9D9D">决定 9 · B · 和切片一样</span>
+          <span class="note">同一被试就读。</span>
+          <span class="dim">简单，但上面说的错会安静地发生。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 08 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">08</span>
       <span style="font-size: 15px">不管选哪个</span>
     </div>
     <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px">
       <div class="card" style="padding:12px 14px"><span class="cap">R1 · 只在 white / pial 上读</span><p class="note" style="margin:6px 0 0">INFL、SPHERE、FLAT 只用来画；读体积、量面积、找最近顶点永远用 white 和 pial（缺一个时用有的那个）。</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">R2 · 一律扫描仪毫米</span><p class="note" style="margin:6px 0 0">FreeSurfer 文件从 tkregister 坐标经文件尾的体积几何换到扫描仪（今天已这样）；GIfTI 当已在扫描仪里；体积按自己的 affine。</p></div>
-      <div class="card" style="padding:12px 14px"><span class="cap">R3 · 空间对不上不硬投</span><p class="note" style="margin:6px 0 0">体积统计要和 FreeSurfer 用的解剖像在同一空间。MNI 等别的空间（affine 的范围和表面差得远）：不上表面，层卡说一句“在 MNI 里，表面在本人空间”。</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">R3 · 空间对不上不硬投</span><p class="note" style="margin:6px 0 0">体积统计和 FreeSurfer 用的解剖像在同一空间就直接读（07 P0）；在 MNI 等别的空间，要有一条路（07 P1–P4）才上表面，没有就按决定 8 办。从不按 affine 的范围去猜。</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">R4 · 覆盖不够的淡掉</span><p class="note" style="margin:6px 0 0">表面结果旁有 <span class="mono" style="font-size:10px">coverage.shape.gii</span> 时，足迹不到一半落在 EPI 里的顶点不上色（和 ffs 一样），读数写 “—”。</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">R5 · 一个阈值</span><p class="note" style="margin:6px 0 0">3D、切片、CLUSTER、读数用同一个阈值、同一对帧；p 值按“切”帧的统计参数算（StatCode）。</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">R6 · 时间序列</span><p class="note" style="margin:6px 0 0">01 判成时间序列的跟 4D 时间轴（今天的做法）；子块不跟。</p></div>
@@ -288,19 +410,23 @@ body{margin:0;background:#040404}
     </div>
   </section>
 
-  <!-- 07 -->
+  <!-- 09 -->
   <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
     <div style="display: flex; flex-direction: column; gap: 8px">
-      <span class="doto" style="font-size: 22px">07</span>
-      <span style="font-size: 15px">六个决定</span>
+      <span class="doto" style="font-size: 22px">09</span>
+      <span style="font-size: 15px">十个决定</span>
     </div>
-    <div style="display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 12px">
+    <div style="display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 12px">
       <div class="card" style="padding:12px 14px"><span class="cap">1 · 几列</span><p class="note" style="margin:6px 0 0">● A 听文件的<br>B 一律子块<br>C 一律时间</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">2 · 网格</span><p class="note" style="margin:6px 0 0">● A 指纹 + 合行 + 模板映回<br>B 顶点数</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">3 · 体积上表面</span><p class="note" style="margin:6px 0 0">● A 每像素现读<br>B 每顶点几层<br>C 先投成文件</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">3′ · 深度</span><p class="note" style="margin:6px 0 0">● A 整条带 + DEPTH<br>B 中间一层</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">4 · 切片</span><p class="note" style="margin:6px 0 0">● A 填回皮层带<br>B 轮廓上色<br>C 不上</p></div>
       <div class="card" style="padding:12px 14px"><span class="cap">5 · 簇</span><p class="note" style="margin:6px 0 0">● A 网格上按面积<br>B 体素上</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">6 · 认出 FS</span><p class="note" style="margin:6px 0 0">● A 提一句，点一下<br>B 找到就全加<br>C 手动</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">7 · 布局</span><p class="note" style="margin:6px 0 0">● A 四格里一格 3D<br>B 3D 为主<br>C 不改</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">8 · 找不到路</span><p class="note" style="margin:6px 0 0">● A 拦下 + 仍然叠上<br>B 照叠，未核实</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">9 · 本人未配准</span><p class="note" style="margin:6px 0 0">● A 表面要同一参考像或配准<br>B 同被试就读</p></div>
     </div>
   </section>
 </div>
