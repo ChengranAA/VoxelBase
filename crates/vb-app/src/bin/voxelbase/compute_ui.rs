@@ -2120,6 +2120,7 @@ impl VoxelBase {
             .filter_map(|(i, r)| {
                 let (k, v) = vb_app::tables::fd_peak(&r.fd)?;
                 let bold = vb_app::tables::bold_of(&check.root, name, r);
+                let prov = fd_prov(&check.root, name);
                 let lit = v > 0.5;
                 let row = ui::hit(SharedId(format!("proc-fd-{i}")))
                     .flex()
@@ -2142,6 +2143,7 @@ impl VoxelBase {
                         .hover(|h| h.bg(line(0.06)))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.nav.frame_after_open = Some((path.clone(), k));
+                            this.nav.fd_prov_after_open = Some((path.clone(), prov.clone()));
                             this.request_open(path.clone(), nav::SegChoice::Default, cx);
                         }))
                         .into_any_element(),
@@ -2199,6 +2201,21 @@ impl VoxelBase {
                     .child(e.clone()),
             );
         }
+        // Another run of this analysis, beside this one (board
+        // ProcCompare 00 A).
+        if let Some(check) = &self.compute.check {
+            let (sub, a) = (name.to_string(), run::work_dir(&check.root, name));
+            out = out.child(
+                div().pt(px(2.0)).child(
+                    link(format!("compute-compare-{name}"), self.ctr("比较…", "COMPARE…")).on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.compare_pick(sub.clone(), a.clone(), cx);
+                        }),
+                    ),
+                ),
+            );
+        }
+        out = out.children(self.compare_rows(name, cx));
         if let Some(p) = &self.compute.proc {
             for (key, v) in p.own(name) {
                 let (sub, k2) = (name.to_string(), key.clone());
@@ -2763,3 +2780,27 @@ impl VoxelBase {
 /// How tall the grip answers: the five dots (23 px) and 8 px over and
 /// under them.
 const HANDLE_H: f32 = 40.0;
+
+/// The PROC run `subject`'s QC came from (board FDSource 03): its folder
+/// under the dataset, and the commit and recipe its record has; nothing
+/// made up where the record says nothing.
+fn fd_prov(root: &std::path::Path, subject: &str) -> super::fourd::FdProv {
+    let dir = run::work_dir(root, subject);
+    let folder = dir
+        .strip_prefix(root)
+        .unwrap_or(&dir)
+        .to_string_lossy()
+        .to_string();
+    let rec = run::Record::read(root, subject);
+    let commit = rec
+        .as_ref()
+        .map(|r| r.commit.chars().take(12).collect::<String>())
+        .filter(|c| !c.is_empty());
+    let recipe = rec.as_ref().and_then(|r| {
+        r.argv
+            .iter()
+            .position(|a| a == "-recipe")
+            .and_then(|i| r.argv.get(i + 1).cloned())
+    });
+    super::fourd::FdProv { folder, commit, recipe }
+}

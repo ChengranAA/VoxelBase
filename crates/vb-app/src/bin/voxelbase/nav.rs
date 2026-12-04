@@ -58,6 +58,9 @@ pub(crate) struct Nav {
     /// A run opened to show one frame (PROC's FD peak, board MaskFD 04):
     /// that frame once it is open.
     pub frame_after_open: Option<(PathBuf, usize)>,
+    /// A run opened from PROC's QC: its FD is PROC's, and where it came
+    /// from (board FDSource F4).
+    pub fd_prov_after_open: Option<(PathBuf, super::fourd::FdProv)>,
     /// The folder of the open image (board Folders: several folders sit
     /// in the sidebar; the one holding the open image is this one).
     pub ws: Option<Workspace>,
@@ -1100,6 +1103,10 @@ impl VoxelBase {
         if let (Some(f), Some(p)) = (&mut self.fourd, &o.image) {
             f.tables = vb_app::tables::for_run(p, f.series.frames, f.series.tr);
             warnings.extend(f.tables.fd_note());
+            if let Some((_, prov)) = self.nav.fd_prov_after_open.take().filter(|(q, _)| q == p) {
+                f.tables.prefer_fd("proc");
+                f.fd_prov = Some(prov);
+            }
         }
         self.saved_at = (viewer.seg.undo_depth(), viewer.seg.redo_depth());
         self.saved_tip = viewer.seg.undo_tip();

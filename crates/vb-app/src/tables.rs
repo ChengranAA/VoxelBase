@@ -102,9 +102,50 @@ pub struct RunTables {
     /// A motion table left out because its rows are not one per frame
     /// (issue #16): where from (`confounds`, `proc`), its rows, the frames.
     pub fd_unaligned: Option<(String, usize, usize)>,
+    /// The file the FD shown was read from.
+    pub fd_file: Option<std::path::PathBuf>,
+    /// The other FD, when both fMRIPrep and PROC gave one that fits the
+    /// frames: a click on the source swaps them (board FDSource 02).
+    pub fd_alt: Option<FdSource>,
+}
+
+/// One FD the run could show: where from (`confounds`, `proc`), the
+/// file, the values per frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FdSource {
+    pub from: String,
+    pub file: std::path::PathBuf,
+    pub fd: Vec<f32>,
 }
 
 impl RunTables {
+    /// Show the other FD source, when there is one (board FDSource 02).
+    pub fn switch_fd(&mut self) -> bool {
+        let Some(alt) = self.fd_alt.take() else {
+            return false;
+        };
+        if let (Some(fd), Some(file)) = (self.fd.take(), self.fd_file.take()) {
+            self.fd_alt = Some(FdSource { from: std::mem::take(&mut self.fd_from), file, fd });
+        }
+        self.fd = Some(alt.fd);
+        self.fd_from = alt.from;
+        self.fd_file = Some(alt.file);
+        true
+    }
+
+    /// Show the FD from `from` when the run has it (opened from PROC's QC:
+    /// board FDSource F4).
+    pub fn prefer_fd(&mut self, from: &str) {
+        if self.fd_from != from && self.fd_alt.as_ref().is_some_and(|a| a.from == from) {
+            self.switch_fd();
+        }
+    }
+
+    /// The FD source's short name for the timeline: `FMRIPREP`, `PROC`.
+    pub fn fd_source_word(from: &str) -> &'static str {
+        if from == "proc" { "proc" } else { "fmriprep" }
+    }
+
     /// What to tell the user when a motion table was left out.
     pub fn fd_note(&self) -> Option<String> {
         let (from, rows, frames) = self.fd_unaligned.as_ref()?;
@@ -318,13 +359,13 @@ pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
             .collect()
     };
     for dir in dirs {
-        let Some(table) = list(&dir)
+        let Some((file, table)) = list(&dir)
             .into_iter()
             .find(|p| {
                 let n = p.to_string_lossy();
                 n.contains("confounds") && n.ends_with(".tsv") && same(p)
             })
-            .and_then(|p| Table::read(&p).ok())
+            .and_then(|p| Table::read(&p).ok().map(|t| (p, t)))
         else {
             continue;
         };
@@ -335,6 +376,7 @@ pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
             break;
         }
         out.fd = table.framewise_displacement().map(per_frame);
+        out.fd_file = out.fd.is_some().then_some(file);
         let motion: Vec<Vec<f32>> = ["trans_x", "trans_y", "trans_z", "rot_x", "rot_y", "rot_z"]
             .iter()
             .filter_map(|c| table.column(c))
@@ -353,18 +395,25 @@ pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
     }
     // No confounds: PROC's own motion (ffs autoproc stage02), the run's
     // six parameters, as Power FD (board MaskFD 03 A).
-    if out.fd.is_none()
-        && out.fd_unaligned.is_none()
-        && let Some(p) = ffs_motion(image, root)
+    // With confounds too, PROC's is the other source to switch to
+    // (board FDSource 02 A: fMRIPrep first).
+    if out.fd.is_some() {
+        out.fd_from = "confounds".into();
+    }
+    if out.fd_unaligned.is_none()
+        && let Some((file, p)) = ffs_motion(image, root)
     {
-        if p.len() == frames {
+        if p.len() != frames {
+            if out.fd.is_none() {
+                out.fd_unaligned = Some(("proc".into(), p.len(), frames));
+            }
+        } else if out.fd.is_none() {
             out.fd = Some(per_frame(power_fd(&p)));
             out.fd_from = "proc".into();
+            out.fd_file = Some(file);
         } else {
-            out.fd_unaligned = Some(("proc".into(), p.len(), frames));
+            out.fd_alt = Some(FdSource { from: "proc".into(), file, fd: power_fd(&p) });
         }
-    } else if out.fd.is_some() {
-        out.fd_from = "confounds".into();
     }
     out
 }
@@ -389,7 +438,7 @@ pub fn run_entities(name: &str) -> (Option<String>, Option<String>, Option<u32>)
 /// (`stage02.moco.ses-S.task-T.run-R.motion.1D`, in the subject's folder
 /// under `derivatives/voxelbase-ffs/`, or beside a run PROC wrote), read
 /// as six parameters per frame: roll, pitch, yaw (degrees), dS, dL, dP (mm).
-fn ffs_motion(image: &Path, root: Option<&Path>) -> Option<Vec<[f32; 6]>> {
+fn ffs_motion(image: &Path, root: Option<&Path>) -> Option<(std::path::PathBuf, Vec<[f32; 6]>)> {
     let file = image.file_name()?.to_string_lossy().to_string();
     let want = run_entities(&file);
     let subject = file
@@ -415,7 +464,7 @@ fn ffs_motion(image: &Path, root: Option<&Path>) -> Option<Vec<[f32; 6]>> {
         let have = run_entities(&n);
         have.1 == want.1 && have.0 == want.0 && (have.2 == want.2 || want.2.is_none())
     })?;
-    read_motion(&pick)
+    read_motion(&pick).map(|m| (pick, m))
 }
 
 /// `*.motion.1D` files under `dir`, `depth` folders down.
@@ -604,6 +653,25 @@ mod tests {
         assert_eq!(runs[1].label, "task-loc run-2");
         assert_eq!(bold_of(&root, "sub-01", &runs[1]), Some(bold.clone()));
         assert_eq!(bold_of(&root, "sub-01", &runs[0]), None, "run 1 not on disk here");
+        // Issue #7: with fMRIPrep's confounds too, those first, PROC's
+        // the other to switch to.
+        std::fs::write(
+            func.join("sub-01_task-loc_run-2_desc-confounds_timeseries.tsv"),
+            "framewise_displacement\nn/a\n0.1\n0.9\n0.2\n",
+        )
+        .unwrap();
+        let mut t = for_run(&bold, 4, 2.0);
+        assert_eq!(t.fd_from, "confounds");
+        assert_eq!(t.fd.as_deref().and_then(fd_peak).map(|p| p.0), Some(2));
+        assert_eq!(t.fd_alt.as_ref().map(|a| a.from.as_str()), Some("proc"));
+        assert!(t.switch_fd());
+        assert_eq!(t.fd_from, "proc");
+        assert_eq!(t.fd.as_deref().and_then(fd_peak).map(|p| p.0), Some(3));
+        assert!(t.fd_file.as_ref().is_some_and(|f| f.to_string_lossy().ends_with("run-02.motion.1D")));
+        t.prefer_fd("confounds");
+        assert_eq!(t.fd_from, "confounds");
+        t.prefer_fd("confounds");
+        assert_eq!(t.fd_from, "confounds", "already shown: stays");
         std::fs::remove_dir_all(&root).ok();
     }
 

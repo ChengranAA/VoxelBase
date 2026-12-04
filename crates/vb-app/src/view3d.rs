@@ -250,7 +250,7 @@ impl Viewer {
 
     /// The layer drawn in 3D: the current one if shown, else the first shown.
     fn layer_3d(&self) -> Option<&crate::overlays::Layer> {
-        let shown = |l: &&crate::overlays::Layer| l.visible && !l.missing;
+        let shown = |l: &&crate::overlays::Layer| l.visible && !l.missing && !l.held;
         self.overlays
             .get(self.current_overlay)
             .filter(shown)

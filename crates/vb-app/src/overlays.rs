@@ -267,6 +267,9 @@ pub struct Layer {
     /// The current subject has no such file (a recipe layer): kept in the
     /// list, not drawn.
     pub missing: bool,
+    /// Its space is not the base's (board SpaceCheck 02 A): kept in the
+    /// list, not drawn, until asked or the base agrees.
+    pub held: bool,
     pub stat: Stat,
     /// Finite min and max.
     pub range: (f32, f32),
@@ -367,6 +370,7 @@ impl Layer {
             style,
             visible: true,
             missing: false,
+            held: false,
             stat,
             range,
             tests,

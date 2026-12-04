@@ -72,6 +72,19 @@ pub(crate) struct FourD {
     pub drawer: super::drawer::Drawer,
     /// The single-band reference, a choice of underlay.
     pub sbref: Option<Arc<Volume<f32>>>,
+    /// The FD's card (where it came from) is open (board FDSource 03).
+    pub fd_card: bool,
+    /// The PROC run the FD came from, when opened from PROC's QC.
+    pub fd_prov: Option<FdProv>,
+}
+
+/// The PROC run a QC result came from (board FDSource 03): its folder,
+/// the ffs commit and the recipe, as the run's record has them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct FdProv {
+    pub folder: String,
+    pub commit: Option<String>,
+    pub recipe: Option<String>,
 }
 
 /// The folded timeline of a 4D image while segmenting.
@@ -132,6 +145,8 @@ impl FourD {
             show_menu: false,
             tables: Default::default(),
             drawer: Default::default(),
+            fd_card: false,
+            fd_prov: None,
         }
     }
 
@@ -188,44 +203,133 @@ impl VoxelBase {
         self.fourd_apply(switch);
     }
 
-    /// FD in the legend, with the frame that moved most: lit above 0.5 mm,
-    /// a click goes there (board MaskFD 04 A).
+    /// FD in the legend: its source, then the frame that moved most, lit
+    /// above 0.5 mm, a click goes there (boards MaskFD 04 A, FDSource 01
+    /// A). The source switches with a click when the run has both; `fd`
+    /// opens where it came from (FDSource 03).
     fn fd_peak_chip(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(f) = &self.fourd else {
             return div().into_any_element();
         };
+        let word = vb_app::tables::RunTables::fd_source_word(&f.tables.fd_from);
+        let both = f.tables.fd_alt.is_some();
+        let head = ui::probe_button(div(), "timeline-fd-card")
+            .id("timeline-fd-card")
+            .cursor_pointer()
+            .text_color(if f.fd_card { c(TEXT) } else { c(TEXT_3) })
+            .hover(|s| s.text_color(c(TEXT)))
+            .child(ui::mono("fd", 10.0))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                if let Some(f) = &mut this.fourd {
+                    f.fd_card = !f.fd_card;
+                }
+                cx.notify();
+            }));
+        let source = ui::probe_button(div(), "timeline-fd-source")
+            .id("timeline-fd-source")
+            .text_color(c(TEXT_3))
+            .child(ui::mono(format!("· {word}"), 10.0))
+            .when(both, |d| {
+                let other = f.tables.fd_alt.as_ref().map_or("", |a| {
+                    vb_app::tables::RunTables::fd_source_word(&a.from)
+                });
+                let tip = format!(
+                    "{} {other}",
+                    self.tr("点一下换成", "Click to switch to")
+                );
+                d.cursor_pointer()
+                    .hover(|s| s.text_color(c(TEXT)))
+                    .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone().into(), "".into())).into())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        if let Some(f) = &mut this.fourd
+                            && f.tables.switch_fd()
+                        {
+                            this.dirty = true;
+                        }
+                        cx.notify();
+                    }))
+            });
         let peak = f.tables.fd.as_deref().and_then(vb_app::tables::fd_peak);
-        let Some((k, v)) = peak else {
-            return ui::mono("fd", 10.0).into_any_element();
-        };
-        let lit = v > 0.5;
-        let from = if f.tables.fd_from == "proc" {
-            self.tr("PROC 的头动参数", "PROC's motion parameters")
-        } else {
-            self.tr("confounds 表", "the confounds table")
-        };
-        let tip = format!(
-            "{} · {} {:.3} mm · {}",
-            self.tr("FD 最大的一帧，点一下跳过去", "The frame with the largest FD: click to go there"),
-            k + 1,
-            v,
-            from
-        );
-        ui::probe_button(div(), "timeline-fd-peak")
-            .id("timeline-fd-peak")
+        let peak = peak.map(|(k, v)| {
+            let lit = v > 0.5;
+            let tip = format!(
+                "{} · {} {:.3} mm",
+                self.tr("FD 最大的一帧，点一下跳过去", "The frame with the largest FD: click to go there"),
+                k + 1,
+                v,
+            );
+            ui::probe_button(div(), "timeline-fd-peak")
+                .id("timeline-fd-peak")
+                .cursor_pointer()
+                .text_color(if lit { c(TEXT) } else { c(TEXT_3) })
+                .hover(|s| s.text_color(c(TEXT)))
+                .child(ui::mono(format!("↑ {} · {v:.2}", k + 1), 10.0))
+                .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone().into(), "".into())).into())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.fourd_set_frame(k);
+                    cx.notify();
+                }))
+        });
+        div()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .cursor_pointer()
-            .text_color(if lit { c(TEXT) } else { c(TEXT_3) })
-            .hover(|s| s.text_color(c(TEXT)))
-            .child(ui::mono(format!("fd ↑ {} · {v:.2}", k + 1), 10.0))
-            .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone().into(), "".into())).into())
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.fourd_set_frame(k);
-                cx.notify();
-            }))
+            .gap(px(5.0))
+            .child(head)
+            .child(source)
+            .children(peak)
             .into_any_element()
+    }
+
+    /// Where the FD came from (board FDSource 03): source and file, the
+    /// PROC run when opened from its QC, how it was computed, its rows.
+    fn fd_card(&self) -> Option<Vec<(&'static str, String)>> {
+        let f = self.fourd.as_ref().filter(|f| f.fd_card)?;
+        let t = &f.tables;
+        let fd = t.fd.as_ref()?;
+        let proc = t.fd_from == "proc";
+        let file = t
+            .fd_file
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let word = vb_app::tables::RunTables::fd_source_word(&t.fd_from);
+        let mut rows = vec![("SOURCE", format!("{} · {file}", word.to_uppercase()))];
+        if let Some(p) = f.fd_prov.as_ref().filter(|_| proc) {
+            rows.push(("RUN", p.folder.clone()));
+            if let Some(cm) = &p.commit {
+                rows.push(("FFS", cm.clone()));
+            }
+            if let Some(r) = &p.recipe {
+                rows.push(("RECIPE", r.clone()));
+            }
+        }
+        rows.push((
+            "FD",
+            if proc {
+                self.tr(
+                    "Power FD · 半径 50 mm · 3dvolreg 6 参数",
+                    "Power FD · 50 mm radius · 3dvolreg's 6 parameters",
+                )
+                .to_string()
+            } else {
+                self.tr(
+                    "fMRIPrep 的 framewise_displacement 列",
+                    "fMRIPrep's framewise_displacement column",
+                )
+                .to_string()
+            },
+        ));
+        let n = fd.len();
+        rows.push((
+            "ROWS",
+            if vb_app::i18n::english() {
+                format!("{n} = {n} volumes")
+            } else {
+                format!("{n} = {n} 帧")
+            },
+        ));
+        Some(rows)
     }
 
     pub(crate) fn fourd_show(&mut self, show: Show) {
@@ -559,6 +663,36 @@ impl VoxelBase {
                     }),
                 )
         });
+        let fd_card = self.fd_card().map(|rows| {
+            // Opens upwards from the legend, at the timeline's right.
+            ui::probe(div(), ui::Probe::Panel, "fd-card")
+                .absolute()
+                .bottom(px(r.h as f32 / s - PAD_Y + 4.0))
+                .right(px(PAD_X))
+                .max_w(px((r.w as f32 / s - 2.0 * PAD_X).max(120.0)))
+                .p(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .rounded(px(6.0))
+                .bg(c(ui::FROSTED))
+                .border_1()
+                .border_color(line(0.14))
+                .children(rows.into_iter().enumerate().map(|(k, (key, v))| {
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(12.0))
+                        .child(ui::mono(key, 9.0).w(px(54.0)).flex_none().text_color(c(TEXT_4)))
+                        .child(
+                            ui::mono(v, 10.0)
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_color(if k == 0 { c(TEXT) } else { c(TEXT_2) }),
+                        )
+                }))
+        });
         let row = || {
             div()
                 .h(px(ROW_H))
@@ -773,6 +907,7 @@ impl VoxelBase {
                 .children(events_row)
                 .children(fd_row)
                 .children(menu)
+                .children(fd_card)
                 .into_any_element(),
         )
     }

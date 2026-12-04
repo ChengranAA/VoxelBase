@@ -86,6 +86,9 @@ pub struct MeshLayer {
     pub visible: bool,
     /// Missing for the current subject (a recipe layer): not drawn.
     pub missing: bool,
+    /// Its space is not the base image's (board SpaceCheck 02 A): kept in
+    /// the list, not drawn over the image, until asked or the base agrees.
+    pub held: bool,
     pub color: [u8; 3],
     /// No geometry of its own: waits for `ALIGN TO`.
     pub needs_align: bool,
@@ -202,6 +205,7 @@ impl MeshLayer {
             in_slices,
             visible: true,
             missing: false,
+            held: false,
             color: COLORS[0],
             needs_align: world.is_none(),
             align: None,

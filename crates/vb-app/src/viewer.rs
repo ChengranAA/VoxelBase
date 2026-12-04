@@ -1432,7 +1432,7 @@ impl Viewer {
             let drawn: Vec<_> = self
                 .overlays
                 .iter()
-                .filter(|l| l.visible && !l.missing)
+                .filter(|l| l.visible && !l.missing && !l.held)
                 .flat_map(|l| l.drawn_all())
                 .collect();
             let shown: Vec<_> = drawn
@@ -1443,7 +1443,7 @@ impl Viewer {
                 vb_render::composite(&mut img, &view, &shown);
             }
             for m in &self.meshes {
-                if m.visible && m.in_slices && m.placed() {
+                if m.visible && m.in_slices && m.placed() && !m.held {
                     m.draw(&view, &mut img);
                 }
             }
@@ -1511,7 +1511,7 @@ impl Viewer {
         let drawn: Vec<_> = self
             .overlays
             .iter()
-            .filter(|l| l.visible && !l.missing)
+            .filter(|l| l.visible && !l.missing && !l.held)
             .flat_map(|l| l.drawn_all())
             .collect();
         let shown: Vec<_> = drawn
@@ -1533,7 +1533,7 @@ impl Viewer {
                 vb_render::composite(&mut img, &view, &shown);
             }
             for m in &self.meshes {
-                if m.visible && m.in_slices && m.placed() {
+                if m.visible && m.in_slices && m.placed() && !m.held {
                     m.draw(&view, &mut img);
                 }
             }

@@ -13,6 +13,8 @@ mod chrome;
 mod clock;
 #[path = "voxelbase/compact.rs"]
 mod compact;
+#[path = "voxelbase/compare_ui.rs"]
+mod compare_ui;
 #[path = "voxelbase/compute_tools_ui.rs"]
 mod compute_tools_ui;
 #[path = "voxelbase/compute_ui.rs"]
@@ -532,6 +534,14 @@ struct VoxelBase {
     /// The file navigator and the open image's files.
     nav: Nav,
     image_path: Option<PathBuf>,
+    /// The space each file says it is in, read once (board SpaceCheck).
+    spaces: std::collections::HashMap<PathBuf, vb_app::space::Space>,
+    /// (layer or mesh, base) pairs drawn although their spaces differ:
+    /// "show anyway" holds for this pair only, not kept in the workspace
+    /// (SpaceCheck 04 · 3).
+    space_anyway: std::collections::HashSet<(PathBuf, PathBuf)>,
+    /// Two PROC runs compared (board ProcCompare).
+    compare: Option<compare_ui::CompareRun>,
     /// The 08 FILE page for the open image (formats.md §4C).
     file_info: Option<vb_app::fileinfo::FileInfo>,
     labels_path: Option<PathBuf>,
@@ -1268,6 +1278,86 @@ impl VoxelBase {
     fn surface_moved(&mut self, cx: &mut Context<Self>) {
         self.surface_dirty = true;
         cx.notify();
+    }
+
+    /// The space `path` says it is in, read once.
+    fn space_of(&mut self, path: &std::path::Path) -> vb_app::space::Space {
+        if let Some(s) = self.spaces.get(path) {
+            return s.clone();
+        }
+        let s = vb_app::space::of_path(path);
+        self.spaces.insert(path.to_path_buf(), s.clone());
+        s
+    }
+
+    /// A layer's or mesh's space against the base image's (board
+    /// SpaceCheck 02): the agreement and both spaces, from what was read;
+    /// None without a base or a file.
+    pub(crate) fn space_against(
+        &self,
+        path: Option<&std::path::Path>,
+    ) -> Option<(vb_app::space::Agree, &vb_app::space::Space, &vb_app::space::Space)> {
+        let base = self.image_path.as_deref().filter(|_| !self.viewer.mesh_only)?;
+        let (b, l) = (self.spaces.get(base)?, self.spaces.get(path?)?);
+        Some((vb_app::space::agree(b, l), l, b))
+    }
+
+    /// Whether `path` is drawn over this base although its space differs.
+    pub(crate) fn space_shown_anyway(&self, path: &std::path::Path) -> bool {
+        self.image_path
+            .as_ref()
+            .is_some_and(|b| self.space_anyway.contains(&(path.to_path_buf(), b.clone())))
+    }
+
+    /// Draw `path` over this base anyway, or hold it back again.
+    pub(crate) fn toggle_space_anyway(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(base) = self.image_path.clone() else { return };
+        let key = (path, base);
+        if !self.space_anyway.remove(&key) {
+            self.space_anyway.insert(key);
+        }
+        self.viewer.meshes_generation += 1;
+        self.changed(cx);
+    }
+
+    /// Hold back the layers and meshes whose space is not the base's, and
+    /// let them back when it is again (board SpaceCheck 02 A, 04): run
+    /// before each frame, reading each file's space once.
+    fn check_spaces(&mut self) {
+        let base = self.image_path.clone().filter(|_| !self.viewer.mesh_only);
+        let paths: Vec<PathBuf> = base
+            .iter()
+            .cloned()
+            .chain(self.viewer.overlays.iter().filter_map(|l| l.path.clone()))
+            .chain(self.viewer.meshes.iter().map(|m| m.path.clone()))
+            .collect();
+        for p in &paths {
+            self.space_of(p);
+        }
+        let held = |this: &Self, p: Option<&std::path::Path>| {
+            p.is_some_and(|p| {
+                matches!(this.space_against(Some(p)), Some((vb_app::space::Agree::Differ, ..)))
+                    && !this.space_shown_anyway(p)
+            })
+        };
+        let layers: Vec<bool> = self.viewer.overlays.iter().map(|l| held(self, l.path.as_deref())).collect();
+        let meshes: Vec<bool> = self.viewer.meshes.iter().map(|m| held(self, Some(&m.path))).collect();
+        let mut changed = false;
+        for (l, h) in self.viewer.overlays.iter_mut().zip(layers) {
+            changed |= l.held != h;
+            l.held = h;
+        }
+        let mut mesh_changed = false;
+        for (m, h) in self.viewer.meshes.iter_mut().zip(meshes) {
+            mesh_changed |= m.held != h;
+            m.held = h;
+        }
+        if mesh_changed {
+            self.viewer.meshes_generation += 1;
+        }
+        if changed || mesh_changed {
+            self.dirty = true;
+        }
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -6875,6 +6965,8 @@ impl Render for VoxelBase {
         }
         self.idle_wake_step(window);
         self.start_step_pipe(cx);
+        self.check_spaces();
+        self.compare_follow_threshold();
         // Meshes alone have nothing to paint on (board MeshAlone 04 T2).
         if self.viewer.mesh_only {
             self.viewer.edit.tool = Tool::Navigate;
@@ -8984,6 +9076,9 @@ fn main() -> ExitCode {
                             session,
                             nav,
                             image_path,
+                            spaces: Default::default(),
+                            space_anyway: Default::default(),
+                            compare: None,
                             file_info: None,
                             labels_path,
                             labels_offered: false,

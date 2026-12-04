@@ -603,6 +603,7 @@ impl VoxelBase {
     fn fd_row(&self) -> Option<Div> {
         let f = self.fourd.as_ref()?;
         let fd = f.tables.fd.clone()?;
+        let word = vb_app::tables::RunTables::fd_source_word(&f.tables.fd_from);
         let frame = f.frame;
         let row = canvas(
             |_, _, _| (),
@@ -643,7 +644,9 @@ impl VoxelBase {
                 .items_center()
                 .gap(px(8.0))
                 .child(ui::mono("fd", 9.0).w(px(40.0)).text_color(c(TEXT_4)))
-                .child(div().flex_1().h_full().child(row)),
+                .child(div().flex_1().h_full().child(row))
+                // Where the FD came from (board FDSource F1).
+                .child(ui::mono(word, 9.0).flex_none().text_color(c(TEXT_4))),
         )
     }
 

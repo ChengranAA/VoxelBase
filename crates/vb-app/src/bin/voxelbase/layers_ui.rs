@@ -864,7 +864,11 @@ impl VoxelBase {
                 row(
                     format!("layer-{k}"),
                     l.name.clone(),
-                    if l.missing { "missing" } else { l.stat.kind() },
+                    if l.missing {
+                        "missing"
+                    } else {
+                        self.space_tag(l.path.as_deref()).unwrap_or(l.stat.kind())
+                    },
                     div().bg(gpui::linear_gradient(
                         90.0,
                         gpui::linear_color_stop(c(lo), 0.0),
@@ -878,6 +882,7 @@ impl VoxelBase {
                         .h(px(thresh_ui::HUNG_H + (thresh_ui::ROW_H - thresh_ui::HUNG_H) * out))
                 })
                 .when(self.layer_carried(k), |d| d.opacity(0.3))
+                .when(l.held, |d| d.opacity(0.5))
                 .border_1()
                 .border_color(ca(TEXT, 0.6 * lit))
                 .on_drag(
@@ -916,6 +921,7 @@ impl VoxelBase {
                 })),
             );
             table = table
+                .children(self.space_note(format!("layer-space-{k}"), l.path.clone(), cx))
                 .children(self.hang_slot(k))
                 .children(self.hung_rows(k, cx));
         }
@@ -924,6 +930,8 @@ impl VoxelBase {
         for (k, m) in v.meshes.iter().enumerate() {
             let tag = if m.missing {
                 "missing"
+            } else if let Some(t) = self.space_tag(Some(&m.path)) {
+                t
             } else if !m.placed() {
                 "align to"
             } else if !m.in_slices {
@@ -972,6 +980,7 @@ impl VoxelBase {
                     false,
                     None,
                 )
+                .when(m.held, |d| d.opacity(0.5))
                 .child(eye)
                 .child(
                     remove_button(format!("mesh-remove-{k}"), false).on_click(cx.listener(
@@ -987,6 +996,7 @@ impl VoxelBase {
                     )),
                 ),
             );
+            table = table.children(self.space_note(format!("mesh-space-{k}"), Some(m.path.clone()), cx));
             if !m.placed() {
                 // ALIGN TO, asked once, in place (no dialog).
                 let mut align = ui::segmented();
@@ -1311,4 +1321,74 @@ impl VoxelBase {
 
 fn lower_name(path: &std::path::Path) -> String {
     path.to_string_lossy().to_ascii_lowercase()
+}
+
+impl VoxelBase {
+    /// A layer row's last word for its space (board SpaceCheck 03 A):
+    /// only when it is not the base's, or says none; nothing when all is
+    /// well.
+    fn space_tag(&self, path: Option<&std::path::Path>) -> Option<&'static str> {
+        use vb_app::space::{Agree, Space};
+        let (agree, layer, _) = self.space_against(path)?;
+        match agree {
+            Agree::Differ if path.is_some_and(|p| self.space_shown_anyway(p)) => {
+                Some(self.tr("仍然叠上", "shown anyway"))
+            }
+            Agree::Differ => Some(self.tr("不同空间", "other space")),
+            Agree::Unknown if *layer == Space::Unknown => Some(self.tr("空间?", "space?")),
+            _ => None,
+        }
+    }
+
+    /// Under a layer whose space is not the base's: both spaces, and
+    /// "show anyway" (or "hold back" once shown) for this pair (board
+    /// SpaceCheck 02 A).
+    fn space_note(
+        &self,
+        id: String,
+        path: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let path = path?;
+        let (agree, layer, base) = self.space_against(Some(&path))?;
+        if agree != vb_app::space::Agree::Differ {
+            return None;
+        }
+        let anyway = self.space_shown_anyway(&path);
+        let words = format!("{} ≠ {}", layer.words(), base.words());
+        let act = if anyway {
+            self.tr("不叠", "hold back")
+        } else {
+            self.tr("仍然叠上", "show anyway")
+        };
+        Some(
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(8.0))
+                .pl(px(36.0))
+                .pr(px(6.0))
+                .pb(px(4.0))
+                .child(
+                    ui::mono(words, 9.0)
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_color(c(TEXT_3)),
+                )
+                .child(
+                    ui::hit(SharedId(id))
+                        .flex_none()
+                        .cursor_pointer()
+                        .text_color(c(TEXT_2))
+                        .hover(|h| h.text_color(c(TEXT)))
+                        .child(ui::mono(act, 9.0))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_space_anyway(path.clone(), cx);
+                        })),
+                ),
+        )
+    }
 }
