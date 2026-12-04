@@ -766,9 +766,14 @@ impl VoxelBase {
             .child(div().flex_1())
             .when(width >= 545.0, |row| {
                 row.child(
+                    // The legend gives way, never the chips after it
+                    // (issue #26): it shrinks, condition names fading in
+                    // what is left, and what still does not fit is cut.
                     ui::probe(div(), ui::Probe::Region, "timeline-legend")
                         .flex()
-                        .flex_none()
+                        .flex_shrink()
+                        .min_w_0()
+                        .overflow_hidden()
                         .items_center()
                         .gap(px(14.0))
                         .text_color(c(TEXT_3))
@@ -799,6 +804,8 @@ impl VoxelBase {
                                     // own room (names.md F3).
                                     div()
                                         .flex()
+                                        .flex_shrink()
+                                        .min_w(px(24.0))
                                         .items_center()
                                         .gap(px(6.0))
                                         .max_w(px(112.0))
@@ -820,12 +827,12 @@ impl VoxelBase {
                         }),
                 )
             })
-            .child(chip("drawer-open", "drawer ▴").on_click(cx.listener(
+            .child(chip("drawer-open", "drawer ▴").flex_none().on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.set_drawer(Some(super::drawer::Page::Grid), cx);
                 },
             )))
-            .child(chip("to-segment", "segment").on_click(cx.listener(
+            .child(chip("to-segment", "segment").flex_none().on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     if let Some(f) = &mut this.fourd {
                         f.sample_mode = false;

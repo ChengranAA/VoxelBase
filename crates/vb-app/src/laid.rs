@@ -103,11 +103,11 @@ pub struct Laid {
     /// FilesOnly R5): the files laid on it and whether each is shown.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub items: std::collections::BTreeMap<PathBuf, Vec<Item>>,
-    /// How each layer looks beyond its threshold, by file name, when not
-    /// as it opens (board ThreshMore R3).
+    /// How each layer looks beyond its threshold, by [`key`] (by file
+    /// name before issue #25), when not as it opens (board ThreshMore R3).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub looks: std::collections::BTreeMap<String, crate::overlays::Look>,
-    /// Windows set by hand, by file name (board WindowLevel 04 A); a 4D
+    /// Windows set by hand, by [`key`] (board WindowLevel 04 A); a 4D
     /// run's is its frames'.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub windows: std::collections::BTreeMap<String, (f32, f32)>,
@@ -130,6 +130,21 @@ pub struct Laid {
     /// browse slot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus: Option<usize>,
+}
+
+/// A file's key in its folder's memory: its path inside the folder
+/// (`derivatives/pipe-a/sub-01/anat/x.nii.gz`), so two files of one name
+/// in different folders keep their own (issue #25); the whole path for
+/// one outside it.
+pub fn key(root: &Path, p: &Path) -> String {
+    match p.strip_prefix(root) {
+        Ok(rel) => rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        Err(_) => p.to_string_lossy().to_string(),
+    }
 }
 
 impl Laid {
@@ -591,5 +606,16 @@ mod tests {
             ..Laid::default()
         };
         assert_eq!(new.blocks().len(), 2);
+    }
+
+    #[test]
+    fn two_files_of_one_name_keep_their_own_keys() {
+        // Issue #25.
+        let root = Path::new("/data/ds");
+        let a = key(root, Path::new("/data/ds/derivatives/pipe-a/sub-01/anat/sub-01_desc-preproc_T1w.nii.gz"));
+        let b = key(root, Path::new("/data/ds/derivatives/pipe-b/sub-01/anat/sub-01_desc-preproc_T1w.nii.gz"));
+        assert_ne!(a, b);
+        assert_eq!(a, "derivatives/pipe-a/sub-01/anat/sub-01_desc-preproc_T1w.nii.gz");
+        assert_eq!(key(root, Path::new("/elsewhere/x.nii")), "/elsewhere/x.nii");
     }
 }

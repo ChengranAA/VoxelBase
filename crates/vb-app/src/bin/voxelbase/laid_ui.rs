@@ -301,6 +301,8 @@ impl VoxelBase {
 
     /// What is laid on now.
     fn laid(&self) -> Laid {
+        let root = self.nav.ws.as_ref().map(|ws| ws.root.clone()).unwrap_or_default();
+        let root = root.as_path();
         Laid {
             seg: self.seg_show(),
             stats: self.statistic_laid(),
@@ -337,7 +339,7 @@ impl VoxelBase {
                 .chain(self.viewer.subjects.iter().flat_map(|s| s.cells.iter().flat_map(|c| c.layers.iter())))
                 .flat_map(|l| std::iter::once(l).chain(l.on.as_deref()))
                 .filter(|l| !l.look_is_default())
-                .filter_map(|l| Some((look_key(l)?, l.look())))
+                .filter_map(|l| Some((look_key(root, l)?, l.look())))
                 .collect(),
             more: self.thresh_open,
             windows: self.laid_windows(),
@@ -354,8 +356,8 @@ impl VoxelBase {
             .as_ref()
             .map(|ws| self.laid_memory.get(&ws.root).windows)
             .unwrap_or_default();
-        if let Some(name) = self.image_path.as_ref().and_then(|p| p.file_name()) {
-            let name = name.to_string_lossy().to_string();
+        if let (Some(root), Some(image)) = (self.nav.ws.as_ref().map(|ws| &ws.root), self.image_path.as_ref()) {
+            let name = laid_key(root, image);
             let kept = match &self.fourd {
                 Some(f) => f.windows[0],
                 None => {
@@ -422,10 +424,10 @@ impl VoxelBase {
 
     /// This image's hand-set window from its folder (WindowLevel 04 A).
     fn restore_window(&mut self, root: &std::path::Path) {
-        let Some(name) = self.image_path.as_ref().and_then(|p| p.file_name()) else {
+        let Some(image) = self.image_path.as_ref() else {
             return;
         };
-        let Some(w) = self.laid_memory.get(root).windows.get(&*name.to_string_lossy()).copied() else {
+        let Some(w) = self.laid_memory.get(root).windows.get(&laid_key(root, image)).copied() else {
             return;
         };
         match &mut self.fourd {
@@ -449,7 +451,7 @@ impl VoxelBase {
         }
         let looks = self.laid_memory.get(&root).looks;
         if let Some(l) = self.viewer.overlays.last_mut()
-            && let Some(look) = look_key(l).and_then(|k| looks.get(&k))
+            && let Some(look) = find_look(&looks, &root, l)
         {
             l.set_look(look);
         }
@@ -463,9 +465,7 @@ impl VoxelBase {
         if self.laid_root.as_ref() != Some(root) {
             return;
         }
-        if let Some(look) =
-            look_key(l).and_then(|k| self.laid_memory.get(root).looks.get(&k).cloned())
-        {
+        if let Some(look) = find_look(&self.laid_memory.get(root).looks, root, l).cloned() {
             l.set_look(&look);
         }
     }
@@ -572,7 +572,7 @@ impl VoxelBase {
         self.thresh_open = want.more;
         self.thresh_fold.snap(want.more);
         for l in &mut self.viewer.overlays {
-            if let Some(look) = look_key(l).and_then(|k| want.looks.get(&k)) {
+            if let Some(look) = find_look(&want.looks, &root, l) {
                 l.set_look(look);
             }
         }
@@ -605,9 +605,21 @@ impl VoxelBase {
 }
 
 /// The name a layer's look is kept under: its file's name.
-fn look_key(l: &vb_app::overlays::Layer) -> Option<String> {
-    l.path
-        .as_ref()
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().to_string())
+use vb_app::laid::key as laid_key;
+
+fn look_key(root: &std::path::Path, l: &vb_app::overlays::Layer) -> Option<String> {
+    l.path.as_ref().map(|p| laid_key(root, p))
+}
+
+/// A layer's look in its folder's memory: by its path, or as written
+/// before #25, by its file name.
+fn find_look<'a>(
+    looks: &'a std::collections::BTreeMap<String, vb_app::overlays::Look>,
+    root: &std::path::Path,
+    l: &vb_app::overlays::Layer,
+) -> Option<&'a vb_app::overlays::Look> {
+    look_key(root, l).and_then(|k| looks.get(&k)).or_else(|| {
+        let name = l.path.as_ref()?.file_name()?.to_string_lossy().to_string();
+        looks.get(&name)
+    })
 }
