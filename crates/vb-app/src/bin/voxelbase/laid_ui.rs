@@ -340,6 +340,52 @@ impl VoxelBase {
                 .filter_map(|l| Some((look_key(l)?, l.look())))
                 .collect(),
             more: self.thresh_open,
+            windows: self.laid_windows(),
+        }
+    }
+
+    /// The folder's hand-set windows with this image's as it is now
+    /// (WindowLevel 04 A): set, it is written; automatic, it goes.
+    fn laid_windows(&self) -> std::collections::BTreeMap<String, (f32, f32)> {
+        let mut all = self
+            .nav
+            .ws
+            .as_ref()
+            .map(|ws| self.laid_memory.get(&ws.root).windows)
+            .unwrap_or_default();
+        if let Some(name) = self.image_path.as_ref().and_then(|p| p.file_name()) {
+            let name = name.to_string_lossy().to_string();
+            let kept = match &self.fourd {
+                Some(f) => f.windows[0],
+                None => {
+                    let (w, set) = self.viewer.window_of(false);
+                    set.then_some(w)
+                }
+            };
+            match kept {
+                Some(w) => all.insert(name, w),
+                None => all.remove(&name),
+            };
+        }
+        all
+    }
+
+    /// This image's hand-set window from its folder (WindowLevel 04 A).
+    fn restore_window(&mut self, root: &std::path::Path) {
+        let Some(name) = self.image_path.as_ref().and_then(|p| p.file_name()) else {
+            return;
+        };
+        let Some(w) = self.laid_memory.get(root).windows.get(&*name.to_string_lossy()).copied() else {
+            return;
+        };
+        match &mut self.fourd {
+            Some(f) => {
+                f.windows[0] = Some(w);
+                if f.show == super::fourd::Show::Frame {
+                    self.viewer.set_window_of(false, w);
+                }
+            }
+            None => self.viewer.set_window_of(false, w),
         }
     }
 
@@ -449,6 +495,7 @@ impl VoxelBase {
             return;
         };
         let want = self.laid_memory.get(&root);
+        self.restore_window(&root);
         if want.seg != SegShow::Off {
             self.load_default_labels();
             if self.has_labels() {

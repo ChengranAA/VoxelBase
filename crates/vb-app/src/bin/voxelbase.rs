@@ -99,6 +99,8 @@ mod transition;
 mod ui;
 #[path = "voxelbase/view3d_ui.rs"]
 mod view3d_ui;
+#[path = "voxelbase/window_ui.rs"]
+mod window_ui;
 #[path = "voxelbase/workspace_menu.rs"]
 mod workspace_menu;
 
@@ -558,6 +560,12 @@ struct VoxelBase {
     pair_path: Option<PathBuf>,
     /// Linked although the spaces differ (PairView 03 A), for this pair.
     pair_anyway: bool,
+    /// LAYERS' under row open on its WINDOW strip (board WindowLevel 02).
+    window_open: bool,
+    /// The strip's histogram, by the image it was made from.
+    win_hist: Option<(usize, vb_app::window::Hist)>,
+    /// What the press on the strip took, where, and the window then.
+    win_grab: Option<(vb_app::window::Grab, usize, (f32, f32))>,
     /// DEPTH: the patch radius around the crosshair, mm (3, 5 or 10).
     depth_radius: f64,
     /// ON SURFACE: the current layer coloured onto the surfaces.
@@ -6545,6 +6553,7 @@ impl VoxelBase {
         // Drawn over the images (pushed after them below).
         let mut marks: Vec<AnyElement> = Vec::new();
         marks.extend(self.pair_space_line(layout, cx));
+        marks.extend(self.window_marks(layout, cx));
         // MOSAIC (board Mosaic 03 B): the crosshair's tile framed in red
         // with a dot, the tile under the pointer in white; both say their
         // slice number, no other tile does.
@@ -7116,6 +7125,7 @@ impl Render for VoxelBase {
         self.start_step_pipe(cx);
         self.check_spaces();
         self.keep_notes();
+        self.refresh_window_hist();
         self.compare_follow_threshold();
         // Meshes alone have nothing to paint on (board MeshAlone 04 T2).
         if self.viewer.mesh_only {
@@ -9242,6 +9252,9 @@ fn main() -> ExitCode {
                             notes_kept: None,
                             pair_path: None,
                             pair_anyway: false,
+                            window_open: false,
+                            win_hist: None,
+                            win_grab: None,
                             depth_radius: 5.0,
                             on_surface: false,
                             fit_slab_pending: true,

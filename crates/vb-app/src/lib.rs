@@ -65,6 +65,7 @@ mod viewer;
 pub mod volume3d;
 pub mod volumes;
 pub mod watch;
+pub mod window;
 pub mod wordmark;
 
 pub use conflicts::{CONFLICT_COLOR, ConflictGroup};

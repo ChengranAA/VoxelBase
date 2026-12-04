@@ -76,6 +76,9 @@ pub(crate) struct FourD {
     pub fd_card: bool,
     /// The PROC run the FD came from, when opened from PROC's QC.
     pub fd_prov: Option<FdProv>,
+    /// Windows set by hand (board WindowLevel 05 A): [0] for the frames
+    /// (kept from frame to frame), [1] for the mean, tSNR and the like.
+    pub windows: [Option<(f32, f32)>; 2],
 }
 
 /// The PROC run a QC result came from (board FDSource 03): its folder,
@@ -147,6 +150,7 @@ impl FourD {
             drawer: Default::default(),
             fd_card: false,
             fd_prov: None,
+            windows: [None, None],
         }
     }
 
@@ -168,6 +172,15 @@ impl FourD {
 }
 
 impl VoxelBase {
+    /// A window set (or back to automatic) on a 4D run: kept for the
+    /// frames or for the mean, by what is shown (WindowLevel 05 A).
+    pub(crate) fn fourd_keep_window(&mut self) {
+        let (w, set) = self.viewer.window_of(false);
+        if let Some(f) = &mut self.fourd {
+            f.windows[usize::from(f.show != Show::Frame)] = set.then_some(w);
+        }
+    }
+
     /// Put the chosen image (frame, mean, tSNR, sample mean) into the views.
     pub(crate) fn fourd_apply(&mut self, rewindow: bool) {
         let Some(f) = &self.fourd else { return };
@@ -188,7 +201,8 @@ impl VoxelBase {
             },
         };
         if rewindow {
-            self.viewer.window = vb_app::auto_window(&vol);
+            let keep = f.windows[usize::from(f.show != Show::Frame)];
+            self.viewer.new_auto_window(vb_app::auto_window(&vol), keep);
         }
         let pyr = Arc::new(MemoryPyramid::from_volume(vol));
         self.viewer.set_intensity(pyr);

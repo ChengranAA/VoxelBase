@@ -693,6 +693,13 @@ impl VoxelBase {
                 false,
                 None,
             )
+            // A click opens its WINDOW strip (board WindowLevel 01 A).
+            .when(!v.mesh_only, |d| {
+                d.cursor_pointer().on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.window_open = !this.window_open;
+                    this.changed(cx);
+                }))
+            })
             // A layer dropped here becomes the base (FilesOnly 03 B).
             .border_1()
             .border_color(ca(TEXT, if self.under_targeted() { 0.6 } else { 0.0 }))
@@ -741,6 +748,7 @@ impl VoxelBase {
                 )
             }),
         );
+        table = table.children(self.window_row(cx));
         // The segmentation, a row like the others (board SegLayer 01 A):
         // the eye hides it (L's OFF: kept in memory, a brush shows it
         // again); FILL / LINE at the row's end switches the look.

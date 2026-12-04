@@ -107,6 +107,10 @@ pub struct Laid {
     /// as it opens (board ThreshMore R3).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub looks: std::collections::BTreeMap<String, crate::overlays::Look>,
+    /// Windows set by hand, by file name (board WindowLevel 04 A); a 4D
+    /// run's is its frames'.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub windows: std::collections::BTreeMap<String, (f32, f32)>,
     /// The threshold's details open on the LAYERS page (ThreshMore R3).
     #[serde(skip_serializing_if = "is_default")]
     pub more: bool,
@@ -445,6 +449,8 @@ mod tests {
             }),
             last: Some("/data/a/sub-01_T1w.nii.gz".into()),
             desk: vec!["/data/a/sub-02_T1w.nii.gz".into()],
+            // A window set by hand comes back (board WindowLevel 04 A).
+            windows: [("sub-01_FLAIR.nii.gz".to_string(), (310.0, 730.0))].into(),
             looks: [(
                 "zstat1.nii.gz".to_string(),
                 crate::overlays::Look {

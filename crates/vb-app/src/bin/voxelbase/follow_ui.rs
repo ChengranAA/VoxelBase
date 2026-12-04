@@ -20,6 +20,8 @@ struct ViewLook {
     frame: Option<usize>,
     playing: bool,
     window: (f32, f32),
+    /// The window was set by hand: followers write W/L too (WindowLevel W5).
+    window_set: bool,
     hot: bool,
     /// Shared layers by item id, and whether each is shown.
     layers: Vec<(u32, bool)>,
@@ -67,6 +69,7 @@ impl VoxelBase {
             frame: self.fourd.as_ref().map(|f| f.frame),
             playing: self.fourd.as_ref().is_some_and(|f| f.playing),
             window: v.window,
+            window_set: v.window_set,
             hot: v.colormap == Colormap::Hot,
             layers,
             pair_own: v.pair_own.map(|o| (o.cursor, o.pan)),
@@ -102,6 +105,7 @@ impl VoxelBase {
         }
         if look.window.1 > look.window.0 {
             self.viewer.window = look.window;
+            self.viewer.window_set = look.window_set;
         }
         self.viewer.colormap = if look.hot { Colormap::Hot } else { Colormap::Gray };
         if self.viewer.pair.is_some() {

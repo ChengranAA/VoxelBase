@@ -69,6 +69,10 @@ pub struct Viewer {
     /// 1 = whole volume fits the pane.
     pub zoom: f64,
     pub window: (f32, f32),
+    /// The image's automatic window, and whether `window` was set by hand
+    /// (board WindowLevel: W/L shows only then).
+    pub window_auto: (f32, f32),
+    pub window_set: bool,
     pub colormap: Colormap,
     pub label_opacity: f32,
     pub show_labels: bool,
@@ -166,6 +170,8 @@ pub struct Viewer {
     /// The paired image's own window (board PairView 01 A): its own
     /// automatic window, not the first image's.
     pub pair_window: (f32, f32),
+    pub pair_window_auto: (f32, f32),
+    pub pair_window_set: bool,
     /// The paired pane's own crosshair and centre when it is not linked
     /// to the first image (PairView 03 A: another space).
     pub pair_own: Option<PairOwn>,
@@ -353,6 +359,8 @@ impl Viewer {
             strip: false,
             pair: None,
             pair_window: (0.0, 1.0),
+            pair_window_auto: (0.0, 1.0),
+            pair_window_set: false,
             pair_own: None,
             pair_focus: false,
             subjects: None,
@@ -363,6 +371,8 @@ impl Viewer {
             pan: center,
             zoom: 1.0,
             window,
+            window_auto: window,
+            window_set: false,
             colormap: Colormap::Gray,
             label_opacity: 0.45,
             show_labels: true,
@@ -507,9 +517,49 @@ impl Viewer {
         } else {
             auto_window(&volume)
         };
+        self.pair_window_auto = self.pair_window;
+        self.pair_window_set = false;
         self.pair = Some((name, volume));
         self.pair_own = None;
         self.pair_focus = false;
+    }
+
+    /// The window of the image (`pair` false) or the paired pane, and
+    /// whether it was set by hand.
+    pub fn window_of(&self, pair: bool) -> ((f32, f32), bool) {
+        if pair {
+            (self.pair_window, self.pair_window_set)
+        } else {
+            (self.window, self.window_set)
+        }
+    }
+
+    /// Set that window by hand (board WindowLevel 02).
+    pub fn set_window_of(&mut self, pair: bool, w: (f32, f32)) {
+        if pair {
+            (self.pair_window, self.pair_window_set) = (w, true);
+        } else {
+            (self.window, self.window_set) = (w, true);
+        }
+    }
+
+    /// Back to the automatic window.
+    pub fn auto_window_of(&mut self, pair: bool) {
+        if pair {
+            (self.pair_window, self.pair_window_set) = (self.pair_window_auto, false);
+        } else {
+            (self.window, self.window_set) = (self.window_auto, false);
+        }
+    }
+
+    /// A new automatic window for the image (a 4D frame, the mean): taken
+    /// unless one was set by hand and `keep` says to keep it.
+    pub fn new_auto_window(&mut self, auto: (f32, f32), keep: Option<(f32, f32)>) {
+        self.window_auto = auto;
+        match keep {
+            Some(w) => (self.window, self.window_set) = (w, true),
+            None => (self.window, self.window_set) = (auto, false),
+        }
     }
 
     /// Link the paired pane to the image's crosshair, or give it its own,
