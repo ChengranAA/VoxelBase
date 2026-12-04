@@ -44,6 +44,9 @@ pub struct LabelDef {
     pub info: Option<LabelInfo>,
 }
 
+/// The comment that carries locks in an ITK-SNAP table (issue #32).
+const LOCKED_TAG: &str = "VoxelBase locked:";
+
 /// Highest id a user label can have (higher ids are sequential overlays
 /// such as cortical layers).
 pub const MAX_LABEL: u16 = vb_core::SEQUENTIAL_LABEL_BASE - 1;
@@ -165,10 +168,17 @@ impl LabelTable {
 
     /// Parse an ITK-SNAP label description file:
     /// `IDX -R- -G- -B- -A-- VIS MSH "LABEL"` per line, `#` comments.
+    /// Locks ride in a comment ITK-SNAP passes over (issue #32):
+    /// `# VoxelBase locked: 3 5`.
     pub fn parse_itksnap(text: &str) -> Result<Vec<(u16, LabelInfo)>, TableError> {
         let mut out = Vec::new();
+        let mut locked: Vec<u16> = Vec::new();
         for (n, line) in text.lines().enumerate() {
             let line = line.trim();
+            if let Some(ids) = line.strip_prefix('#').map(str::trim).and_then(|c| c.strip_prefix(LOCKED_TAG)) {
+                locked.extend(ids.split_whitespace().filter_map(|t| t.parse::<u16>().ok()));
+                continue;
+            }
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
@@ -217,6 +227,9 @@ impl LabelTable {
                 },
             ));
         }
+        for (id, info) in &mut out {
+            info.locked = locked.contains(id);
+        }
         Ok(out)
     }
 
@@ -237,6 +250,10 @@ impl LabelTable {
                 i.visible as u8,
                 i.name.replace('"', "'")
             );
+        }
+        let locked: Vec<String> = self.iter().filter(|(_, i)| i.locked).map(|(id, _)| id.to_string()).collect();
+        if !locked.is_empty() {
+            s += &format!("# {LOCKED_TAG} {}\n", locked.join(" "));
         }
         s
     }
@@ -408,6 +425,14 @@ mod tests {
             });
         }
         let back = LabelTable::parse_itksnap(&t.to_itksnap()).unwrap();
+        // Issue #32: a lock survives the table written and read back.
+        let mut locked = t.clone();
+        let mut info = locked.get(back[0].0).unwrap().clone();
+        info.locked = true;
+        locked.set_initial(back[0].0, info);
+        let again = LabelTable::parse_itksnap(&locked.to_itksnap()).unwrap();
+        assert!(again[0].1.locked);
+        assert!(again.iter().skip(1).all(|(_, i)| !i.locked));
         assert_eq!(
             back.iter()
                 .map(|(id, i)| (*id, i.color, i.visible))

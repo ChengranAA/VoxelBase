@@ -113,6 +113,9 @@ pub struct NiftiHeader {
     pub affine: Affine,
     pub qform_code: i32,
     pub sform_code: i32,
+    /// The qform's own matrix, when its code is set (it may differ from
+    /// the sform's, issue #31).
+    pub qform_affine: Option<Affine>,
     /// `xyzt_units`: space in bits 0–2, time in bits 3–5 (8 s, 16 ms,
     /// 24 µs).
     pub xyzt_units: i32,
@@ -280,6 +283,9 @@ fn parse_header(r: &mut dyn Read) -> Result<NiftiHeader> {
     let pix3 = [pixdim[1].abs(), pixdim[2].abs(), pixdim[3].abs()];
     let pix3 = pix3.map(|p| if p > 0.0 { p } else { 1.0 });
 
+    let qform_affine = (qcode > 0).then(|| {
+        Affine::from_quatern(quat[0], quat[1], quat[2], [quat[3], quat[4], quat[5]], pix3, pixdim[0])
+    });
     let affine = if scode > 0 {
         let mut m = Affine::IDENTITY;
         for r in 0..3 {
@@ -311,6 +317,7 @@ fn parse_header(r: &mut dyn Read) -> Result<NiftiHeader> {
         affine,
         qform_code: qcode,
         sform_code: scode,
+        qform_affine,
         xyzt_units: units,
         intent,
         big_endian,
@@ -580,27 +587,42 @@ element!(f32, DataType::F32);
 
 /// What space a file's transforms say they are in: the NIfTI qform and
 /// sform codes (1 scanner, 2 aligned, 3 Talairach, 4 MNI, 5 template).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Forms {
     pub qform: i32,
     pub sform: i32,
+    /// The source's own qform matrix and the affine it was read with:
+    /// written on the same grid, the qform keeps its own matrix rather
+    /// than taking the sform's (issue #31).
+    pub kept: Option<(Affine, Affine)>,
 }
 
 impl Default for Forms {
     /// Nothing known: the affine is the scanner's, sform only.
     fn default() -> Forms {
-        Forms { qform: 0, sform: 1 }
+        Forms { qform: 0, sform: 1, kept: None }
     }
 }
 
 impl Forms {
+    /// The codes, and the qform's own matrix, of a header.
+    pub fn of_header(h: &NiftiHeader) -> Forms {
+        Forms {
+            qform: h.qform_code,
+            sform: h.sform_code,
+            kept: h.qform_affine.map(|q| (q, h.affine)),
+        }
+    }
+
+    /// Only the codes (two files saying the same spaces).
+    pub fn codes(&self) -> (i32, i32) {
+        (self.qform, self.sform)
+    }
+
     /// The codes of the file at `path`, when its header reads.
     pub fn of(path: impl AsRef<Path>) -> Option<Forms> {
         let h = read_header(path).ok()?;
-        Some(Forms {
-            qform: h.qform_code,
-            sform: h.sform_code,
-        })
+        Some(Forms::of_header(&h))
     }
 }
 
@@ -758,8 +780,15 @@ fn write_frames<T: NiftiElement>(
     // where it can hold the same affine.
     let scode = if forms.sform > 0 { forms.sform } else if forms.qform > 0 { forms.qform } else { 1 };
     put(&mut h, 254, &(scode as i16).to_le_bytes());
+    // The source's own qform when the grid is the one it was read on
+    // (issue #31: a scanner qform beside an MNI sform stays itself).
+    let same = |a: &Affine, b: &Affine| (0..3).all(|r| (0..4).all(|c| (a.0[r][c] - b.0[r][c]).abs() < 1e-4));
+    let qaffine = match forms.kept {
+        Some((q, read_as)) if same(&read_as, &vol.affine) => q,
+        _ => vol.affine,
+    };
     if forms.qform > 0
-        && let Some((q, off, qfac)) = quatern_of(&vol.affine)
+        && let Some((q, off, qfac)) = quatern_of(&qaffine)
     {
         put(&mut h, 252, &(forms.qform as i16).to_le_bytes());
         put(&mut h, 76, &(qfac as f32).to_le_bytes());
@@ -851,7 +880,7 @@ mod tests {
         v.affine.0[1][0] = -0.8 * sz;
         v.affine.0[1][1] = 0.8 * cz;
         let p = tmp("mni.nii");
-        write_volume_in(&p, &v, Forms { qform: 4, sform: 4 }).unwrap();
+        write_volume_in(&p, &v, Forms { qform: 4, sform: 4, kept: None }).unwrap();
         let h = read_header(&p).unwrap();
         assert_eq!((h.qform_code, h.sform_code), (4, 4));
         let mut bytes = std::fs::read(&p).unwrap();
@@ -864,12 +893,12 @@ mod tests {
             }
         }
         // Only an sform said MNI: the qform stays unset.
-        write_volume_in(&p, &v, Forms { qform: 0, sform: 4 }).unwrap();
+        write_volume_in(&p, &v, Forms { qform: 0, sform: 4, kept: None }).unwrap();
         let h = read_header(&p).unwrap();
         assert_eq!((h.qform_code, h.sform_code), (0, 4));
         // A shear has no qform: unset, not a wrong space.
         v.affine.0[0][1] += 0.3;
-        write_volume_in(&p, &v, Forms { qform: 4, sform: 4 }).unwrap();
+        write_volume_in(&p, &v, Forms { qform: 4, sform: 4, kept: None }).unwrap();
         let h = read_header(&p).unwrap();
         assert_eq!((h.qform_code, h.sform_code), (0, 4));
     }
@@ -982,5 +1011,30 @@ mod tests {
             read_frame(&p, 3),
             Err(NiftiError::FrameOutOfRange { .. })
         ));
+    }
+
+    #[test]
+    fn a_scanner_qform_beside_an_mni_sform_stays_itself() {
+        // Issue #31: the qform 12 mm off the sform, codes 1 and 4.
+        let p = tmp("qs.nii");
+        let v = Volume::filled(Dims([4, 4, 4]), Affine::from_spacing([2.0; 3]), 1.0f32);
+        let mut q = v.affine;
+        q.0[0][3] += 12.0;
+        let forms = Forms { qform: 1, sform: 4, kept: Some((q, v.affine)) };
+        write_volume_in(&p, &v, forms).unwrap();
+        let h = read_header(&p).unwrap();
+        assert_eq!((h.qform_code, h.sform_code), (1, 4));
+        assert!((h.affine.0[0][3] - v.affine.0[0][3]).abs() < 1e-4, "sform as it was");
+        assert!((h.qform_affine.unwrap().0[0][3] - q.0[0][3]).abs() < 1e-4, "qform keeps its 12 mm");
+        // Read back, its forms carry the qform on.
+        let again = Forms::of(&p).unwrap();
+        assert!((again.kept.unwrap().0.0[0][3] - q.0[0][3]).abs() < 1e-4);
+        // Another grid: the qform takes the new affine, not the old one.
+        let mut moved = v.clone();
+        moved.affine.0[1][3] += 5.0;
+        write_volume_in(&p, &moved, forms).unwrap();
+        let h = read_header(&p).unwrap();
+        assert!((h.qform_affine.unwrap().0[1][3] - moved.affine.0[1][3]).abs() < 1e-4);
+        std::fs::remove_file(&p).ok();
     }
 }

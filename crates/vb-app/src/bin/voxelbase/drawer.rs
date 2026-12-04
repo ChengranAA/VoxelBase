@@ -37,11 +37,25 @@ pub(crate) struct Drawer {
     pub page: Option<Page>,
     /// GRID size: 1, 3 or 5.
     pub n: usize,
-    grid: Option<(Voxel, usize, GridCourses)>,
+    grid: Option<(Voxel, usize, vb_render::Plane, GridCourses)>,
     trace: Option<(Voxel, TraceFit)>,
     carpet: Option<Arc<Carpet>>,
     carpet_job: Option<Receiver<Carpet>>,
 }
+
+/// The voxel axes one GRID cell right and down step along, as the plane
+/// is drawn (issues #29, #30).
+fn grid_axes(plane: vb_render::Plane, affine: &vb_core::Affine) -> timecourse::GridAxes {
+    let view = vb_render::View::orthogonal(plane, [0.0; 3], 1.0, 1, 1);
+    timecourse::grid_axes(affine, view.u, view.v)
+}
+
+/// CARPET's rows share one time axis (issue #28): each row is a label
+/// column, the plot, then an end column, all the same widths, so a frame's
+/// carpet column, FD dot and DVARS dot sit at one x.
+const ROW_LABEL_W: f32 = 40.0;
+const ROW_END_W: f32 = 56.0;
+const ROW_GAP: f32 = 8.0;
 
 fn rgb(c: u32) -> gpui::Rgba {
     gpui::rgb(c)
@@ -62,17 +76,15 @@ impl VoxelBase {
             d.n = 3;
         }
         match page {
-            Page::Grid if d.grid.as_ref().is_none_or(|(c, n, _)| *c != v || *n != d.n) => {
-                let axes = match plane {
-                    vb_render::Plane::Axial => (0, 1),
-                    vb_render::Plane::Coronal => (0, 2),
-                    vb_render::Plane::Sagittal => (1, 2),
-                };
+            // Keyed by the plane too (issue #29): another plane, other
+            // neighbours.
+            Page::Grid if d.grid.as_ref().is_none_or(|(c, n, p, _)| *c != v || *n != d.n || *p != plane) => {
+                let axes = grid_axes(plane, &f.series.affine);
                 let cells = timecourse::grid_voxels(v, axes, d.n, dims)
                     .into_iter()
                     .map(|c| c.and_then(|c| f.series.time_course(c).ok()))
                     .collect();
-                d.grid = Some((v, d.n, Arc::new(cells)));
+                d.grid = Some((v, d.n, plane, Arc::new(cells)));
             }
             Page::Trace if d.trace.as_ref().is_none_or(|(c, _)| *c != v) => {
                 if let Ok(tc) = f.series.time_course(v) {
@@ -280,7 +292,11 @@ impl VoxelBase {
             head.child(first.child(second.flex_1()))
         };
         let body = match page {
-            Page::Grid => self.drawer_grid(cx),
+            Page::Grid => {
+                // The room under the head: every row fits in it (#27).
+                let room = r.h as f32 / s - if narrow { 80.0 } else { 40.0 } - 20.0;
+                self.drawer_grid(room, cx)
+            }
             Page::Trace => self.drawer_trace(cx),
             Page::Carpet => self.drawer_carpet(cx),
         };
@@ -302,21 +318,28 @@ impl VoxelBase {
         )
     }
 
-    fn drawer_grid(&self, cx: &mut Context<Self>) -> Div {
+    fn drawer_grid(&self, room: f32, cx: &mut Context<Self>) -> Div {
         let f = self.fourd.as_ref().unwrap();
-        let Some((center, k, cells)) = f.drawer.grid.clone() else {
+        // The voxels the courses were read for: drawn and clicked alike.
+        let Some((center, k, plane, cells)) = f.drawer.grid.clone() else {
             return div();
         };
-        let plane = self.viewer.active_plane;
-        let axes = match plane {
-            vb_render::Plane::Axial => (0, 1),
-            vb_render::Plane::Coronal => (0, 2),
-            vb_render::Plane::Sagittal => (1, 2),
-        };
+        let axes = grid_axes(plane, &f.series.affine);
         let voxels = timecourse::grid_voxels(center, axes, k, f.series.dims.0);
         let frame = f.frame;
         let n = f.series.frames;
-        let mut grid = div().p(px(10.0)).grid().grid_cols(k as u16).gap(px(4.0));
+        // Rows share the height (issue #27: a short window kept the last
+        // rows below the drawer); a short cell drops its label for the
+        // course.
+        let cell_h = (room - 4.0 * (k as f32 - 1.0)) / k as f32;
+        let short = cell_h < 34.0;
+        let mut grid = div()
+            .p(px(10.0))
+            .size_full()
+            .grid()
+            .grid_cols(k as u16)
+            .grid_rows(k as u16)
+            .gap(px(4.0));
         let half = (k as i32 - 1) / 2;
         for (i, (tc, v)) in cells.iter().zip(voxels).enumerate() {
             let (di, dj) = (i as i32 % k as i32 - half, i as i32 / k as i32 - half);
@@ -345,20 +368,28 @@ impl VoxelBase {
             grid = grid.child(
                 ui::hit(SharedId(format!("grid-{i}")))
                     .relative()
-                    .min_h(px(30.0))
+                    .min_h_0()
                     .rounded(px(4.0))
                     .border_1()
                     .border_color(if centre { line(0.5) } else { line(0.08) })
                     .when(centre, |d| d.bg(c(SURFACE)))
                     .cursor_pointer()
-                    .child(div().absolute().inset(px(4.0)).bottom(px(14.0)).child(plot))
                     .child(
-                        ui::mono(label, 9.0)
+                        div()
                             .absolute()
-                            .left(px(5.0))
-                            .bottom(px(2.0))
-                            .text_color(c(TEXT_4)),
+                            .inset(px(if short { 2.0 } else { 4.0 }))
+                            .bottom(px(if short { 2.0 } else { 14.0 }))
+                            .child(plot),
                     )
+                    .when(!short, |d| {
+                        d.child(
+                            ui::mono(label, 9.0)
+                                .absolute()
+                                .left(px(5.0))
+                                .bottom(px(2.0))
+                                .text_color(c(TEXT_4)),
+                        )
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if let Some(v) = v {
                             let w = this.viewer.image.affine().apply(v.map(|x| x as f64));
@@ -473,17 +504,27 @@ impl VoxelBase {
             .gap(px(8.0))
             .child(legend)
             .child(
-                ui::hit("drawer-trace-plot")
+                // On the FD row's axis (issue #28).
+                div()
                     .flex_1()
                     .min_h(px(60.0))
-                    .cursor_pointer()
-                    .child(plot)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                            this.drawer_pick_frame(&lay, e.position, cx)
-                        }),
-                    ),
+                    .flex()
+                    .gap(px(ROW_GAP))
+                    .child(div().w(px(ROW_LABEL_W)).flex_none())
+                    .child(
+                        ui::hit("drawer-trace-plot")
+                            .flex_1()
+                            .min_w_0()
+                            .cursor_pointer()
+                            .child(plot)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                    this.drawer_pick_frame(&lay, e.position, cx)
+                                }),
+                            ),
+                    )
+                    .child(div().w(px(ROW_END_W)).flex_none()),
             )
             .children(self.fd_row())
     }
@@ -542,10 +583,11 @@ impl VoxelBase {
                         ));
                     }
                 }
-                // The frame shown: a red line (the one accent).
+                // The frame shown: a red line (the one accent), through
+                // the middle of its column, as its FD dot is.
                 window.paint_quad(gpui::fill(
                     gpui::Bounds::new(
-                        bounds.origin + gpui::point(px(frame as f32 * cw), px(0.0)),
+                        bounds.origin + gpui::point(px((frame as f32 + 0.5) * cw - 0.5), px(0.0)),
                         gpui::size(px(1.0), bounds.size.height),
                     ),
                     c(LIVE),
@@ -573,17 +615,26 @@ impl VoxelBase {
                     .flex_col()
                     .gap(px(6.0))
                     .child(
-                        ui::hit("drawer-carpet-plot")
+                        div()
                             .flex_1()
                             .min_h(px(40.0))
-                            .cursor_pointer()
-                            .child(plot)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                                    this.drawer_pick_frame(&lay, e.position, cx)
-                                }),
-                            ),
+                            .flex()
+                            .gap(px(ROW_GAP))
+                            .child(div().w(px(ROW_LABEL_W)).flex_none())
+                            .child(
+                                ui::hit("drawer-carpet-plot")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .cursor_pointer()
+                                    .child(plot)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                                            this.drawer_pick_frame(&lay, e.position, cx)
+                                        }),
+                                    ),
+                            )
+                            .child(div().w(px(ROW_END_W)).flex_none()),
                     )
                     .children(self.fd_row())
                     .child(
@@ -592,9 +643,10 @@ impl VoxelBase {
                             .flex_none()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
-                            .child(ui::mono("dvars", 9.0).w(px(40.0)).text_color(c(TEXT_4)))
-                            .child(div().flex_1().h_full().child(dv_plot)),
+                            .gap(px(ROW_GAP))
+                            .child(ui::mono("dvars", 9.0).w(px(ROW_LABEL_W)).flex_none().text_color(c(TEXT_4)))
+                            .child(div().flex_1().min_w_0().h_full().child(dv_plot))
+                            .child(div().w(px(ROW_END_W)).flex_none()),
                     ),
             )
     }
@@ -642,11 +694,19 @@ impl VoxelBase {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .child(ui::mono("fd", 9.0).w(px(40.0)).text_color(c(TEXT_4)))
-                .child(div().flex_1().h_full().child(row))
-                // Where the FD came from (board FDSource F1).
-                .child(ui::mono(word, 9.0).flex_none().text_color(c(TEXT_4))),
+                .gap(px(ROW_GAP))
+                .child(ui::mono("fd", 9.0).w(px(ROW_LABEL_W)).flex_none().text_color(c(TEXT_4)))
+                .child(div().flex_1().min_w_0().h_full().child(row))
+                // Where the FD came from (board FDSource F1), in the end
+                // column every row keeps, so the axis stays one.
+                .child(
+                    ui::mono(word, 9.0)
+                        .w(px(ROW_END_W))
+                        .flex_none()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_color(c(TEXT_4)),
+                ),
         )
     }
 
@@ -660,16 +720,15 @@ impl VoxelBase {
         let Some(f) = &self.fourd else { return };
         let s = self.scale as f32;
         let r = layout.timeline;
-        // The plots span the drawer less its side padding (and the carpet's
-        // names column).
+        // The plots span the drawer less its side padding, the rows' label
+        // and end columns (and the carpet's names column).
+        // Both keep the rows' label and end columns (issue #28).
         let left = r.x as f32 / s
             + 14.0
-            + if f.drawer.page == Some(Page::Carpet) {
-                74.0
-            } else {
-                0.0
-            };
-        let right = (r.x + r.w) as f32 / s - 14.0;
+            + if f.drawer.page == Some(Page::Carpet) { 74.0 } else { 0.0 }
+            + ROW_LABEL_W
+            + ROW_GAP;
+        let right = (r.x + r.w) as f32 / s - 14.0 - ROW_GAP - ROW_END_W;
         let k = ((f32::from(pos.x) - left) / (right - left).max(1.0)).clamp(0.0, 0.999);
         let t = (k * f.series.frames as f32) as usize;
         self.fourd_set_frame(t);

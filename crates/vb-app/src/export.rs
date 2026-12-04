@@ -135,10 +135,7 @@ pub fn export(
             if n > 1 {
                 tr = Some(secs);
             }
-            let forms = vb_core::nifti::Forms {
-                qform: h.qform_code,
-                sform: h.sform_code,
-            };
+            let forms = vb_core::nifti::Forms::of_header(&h);
             write(&out, &frames, secs.max(f64::MIN_POSITIVE), forms)?;
         }
     }
@@ -323,7 +320,7 @@ mod tests {
         let (img, _) = vb_core::synthetic::mp2rage_phantom();
         let src = dir.join("T1w.nii.gz");
         // An MNI file (issue #17): the export says MNI too.
-        let mni = vb_core::nifti::Forms { qform: 4, sform: 4 };
+        let mni = vb_core::nifti::Forms { qform: 4, sform: 4, kept: None };
         vb_core::nifti::write_volume_in(&src, &img, mni).unwrap();
         let before = std::fs::read(&src).unwrap();
         let ws = Workspace::scan(&dir);
@@ -333,8 +330,8 @@ mod tests {
         let zst = export(&ws, 0, Format::Zstd, |_| {}).unwrap();
         assert_eq!(zst, dir.join("T1w.nii.zst"));
         assert_eq!(vb_core::nifti::read_volume(&zst).unwrap().data, img.data);
-        assert_eq!(vb_core::nifti::Forms::of(&zst), Some(mni));
-        assert_eq!(vb_core::nifti::Forms::of(&out), Some(mni));
+        assert_eq!(vb_core::nifti::Forms::of(&zst).map(|f| f.codes()), Some(mni.codes()));
+        assert_eq!(vb_core::nifti::Forms::of(&out).map(|f| f.codes()), Some(mni.codes()));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

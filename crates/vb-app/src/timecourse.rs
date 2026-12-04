@@ -12,17 +12,18 @@ use crate::series::Series;
 /// (`axes` are the two voxel axes of the plane). Outside the grid: None.
 pub fn grid_voxels(
     center: Voxel,
-    axes: (usize, usize),
+    axes: GridAxes,
     n: usize,
     dims: [u32; 3],
 ) -> Vec<Option<Voxel>> {
     let half = (n as i64 - 1) / 2;
     let mut out = Vec::with_capacity(n * n);
+    let ((a, sa), (b, sb)) = axes;
     for j in -half..=half {
         for i in -half..=half {
             let mut v = center.map(|x| x as i64);
-            v[axes.0] += i;
-            v[axes.1] += j;
+            v[a] += i * sa;
+            v[b] += j * sb;
             out.push(
                 (0..3)
                     .all(|a| v[a] >= 0 && v[a] < dims[a] as i64)
@@ -31,6 +32,33 @@ pub fn grid_voxels(
         }
     }
     out
+}
+
+/// The voxel axes, each with its sign, that step one cell right and one
+/// cell down on screen.
+pub type GridAxes = ((usize, i64), (usize, i64));
+
+/// Which voxel axes run along the screen's right (`u`) and down (`v`)
+/// directions (world mm) for an image with `affine`, whatever order its
+/// axes are stored in (issue #30): for each, the axis whose direction is
+/// nearest, the second never the first.
+pub fn grid_axes(affine: &vb_core::Affine, u: [f64; 3], v: [f64; 3]) -> GridAxes {
+    let m = &affine.0;
+    let along = |a: usize, d: [f64; 3]| {
+        let col = [m[0][a], m[1][a], m[2][a]];
+        let l = (col[0] * col[0] + col[1] * col[1] + col[2] * col[2]).sqrt().max(f64::MIN_POSITIVE);
+        (col[0] * d[0] + col[1] * d[1] + col[2] * d[2]) / l
+    };
+    let best = |d: [f64; 3], not: Option<usize>| {
+        (0..3)
+            .filter(|a| Some(*a) != not)
+            .map(|a| (a, along(a, d)))
+            .max_by(|x, y| x.1.abs().total_cmp(&y.1.abs()))
+            .map(|(a, c)| (a, if c < 0.0 { -1 } else { 1 }))
+            .unwrap_or((0, 1))
+    };
+    let first = best(u, None);
+    (first, best(v, Some(first.0)))
 }
 
 /// SPM's canonical double-gamma haemodynamic response sampled every `tr`
@@ -278,7 +306,7 @@ mod tests {
 
     #[test]
     fn grid_voxels_stay_inside() {
-        let g = grid_voxels([0, 5, 5], (0, 1), 3, [10, 10, 10]);
+        let g = grid_voxels([0, 5, 5], ((0, 1), (1, 1)), 3, [10, 10, 10]);
         assert_eq!(g.len(), 9);
         assert_eq!(g[0], None); // x = −1
         assert_eq!(g[4], Some([0, 5, 5]));
@@ -316,5 +344,21 @@ mod tests {
         assert!((r.data[1] + 1.0).abs() < 1e-4);
         assert!(r.data[2].abs() < 0.5);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn grid_axes_follow_the_image_not_its_storage_order() {
+        // Issue #30: the same image stored (x, y, z) and (x, z, y).
+        let plain = vb_core::Affine::from_spacing([3.0, 3.0, 4.0]);
+        let mut swapped = plain;
+        for r in 0..4 {
+            swapped.0[r].swap(1, 2);
+        }
+        // Axial: right is +x, down is −y.
+        let (u, v) = ([1.0, 0.0, 0.0], [0.0, -1.0, 0.0]);
+        assert_eq!(grid_axes(&plain, u, v), ((0, 1), (1, -1)));
+        assert_eq!(grid_axes(&swapped, u, v), ((0, 1), (2, -1)));
+        // Coronal: down is −z.
+        assert_eq!(grid_axes(&plain, u, [0.0, 0.0, -1.0]), ((0, 1), (2, -1)));
     }
 }
