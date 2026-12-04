@@ -1436,3 +1436,16 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - `interface.json` 多了 `collab`（默认 false，升级后也是关）。工作区菜单“计算”下面一段“协作 · 启用 / 停用”（`collab_switch.rs`），停用先出确认卡（正在分享时多一句“会先结束分享”），“停用并删除”后：结束分享 / 离开 / 断开服务器的会话，停掉 NEARBY，关 04 页，`vb_app::forget_collaboration` 删钥匙串那一项（`DeviceKey::forget`，`$VOXELBASE_CONFIG` 时只删文件）、`device.key`、`servers.json`、`devices.json`、`share-cache.json`。升级本身不删已有钥匙。
   - 关着时（`collab_on()` = 开关开，或已经在会话里，例如命令行 `--join`）：没有 COLLAB 页签、Glyph、起始页 NEARBY、紧凑读数里的协作行；`listen_nearby` 不起。⌘K 里本来就没有分享 / 加入，“下一处冲突”“记录”留着。命令行 `--join` 照常能用（脚本和测试）。
   - 测试：`DeviceKey::forget`（vb-sync）、`tests/collab_off.rs`（删干净、别的设置留着、再用是新钥匙）。gui / pixels / ui_lint 的设置目录里写 `"collab": true`，原来的截图和 lint 不变；没加“关着”的 lint 用例。没在 App 里点过。
+
+### 7.55 3D 性能（2026-12-04，用户：“我们后面应该优化 3D 的性能”；还没开始，没画板）
+
+起因：问到“我们现在 120hz 渲染吗”。GPUI（zed 仓库，bbe8099）在 macOS 14+ 按窗口的 `CADisplayLink` 出帧，上限是屏幕的 `maximumFramesPerSecond`（ProMotion 120）；我们没有限帧，只在有变化或动画时出帧；后台 / 低电量约 30 fps，过热约 60 fps（`WindowOptions` 默认）。大的 3D 窗格多半跑不满 8.3 ms 一帧。
+
+- 已知的帧时间去向（§7.41 bench）：小网格时光栅化不是瓶颈，时间在读回（颜色、深度、标签各约 3 MB）、算坐标、CPU 叠加（十字线、刀把手、标记、笔记、`paint_faces` 切面）、RGBA→BGRA、每帧新建 `RenderImage` 再由 GPUI 上传；而且都在界面线程上同步做。
+- 可选方向（待量后画板给用户挑）：
+  - 先量：用 `frames::note` 和 `surface_render_time` 把一帧拆成渲染 / 读回 / 叠加 / 换色 / 上传，在 ProMotion 屏和大窗格下量。
+  - 少读：标签和深度改成按需读一个像素（原 04 A），转动时只读颜色；着色器直接出 BGRA。
+  - 叠加和切面贴图挪进着色器，不在读回的帧上画。
+  - 异步：渲染和读回放到后台，界面线程只换图，慢了就显示上一帧（不阻塞输入）。
+  - 不做：macOS 专用的直接显示（`NativeView` + `CAMetalLayer`，不读回）。用户 2026-12-04：“我不想对 mac 多做一层适配”。只走各平台共用的路。
+- 规矩照旧：CPU 版是后备和测试参考，显卡图和 CPU 图差 ≤ 2/255；界面不加东西。
