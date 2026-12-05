@@ -94,6 +94,9 @@ fn sample(c: vec3<f32>, vox0: vec3<u32>) -> f32 {
         let b = q / BRICK;
         let g = p.lgrid[l];
         let entry = page[g.w + b.x + g.x * (b.y + g.y * b.z)];
+        if entry == 0xFFFFFFFFu {
+            return 0.0; // known all zero: no slot
+        }
         if entry != 0u {
             let o = q % BRICK;
             return pool[(entry - 1u) * BRICK_VOXELS + o.x + BRICK * (o.y + BRICK * o.z)];

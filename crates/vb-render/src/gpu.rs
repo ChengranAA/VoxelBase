@@ -2,6 +2,9 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use rayon::prelude::*;
 use std::time::{Duration, Instant};
 
 use wgpu::util::DeviceExt;
@@ -13,7 +16,7 @@ use vb_core::{
 
 use crate::image::Image;
 use crate::shade::{MAX_LEVELS, Params};
-use crate::streamer::{BrickKey, Streamer};
+use crate::streamer::{Arrival, BrickKey, Streamer};
 use crate::view::View;
 
 #[derive(Debug, thiserror::Error)]
@@ -80,6 +83,56 @@ pub const DEFAULT_POOL_BYTES: u64 = 512 << 20;
 /// it does not wait.
 const UPLOAD_BUDGET: Duration = Duration::from_millis(4);
 
+/// Page-table entry of a brick known to be all zero: it takes no slot and
+/// the shader reads it as 0.
+const EMPTY: u32 = u32::MAX;
+
+/// Bricks one staging buffer carries (8 MiB), and how many staging buffers
+/// there may be at once (32 MiB): uploads go through buffers the CPU writes
+/// directly (on several threads), copied into the pool on the GPU, at a
+/// fraction of the cost of one `write_buffer` per brick. A buffer comes
+/// back as soon as its copy is done, often within the same frame.
+const STAGE_BRICKS: usize = 64;
+const MAX_STAGES: usize = 4;
+
+/// Staging buffers: mapped and ready to fill, or on their way back
+/// (copied out on the GPU, being mapped again).
+#[derive(Default)]
+struct Stages {
+    ready: Vec<wgpu::Buffer>,
+    busy: Vec<(wgpu::Buffer, Arc<AtomicBool>)>,
+}
+
+/// What a frame's views need, in the order to fetch it.
+#[derive(Default)]
+struct Plan {
+    /// The geometry it was made for (sizes, centres, axes, zoom, colormap).
+    for_views: Vec<[f64; 14]>,
+    order: Vec<BrickKey>,
+    set: HashSet<BrickKey>,
+}
+
+fn geometry(v: &View) -> [f64; 14] {
+    let c = v.crosshair.unwrap_or(v.center);
+    [
+        v.width as f64,
+        v.height as f64,
+        v.center[0],
+        v.center[1],
+        v.center[2],
+        v.u[0],
+        v.u[1],
+        v.u[2],
+        v.v[0],
+        v.v[1],
+        v.v[2],
+        v.mm_per_pixel,
+        if v.colormap == crate::Colormap::Rgb { 1.0 } else { 0.0 },
+        // The focus moves the order, not the set: kept coarse.
+        (c[0] + c[1] + c[2]).round(),
+    ]
+}
+
 /// Result of [`SliceRenderer::prepare`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Residency {
@@ -130,7 +183,10 @@ pub struct SliceRenderer {
     /// more bricks than the pool holds (set by [`SliceRenderer::prepare`]).
     bias: u32,
     /// Bricks that arrived after a frame's upload budget ran out.
-    backlog: Vec<(BrickKey, Arc<[f32]>)>,
+    backlog: Vec<Arrival>,
+    plan: Plan,
+    stages: Stages,
+    stage_count: usize,
     labels: Option<LabelPool>,
     dummy: wgpu::Buffer,
     palette: wgpu::Buffer,
@@ -256,6 +312,9 @@ impl SliceRenderer {
             frame: 0,
             bias: 0,
             backlog: Vec::new(),
+            plan: Plan::default(),
+            stages: Stages::default(),
+            stage_count: 0,
             labels: None,
             dummy,
             palette,
@@ -291,11 +350,15 @@ impl SliceRenderer {
     /// than one screen pixel, so zoomed-out views read far fewer bricks;
     /// coarser still while the views would not fit in the pool.
     pub fn level_for(&self, view: &View) -> u32 {
+        self.level_at(view, self.bias)
+    }
+
+    fn level_at(&self, view: &View, bias: u32) -> u32 {
         // Packed colours do not average: always the finest level.
         if view.colormap == crate::Colormap::Rgb {
             return 0;
         }
-        (self.zoom_level(view) + self.bias).min(self.level_count() - 1)
+        (self.zoom_level(view) + bias).min(self.level_count() - 1)
     }
 
     /// [`SliceRenderer::level_for`] from the zoom alone.
@@ -335,48 +398,93 @@ impl SliceRenderer {
     /// row is a few runs found by galloping, and runs of equal rows are
     /// skipped the same way.
     pub fn needed_bricks(&self, view: &View, level: u32) -> BTreeSet<BrickCoord> {
-        let p = self.params(view, level);
-        type Key = ([i8; 3], Option<BrickCoord>);
-        let key = |x: u32, y: u32| -> Key {
-            let c = p.pixel_voxel(x, y);
-            match p.inside(c) {
-                Some(v0) => ([0; 3], Some(BrickCoord::of(p.level_voxel(c, v0, level)))),
-                None => (p.side(c), None),
-            }
-        };
-        // The last index in `from..n` where `same` still holds, given it
-        // holds at `from` and is true on a prefix.
-        let gallop = |from: u32, n: u32, same: &dyn Fn(u32) -> bool| -> u32 {
-            let (mut lo, mut step) = (from, 1u32);
-            while lo + step < n && same(lo + step) {
-                lo += step;
-                step *= 2;
-            }
-            let mut hi = (lo + step).min(n);
-            while hi - lo > 1 {
-                let mid = lo + (hi - lo) / 2;
-                if same(mid) { lo = mid } else { hi = mid }
-            }
-            lo
-        };
-        let row = |y: u32| -> Vec<(u32, Key)> {
-            let mut runs = Vec::new();
-            let mut x = 0;
-            while x < view.width {
-                let k = key(x, y);
-                runs.push((x, k));
-                x = gallop(x, view.width, &|i| key(i, y) == k) + 1;
-            }
-            runs
-        };
-        let mut out = BTreeSet::new();
-        let mut y = 0;
-        while y < view.height {
-            let runs = row(y);
-            out.extend(runs.iter().filter_map(|(_, k)| k.1));
-            y = gallop(y, view.height, &|j| row(j) == runs) + 1;
+        self.needed(view, level).into_keys().collect()
+    }
+
+    /// [`SliceRenderer::needed_bricks`], each with its squared distance in
+    /// pixels from the view's crosshair (or centre): what to fetch first.
+    fn needed(&self, view: &View, level: u32) -> HashMap<BrickCoord, f32> {
+        needed_with(&self.params(view, level), view, level)
+    }
+
+    /// Every brick `views` want at `bias` levels coarser than their zoom,
+    /// in fetch order, nearest the crosshair first. With `guards`, first
+    /// the two levels above each view's (a quarter and a sixteenth as many
+    /// bricks, and as the crosshair moves they change half and a quarter
+    /// as often), so a slice never waits long with only the coarsest level
+    /// to show.
+    fn plan_at(&self, views: &[View], bias: u32, guards: bool) -> Vec<BrickKey> {
+        let top = self.level_count() - 1;
+        let jobs: Vec<(usize, u32, u32)> = views
+            .iter()
+            .enumerate()
+            .flat_map(|(i, v)| {
+                let l = self.level_at(v, bias);
+                let mut levels = vec![(0, (l + 2).min(top)), (1, (l + 1).min(top)), (2, l)];
+                levels.retain(|&(r, k)| (k < top || l == top) && (guards || r == 2));
+                levels.dedup_by_key(|x| x.1);
+                levels.into_iter().map(move |(rank, k)| (i, rank, k))
+            })
+            .collect();
+        let jobs: Vec<(Params, usize, u32, u32)> = jobs
+            .into_iter()
+            .map(|(i, rank, l)| (self.params(&views[i], l), i, rank, l))
+            .collect();
+        let mut all: Vec<(u32, f32, BrickKey)> = jobs
+            .par_iter()
+            .flat_map_iter(|(p, i, rank, l)| {
+                let (rank, l) = (*rank, *l);
+                needed_with(p, &views[*i], l)
+                    .into_iter()
+                    .map(move |(c, d)| (rank, d, (l, c)))
+            })
+            .collect();
+        all.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap());
+        let mut seen = HashSet::with_capacity(all.len());
+        all.into_iter()
+            .map(|x| x.2)
+            .filter(|k| seen.insert(*k))
+            .collect()
+    }
+
+    /// Plan for `views` (kept while they do not move). The bias goes up
+    /// as soon as the views would not fit in the pool, but down only with
+    /// a little room to spare, so views at the edge of fitting do not flip
+    /// between two levels and reload everything each time. The guard
+    /// levels come along when they fit too. Returns whether the plan
+    /// changed.
+    fn replan(&mut self, views: &[View]) -> bool {
+        let geo: Vec<[f64; 14]> = views.iter().map(geometry).collect();
+        if geo == self.plan.for_views {
+            return false;
         }
-        out
+        let room = self.slots.len() - self.pinned.len();
+        let max_bias = self.level_count() - 1;
+        let mut b = self.bias.min(max_bias);
+        let mut order = self.plan_at(views, b, false);
+        while order.len() > room && b < max_bias {
+            b += 1;
+            order = self.plan_at(views, b, false);
+        }
+        while b > 0 && order.len() * 3 < room {
+            let finer = self.plan_at(views, b - 1, false);
+            if finer.len() > room - room / 16 {
+                break;
+            }
+            b -= 1;
+            order = finer;
+        }
+        let guarded = self.plan_at(views, b, true);
+        if guarded.len() <= room {
+            order = guarded;
+        }
+        self.bias = b;
+        self.plan = Plan {
+            for_views: geo,
+            set: order.iter().copied().collect(),
+            order,
+        };
+        true
     }
 
     /// Slots a new brick may go to, the best last: empty ones, then those
@@ -397,26 +505,14 @@ impl SliceRenderer {
     /// until everything is resident or `timeout` passes.
     pub fn prepare(&mut self, views: &[View], wait: Option<Duration>) -> Residency {
         self.frame += 1;
-        // The finest levels whose bricks all fit in the pool at once (more
-        // would evict each other every frame and never finish).
-        let room = self.slots.len() - self.pinned.len();
-        self.bias = 0;
-        let wanted = loop {
-            let mut wanted: Vec<BrickKey> = Vec::new();
-            for v in views {
-                let l = self.level_for(v);
-                wanted.extend(self.needed_bricks(v, l).into_iter().map(|c| (l, c)));
-            }
-            let mut seen = HashSet::new();
-            wanted.retain(|k| seen.insert(*k));
-            let coarsest = views.iter().all(|v| self.level_for(v) + 1 >= self.level_count());
-            if wanted.len() <= room || coarsest {
-                break wanted;
-            }
-            self.bias += 1;
-        };
-        for k in &wanted {
-            if let Some(&s) = self.resident.get(k) {
+        // Staging buffers whose copies are done come back mapped.
+        let _ = self.ctx.device.poll(wgpu::PollType::Poll);
+        self.reclaim_stages();
+        let mut ask = self.replan(views);
+        for k in &self.plan.order {
+            if let Some(&s) = self.resident.get(k)
+                && s != EMPTY
+            {
                 self.slots[s as usize].last_used = self.frame;
             }
         }
@@ -424,16 +520,11 @@ impl SliceRenderer {
         let deadline = wait.map(|d| Instant::now() + d);
         // Without waiting, uploads stop after a few milliseconds so a burst
         // of arrivals does not hold up the frame; the rest go next frame.
-        let budget = Instant::now() + UPLOAD_BUDGET;
+        let budget = wait.is_none().then(|| Instant::now() + UPLOAD_BUDGET);
+        let mut first = true;
         loop {
-            let missing: Vec<BrickKey> = wanted
-                .iter()
-                .copied()
-                .filter(|k| !self.resident.contains_key(k))
-                .collect();
-            self.streamer.request(missing.iter().copied());
             let arrived = match deadline {
-                Some(t) if !missing.is_empty() => {
+                Some(t) if !first => {
                     let left = t.saturating_duration_since(Instant::now());
                     if left.is_zero() {
                         Vec::new()
@@ -443,38 +534,41 @@ impl SliceRenderer {
                 }
                 _ => self.streamer.poll(),
             };
-            let mut arrived = std::mem::take(&mut self.backlog).into_iter().chain(arrived);
-            let wanted_now: HashSet<BrickKey> = missing.iter().copied().collect();
-            let mut victims = self.victims();
-            while let Some((key, data)) = arrived.next() {
-                if wait.is_none() && Instant::now() >= budget {
-                    self.backlog.push((key, data));
-                    self.backlog.extend(arrived);
-                    break;
-                }
-                if self.resident.contains_key(&key) {
-                    continue;
-                }
-                // Keep bricks the current views want; drop stale arrivals if the pool is tight.
-                if self.upload(key, &data, &mut victims) {
-                    uploaded += 1;
-                    if !wanted_now.contains(&key) {
-                        // Stale arrival: keep it, but let wanted bricks evict it.
-                        let s = self.resident[&key];
-                        self.slots[s as usize].last_used = self.frame - 1;
-                    }
-                }
+            first = false;
+            let _ = self.ctx.device.poll(wgpu::PollType::Poll);
+            self.reclaim_stages();
+            let mut arrived: Vec<Arrival> = std::mem::take(&mut self.backlog)
+                .into_iter()
+                .chain(arrived)
+                .collect();
+            // What the views want now before anything they wanted before.
+            arrived.sort_by_key(|(k, _)| !self.plan.set.contains(k));
+            uploaded += self.take(arrived, budget);
+            let missing: Vec<BrickKey> = {
+                let queued: HashSet<BrickKey> = self.backlog.iter().map(|a| a.0).collect();
+                self.plan
+                    .order
+                    .iter()
+                    .copied()
+                    .filter(|k| !self.resident.contains_key(k) && !queued.contains(k))
+                    .collect()
+            };
+            // The loader keeps its queue while the views stand still; it is
+            // replaced when they move (or topped up when it ran dry).
+            if ask || (!missing.is_empty() && !self.streamer.busy()) {
+                self.streamer.request(missing.iter().copied());
+                ask = false;
             }
-            let still = wanted
-                .iter()
-                .filter(|k| !self.resident.contains_key(k))
-                .count();
+            let still = missing.len() + self.backlog.len();
             let timed_out = deadline.is_none_or(|t| Instant::now() >= t);
             if still == 0 || timed_out {
-                if still == 0 {
-                    self.streamer.request([]); // nothing left to fetch for these views
-                }
                 self.flush_pages();
+                let still = self
+                    .plan
+                    .order
+                    .iter()
+                    .filter(|k| !self.resident.contains_key(k))
+                    .count();
                 return Residency {
                     missing: still,
                     uploaded,
@@ -483,27 +577,169 @@ impl SliceRenderer {
         }
     }
 
-    /// Put a brick in the best of `victims` (from [`SliceRenderer::victims`]):
-    /// a free or least-recently-used slot that the current frame does not
-    /// need. Returns false if every slot is in use.
-    fn upload(&mut self, key: BrickKey, data: &[f32], victims: &mut Vec<usize>) -> bool {
-        let Some(i) = victims.pop() else { return false };
+    /// Put arrived bricks on the GPU until `budget` (if any) runs out; the
+    /// rest wait in the backlog, unless the views no longer want them.
+    /// Returns how many went up.
+    fn take(&mut self, arrived: Vec<Arrival>, budget: Option<Instant>) -> usize {
+        let mut victims: Option<Vec<usize>> = None;
+        let mut uploaded = 0;
+        let mut it = arrived.into_iter().peekable();
+        while it.peek().is_some() {
+            let over = budget.is_some_and(|t| Instant::now() >= t);
+            let buf = if over { None } else { self.next_stage(budget.is_none()) };
+            let Some(buf) = buf else {
+                // Out of time or staging room: keep what is still wanted.
+                let set = &self.plan.set;
+                self.backlog.extend(it.filter(|(k, _)| set.contains(k)));
+                break;
+            };
+            let mut batch: Vec<(Arc<[f32]>, usize)> = Vec::with_capacity(STAGE_BRICKS);
+            let mut full = false;
+            while batch.len() < STAGE_BRICKS {
+                let Some((key, data)) = it.next() else { break };
+                if self.resident.contains_key(&key) {
+                    continue;
+                }
+                let Some(data) = data else {
+                    self.resident.insert(key, EMPTY);
+                    self.write_page(key, EMPTY);
+                    continue;
+                };
+                let victims = victims.get_or_insert_with(|| self.victims());
+                let Some(slot) = victims.pop() else {
+                    full = true; // every slot holds something this frame needs
+                    break;
+                };
+                self.assign(key, slot);
+                if !self.plan.set.contains(&key) {
+                    // Stale arrival: keep it, but let wanted bricks evict it.
+                    self.slots[slot].last_used = self.frame - 1;
+                }
+                batch.push((data, slot));
+            }
+            uploaded += batch.len();
+            self.submit_stage(buf, &batch);
+            if full {
+                break;
+            }
+        }
+        uploaded
+    }
+
+    /// A staging buffer to fill: one returned, one new while there are
+    /// fewer than [`MAX_STAGES`], or one whose copy finishes now (waiting
+    /// for it if `block`).
+    fn next_stage(&mut self, block: bool) -> Option<wgpu::Buffer> {
+        if let Some(b) = self.stage() {
+            return Some(b);
+        }
+        let _ = self.ctx.device.poll(wgpu::PollType::Poll);
+        self.reclaim_stages();
+        if let Some(b) = self.stage() {
+            return Some(b);
+        }
+        if block {
+            let _ = self.ctx.device.poll(wgpu::PollType::wait_indefinitely());
+            self.reclaim_stages();
+        }
+        self.stage()
+    }
+
+    /// A mapped staging buffer: a returned one, or a new one while there
+    /// are fewer than [`MAX_STAGES`].
+    fn stage(&mut self) -> Option<wgpu::Buffer> {
+        if let Some(b) = self.stages.ready.pop() {
+            return Some(b);
+        }
+        if self.stage_count >= MAX_STAGES {
+            return None;
+        }
+        self.stage_count += 1;
+        Some(self.ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("brick staging"),
+            size: (STAGE_BRICKS * BRICK_VOXELS * 4) as u64,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        }))
+    }
+
+    /// Write `batch` (brick, slot) into staging buffer `buf` (on several
+    /// threads), copy each to its slot on the GPU, then map `buf` again.
+    fn submit_stage(&mut self, buf: wgpu::Buffer, batch: &[(Arc<[f32]>, usize)]) {
+        let bb = BRICK_VOXELS * 4;
+        if !batch.is_empty() {
+            let mut view = buf
+                .slice(..(batch.len() * bb) as u64)
+                .get_mapped_range_mut()
+                .expect("staging buffer is mapped");
+            // The address, as a number: the mapping outlives the copies.
+            let base = view.slice(..).as_raw_element_ptr().as_ptr() as usize;
+            batch.par_iter().enumerate().for_each(|(j, (data, _))| {
+                let src: &[u8] = bytemuck::cast_slice(data);
+                debug_assert_eq!(src.len(), bb);
+                // SAFETY: `view` maps `batch.len() * bb` bytes and is alive
+                // until after this loop; each brick writes its own `bb`.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(src.as_ptr(), (base + j * bb) as *mut u8, bb)
+                };
+            });
+            drop(view);
+        }
+        buf.unmap();
+        if !batch.is_empty() {
+            let mut enc = self.ctx.device.create_command_encoder(&Default::default());
+            for (j, (_, slot)) in batch.iter().enumerate() {
+                enc.copy_buffer_to_buffer(
+                    &buf,
+                    (j * bb) as u64,
+                    &self.pool,
+                    (slot * bb) as u64,
+                    bb as u64,
+                );
+            }
+            self.ctx.queue.submit([enc.finish()]);
+        }
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = done.clone();
+        buf.slice(..).map_async(wgpu::MapMode::Write, move |r| {
+            flag.store(r.is_ok(), Ordering::Release);
+        });
+        self.stages.busy.push((buf, done));
+    }
+
+    fn reclaim_stages(&mut self) {
+        let (done, busy): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stages.busy)
+            .into_iter()
+            .partition(|(_, d)| d.load(Ordering::Acquire));
+        self.stages.busy = busy;
+        self.stages.ready.extend(done.into_iter().map(|(b, _)| b));
+    }
+
+    /// Record that slot `i` now holds `key` (evicting what it held).
+    fn assign(&mut self, key: BrickKey, i: usize) {
         if let Some(old) = self.slots[i].key.take() {
             self.resident.remove(&old);
             self.write_page(old, 0);
         }
-        let q = &self.ctx.queue;
-        q.write_buffer(
-            &self.pool,
-            (i * BRICK_VOXELS * 4) as u64,
-            bytemuck::cast_slice(data),
-        );
         self.slots[i] = Slot {
             key: Some(key),
             last_used: self.frame,
         };
         self.resident.insert(key, i as u32);
         self.write_page(key, i as u32 + 1);
+    }
+
+    /// Put a brick in the best of `victims` (from [`SliceRenderer::victims`])
+    /// directly (used once, for the pinned coarsest level). Returns false
+    /// if every slot is in use.
+    fn upload(&mut self, key: BrickKey, data: &[f32], victims: &mut Vec<usize>) -> bool {
+        let Some(i) = victims.pop() else { return false };
+        self.ctx.queue.write_buffer(
+            &self.pool,
+            (i * BRICK_VOXELS * 4) as u64,
+            bytemuck::cast_slice(data),
+        );
+        self.assign(key, i);
         true
     }
 
@@ -721,6 +957,69 @@ impl SliceRenderer {
         Ok(images)
     }
 
+}
+
+/// [`SliceRenderer::needed_bricks`] with the pixels' squared distance from
+/// the crosshair, given the view's [`Params`] at `level`.
+fn needed_with(p: &Params, view: &View, level: u32) -> HashMap<BrickCoord, f32> {
+    let (fx, fy) = match view.crosshair {
+        Some(c) => {
+            let (x, y) = view.world_to_pixel(c);
+            (x as f32, y as f32)
+        }
+        None => (view.width as f32 / 2.0, view.height as f32 / 2.0),
+    };
+    type Key = ([i8; 3], Option<BrickCoord>);
+    let key = |x: u32, y: u32| -> Key {
+        let c = p.pixel_voxel(x, y);
+        match p.inside(c) {
+            Some(v0) => ([0; 3], Some(BrickCoord::of(p.level_voxel(c, v0, level)))),
+            None => (p.side(c), None),
+        }
+    };
+    // The last index in `from..n` where `same` still holds, given it
+    // holds at `from` and is true on a prefix.
+    let gallop = |from: u32, n: u32, same: &dyn Fn(u32) -> bool| -> u32 {
+        let (mut lo, mut step) = (from, 1u32);
+        while lo + step < n && same(lo + step) {
+            lo += step;
+            step *= 2;
+        }
+        let mut hi = (lo + step).min(n);
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if same(mid) { lo = mid } else { hi = mid }
+        }
+        lo
+    };
+    let row = |y: u32| -> Vec<(u32, Key)> {
+        let mut runs = Vec::new();
+        let mut x = 0;
+        while x < view.width {
+            let k = key(x, y);
+            runs.push((x, k));
+            x = gallop(x, view.width, &|i| key(i, y) == k) + 1;
+        }
+        runs
+    };
+    // Distance from the focus to [lo, hi].
+    let off = |f: f32, lo: u32, hi: u32| (lo as f32 - f).max(f - hi as f32).max(0.0);
+    let mut out: HashMap<BrickCoord, f32> = HashMap::new();
+    let mut y = 0;
+    while y < view.height {
+        let runs = row(y);
+        let y1 = gallop(y, view.height, &|j| row(j) == runs);
+        let dy = off(fy, y, y1);
+        for (i, (x0, k)) in runs.iter().enumerate() {
+            let Some(b) = k.1 else { continue };
+            let x1 = runs.get(i + 1).map_or(view.width, |r| r.0) - 1;
+            let dx = off(fx, *x0, x1);
+            let d = dx * dx + dy * dy;
+            out.entry(b).and_modify(|e| *e = e.min(d)).or_insert(d);
+        }
+        y = y1 + 1;
+    }
+    out
 }
 
 /// Sparse GPU pool of label bricks (u16, two per word) with a page table

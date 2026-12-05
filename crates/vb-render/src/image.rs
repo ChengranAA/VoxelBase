@@ -45,7 +45,11 @@ impl Image {
         Self {
             width,
             height,
-            rgba: px.iter().flat_map(|p| p.to_le_bytes()).collect(),
+            rgba: if cfg!(target_endian = "little") {
+                bytemuck::cast_slice(px).to_vec() // one copy, not byte by byte
+            } else {
+                px.iter().flat_map(|p| p.to_le_bytes()).collect()
+            },
         }
     }
 

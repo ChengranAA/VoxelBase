@@ -31,6 +31,39 @@ pub struct BrickStore {
     /// before shards hold one file per brick).
     sharded: bool,
     shards: Mutex<std::collections::HashMap<(u32, BrickCoord), ShardIndex>>,
+    /// Shard files kept open (read at an offset, never reopened per brick).
+    files: Mutex<LruCache<(u32, BrickCoord), Arc<fs::File>>>,
+}
+
+/// Shard files kept open at once (well under the usual 256 descriptors).
+const OPEN_SHARDS: usize = 64;
+
+/// One all-zero brick, shared by every brick not stored.
+fn zero_brick() -> Arc<[f32]> {
+    static ZERO: std::sync::OnceLock<Arc<[f32]>> = std::sync::OnceLock::new();
+    ZERO.get_or_init(|| vec![0.0; BRICK_VOXELS].into()).clone()
+}
+
+/// `buf.len()` bytes of `f` from `offset`, without moving a shared cursor.
+fn read_at(f: &fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::read_exact_at(f, buf, offset)
+    }
+    #[cfg(windows)]
+    {
+        let (mut done, mut buf) = (0u64, buf);
+        while !buf.is_empty() {
+            match std::os::windows::fs::FileExt::seek_read(f, buf, offset + done)? {
+                0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                n => {
+                    buf = &mut buf[n..];
+                    done += n as u64;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Bricks kept decompressed in memory (128 KiB each): 128 MiB. The GPU
@@ -71,21 +104,40 @@ pub(crate) fn chunk_path(root: &Path, level: u32, c: BrickCoord) -> PathBuf {
         .join(c.0[0].to_string())
 }
 
-pub(crate) fn decode_chunk(bytes: &[u8]) -> std::io::Result<Vec<f32>> {
-    let raw = zstd::decode_all(bytes)?;
-    if raw.len() != BRICK_VOXELS * 4 {
+/// A compressed brick, decompressed straight into its final buffer.
+pub(crate) fn decode_brick(bytes: &[u8]) -> std::io::Result<Arc<[f32]>> {
+    thread_local! {
+        static DECODER: std::cell::RefCell<Option<zstd::bulk::Decompressor<'static>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let out = Arc::<[f32]>::new_zeroed_slice(BRICK_VOXELS);
+    // SAFETY: zeroed f32s are valid floats.
+    let mut out = unsafe { out.assume_init() };
+    let dst: &mut [f32] = Arc::get_mut(&mut out).expect("just made");
+    let n = DECODER.with(|d| {
+        let mut d = d.borrow_mut();
+        if d.is_none() {
+            *d = Some(zstd::bulk::Decompressor::new()?);
+        }
+        d.as_mut().unwrap().decompress_to_buffer(bytes, bytemuck_bytes(dst))
+    })?;
+    if n != BRICK_VOXELS * 4 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "chunk has wrong size",
         ));
     }
-    Ok(raw
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .copied()
-        .map(f32::from_le_bytes)
-        .collect())
+    if cfg!(target_endian = "big") {
+        for x in dst.iter_mut() {
+            *x = f32::from_bits(u32::from_le(x.to_bits()));
+        }
+    }
+    Ok(out)
+}
+
+fn bytemuck_bytes(x: &mut [f32]) -> &mut [u8] {
+    // SAFETY: any bytes are a valid f32 and the length is exact.
+    unsafe { std::slice::from_raw_parts_mut(x.as_mut_ptr().cast::<u8>(), x.len() * 4) }
 }
 
 impl BrickStore {
@@ -142,6 +194,7 @@ impl BrickStore {
             cache: Mutex::new(LruCache::new(NonZeroUsize::new(cache_bricks()).unwrap())),
             sharded,
             shards: Mutex::new(std::collections::HashMap::new()),
+            files: Mutex::new(LruCache::new(NonZeroUsize::new(OPEN_SHARDS).unwrap())),
         })
     }
 
@@ -191,11 +244,18 @@ impl BrickStore {
         if offset == u64::MAX {
             return Ok(None);
         }
-        use std::io::{Read, Seek, SeekFrom};
-        let mut f = fs::File::open(chunk_path(&self.root, level, shard))?;
-        f.seek(SeekFrom::Start(offset))?;
+        let key = (level, shard);
+        let cached = self.files.lock().unwrap().get(&key).cloned();
+        let f = match cached {
+            Some(f) => f,
+            None => {
+                let f = Arc::new(fs::File::open(chunk_path(&self.root, level, shard))?);
+                self.files.lock().unwrap().put(key, f.clone());
+                f
+            }
+        };
         let mut b = vec![0u8; len as usize];
-        f.read_exact(&mut b)?;
+        read_at(&f, &mut b, offset)?;
         Ok(Some(b))
     }
 
@@ -222,12 +282,21 @@ impl BrickStore {
         if let Some(b) = self.cache.lock().unwrap().get(&(level, c)) {
             return Ok(b.clone());
         }
-        let data: Arc<[f32]> = match self.chunk_bytes(level, c)? {
-            Some(bytes) => decode_chunk(&bytes)?.into(),
-            None => vec![0.0; BRICK_VOXELS].into(),
-        };
+        let data = self.stored_brick(level, c)?.unwrap_or_else(zero_brick);
         self.cache.lock().unwrap().put((level, c), data.clone());
         Ok(data)
+    }
+
+    /// Brick `c` as stored: `None` when it is all zero (not kept on disk).
+    /// Not cached: for a reader that keeps bricks itself (the GPU).
+    pub fn stored_brick(&self, level: u32, c: BrickCoord) -> Result<Option<Arc<[f32]>>> {
+        if let Some(b) = self.cache.lock().unwrap().get(&(level, c)) {
+            return Ok(Some(b.clone()));
+        }
+        match self.chunk_bytes(level, c)? {
+            Some(bytes) => Ok(Some(decode_brick(&bytes)?)),
+            None => Ok(None),
+        }
     }
 
     /// Single voxel. Reads (and caches) its brick; prefer [`BrickStore::read_brick`] in loops.
@@ -284,7 +353,14 @@ impl vb_core::BrickSource for BrickStore {
     fn brick(&self, level: u32, c: BrickCoord) -> Arc<[f32]> {
         self.read_brick(level, c).unwrap_or_else(|e| {
             eprintln!("vb-store: brick {level}/{:?}: {e}", c.0);
-            vec![0.0; BRICK_VOXELS].into()
+            zero_brick()
+        })
+    }
+
+    fn stored_brick(&self, level: u32, c: BrickCoord) -> Option<Arc<[f32]>> {
+        BrickStore::stored_brick(self, level, c).unwrap_or_else(|e| {
+            eprintln!("vb-store: brick {level}/{:?}: {e}", c.0);
+            None
         })
     }
 }

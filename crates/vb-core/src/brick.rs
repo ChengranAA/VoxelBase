@@ -95,6 +95,12 @@ pub trait BrickSource: Send + Sync {
     fn base_affine(&self) -> crate::Affine;
     /// One brick (x fastest, `BRICK_VOXELS` long, zero outside the volume).
     fn brick(&self, level: u32, c: BrickCoord) -> std::sync::Arc<[f32]>;
+    /// [`BrickSource::brick`], or `None` when the source knows without
+    /// reading that the brick is all zero (a store does not keep those):
+    /// a renderer then need not upload it.
+    fn stored_brick(&self, level: u32, c: BrickCoord) -> Option<std::sync::Arc<[f32]>> {
+        Some(self.brick(level, c))
+    }
 }
 
 /// Label values from here up are drawn with a sequential colormap instead of
