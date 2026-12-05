@@ -463,7 +463,10 @@ impl VoxelBase {
             return div()
                 .h(px(20.0))
                 .min_w(px(44.0))
-                .px(px(4.0))
+                // The caret's end sits close to the edge: a typed P
+                // (“P .001”) fits the column whole.
+                .pl(px(4.0))
+                .pr(px(2.0))
                 .flex()
                 .items_center()
                 .justify_end()
