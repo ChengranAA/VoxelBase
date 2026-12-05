@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-12-05（用户手册 §7.56；3D 改进三批已实现并补齐，§7.54；#43、#45–#47 已修，#44 FsShapes 已实现；LayersTidy 已实现），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-12-05（用户手册与 3D 一章 §7.56；3D 改进三批已实现并补齐，§7.54；#43、#45–#47 已修，#44 FsShapes 已实现；LayersTidy 已实现），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -1489,3 +1489,19 @@ ALIGN 的闪回键已做（按住 `，见下）。
   12. Linux / Windows 上“⌘ 点”的鼠标操作只认 Super / Win 键、不认 Ctrl：工作区 ⌘ 点块并排（`desk.rs:962`）、FILES ⌘ 点多选（`nav.rs:2964`）、InstaCorr ⌘ 点放种子（`voxelbase.rs:7735`）、Idle 的 ⌘↵（`voxelbase.rs:1752`）。键盘快捷键认 Ctrl，两边不一致；Linux 桌面一般把 Super 留给系统。实测 Ctrl 点块只是换焦点。手册里暂时照实写了“Linux 上要按 Super”。
   13. Idle 时 FILES 底部和右上文件夹卡写“SAVES TO demo/”，打开影像后同一处写“derivatives/voxelbase”（BIDS 的实际位置）。
 - **USAGE.md 有过时处**（手册已按现状写，USAGE 没改）：`l` 现在是 填色 → 轮廓 → 隐藏 循环；协作地址是 `vb://host:7878`；数字键不再换布局。
+- **3D 一章按新 3D 重写**（2026-12-05，用户：“3D功能更新了”；已合并 main 的 §7.54 三批、LayersTidy、CollabSwitch）：§10 分成十小节（来源、转、切含 SPHERE、LOOK、IMAGE 的多层 LEVEL / CLEAN / COLOR / 由 / GLASS FROM–TO、在 3D 里画分割、FreeSurfer 表面五种形态与 FLAT 与各形态并排、表面 ROI、导出、其他），16 张新图。FreeSurfer 用真实数据：AOMIC PIOP1（OpenNeuro ds002785，CC0）sub-0001 的 FreeSurfer 结果，`tools/real-data/fetch_aomic_fs.sh` 取约 54 MB 到 `target/real-fs/`；影像路线的 LEVEL / GLASS 用它的 `brain.mgz`（7T UNI 背景噪声会让等值面成盒子，手册里写了用“由”或调 LEVEL）。§6 FILE 页补 KIND IMAGE / LABELS / RGB；§16 补“协作默认关，工作区菜单里启用”。
+  - 走过：FS 文件夹的树、点 lh.pial 成图层、FS 来源、SURFACE 五档、COLOR 三档、FLAT、各形态并排、表面 ROI（画、撤销、[ ] 调大小、LAYERS 行与 FILL / LINE、切片上的 FILL、⌘S 存到 `voxelbase/lh.roi1.label`）、CUT SPHERE（RADIUS、KEEP）、LOOK LINE / DOTS、IMAGE 的 ISO / 加一层 / 由 / GLASS INFERNO FROM–TO / MIP、⋯ 菜单、导出 OBJ（失败，见 24）。
+  - 没走（手册按 §7.54 写）：在 3D 里用笔刷 / 套索画分割（3D 深度、3D 穿过）、CAPT / ABOVE（没有挂统计图）、MOTION、⌘K 两条做 ROI、⌥ 指针在表面上、导出 GLB / STL / VDB 成功的样子、COLOR 按图层、CLEAN LARGEST、PLANE 刀。
+  - 新发现的问题（接着上面的编号，都没改）：
+    14. FreeSurfer 被试文件夹的 FILES 树里 MRI/ 组出现两次（一组 aparc+aseg、brain、T1；另一组多一个 ribbon）。
+    15. 打开 FreeSurfer 被试文件夹时先打开的是 aparc+aseg（当成灰度图），不是 T1。
+    16. `.mgz` 的影像卡写“IMAGE · NIFTI”。
+    17. 3D 卡 SURFACE 点阵条下的字挤成“INFLSPHEREFLAT”，字和点也没对齐。
+    18. FLAT 第一次打开时圆盘有一半在窗格外（没按窗格居中、缩放）。
+    19. FS 来源时 COLOR（CURV / THICK / ANNOT）下面还有分割用的 LABELS / THICKNESS / CURVATURE 和 TOPOLOGY，两套重复。
+    20. 没有分割的文件夹里，LAYERS 和 IN 3D 也列一个空的“分割”（CSF 边界 / WM 边界 / 灰质 GM）；3D 的“由”一行也因此列出“灰质 GM”。可能是有意的（随时可画），请确认是否要藏。
+    21. 在 3D 表面上画 ROI 时，笔卡写“灰质 GM · BRUSH · 2D”（分割的标签、2D），和画的东西对不上。
+    22. ⌘S 存表面 ROI 时，同时往 FreeSurfer 的 `mri/` 里写了一个全 0 的 `T1_voxelbase_dseg.nii.gz` 和 `.labels.txt`（§7.54 说不改 FreeSurfer 的文件夹）。走查时手动删掉了。
+    23. LAYERS 页有两个 ATLAS 标题：“ATLAS · 只读”（本被试的 lh.aparc.annot）和“ATLAS · 0 ▾”（四行 GET）。
+    24. 3D 导出在还没保存过任何东西的数据集上失败：保存目录不存在时不创建；提示卡显示整条路径和“No such file or directory (os error 2)”，字从卡的左边被切掉。手册里写了“先 ⌘S 一次”的办法。
+  - 合并 main 后其余几页的截图可能已过时（没重拍）：LAYERS 页与 WINDOW（LayersTidy：ATLAS 折叠、两行 WINDOW；上面 6、7 两条可能已修）、COLLAB 与分享（CollabSwitch：默认看不到 COLLAB 页签）。

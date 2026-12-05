@@ -32,5 +32,9 @@ The manual's pictures were cropped and saved as WebP (quality 80) into
       $A/sub-01_ses-1_inv-2_mp2rage.nii.gz target/manual-data/sub-01_ses-1_desc-rim_dseg.nii.gz
   ```
 
+- 3D, FreeSurfer route and the IMAGE-route LEVEL / GLASS pictures: AOMIC
+  PIOP1 (OpenNeuro ds002785, CC0) sub-0001, from
+  `tools/real-data/fetch_aomic_fs.sh` (target/real-fs; its `brain.mgz`
+  for LEVEL / GLASS).
 - The mesh opened on its own: the outside of WM + GM of that rim,
   `cargo run --release -p vb-mesh --example labels_obj -- target/manual-data/sub-01_ses-1_desc-rim_dseg.nii.gz target/manual-data/sub-01_ses-1_pial.obj 2 3`.
