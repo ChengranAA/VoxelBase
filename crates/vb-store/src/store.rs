@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use lru::LruCache;
 use serde_json::Value;
-use vb_core::{Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, Dims, Voxel};
+use vb_core::{Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, BrickType, Dims, Encoding, Voxel};
 
 use crate::{Result, StoreError};
 
@@ -26,6 +26,12 @@ pub struct BrickStore {
     root: PathBuf,
     levels: Vec<LevelInfo>,
     window: (f32, f32),
+    /// How bricks are kept on disk (raw type and scaling).
+    encoding: Encoding,
+    /// `voxelbase.version` of the store (1: everything `f32`).
+    version: u64,
+    /// A brick not stored: every value [`Encoding::blank`].
+    blank: Arc<[f32]>,
     cache: Mutex<BrickCache>,
     /// Stored in shards of `SHARD_BRICKS`² bricks (stores converted
     /// before shards hold one file per brick).
@@ -38,11 +44,6 @@ pub struct BrickStore {
 /// Shard files kept open at once (well under the usual 256 descriptors).
 const OPEN_SHARDS: usize = 64;
 
-/// One all-zero brick, shared by every brick not stored.
-fn zero_brick() -> Arc<[f32]> {
-    static ZERO: std::sync::OnceLock<Arc<[f32]>> = std::sync::OnceLock::new();
-    ZERO.get_or_init(|| vec![0.0; BRICK_VOXELS].into()).clone()
-}
 
 /// `buf.len()` bytes of `f` from `offset`, without moving a shared cursor.
 fn read_at(f: &fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
@@ -104,40 +105,36 @@ pub(crate) fn chunk_path(root: &Path, level: u32, c: BrickCoord) -> PathBuf {
         .join(c.0[0].to_string())
 }
 
-/// A compressed brick, decompressed straight into its final buffer.
-pub(crate) fn decode_brick(bytes: &[u8]) -> std::io::Result<Arc<[f32]>> {
+/// A compressed brick of `ty`, decompressed straight into its final
+/// buffer (native byte order).
+pub(crate) fn decode_brick(bytes: &[u8], ty: BrickType) -> std::io::Result<Arc<[u8]>> {
     thread_local! {
         static DECODER: std::cell::RefCell<Option<zstd::bulk::Decompressor<'static>>> =
             const { std::cell::RefCell::new(None) };
     }
-    let out = Arc::<[f32]>::new_zeroed_slice(BRICK_VOXELS);
-    // SAFETY: zeroed f32s are valid floats.
-    let mut out = unsafe { out.assume_init() };
-    let dst: &mut [f32] = Arc::get_mut(&mut out).expect("just made");
+    let len = ty.brick_bytes();
+    // SAFETY: zeroed bytes are initialised bytes.
+    let mut out = unsafe { Arc::<[u8]>::new_zeroed_slice(len).assume_init() };
+    let dst: &mut [u8] = Arc::get_mut(&mut out).expect("just made");
     let n = DECODER.with(|d| {
         let mut d = d.borrow_mut();
         if d.is_none() {
             *d = Some(zstd::bulk::Decompressor::new()?);
         }
-        d.as_mut().unwrap().decompress_to_buffer(bytes, bytemuck_bytes(dst))
+        d.as_mut().unwrap().decompress_to_buffer(bytes, &mut *dst)
     })?;
-    if n != BRICK_VOXELS * 4 {
+    if n != len {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "chunk has wrong size",
         ));
     }
     if cfg!(target_endian = "big") {
-        for x in dst.iter_mut() {
-            *x = f32::from_bits(u32::from_le(x.to_bits()));
+        for e in dst.chunks_exact_mut(ty.size()) {
+            e.reverse();
         }
     }
     Ok(out)
-}
-
-fn bytemuck_bytes(x: &mut [f32]) -> &mut [u8] {
-    // SAFETY: any bytes are a valid f32 and the length is exact.
-    unsafe { std::slice::from_raw_parts_mut(x.as_mut_ptr().cast::<u8>(), x.len() * 4) }
 }
 
 impl BrickStore {
@@ -182,6 +179,16 @@ impl BrickStore {
                 grid: BrickGrid::new(dims),
             });
         }
+        let level0: Value = serde_json::from_slice(&fs::read(root.join("0").join("zarr.json"))?)?;
+        let name = level0["data_type"].as_str().unwrap_or("");
+        let ty = BrickType::from_zarr_name(name)
+            .ok_or_else(|| invalid(&root, format!("unsupported data type {name:?}")))?;
+        let scale = &vb["scale"];
+        let encoding = Encoding {
+            ty,
+            slope: scale[0].as_f64().unwrap_or(1.0) as f32,
+            inter: scale[1].as_f64().unwrap_or(0.0) as f32,
+        };
         let w = &vb["window"];
         let window = (
             w[0].as_f64().unwrap_or(0.0) as f32,
@@ -191,6 +198,9 @@ impl BrickStore {
             root,
             levels,
             window,
+            encoding,
+            version: vb["version"].as_u64().unwrap_or(1),
+            blank: vec![encoding.blank(); BRICK_VOXELS].into(),
             cache: Mutex::new(LruCache::new(NonZeroUsize::new(cache_bricks()).unwrap())),
             sharded,
             shards: Mutex::new(std::collections::HashMap::new()),
@@ -277,24 +287,40 @@ impl BrickStore {
         self.window
     }
 
-    /// Read one brick (decompressed, cached). Missing chunks are all zero.
+    /// How bricks are kept: raw element type and scaling.
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
+    /// `voxelbase.version` the store was written with.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Read one brick of values (decompressed, cached). Missing chunks
+    /// are blank.
     pub fn read_brick(&self, level: u32, c: BrickCoord) -> Result<Arc<[f32]>> {
         if let Some(b) = self.cache.lock().unwrap().get(&(level, c)) {
             return Ok(b.clone());
         }
-        let data = self.stored_brick(level, c)?.unwrap_or_else(zero_brick);
+        let data = match self.raw_brick(level, c)? {
+            Some(raw) => {
+                let mut v = vec![0f32; BRICK_VOXELS];
+                self.encoding.decode(&raw, &mut v);
+                v.into()
+            }
+            None => self.blank.clone(),
+        };
         self.cache.lock().unwrap().put((level, c), data.clone());
         Ok(data)
     }
 
-    /// Brick `c` as stored: `None` when it is all zero (not kept on disk).
-    /// Not cached: for a reader that keeps bricks itself (the GPU).
-    pub fn stored_brick(&self, level: u32, c: BrickCoord) -> Result<Option<Arc<[f32]>>> {
-        if let Some(b) = self.cache.lock().unwrap().get(&(level, c)) {
-            return Ok(Some(b.clone()));
-        }
+    /// Brick `c` as stored (raw elements, see [`BrickStore::encoding`]):
+    /// `None` when every element is zero (not kept on disk). Not cached:
+    /// for a reader that keeps bricks itself (the GPU).
+    pub fn raw_brick(&self, level: u32, c: BrickCoord) -> Result<Option<Arc<[u8]>>> {
         match self.chunk_bytes(level, c)? {
-            Some(bytes) => Ok(Some(decode_brick(&bytes)?)),
+            Some(bytes) => Ok(Some(decode_brick(&bytes, self.encoding.ty)?)),
             None => Ok(None),
         }
     }
@@ -349,16 +375,20 @@ impl vb_core::BrickSource for BrickStore {
         self.levels[0].affine
     }
 
-    /// I/O errors read as zeros (logged): a damaged chunk must not crash rendering.
+    /// I/O errors read as blank (logged): a damaged chunk must not crash rendering.
     fn brick(&self, level: u32, c: BrickCoord) -> Arc<[f32]> {
         self.read_brick(level, c).unwrap_or_else(|e| {
             eprintln!("vb-store: brick {level}/{:?}: {e}", c.0);
-            zero_brick()
+            self.blank.clone()
         })
     }
 
-    fn stored_brick(&self, level: u32, c: BrickCoord) -> Option<Arc<[f32]>> {
-        BrickStore::stored_brick(self, level, c).unwrap_or_else(|e| {
+    fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
+    fn raw_brick(&self, level: u32, c: BrickCoord) -> Option<Arc<[u8]>> {
+        BrickStore::raw_brick(self, level, c).unwrap_or_else(|e| {
             eprintln!("vb-store: brick {level}/{:?}: {e}", c.0);
             None
         })

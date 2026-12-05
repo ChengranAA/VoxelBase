@@ -84,6 +84,155 @@ pub fn level_affine(base: &crate::Affine, level: u32) -> crate::Affine {
     out
 }
 
+/// Element type of the bricks a source keeps (see [`Encoding`]): 8- and
+/// 16-bit images stay 8 and 16 bits on disk, in memory and on the GPU;
+/// everything else is kept as `f32`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BrickType {
+    U8,
+    I8,
+    U16,
+    I16,
+    F32,
+}
+
+impl BrickType {
+    /// Bytes per element.
+    pub fn size(self) -> usize {
+        match self {
+            Self::U8 | Self::I8 => 1,
+            Self::U16 | Self::I16 => 2,
+            Self::F32 => 4,
+        }
+    }
+
+    /// Bytes per brick.
+    pub fn brick_bytes(self) -> usize {
+        BRICK_VOXELS * self.size()
+    }
+
+    /// Zarr `data_type`.
+    pub fn zarr_name(self) -> &'static str {
+        match self {
+            Self::U8 => "uint8",
+            Self::I8 => "int8",
+            Self::U16 => "uint16",
+            Self::I16 => "int16",
+            Self::F32 => "float32",
+        }
+    }
+
+    pub fn from_zarr_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "uint8" => Self::U8,
+            "int8" => Self::I8,
+            "uint16" => Self::U16,
+            "int16" => Self::I16,
+            "float32" => Self::F32,
+            _ => return None,
+        })
+    }
+
+    /// Smallest and largest raw value.
+    pub fn range(self) -> (f32, f32) {
+        match self {
+            Self::U8 => (0.0, u8::MAX as f32),
+            Self::I8 => (i8::MIN as f32, i8::MAX as f32),
+            Self::U16 => (0.0, u16::MAX as f32),
+            Self::I16 => (i16::MIN as f32, i16::MAX as f32),
+            Self::F32 => (f32::MIN, f32::MAX),
+        }
+    }
+
+    /// Write raw values `v` (rounded to the nearest integer and clamped for
+    /// integer types) into `out` as little-endian elements.
+    pub fn encode_le(self, v: &[f32], out: &mut [u8]) {
+        macro_rules! put {
+            ($t:ty, $n:expr) => {
+                for (o, x) in out.as_chunks_mut::<$n>().0.iter_mut().zip(v) {
+                    *o = (x.round() as $t).to_le_bytes(); // `as` saturates
+                }
+            };
+        }
+        match self {
+            Self::U8 => put!(u8, 1),
+            Self::I8 => put!(i8, 1),
+            Self::U16 => put!(u16, 2),
+            Self::I16 => put!(i16, 2),
+            Self::F32 => {
+                for (o, x) in out.as_chunks_mut::<4>().0.iter_mut().zip(v) {
+                    *o = x.to_le_bytes();
+                }
+            }
+        }
+    }
+}
+
+/// How a source's raw brick elements map to values:
+/// `value = raw · slope + inter` (NIfTI `scl_slope` / `scl_inter`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Encoding {
+    pub ty: BrickType,
+    pub slope: f32,
+    pub inter: f32,
+}
+
+impl Encoding {
+    /// Plain `f32` values.
+    pub const F32: Self = Self {
+        ty: BrickType::F32,
+        slope: 1.0,
+        inter: 0.0,
+    };
+
+    /// The value of raw element `raw`.
+    #[inline]
+    pub fn value(&self, raw: f32) -> f32 {
+        raw * self.slope + self.inter
+    }
+
+    /// The value every element of a brick not stored has (raw zero).
+    pub fn blank(&self) -> f32 {
+        self.inter
+    }
+
+    /// Values of the raw elements `raw` (native byte order) into `out`.
+    pub fn decode(&self, raw: &[u8], out: &mut [f32]) {
+        let (a, b) = (self.slope, self.inter);
+        macro_rules! get {
+            ($t:ty, $n:expr) => {
+                let src = raw.as_chunks::<$n>().0;
+                if a == 1.0 && b == 0.0 {
+                    for (o, c) in out.iter_mut().zip(src) {
+                        *o = <$t>::from_ne_bytes(*c) as f32;
+                    }
+                } else {
+                    for (o, c) in out.iter_mut().zip(src) {
+                        *o = <$t>::from_ne_bytes(*c) as f32 * a + b;
+                    }
+                }
+            };
+        }
+        match self.ty {
+            BrickType::U8 => {
+                get!(u8, 1);
+            }
+            BrickType::I8 => {
+                get!(i8, 1);
+            }
+            BrickType::U16 => {
+                get!(u16, 2);
+            }
+            BrickType::I16 => {
+                get!(i16, 2);
+            }
+            BrickType::F32 => {
+                get!(f32, 4);
+            }
+        }
+    }
+}
+
 /// A multiresolution volume readable one brick at a time: an out-of-core
 /// store or an in-memory pyramid. Level 0 is full resolution; every level
 /// is the 2×2×2 mean of the one below, down to a single brick.
@@ -93,13 +242,21 @@ pub trait BrickSource: Send + Sync {
     fn base_dims(&self) -> Dims;
     /// Full-resolution affine.
     fn base_affine(&self) -> crate::Affine;
-    /// One brick (x fastest, `BRICK_VOXELS` long, zero outside the volume).
+    /// One brick of values (x fastest, `BRICK_VOXELS` long, blank outside
+    /// the volume).
     fn brick(&self, level: u32, c: BrickCoord) -> std::sync::Arc<[f32]>;
-    /// [`BrickSource::brick`], or `None` when the source knows without
-    /// reading that the brick is all zero (a store does not keep those):
-    /// a renderer then need not upload it.
-    fn stored_brick(&self, level: u32, c: BrickCoord) -> Option<std::sync::Arc<[f32]>> {
-        Some(self.brick(level, c))
+    /// How [`BrickSource::raw_brick`]'s elements map to values. A source
+    /// that overrides this must override `raw_brick` too.
+    fn encoding(&self) -> Encoding {
+        Encoding::F32
+    }
+    /// Brick `c` as kept: `BRICK_VOXELS` raw elements of
+    /// [`BrickSource::encoding`]'s type in native byte order (a GPU takes
+    /// them as they are), or `None` when the source knows without reading
+    /// that every element is zero (a store does not keep those).
+    fn raw_brick(&self, level: u32, c: BrickCoord) -> Option<std::sync::Arc<[u8]>> {
+        let b = self.brick(level, c);
+        Some(b.iter().flat_map(|v| v.to_ne_bytes()).collect())
     }
 }
 
@@ -170,5 +327,25 @@ mod tests {
         let v = [33, 64, 219];
         assert_eq!(BrickCoord::of(v), BrickCoord([1, 2, 6]));
         assert_eq!(BrickCoord::local_index(v), 1 + 32 * (32 * 27));
+    }
+
+    #[test]
+    fn raw_elements_round_trip_every_type() {
+        let v = [0.0f32, 1.4, -1.6, 200.0, 300.0, -40000.0, 70000.0, 0.5];
+        for (ty, want) in [
+            (BrickType::U8, [0.0, 1.0, 0.0, 200.0, 255.0, 0.0, 255.0, 1.0]),
+            (BrickType::I8, [0.0, 1.0, -2.0, 127.0, 127.0, -128.0, 127.0, 1.0]),
+            (BrickType::U16, [0.0, 1.0, 0.0, 200.0, 300.0, 0.0, 65535.0, 1.0]),
+            (BrickType::I16, [0.0, 1.0, -2.0, 200.0, 300.0, -32768.0, 32767.0, 1.0]),
+            (BrickType::F32, v),
+        ] {
+            let mut raw = vec![0u8; v.len() * ty.size()];
+            ty.encode_le(&v, &mut raw);
+            let e = Encoding { ty, slope: 0.5, inter: 10.0 };
+            let mut out = [0f32; 8];
+            e.decode(&raw, &mut out); // little-endian host
+            assert_eq!(out, want.map(|w| w * 0.5 + 10.0), "{ty:?}");
+            assert_eq!(BrickType::from_zarr_name(ty.zarr_name()), Some(ty));
+        }
     }
 }

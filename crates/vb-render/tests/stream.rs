@@ -183,6 +183,45 @@ fn streams_from_an_on_disk_store() {
 }
 
 #[test]
+fn streams_16_bit_scaled_bricks() {
+    let Some(ctx) = gpu() else { return };
+    let dir = std::env::temp_dir().join(format!("vb-render-u16-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = mp2rage_phantom().0;
+    let mut vol = vb_core::Volume::filled(f.dims, f.affine, 0u16);
+    for (o, v) in vol.data.iter_mut().zip(&f.data) {
+        *o = (v.max(0.0) * 2.0).round().min(65535.0) as u16;
+    }
+    // Stored raw, read as raw · 0.5 + 10.
+    let src_path = dir.join("uni.nii");
+    nifti::write_volume(&src_path, &vol).unwrap();
+    let mut b = std::fs::read(&src_path).unwrap();
+    b[112..116].copy_from_slice(&0.5f32.to_le_bytes());
+    b[116..120].copy_from_slice(&10f32.to_le_bytes());
+    std::fs::write(&src_path, b).unwrap();
+    let store = vb_store::convert_nifti(&src_path, &dir.join("uni.zarr"), |_| {}).unwrap();
+    assert_eq!(store.encoding().ty, vb_core::BrickType::U16);
+    let store: Arc<dyn BrickSource> = Arc::new(store);
+
+    // Half the bytes a brick: twice the slots for the same memory.
+    let mut r = SliceRenderer::new(ctx, store.clone(), 64 << 20).unwrap();
+    assert_eq!(r.pool_slots(), (64 << 20) / (32 * 32 * 32 * 2));
+    let c = center(&*store);
+    for (mm, level) in [(0.45, 0), (1.7, 1), (3.3, 2)] {
+        for plane in [Plane::Axial, Plane::Coronal, Plane::Sagittal] {
+            let v = view(plane, c, mm, 128, 112);
+            assert_eq!(r.level_for(&v), level);
+            assert!(r.prepare(&[v], WAIT).complete());
+            same(
+                &format!("{plane:?} level {level}"),
+                &r.render(&v).unwrap(),
+                &render_cpu_level(&*store, level, None, &v),
+            );
+        }
+    }
+}
+
+#[test]
 fn sparse_label_pool_grows_and_frees() {
     use vb_core::{Affine, Dims, Volume};
     use vb_seg::{LabelVolume, Replica, brush};

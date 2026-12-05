@@ -9,8 +9,9 @@ use std::time::Duration;
 use vb_core::{BrickCoord, BrickSource};
 
 pub type BrickKey = (u32, BrickCoord);
-/// A brick read; `None` when the source knows it is all zero.
-pub type Arrival = (BrickKey, Option<Arc<[f32]>>);
+/// A brick read, raw (see [`BrickSource::raw_brick`]); `None` when the
+/// source knows every element is zero.
+pub type Arrival = (BrickKey, Option<Arc<[u8]>>);
 
 #[derive(Default)]
 struct Queue {
@@ -52,7 +53,7 @@ impl Streamer {
                                 q = cv.wait(q).unwrap();
                             }
                         };
-                        let data = source.stored_brick(key.0, key.1);
+                        let data = source.raw_brick(key.0, key.1);
                         queue.0.lock().unwrap().in_flight.remove(&key);
                         if tx.send((key, data)).is_err() {
                             return;

@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use wgpu::util::DeviceExt;
 
 use vb_core::{
-    Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, BrickSource, Dims, LabelSource,
+    Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, BrickSource, Dims, Encoding,
+    LabelSource,
     level_dims,
 };
 
@@ -87,12 +88,13 @@ const UPLOAD_BUDGET: Duration = Duration::from_millis(4);
 /// the shader reads it as 0.
 const EMPTY: u32 = u32::MAX;
 
-/// Bricks one staging buffer carries (8 MiB), and how many staging buffers
-/// there may be at once (32 MiB): uploads go through buffers the CPU writes
-/// directly (on several threads), copied into the pool on the GPU, at a
-/// fraction of the cost of one `write_buffer` per brick. A buffer comes
-/// back as soon as its copy is done, often within the same frame.
-const STAGE_BRICKS: usize = 64;
+/// Bytes one staging buffer carries (64 `f32` bricks, 128 of 16 bits),
+/// and how many staging buffers there may be at once (32 MiB): uploads go
+/// through buffers the CPU writes directly (on several threads), copied
+/// into the pool on the GPU, at a fraction of the cost of one
+/// `write_buffer` per brick. A buffer comes back as soon as its copy is
+/// done, often within the same frame.
+const STAGE_BYTES: usize = 8 << 20;
 const MAX_STAGES: usize = 4;
 
 /// Staging buffers: mapped and ready to fill, or on their way back
@@ -166,6 +168,10 @@ pub struct SliceRenderer {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     source: Arc<dyn BrickSource>,
+    /// The source's raw brick type and scaling, as the pool keeps them.
+    encoding: Encoding,
+    /// Bytes of one pool slot (one raw brick).
+    brick_bytes: usize,
     streamer: Streamer,
     level_dims: Vec<Dims>,
     page_offsets: Vec<u32>,
@@ -214,7 +220,8 @@ impl SliceRenderer {
         }
 
         let device = &ctx.device;
-        let brick_bytes = (BRICK_VOXELS * 4) as u64;
+        let encoding = source.encoding();
+        let brick_bytes = encoding.ty.brick_bytes() as u64;
         let limit = device
             .limits()
             .max_storage_buffer_binding_size
@@ -294,6 +301,8 @@ impl SliceRenderer {
             layout,
             streamer: Streamer::new(source.clone(), threads),
             affine: source.base_affine(),
+            encoding,
+            brick_bytes: brick_bytes as usize,
             source,
             level_dims,
             page_offsets,
@@ -326,8 +335,15 @@ impl SliceRenderer {
         let mut victims = r.victims();
         for i in 0..g.brick_count() {
             let key = (top, brick_coord(&g, i));
-            let data = r.source.brick(key.0, key.1);
-            r.upload(key, &data, &mut victims);
+            match r.source.raw_brick(key.0, key.1) {
+                Some(data) => {
+                    r.upload(key, &data, &mut victims);
+                }
+                None => {
+                    r.resident.insert(key, EMPTY);
+                    r.write_page(key, EMPTY);
+                }
+            }
             r.pinned.insert(key);
         }
         r.flush_pages();
@@ -386,6 +402,7 @@ impl SliceRenderer {
             self.labels.is_some(),
         )
         .with_levels(&self.level_dims, level)
+        .with_encoding(self.encoding)
     }
 
     /// Bricks of `level` that pixels of `view` sample (exactly, using the
@@ -593,9 +610,10 @@ impl SliceRenderer {
                 self.backlog.extend(it.filter(|(k, _)| set.contains(k)));
                 break;
             };
-            let mut batch: Vec<(Arc<[f32]>, usize)> = Vec::with_capacity(STAGE_BRICKS);
+            let per_stage = STAGE_BYTES / self.brick_bytes;
+            let mut batch: Vec<(Arc<[u8]>, usize)> = Vec::with_capacity(per_stage);
             let mut full = false;
-            while batch.len() < STAGE_BRICKS {
+            while batch.len() < per_stage {
                 let Some((key, data)) = it.next() else { break };
                 if self.resident.contains_key(&key) {
                     continue;
@@ -657,7 +675,7 @@ impl SliceRenderer {
         self.stage_count += 1;
         Some(self.ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("brick staging"),
-            size: (STAGE_BRICKS * BRICK_VOXELS * 4) as u64,
+            size: STAGE_BYTES as u64,
             usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: true,
         }))
@@ -665,8 +683,8 @@ impl SliceRenderer {
 
     /// Write `batch` (brick, slot) into staging buffer `buf` (on several
     /// threads), copy each to its slot on the GPU, then map `buf` again.
-    fn submit_stage(&mut self, buf: wgpu::Buffer, batch: &[(Arc<[f32]>, usize)]) {
-        let bb = BRICK_VOXELS * 4;
+    fn submit_stage(&mut self, buf: wgpu::Buffer, batch: &[(Arc<[u8]>, usize)]) {
+        let bb = self.brick_bytes;
         if !batch.is_empty() {
             let mut view = buf
                 .slice(..(batch.len() * bb) as u64)
@@ -675,8 +693,8 @@ impl SliceRenderer {
             // The address, as a number: the mapping outlives the copies.
             let base = view.slice(..).as_raw_element_ptr().as_ptr() as usize;
             batch.par_iter().enumerate().for_each(|(j, (data, _))| {
-                let src: &[u8] = bytemuck::cast_slice(data);
-                debug_assert_eq!(src.len(), bb);
+                let src: &[u8] = data;
+                assert_eq!(src.len(), bb, "raw brick of the wrong size");
                 // SAFETY: `view` maps `batch.len() * bb` bytes and is alive
                 // until after this loop; each brick writes its own `bb`.
                 unsafe {
@@ -732,13 +750,12 @@ impl SliceRenderer {
     /// Put a brick in the best of `victims` (from [`SliceRenderer::victims`])
     /// directly (used once, for the pinned coarsest level). Returns false
     /// if every slot is in use.
-    fn upload(&mut self, key: BrickKey, data: &[f32], victims: &mut Vec<usize>) -> bool {
+    fn upload(&mut self, key: BrickKey, data: &[u8], victims: &mut Vec<usize>) -> bool {
         let Some(i) = victims.pop() else { return false };
-        self.ctx.queue.write_buffer(
-            &self.pool,
-            (i * BRICK_VOXELS * 4) as u64,
-            bytemuck::cast_slice(data),
-        );
+        assert_eq!(data.len(), self.brick_bytes, "raw brick of the wrong size");
+        self.ctx
+            .queue
+            .write_buffer(&self.pool, (i * self.brick_bytes) as u64, data);
         self.assign(key, i);
         true
     }

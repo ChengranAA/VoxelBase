@@ -5,8 +5,9 @@
 //! are 32³ — exactly the bricks used everywhere else — compressed with zstd,
 //! 8 × 8 × 1 of them to a file (Zarr's `sharding_indexed`, the index at the
 //! end; stores from before shards hold a file per chunk and still read).
-//! Chunks that are entirely zero are not written (Zarr fill value), so
-//! background costs nothing. Group attributes follow the OME-NGFF
+//! 8- and 16-bit images keep their type (and NIfTI scaling, in the
+//! `voxelbase` block); everything else is `f32`. Chunks that are entirely
+//! zero are not written (Zarr fill value), so background costs nothing. Group attributes follow the OME-NGFF
 //! `multiscales` convention and add a `voxelbase` block (affine, window,
 //! source fingerprint), so the cache is also readable from Python
 //! (`zarr.open_group(path)`).

@@ -166,3 +166,85 @@ fn memory_pyramid_matches_converted_store() {
         }
     }
 }
+
+/// `vol` written as a 16-bit NIfTI with `scl_slope` 0.5 and `scl_inter` 10.
+pub fn write_scaled_u16(path: &std::path::Path, vol: &Volume<u16>) {
+    nifti::write_volume(path, vol).unwrap();
+    let mut b = std::fs::read(path).unwrap();
+    b[112..116].copy_from_slice(&0.5f32.to_le_bytes());
+    b[116..120].copy_from_slice(&10f32.to_le_bytes());
+    std::fs::write(path, b).unwrap();
+}
+
+#[test]
+fn sixteen_bit_images_stay_sixteen_bit() {
+    use vb_core::{BrickSource, BrickType, Encoding};
+    let dir = scratch("u16");
+    let f = odd_volume();
+    let mut vol = Volume::filled(f.dims, f.affine, 0u16);
+    for (o, v) in vol.data.iter_mut().zip(&f.data) {
+        *o = (*v * 600.0) as u16; // up to 60 000, the first brick all zero
+    }
+    let src = dir.join("u16.nii");
+    write_scaled_u16(&src, &vol);
+    let (_, want) = nifti::read_frame(&src, 0).unwrap();
+    let store = convert_nifti(&src, &dir.join("u16.zarr"), |_| {}).unwrap();
+
+    assert_eq!(
+        store.encoding(),
+        Encoding { ty: BrickType::U16, slope: 0.5, inter: 10.0 }
+    );
+    let meta = std::fs::read_to_string(dir.join("u16.zarr/0/zarr.json")).unwrap();
+    assert!(meta.contains("\"uint16\""), "{meta}");
+    // Values as the file says, exactly.
+    assert_eq!(store.read_level(0).unwrap().data, want.data);
+    // Raw zero is not stored, and reads as the intercept.
+    let c = BrickCoord([0, 0, 0]);
+    assert!(store.raw_brick(0, c).unwrap().is_none());
+    assert!(store.brick(0, c).iter().all(|&v| v == 10.0));
+    // A raw brick is the 16-bit elements.
+    let c = BrickCoord([1, 0, 0]);
+    let raw = BrickSource::raw_brick(&store, 0, c).unwrap();
+    assert_eq!(raw.len(), BrickType::U16.brick_bytes());
+    let v = u16::from_ne_bytes([raw[2], raw[3]]);
+    assert_eq!(v as f32 * 0.5 + 10.0, store.brick(0, c)[1]);
+
+    // Coarser levels: means, rounded to the nearest raw step.
+    let l1 = store.read_level(1).unwrap();
+    for p in [[3u32, 4, 5], [34, 22, 16], [20, 10, 16]] {
+        let (mut s, mut n) = (0f32, 0);
+        for d in 0..8u32 {
+            let q = [2 * p[0] + (d & 1), 2 * p[1] + ((d >> 1) & 1), 2 * p[2] + (d >> 2)];
+            if q[0] < f.dims.0[0] && q[1] < f.dims.0[1] && q[2] < f.dims.0[2] {
+                s += want.get(q);
+                n += 1;
+            }
+        }
+        let mean = s / n as f32;
+        assert!((l1.get(p) - mean).abs() <= 0.25 + 1e-3, "{p:?}: {} vs {mean}", l1.get(p));
+    }
+}
+
+#[test]
+fn stores_before_typed_bricks_still_read_and_get_converted_again() {
+    let dir = scratch("v1");
+    let vol = odd_volume();
+    let src = dir.join("v1.nii.gz");
+    nifti::write_volume(&src, &vol).unwrap();
+    let cache = dir.join("cache");
+    let store = open_or_convert(&src, Some(&cache), |_| {}).unwrap();
+    let root = store.root().to_path_buf();
+    drop(store);
+    // Mark it as written by version 1.
+    let p = root.join("zarr.json");
+    let meta = std::fs::read_to_string(&p).unwrap();
+    std::fs::write(&p, meta.replace("\"version\": 2", "\"version\": 1")).unwrap();
+    let old = BrickStore::open(&root).unwrap();
+    assert_eq!(old.version(), 1);
+    assert_eq!(old.read_level(0).unwrap().data, vol.data);
+    drop(old);
+    let mut converted = false;
+    let again = open_or_convert(&src, Some(&cache), |_| converted = true).unwrap();
+    assert!(converted, "a version 1 store is converted again");
+    assert_eq!(again.version(), 2);
+}

@@ -39,8 +39,11 @@ pub(crate) struct Params {
     pub cross: [i32; 4],
     /// Label brick grid: bricks along x, y, z, unused.
     pub grid: [u32; 4],
-    /// Wanted level, number of levels, unused, unused.
+    /// Wanted level, number of levels, brick element type (see
+    /// `BrickType` codes in slice.wgsl), unused.
     pub level: [u32; 4],
+    /// Raw element to value: slope, intercept, unused, unused.
+    pub scale: [f32; 4],
     /// Per level: dims x, y, z, unused.
     pub ldims: [[u32; 4]; MAX_LEVELS],
     /// Per level: brick grid x, y, z, offset of the level in the page table.
@@ -87,6 +90,7 @@ impl Params {
                 0,
             ],
             level: [0, 1, 0, 0],
+            scale: [1.0, 0.0, 0.0, 0.0],
             ldims,
             lgrid,
         }
@@ -103,6 +107,21 @@ impl Params {
             offset += g.brick_count() as u32;
         }
         self.level = [want.min(dims.len() as u32 - 1), dims.len() as u32, 0, 0];
+        self
+    }
+
+    /// Set how the brick pool's raw elements map to values.
+    pub fn with_encoding(mut self, e: vb_core::Encoding) -> Self {
+        use vb_core::BrickType as T;
+        // Keep in sync with `sample` in slice.wgsl.
+        self.level[2] = match e.ty {
+            T::F32 => 0,
+            T::U8 => 1,
+            T::I8 => 2,
+            T::U16 => 3,
+            T::I16 => 4,
+        };
+        self.scale = [e.slope, e.inter, 0.0, 0.0];
         self
     }
 

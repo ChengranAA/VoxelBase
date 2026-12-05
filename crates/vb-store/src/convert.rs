@@ -6,12 +6,16 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use serde_json::json;
 use vb_core::nifti::SliceReader;
-use vb_core::{BRICK_SIZE, BRICK_VOXELS, BrickCoord, Dims};
+use vb_core::{BRICK_SIZE, BrickCoord, BrickType, Dims};
 
 use crate::store::{BrickStore, SHARD_BRICKS, chunk_path};
 use crate::{Result, level_dims};
 
 const ZSTD_LEVEL: i32 = 3;
+/// `voxelbase.version` written: 2 keeps 8- and 16-bit images in their own
+/// type (1 kept everything as `f32`; still read, converted again by
+/// [`open_or_convert`]).
+pub(crate) const FORMAT_VERSION: u64 = 2;
 /// Values sampled for the display window estimate.
 const WINDOW_SAMPLES: usize = 200_000;
 
@@ -37,10 +41,20 @@ fn levels_for(dims: Dims) -> u32 {
     l + 1
 }
 
+/// Slices of one level: level 0 of an 8- or 16-bit image straight from
+/// the file (little-endian elements of the store's type, never widened),
+/// else raw values as `f32`.
+#[derive(Clone, Copy)]
+enum Slab<'a> {
+    Raw(&'a [u8]),
+    Values(&'a [f32]),
+}
+
 /// The levels being written: each takes slabs of 32 of its z-slices, and
 /// halves them into the next one's buffer until that has 32 too.
 struct Pyramid<'a> {
     root: &'a Path,
+    ty: BrickType,
     dims: Vec<Dims>,
     /// Next z-slice to write, per level.
     next: Vec<u32>,
@@ -49,10 +63,11 @@ struct Pyramid<'a> {
 }
 
 impl<'a> Pyramid<'a> {
-    fn new(root: &'a Path, base: Dims, levels: u32) -> Self {
+    fn new(root: &'a Path, ty: BrickType, base: Dims, levels: u32) -> Self {
         let n = levels as usize;
         Self {
             root,
+            ty,
             dims: (0..levels).map(|l| level_dims(base, l)).collect(),
             next: vec![0; n],
             pending: vec![Vec::new(); n],
@@ -61,19 +76,38 @@ impl<'a> Pyramid<'a> {
 
     /// Write `slab` (the next z-slices of level `l`, 32 of them except at
     /// the end) and carry it down the levels.
-    fn push(&mut self, l: usize, slab: &[f32]) -> Result<()> {
+    fn push(&mut self, l: usize, slab: Slab) -> Result<()> {
         let d = self.dims[l];
         let plane = d.0[0] as usize * d.0[1] as usize;
-        let depth = (slab.len() / plane) as u32;
-        write_slab(self.root, l as u32, d, self.next[l], slab)?;
+        let len = match slab {
+            Slab::Raw(b) => b.len() / self.ty.size(),
+            Slab::Values(v) => v.len(),
+        };
+        let depth = (len / plane) as u32;
+        write_slab(self.root, self.ty, l as u32, d, self.next[l], slab)?;
         self.next[l] += depth;
         if l + 1 < self.dims.len() {
             let d1 = self.dims[l + 1];
             let mut below = std::mem::take(&mut self.pending[l + 1]);
-            halve(slab, d, depth, d1, &mut below);
+            macro_rules! raw {
+                ($b:expr, $t:ty, $n:expr) => {{
+                    let e = $b.as_chunks::<$n>().0;
+                    halve(|i| <$t>::from_le_bytes(e[i]) as f32, d, depth, d1, &mut below)
+                }};
+            }
+            match slab {
+                Slab::Values(v) => halve(|i| v[i], d, depth, d1, &mut below),
+                Slab::Raw(b) => match self.ty {
+                    BrickType::U8 => raw!(b, u8, 1),
+                    BrickType::I8 => raw!(b, i8, 1),
+                    BrickType::U16 => raw!(b, u16, 2),
+                    BrickType::I16 => raw!(b, i16, 2),
+                    BrickType::F32 => raw!(b, f32, 4),
+                },
+            }
             let have = below.len() / (d1.0[0] as usize * d1.0[1] as usize);
             if have >= BRICK_SIZE as usize || self.next[l] == d.0[2] {
-                self.push(l + 1, &below)?;
+                self.push(l + 1, Slab::Values(&below))?;
                 below.clear();
             }
             self.pending[l + 1] = below;
@@ -85,10 +119,16 @@ impl<'a> Pyramid<'a> {
 /// 2×2×2 mean of the in-bounds children (the rule of [`crate::downsample`])
 /// of a slab of `depth` slices on a grid `d`, starting on an even slice,
 /// added to the end of `out`.
-fn halve(slab: &[f32], d: Dims, depth: u32, d1: Dims, out: &mut Vec<f32>) {
+fn halve(
+    get: impl Fn(usize) -> f32 + Sync,
+    d: Dims,
+    depth: u32,
+    d1: Dims,
+    out: &mut Vec<f32>,
+) {
     let [nx, ny, _] = d.0;
     let [mx, my, _] = d1.0;
-    let at = |x: u32, y: u32, z: u32| slab[(x + nx * (y + ny * z)) as usize];
+    let at = |x: u32, y: u32, z: u32| get((x + nx * (y + ny * z)) as usize);
     let start = out.len();
     out.resize(start + mx as usize * my as usize * depth.div_ceil(2) as usize, 0.0);
     out[start..]
@@ -126,15 +166,27 @@ thread_local! {
 }
 
 /// Write the bricks of a slab of level `level` starting at slice `z0`
-/// (a multiple of 32), one shard file per `SHARD_BRICKS`² bricks, the
-/// shards at once (a file per brick costs more in the file system than
-/// all the compressing).
-fn write_slab(root: &Path, level: u32, d: Dims, z0: u32, slab: &[f32]) -> Result<()> {
+/// (a multiple of 32) as elements of `ty` (raw values, rounded for
+/// integer types), one shard file per `SHARD_BRICKS`² bricks, the shards
+/// at once (a file per brick costs more in the file system than all the
+/// compressing).
+fn write_slab(
+    root: &Path,
+    ty: BrickType,
+    level: u32,
+    d: Dims,
+    z0: u32,
+    slab: Slab,
+) -> Result<()> {
+    let size = ty.size();
     let [nx, ny, _] = d.0;
     let s = BRICK_SIZE as usize;
     let k = SHARD_BRICKS as usize;
     let (nx, ny) = (nx as usize, ny as usize);
-    let depth = slab.len() / (nx * ny);
+    let depth = match slab {
+        Slab::Raw(b) => b.len() / size,
+        Slab::Values(v) => v.len(),
+    } / (nx * ny);
     let (gx, gy) = (nx.div_ceil(s), ny.div_ceil(s));
     let (sx, sy) = (gx.div_ceil(k), gy.div_ceil(k));
     let bz = z0 / BRICK_SIZE;
@@ -149,11 +201,12 @@ fn write_slab(root: &Path, level: u32, d: Dims, z0: u32, slab: &[f32]) -> Result
             if p.is_none() {
                 *p = Some(Packer {
                     zstd: zstd::bulk::Compressor::new(ZSTD_LEVEL)?,
-                    raw: vec![0u8; BRICK_VOXELS * 4],
+                    raw: Vec::new(),
                     file: Vec::new(),
                 });
             }
             let p = p.as_mut().unwrap();
+            p.raw.resize(ty.brick_bytes(), 0);
             p.file.clear();
             // Index: (offset, length) per brick, x fastest; empty: all ones.
             let mut index = [[u64::MAX; 2]; (SHARD_BRICKS * SHARD_BRICKS) as usize];
@@ -172,12 +225,13 @@ fn write_slab(root: &Path, level: u32, d: Dims, z0: u32, slab: &[f32]) -> Result
                     let mut any = false;
                     for z in 0..depth {
                         for y in 0..h {
-                            let src = &slab[x0 + nx * (y0 + y + ny * z)..][..w];
-                            let dst = &mut p.raw[4 * s * (y + s * z)..][..4 * w];
-                            for (o, v) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src) {
-                                any |= *v != 0.0;
-                                *o = v.to_le_bytes();
+                            let at = x0 + nx * (y0 + y + ny * z);
+                            let dst = &mut p.raw[size * s * (y + s * z)..][..size * w];
+                            match slab {
+                                Slab::Raw(b) => dst.copy_from_slice(&b[size * at..][..size * w]),
+                                Slab::Values(v) => ty.encode_le(&v[at..][..w], dst),
                             }
+                            any |= dst.iter().any(|&b| b != 0);
                         }
                     }
                     if !any {
@@ -204,18 +258,18 @@ fn write_slab(root: &Path, level: u32, d: Dims, z0: u32, slab: &[f32]) -> Result
     })
 }
 
-fn array_meta(dims: Dims) -> serde_json::Value {
+fn array_meta(dims: Dims, ty: BrickType) -> serde_json::Value {
     let [nx, ny, nz] = dims.0;
     json!({
         "zarr_format": 3,
         "node_type": "array",
         "shape": [nz, ny, nx],
-        "data_type": "float32",
+        "data_type": ty.zarr_name(),
         "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [
             BRICK_SIZE, BRICK_SIZE * SHARD_BRICKS, BRICK_SIZE * SHARD_BRICKS
         ]}},
         "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
-        "fill_value": 0.0,
+        "fill_value": if ty == BrickType::F32 { json!(0.0) } else { json!(0) },
         "codecs": [{"name": "sharding_indexed", "configuration": {
             "chunk_shape": [BRICK_SIZE, BRICK_SIZE, BRICK_SIZE],
             "codecs": [
@@ -244,6 +298,9 @@ pub fn convert_nifti(
     fs::create_dir_all(&tmp)?;
 
     let header = vb_core::nifti::read_header(src)?;
+    // 8- and 16-bit images keep their type (and scaling) all the way to
+    // the GPU: half or a quarter of the bytes to read, keep and upload.
+    let encoding = header.brick_encoding();
     let dims = header.dims;
     let affine = header.affine;
     let n_levels = levels_for(dims);
@@ -254,7 +311,7 @@ pub fn convert_nifti(
         fs::create_dir_all(&dir)?;
         fs::write(
             dir.join("zarr.json"),
-            serde_json::to_vec_pretty(&array_meta(level_dims(dims, l)))?,
+            serde_json::to_vec_pretty(&array_meta(level_dims(dims, l), encoding.ty))?,
         )?;
     }
 
@@ -268,7 +325,7 @@ pub fn convert_nifti(
     let mut seen = 0usize;
     let plane = nx as usize * ny as usize;
     let size = header.datatype.size();
-    let mut pyramid = Pyramid::new(&tmp, dims, n_levels);
+    let mut pyramid = Pyramid::new(&tmp, encoding.ty, dims, n_levels);
     std::thread::scope(|scope| -> Result<()> {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Vec<u8>>>(0);
         // Raw slabs go back to the reader to be filled again.
@@ -299,20 +356,49 @@ pub fn convert_nifti(
             .num_threads(workers)
             .build()
             .map_err(std::io::Error::other)?;
+        // 8- and 16-bit images go from the file to the bricks as they
+        // are (no f32 slab: a quarter or half the memory, and no decoding).
+        let direct = encoding.ty != BrickType::F32;
         for raw in rx {
-            let raw = raw?;
-            slab.resize(raw.len() / size, 0f32);
-            pool.install(|| {
-                slab.par_chunks_mut(plane)
-                    .zip(raw.par_chunks(plane * size))
-                    .for_each(|(out, raw)| header.decode_into(raw, out))
-            });
-            let _ = back.send(raw);
+            let mut raw = raw?;
+            let n = raw.len() / size;
             let first = (stride - seen % stride) % stride;
-            samples.extend(slab.iter().skip(first).step_by(stride).filter(|v| v.is_finite()));
-            seen += slab.len();
-            z += (slab.len() / plane) as u64;
-            pool.install(|| pyramid.push(0, &slab))?;
+            if direct {
+                pool.install(|| {
+                    raw.par_chunks_mut(plane * size)
+                        .for_each(|c| header.to_little_endian(c))
+                });
+                let mut one = [0f32; 1];
+                samples.extend((first..n).step_by(stride).filter_map(|i| {
+                    let mut le = [0u8; 4];
+                    le[..size].copy_from_slice(&raw[i * size..][..size]);
+                    // Little-endian now; `decode` reads native order.
+                    if cfg!(target_endian = "big") {
+                        le[..size].reverse();
+                    }
+                    encoding.decode(&le[..size], &mut one);
+                    one[0].is_finite().then_some(one[0])
+                }));
+                pool.install(|| pyramid.push(0, Slab::Raw(&raw)))?;
+            } else {
+                slab.resize(n, 0f32);
+                pool.install(|| {
+                    slab.par_chunks_mut(plane)
+                        .zip(raw.par_chunks(plane * size))
+                        .for_each(|(out, raw)| header.decode_stored_into(raw, out))
+                });
+                samples.extend(
+                    slab.iter()
+                        .skip(first)
+                        .step_by(stride)
+                        .map(|&v| encoding.value(v))
+                        .filter(|v| v.is_finite()),
+                );
+                pool.install(|| pyramid.push(0, Slab::Values(&slab)))?;
+            }
+            let _ = back.send(raw);
+            seen += n;
+            z += (n / plane) as u64;
             progress(Progress {
                 level: 0,
                 done: z,
@@ -354,8 +440,9 @@ pub fn convert_nifti(
                 "datasets": datasets
             }]},
             "voxelbase": {
-                "version": 1,
+                "version": FORMAT_VERSION,
                 "complete": true,
+                "scale": [encoding.slope, encoding.inter],
                 "levels": n_levels,
                 "affine": affine.0,
                 "window": [window.0, window.1],
@@ -423,7 +510,9 @@ pub fn open_or_convert(
         .unwrap_or_else(default_cache_dir);
     fs::create_dir_all(&root)?;
     let dst = root.join(format!("{stem}-{h:016x}.zarr"));
-    if let Ok(store) = BrickStore::open(&dst) {
+    if let Ok(store) = BrickStore::open(&dst)
+        && store.version() >= FORMAT_VERSION
+    {
         return Ok(store);
     }
     convert_nifti(src, &dst, progress)
