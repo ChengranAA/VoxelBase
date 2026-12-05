@@ -20,9 +20,78 @@ pub struct Gifti {
     pub arrays: Vec<Vec<f32>>,
     /// Label table: key → RGB.
     pub labels: Vec<(i32, [u8; 3])>,
+    /// By `arrays`: each array's intent and metadata.
+    pub columns: Vec<Column>,
+    /// The file's own metadata (`mesh_fingerprint`, `ClustSim_…`,
+    /// `subject`, `mesh`, …).
+    pub meta: Vec<(String, String)>,
+}
+
+/// One data array's intent (without `NIFTI_INTENT_`) and metadata
+/// (`Name`, `StatCode`, `StatParams`, …).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Column {
+    pub intent: String,
+    pub meta: Vec<(String, String)>,
+}
+
+impl Column {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        find_meta(&self.meta, key)
+    }
+}
+
+fn find_meta<'a>(meta: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    meta.iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+        .filter(|v| !v.is_empty())
+}
+
+/// The `<MD><Name>…</Name><Value>…</Value></MD>` entries of a block.
+fn metadata(block: &str) -> Vec<(String, String)> {
+    block
+        .split("<MD>")
+        .skip(1)
+        .filter_map(|md| {
+            let md = &md[..md.find("</MD>").unwrap_or(md.len())];
+            let name = inner(md, "Name")?;
+            let value = inner(md, "Value").unwrap_or("");
+            Some((unescape(name), unescape(value)))
+        })
+        .collect()
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// A mesh's fingerprint as ffs writes it into the maps it makes
+/// (`mesh_fingerprint`): `V{vertices}_F{faces}_` and the first 12 hex
+/// digits of the SHA-1 of the faces as little-endian int32.
+pub fn mesh_fingerprint(vertices: usize, triangles: &[[u32; 3]]) -> String {
+    let mut h = sha1_smol::Sha1::new();
+    let mut buf = Vec::with_capacity(triangles.len() * 12);
+    for t in triangles {
+        for &i in t {
+            buf.extend_from_slice(&(i as i32).to_le_bytes());
+        }
+    }
+    h.update(&buf);
+    let hex = h.digest().to_string();
+    format!("V{vertices}_F{}_{}", triangles.len(), &hex[..12])
 }
 
 impl Gifti {
+    /// A file-level metadata value (non-empty).
+    pub fn meta(&self, key: &str) -> Option<&str> {
+        find_meta(&self.meta, key)
+    }
+
     /// Per-vertex colours from the first array and the label table.
     pub fn label_colors(&self) -> Option<Vec<[u8; 3]>> {
         let keys = self.arrays.first()?;
@@ -192,14 +261,23 @@ pub fn read_gifti(path: impl AsRef<Path>) -> io::Result<Gifti> {
             }
         }
     }
+    // The file's metadata: before the first array (and the label table).
+    let head = &text[..text.find("<DataArray").unwrap_or(text.len())];
+    let head = &head[..head.find("<LabelTable").unwrap_or(head.len())];
+    g.meta = metadata(head);
     let mut points = None;
     let mut triangles = None;
     for block in text.split("<DataArray").skip(1) {
         let tag = &block[..block.find('>').unwrap_or(0)];
         let block = &block[..block.find("</DataArray>").unwrap_or(block.len())];
+        let intent = attr(tag, "Intent").unwrap_or("");
+        let column = Column {
+            intent: intent.trim_start_matches("NIFTI_INTENT_").to_string(),
+            meta: inner(block, "MetaData").map(metadata).unwrap_or_default(),
+        };
         let data = inner(block, "Data").unwrap_or("");
         let values = decode(tag, data, dir)?;
-        match attr(tag, "Intent").unwrap_or("") {
+        match intent {
             "NIFTI_INTENT_POINTSET" => {
                 // Column-major arrays are rare; RowMajorOrder is the norm.
                 let mut p: Vec<[f32; 3]> = values
@@ -232,9 +310,11 @@ pub fn read_gifti(path: impl AsRef<Path>) -> io::Result<Gifti> {
                         .collect::<Vec<_>>(),
                 );
             }
-            _ => g
-                .arrays
-                .push(values.into_iter().map(|v| v as f32).collect()),
+            _ => {
+                g.arrays
+                    .push(values.into_iter().map(|v| v as f32).collect());
+                g.columns.push(column);
+            }
         }
     }
     if let (Some(positions), Some(triangles)) = (points, triangles) {
@@ -319,5 +399,25 @@ mod tests {
         assert_eq!(r.mesh.unwrap().positions[1], [1.0, 0.0, 0.0]);
         assert_eq!(r.labels.iter().map(|l| l.0).collect::<Vec<_>>(), [0, 2]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn file_and_array_metadata_and_the_fingerprint_read() {
+        let g = r#"<GIFTI><MetaData><MD><Name><![CDATA[mesh_fingerprint]]></Name><Value><![CDATA[V3_F1_abc]]></Value></MD><MD><Name>subject</Name><Value>/a/b</Value></MD></MetaData>
+<DataArray Intent="NIFTI_INTENT_TTEST" DataType="NIFTI_TYPE_FLOAT32" Encoding="ASCII"><MetaData><MD><Name>Name</Name><Value><![CDATA[A-B#1_Tstat]]></Value></MD><MD><Name>StatParams</Name><Value>21</Value></MD></MetaData><Data>1 2 3</Data></DataArray></GIFTI>"#;
+        let dir = std::env::temp_dir().join(format!("vb-gifti-md-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("lh.stats.func.gii");
+        std::fs::write(&p, g).unwrap();
+        let r = read_gifti(&p).unwrap();
+        assert_eq!(r.meta("mesh_fingerprint"), Some("V3_F1_abc"));
+        assert_eq!(r.meta("subject"), Some("/a/b"));
+        assert_eq!(r.columns[0].intent, "TTEST");
+        assert_eq!(r.columns[0].get("Name"), Some("A-B#1_Tstat"));
+        assert_eq!(r.columns[0].get("StatParams"), Some("21"));
+        std::fs::remove_dir_all(&dir).ok();
+        // sha1 of the int32 bytes 0,1,2 (little endian).
+        let f = mesh_fingerprint(3, &[[0, 1, 2]]);
+        assert_eq!(f, "V3_F1_727432515ae3");
     }
 }

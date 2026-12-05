@@ -60,6 +60,8 @@ mod session;
 pub mod share;
 pub mod subjects;
 mod surface;
+pub mod surfroute;
+pub mod surfstats;
 pub mod tables;
 pub mod testkit;
 pub mod timecourse;
@@ -83,7 +85,7 @@ pub use session::{
     ChangedServer, Knock, KnownServer, Link, Session, SessionOptions, ThisDevice, forget_server,
     forget_collaboration, known_server_list, this_device,
 };
-pub use surface::{SURFACE_BACKGROUND, SURFACE_ZOOM_STEPS, Surface};
+pub use surface::{Pinched, SURFACE_BACKGROUND, SURFACE_ZOOM_STEPS, Surface};
 pub use vb_mesh::LabelSet;
 pub use vb_mesh::{Issue, IssueKind, Topology};
 pub use vb_seg::Resolution;

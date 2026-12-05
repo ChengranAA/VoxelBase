@@ -78,6 +78,189 @@ struct Geo {
 @group(1) @binding(1) var<storage, read> col: array<u32>;
 @group(1) @binding(2) var<storage, read> idx: array<u32>;
 
+// A volume read across the ribbon (board SurfStats 03 A; ribbon.rs is the
+// reference): white and pial points interpolated to the pixel, read at the
+// chosen equivolume depths, combined, tested and looked up.
+struct RibU {
+    // on, a hanging layer, MIN, how combined
+    flags: vec4u,
+    // first and last depth, hanging nearest, value nearest
+    sel: vec4u,
+    // where the value, hanging, MIN grids and the colours start in rdata
+    off: vec4u,
+    vd: vec4u,
+    hd: vec4u,
+    kd: vec4u,
+    v0: vec4f,
+    v1: vec4f,
+    v2: vec4f,
+    h0: vec4f,
+    h1: vec4f,
+    h2: vec4f,
+    k0: vec4f,
+    k1: vec4f,
+    k2: vec4f,
+    // threshold, positive, negative, colours' max
+    own: vec4f,
+    hang: vec4f,
+    // x: where each draw's ribbon starts in `base`
+    rib: vec4u,
+}
+
+@group(0) @binding(5) var<uniform> R: RibU;
+@group(0) @binding(6) var<storage, read> rdata: array<f32>;
+@group(0) @binding(7) var<storage, read> ribv: array<vec4f>;
+
+const NONE: u32 = 0xffffffffu;
+const LUT_N: u32 = 1024u;
+
+fn grid_at(off: u32, d: vec3u, m0: vec4f, m1: vec4f, m2: vec4f, nearest: bool, p: vec3f) -> vec2f {
+    let q = vec4f(p, 1.0);
+    let c = vec3f(dot(m0, q), dot(m1, q), dot(m2, q));
+    let df = vec3f(d);
+    if nearest {
+        let v = floor(c + vec3f(0.5));
+        if any(v < vec3f(0.0)) || any(v >= df) {
+            return vec2f(0.0, 0.0);
+        }
+        let vi = vec3u(v);
+        return vec2f(rdata[off + vi.x + d.x * (vi.y + d.y * vi.z)], 1.0);
+    }
+    if any(c < vec3f(-0.5)) || any(c > df - vec3f(0.5)) {
+        return vec2f(0.0, 0.0);
+    }
+    let b = clamp(floor(c), vec3f(0.0), df - vec3f(1.0));
+    let w = clamp(c - b, vec3f(0.0), vec3f(1.0));
+    let bi = vec3u(b);
+    var acc = 0.0;
+    for (var k = 0u; k < 2u; k++) {
+        for (var j = 0u; j < 2u; j++) {
+            for (var i = 0u; i < 2u; i++) {
+                let wt = select(1.0 - w.x, w.x, i == 1u) * select(1.0 - w.y, w.y, j == 1u)
+                    * select(1.0 - w.z, w.z, k == 1u);
+                let v = min(bi + vec3u(i, j, k), d - vec3u(1u));
+                acc += wt * rdata[off + v.x + d.x * (v.y + d.y * v.z)];
+            }
+        }
+    }
+    return vec2f(acc, 1.0);
+}
+
+fn equivolume(alpha: f32, aw: f32, ap: f32) -> f32 {
+    let delta = ap - aw;
+    if abs(delta) <= 1e-4 * max(aw + ap, 1e-12) {
+        return alpha;
+    }
+    let root = sqrt(max((1.0 - alpha) * aw * aw + alpha * ap * ap, 0.0));
+    return clamp((root - aw) / delta, 0.0, 1.0);
+}
+
+fn combine(xs: array<f32, 5>, n: u32, how: u32) -> f32 {
+    var v = xs;
+    if how == 1u {
+        var m = 0.0;
+        for (var i = 0u; i < n; i++) {
+            if abs(v[i]) > abs(m) {
+                m = v[i];
+            }
+        }
+        return m;
+    }
+    if how == 2u {
+        for (var i = 1u; i < n; i++) {
+            var j = i;
+            while j > 0u && v[j - 1u] > v[j] {
+                let t = v[j];
+                v[j] = v[j - 1u];
+                v[j - 1u] = t;
+                j -= 1u;
+            }
+        }
+        if n % 2u == 1u {
+            return v[n / 2u];
+        }
+        return 0.5 * (v[n / 2u - 1u] + v[n / 2u]);
+    }
+    var s = 0.0;
+    for (var i = 0u; i < n; i++) {
+        s += v[i];
+    }
+    return s / f32(n);
+}
+
+fn passes(v: f32, t: vec4f) -> bool {
+    let signed = (v > 0.0 && t.y > 0.5) || (v < 0.0 && t.z > 0.5);
+    return signed && abs(v) >= t.x;
+}
+
+// The ribbon's colour at this pixel (w: 1 when it shows).
+fn ribbon(draw: u32, ia: u32, ib: u32, ic: u32, w0: f32, w1: f32, w2: f32) -> vec4f {
+    if R.flags.x == 0u {
+        return vec4f(0.0);
+    }
+    let rb = base[R.rib.x + draw];
+    if rb == NONE {
+        return vec4f(0.0);
+    }
+    let a0 = ribv[rb + 2u * ia];
+    let a1 = ribv[rb + 2u * ia + 1u];
+    let b0 = ribv[rb + 2u * ib];
+    let b1 = ribv[rb + 2u * ib + 1u];
+    let c0 = ribv[rb + 2u * ic];
+    let c1 = ribv[rb + 2u * ic + 1u];
+    let wh = w0 * a0 + w1 * b0 + w2 * c0;
+    let pi = w0 * a1 + w1 * b1 + w2 * c1;
+    var depths = array<f32, 5>(0.1, 0.3, 0.5, 0.7, 0.9);
+    var vals = array<f32, 5>(0.0, 0.0, 0.0, 0.0, 0.0);
+    var hv = array<f32, 5>(0.0, 0.0, 0.0, 0.0, 0.0);
+    var nv = 0u;
+    var nh = 0u;
+    let lo = R.sel.x;
+    let hi = R.sel.y;
+    let m = lo + (hi - lo + 1u) / 2u;
+    var mid = wh.xyz;
+    for (var l = lo; l <= hi; l++) {
+        let d = equivolume(depths[l], wh.w, pi.w);
+        let p = mix(wh.xyz, pi.xyz, d);
+        if l == m {
+            mid = p;
+        }
+        let x = grid_at(R.off.x, R.vd.xyz, R.v0, R.v1, R.v2, R.sel.w == 1u, p);
+        if x.y > 0.5 {
+            vals[nv] = x.x;
+            nv += 1u;
+        }
+        if R.flags.y == 1u {
+            let h = grid_at(R.off.y, R.hd.xyz, R.h0, R.h1, R.h2, R.sel.z == 1u, p);
+            if h.y > 0.5 {
+                hv[nh] = h.x;
+                nh += 1u;
+            }
+        }
+    }
+    if R.flags.y == 1u {
+        if nh == 0u || !passes(combine(hv, nh, R.flags.w), R.hang) {
+            return vec4f(0.0);
+        }
+    }
+    if nv == 0u {
+        return vec4f(0.0);
+    }
+    let x = combine(vals, nv, R.flags.w);
+    if !passes(x, R.own) {
+        return vec4f(0.0);
+    }
+    if R.flags.z == 1u {
+        let k = grid_at(R.off.z, R.kd.xyz, R.k0, R.k1, R.k2, true, mid);
+        if k.y < 0.5 || k.x <= 0.5 {
+            return vec4f(0.0);
+        }
+    }
+    let t = x / max(abs(R.own.w), 1e-12) * 0.5 + 0.5;
+    let i = u32(clamp(round(t * f32(LUT_N - 1u)), 0.0, f32(LUT_N - 1u)));
+    return vec4f(unpack(bitcast<u32>(rdata[R.off.w + i])), 1.0);
+}
+
 struct VOut {
     @builtin(position) pos: vec4f,
     @location(0) bary: vec3f,
@@ -153,7 +336,11 @@ fn fs_mesh(v: VOut) -> Layer {
     }
     let nv = w0 * ga.n + w1 * gb.n + w2 * gc.n;
     var nn = nv / max(length(nv), 1e-6);
-    let cl = w0 * unpack(col[ia]) + w1 * unpack(col[ib]) + w2 * unpack(col[ic]);
+    var cl = w0 * unpack(col[ia]) + w1 * unpack(col[ib]) + w2 * unpack(col[ic]);
+    let rc = ribbon(v.draw, ia, ib, ic, w0, w1, w2);
+    if rc.w > 0.5 {
+        cl = rc.xyz;
+    }
     let eye = F.eye.xyz;
     var lit: vec3f;
     if F.light.w > 0.5 {

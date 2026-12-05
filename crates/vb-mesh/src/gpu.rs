@@ -105,6 +105,49 @@ struct Geo {
     pad: u32,
 }
 
+/// The ribbon's uniform (`RibU` in gpu.wgsl).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct RibU {
+    flags: [u32; 4],
+    sel: [u32; 4],
+    off: [u32; 4],
+    vd: [u32; 4],
+    hd: [u32; 4],
+    kd: [u32; 4],
+    v: [[f32; 4]; 3],
+    h: [[f32; 4]; 3],
+    k: [[f32; 4]; 3],
+    own: [f32; 4],
+    hang: [f32; 4],
+    rib: [u32; 4],
+}
+
+/// A ribbon's grids and colours on the card, and the white / pial points
+/// of the chunks it was last drawn with.
+struct RibbonOnCard {
+    key: u64,
+    data: wgpu::Buffer,
+    u: RibU,
+    verts_for: Option<(u64, Vec<u64>)>,
+    verts: Option<wgpu::Buffer>,
+    /// Per drawn chunk: its first vertex in `verts`, or `u32::MAX`.
+    starts: Vec<u32>,
+}
+
+fn grid_rows(inv: &vb_core::Affine) -> [[f32; 4]; 3] {
+    std::array::from_fn(|r| std::array::from_fn(|c| inv.0[r][c] as f32))
+}
+
+fn test_vec(t: &crate::ribbon::Test, w: f32) -> [f32; 4] {
+    [
+        t.threshold,
+        if t.positive { 1.0 } else { 0.0 },
+        if t.negative { 1.0 } else { 0.0 },
+        w,
+    ]
+}
+
 /// One chunk on the card.
 struct Resident {
     geo: wgpu::Buffer,
@@ -167,6 +210,7 @@ pub struct Gpu {
     broken: std::sync::Arc<std::sync::atomic::AtomicBool>,
     targets: Option<Targets>,
     grid: Option<GridOnCard>,
+    ribbon: Option<RibbonOnCard>,
 }
 
 /// The input of a MIP / GLASS frame.
@@ -387,6 +431,9 @@ impl Gpu {
                 storage(2, S::FRAGMENT),
                 texture(3, float),
                 uniform(4, S::FRAGMENT),
+                uniform(5, S::FRAGMENT),
+                storage(6, S::FRAGMENT),
+                storage(7, S::FRAGMENT),
             ],
         });
         let chunk_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -525,7 +572,118 @@ impl Gpu {
             broken,
             targets: None,
             grid: None,
+            ribbon: None,
         }
+    }
+
+    /// The ribbon's grids and colours on the card (again only when its
+    /// key changes), and the white / pial points of the chunks drawn.
+    fn ribbon_on_card(
+        &mut self,
+        r: &crate::ribbon::Ribbon,
+        drawn: &[(usize, &Chunk)],
+        keys: &[u64],
+    ) -> Result<(), String> {
+        use wgpu::util::DeviceExt;
+        let limit = self.device.limits().max_storage_buffer_binding_size;
+        if self.ribbon.as_ref().is_none_or(|c| c.key != r.key) {
+            let mut data: Vec<f32> = Vec::new();
+            let mut put = |g: &crate::ribbon::Grid| {
+                let at = data.len() as u32;
+                data.extend_from_slice(&g.volume.data);
+                (at, g.volume.dims.0)
+            };
+            let (vo, vd) = put(&r.value);
+            let hang = r.hang.as_ref().map(|(g, _)| put(g));
+            let kept = r.kept.as_ref().map(put);
+            let lo = data.len() as u32;
+            data.extend(r.lut.iter().map(|c| {
+                f32::from_bits(c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16)
+            }));
+            if (data.len() * 4) as u64 > limit {
+                return Err("the ribbon's volumes are too large for the card".into());
+            }
+            let dims = |d: [u32; 3]| [d[0], d[1], d[2], 0];
+            let no = ([0u32; 4], [[0f32; 4]; 3]);
+            let (hd, h) = match (&hang, &r.hang) {
+                (Some((_, d)), Some((g, _))) => (dims(*d), grid_rows(&g.inv)),
+                _ => no,
+            };
+            let (kd, k) = match (&kept, &r.kept) {
+                (Some((_, d)), Some(g)) => (dims(*d), grid_rows(&g.inv)),
+                _ => no,
+            };
+            let u = RibU {
+                flags: [
+                    1,
+                    u32::from(r.hang.is_some()),
+                    u32::from(r.kept.is_some()),
+                    r.combine.code(),
+                ],
+                sel: [
+                    r.layers.0.min(crate::ribbon::DEPTHS.len() - 1) as u32,
+                    r.layers.1.min(crate::ribbon::DEPTHS.len() - 1) as u32,
+                    u32::from(r.hang.as_ref().is_some_and(|(g, _)| g.nearest)),
+                    u32::from(r.value.nearest),
+                ],
+                off: [vo, hang.map_or(0, |h| h.0), kept.map_or(0, |k| k.0), lo],
+                vd: dims(vd),
+                hd,
+                kd,
+                v: grid_rows(&r.value.inv),
+                h,
+                k,
+                own: test_vec(&r.own, r.lut_max),
+                hang: r.hang.as_ref().map_or([0.0; 4], |(_, t)| test_vec(t, 0.0)),
+                rib: [0; 4],
+            };
+            let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("ribbon"),
+                contents: bytemuck::cast_slice(&data),
+                usage: wgpu::BufferUsages::STORAGE,
+            });
+            self.ribbon = Some(RibbonOnCard {
+                key: r.key,
+                data: buf,
+                u,
+                verts_for: None,
+                verts: None,
+                starts: Vec::new(),
+            });
+        }
+        let card = self.ribbon.as_mut().expect("ribbon");
+        let want = (r.key, keys.to_vec());
+        if card.verts_for.as_ref() != Some(&want) {
+            let mut verts: Vec<[f32; 4]> = Vec::new();
+            card.starts = drawn
+                .iter()
+                .map(|(k, ch)| match r.meshes.get(*k).and_then(|m| m.as_ref()) {
+                    Some(m) if m.white.len() == ch.positions.len() && m.pial.len() == m.white.len() => {
+                        let at = verts.len() as u32;
+                        for i in 0..m.white.len() {
+                            let (w, p) = (m.white[i], m.pial[i]);
+                            verts.push([w[0], w[1], w[2], m.white_area[i]]);
+                            verts.push([p[0], p[1], p[2], m.pial_area[i]]);
+                        }
+                        at
+                    }
+                    _ => u32::MAX,
+                })
+                .collect();
+            if verts.is_empty() {
+                verts.push([0.0; 4]);
+            }
+            if (verts.len() * 16) as u64 > limit {
+                return Err("the ribbon's meshes are too large for the card".into());
+            }
+            card.verts = Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("ribbon points"),
+                contents: bytemuck::cast_slice(&verts),
+                usage: wgpu::BufferUsages::STORAGE,
+            }));
+            card.verts_for = Some(want);
+        }
+        Ok(())
     }
 
     fn view(
@@ -810,6 +968,19 @@ impl Gpu {
         let (zmin, zmax) = (zmin - pad, zmax + pad);
         table.push(1.0);
         bases.push(0);
+        // The ribbon: where each draw's white / pial points start, after
+        // the opacity bases.
+        let ribbon = match look.ribbon {
+            Some(r) => {
+                self.ribbon_on_card(r, &drawn, &keys)?;
+                let card = self.ribbon.as_ref().expect("ribbon");
+                let mut u = card.u;
+                u.rib = [bases.len() as u32, 0, 0, 0];
+                bases.extend(&card.starts);
+                Some(u)
+            }
+            None => None,
+        };
         let layers = if look.opacity.is_some() { LAYERS } else { 1 };
         let eye = forward.map(|v| -v);
         let light = look.light;
@@ -869,6 +1040,15 @@ impl Gpu {
             bytemuck::cast_slice(&bases),
             wgpu::BufferUsages::STORAGE,
         );
+        let rib_u = init(
+            "ribbon uniform",
+            bytemuck::bytes_of(&ribbon.unwrap_or(bytemuck::Zeroable::zeroed())),
+            wgpu::BufferUsages::UNIFORM,
+        );
+        let none = init("none", &[0u8; 16], wgpu::BufferUsages::STORAGE);
+        let card = self.ribbon.as_ref().filter(|_| ribbon.is_some());
+        let rib_data = card.map_or(&none, |c| &c.data);
+        let rib_verts = card.and_then(|c| c.verts.as_ref()).unwrap_or(&none);
         let t = self.targets.as_ref().expect("targets");
         let pipeline = if agree >= 0 {
             &self.mesh_ccw
@@ -907,6 +1087,18 @@ impl Gpu {
                     wgpu::BindGroupEntry {
                         binding: 4,
                         resource: pass_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: rib_u.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: rib_data.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: rib_verts.as_entire_binding(),
                     },
                 ],
             });

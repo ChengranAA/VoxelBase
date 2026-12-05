@@ -183,13 +183,32 @@ pub struct Look {
 }
 
 /// One cluster of supra-threshold voxels.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Cluster {
     pub voxels: usize,
     /// Signed peak value.
     pub peak: f32,
     /// Peak position, world mm.
     pub at: [f64; 3],
+    /// On a surface (board SurfStats 05 A): cortical area (mm², on the
+    /// mid-thickness), corrected α, hemisphere, the peak vertex (mesh,
+    /// vertex), and the area MIN by α asks of its hemisphere.
+    pub area: Option<f64>,
+    pub alpha: Option<f64>,
+    pub hemi: Option<String>,
+    pub vertex: Option<(usize, u32)>,
+    pub need: Option<f64>,
+}
+
+impl Cluster {
+    /// Whether MIN keeps it: by the area its hemisphere's table asks for
+    /// at α, else by voxels.
+    pub fn big_enough(&self, min_voxels: usize) -> bool {
+        match self.need {
+            Some(n) => self.area.unwrap_or(0.0) >= n,
+            None => self.voxels >= min_voxels,
+        }
+    }
 }
 
 /// Clusters cached for (threshold bits, sign, smallest size, the region
@@ -284,6 +303,11 @@ pub struct Layer {
     /// Clusters smaller than this many voxels are not drawn nor listed
     /// (ThreshMore MIN); 0: any.
     pub min_cluster: usize,
+    /// A surface statistic laid on the slices (board SurfStats 04 A): its
+    /// meshes, where its clusters are found (05 A).
+    pub on_mesh: Option<Arc<crate::surfstats::OnMesh>>,
+    /// MIN by corrected α (05 A, with a SurfClustSim table).
+    pub min_alpha: Option<f64>,
     /// A name for every frame of the file (sub-brick labels, else 01,
     /// 02…); one for a single volume.
     pub frames: Vec<String>,
@@ -381,6 +405,8 @@ impl Layer {
             by: By::Stat,
             range_mode: Range::Auto,
             min_cluster: 0,
+            on_mesh: None,
+            min_alpha: None,
             frames: crate::volumes::numbered(1),
             frame: 0,
             dof: None,
@@ -429,6 +455,7 @@ impl Layer {
         l.by = self.by;
         l.range_mode = self.range_mode;
         l.min_cluster = self.min_cluster;
+        l.min_alpha = self.min_alpha;
         l.frames = self.frames.clone();
         l.frame = self.frame;
         l.dof = self.dof;
@@ -651,7 +678,7 @@ impl Layer {
     /// Whether world `p` is in a cluster big enough to show (MIN); always
     /// with no smallest size.
     pub fn kept_at(&self, p: [f64; 3]) -> bool {
-        if self.min_cluster == 0 {
+        if !self.min_on() {
             return true;
         }
         let kept = self.kept();
@@ -675,7 +702,7 @@ impl Layer {
         let limited = self.limited();
         // MIN: only the clusters big enough, of the layer that decides
         // (ThreshMore R4), as a mask; limited, only inside the region.
-        let cut = if decider.min_cluster > 0 {
+        let cut = if decider.min_on() {
             Some(DrawnCut {
                 volume: decider.kept(),
                 threshold: 0.5,
@@ -723,11 +750,27 @@ impl Layer {
     /// one cuts, on its colours from 0 wherever the hanging one passes
     /// (issue #3). Only big enough clusters with MIN.
     pub fn surface_color(&self, p: [f64; 3]) -> Option<[u8; 3]> {
-        let x = self.value_at(p).filter(|x| *x != 0.0)?;
+        self.surface_color_ribbon(&[p], crate::meshes::Combine::Mean)
+    }
+
+    /// `surface_color` across a ribbon (board SurfStats 03′ A): this
+    /// layer's and the hanging layer's values, each read at every point
+    /// and combined `how`, then thresholded as on the slices; MIN asks the
+    /// middle point.
+    pub fn surface_color_ribbon(
+        &self,
+        pts: &[[f64; 3]],
+        how: crate::meshes::Combine,
+    ) -> Option<[u8; 3]> {
+        let mid = *pts.get(pts.len() / 2)?;
+        let x = how
+            .of(pts.iter().filter_map(|p| self.value_at(*p)).collect())
+            .filter(|x| *x != 0.0)?;
+        let hanging = |on: &Layer| how.of(pts.iter().filter_map(|p| on.sample_mm(*p)).collect());
         let colour = match self.on.as_deref() {
             Some(on) if !self.limit => {
-                let c = on.sample_mm(p)?;
-                if !(on.supra(c) && on.kept_at(p)) {
+                let c = hanging(on)?;
+                if !(on.supra(c) && on.kept_at(mid)) {
                     return None;
                 }
                 let s = OverlayStyle {
@@ -738,14 +781,81 @@ impl Layer {
                 return vb_render::supra_color(x, &s);
             }
             Some(on) => {
-                if !on.sample_mm(p).is_some_and(|c| on.supra(c)) {
+                if !hanging(on).is_some_and(|c| on.supra(c)) {
                     return None;
                 }
                 vb_render::supra_color(x, &self.style)
             }
             None => vb_render::supra_color(x, &self.style),
         }?;
-        self.kept_at(p).then_some(colour)
+        self.kept_at(mid).then_some(colour)
+    }
+
+    /// This layer read across the ribbon (board SurfStats 03 A) as
+    /// `surface_color_ribbon` reads it: its own values (nearest), the
+    /// hanging layer (blended unless a mask), MIN's clusters, its colours;
+    /// no meshes yet. None when a grid has no inverse.
+    pub fn ribbon(
+        &self,
+        key: u64,
+        layers: (usize, usize),
+        combine: crate::meshes::Combine,
+    ) -> Option<vb_mesh::ribbon::Ribbon> {
+        use vb_mesh::ribbon::{Grid, LUT_N, Ribbon, Test};
+        let test = |s: &OverlayStyle, threshold: f32| Test {
+            threshold,
+            positive: s.sign.allows(1.0),
+            negative: s.sign.allows(-1.0),
+        };
+        let cut = self.on.is_some() && !self.limit;
+        // Cutting: any value of its sign shows, on colours from its floor
+        // (or 0); else its own threshold.
+        let (own, lo) = if cut {
+            (test(&self.style, 0.0), self.style.floor.unwrap_or(0.0).max(0.0))
+        } else {
+            let t = self.style.threshold.max(0.0);
+            (test(&self.style, t), self.style.floor.unwrap_or(t).max(0.0))
+        };
+        let lut_style = OverlayStyle {
+            threshold: 0.0,
+            floor: Some(lo),
+            sign: vb_render::Sign::Both,
+            ..self.style
+        };
+        let lut_max = self.style.max.abs().max(1e-6);
+        let lut = (0..LUT_N)
+            .map(|i| {
+                let v = ((i as f32 / (LUT_N - 1) as f32) * 2.0 - 1.0) * lut_max;
+                let v = if v == 0.0 { f32::MIN_POSITIVE } else { v };
+                vb_render::supra_color(v, &lut_style).unwrap_or([0x9A, 0x9A, 0x9A])
+            })
+            .collect();
+        let hang = match self.on.as_deref() {
+            Some(on) => Some((
+                Grid::new(on.volume.clone(), on.is_mask())?,
+                test(&on.style, on.style.threshold.max(0.0)),
+            )),
+            None => None,
+        };
+        // MIN: the hanging layer's clusters when it cuts, else this one's.
+        let decider = if cut { self.on.as_deref() } else { Some(self) };
+        let kept = match decider.filter(|d| d.min_on()) {
+            Some(d) => Some(Grid::new(d.kept(), true)?),
+            None => None,
+        };
+        Some(Ribbon {
+            key,
+            meshes: Vec::new(),
+            value: Grid::new(self.volume.clone(), true)?,
+            own,
+            hang,
+            kept,
+            layers,
+            combine,
+            lut,
+            lut_max,
+            cpu: Default::default(),
+        })
     }
 
     /// What, besides its own volume and look, changes where it shows on
@@ -754,8 +864,8 @@ impl Layer {
         let on = self
             .on
             .as_deref()
-            .map(|o| format!("{:p}|{:?}|{}", Arc::as_ptr(&o.volume), o.style, o.min_cluster));
-        format!("{on:?}|{}|{}", self.limit, self.min_cluster)
+            .map(|o| format!("{:p}|{:?}|{}", Arc::as_ptr(&o.volume), o.style, o.min_key()));
+        format!("{on:?}|{}|{}", self.limit, self.min_key())
     }
 
     /// Value at world position `p` (nearest voxel), if inside the grid.
@@ -1135,6 +1245,16 @@ impl Layer {
         self.look() == fresh
     }
 
+    /// Whether MIN is on: a smallest size, or (on a surface) an α.
+    pub fn min_on(&self) -> bool {
+        self.min_cluster > 0 || (self.min_alpha.is_some() && self.on_mesh.is_some())
+    }
+
+    /// MIN as one number, for the caches.
+    fn min_key(&self) -> usize {
+        self.min_cluster ^ self.min_alpha.map_or(0, |a| (a.to_bits() as usize) | (1 << 63))
+    }
+
     fn supra(&self, v: f32) -> bool {
         v.is_finite() && self.style.sign.allows(v) && v.abs() >= self.style.threshold
     }
@@ -1147,7 +1267,7 @@ impl Layer {
         let key = (
             self.style.threshold.to_bits(),
             self.style.sign,
-            self.min_cluster,
+            self.min_key(),
             Self::inside_key(&inside),
         );
         let mut cache = self.clusters.lock().unwrap();
@@ -1157,10 +1277,13 @@ impl Layer {
             return c.clone();
         }
         let (_, mut found) = self.find_clusters(inside.as_deref().map(Vec::as_slice));
-        found.retain(|c| c.voxels >= self.min_cluster);
+        found.retain(|c| c.big_enough(self.min_cluster));
+        // On a surface by area, as ffs; else by voxels.
         found.sort_by(|a, b| {
-            b.voxels
-                .cmp(&a.voxels)
+            b.area
+                .unwrap_or(0.0)
+                .total_cmp(&a.area.unwrap_or(0.0))
+                .then(b.voxels.cmp(&a.voxels))
                 .then(b.peak.abs().total_cmp(&a.peak.abs()))
         });
         let found = Arc::new(found);
@@ -1176,7 +1299,7 @@ impl Layer {
         let key = (
             self.style.threshold.to_bits(),
             self.style.sign,
-            self.min_cluster,
+            self.min_key(),
             Self::inside_key(&inside),
         );
         let mut cache = self.kept.lock().unwrap();
@@ -1186,7 +1309,7 @@ impl Layer {
             return v.clone();
         }
         let (labels, found) = self.find_clusters(inside.as_deref().map(Vec::as_slice));
-        let big: Vec<bool> = found.iter().map(|c| c.voxels >= self.min_cluster).collect();
+        let big: Vec<bool> = found.iter().map(|c| c.big_enough(self.min_cluster)).collect();
         let data = labels
             .iter()
             .enumerate()
@@ -1213,6 +1336,16 @@ impl Layer {
     /// and the clusters in the order found; only inside `inside` when
     /// given.
     fn find_clusters(&self, inside: Option<&[bool]>) -> (Vec<u32>, Vec<Cluster>) {
+        // A surface statistic: on its meshes, by area (SurfStats 05 A).
+        if let Some(m) = &self.on_mesh {
+            let s = self.style.sign;
+            return m.clusters(
+                self.volume.data.len(),
+                self.style.threshold,
+                (s.allows(1.0), s.allows(-1.0)),
+                self.min_alpha,
+            );
+        }
         let [w, h, d] = self.volume.dims.0.map(|x| x as usize);
         let data = &self.volume.data;
         let ok = |i: usize| self.supra(data[i]) && inside.is_none_or(|m| m[i]);
@@ -1265,6 +1398,7 @@ impl Layer {
                 voxels: n,
                 peak,
                 at: self.volume.affine.apply(v),
+                ..Default::default()
             });
         }
         (label, out)
@@ -1509,6 +1643,64 @@ mod tests {
         list[0].set_limit(false);
         assert!(list[0].surface_color([6.0, 15.0, 8.0]).is_some());
         assert_eq!(list[0].surface_color(neg), None);
+    }
+
+    /// Board SurfStats 03 A: the ribbon the card draws reads as the
+    /// layer's own surface colouring does (alone, limited, cut, MIN; mean
+    /// and max across the depths), to the lookup table's step.
+    #[test]
+    fn the_ribbon_reads_as_the_layer_does() {
+        use crate::meshes::Combine;
+        let mut mask = Volume::filled(Dims([20, 20, 10]), Affine::IDENTITY, 0.0);
+        for z in 0..10 {
+            for y in 0..20 {
+                for x in 0..8 {
+                    mask.set([x, y, z], 1.0);
+                }
+            }
+        }
+        let mut list = vec![
+            Layer::new("zstat1".into(), None, blobs()),
+            Layer::new("full_mask".into(), None, mask),
+        ];
+        list[0].style.threshold = 3.0;
+        list[0].style.sign = Sign::Both;
+        // Segments through the blobs, the mask's edge and nothing.
+        let segments: Vec<Vec<[f64; 3]>> = (0..20)
+            .flat_map(|y| (0..20).map(move |x| (x, y)))
+            .flat_map(|(x, y)| {
+                (0..3).map(move |z0| {
+                    (0..5)
+                        .map(|k| [x as f64 + 0.3 * k as f64, y as f64, (2 * z0 + k) as f64 * 0.9])
+                        .collect()
+                })
+            })
+            .collect();
+        let near = |a: Option<[u8; 3]>, b: Option<[u8; 3]>| match (a, b) {
+            (Some(a), Some(b)) => (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= 3),
+            (a, b) => a == b,
+        };
+        let check = |l: &Layer, what: &str| {
+            for how in [Combine::Mean, Combine::Max, Combine::Median] {
+                let r = l.ribbon(1, (0, 4), how).unwrap();
+                let mut shown = 0;
+                for pts in &segments {
+                    let (want, got) = (l.surface_color_ribbon(pts, how), r.colour(pts));
+                    assert!(near(want, got), "{what} {how:?} at {:?}: {want:?} vs {got:?}", pts[0]);
+                    shown += usize::from(got.is_some());
+                }
+                assert!(shown > 0, "{what} {how:?}: nothing shows");
+            }
+        };
+        check(&list[0], "alone");
+        list[0].min_cluster = 10;
+        check(&list[0], "MIN");
+        list[0].min_cluster = 0;
+        assert_eq!(hang(&mut list, 1, 0, false), Some(0));
+        assert!(list[0].limited());
+        check(&list[0], "limited");
+        list[0].set_limit(false);
+        check(&list[0], "cut");
     }
 
     #[test]

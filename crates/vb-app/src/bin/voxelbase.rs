@@ -578,10 +578,17 @@ struct VoxelBase {
     on_surface: bool,
     /// A slab just opened: fit it once the layout is known (Walk 04).
     fit_slab_pending: bool,
-    /// ON SURFACE: where between white (0) and pial (1) it is sampled.
-    surface_depth: f32,
+    /// ON SURFACE: which of the five equivolume depths across the ribbon
+    /// are read (first, last; board SurfStats 03′ A), and how they are
+    /// combined; a drag across the DEPTH dots that is under way.
+    surface_layers: (usize, usize),
+    surface_combine: vb_app::meshes::Combine,
+    surface_layers_drag: Option<usize>,
     /// What the surface colours were last made from.
     surface_key: Option<String>,
+    /// How ON SURFACE reads the current layer (SurfStats 07): the way
+    /// found, or why none.
+    surface_route: Option<vb_app::surfroute::RouteCheck>,
     /// What each folder had laid on (board "Implicit"), the folder whose
     /// state is being written down, and how the segmentation was drawn
     /// before a brush was picked up.
@@ -7919,13 +7926,21 @@ impl Render for VoxelBase {
         let t = self.fourd.as_ref().map_or(0, |f| f.frame);
         let mut turned = false;
         for m in &mut self.viewer.meshes {
-            for s in &mut m.stats {
+            for s in m.stats.iter_mut().filter(|s| s.series) {
                 turned |= s.set_frame(t);
             }
         }
         if turned {
             self.viewer.meshes_generation += 1;
         }
+        // Surface statistics on the slices, in step with their maps
+        // (SurfStats 04 A, R5); a click on a surface goes to the middle of
+        // DEPTH (W4).
+        self.viewer.sync_surface_slices();
+        let (a, b) = self.surface_layers;
+        let r = vb_app::meshes::RIBBON;
+        self.viewer.surface_depth =
+            0.5 * f64::from(r[a.min(r.len() - 1)] + r[b.min(r.len() - 1)]);
         self.remember_laid();
         self.sync_on_surface();
         self.fit_slab();
@@ -8321,6 +8336,20 @@ impl Render for VoxelBase {
                     } else {
                         this.changed(cx);
                     }
+                }
+            }))
+            // Two fingers spread or pinched on the trackpad: zoom, as ⌘ +
+            // the wheel (3D: its camera; slices: about the pointer).
+            .on_pinch(cx.listener(|this, e: &gpui::PinchEvent, window, cx| {
+                if this.workspace_modal() {
+                    return;
+                }
+                let (x, y) = Self::device_pos(window, e.position);
+                let factor = 1.0 + f64::from(e.delta);
+                match this.viewer.pinch(&this.layout(), x, y, factor) {
+                    vb_app::Pinched::Surface => this.surface_moved(cx),
+                    vb_app::Pinched::Slices => this.changed(cx),
+                    vb_app::Pinched::No => {}
                 }
             }))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
@@ -9635,8 +9664,11 @@ fn main() -> ExitCode {
                             depth_radius: 5.0,
                             on_surface: false,
                             fit_slab_pending: true,
-                            surface_depth: 0.5,
+                            surface_layers: (0, vb_app::meshes::RIBBON.len() - 1),
+                            surface_combine: vb_app::meshes::Combine::Mean,
+                            surface_layers_drag: None,
                             surface_key: None,
+                            surface_route: None,
                             align_flash: None,
                             laid_memory: vb_app::laid::Memory::load(
                                 &vb_app::laid::Memory::default_path(),

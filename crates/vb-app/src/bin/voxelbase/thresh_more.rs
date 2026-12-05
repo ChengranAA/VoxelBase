@@ -106,7 +106,7 @@ impl VoxelBase {
         if own.style.outline {
             out.push("outline");
         }
-        if l.min_cluster > 0 {
+        if l.cutter().min_on() {
             out.push("min");
         }
         if own.style.sampling != Sampling::Nearest && !own.is_mask() {
@@ -272,8 +272,10 @@ impl VoxelBase {
                     .on_click(cx.listener(set(Rc::new(|l| l.style.outline = true)))),
             ]),
         ));
-        // MIN: clusters smaller than this many voxels go.
-        let min = l.min_cluster;
+        // MIN: clusters smaller than this many voxels go; on a surface
+        // with a SurfClustSim table, typed "α 0.05" (SurfStats 05 A).
+        let min = l.cutter().min_cluster;
+        let alpha = l.cutter().min_alpha.filter(|_| l.cutter().on_mesh.is_some());
         let strip = self.scrub(
             view3d_ui::Strip {
                 id: "min".into(),
@@ -288,16 +290,22 @@ impl VoxelBase {
                 figure_w: view3d_ui::FIGURE_W,
                 edit: Some(NumField::Min),
             },
-            if min == 0 { "ANY".into() } else { format!("{min}") },
+            match (alpha, min) {
+                (Some(a), _) => format!("α {a}"),
+                (None, 0) => "ANY".into(),
+                (None, m) => format!("{m}"),
+            },
             |k| {
                 let m = min_of_dot(k);
                 if m == 0 { "ANY".into() } else { format!("{m}") }
             },
-            (min > 0).then_some("vx"),
+            (min > 0 && alpha.is_none()).then_some("vx"),
             move |v, k, twice| {
                 let i = v.current_overlay;
                 if let Some(l) = v.overlays.get_mut(i) {
-                    l.cutter_mut().min_cluster = if twice { 0 } else { min_of_dot(k) };
+                    let c = l.cutter_mut();
+                    c.min_cluster = if twice { 0 } else { min_of_dot(k) };
+                    c.min_alpha = None;
                 }
             },
             cx,
@@ -655,9 +663,10 @@ impl VoxelBase {
             (NumField::MapName | NumField::MapHex, _) => self.map_edit_text(f),
             (NumField::Lo, Range::Fixed(lo, _)) => format!("{lo:.1}"),
             (NumField::Hi, Range::Fixed(_, hi)) => format!("{hi:.1}"),
-            (NumField::Min, _) => match own.cutter().min_cluster {
-                0 => String::new(),
-                m => m.to_string(),
+            (NumField::Min, _) => match (own.cutter().min_alpha, own.cutter().min_cluster) {
+                (Some(a), _) if own.cutter().on_mesh.is_some() => format!("α {a}"),
+                (_, 0) => String::new(),
+                (_, m) => m.to_string(),
             },
             _ => String::new(),
         }
@@ -722,13 +731,37 @@ impl VoxelBase {
         };
         let ok = match field {
             NumField::Threshold => typed.is_some_and(|t| own.cutter_mut().type_threshold(t)),
-            NumField::Min => match text.trim() {
-                "" => {
-                    own.cutter_mut().min_cluster = 0;
-                    true
+            NumField::Min => {
+                let c = own.cutter_mut();
+                let t = text.trim();
+                // "α 0.05", "a0.05", or on a surface a bare fraction.
+                let a = t
+                    .trim_start_matches(['α', 'a', 'A'])
+                    .trim_end_matches('α')
+                    .trim();
+                let alpha = (t != a || (c.on_mesh.is_some() && t.contains('.')))
+                    .then(|| a.parse::<f64>().ok())
+                    .flatten()
+                    .filter(|a| *a > 0.0 && *a < 1.0);
+                match (t, alpha) {
+                    ("", _) => {
+                        c.min_cluster = 0;
+                        c.min_alpha = None;
+                        true
+                    }
+                    (_, Some(a)) if c.on_mesh.is_some() => {
+                        c.min_alpha = Some(a);
+                        true
+                    }
+                    (t, _) => t
+                        .parse::<usize>()
+                        .map(|m| {
+                            c.min_cluster = m;
+                            c.min_alpha = None;
+                        })
+                        .is_ok(),
                 }
-                t => t.parse::<usize>().map(|m| own.cutter_mut().min_cluster = m).is_ok(),
-            },
+            }
             NumField::Lo | NumField::Hi => match (text.trim().parse::<f32>(), own.range_mode) {
                 (Ok(v), Range::Fixed(lo, hi)) if v >= 0.0 && v.is_finite() => {
                     own.set_range(if field == NumField::Lo {

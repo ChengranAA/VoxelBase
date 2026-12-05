@@ -57,6 +57,9 @@ pub fn peer_color(author: u32) -> [u8; 3] {
     PEER_COLORS[author as usize % PEER_COLORS.len()]
 }
 
+/// The crosshair a vertex was found for, and the vertex (mesh, vertex).
+pub(crate) type MarkAt = ([f64; 3], Option<(usize, u32)>);
+
 /// Everything that determines the picture and what input does.
 pub struct Viewer {
     pub image: Arc<dyn IntensitySource>,
@@ -147,6 +150,21 @@ pub struct Viewer {
     pub meshes: Vec<crate::meshes::MeshLayer>,
     /// Bumped whenever the meshes or their colours change (3D cache).
     pub meshes_generation: u64,
+    /// ON SURFACE: the current layer read across the ribbon of each mesh
+    /// (board SurfStats 03 A), by mesh index; drawn per pixel on the card.
+    pub surface_ribbon: Option<crate::meshes::SurfaceRibbon>,
+    /// Surface maps no loaded mesh fits yet (board SurfStats 02 A): the
+    /// file and why; tried again whenever a mesh is added.
+    pub surface_waiting: Vec<(std::path::PathBuf, String)>,
+    /// Surface statistics on the slices (SurfStats 04 A): what each was
+    /// last made and synced at.
+    pub surface_sync: Vec<crate::surfstats::SliceSync>,
+    /// The cortical depth (0 white … 1 pial, by volume) a click on a
+    /// surface puts the crosshair at (W4: the middle of DEPTH).
+    pub surface_depth: f64,
+    /// The vertex nearest the crosshair, for the ring in 3D (W4), by the
+    /// crosshair it was found for.
+    pub(crate) surface_mark: std::cell::RefCell<Option<MarkAt>>,
     /// Regions drawn on FreeSurfer surfaces (board I3DFlatmap 02).
     pub surface_rois: crate::surface_roi::SurfaceRois,
     /// No image: an empty grid around the meshes stands in for one
@@ -354,6 +372,11 @@ impl Viewer {
             current_overlay: 0,
             meshes: Vec::new(),
             meshes_generation: 0,
+            surface_ribbon: None,
+            surface_waiting: Vec::new(),
+            surface_sync: Vec::new(),
+            surface_depth: 0.5,
+            surface_mark: Default::default(),
             surface_rois: Default::default(),
             mesh_only: false,
             read_only: false,
