@@ -974,6 +974,31 @@ impl crate::Viewer {
         self.apply_fs_color();
     }
 
+    /// Where the flat map lies, as the camera frames it from above: the
+    /// centre of the drawn hemispheres' map and half its larger side,
+    /// with a margin. None without a map.
+    fn flat_frame(&self) -> Option<([f64; 3], f64)> {
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for d in self.drawn_at(Stop::Flat.at()).iter() {
+            let on = self.hemi_shapes(d.hemi).map(|s| s.on_flat.clone()).unwrap_or_default();
+            for (i, p) in d.chunk.positions.iter().enumerate() {
+                if !on.get(i).copied().unwrap_or(true) {
+                    continue;
+                }
+                for a in 0..3 {
+                    lo[a] = lo[a].min(f64::from(p[a]));
+                    hi[a] = hi[a].max(f64::from(p[a]));
+                }
+            }
+        }
+        if lo[0] > hi[0] {
+            return None;
+        }
+        let centre = [0, 1, 2].map(|a| (lo[a] + hi[a]) / 2.0);
+        let half = (hi[0] - lo[0]).max(hi[1] - lo[1]) / 2.0;
+        Some((centre, (half * 1.08).max(1.0)))
+    }
+
     /// A click on a word of the strip: glide there over two beats (at
     /// once with reduced motion). FLAT also turns the camera to look
     /// down on the map; leaving it turns back to the side.
@@ -983,10 +1008,24 @@ impl crate::Viewer {
         let to = s.at();
         let was_flat = self.on_flat();
         if s == Stop::Flat {
-            self.look_from(crate::solo3d::Side::S, reduced);
+            // From above, the whole map in the pane (§7.58 18): the
+            // camera framed on the brain left half the disc outside.
+            self.finish_camera_glide();
+            let (yaw, pitch) = crate::solo3d::Side::S.angles();
+            let mut to = self.surface.camera;
+            (to.yaw, to.pitch) = (yaw, pitch);
+            if let Some((target, radius)) = self.flat_frame() {
+                (to.target, to.radius) = (target, radius);
+            }
+            self.glide_camera(to, reduced);
         } else if was_flat {
             let side = if self.hemi() == Hemi::Rh { crate::solo3d::Side::R } else { crate::solo3d::Side::L };
-            self.look_from(side, reduced);
+            // Back to the brain's framing, seen from its side.
+            self.finish_camera_glide();
+            let (yaw, pitch) = side.angles();
+            let mut to = self.surface.home();
+            (to.yaw, to.pitch) = (yaw, pitch);
+            self.glide_camera(to, reduced);
         }
         if reduced || (from - to).abs() < 1e-6 {
             self.set_surface_at(to);

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WhiteBg</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.view{position:relative;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden;width:260px;height:220px;background:#040404}
+.strip{display:inline-flex;align-items:center}
+.strip i{display:inline-block;height:4px}
+.sign{font-family:'Geist Mono',monospace;font-size:12px;color:#F4F4F4;border-bottom:1px solid rgba(244,244,244,.5);padding:0 2px;line-height:14px}
+.sign.dim{color:#6E7070;border-bottom-color:transparent}
+</style>
+</helmet>
+<div style="width:1440px;min-height:2300px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">WHITEBG · 白底的图在 3D 里</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">组织比背景暗时，3D 要反过来取</h1>
+  <p class="note" style="max-width:900px;font-size:13px">组织切片、显微、有些 BigBrain 一类的图是白底、组织偏灰。3D 的三种画法都默认“越亮越是组织”：ISO 取 ≥ 阈值的体素，Otsu 只看正值，MIP 取每条光线上最亮的，GLASS 越亮越不透明，切掉的部分也填成最暗的值。白底的图于是全反了。</p>
+</header>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">00 · 今天</span>
+  <div style="display:flex;gap:16px;align-items:flex-start">
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="view" style="background:#F4F4F4">
+        <div style="position:absolute;left:60px;top:40px;width:140px;height:150px;border-radius:48% 48% 44% 44%;background:radial-gradient(circle at 50% 50%,#d9d9d9 30%,#8a8a8a 60%,#d0d0d0 64%,transparent 66%)"></div>
+      </div>
+      <span class="cap">切片：白底、灰组织</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="view"><div style="position:absolute;left:46px;top:34px;width:168px;height:152px;background:linear-gradient(135deg,#d8d8d8,#7c7c7c);transform:skewY(-8deg);border-radius:2px"></div></div>
+      <span class="cap">ISO：白底被当成组织，包成一个盒子</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="view"><div style="position:absolute;left:30px;top:30px;width:200px;height:160px;background:#EDEDED"></div></div>
+      <span class="cap">MIP：一片白</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="view"><div style="position:absolute;left:30px;top:30px;width:200px;height:160px;background:radial-gradient(circle,rgba(230,230,230,.55),rgba(230,230,230,.75))"></div></div>
+      <span class="cap">GLASS：一团雾</span>
+    </div>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">01 · 谁是组织：怎么定、在哪改</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">一个方向：亮的是组织（≥），或暗的是组织（≤）</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">自动认出白底；LEVEL 的值前写 ≥ / ≤，点它反过来</b>
+    <p class="note">打开 3D 时看网格六个面上的体素：七成以上比 Otsu 值亮，就是白底，方向取 ≤。LEVEL 值前一个小字 <b>≥</b> 或 <b>≤</b>（平时是暗灰的 ≥，几乎看不见；≤ 时是白字带下划线，说明这张图被反过来了）。点一下换方向。不多一行，不多一个按钮。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">卡里多一行 TISSUE · BRIGHT / DARK</b>
+    <p class="note">最明白，但每张图都多一行，绝大多数黑底的图用不上。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">只自动，界面上不出现</b>
+    <p class="note">最安静。认错时只能在 ⌘K 里找“3D：反过来”，没人会知道有这个。</p>
+  </div>
+</section>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px;width:320px">
+    <span class="cap">3D 卡 · 黑底的图（不变）</span>
+    <div class="card" style="gap:6px;padding:14px">
+      <div class="vrow"><span class="vrk">DRAW</span><span class="vseg on">ISO</span><span class="vseg">MIP</span><span class="vseg">GLASS</span></div>
+      <div class="vrow"><span class="vrk">LEVEL</span><span class="sign dim">≥</span>
+        <span class="strip"><i style="width:42px;background:radial-gradient(circle,#F4F4F4 1.6px,transparent 2px) 0 0/7px 4px"></i><i style="width:7px;background:radial-gradient(circle,#C8102E 1.6px,transparent 2px) 0 0/7px 4px"></i><i style="width:84px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2px) 0 0/7px 4px"></i></span>
+        <span class="num" style="font-size:13px">312</span></div>
+      <div class="vrow"><span class="vrk">CLEAN</span><span class="vseg">OFF</span><span class="vseg on">MIN</span><span class="vseg">LARGEST</span></div>
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;width:320px">
+    <span class="cap">3D 卡 · 白底的图（A）</span>
+    <div class="card" style="gap:6px;padding:14px">
+      <div class="vrow"><span class="vrk">DRAW</span><span class="vseg on">ISO</span><span class="vseg">MinIP</span><span class="vseg">GLASS</span></div>
+      <div class="vrow"><span class="vrk">LEVEL</span><span class="sign">≤</span>
+        <span class="strip"><i style="width:98px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2px) 0 0/7px 4px"></i><i style="width:7px;background:radial-gradient(circle,#C8102E 1.6px,transparent 2px) 0 0/7px 4px"></i><i style="width:28px;background:radial-gradient(circle,#F4F4F4 1.6px,transparent 2px) 0 0/7px 4px"></i></span>
+        <span class="num" style="font-size:13px">212</span></div>
+      <div class="vrow"><span class="vrk">CLEAN</span><span class="vseg">OFF</span><span class="vseg on">MIN</span><span class="vseg">LARGEST</span></div>
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;flex:1">
+    <span class="cap">细节</span>
+    <p class="note">点阵条的方向不变：左暗右亮，数值仍是图里原来的值（212 就是原图的 212）。≤ 时亮的一侧（被丢掉的白底）变暗点，留下的一侧是亮点。</p>
+    <p class="note">≤ 时 MIP 一词换成 <b>MinIP</b>（每条光线上最暗的），不是另一个选项，是同一个按钮。</p>
+    <p class="note">悬停 ≥ / ≤：“亮的是组织 / 暗的是组织 · 点一下反过来”。⌘K 另有“3D：反过来”。不加键。</p>
+    <p class="note">手动换过的方向随文件记进 <b>laid.json</b> 的 3d 对象；没换过就每次自动认。加的层（+ 加一层）跟第一层同一个方向。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">02 · 反过来以后，3D 格里看见什么</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">3D 格的底仍是黑的</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">3D 里按“组织多深”画：白底透明，组织亮</b>
+    <p class="note">ISO 只是形状，灰色表面，和别的图一样。MinIP、GLASS 用反过来的值：白底成了黑，最暗的组织最亮。3D 格和其他图的 3D 一个样子，不出现一块白。<b>切面上的切片仍是原图</b>（白底），和三视图一致。</p>
+    <div style="display:flex;gap:10px">
+      <div class="view" style="width:120px;height:100px"><div style="position:absolute;left:28px;top:16px;width:64px;height:70px;border-radius:48% 48% 44% 44%;background:radial-gradient(circle at 40% 35%,#cfcfcf,#5c5c5c)"></div></div>
+      <div class="view" style="width:120px;height:100px"><div style="position:absolute;left:28px;top:16px;width:64px;height:70px;border-radius:48% 48% 44% 44%;background:radial-gradient(circle,#2a2a2a 30%,#bdbdbd 58%,#3a3a3a 64%,transparent 66%)"></div></div>
+    </div>
+    <span class="cap">ISO · MinIP</span>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">保持原色：MinIP 是白底灰组织</b>
+    <p class="note">和切片看起来一样，但 3D 格里出现一大块白，压过整个界面（影像至上，但白底刺眼），GLASS 也没法在白上做半透明。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">切面也反过来</b>
+    <p class="note">3D 里统一成黑底，切面不再刺眼；但切面上的值和三视图对不上，读数会让人糊涂。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<section style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">03 · 两个决定</span>
+  <p class="note" style="font-size:13px"><b>1</b>　谁是组织：A 自动 + LEVEL 前 ≥ / ≤ 可点 · B 多一行 · C 只自动</p>
+  <p class="note" style="font-size:13px"><b>2</b>　3D 里怎么画：A 白底透明、组织亮、切面原图 · B 保持原色 · C 切面也反</p>
+  <p class="note">不在这次里：只想去掉白底但不反过来的二值图（比如白底黑线的标注）——那是分割，不走这里。</p>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2300}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -244,6 +244,7 @@ impl VoxelBase {
                 ShellCmd::Level3dAdd => {
                     v.add_level_3d();
                 }
+                ShellCmd::Flip3d => v.flip_3d(),
                 ShellCmd::RoiFromRegion | ShellCmd::RoiFromCluster => {
                     let r = if matches!(cmd, Cmd::Shell(ShellCmd::RoiFromRegion)) {
                         v.roi_from_region()

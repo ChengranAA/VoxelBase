@@ -673,6 +673,10 @@ pub struct Memory3d {
     /// GLASS's colour ramp, by its name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glass_map: Option<String>,
+    /// Tissue is the darker part (true) or the brighter (false), when
+    /// set by hand (board WhiteBg 01 A).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -759,6 +763,7 @@ impl Viewer {
         };
         m.glass = v.glass;
         m.glass_map = v.glass_map.map(|m| m.name());
+        m.dark = v.dark;
         (m != Memory3d::default()).then_some(m)
     }
 
@@ -843,6 +848,9 @@ impl Viewer {
         self.surface.vol.cut = cut;
         {
             use crate::volume3d::Clean;
+            if self.surface.vol.dark != m.dark {
+                self.set_dark_3d(m.dark);
+            }
             let v = &mut self.surface.vol;
             v.sphere = m.sphere.unwrap_or((32.0, false));
             v.first = (m.first_opacity.unwrap_or(1.0), true);

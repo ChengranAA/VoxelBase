@@ -674,12 +674,14 @@ impl Workspace {
             }
             // Meshes and GIfTI surfaces, maps and labels: added as layers.
             if let Some(class) = mesh_class(&path) {
-                let stem = file
-                    .trim_end_matches(".gii")
-                    .trim_end_matches(".tsv")
-                    .rsplit_once('.')
-                    .map_or(file.as_str(), |(s, _)| s)
-                    .to_string();
+                // `_events.tsv` has nothing left to cut after `.tsv`: it
+                // keeps that stem, not its whole name (§7.58 4).
+                let trimmed = file.trim_end_matches(".gii");
+                let stem = match trimmed.strip_suffix(".tsv") {
+                    Some(s) => s,
+                    None => trimmed.rsplit_once('.').map_or(trimmed, |(s, _)| s),
+                }
+                .to_string();
                 let name = Name::parse(&format!("{stem}.nii")).unwrap_or(Name {
                     stem: stem.clone(),
                     ..Name::default()
@@ -966,6 +968,7 @@ impl Workspace {
                 }
             }
         }
+        fold_freesurfer_mri(&mut images);
         if bids {
             let links = read_subject_links(&root);
             for e in images.iter_mut().filter(|e| e.subject.is_empty()) {
@@ -1548,16 +1551,7 @@ pub fn freesurfer_entries(root: &Path, dir: &Path, sub: &str) -> Vec<Entry> {
             path,
         });
     };
-    for v in [
-        "T1",
-        "orig",
-        "brain",
-        "brainmask",
-        "norm",
-        "aseg",
-        "aparc+aseg",
-        "wm",
-    ] {
+    for v in FS_VOLUMES {
         for ext in ["mgz", "mgh"] {
             let p = dir.join(format!("mri/{v}.{ext}"));
             if p.is_file() {
@@ -1599,6 +1593,52 @@ pub fn freesurfer_entries(root: &Path, dir: &Path, sub: &str) -> Vec<Entry> {
         }
     }
     out
+}
+
+/// The FreeSurfer volumes, in the order MRI lists them (T1 first: what a
+/// subject opens on).
+const FS_VOLUMES: [&str; 8] = ["T1", "orig", "brain", "brainmask", "norm", "aseg", "aparc+aseg", "wm"];
+
+/// A FreeSurfer subject's `mri/` seen twice, once by the folder walk and
+/// once as the subject (§7.58 14, 15): the walk's copies of the volumes
+/// FreeSurfer lists go, and the rest of `mri/` (ribbon, …) joins the
+/// subject's MRI group, labels as labels.
+fn fold_freesurfer_mri(images: &mut Vec<Entry>) {
+    let fs: Vec<(PathBuf, PathBuf, String)> = images
+        .iter()
+        .filter(|e| e.source == Source::FreeSurfer && e.group == "MRI")
+        .filter_map(|e| Some((e.path.clone(), e.path.parent()?.to_path_buf(), e.subject.clone())))
+        .collect();
+    if fs.is_empty() {
+        return;
+    }
+    images.retain(|e| e.source == Source::FreeSurfer || !fs.iter().any(|(p, _, _)| *p == e.path));
+    for e in images.iter_mut().filter(|e| e.source != Source::FreeSurfer) {
+        let Some((_, _, sub)) = fs.iter().find(|(_, dir, _)| e.path.parent() == Some(dir.as_path())) else {
+            continue;
+        };
+        let file = e.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let stem = file.rsplit_once('.').map_or(file.as_str(), |(s, _)| s).to_string();
+        if e.class == Class::Volume && (stem.contains("aseg") || stem.contains("ribbon") || stem == "wm") {
+            e.class = Class::Label;
+        }
+        e.name = Name {
+            stem,
+            ..Name::default()
+        };
+        e.source = Source::FreeSurfer;
+        e.group = "MRI".to_string();
+        e.subject = sub.clone();
+    }
+}
+
+/// Where a FreeSurfer volume stands in MRI: in [`FS_VOLUMES`] order, the
+/// others after.
+fn fs_volume_rank(e: &Entry) -> usize {
+    if e.source != Source::FreeSurfer || e.group != "MRI" {
+        return 0;
+    }
+    FS_VOLUMES.iter().position(|v| *v == e.name.stem).unwrap_or(FS_VOLUMES.len())
 }
 
 /// FreeSurfer groups keep their own order: MRI, SURF · LH, SURF · RH, MAPS.
@@ -1675,6 +1715,7 @@ fn sort_entries(images: &mut [Entry]) {
                     .cmp(&(y.study.date.as_str(), y.number.unwrap_or(i32::MAX), y.echo)),
                 _ => std::cmp::Ordering::Equal,
             })
+            .then(fs_volume_rank(a).cmp(&fs_volume_rank(b)))
             .then(natural_cmp(&a.name.stem, &b.name.stem))
             .then(a.rel.cmp(&b.rel))
     });
@@ -1810,6 +1851,35 @@ pub fn ensure_derivative_description(save: &Path) -> std::io::Result<()> {
             env!("CARGO_PKG_VERSION")
         ),
     )
+}
+
+/// Write `bytes` at `path`, making its folder first (a dataset nothing
+/// was saved in yet has no `derivatives/voxelbase/`). The error reads as
+/// a sentence about the file, not the system's message (§7.58).
+pub fn write_making_folder(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), String> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| write_failed(path, &e))?;
+    }
+    std::fs::write(path, bytes).map_err(|e| write_failed(path, &e))
+}
+
+/// Why `path` could not be written, in a short bilingual sentence that
+/// names the file only (the whole path does not fit a toast).
+pub fn write_failed(path: &Path, e: &std::io::Error) -> String {
+    use crate::i18n::tr;
+    use std::io::ErrorKind as K;
+    let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let why = match e.kind() {
+        K::PermissionDenied | K::ReadOnlyFilesystem => tr("文件夹不可写", "the folder is read-only"),
+        K::StorageFull => tr("磁盘已满", "the disk is full"),
+        K::NotFound => tr("文件夹不存在", "the folder does not exist"),
+        _ => tr("写入出错", "the write failed"),
+    };
+    if crate::i18n::english() {
+        format!("Cannot write {name}: {why}")
+    } else {
+        format!("无法写入 {name}：{why}")
+    }
 }
 
 /// `path` if nothing is there yet, else the first free `…-2`, `…-3` beside
@@ -2348,6 +2418,37 @@ mod tests {
         assert_eq!(
             ws.save_target(0),
             root.join("derivatives/voxelbase/sub-07/ses-2/004_t2_space_desc-voxelbase_dseg.nii.gz")
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_freesurfer_folder_lists_mri_once_and_opens_on_t1() {
+        let root = tmp("fs-alone");
+        for f in [
+            "surf/lh.white",
+            "mri/aparc+aseg.mgz",
+            "mri/brain.mgz",
+            "mri/T1.mgz",
+            "mri/ribbon.mgz",
+        ] {
+            touch(&root.join(f));
+        }
+        let ws = Workspace::scan(&root);
+        let mri: Vec<(&str, &str, Class)> = ws
+            .images
+            .iter()
+            .filter(|e| e.path.parent() == Some(root.join("mri").as_path()))
+            .map(|e| (e.group.as_str(), e.name.stem.as_str(), e.class))
+            .collect();
+        assert_eq!(
+            mri,
+            [
+                ("MRI", "T1", Class::Volume),
+                ("MRI", "brain", Class::Volume),
+                ("MRI", "aparc+aseg", Class::Label),
+                ("MRI", "ribbon", Class::Label),
+            ]
         );
         std::fs::remove_dir_all(&root).ok();
     }

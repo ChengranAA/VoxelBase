@@ -1582,16 +1582,23 @@ impl VoxelBase {
     }
 
     fn unsaved(&self) -> bool {
-        (self.viewer.seg.undo_depth(), self.viewer.seg.redo_depth()) != self.saved_at
+        self.seg_unsaved() || self.viewer.surface_rois_dirty() > 0
+    }
+
+    /// Whether the segmentation (or its table) differs from what was
+    /// saved. The redo stack is not compared: undoing back to the saved
+    /// step is the saved state again; a branch after it changes the tip.
+    fn seg_unsaved(&self) -> bool {
+        self.viewer.seg.undo_depth() != self.saved_at.0
             || self.viewer.seg.undo_tip() != self.saved_tip
             || self.viewer.seg.table != self.saved_table
-            || self.viewer.surface_rois_dirty() > 0
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
         // Surface regions go to the subject's own voxelbase/ folder, never
         // FreeSurfer's label/ (board I3DConflicts 21, §7.52).
-        if self.viewer.surface_rois_dirty() > 0 {
+        let had_rois = self.viewer.surface_rois_dirty() > 0;
+        if had_rois {
             match self.viewer.save_surface_rois() {
                 Ok(n) => {
                     let word = self.tr("区域已保存", "Regions saved");
@@ -1604,8 +1611,10 @@ impl VoxelBase {
                 }
             }
         }
-        // Meshes alone: no segmentation to write (board MeshAlone).
-        if self.viewer.mesh_only {
+        // Meshes alone: no segmentation to write (board MeshAlone). Only
+        // regions changed: the segmentation is not written either, so a
+        // FreeSurfer folder gets no empty one beside its volumes (§7.58).
+        if self.viewer.mesh_only || (had_rois && !self.seg_unsaved()) {
             return;
         }
         // A new segmentation never lands on an earlier one: with nothing
@@ -1813,7 +1822,7 @@ impl VoxelBase {
             && self.idle()
             && let Some(p) = self.nav.peek.as_ref().map(|(p, _)| p.clone())
         {
-            if e.keystroke.modifiers.platform {
+            if ui::cmd_held(&e.keystroke.modifiers) {
                 self.desk_put(vec![p], desk::Put::Side, cx);
             } else {
                 self.open_path(&p, cx);
@@ -1822,7 +1831,7 @@ impl VoxelBase {
         }
         // Rows picked (DeskAdd 02 A): ↵ puts them on screen, Esc lets
         // them go.
-        if !self.nav.picked.is_empty() && !e.keystroke.modifiers.platform {
+        if !self.nav.picked.is_empty() && !ui::cmd_held(&e.keystroke.modifiers) {
             match e.keystroke.key.as_str() {
                 "enter" => {
                     self.pick_place(false, cx);
@@ -6175,9 +6184,21 @@ impl VoxelBase {
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        // A BIDS suffix when there is one, else the format by extension
+        // (`.mgz` is not NIfTI, §7.58 16).
+        let lower = full.to_ascii_lowercase();
+        let format = if lower.ends_with(".mgz") || lower.ends_with(".mgh") {
+            "mgh"
+        } else if lower.ends_with(".dcm") || self.current_entry().is_some_and(|i| {
+            self.nav.ws.as_ref().is_some_and(|ws| ws.images.get(i).is_some_and(|e| e.dicom.is_some()))
+        }) {
+            "dicom"
+        } else {
+            "nifti"
+        };
         let kind = vb_app::files::Name::parse(&full)
             .and_then(|n| n.suffix)
-            .unwrap_or_else(|| "nifti".into());
+            .unwrap_or_else(|| format.into());
         let grid = vb_app::fileinfo::grid(v.image.dims(), &v.image.affine(), 1);
         let (lo, hi) = v.window;
         let detail = self.image_details();
@@ -6445,15 +6466,41 @@ impl VoxelBase {
     fn pen_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let v = &self.viewer;
         let e = &v.edit;
-        let [r, g, b] = v.palette.get(e.label).0;
-        let colour = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
         let erasing = e.erase && matches!(e.tool, Tool::Paint(_) | Tool::Fill | Tool::Lasso);
+        // On a FreeSurfer surface in 3D the brush draws a region of the
+        // surface, not the segmentation (§7.58 21): the card says which.
+        let roi = (v.surface.shown
+            && matches!(e.tool, Tool::Paint(_) | Tool::Lasso)
+            && v.sources_3d().has(vb_app::source3d::Source::Fs))
+        .then(|| {
+            v.surface_rois
+                .current
+                .and_then(|(m, r)| v.meshes.get(m)?.rois.get(r))
+                .map(|r| (r.name.strip_suffix(".label").unwrap_or(&r.name).to_string(), r.color))
+        });
+        let [r, g, b] = match &roi {
+            Some(Some((_, c))) => *c,
+            _ => v.palette.get(e.label).0,
+        };
+        let colour = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
         // The tool and where it acts, in a few letters.
         let mode = format!(
             "{} · {}",
             e.tool.name(),
-            if e.three_d { "3d" } else { "2d" }
+            if roi.is_some() {
+                "surface"
+            } else if e.three_d {
+                "3d"
+            } else {
+                "2d"
+            }
         );
+        let name = match roi {
+            _ if erasing => self.tr("擦除", "Erase").to_string(),
+            Some(Some((n, _))) => n,
+            Some(None) => self.tr("新区域", "New region").to_string(),
+            None => v.label_name(e.label),
+        };
         let readout = div()
             .id("pen")
             .map(|d| ui::probe_button(d, "pen"))
@@ -6484,11 +6531,7 @@ impl VoxelBase {
                             .text_color(c(TEXT))
                             .whitespace_nowrap()
                             .overflow_hidden()
-                            .child(if erasing {
-                                self.tr("擦除", "Erase").to_string()
-                            } else {
-                                v.label_name(e.label)
-                            }),
+                            .child(name),
                     )
                     .child(ui::mono(mode, 10.0).text_color(c(TEXT_3))),
             )
@@ -8122,7 +8165,7 @@ impl Render for VoxelBase {
                     }
                     // ⌘-click puts the InstaCorr seed (a plain click only moves
                     // the crosshair).
-                    if e.modifiers.platform
+                    if ui::cmd_held(&e.modifiers)
                         && this.corr.is_some()
                         && let Some(w) = this.viewer.world_under(&this.layout(), x, y)
                     {

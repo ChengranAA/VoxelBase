@@ -368,6 +368,13 @@ pub fn line(a: f32) -> Rgba {
 
 /// Uppercase Geist Mono with 0.08 em tracking: labels, buttons, captions
 /// of numbers.
+/// The command key held, as the interface writes ⌘: Command on macOS;
+/// Ctrl (or the Super / Win key) elsewhere, the same key the keyboard
+/// shortcuts take there (§7.58 12).
+pub fn cmd_held(m: &gpui::Modifiers) -> bool {
+    m.platform || (!cfg!(target_os = "macos") && m.control)
+}
+
 pub fn mono(text: impl Into<SharedString>, size_px: f32) -> Div {
     tracked(text.into().to_uppercase(), MONO, size_px, 0.08)
 }
@@ -1206,14 +1213,25 @@ pub fn breakable(text: &str) -> Div {
     )
 }
 
-/// A name in pieces a line may break between: after `_`, `-`, `.` or a
-/// space.
+/// A name in pieces a line may break between: after `_`, `-`, `.`, `/`
+/// or a space, but never inside an extension (`T1w.nii.gz` stays whole:
+/// no break before a dot-led run of up to four letters or digits).
 fn name_pieces(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let extension_after = |i: usize| {
+        let run = chars[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
+        (1..=4).contains(&run) && chars.get(i + 1 + run).is_none_or(|c| matches!(c, '.' | ' '))
+    };
     let mut out = Vec::new();
     let mut cur = String::new();
-    for ch in name.chars() {
+    for (i, &ch) in chars.iter().enumerate() {
         cur.push(ch);
-        if matches!(ch, '_' | '-' | '.' | ' ') {
+        let breaks = match ch {
+            '_' | '-' | ' ' | '/' => true,
+            '.' => !extension_after(i),
+            _ => false,
+        };
+        if breaks {
             out.push(std::mem::take(&mut cur));
         }
     }

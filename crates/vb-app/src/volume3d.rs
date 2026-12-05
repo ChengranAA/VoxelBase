@@ -91,6 +91,12 @@ pub struct Grid {
     pub auto_level: f32,
     /// 1st and 99th percentile of the non-zero values.
     pub range: (f32, f32),
+    /// The background is light (most of the grid's faces above the
+    /// automatic level): tissue is the darker part (board WhiteBg 01 A).
+    pub light: bool,
+    /// Some(c): the values are turned over, `c − v`, so that the darker
+    /// part is drawn as tissue (board WhiteBg 02 A).
+    pub flip: Option<f32>,
 }
 
 impl Grid {
@@ -137,6 +143,7 @@ impl Grid {
         let inv = affine.inverse().unwrap_or(Affine::IDENTITY);
         let smooth = box3(&data, g);
         let (auto_level, range) = levels(&smooth);
+        let light = light_faces(&smooth, g, auto_level);
         Grid {
             dims: Dims(g),
             affine,
@@ -145,7 +152,40 @@ impl Grid {
             smooth,
             auto_level,
             range,
+            light,
+            flip: None,
         }
+    }
+
+    /// The grid turned over (`c − v`, `c` the largest value), its level
+    /// and range taken again: the darker part becomes what is drawn
+    /// (board WhiteBg). Exact zeros stay zero: padding round a slide is
+    /// not tissue.
+    pub fn flipped(&self) -> Grid {
+        let c = self.data.iter().copied().fold(f32::MIN, f32::max).max(0.0);
+        let data: Vec<f32> = self
+            .data
+            .par_iter()
+            .map(|&v| if v == 0.0 { 0.0 } else { (c - v).max(0.0) })
+            .collect();
+        let smooth = box3(&data, self.dims.0);
+        let (auto_level, range) = levels(&smooth);
+        Grid {
+            dims: self.dims,
+            affine: self.affine,
+            inv: self.inv,
+            data,
+            smooth,
+            auto_level,
+            range,
+            light: self.light,
+            flip: Some(c),
+        }
+    }
+
+    /// A grid value in the image's own units (turned back when flipped).
+    pub fn shown(&self, v: f32) -> f32 {
+        self.flip.map_or(v, |c| c - v)
     }
 
     #[inline]
@@ -240,6 +280,28 @@ fn box3(data: &[f32], d: [u32; 3]) -> Vec<f32> {
     let a = pass(data, 1, nx);
     let b = pass(&a, nx, ny);
     pass(&b, nx * ny, nz)
+}
+
+/// Whether most voxels on the grid's six faces lie above `level`: a
+/// light background (a slide, a stain), not air.
+fn light_faces(data: &[f32], d: [u32; 3], level: f32) -> bool {
+    let (nx, ny, nz) = (d[0] as usize, d[1] as usize, d[2] as usize);
+    if nx < 3 || ny < 3 {
+        return false;
+    }
+    let (mut above, mut all) = (0usize, 0usize);
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                let face = x == 0 || y == 0 || x + 1 == nx || y + 1 == ny || (nz > 2 && (z == 0 || z + 1 == nz));
+                if face {
+                    all += 1;
+                    above += usize::from(data[x + nx * (y + ny * z)] > level);
+                }
+            }
+        }
+    }
+    all > 0 && above * 10 > all * 7
 }
 
 /// Otsu's level over a 256-bin histogram of the positive values, and the

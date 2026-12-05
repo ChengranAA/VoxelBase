@@ -1759,8 +1759,8 @@ impl VoxelBase {
         // Inside the workspace: relative; beside it (DICOM → P0142-voxelbase):
         // `../P0142-voxelbase`; elsewhere (the config folder) the short path.
         let save_rel = self
-            .save_path
-            .parent()
+            .saves_dir(ws)
+            .as_deref()
             .map(|p| {
                 if let Ok(r) = p.strip_prefix(&ws.root) {
                     r.display().to_string()
@@ -1794,9 +1794,12 @@ impl VoxelBase {
                     .items_center()
                     .gap(px(6.0))
                     .child(ui::mono("saves to", 10.0).flex_none().text_color(c(TEXT_4)))
-                    // A long path ends in an ellipsis, on purpose.
-                    .child(
+                    // A long path fades out at its end (names.md F1),
+                    // whole a hover away in the tip.
+                    .child({
+                        let shown = format!("{save_rel}/");
                         ui::probe(div(), ui::Probe::Clip, "nav-saves-path")
+                            .relative()
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
@@ -1804,8 +1807,9 @@ impl VoxelBase {
                             .font_family(ui::MONO)
                             .text_size(px(10.0))
                             .text_color(c(TEXT_2))
-                            .child(format!("{save_rel}/")),
-                    )
+                            .child(shown.clone())
+                            .child(ui::name_fade(c(INK), ui::need_plain(shown, ui::MONO, 10.0), 1.0))
+                    })
                     .when(ws.skipped > 0, |d| {
                         d.child(
                             ui::mono(format!("{} skipped", ws.skipped), 10.0)
@@ -2423,7 +2427,7 @@ impl VoxelBase {
                         .when(chosen, |d| d.bg(line(0.07)))
                         .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                             if subject_row
-                                && ev.modifiers().platform
+                                && ui::cmd_held(&ev.modifiers())
                                 && this.compute_pick_from_files(&pick_key, cx)
                             {
                                 return;
@@ -2968,7 +2972,7 @@ impl VoxelBase {
             // ⌘ / ⇧ click picks rows to put on screen together (DeskAdd
             // 02 A); a plain click lets the picks go.
             let m = ev.modifiers();
-            if (m.platform || m.shift) && puts {
+            if (ui::cmd_held(&m) || m.shift) && puts {
                 if m.shift {
                     this.pick_range(&path);
                 } else {

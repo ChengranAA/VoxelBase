@@ -238,7 +238,11 @@ impl VoxelBase {
         });
         let reveal = item(
             "fm-reveal".into(),
-            self.tr("在访达中显示", "Show in Finder"),
+            if cfg!(target_os = "macos") {
+                self.tr("在访达中显示", "Show in Finder")
+            } else {
+                self.tr("在文件夹中显示", "Show in folder")
+            },
             true,
         )
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

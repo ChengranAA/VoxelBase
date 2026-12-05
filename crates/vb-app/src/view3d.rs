@@ -96,6 +96,11 @@ pub struct Vol3d {
     by_grid: Option<((usize, u16, usize), Arc<Grid>)>,
     /// The image grid and the image it was sampled from.
     grid: Option<(usize, Arc<Grid>)>,
+    /// Tissue is the darker part (board WhiteBg 01 A); None: as the
+    /// grid's faces say.
+    pub dark: Option<bool>,
+    /// The grid turned over, for the grid of that image.
+    flip_grid: Option<(usize, Arc<Grid>)>,
     grid_job: Option<(usize, Receiver<Grid>)>,
     /// The iso-surface and its level.
     iso: Option<(u32, Arc<SurfaceMesher>)>,
@@ -131,6 +136,8 @@ impl Default for Vol3d {
             by: None,
             by_grid: None,
             grid: None,
+            dark: None,
+            flip_grid: None,
             grid_job: None,
             iso: None,
             iso_job: None,
@@ -156,7 +163,39 @@ impl Vol3d {
         {
             return Some(g);
         }
-        self.grid.as_ref().map(|(_, g)| &**g)
+        self.base().map(|g| &**g)
+    }
+
+    /// Tissue is the darker part now: as set, else as the grid's faces
+    /// say.
+    pub fn dark_now(&self) -> bool {
+        self.dark
+            .unwrap_or_else(|| self.grid.as_ref().is_some_and(|(_, g)| g.light))
+    }
+
+    /// The image grid as drawn: turned over when tissue is dark.
+    fn base(&self) -> Option<&Arc<Grid>> {
+        let (k, g) = self.grid.as_ref()?;
+        if self.dark_now() {
+            return self.flip_grid.as_ref().filter(|(f, _)| f == k).map(|(_, g)| g);
+        }
+        Some(g)
+    }
+
+    /// Everything built from the grid's values, dropped: the direction
+    /// changed.
+    fn forget_values(&mut self) {
+        self.by_grid = None;
+        self.iso = None;
+        self.iso_job = None;
+        self.extra_iso.clear();
+        self.extra_job = None;
+        self.level = None;
+        self.extra.clear();
+        self.first = (1.0, true);
+        self.glass = None;
+        *self.iso_colors.borrow_mut() = None;
+        self.generation += 1;
     }
 
     /// The grid the surfaces are built from (BY applied), shared.
@@ -166,7 +205,7 @@ impl Vol3d {
         {
             return Some(g.clone());
         }
-        self.grid.as_ref().map(|(_, g)| g.clone())
+        self.base().cloned()
     }
 
     /// A number standing for BY in surface keys.
@@ -252,6 +291,8 @@ impl Viewer {
             return;
         }
         let step = ((g.range.1 - g.range.0) / 40.0).max(1e-6);
+        // Turned over: up still means brighter in the image's own values.
+        let steps = if g.flip.is_some() { -steps } else { steps };
         let now = self.surface.vol.level.unwrap_or(g.auto_level);
         let lo = g.range.0.min(g.auto_level);
         self.surface.vol.level = Some((now + step * steps as f32).clamp(lo, g.range.1.max(lo)));
@@ -266,6 +307,28 @@ impl Viewer {
         let lo = g.range.0.min(g.auto_level);
         let l = g.range.0 + (g.range.1 - g.range.0) * frac.clamp(0.0, 1.0);
         self.surface.vol.level = Some(l.clamp(lo, g.range.1.max(lo)));
+    }
+
+    /// Tissue is the darker part (≤ before LEVEL, board WhiteBg 01 A).
+    pub fn dark_3d(&self) -> bool {
+        self.surface.vol.dark_now()
+    }
+
+    /// Turn the direction over: the levels go back to automatic.
+    pub fn flip_3d(&mut self) {
+        let v = &mut self.surface.vol;
+        let now = v.dark_now();
+        v.dark = Some(!now);
+        v.forget_values();
+    }
+
+    /// The direction as remembered (None: as the image says).
+    pub fn set_dark_3d(&mut self, dark: Option<bool>) {
+        let v = &mut self.surface.vol;
+        if v.dark != dark {
+            v.dark = dark;
+            v.forget_values();
+        }
     }
 
     /// The level is the automatic one.
@@ -482,6 +545,17 @@ impl Viewer {
                 Err(TryRecvError::Disconnected) => v.grid_job = None,
             }
         }
+        // Tissue dark: the grid turned over, once per image (board
+        // WhiteBg 01 A).
+        if let Some((k, g)) = &v.grid
+            && *k == key
+            && v.dark_now()
+            && v.flip_grid.as_ref().is_none_or(|(f, _)| *f != key)
+        {
+            v.flip_grid = Some((key, Arc::new(g.flipped())));
+            v.generation += 1;
+            changed = true;
+        }
         let fresh = v.grid.as_ref().is_some_and(|(k, _)| *k == key);
         let running = v.grid_job.as_ref().is_some_and(|(k, _)| *k == key);
         if !fresh && !running {
@@ -496,7 +570,9 @@ impl Viewer {
         if fresh && let Some(by) = self.surface.vol.by {
             let key = (key, by, self.seg.undo_depth());
             if self.surface.vol.by_grid.as_ref().is_none_or(|(k, _)| *k != key) {
-                let base = self.surface.vol.grid.as_ref().unwrap().1.clone();
+                let Some(base) = self.surface.vol.base().cloned() else {
+                    return changed;
+                };
                 let labels = &self.seg.labels;
                 let inv = self.image.affine().inverse();
                 let dims = self.image.dims();
@@ -910,7 +986,8 @@ impl Viewer {
                         w,
                         h,
                         draw,
-                        self.window,
+                        // The window in the grid's own (turned) values.
+                        g.flip.map_or(self.window, |c| (c - self.window.1, c - self.window.0)),
                         crate::volume3d::Ramp::from(
                             self.glass_ramp_3d()
                                 .unwrap_or_else(|| crate::volume3d::glass_ramp(g.auto_level)),

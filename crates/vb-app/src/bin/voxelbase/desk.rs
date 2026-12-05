@@ -959,7 +959,7 @@ impl VoxelBase {
                 // shows it in four views (P5 A).
                 .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                     let m = ev.modifiers();
-                    if m.platform {
+                    if ui::cmd_held(&m) {
                         this.desk_side_toggle(i, cx);
                     } else if m.shift {
                         this.desk_side_range(i, cx);

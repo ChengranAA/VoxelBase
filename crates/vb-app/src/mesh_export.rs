@@ -160,17 +160,17 @@ pub fn write(parts: &[Part], format: MeshFormat, path: &Path) -> Result<Vec<Path
     if parts.is_empty() {
         return Err(crate::i18n::tr("3D 里没有可以导出的表面。", "Nothing in 3D to export.").to_owned());
     }
-    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    use crate::files::write_making_folder as write;
     match format {
         MeshFormat::Glb => {
-            std::fs::write(path, glb(parts)).map_err(err)?;
+            write(path, glb(parts))?;
             Ok(vec![path.to_path_buf()])
         }
         MeshFormat::Obj => {
             let mtl = path.with_extension("mtl");
             let (obj, mtl_text) = obj(parts, &mtl.file_name().unwrap_or_default().to_string_lossy());
-            std::fs::write(path, obj).map_err(err)?;
-            std::fs::write(&mtl, mtl_text).map_err(err)?;
+            write(path, obj)?;
+            write(&mtl, mtl_text)?;
             Ok(vec![path.to_path_buf(), mtl])
         }
         MeshFormat::Stl => {
@@ -183,7 +183,7 @@ pub fn write(parts: &[Part], format: MeshFormat, path: &Path) -> Result<Vec<Path
                 } else {
                     dir.join(format!("{stem}_{}.stl", safe(&p.name)))
                 };
-                std::fs::write(&f, stl(p)).map_err(err)?;
+                write(&f, stl(p))?;
                 files.push(f);
             }
             Ok(files)

@@ -101,6 +101,8 @@ pub enum ShellCmd {
     RoiFromCluster,
     /// One more 3D LEVEL (board I3DStructures 01 A).
     Level3dAdd,
+    /// 3D: tissue the darker part / the brighter (board WhiteBg).
+    Flip3d,
     /// What 3D shows, written as meshes (board I3DOutIn 07 A).
     ExportMesh(crate::mesh_export::MeshFormat),
     /// The image's volume as OpenVDB, for Blender (board I3DOutIn 07 B).
@@ -531,6 +533,14 @@ pub fn all() -> Vec<Command> {
             "3D：加一层",
             "3D: add a level",
             "3d level add layer iso surface skin bone threshold",
+            "",
+        ),
+        c(
+            s(S::Flip3d),
+            "3D",
+            "3D：反过来（白底的图）",
+            "3D: flip (light background)",
+            "3d flip invert white light background dark tissue minip threshold",
             "",
         ),
 

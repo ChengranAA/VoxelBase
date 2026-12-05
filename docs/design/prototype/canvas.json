@@ -1080,6 +1080,13 @@
       "w": 1440,
       "h": 2780,
       "title": "AtlasBack · 拿出这个文件夹的图谱怎么回来：00 今天的死角；01 图层页加回（A 线下写 ADD）；02 图谱页“用在这个文件夹”；03 空组不写标题；定稿：1 A 线下写 ADD、2 A 图谱页“用在这个文件夹”+实心空心点、3 A 下面有东西才写标题"
+    },
+    "WhiteBg.dc.html": {
+      "x": 86800,
+      "y": 18560,
+      "w": 1440,
+      "h": 2300,
+      "title": "WhiteBg · 白底的图在 3D 里：00 今天；01 谁是组织（A 自动 + LEVEL 前 ≥ / ≤ 可点）；02 3D 里怎么画（A 白底透明、组织亮、切面原图）；03 两个决定；定稿：1 A、2 A，已实现"
     }
   },
   "createdOnFiles": {
@@ -1343,7 +1350,8 @@
     "I3DFlatmap.dc.html",
     "I3DRoiMotion.dc.html",
     "I3DParc.dc.html",
-    "AtlasBack.dc.html"
+    "AtlasBack.dc.html",
+    "WhiteBg.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

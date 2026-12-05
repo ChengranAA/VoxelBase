@@ -22,6 +22,8 @@ pub(crate) const STRIP_W: f32 = 152.0;
 pub(crate) const FIGURE_W: f32 = 58.0;
 /// The end of a LEVEL row: `auto` on the first, × on the others.
 const LEVEL_END_W: f32 = 34.0;
+/// The ≥ / ≤ before a LEVEL strip, with its gap (board WhiteBg 01 A).
+const SIGN_W: f32 = 18.0;
 /// The name column of the card's rows.
 pub(crate) const NAME_W: f32 = 62.0;
 
@@ -356,7 +358,9 @@ impl VoxelBase {
         let reduced = self.motion.reduced;
         let mut words = div().relative().w(px(STRIP_W)).h(px(14.0));
         for &k in stops {
-            let x = ((k.at() - first) * PER as f32 + 0.5) / n as f32 * STRIP_W;
+            // Under its dot: the strip's dots sit at i · pitch + dot / 2
+            // (the field starts at its left edge), not mid-cell (§7.58 17).
+            let x = (k.at() - first) * PER as f32 * (STRIP_W / n as f32) + 2.0;
             let on = (k.at() - at).abs() < 1e-4;
             words = words.child(
                 div()
@@ -400,7 +404,7 @@ impl VoxelBase {
                     sources.has(s),
                 )
                 .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
-                    this.viewer.pick_source_3d(s, e.modifiers().platform);
+                    this.viewer.pick_source_3d(s, ui::cmd_held(&e.modifiers()));
                     this.changed(cx);
                 })),
             );
@@ -410,7 +414,12 @@ impl VoxelBase {
         };
         let mut draws = div().flex().items_center().gap(px(2.0));
         for d in [Draw::Surface, Draw::Mip, Draw::Glass] {
-            let word = if d == Draw::Surface { "ISO" } else { d.word() };
+            // Tissue dark: MIP takes the darkest (board WhiteBg 01 A).
+            let word = match d {
+                Draw::Surface => "ISO",
+                Draw::Mip if v.dark_3d() => "MinIP",
+                d => d.word(),
+            };
             draws = draws.child(
                 choice(format!("d3-draw-{}", d.word().to_lowercase()), word, draw == d)
                     .on_click(Self::act(cx, move |v| v.set_draw_3d(d))),
@@ -594,8 +603,13 @@ impl VoxelBase {
                     let (lo, span) = (g.range.0, (g.range.1 - g.range.0).max(1e-6));
                     let (a, b) = v.glass_ramp_3d().unwrap_or((lo, lo + span));
                     let fmt = |l: f32| if l.abs() >= 100.0 { format!("{l:.0}") } else { format!("{l:.2}") };
+                    // Turned over: the strip still runs dark to light in
+                    // the image's own values (board WhiteBg 01 A).
+                    let flip = g.flip;
+                    let shown = move |x: f32| flip.map_or(x, |c| c - x);
+                    let mirror = move |k: usize| if flip.is_some() { STRIP - 1 - k } else { k };
                     for (key, to, value) in [("FROM", false, a), ("TO", true, b)] {
-                        let at = (((value - lo) / span).clamp(0.0, 1.0) * (STRIP - 1) as f32).round() as usize;
+                        let at = mirror((((value - lo) / span).clamp(0.0, 1.0) * (STRIP - 1) as f32).round() as usize);
                         let strip = self.scrub(
                             Strip {
                                 id: format!("d3-glass-{}", key.to_lowercase()).into(),
@@ -610,11 +624,11 @@ impl VoxelBase {
                                 figure_w: FIGURE_W,
                                 edit: None,
                             },
-                            fmt(value),
-                            move |k| fmt(lo + span * k as f32 / (STRIP - 1) as f32),
+                            fmt(shown(value)),
+                            move |k| fmt(shown(lo + span * mirror(k) as f32 / (STRIP - 1) as f32)),
                             None,
                             move |v, k, twice| {
-                                v.set_glass_3d(to, (!twice).then_some(k as f32 / (STRIP - 1) as f32));
+                                v.set_glass_3d(to, (!twice).then_some(mirror(k) as f32 / (STRIP - 1) as f32));
                             },
                             cx,
                         );
@@ -791,6 +805,32 @@ impl VoxelBase {
         self.show_toast(text, ok, cx);
     }
 
+    /// ≥ or ≤ before the first LEVEL: which part is tissue (board WhiteBg
+    /// 01 A). ≥ sits nearly unseen; ≤ says the image is turned over. A
+    /// click turns it.
+    fn level_sign(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let slot = div().w(px(SIGN_W - 6.0)).flex_none().flex().justify_center();
+        if i > 0 {
+            return slot;
+        }
+        let dark = self.viewer.dark_3d();
+        let tip = if dark {
+            self.tr("暗的是组织 · 点一下反过来", "Darker is tissue · click to flip")
+        } else {
+            self.tr("亮的是组织 · 点一下反过来", "Brighter is tissue · click to flip")
+        };
+        slot.child(
+            ui::hit("d3-level-sign")
+                .px(px(2.0))
+                .cursor_pointer()
+                .when(dark, |d| d.border_b_1().border_color(c(TEXT)))
+                .child(ui::mono(if dark { "≤" } else { "≥" }, 11.0).text_color(c(if dark { TEXT } else { TEXT_4 })))
+                .hover(|s| s.text_color(c(TEXT)))
+                .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.into(), "".into())).into())
+                .on_click(Self::act(cx, |v| v.flip_3d())),
+        )
+    }
+
     /// One LEVEL: its swatch (a click takes it in or out of 3D; only with
     /// more than one), its strip (a double click: the first back to the
     /// automatic value, another taken away).
@@ -799,8 +839,13 @@ impl VoxelBase {
             return div();
         };
         let (lo, span) = (g.range.0, (g.range.1 - g.range.0).max(1e-6));
+        // Turned over (board WhiteBg 01 A): the strip still runs dark to
+        // light and the figure is the image's own value.
+        let flip = g.flip;
+        let shown = move |x: f32| flip.map_or(x, |c| c - x);
+        let mirror = move |k: usize| if flip.is_some() { STRIP - 1 - k } else { k };
         let frac = ((l.level - lo) / span).clamp(0.0, 1.0);
-        let at = (frac * (STRIP - 1) as f32).round() as usize;
+        let at = mirror((frac * (STRIP - 1) as f32).round() as usize);
         let fmt = |l: f32| if l.abs() >= 100.0 { format!("{l:.0}") } else { format!("{l:.2}") };
         let strip = self.scrub(
             Strip {
@@ -812,17 +857,17 @@ impl VoxelBase {
                 after: false,
                 follows: false,
                 dot: 4.0,
-                w: STRIP_W - if n > 1 { 54.0 } else { 0.0 } - LEVEL_END_W,
+                w: STRIP_W - if n > 1 { 54.0 } else { 0.0 } - LEVEL_END_W - SIGN_W,
                 figure_w: FIGURE_W,
                 edit: None,
             },
-            fmt(l.level),
-            move |k| fmt(lo + span * k as f32 / (STRIP - 1) as f32),
+            fmt(shown(l.level)),
+            move |k| fmt(shown(lo + span * mirror(k) as f32 / (STRIP - 1) as f32)),
             None,
             move |v, k, twice| match (twice, i) {
                 (true, 0) => v.nudge_level_3d(0),
                 (true, _) => v.remove_level_3d(i),
-                (false, _) => v.set_level_3d_at(i, k as f32 / (STRIP - 1) as f32),
+                (false, _) => v.set_level_3d_at(i, mirror(k) as f32 / (STRIP - 1) as f32),
             },
             cx,
         );
@@ -849,6 +894,7 @@ impl VoxelBase {
                         .on_click(Self::act(cx, move |v| v.toggle_level_3d(i))),
                 )
             })
+            .child(self.level_sign(i, cx))
             .child(strip)
             .when(n > 1, |d| {
                 // Opacity as a figure: a click steps it down, 100 → 15

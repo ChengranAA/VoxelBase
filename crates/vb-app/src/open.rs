@@ -108,7 +108,7 @@ pub fn open_entry(
                 }
             },
             Err(e) => {
-                warnings.push(format!("{}: {e}", p.display()));
+                warnings.push(unreadable(p, &e));
                 None
             }
         });
@@ -190,8 +190,11 @@ pub fn open(
     if crate::series::Series::is_4d(path) {
         return open_series(path, labels, cache, progress);
     }
-    let store = vb_store::open_or_convert(path, cache, |p| progress(p.fraction()))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let store = vb_store::open_or_convert(path, cache, |p| progress(p.fraction())).map_err(|e| match e {
+        vb_store::StoreError::Nifti(e) => unreadable(path, &e),
+        vb_store::StoreError::Io(io) => unreadable(path, &vb_core::nifti::NiftiError::Io(io)),
+        e => rejected(path, e.to_string()),
+    })?;
     progress(1.0);
     let store = Arc::new(store);
     let (dims, affine) = (store.base().dims, store.base().affine);
@@ -211,7 +214,7 @@ pub fn open(
                 }
             },
             Err(e) => {
-                warnings.push(format!("{}: {e}", p.display()));
+                warnings.push(unreadable(p, &e));
                 None
             }
         },
@@ -250,7 +253,7 @@ fn load_label_table(viewer: &mut Viewer, used: Option<&Path>, warnings: &mut Vec
 /// without moving the view). Its label table comes along when there is one.
 pub fn load_labels_into(viewer: &mut Viewer, path: &Path) -> Result<Vec<String>, String> {
     let labels =
-        vb_core::nifti::read_labels(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        vb_core::nifti::read_labels(path).map_err(|e| unreadable(path, &e))?;
     fits(&labels, viewer.image.dims(), &viewer.image.affine())?;
     viewer.replace_labels(Some(labels))?;
     let mut warnings = Vec::new();
@@ -262,7 +265,7 @@ pub fn load_labels_into(viewer: &mut Viewer, path: &Path) -> Result<Vec<String>,
 /// `path` replaces the one shown as one shared op, with its table.
 pub fn swap_labels_shared(viewer: &mut Viewer, path: &Path) -> Result<usize, String> {
     let labels =
-        vb_core::nifti::read_labels(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        vb_core::nifti::read_labels(path).map_err(|e| unreadable(path, &e))?;
     fits(&labels, viewer.image.dims(), &viewer.image.affine())?;
     let table = std::fs::read_to_string(crate::label_table_path(path)).ok();
     viewer.swap_labels_shared(&labels, table.as_deref())
@@ -382,7 +385,7 @@ fn labels_for(
             }
         },
         Err(e) => {
-            warnings.push(format!("{}: {e}", p.display()));
+            warnings.push(unreadable(p, &e));
             (None, None)
         }
     }
@@ -431,6 +434,24 @@ fn series_document(
 
 /// A segmentation asked for and turned down, named (issue #23: the
 /// warning says which file, and the app says what is shown instead).
+/// A file that could not be read, in a short sentence with its name only
+/// (never the whole path or the system's own words, §7.58).
+pub fn unreadable(p: &Path, e: &vb_core::nifti::NiftiError) -> String {
+    use crate::i18n::tr;
+    use vb_core::nifti::NiftiError as E;
+    use std::io::ErrorKind as K;
+    let why = match e {
+        E::Io(io) if io.kind() == K::NotFound => tr("文件不存在", "the file is missing"),
+        E::Io(io) if io.kind() == K::PermissionDenied => tr("没有读取权限", "no permission to read it"),
+        E::Io(_) => tr("文件不完整或已损坏", "the file is incomplete or damaged"),
+        E::BadMagic(_) => tr("不是 NIfTI 文件", "not a NIfTI file"),
+        E::UnsupportedDatatype(_) => tr("数据类型不支持", "its data type is not supported"),
+        E::BadDims(_) => tr("维度不对", "its dimensions are invalid"),
+        E::FrameOutOfRange { .. } => tr("没有这一帧", "no such frame"),
+    };
+    rejected(p, why.to_owned())
+}
+
 fn rejected(p: &Path, why: String) -> String {
     let name = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
     format!("{name}: {why}")

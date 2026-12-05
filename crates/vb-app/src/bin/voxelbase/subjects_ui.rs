@@ -171,7 +171,7 @@ impl VoxelBase {
                 // click shows it alone in four views, ⌘-click takes it off
                 // (FilesPicks P5 A).
                 .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                    if ev.modifiers().platform {
+                    if ui::cmd_held(&ev.modifiers()) {
                         this.desk_side_toggle(i, cx);
                     } else if ev.click_count() >= 2 {
                         this.desk_enter(i, cx);

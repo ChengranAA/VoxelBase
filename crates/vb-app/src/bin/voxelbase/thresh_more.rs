@@ -467,11 +467,19 @@ impl VoxelBase {
                 .flex()
                 .items_center()
                 .justify_end()
+                // Longer than the field: its start goes under the edge,
+                // the end with the caret stays in view (§7.58 8).
+                .overflow_hidden()
                 .rounded(px(4.0))
                 .bg(c(INK))
                 .border_1()
                 .border_color(if e.bad { c(LIVE) } else { line(0.45) })
-                .child(ui::mono(self.with_caret(&e.text), 11.0).text_color(c(TEXT)).whitespace_nowrap())
+                .child(
+                    ui::mono(self.with_caret(&e.text), 11.0)
+                        .flex_none()
+                        .text_color(c(TEXT))
+                        .whitespace_nowrap(),
+                )
                 .into_any_element();
         }
         let start = match f {

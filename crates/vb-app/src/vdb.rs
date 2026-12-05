@@ -193,7 +193,7 @@ fn uuid() -> String {
 
 /// Write [`bytes`] to `path`.
 pub fn write(path: &Path, name: &str, dims: [u32; 3], affine: &Affine, data: &[f32]) -> Result<(), String> {
-    std::fs::write(path, bytes(name, dims, affine, data)).map_err(|e| format!("{}: {e}", path.display()))
+    crate::files::write_making_folder(path, bytes(name, dims, affine, data))
 }
 
 impl crate::Viewer {

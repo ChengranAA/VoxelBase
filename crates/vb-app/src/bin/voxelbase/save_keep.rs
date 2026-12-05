@@ -25,7 +25,7 @@ impl Parked {
     /// Whether anything differs from what was saved (a shared file is
     /// kept here even when nothing does).
     fn changed(&self) -> bool {
-        (self.seg.undo_depth(), self.seg.redo_depth()) != self.saved_at
+        self.seg.undo_depth() != self.saved_at.0
             || self.seg.undo_tip() != self.saved_tip
             || self.seg.table != self.saved_table
     }

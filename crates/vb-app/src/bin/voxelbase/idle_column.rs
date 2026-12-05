@@ -246,7 +246,17 @@ impl VoxelBase {
     /// Where edits go, as the files panel's foot says it: inside the folder
     /// relative to it, beside it with `../`, else the whole path.
     fn saves_to(&self, ws: &vb_app::files::Workspace) -> String {
-        save_keep::rel_dir(Some(ws), self.save_path.parent())
+        save_keep::rel_dir(Some(ws), self.saves_dir(ws).as_deref())
+    }
+
+    /// The folder edits go to: the open file's; with none open, a BIDS
+    /// dataset's `derivatives/voxelbase` (where every image's edits go),
+    /// not the folder itself (§7.58 13).
+    pub(crate) fn saves_dir(&self, ws: &vb_app::files::Workspace) -> Option<std::path::PathBuf> {
+        if self.current_entry().is_none() && ws.is_bids() {
+            return Some(ws.root.join("derivatives").join(vb_app::files::PIPELINE));
+        }
+        self.save_path.parent().map(std::path::Path::to_path_buf)
     }
 
     /// The crosshair readout with nothing to read: its keys and a dash

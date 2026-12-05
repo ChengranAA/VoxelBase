@@ -333,7 +333,7 @@ impl VoxelBase {
                             .opacity(0.7),
                     )
                     .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
-                        let several = e.modifiers().platform;
+                        let several = ui::cmd_held(&e.modifiers());
                         this.pick_cortex_label(l, several);
                         if !several {
                             this.cortex_list.set(false);
