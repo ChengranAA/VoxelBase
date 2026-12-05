@@ -182,10 +182,99 @@ impl EditSettings {
     }
 }
 
+/// A stroke's writes while the button is held, kept by brick: a voxel's
+/// look-up and a brick's copy for the GPU cost the same however long the
+/// stroke is.
+#[derive(Default)]
+pub(crate) struct Pending {
+    bricks: HashMap<BrickCoord, PendingBrick>,
+    len: usize,
+}
+
+struct PendingBrick {
+    /// One bit a voxel: written in this stroke.
+    set: Box<[u64; BRICK_VOXELS / 64]>,
+    labels: Box<[u16; BRICK_VOXELS]>,
+}
+
+const BRICK_VOXELS: usize = vb_core::BRICK_VOXELS;
+
+impl Pending {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub(crate) fn get(&self, v: &Voxel) -> Option<u16> {
+        let b = self.bricks.get(&BrickCoord::of(*v))?;
+        let i = BrickCoord::local_index(*v);
+        (b.set[i / 64] >> (i % 64) & 1 == 1).then(|| b.labels[i])
+    }
+
+    pub(crate) fn insert(&mut self, v: Voxel, l: u16) {
+        let b = self.bricks.entry(BrickCoord::of(v)).or_insert_with(|| PendingBrick {
+            set: Box::new([0; BRICK_VOXELS / 64]),
+            labels: Box::new([0; BRICK_VOXELS]),
+        });
+        let i = BrickCoord::local_index(v);
+        let bit = 1u64 << (i % 64);
+        if b.set[i / 64] & bit == 0 {
+            b.set[i / 64] |= bit;
+            self.len += 1;
+        }
+        b.labels[i] = l;
+    }
+
+    pub(crate) fn extend(&mut self, writes: impl IntoIterator<Item = (Voxel, u16)>) {
+        for (v, l) in writes {
+            self.insert(v, l);
+        }
+    }
+
+    /// The bricks written to.
+    pub(crate) fn bricks(&self) -> impl Iterator<Item = BrickCoord> + '_ {
+        self.bricks.keys().copied()
+    }
+
+    /// Lay this stroke over a copy of brick `c`.
+    fn overlay(&self, c: BrickCoord, out: &mut [u16]) {
+        let Some(b) = self.bricks.get(&c) else {
+            return;
+        };
+        for (w, &word) in b.set.iter().enumerate() {
+            let mut m = word;
+            while m != 0 {
+                let i = w * 64 + m.trailing_zeros() as usize;
+                out[i] = b.labels[i];
+                m &= m - 1;
+            }
+        }
+    }
+
+    /// Every write, in z, y, x order.
+    pub(crate) fn into_writes(self) -> Vec<(Voxel, u16)> {
+        let mut out = Vec::with_capacity(self.len);
+        for (c, b) in self.bricks {
+            let o = c.origin();
+            for (w, &word) in b.set.iter().enumerate() {
+                let mut m = word;
+                while m != 0 {
+                    let i = w * 64 + m.trailing_zeros() as usize;
+                    let s = BRICK_SIZE as usize;
+                    let v = [o[0] + (i % s) as u32, o[1] + (i / s % s) as u32, o[2] + (i / (s * s)) as u32];
+                    out.push((v, b.labels[i]));
+                    m &= m - 1;
+                }
+            }
+        }
+        out.sort_unstable_by_key(|(v, _)| (v[2], v[1], v[0]));
+        out
+    }
+}
+
 /// Committed labels with a stroke's pending writes on top.
 pub struct Overlay<'a> {
     pub(crate) base: &'a LabelVolume,
-    pub(crate) pending: Option<&'a HashMap<Voxel, u16>>,
+    pub(crate) pending: Option<&'a Pending>,
 }
 
 impl LabelSource for Overlay<'_> {
@@ -195,25 +284,21 @@ impl LabelSource for Overlay<'_> {
 
     fn label(&self, v: Voxel) -> u16 {
         self.pending
-            .and_then(|p| p.get(&v).copied())
+            .and_then(|p| p.get(&v))
             .unwrap_or_else(|| self.base.get(v))
     }
 
     fn copy_brick(&self, c: BrickCoord, out: &mut [u16]) {
         self.base.copy_brick(c, out);
         if let Some(p) = self.pending {
-            for (&v, &l) in p {
-                if BrickCoord::of(v) == c {
-                    out[BrickCoord::local_index(v)] = l;
-                }
-            }
+            p.overlay(c, out);
         }
     }
 }
 
 pub(crate) struct Stroke {
     plane: Plane,
-    pub(crate) pending: HashMap<Voxel, u16>,
+    pub(crate) pending: Pending,
     last: [f64; 3],
     /// Drawn in 3D on a surface (board I3DDraw3D 09 A): the unit
     /// direction towards the eye. The brush is a ball there; SKIN keeps
@@ -229,7 +314,7 @@ impl Viewer {
         self.cancel_stroke();
         self.stroke = Some(Stroke {
             plane,
-            pending: HashMap::new(),
+            pending: Pending::default(),
             last: w,
             toward: None,
         });
@@ -247,7 +332,7 @@ impl Viewer {
         self.cancel_stroke();
         self.stroke = Some(Stroke {
             plane: Plane::Axial,
-            pending: HashMap::new(),
+            pending: Pending::default(),
             last: w,
             toward: Some(toward),
         });
@@ -309,8 +394,7 @@ impl Viewer {
         if stroke.pending.is_empty() {
             return None;
         }
-        let mut writes: Vec<_> = stroke.pending.into_iter().collect();
-        writes.sort_unstable_by_key(|(v, _)| (v[2], v[1], v[0]));
+        let writes = stroke.pending.into_writes();
         let op = self.seg.commit(writes);
         self.surface_rois.seg_painted = Some(std::time::Instant::now());
         self.outbox.push(op.clone());
@@ -357,7 +441,8 @@ impl Viewer {
         let Some(stroke) = self.stroke.take() else {
             return false;
         };
-        self.mark_dirty(stroke.pending.keys().map(|&v| BrickCoord::of(v)));
+        let bricks: Vec<BrickCoord> = stroke.pending.bricks().collect();
+        self.mark_dirty(bricks);
         true
     }
 
@@ -440,7 +525,7 @@ impl Viewer {
         self.cancel_stroke();
         self.stroke = Some(Stroke {
             plane,
-            pending: HashMap::new(),
+            pending: Pending::default(),
             last: from,
             toward: None,
         });
@@ -542,14 +627,30 @@ impl Viewer {
                 }
             }
             Tool::Paint(kind) => {
+                // On a slice only the disc where the ball meets it can be
+                // written: take that, not the whole ball (a 15 mm ball on
+                // 0.2 mm voxels is 2 M voxels a dab, its disc 18 k).
+                let flat = !e.three_d && stroke.toward.is_none();
+                // The adaptive and geodesic brushes spread in the slice
+                // only, on a slice (the ball's other voxels were thrown
+                // away after; through them a region could reach parts of
+                // the slice it does not touch there).
+                let n = self.plane_normal(stroke.plane);
+                let on_slice = |v: Voxel| self.on_plane(n, w, v);
                 let voxels = match kind {
+                    BrushKind::Sphere if flat => self.slice_disc(stroke.plane, w, center, r),
                     BrushKind::Sphere => brush::sphere(center, r, spacing, dims),
                     BrushKind::Adaptive => AdaptiveBrush {
                         radius_mm: r,
                         sample_radius_mm: r.min(0.8),
                         k: e.adaptive_k,
                     }
-                    .voxels(&*self.image, center),
+                    .voxels_within(&*self.image, center, flat.then_some(&on_slice as &dyn Fn(Voxel) -> bool)),
+                    BrushKind::Geodesic if flat => GeodesicBrush {
+                        radius_mm: r,
+                        ..Default::default()
+                    }
+                    .voxels_within(&*self.image, center, &on_slice),
                     BrushKind::Geodesic => GeodesicBrush {
                         radius_mm: r,
                         ..Default::default()
@@ -626,10 +727,60 @@ impl Viewer {
         if changes.is_empty() {
             return false;
         }
-        self.mark_dirty(changes.iter().map(|&(v, _)| BrickCoord::of(v)));
+        // Each brick once (a dab is many voxels in few bricks).
+        let mut bricks: Vec<BrickCoord> = changes.iter().map(|&(v, _)| BrickCoord::of(v)).collect();
+        bricks.sort_unstable_by_key(|b| b.0);
+        bricks.dedup();
+        self.mark_dirty(bricks);
         let stroke = self.stroke.as_mut().expect("checked above");
         stroke.pending.extend(changes);
         true
+    }
+
+    /// The voxels of the ball of `radius_mm` about `center` that may lie
+    /// on the slice through `w` of `plane`: in each column along the
+    /// slice axis, the few voxels about where the plane crosses it. The
+    /// caller still keeps only those the slice shows.
+    fn slice_disc(&self, plane: Plane, w: [f64; 3], center: Voxel, radius_mm: f64) -> Vec<Voxel> {
+        let a = self.slice_axis(plane);
+        let n = self.plane_normal(plane);
+        let affine = self.image.affine();
+        let o = affine.apply([0.0; 3]);
+        // The plane in voxel space: g · v = s.
+        let g: [f64; 3] = std::array::from_fn(|k| {
+            let mut e = [0.0; 3];
+            e[k] = 1.0;
+            let p = affine.apply(e);
+            dot([p[0] - o[0], p[1] - o[1], p[2] - o[2]], n)
+        });
+        let s = dot([w[0] - o[0], w[1] - o[1], w[2] - o[2]], n);
+        if g[a].abs() < 1e-9 {
+            return brush::sphere(center, radius_mm, self.image.spacing(), self.image.dims());
+        }
+        let (b, c) = ((a + 1) % 3, (a + 2) % 3);
+        let spacing = self.image.spacing();
+        let dims = self.image.dims();
+        let half = spacing.map(|sp| (radius_mm / sp).floor() as i64);
+        let r2 = radius_mm * radius_mm;
+        let cv = center.map(i64::from);
+        let mut out = Vec::new();
+        for dc in -half[c]..=half[c] {
+            for db in -half[b]..=half[b] {
+                let mut v = cv;
+                v[b] += db;
+                v[c] += dc;
+                let at = (s - g[b] * v[b] as f64 - g[c] * v[c] as f64) / g[a];
+                let k0 = at.round() as i64;
+                for k in (k0 - 2).max(cv[a] - half[a])..=(k0 + 2).min(cv[a] + half[a]) {
+                    v[a] = k;
+                    let d2: f64 = (0..3).map(|x| ((v[x] - cv[x]) as f64 * spacing[x]).powi(2)).sum();
+                    if d2 <= r2 && dims.contains(v) {
+                        out.push(v.map(|x| x as u32));
+                    }
+                }
+            }
+        }
+        out
     }
 }
 

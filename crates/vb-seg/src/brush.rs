@@ -92,12 +92,25 @@ impl Default for AdaptiveBrush {
 
 impl AdaptiveBrush {
     pub fn voxels(&self, image: &dyn IntensitySource, center: Voxel) -> Vec<Voxel> {
+        self.voxels_within(image, center, None)
+    }
+
+    /// As [`voxels`](Self::voxels), grown only through voxels `allowed`
+    /// takes (a slice: the region spreads in that slice alone, its
+    /// neighbours the 26 about a voxel, since an oblique slice's voxels
+    /// step diagonally).
+    pub fn voxels_within(
+        &self,
+        image: &dyn IntensitySource,
+        center: Voxel,
+        allowed: Option<&dyn Fn(Voxel) -> bool>,
+    ) -> Vec<Voxel> {
         vb_core::prefetch_near(image, center, self.radius_mm.max(self.sample_radius_mm));
         let Some((mean, sigma)) = local_stats(image, center, self.sample_radius_mm) else {
             return Vec::new();
         };
         let (lo, hi) = (mean - self.k * sigma, mean + self.k * sigma);
-        self.grow(image, center, image.spacing(), |x| x >= lo && x <= hi)
+        self.grow(image, center, image.spacing(), |x| x >= lo && x <= hi, allowed)
     }
 
     fn grow(
@@ -106,6 +119,7 @@ impl AdaptiveBrush {
         center: Voxel,
         spacing: [f64; 3],
         accept: impl Fn(f64) -> bool,
+        allowed: Option<&dyn Fn(Voxel) -> bool>,
     ) -> Vec<Voxel> {
         let dims = image.dims();
         let half = [0, 1, 2].map(|a| (self.radius_mm / spacing[a]).floor() as i64);
@@ -119,7 +133,7 @@ impl AdaptiveBrush {
             let d2: f64 = (0..3)
                 .map(|a| ((p[a] - center[a] as i64) as f64 * spacing[a]).powi(2))
                 .sum();
-            d2 <= r2 && dims.contains(p)
+            d2 <= r2 && dims.contains(p) && allowed.is_none_or(|f| f(p.map(|x| x as u32)))
         };
 
         let mut seen = vec![false; side[0] * side[1] * side[2]];
@@ -134,8 +148,13 @@ impl AdaptiveBrush {
             [0, 0, 1],
             [0, 0, -1],
         ];
+        let n26: Vec<[i64; 3]> = (0..27)
+            .map(|i| [i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1])
+            .filter(|d| *d != [0, 0, 0])
+            .collect();
+        let steps: &[[i64; 3]] = if allowed.is_some() { &n26 } else { &N6 };
         while let Some(p) = queue.pop_front() {
-            for d in N6 {
+            for &d in steps {
                 let q = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
                 if !inside(q) {
                     continue;

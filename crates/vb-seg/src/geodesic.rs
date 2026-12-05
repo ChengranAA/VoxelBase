@@ -39,6 +39,18 @@ impl Default for GeodesicBrush {
 
 impl GeodesicBrush {
     pub fn voxels(&self, image: &dyn IntensitySource, center: Voxel) -> Vec<Voxel> {
+        self.voxels_within(image, center, &|_| true)
+    }
+
+    /// As [`voxels`](Self::voxels), the paths only through voxels `allowed`
+    /// takes (a slice: the brush spreads in that slice alone, and costs
+    /// its area, not the ball's volume).
+    pub fn voxels_within(
+        &self,
+        image: &dyn IntensitySource,
+        center: Voxel,
+        allowed: &dyn Fn(Voxel) -> bool,
+    ) -> Vec<Voxel> {
         vb_core::prefetch_near(image, center, self.radius_mm.max(self.sample_radius_mm));
         let Some((_, sigma)) = local_stats(image, center, self.sample_radius_mm) else {
             return Vec::new();
@@ -53,8 +65,11 @@ impl GeodesicBrush {
             let q = [0, 1, 2].map(|a| (p[a] - c[a] + half[a]) as usize);
             q[0] + side[0] * (q[1] + side[1] * q[2])
         };
-        let in_box =
-            |p: [i64; 3]| (0..3).all(|a| (p[a] - c[a]).abs() <= half[a]) && dims.contains(p);
+        let in_box = |p: [i64; 3]| {
+            (0..3).all(|a| (p[a] - c[a]).abs() <= half[a])
+                && dims.contains(p)
+                && allowed(p.map(|x| x as u32))
+        };
 
         let mut neighbours = Vec::with_capacity(26);
         for dz in -1i64..=1 {
