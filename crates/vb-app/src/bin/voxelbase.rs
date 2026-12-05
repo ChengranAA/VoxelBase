@@ -132,7 +132,8 @@ use vb_app::{BrushKind, Button, Layout, Rect, Session, Tool, Viewer};
 use vb_core::{BrickSource, LabelSource};
 use vb_layers::Method;
 use vb_render::{
-    Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, Plane, SliceRenderer, View, render_cpu_palette,
+    Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, Plane, SliceRenderer, View, render_cpu_overview,
+    render_cpu_palette,
 };
 
 const USAGE: &str = "\
@@ -831,6 +832,9 @@ struct VoxelBase {
     warm_start_slices: Option<WarmSlices>,
     /// Mini-map images per pane (while zoomed in), and a drag on one.
     minimaps: Vec<(Plane, Arc<RenderImage>)>,
+    /// The mini maps last drawn, with what they were drawn from (view,
+    /// image, palette generation): drawn again only when that changes.
+    minimap_cache: Vec<(View, usize, u64, Image)>,
     minimap_drag: bool,
     window_title: String,
     chrome_applied: bool,
@@ -7751,12 +7755,23 @@ impl Render for VoxelBase {
             // it never painted.
             if self.viewer.zoom > 1.01 && !self.viewer.stroking() {
                 let n = (MINIMAP as f64 * scale).round() as u32;
+                let image = Arc::as_ptr(&self.viewer.image) as *const () as usize;
+                let palette = self.viewer.palette_generation;
+                let mut cache = Vec::new();
                 for (plane, _) in layout.panes {
                     let view = self.viewer.minimap_view(plane, n);
-                    let img =
-                        render_cpu_palette(&*self.viewer.image, None, &view, &self.viewer.palette);
-                    self.minimaps.push((plane, to_render_image(img)));
+                    let img = match self
+                        .minimap_cache
+                        .iter()
+                        .position(|(v, i, p, _)| *v == view && *i == image && *p == palette)
+                    {
+                        Some(k) => self.minimap_cache.swap_remove(k).3,
+                        None => render_cpu_overview(&*self.viewer.image, &view, &self.viewer.palette),
+                    };
+                    self.minimaps.push((plane, to_render_image(img.clone())));
+                    cache.push((view, image, palette, img));
                 }
+                self.minimap_cache = cache;
             }
             self.raw_serial += 1;
             let t0 = std::time::Instant::now(); // clock: real (frame timing)
@@ -9809,6 +9824,7 @@ fn main() -> ExitCode {
                             warming_start_backend: false,
                             warm_start_slices: None,
                             minimaps: Vec::new(),
+                            minimap_cache: Vec::new(),
                             minimap_drag: false,
                             window_title: "VoxelBase".into(),
                             chrome_applied: false,

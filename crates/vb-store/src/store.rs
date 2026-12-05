@@ -309,6 +309,10 @@ impl vb_core::IntensitySource for BrickStore {
     fn level_value(&self, level: u32, v: Voxel) -> f32 {
         BrickStore::value(self, level, v)
     }
+
+    fn level_brick(&self, level: u32, c: BrickCoord) -> Option<Arc<[f32]>> {
+        Some(vb_core::BrickSource::brick(self, level, c))
+    }
 }
 
 fn parse_affine(v: &Value) -> Option<Affine> {

@@ -96,6 +96,14 @@ pub trait IntensitySource: Send + Sync {
         debug_assert_eq!(level, 0);
         self.value(v)
     }
+
+    /// The whole brick `c` of level `level` (x fastest, zero past the
+    /// edge), for a source that stores bricks: a reader of many nearby
+    /// voxels then asks once per brick, not once per voxel. `None`: read
+    /// voxels with [`IntensitySource::level_value`].
+    fn level_brick(&self, _level: u32, _c: crate::BrickCoord) -> Option<std::sync::Arc<[f32]>> {
+        None
+    }
 }
 
 /// The coarsest level of `image` still at least two voxels per sample

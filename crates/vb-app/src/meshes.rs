@@ -1650,7 +1650,8 @@ mod tests {
             &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             &[0, 1, 2],
         );
-        assert!(areas.iter().all(|a| (a - 0.5 / 3.0).abs() < 1e-12));
+        // f32 areas: single precision.
+        assert!(areas.iter().all(|a| (a - 0.5 / 3.0).abs() < 1e-6));
         // Combining: the mean, the value farthest from 0 with its sign,
         // the median; nothing read is nothing.
         assert_eq!(Combine::Mean.of(vec![1.0, 2.0, 6.0]), Some(3.0));

@@ -121,6 +121,51 @@ pub fn render_cpu_level(
     Image::from_packed(view.width, view.height, &px)
 }
 
+/// [`render_cpu_palette`] without labels for an overview (a mini map): each
+/// pixel samples the pyramid level whose voxels are about its size
+/// ([`IntensitySource::level_value`]), so a whole slice of a very large
+/// image reads a few coarse bricks, not every full-resolution one.
+pub fn render_cpu_overview(volume: &dyn IntensitySource, view: &View, palette: &Palette) -> Image {
+    let base = volume.dims();
+    let levels = volume.levels().clamp(1, shade::MAX_LEVELS as u32);
+    let voxel = volume.spacing().into_iter().fold(f64::INFINITY, f64::min);
+    let ratio = view.mm_per_pixel / voxel;
+    let want = if ratio < 2.0 || view.colormap == Colormap::Rgb {
+        0
+    } else {
+        ratio.log2().floor() as u32
+    };
+    let dims: Vec<_> = (0..levels).map(|l| level_dims(base, l)).collect();
+    let p = shade::Params::new(view, base.0, &volume.affine(), false).with_levels(&dims, want);
+    let level = p.level[0];
+    let mut px = vec![0u32; (view.width * view.height) as usize];
+    {
+        use rayon::prelude::*;
+        px.par_chunks_mut(view.width.max(1) as usize)
+            .enumerate()
+            .for_each(|(y, row)| {
+                // Neighbouring pixels share bricks: keep the last one.
+                let last: std::cell::RefCell<Option<(BrickCoord, Arc<[f32]>)>> = Default::default();
+                let sample = |c: [f32; 3], v0: [u32; 3]| {
+                    let q = p.level_voxel(c, v0, level);
+                    let b = BrickCoord::of(q);
+                    let mut last = last.borrow_mut();
+                    if last.as_ref().is_none_or(|(k, _)| *k != b) {
+                        match volume.level_brick(level, b) {
+                            Some(brick) => *last = Some((b, brick)),
+                            None => return volume.level_value(level, q),
+                        }
+                    }
+                    last.as_ref().unwrap().1[BrickCoord::local_index(q)]
+                };
+                for (x, out) in row.iter_mut().enumerate() {
+                    *out = shade::shade(&p, x as u32, y as u32, sample, |_| 0, palette.entries());
+                }
+            });
+    }
+    Image::from_packed(view.width, view.height, &px)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

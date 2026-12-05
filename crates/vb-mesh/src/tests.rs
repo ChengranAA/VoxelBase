@@ -1047,7 +1047,8 @@ fn the_graphics_card_reads_the_ribbon() {
     let chunks: Vec<&Chunk> = m.chunks().collect();
     let cam = Camera {
         target: [20.0; 3],
-        yaw: 0.2,
+        // Facing the half (x < 18) that holds the value.
+        yaw: std::f64::consts::PI + 0.2,
         pitch: 0.1,
         radius: 30.0,
     };
@@ -1064,7 +1065,10 @@ fn the_graphics_card_reads_the_ribbon() {
     let off = (0..n)
         .filter(|&i| (0..3).any(|k| (cpu.rgba[4 * i + k] as i32 - g.rgba[4 * i + k] as i32).abs() > 3))
         .count();
-    let tinted = (0..n).filter(|&i| g.rgba[4 * i + 2] > g.rgba[4 * i] + 40).count();
+    // Its own grey has red = blue; the ribbon's colours do not.
+    let tinted = (0..n)
+        .filter(|&i| (g.rgba[4 * i + 2] as i32 - g.rgba[4 * i] as i32).abs() > 40)
+        .count();
     eprintln!("ribbon: {off} pixels differ, {tinted} take its colour");
     assert!(tinted > n / 20, "the ribbon shows on the card");
     // Only along the edge where the value stops (per vertex it fades over
