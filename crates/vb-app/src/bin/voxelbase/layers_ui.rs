@@ -305,7 +305,87 @@ impl VoxelBase {
         if ask {
             self.open_section = 11;
         }
+        // Maps that waited for their mesh hang onto it now (SurfStats 02 A).
+        for (p, _) in std::mem::take(&mut self.viewer.surface_waiting) {
+            let _ = self.attach_map(&p, false);
+        }
         Ok(name)
+    }
+
+    /// What a surface map file says about where it belongs.
+    fn map_head(path: &std::path::Path) -> vb_app::surfstats::MapHead {
+        use vb_app::surfstats::{MapHead, hemi_of_name};
+        let file = vb_app::source3d::file_name(path);
+        let lower = file.to_ascii_lowercase();
+        if lower.ends_with(".gii") {
+            return vb_mesh::gifti::read_gifti(path)
+                .map(|g| MapHead::of_gifti(&file, &g))
+                .unwrap_or_default();
+        }
+        let (vertices, frames) = if lower.ends_with(".mgh") || lower.ends_with(".mgz") {
+            vb_core::mgh::read_vertex_values(path)
+                .ok()
+                .flatten()
+                .map_or((None, 0), |(n, f)| (Some(n), f.len()))
+        } else if lower.ends_with(".smp") {
+            (
+                vb_core::bv::read_smp(path)
+                    .ok()
+                    .and_then(|m| m.first().map(|(_, v)| v.len())),
+                1,
+            )
+        } else {
+            (vb_app::meshes::read_curv(path).ok().map(|v| v.len()), 1)
+        };
+        MapHead {
+            vertices,
+            frames,
+            hemi: hemi_of_name(&file),
+            ..Default::default()
+        }
+    }
+
+    /// Hang a surface map on the loaded mesh it belongs to (SurfStats
+    /// 02 A): by fingerprint, else vertex count, the hemisphere by name
+    /// between equals; made on a template, carried here through the two
+    /// sphere.reg. None fits: it waits, a dimmed row saying why. The other
+    /// hemisphere's file of the same name joins it (`sibling`: this is
+    /// that one).
+    fn attach_map(&mut self, path: &std::path::Path, sibling: bool) -> Result<String, String> {
+        use vb_app::surfstats::{Pick, pick_mesh};
+        let file = vb_app::source3d::file_name(path);
+        let head = Self::map_head(path);
+        let pick = match pick_mesh(&self.viewer.meshes, &head) {
+            Ok(p) => p,
+            Err(why) => {
+                if !sibling {
+                    self.viewer.surface_waiting.retain(|(p, _)| p != path);
+                    self.viewer.surface_waiting.push((path.to_path_buf(), why.clone()));
+                }
+                return Ok(format!("{file} · {why}"));
+            }
+        };
+        let k = pick.mesh();
+        let m = &mut self.viewer.meshes[k];
+        match &pick {
+            Pick::Mesh(_) => m.load_map(path)?,
+            Pick::Template { map, template, .. } => m.load_map_via(path, Some((map, template)))?,
+        }
+        let to = m.name.clone();
+        self.viewer.surface_waiting.retain(|(p, _)| p != path);
+        // The other hemisphere joins, as one row, when its frames agree.
+        if !sibling
+            && let Some(other) = vb_app::surfstats::sibling(path)
+            && !self.viewer.meshes.iter().any(|m| {
+                m.stats.iter().chain(m.map.iter()).any(|s| s.path.as_deref() == Some(other.as_path()))
+            })
+            && Self::map_head(&other).frames == head.frames
+        {
+            let _ = self.attach_map(&other, true);
+        }
+        self.viewer.surface.shown = true;
+        self.viewer.meshes_generation += 1;
+        Ok(format!("{file} → {to}"))
     }
 
     /// A per-vertex map or annotation onto the loaded surface of its
@@ -315,6 +395,9 @@ impl VoxelBase {
         let file = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());
+        if !annot && !file.ends_with(".label") && vb_app::cifti::kind(path).is_none() {
+            return self.attach_map(path, false);
+        }
         let gifti = file.to_ascii_lowercase().ends_with(".gii");
         let right = file.starts_with("rh.") || file.contains("hemi-R");
         let hemi = if right { "rh." } else { "lh." };
@@ -1288,15 +1371,27 @@ impl VoxelBase {
                 .font_family(ui::MONO)
         }
         let cell = |t: String, span: u16| div().col_span(span).min_w_0().overflow_hidden().child(t);
-        let mut list = div().px(px(8.0)).flex().flex_col().gap(px(2.0)).child(
+        // On a surface (SurfStats 05 A): hemisphere, area, peak, α.
+        let surf = l.cutter().on_mesh.is_some();
+        let head = if surf {
+            grid(div().px(px(6.0)).pb(px(4.0)))
+                .text_size(px(9.0))
+                .text_color(c(TEXT_4))
+                .child(cell("#".into(), 1))
+                .child(cell("HEMI".into(), 2))
+                .child(cell("AREA mm²".into(), 3))
+                .child(cell("PEAK".into(), 3))
+                .child(cell("α".into(), 3))
+        } else {
             grid(div().px(px(6.0)).pb(px(4.0)))
                 .text_size(px(9.0))
                 .text_color(c(TEXT_4))
                 .child(cell("#".into(), 1))
                 .child(cell("VOX".into(), 3))
                 .child(cell("PEAK".into(), 3))
-                .child(cell("XYZ".into(), 5)),
-        );
+                .child(cell("XYZ".into(), 5))
+        };
+        let mut list = div().px(px(8.0)).flex().flex_col().gap(px(2.0)).child(head);
         let cursor = self.viewer.cursor;
         // Held in another space (issue #42): its peaks are in its own
         // space, not places on this image; the rows do not move the
@@ -1316,13 +1411,27 @@ impl VoxelBase {
                     .when(!here && !held, |d| d.text_color(c(TEXT)).hover(|s| s.bg(line(0.06))))
                     .when(held, |d| d.text_color(c(TEXT_3)))
                     .child(cell(format!("{}", k + 1), 1))
-                    .child(cell(format!("{}", cl.voxels), 3))
-                    .child(cell(format!("{:+.1}", cl.peak), 3))
-                    .child(cell(format!("{:.0} {:.0} {:.0}", at[0], at[1], at[2]), 5))
+                    .when(surf, |d| {
+                        let alpha = cl.alpha.map_or_else(|| "—".to_string(), |a| format!("{a:.3}"));
+                        d.child(cell(cl.hemi.clone().unwrap_or_default(), 2))
+                            .child(cell(format!("{:.0}", cl.area.unwrap_or(0.0)), 3))
+                            .child(cell(format!("{:+.2}", cl.peak), 3))
+                            .child(cell(alpha, 3))
+                    })
+                    .when(!surf, |d| {
+                        d.child(cell(format!("{}", cl.voxels), 3))
+                            .child(cell(format!("{:+.1}", cl.peak), 3))
+                            .child(cell(format!("{:.0} {:.0} {:.0}", at[0], at[1], at[2]), 5))
+                    })
                     .when(!held, |d| {
+                        let vertex = cl.vertex;
                         d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.viewer.cursor = at;
                             this.viewer.pan = at;
+                            // A surface cluster: 3D turns to its peak (W4).
+                            if let Some((m, v)) = vertex {
+                                this.viewer.face_vertex(m, v);
+                            }
                             this.changed(cx);
                         }))
                     }),
@@ -1335,12 +1444,32 @@ impl VoxelBase {
             )
         } else if clusters.is_empty() {
             self.tr("阈上没有体素。", "Nothing above the threshold.")
+        } else if surf {
+            self.tr(
+                "在网格上沿边相连，正负分开，面积量在中厚面上。点一行跳到峰值顶点。",
+                "Joined along the mesh's edges, positive and negative apart, area on the mid-thickness. Click a row to go to its peak vertex.",
+            )
         } else {
             self.tr(
                 "随阈值实时重算。点一行跳到峰值。",
                 "Follows the threshold. Click a row to go to its peak.",
             )
         };
+        // MIN by α: what each hemisphere's table asks for (05 A).
+        let rule = l.cutter().min_alpha.zip(l.cutter().on_mesh.as_ref()).map(|(a, m)| {
+            let d = l.cutter();
+            let s = d.style.sign;
+            let both = s.allows(1.0) && s.allows(-1.0);
+            let each: Vec<String> = m
+                .need(d.style.threshold, both, a)
+                .into_iter()
+                .map(|(h, n)| match n {
+                    Some(n) => format!("{h} ≥ {n:.0} mm²"),
+                    None => format!("{h} {}", self.tr("无表，按体素", "no table, by voxels")),
+                })
+                .collect();
+            format!("MIN α {a} → {}", each.join(" · "))
+        });
         ui::card().child(ui::section_head("cluster", None)).child(
             div()
                 .pb(px(12.0))
@@ -1348,6 +1477,9 @@ impl VoxelBase {
                 .flex_col()
                 .gap(px(8.0))
                 .child(list)
+                .children(rule.map(|r| {
+                    ui::mono(r, 10.0).px(px(14.0)).text_color(c(TEXT_2))
+                }))
                 .child(
                     ui::prose(note)
                         .px(px(14.0))

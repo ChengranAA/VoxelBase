@@ -42,11 +42,14 @@ impl Hist {
     }
 }
 
-/// About 200 000 of a source's values, evenly spread.
+/// About 200 000 of a source's values, evenly spread (from a coarser
+/// level of a very large image: [`vb_core::sample_level`]).
 pub fn sample(src: &dyn IntensitySource) -> Vec<f32> {
-    let d = src.dims().0;
+    const N: usize = 200_000;
+    let level = vb_core::sample_level(src, N);
+    let d = vb_core::level_dims(src.dims(), level).0;
     let total = d[0] as usize * d[1] as usize * d[2] as usize;
-    let stride = (total / 200_000).max(1);
+    let stride = (total / N).max(1);
     (0..total)
         .step_by(stride)
         .map(|i| {
@@ -55,7 +58,7 @@ pub fn sample(src: &dyn IntensitySource) -> Vec<f32> {
                 ((i / d[0] as usize) % d[1] as usize) as u32,
                 (i / (d[0] as usize * d[1] as usize)) as u32,
             ];
-            src.value(v)
+            src.level_value(level, v)
         })
         .filter(|x| x.is_finite())
         .collect()

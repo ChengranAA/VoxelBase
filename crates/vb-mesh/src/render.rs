@@ -160,6 +160,10 @@ pub struct Look<'a> {
     /// the card leaves labels and world positions out of the frame. The
     /// CPU draws them anyway.
     pub picture_only: bool,
+    /// A volume read across the ribbon of some chunks (board SurfStats
+    /// 03 A): on the card per pixel, on the CPU per vertex; where it shows
+    /// it takes the place of the chunk's own colour.
+    pub ribbon: Option<&'a crate::ribbon::Ribbon>,
 }
 
 /// The default softness and gloss.
@@ -174,6 +178,7 @@ impl Look<'_> {
         gloss: GLOSS,
         colours: None,
         picture_only: false,
+        ribbon: None,
     };
 }
 

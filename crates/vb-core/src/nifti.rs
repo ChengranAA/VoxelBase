@@ -152,6 +152,53 @@ impl NiftiHeader {
         self.dims.len() * self.datatype.size()
     }
 
+    /// Decode raw voxel bytes of this image into `out` (one value per
+    /// voxel), with `scl_slope`/`scl_inter` applied.
+    pub fn decode_into(&self, raw: &[u8], out: &mut [f32]) {
+        let (slope, inter) = self.scaling();
+        decode_into(raw, out, self.datatype, self.big_endian, slope, inter);
+    }
+
+    /// How a brick store keeps this image: 8- and 16-bit types as they are
+    /// (with the scaling), everything else as scaled `f32`.
+    pub fn brick_encoding(&self) -> crate::Encoding {
+        use crate::BrickType as T;
+        let ty = match self.datatype {
+            DataType::U8 => T::U8,
+            DataType::I8 => T::I8,
+            DataType::U16 => T::U16,
+            DataType::I16 => T::I16,
+            _ => return crate::Encoding::F32,
+        };
+        let (slope, inter) = self.scaling();
+        crate::Encoding {
+            ty,
+            slope: slope as f32,
+            inter: inter as f32,
+        }
+    }
+
+    /// Decode `raw` into the raw values of [`NiftiHeader::brick_encoding`]:
+    /// unscaled for 8- and 16-bit types, else as [`NiftiHeader::decode_into`].
+    pub fn decode_stored_into(&self, raw: &[u8], out: &mut [f32]) {
+        if self.brick_encoding().ty == crate::BrickType::F32 {
+            self.decode_into(raw, out)
+        } else {
+            decode_into(raw, out, self.datatype, self.big_endian, 1.0, 0.0)
+        }
+    }
+
+    /// Put raw elements read from the file (whole elements) into
+    /// little-endian byte order, in place.
+    pub fn to_little_endian(&self, raw: &mut [u8]) {
+        let n = self.datatype.size();
+        if self.big_endian && n > 1 && self.datatype != DataType::Rgb24 {
+            for e in raw.chunks_exact_mut(n) {
+                e.reverse();
+            }
+        }
+    }
+
     fn scaling(&self) -> (f64, f64) {
         if self.scl_slope == 0.0 || !self.scl_slope.is_finite() {
             (1.0, 0.0)
@@ -519,20 +566,28 @@ impl SliceReader {
     /// Read up to `n` z-slices (x fastest, then y, then z). Returns an
     /// empty vector at the end of the frame.
     pub fn read_slices(&mut self, n: u32) -> Result<Vec<f32>> {
+        let raw = self.read_raw(n)?;
+        let mut out = vec![0f32; raw.len() / self.header.datatype.size()];
+        self.header.decode_into(&raw, &mut out);
+        Ok(out)
+    }
+
+    /// Read up to `n` z-slices as the file stores them (decode with
+    /// [`NiftiHeader::decode_into`]). Empty at the end of the frame.
+    pub fn read_raw(&mut self, n: u32) -> Result<Vec<u8>> {
+        let mut raw = Vec::new();
+        self.read_raw_into(n, &mut raw)?;
+        Ok(raw)
+    }
+
+    /// [`SliceReader::read_raw`] into `raw` (resized; its memory reused).
+    pub fn read_raw_into(&mut self, n: u32, raw: &mut Vec<u8>) -> Result<()> {
         let [nx, ny, nz] = self.header.dims.0;
         let n = n.min(nz - self.next_z);
-        let mut raw =
-            vec![0u8; nx as usize * ny as usize * n as usize * self.header.datatype.size()];
-        self.reader.read_exact(&mut raw)?;
+        raw.resize(nx as usize * ny as usize * n as usize * self.header.datatype.size(), 0);
+        self.reader.read_exact(raw)?;
         self.next_z += n;
-        let (slope, inter) = self.header.scaling();
-        Ok(decode(
-            &raw,
-            self.header.datatype,
-            self.header.big_endian,
-            slope,
-            inter,
-        ))
+        Ok(())
     }
 }
 
@@ -557,18 +612,23 @@ pub fn read_labels(path: impl AsRef<Path>) -> Result<Volume<u16>> {
 }
 
 fn decode(raw: &[u8], dt: DataType, be: bool, slope: f64, inter: f64) -> Vec<f32> {
+    let mut out = vec![0f32; raw.len() / dt.size()];
+    decode_into(raw, &mut out, dt, be, slope, inter);
+    out
+}
+
+/// Decode `raw` into `out` (one value per element of `raw`).
+fn decode_into(raw: &[u8], out: &mut [f32], dt: DataType, be: bool, slope: f64, inter: f64) {
     macro_rules! conv {
         ($t:ty, $n:expr) => {
-            raw.chunks_exact($n)
-                .map(|c| {
-                    let mut a = [0u8; $n];
-                    a.copy_from_slice(c);
-                    if be {
-                        a.reverse();
-                    }
-                    (<$t>::from_le_bytes(a) as f64 * slope + inter) as f32
-                })
-                .collect()
+            for (o, c) in out.iter_mut().zip(raw.chunks_exact($n)) {
+                let mut a = [0u8; $n];
+                a.copy_from_slice(c);
+                if be {
+                    a.reverse();
+                }
+                *o = (<$t>::from_le_bytes(a) as f64 * slope + inter) as f32;
+            }
         };
     }
     match dt {
@@ -581,12 +641,11 @@ fn decode(raw: &[u8], dt: DataType, be: bool, slope: f64, inter: f64) -> Vec<f32
         DataType::F32 => conv!(f32, 4),
         DataType::F64 => conv!(f64, 8),
         // Packed, not scaled: the colour is the value.
-        DataType::Rgb24 => raw
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|c| ((u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2])) as f32)
-            .collect(),
+        DataType::Rgb24 => {
+            for (o, c) in out.iter_mut().zip(raw.as_chunks::<3>().0) {
+                *o = ((u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2])) as f32;
+            }
+        }
     }
 }
 

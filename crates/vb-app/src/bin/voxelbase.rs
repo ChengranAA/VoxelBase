@@ -132,7 +132,8 @@ use vb_app::{BrushKind, Button, Layout, Rect, Session, Tool, Viewer};
 use vb_core::{BrickSource, LabelSource};
 use vb_layers::Method;
 use vb_render::{
-    Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, Plane, SliceRenderer, View, render_cpu_palette,
+    Colormap, DEFAULT_POOL_BYTES, GpuContext, Image, Plane, SliceRenderer, View, render_cpu_overview,
+    render_cpu_palette,
 };
 
 const USAGE: &str = "\
@@ -349,9 +350,21 @@ impl Backend {
     ) -> (Panes, usize) {
         match self {
             Backend::Gpu(r, ..) => {
-                let res = r.prepare(&viewer.views_in(layout), wait);
+                let views = viewer.views_in(layout);
+                let res = r.prepare(&views, wait);
+                // Every pane in one GPU round trip; a view the layout
+                // composes beyond these is rendered on its own.
+                let mut batch: Vec<Option<Image>> = match r.render_views(&views) {
+                    Ok(images) => images.into_iter().map(Some).collect(),
+                    Err(_) => vec![None; views.len()],
+                };
                 let panes = viewer.compose_panes(layout, |v: &View| {
-                    r.render(v).unwrap_or_else(|_| {
+                    let ready = views
+                        .iter()
+                        .position(|w| w == v)
+                        .and_then(|i| batch[i].take())
+                        .map(Ok);
+                    ready.unwrap_or_else(|| r.render(v)).unwrap_or_else(|_| {
                         render_cpu_palette(
                             &*viewer.image,
                             Some(&*viewer.display()),
@@ -578,10 +591,17 @@ struct VoxelBase {
     on_surface: bool,
     /// A slab just opened: fit it once the layout is known (Walk 04).
     fit_slab_pending: bool,
-    /// ON SURFACE: where between white (0) and pial (1) it is sampled.
-    surface_depth: f32,
+    /// ON SURFACE: which of the five equivolume depths across the ribbon
+    /// are read (first, last; board SurfStats 03′ A), and how they are
+    /// combined; a drag across the DEPTH dots that is under way.
+    surface_layers: (usize, usize),
+    surface_combine: vb_app::meshes::Combine,
+    surface_layers_drag: Option<usize>,
     /// What the surface colours were last made from.
     surface_key: Option<String>,
+    /// How ON SURFACE reads the current layer (SurfStats 07): the way
+    /// found, or why none.
+    surface_route: Option<vb_app::surfroute::RouteCheck>,
     /// What each folder had laid on (board "Implicit"), the folder whose
     /// state is being written down, and how the segmentation was drawn
     /// before a brush was picked up.
@@ -812,6 +832,9 @@ struct VoxelBase {
     warm_start_slices: Option<WarmSlices>,
     /// Mini-map images per pane (while zoomed in), and a drag on one.
     minimaps: Vec<(Plane, Arc<RenderImage>)>,
+    /// The mini maps last drawn, with what they were drawn from (view,
+    /// image, palette generation): drawn again only when that changes.
+    minimap_cache: Vec<(View, usize, u64, Image)>,
     minimap_drag: bool,
     window_title: String,
     chrome_applied: bool,
@@ -7732,12 +7755,23 @@ impl Render for VoxelBase {
             // it never painted.
             if self.viewer.zoom > 1.01 && !self.viewer.stroking() {
                 let n = (MINIMAP as f64 * scale).round() as u32;
+                let image = Arc::as_ptr(&self.viewer.image) as *const () as usize;
+                let palette = self.viewer.palette_generation;
+                let mut cache = Vec::new();
                 for (plane, _) in layout.panes {
                     let view = self.viewer.minimap_view(plane, n);
-                    let img =
-                        render_cpu_palette(&*self.viewer.image, None, &view, &self.viewer.palette);
-                    self.minimaps.push((plane, to_render_image(img)));
+                    let img = match self
+                        .minimap_cache
+                        .iter()
+                        .position(|(v, i, p, _)| *v == view && *i == image && *p == palette)
+                    {
+                        Some(k) => self.minimap_cache.swap_remove(k).3,
+                        None => render_cpu_overview(&*self.viewer.image, &view, &self.viewer.palette),
+                    };
+                    self.minimaps.push((plane, to_render_image(img.clone())));
+                    cache.push((view, image, palette, img));
                 }
+                self.minimap_cache = cache;
             }
             self.raw_serial += 1;
             let t0 = std::time::Instant::now(); // clock: real (frame timing)
@@ -7919,13 +7953,21 @@ impl Render for VoxelBase {
         let t = self.fourd.as_ref().map_or(0, |f| f.frame);
         let mut turned = false;
         for m in &mut self.viewer.meshes {
-            for s in &mut m.stats {
+            for s in m.stats.iter_mut().filter(|s| s.series) {
                 turned |= s.set_frame(t);
             }
         }
         if turned {
             self.viewer.meshes_generation += 1;
         }
+        // Surface statistics on the slices, in step with their maps
+        // (SurfStats 04 A, R5); a click on a surface goes to the middle of
+        // DEPTH (W4).
+        self.viewer.sync_surface_slices();
+        let (a, b) = self.surface_layers;
+        let r = vb_app::meshes::RIBBON;
+        self.viewer.surface_depth =
+            0.5 * f64::from(r[a.min(r.len() - 1)] + r[b.min(r.len() - 1)]);
         self.remember_laid();
         self.sync_on_surface();
         self.fit_slab();
@@ -8321,6 +8363,20 @@ impl Render for VoxelBase {
                     } else {
                         this.changed(cx);
                     }
+                }
+            }))
+            // Two fingers spread or pinched on the trackpad: zoom, as ⌘ +
+            // the wheel (3D: its camera; slices: about the pointer).
+            .on_pinch(cx.listener(|this, e: &gpui::PinchEvent, window, cx| {
+                if this.workspace_modal() {
+                    return;
+                }
+                let (x, y) = Self::device_pos(window, e.position);
+                let factor = 1.0 + f64::from(e.delta);
+                match this.viewer.pinch(&this.layout(), x, y, factor) {
+                    vb_app::Pinched::Surface => this.surface_moved(cx),
+                    vb_app::Pinched::Slices => this.changed(cx),
+                    vb_app::Pinched::No => {}
                 }
             }))
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
@@ -9635,8 +9691,11 @@ fn main() -> ExitCode {
                             depth_radius: 5.0,
                             on_surface: false,
                             fit_slab_pending: true,
-                            surface_depth: 0.5,
+                            surface_layers: (0, vb_app::meshes::RIBBON.len() - 1),
+                            surface_combine: vb_app::meshes::Combine::Mean,
+                            surface_layers_drag: None,
                             surface_key: None,
+                            surface_route: None,
                             align_flash: None,
                             laid_memory: vb_app::laid::Memory::load(
                                 &vb_app::laid::Memory::default_path(),
@@ -9765,6 +9824,7 @@ fn main() -> ExitCode {
                             warming_start_backend: false,
                             warm_start_slices: None,
                             minimaps: Vec::new(),
+                            minimap_cache: Vec::new(),
                             minimap_drag: false,
                             window_title: "VoxelBase".into(),
                             chrome_applied: false,

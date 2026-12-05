@@ -4875,8 +4875,8 @@ fn a_map_on_the_surface() {
             a.rest();
         });
         problems.extend(lint(&d, &format!("{ctx} · on surface")));
-        // The depth strip (board DotSliders): pairing white and pial
-        // gives it; a click a quarter along moves the sample shallower.
+        // The depth dots (board SurfStats 03′ A): pairing white and pial
+        // gives them; a click a quarter along reads that one depth alone.
         match d.button("surface-depth").map(|p| p.b) {
             None => problems.push(format!(
                 "{ctx}: white and pial did not pair (no depth strip)"

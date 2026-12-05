@@ -343,6 +343,7 @@ impl Viewer {
             gloss: s.light.gloss,
             colours: None,
             picture_only: false,
+            ribbon: None,
         }
     }
 

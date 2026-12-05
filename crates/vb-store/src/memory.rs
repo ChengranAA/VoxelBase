@@ -105,4 +105,12 @@ impl IntensitySource for MemoryPyramid {
     fn value(&self, v: Voxel) -> f32 {
         self.levels[0].get(v)
     }
+
+    fn levels(&self) -> u32 {
+        self.levels.len() as u32
+    }
+
+    fn level_value(&self, level: u32, v: Voxel) -> f32 {
+        self.levels[level as usize].get(v)
+    }
 }

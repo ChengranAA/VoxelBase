@@ -83,6 +83,43 @@ pub trait IntensitySource: Send + Sync {
     /// their bricks at once (one round trip instead of one per brick);
     /// others need nothing.
     fn prefetch(&self, _lo: Voxel, _hi: Voxel) {}
+
+    /// Pyramid levels kept beside the full resolution (level 0); each
+    /// halves every axis ([`crate::level_dims`]).
+    fn levels(&self) -> u32 {
+        1
+    }
+
+    /// One voxel of level `level` (below [`IntensitySource::levels`]):
+    /// the mean of its full-resolution children.
+    fn level_value(&self, level: u32, v: Voxel) -> f32 {
+        debug_assert_eq!(level, 0);
+        self.value(v)
+    }
+
+    /// The whole brick `c` of level `level` (x fastest, zero past the
+    /// edge), for a source that stores bricks: a reader of many nearby
+    /// voxels then asks once per brick, not once per voxel. `None`: read
+    /// voxels with [`IntensitySource::level_value`].
+    fn level_brick(&self, _level: u32, _c: crate::BrickCoord) -> Option<std::sync::Arc<[f32]>> {
+        None
+    }
+}
+
+/// The coarsest level of `image` still at least two voxels per sample
+/// along each axis when `samples` are spread over it (eight voxels per
+/// sample): where an overview reads its values. An ordinary image stays
+/// on level 0; a very large one is read from a level a few bricks big
+/// instead of one brick per sample from disk.
+pub fn sample_level(image: &dyn IntensitySource, samples: usize) -> u32 {
+    let base = image.dims();
+    let mut l = 0;
+    while l + 1 < image.levels()
+        && crate::level_dims(base, l + 1).len() >= samples.saturating_mul(8)
+    {
+        l += 1;
+    }
+    l
 }
 
 /// Prefetch the box around `voxels` (see [`IntensitySource::prefetch`]).

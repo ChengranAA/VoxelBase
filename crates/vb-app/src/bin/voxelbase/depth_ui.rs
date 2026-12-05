@@ -16,10 +16,11 @@ type Series = Vec<(String, Vec<Bin>)>;
 const ROWS: usize = 13;
 
 impl VoxelBase {
-    /// ON SURFACE: colour the surfaces with the current layer, sampled at
-    /// `surface_depth` between white and pial (or on the surface itself),
-    /// in the slices' colours and threshold, a hanging layer cutting or
-    /// limiting as on the slices; only when something changed.
+    /// ON SURFACE: colour the surfaces with the current layer, read across
+    /// the ribbon at the chosen equivolume depths and combined (board
+    /// SurfStats 03′ A; on the surface itself without a white and pial
+    /// pair), in the slices' colours and threshold, a hanging layer cutting
+    /// or limiting as on the slices; only when something changed.
     pub(crate) fn sync_on_surface(&mut self) {
         let v = &self.viewer;
         let layer = v
@@ -32,43 +33,104 @@ impl VoxelBase {
                 .iter()
                 .map(|m| format!("{}:{}:{}", m.name, m.vertices(), m.placed()))
                 .collect();
+            let anyway = l.path.as_ref().is_some_and(|p| self.space_shown_anyway(p));
             format!(
-                "{:p}|{:?}|{}|{:.3}|{}",
+                "{:p}|{:?}|{}|{:?}|{:?}|{}|{anyway}|{:?}",
                 Arc::as_ptr(&l.volume),
                 l.style,
                 l.surface_key(),
-                self.surface_depth,
-                meshes.join(",")
+                self.surface_layers,
+                self.surface_combine,
+                meshes.join(","),
+                self.image_path,
             )
         });
         if key == self.surface_key {
             return;
         }
+        // The way the layer is read on the surfaces (07, 8 A, 9 A).
+        let route = layer.map(|l| self.layer_route(l));
+        let ribbon_key = key.as_ref().map(|k| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            k.hash(&mut h);
+            h.finish()
+        });
         self.surface_key = key;
-        let colours: Vec<Option<Vec<Option<[u8; 3]>>>> = match layer {
-            Some(l) => (0..v.meshes.len())
-                .map(|k| {
-                    let (points, _) =
-                        vb_app::meshes::sample_points(&v.meshes, k, self.surface_depth);
-                    Some(
-                        points
-                            .iter()
-                            .map(|p| l.surface_color(*p))
-                            .collect(),
-                    )
-                })
-                .collect(),
-            None => vec![None; v.meshes.len()],
-        };
-        for (m, c) in self.viewer.meshes.iter_mut().zip(colours) {
-            m.projection = c;
+        let ribbon = layer.zip(ribbon_key).and_then(|(l, rk)| {
+            use vb_app::surfroute::Route;
+            let per_mesh = match route.as_ref()?.route.as_ref()? {
+                Route::Same { .. } => vb_app::meshes::ribbon_meshes(&v.meshes),
+                Route::Through { carry, .. } => vb_app::meshes::ribbon_meshes_via(&v.meshes, &**carry),
+            };
+            Some(vb_app::meshes::SurfaceRibbon {
+                ribbon: l.ribbon(rk, self.surface_layers, self.surface_combine)?,
+                per_mesh,
+            })
+        });
+        self.surface_route = route;
+        // Under the ribbon: the curvature's two greys (no other colouring
+        // competes with a statistic), as ON SURFACE always showed.
+        let under = ribbon.is_some();
+        for m in self.viewer.meshes.iter_mut() {
+            m.projection = under.then(|| vec![None; m.vertices()]);
         }
+        self.viewer.surface_ribbon = ribbon;
         self.viewer.meshes_generation += 1;
         self.dirty = true;
     }
 
-    /// ON SURFACE in the layer card (only with a surface loaded): on or off,
-    /// and the depth, a layer at a time (0 white … 1 pial).
+    /// How layer `l` is read on the surfaces (SurfStats 07).
+    pub(crate) fn layer_route(&self, l: &vb_app::overlays::Layer) -> vb_app::surfroute::RouteCheck {
+        use vb_app::space::Space;
+        use vb_app::surfroute::{Ask, Grid, route};
+        let v = &self.viewer;
+        let unknown = Space::Unknown;
+        let base = self.image_path.as_deref().filter(|_| !v.mesh_only);
+        let base_grid = if base.is_some() {
+            Grid {
+                dims: v.image.dims().0,
+                affine: v.image.affine(),
+            }
+        } else {
+            // Meshes alone: the layer is its own anatomy.
+            Grid {
+                dims: l.volume.dims.0,
+                affine: l.volume.affine,
+            }
+        };
+        route(&Ask {
+            base,
+            base_space: base.and_then(|p| self.spaces.get(p)).unwrap_or(&unknown),
+            base_grid,
+            layer: l.path.as_deref(),
+            layer_space: l.path.as_ref().and_then(|p| self.spaces.get(p)).unwrap_or(&unknown),
+            layer_grid: Grid {
+                dims: l.volume.dims.0,
+                affine: l.volume.affine,
+            },
+            meshes: &v.meshes,
+            anyway: l.path.as_ref().is_some_and(|p| self.space_shown_anyway(p)),
+        })
+    }
+
+    /// The depths read, in words for the projected row: "0.1–0.9 MEAN",
+    /// "0.5".
+    pub(crate) fn surface_layers_words(&self) -> String {
+        let r = vb_app::meshes::RIBBON;
+        let (lo, hi) = self.surface_layers;
+        if lo == hi {
+            format!("{:.1}", r[lo])
+        } else {
+            format!("{:.1}–{:.1} {}", r[lo], r[hi], self.surface_combine.word())
+        }
+    }
+
+    /// ON SURFACE in the layer card (only with a surface loaded): on or
+    /// off, and DEPTH across the ribbon: five equivolume depths W … P, the
+    /// ones read white; press and drag across them to narrow (one is one
+    /// depth), a double click reads them all again; MEAN, a click away
+    /// from MAX and MEDIAN, when more than one is read.
     pub(crate) fn surface_row(&self, cx: &mut Context<Self>) -> Option<Div> {
         let v = &self.viewer;
         if v.meshes.is_empty() {
@@ -76,36 +138,97 @@ impl VoxelBase {
         }
         let paired =
             (0..v.meshes.len()).any(|k| vb_app::meshes::white_pial(&v.meshes, k).is_some());
-        // DEPTH: a position strip (board DotSliders 02), one dot per layer
-        // boundary, the grey dot the middle layer; a double click goes
-        // back to 0.50.
-        let n = (usize::from(v.layer_params.layers.max(2)) + 1).min(21);
-        let at = (self.surface_depth * (n - 1) as f32).round() as usize;
         let on = self.on_surface;
+        let (lo, hi) = self.surface_layers;
+        let n = vb_app::meshes::RIBBON.len();
         let depth = paired.then(|| {
-            self.scrub_app(
-                view3d_ui::Strip {
-                    id: "surface-depth".into(),
-                    n,
-                    at: Some(at.min(n - 1)),
-                    mark: (n % 2 == 1).then_some(n / 2),
-                    follows: !on,
-                    red: true,
-                    after: false,
-                    dot: 3.5,
-                    w: 112.0,
-                    figure_w: 36.0,
-                    edit: None,
-                },
-                format!("{:.2}", self.surface_depth),
-                move |i| format!("{:.2}", i as f32 / (n - 1) as f32),
-                None,
-                move |this, i, twice| {
-                    this.surface_depth = if twice { 0.5 } else { i as f32 / (n - 1) as f32 };
-                    this.on_surface = true;
-                },
-                cx,
-            )
+            let dot = |i: usize| {
+                let read = (lo..=hi).contains(&i);
+                let ink = match (read, on) {
+                    (true, true) => c(TEXT),
+                    (true, false) => c(TEXT_4),
+                    (false, _) => gpui::transparent_black().into(),
+                };
+                div()
+                    .id(SharedString::from(format!("surface-depth-{i}")))
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .size(px(7.0))
+                            .rounded_full()
+                            .bg(ink)
+                            .border_1()
+                            .border_color(if read { ink } else { c(TEXT_4) }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.surface_layers = if e.click_count >= 2 {
+                                this.surface_layers_drag = None;
+                                (0, n - 1)
+                            } else {
+                                this.surface_layers_drag = Some(i);
+                                (i, i)
+                            };
+                            this.on_surface = true;
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                        let Some(from) = this.surface_layers_drag else {
+                            return;
+                        };
+                        if e.pressed_button != Some(MouseButton::Left) {
+                            this.surface_layers_drag = None;
+                            return;
+                        }
+                        let span = (from.min(i), from.max(i));
+                        if this.surface_layers != span {
+                            this.surface_layers = span;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseUpEvent, _, _| {
+                            this.surface_layers_drag = None;
+                        }),
+                    )
+            };
+            let end = |t: &'static str| ui::mono(t, 9.0).text_color(c(TEXT_4));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .child(end("W"))
+                .child(ui::probe_button(
+                    div().flex().items_center().children((0..n).map(dot)),
+                    "surface-depth",
+                ))
+                .child(end("P"))
+                .when(hi > lo, |d| {
+                    d.child(div().w(px(8.0))).child(
+                        div()
+                            .id("surface-combine")
+                            .cursor_pointer()
+                            .child(
+                                ui::mono(self.surface_combine.word(), 10.0)
+                                    .text_color(c(if on { TEXT_2 } else { TEXT_4 })),
+                            )
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.surface_combine = this.surface_combine.next();
+                                this.on_surface = true;
+                                cx.notify();
+                            })),
+                    )
+                })
         });
         let key = |t: &'static str| ui::mono(t, 10.0).w(px(64.0)).flex_none().text_color(c(TEXT_4));
         Some(

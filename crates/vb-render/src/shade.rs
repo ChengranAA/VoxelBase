@@ -39,8 +39,11 @@ pub(crate) struct Params {
     pub cross: [i32; 4],
     /// Label brick grid: bricks along x, y, z, unused.
     pub grid: [u32; 4],
-    /// Wanted level, number of levels, unused, unused.
+    /// Wanted level, number of levels, brick element type (see
+    /// `BrickType` codes in slice.wgsl), unused.
     pub level: [u32; 4],
+    /// Raw element to value: slope, intercept, unused, unused.
+    pub scale: [f32; 4],
     /// Per level: dims x, y, z, unused.
     pub ldims: [[u32; 4]; MAX_LEVELS],
     /// Per level: brick grid x, y, z, offset of the level in the page table.
@@ -87,6 +90,7 @@ impl Params {
                 0,
             ],
             level: [0, 1, 0, 0],
+            scale: [1.0, 0.0, 0.0, 0.0],
             ldims,
             lgrid,
         }
@@ -106,6 +110,21 @@ impl Params {
         self
     }
 
+    /// Set how the brick pool's raw elements map to values.
+    pub fn with_encoding(mut self, e: vb_core::Encoding) -> Self {
+        use vb_core::BrickType as T;
+        // Keep in sync with `sample` in slice.wgsl.
+        self.level[2] = match e.ty {
+            T::F32 => 0,
+            T::U8 => 1,
+            T::I8 => 2,
+            T::U16 => 3,
+            T::I16 => 4,
+        };
+        self.scale = [e.slope, e.inter, 0.0, 0.0];
+        self
+    }
+
     /// Continuous level-0 voxel coordinate at the centre of pixel `(x, y)`.
     #[inline]
     pub fn pixel_voxel(&self, x: u32, y: u32) -> [f32; 3] {
@@ -121,6 +140,23 @@ impl Params {
         (0..3)
             .all(|a| v[a] >= 0.0 && v[a] < self.dims[a] as f32)
             .then(|| v.map(|x| x as u32))
+    }
+
+    /// For each axis, whether the nearest level-0 voxel to `c` is before
+    /// the volume (-1), in it (0) or past it (1); all 0 exactly when
+    /// [`Params::inside`] is `Some`.
+    #[inline]
+    pub fn side(&self, c: [f32; 3]) -> [i8; 3] {
+        [0, 1, 2].map(|a| {
+            let v = (c[a] + ROUND).floor();
+            if v < 0.0 {
+                -1
+            } else if v >= self.dims[a] as f32 {
+                1
+            } else {
+                0
+            }
+        })
     }
 
     /// Nearest voxel of level `l` to continuous level-0 coordinate `c`.

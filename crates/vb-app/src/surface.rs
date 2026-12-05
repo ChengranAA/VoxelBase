@@ -618,6 +618,11 @@ impl Viewer {
                 // The version covers the segmentation's colours too (their
                 // key is part of the state).
                 look.colours = Some(version);
+                // ON SURFACE read across the ribbon (board SurfStats 03 A).
+                let ribbon = self.surface_ribbon.as_ref().map(|r| {
+                    r.for_chunks(n, mesh_ix.iter().copied().chain(drawn.iter().map(|d| d.mesh)))
+                });
+                look.ribbon = ribbon.as_ref();
                 vb_mesh::draw(
                     seg.into_iter()
                         .chain(meshes.iter().map(|m| &m.chunk))
@@ -690,6 +695,24 @@ impl Viewer {
             }
         }
         self.draw_brush_ring_3d(&c, pane, frame, &mut img);
+        // The vertex nearest the crosshair (SurfStats W4): a small ring
+        // on each shown shape of its hemisphere (INFL too).
+        if let Some((k, v)) = self.surface_mark() {
+            for q in self.surface_mark_points(k, v) {
+                let (x, y, z) = c.project(q, rect.w, rect.h);
+                for i in 0..20 {
+                    let a = i as f64 / 20.0 * std::f64::consts::TAU;
+                    let (px, py) = ((x + 5.0 * a.cos()).floor() as i64, (y + 5.0 * a.sin()).floor() as i64);
+                    if px < 0 || py < 0 || px >= rect.w as i64 || py >= rect.h as i64 {
+                        continue;
+                    }
+                    let i = (py as u32 * rect.w + px as u32) as usize;
+                    let hidden = frame.depth[i] < z as f32 - 1.5;
+                    let col = if hidden { CROSSHAIR.map(|v| v / 3) } else { CROSSHAIR };
+                    img.rgba[4 * i..4 * i + 3].copy_from_slice(&col);
+                }
+            }
+        }
         // The lasso being drawn over the pane (pane pixels, the frame may
         // be half size).
         let ring = &self.surface_rois.lasso;
@@ -830,6 +853,10 @@ impl Viewer {
                         .collect()
                 })
                 .collect();
+            let ribbon = self
+                .surface_ribbon
+                .as_ref()
+                .map(|r| r.for_chunks(0, drawn.iter().map(|d| d.mesh)));
             let f = vb_mesh::draw(
                 drawn.iter().map(|d| &d.chunk),
                 &cam,
@@ -838,7 +865,10 @@ impl Viewer {
                 SURFACE_BACKGROUND,
                 |k: usize, _: &vb_mesh::Chunk, i: usize| cols[k][i],
                 None,
-                vb_mesh::Look::PLAIN,
+                vb_mesh::Look {
+                    ribbon: ribbon.as_ref(),
+                    ..vb_mesh::Look::PLAIN
+                },
             );
             for y in 0..f.height.min(r.h.saturating_sub(tile.y)) {
                 let src = (4 * y * f.width) as usize;
@@ -1211,7 +1241,8 @@ impl Viewer {
         });
         Some(match hit {
             Some(p) => {
-                self.cursor = self.to_image_space(p);
+                // The vertex at the current depth (SurfStats W4).
+                self.cursor = self.surface_click_point(p);
                 true
             }
             None => false,
@@ -1273,12 +1304,18 @@ impl Viewer {
         if !self.surface.shown || !layout.surface.contains(x, y) {
             return false;
         }
+        self.surface_zoom_at(layout, x, y, 0.9f64.powi(-steps.clamp(-200, 200)));
+        true
+    }
+
+    /// Zoom the 3D view by `factor` (> 1 closer) about the pointer, as
+    /// in the slice views. Bounded: from a close-up of a few voxels to the
+    /// whole volume small.
+    pub(crate) fn surface_zoom_at(&mut self, layout: &Layout, x: f64, y: f64, factor: f64) {
         self.finish_camera_glide();
-        // About the pointer, as in the slice views. Bounded: from a
-        // close-up of a few voxels to the whole volume small.
         let home = self.surface.home.radius;
         let c = &mut self.surface.camera;
-        let r = (c.radius * 0.9f64.powi(steps.clamp(-200, 200))).clamp(home * 0.06, home * 40.0);
+        let r = (c.radius / factor.max(1e-3)).clamp(home * 0.06, home * 40.0);
         let rect = layout.surface;
         c.zoom_at(
             x - rect.x as f64,
@@ -1287,13 +1324,40 @@ impl Viewer {
             rect.h,
             r / c.radius,
         );
-        true
+    }
+
+    /// A trackpad pinch over a view (`factor` > 1 spreads, closer): the
+    /// 3D view's camera, else the slices about the pointer, as ⌘ + the
+    /// wheel does. Not over a pane (or over MOSAIC): nothing.
+    pub fn pinch(&mut self, layout: &Layout, x: f64, y: f64, factor: f64) -> Pinched {
+        if !factor.is_finite() || factor <= 0.0 {
+            return Pinched::No;
+        }
+        if self.surface.shown && layout.surface.contains(x, y) {
+            self.surface_zoom_at(layout, x, y, factor);
+            return Pinched::Surface;
+        }
+        match layout.pane_at(x, y) {
+            Some((plane, _)) if layout.montage != Some(plane) => {
+                self.zoom_at(layout, x, y, factor);
+                Pinched::Slices
+            }
+            _ => Pinched::No,
+        }
     }
 
     /// The 3D view is being turned (a drag in its pane is under way).
     pub fn surface_dragging(&self) -> bool {
         self.surface.drag.is_some()
     }
+}
+
+/// What a pinch zoomed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pinched {
+    No,
+    Surface,
+    Slices,
 }
 
 #[cfg(test)]
@@ -1493,10 +1557,29 @@ mod tests {
             threshold: 2.0,
             peak: 10.0,
             visible: true,
+            ..Default::default()
         });
         let after = v.surface_image(r).unwrap();
         assert_ne!(before.rgba, after.rgba, "the statistic shows without a turn");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pinch zooms the 3D view's camera over it, the slices elsewhere.
+    #[test]
+    fn a_pinch_zooms_what_it_is_over() {
+        let mut v = crate::viewer::tests::viewer();
+        v.surface.shown = true;
+        let l = Layout::new(1200, 800);
+        let s = l.surface;
+        let r = v.surface.camera.radius;
+        let at = (s.x as f64 + s.w as f64 / 2.0, s.y as f64 + s.h as f64 / 2.0);
+        assert_eq!(v.pinch(&l, at.0, at.1, 1.25), Pinched::Surface);
+        assert!(v.surface.camera.radius < r, "spread: closer");
+        let (_, p) = l.panes[0];
+        let z = v.zoom;
+        assert_eq!(v.pinch(&l, p.x as f64 + 20.0, p.y as f64 + 20.0, 1.25), Pinched::Slices);
+        assert!(v.zoom > z);
+        assert_eq!(v.pinch(&l, -5.0, -5.0, 1.25), Pinched::No);
     }
 
     /// Turning draws the picture alone; the turn over, the frame is whole

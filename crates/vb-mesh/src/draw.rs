@@ -102,6 +102,18 @@ pub fn draw<'a>(
             }
         }
     }
+    // The ribbon on the CPU: per vertex, where it shows.
+    let ribbon: Vec<Option<crate::ribbon::VertexColours>> = match look.ribbon {
+        Some(r) => (0..chunks.len()).map(|k| r.vertex_colours(k)).collect(),
+        None => Vec::new(),
+    };
+    let color = move |k: usize, ch: &Chunk, i: usize| {
+        ribbon
+            .get(k)
+            .and_then(|c| c.as_ref())
+            .and_then(|c| c.get(i).copied().flatten())
+            .unwrap_or_else(|| color(k, ch, i))
+    };
     let removed = cut.map(|c| move |p: [f32; 3]| c.removed(p.map(f64::from)));
     let clip = removed
         .as_ref()

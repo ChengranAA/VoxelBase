@@ -958,3 +958,120 @@ fn the_graphics_card_draws_what_the_cpu_draws() {
         }
     }
 }
+
+/// A ribbon over a ball's surface: white the surface pulled 2 mm in, pial
+/// the surface; values past the threshold everywhere in the left half.
+#[cfg(test)]
+fn ribbon_ball() -> (SurfaceMesher, crate::ribbon::Ribbon) {
+    use crate::ribbon::{Combine, Grid, LUT_N, Ribbon, RibbonMesh, Test};
+    let l = volume([40, 40, 40], [1.0; 3], ball([20.0; 3], 12.0));
+    let m = mesher(&l, LabelSet::NonZero);
+    let meshes = m
+        .chunks()
+        .map(|c| {
+            let white: Vec<[f32; 3]> = c
+                .positions
+                .iter()
+                .map(|p| {
+                    let d = [p[0] - 20.0, p[1] - 20.0, p[2] - 20.0];
+                    let r = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
+                    std::array::from_fn(|k| 20.0 + d[k] * (r - 2.0) / r)
+                })
+                .collect();
+            Some(std::sync::Arc::new(RibbonMesh::new(&white, &c.positions, &c.indices)))
+        })
+        .collect();
+    let mut v = vb_core::Volume::filled(Dims([40, 40, 40]), Affine::IDENTITY, 0.0f32);
+    for z in 0..40 {
+        for y in 0..40 {
+            for x in 0..18 {
+                v.set([x, y, z], 5.0);
+            }
+        }
+    }
+    let lut = (0..LUT_N).map(|i| [(i / 4) as u8, 200, 255 - (i / 4) as u8]).collect();
+    let r = Ribbon {
+        key: 7,
+        meshes,
+        value: Grid::new(std::sync::Arc::new(v), true).unwrap(),
+        own: Test {
+            threshold: 3.0,
+            positive: true,
+            negative: true,
+        },
+        hang: None,
+        kept: None,
+        layers: (0, 4),
+        combine: Combine::Mean,
+        lut,
+        lut_max: 6.0,
+        cpu: Default::default(),
+    };
+    (m, r)
+}
+
+/// Board SurfStats 03 A on the CPU: the left half takes the ribbon's
+/// colour, the right half keeps its own.
+#[test]
+fn the_ribbon_colours_where_the_volume_passes() {
+    let (m, r) = ribbon_ball();
+    let chunks: Vec<&Chunk> = m.chunks().collect();
+    let want = r.lookup(5.0);
+    let (mut left, mut right) = (0, 0);
+    for (k, c) in chunks.iter().enumerate() {
+        for (i, p) in c.positions.iter().enumerate() {
+            let got = r.vertex_colour(k, i);
+            if p[0] < 16.0 {
+                assert_eq!(got, Some(want), "left at {p:?}");
+                left += 1;
+            } else if p[0] > 19.5 {
+                assert_eq!(got, None, "right at {p:?}");
+                right += 1;
+            }
+        }
+    }
+    assert!(left > 50 && right > 50);
+}
+
+/// The card reads the ribbon per pixel as the CPU does per vertex: where
+/// the value is the same all along, the same picture (board GPU3D 05).
+#[cfg(feature = "gpu")]
+#[test]
+fn the_graphics_card_reads_the_ribbon() {
+    let Some(gpu) = crate::gpu::shared() else {
+        eprintln!("no graphics card: skipped");
+        return;
+    };
+    let mut gpu = gpu.lock().unwrap();
+    let (m, r) = ribbon_ball();
+    let chunks: Vec<&Chunk> = m.chunks().collect();
+    let cam = Camera {
+        target: [20.0; 3],
+        // Facing the half (x < 18) that holds the value.
+        yaw: std::f64::consts::PI + 0.2,
+        pitch: 0.1,
+        radius: 30.0,
+    };
+    let own = |_: usize, _: &Chunk, _: usize| [90u8, 90, 90];
+    let look = Look {
+        ribbon: Some(&r),
+        ..Look::PLAIN
+    };
+    let (w, h) = (160u32, 120u32);
+    let cpu_col = |k: usize, c: &Chunk, i: usize| r.vertex_colour(k, i).unwrap_or_else(|| own(k, c, i));
+    let cpu = render_with(chunks.iter().copied(), &cam, w, h, [10; 3], cpu_col, None, Look::PLAIN);
+    let g = gpu.render(&chunks, &cam, w, h, [10; 3], &own, None, look).unwrap();
+    let n = (w * h) as usize;
+    let off = (0..n)
+        .filter(|&i| (0..3).any(|k| (cpu.rgba[4 * i + k] as i32 - g.rgba[4 * i + k] as i32).abs() > 3))
+        .count();
+    // Its own grey has red = blue; the ribbon's colours do not.
+    let tinted = (0..n)
+        .filter(|&i| (g.rgba[4 * i + 2] as i32 - g.rgba[4 * i] as i32).abs() > 40)
+        .count();
+    eprintln!("ribbon: {off} pixels differ, {tinted} take its colour");
+    assert!(tinted > n / 20, "the ribbon shows on the card");
+    // Only along the edge where the value stops (per vertex it fades over
+    // a triangle, per pixel it stops at the voxel).
+    assert!(off <= n / 25, "{off} pixels differ");
+}

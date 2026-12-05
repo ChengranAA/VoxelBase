@@ -50,6 +50,14 @@ impl VoxelBase {
                 _ => (None, false),
             };
             let chosen = roi && g.members.iter().any(|m| self.viewer.surface_rois.current == Some(*m));
+            // Made on a template, carried here (SurfStats 02 A).
+            let via = first
+                .filter(|_| !roi)
+                .and_then(|(k, j)| self.viewer.meshes[k].stats[j].via.clone());
+            let kind: SharedString = match via {
+                Some(t) => format!("{t} → {}", self.tr("本人", "subject")).into(),
+                None => kind.into(),
+            };
             out.push(
                 map_row(SharedId(format!("surface-map-{g_i}")), &g, kind, on || chosen, swatch, dirty)
                     .child(eye)
@@ -68,6 +76,33 @@ impl VoxelBase {
             if chosen && let Some((k, j)) = first {
                 out.push(self.roi_detail(g_i, k, j, cx).into_any_element());
             }
+            if on && let Some(b) = self.surface_bricks(&g.members, cx) {
+                out.push(b.into_any_element());
+            }
+        }
+        // Maps no loaded mesh fits: dimmed, the reason on hover (02 A).
+        for (w_i, (path, why)) in self.viewer.surface_waiting.iter().enumerate() {
+            let g = MapGroup {
+                key: String::new(),
+                title: vb_app::source3d::file_name(path),
+                roi: false,
+                members: Vec::new(),
+                visible: false,
+            };
+            let tip = why.clone();
+            out.push(
+                map_row(
+                    SharedId(format!("surface-waiting-{w_i}")),
+                    &g,
+                    self.tr("等表面", "no mesh").into(),
+                    false,
+                    None,
+                    false,
+                )
+                .opacity(0.4)
+                .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone().into(), "".into())).into())
+                .into_any_element(),
+            );
         }
         // ON SURFACE as a layer of its own: the current volume layer
         // sampled at a depth (02 A).
@@ -81,13 +116,20 @@ impl VoxelBase {
                 .first()
                 .map(|m| vb_app::meshes::without_hemi(&m.name))
                 .unwrap_or_default();
+            // The way it is read (07): "经 xfm.h5", "≈"; none: dimmed,
+            // why on hover, and "仍然叠上" for this pair (8 A, 9 A).
+            let route = self.surface_route.clone();
+            let blocked = route.as_ref().is_some_and(|r| r.route.is_none());
+            let words = route.as_ref().map(|r| r.words.clone()).unwrap_or_default();
             let g = MapGroup {
                 key: String::new(),
-                title: format!("{} → {host} {:.2}", l.name, self.surface_depth),
+                title: format!("{} → {host} {}", l.name, self.surface_layers_words()),
                 roi: false,
                 members: Vec::new(),
                 visible: true,
             };
+            let why = route.as_ref().map(|r| r.why.clone()).unwrap_or_default();
+            let path = l.path.clone();
             let eye = eye_dot(SharedId("surface-projected-eye".into()), true, false).on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -95,11 +137,28 @@ impl VoxelBase {
                     cx.notify();
                 }),
             );
-            out.push(
-                map_row(SharedId("surface-projected".into()), &g, "stat", false, None, false)
-                    .child(eye)
-                    .into_any_element(),
-            );
+            let kind: SharedString = if words.is_empty() { "stat".into() } else { words.into() };
+            let mut row = map_row(SharedId("surface-projected".into()), &g, kind, false, None, false)
+                .when(blocked, |d| d.opacity(0.5))
+                .when(!why.is_empty(), |d| {
+                    d.tooltip(move |_, cx| cx.new(|_| ui::Tip(why.clone().into(), "".into())).into())
+                })
+                .child(eye);
+            let anyway = path.as_ref().is_some_and(|p| self.space_shown_anyway(p));
+            if (blocked || anyway) && let Some(p) = path {
+                let word = if anyway { self.tr("拦下", "hold back") } else { self.tr("仍然叠上", "show anyway") };
+                row = row.child(
+                    ui::hit(SharedId("surface-projected-anyway".into()))
+                        .flex_none()
+                        .cursor_pointer()
+                        .child(ui::mono(word, 9.0).text_color(c(TEXT_2)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_space_anyway(p.clone(), cx);
+                        })),
+                );
+            }
+            out.push(row.into_any_element());
         }
         // The parcellations beside the surfaces sit in the ATLAS group:
         // read only, a dashed square, the eye draws their borders (board
@@ -203,6 +262,73 @@ impl VoxelBase {
         )
     }
 
+    /// A surface map's sub-bricks under its row (SurfStats 01 A), as a
+    /// volume bucket's: the frame coloured (色) and the frame that decides
+    /// where it shows (切), both hemispheres together.
+    fn surface_bricks(&self, members: &[(usize, usize)], cx: &mut Context<Self>) -> Option<Div> {
+        let &(k0, j0) = members.first()?;
+        let s = &self.viewer.meshes[k0].stats[j0];
+        if s.series || s.frames.len() < 2 {
+            return None;
+        }
+        let n = s.frames.len();
+        let column = |cut: bool, at: usize| {
+            let head = format!(
+                "{} · {}/{n}",
+                if cut { self.tr("切", "cut") } else { self.tr("色", "colour") },
+                at + 1
+            );
+            let mut col = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(ui::mono(head, 9.0).text_color(c(TEXT_4)).h(px(18.0)));
+            for f in 0..n {
+                let lit = f == at;
+                let members = members.to_vec();
+                let id = format!("surface-brick-{}-{f}", if cut { "cut" } else { "colour" });
+                col = col.child(
+                    ui::hit(SharedId(id))
+                        .h(px(20.0))
+                        .px(px(6.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(3.0))
+                        .cursor_pointer()
+                        .when(lit, |d| d.bg(c(TEXT)).text_color(c(INK)))
+                        .when(!lit, |d| d.text_color(c(TEXT_3)).hover(|h| h.bg(line(0.06))))
+                        .child(ui::mono(s.frame_name(f), 10.0).whitespace_nowrap().overflow_hidden())
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            for &(m, j) in &members {
+                                let s = &mut this.viewer.meshes[m].stats[j];
+                                if cut {
+                                    s.set_cut(f);
+                                } else {
+                                    let keep = s.test_frame();
+                                    s.set_colour(f);
+                                    s.set_cut(keep);
+                                }
+                            }
+                            this.viewer.meshes_generation += 1;
+                            this.changed(cx);
+                        })),
+                );
+            }
+            col
+        };
+        Some(
+            div()
+                .pl(px(36.0))
+                .pr(px(14.0))
+                .pb(px(4.0))
+                .flex()
+                .gap(px(12.0))
+                .child(column(false, s.frame))
+                .child(column(true, s.test_frame())),
+        )
+    }
+
     /// The chosen surface statistic's threshold: the volume layer's strip
     /// (red dot, lit to its right, double click back to automatic).
     pub(crate) fn surface_threshold(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -215,7 +341,7 @@ impl VoxelBase {
         let peak = g
             .members
             .iter()
-            .map(|&(k, j)| self.viewer.meshes[k].stats[j].peak)
+            .map(|&(k, j)| self.viewer.meshes[k].stats[j].test_peak())
             .fold(s.threshold, f32::max)
             .max(1e-6);
         let at_dot = move |k: usize| peak * (k as f32 + 0.5) / THRESHOLD_DOTS as f32;
@@ -245,10 +371,10 @@ impl VoxelBase {
                 for &(m, j) in &members {
                     let s = &mut this.viewer.meshes[m].stats[j];
                     s.threshold = if twice {
-                        let lo = s.values.iter().copied().fold(f32::INFINITY, f32::min);
-                        let hi = s.values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                        let lo = s.test_values().iter().copied().fold(f32::INFINITY, f32::min);
+                        let hi = s.test_values().iter().copied().fold(f32::NEG_INFINITY, f32::max);
                         if name.to_ascii_lowercase().contains("sig") {
-                            2.0f32.min(s.peak * 0.5)
+                            2.0f32.min(s.test_peak() * 0.5)
                         } else {
                             vb_app::overlays::automatic_threshold(&name, (lo, hi))
                         }
@@ -303,7 +429,7 @@ fn eye_dot(id: SharedId, visible: bool, on: bool) -> Stateful<Div> {
 fn map_row(
     id: SharedId,
     g: &MapGroup,
-    kind: &'static str,
+    kind: SharedString,
     on: bool,
     swatch: Option<[u8; 3]>,
     dirty: bool,

@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-12-05（用户手册与 3D 一章 §7.56；3D 改进三批已实现并补齐，§7.54；#43、#45–#47 已修，#44 FsShapes 已实现；LayersTidy 已实现），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-12-05（用户手册与 3D 一章 §7.58；3D 改进三批已实现并补齐，§7.54；#43、#45–#47 已修，#44 FsShapes 已实现；LayersTidy 已实现），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -243,6 +243,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | MaskFD · mask 是限不是切；PROC 的 FD | 用户 2026-12-03 的 fMRI 报告（ds005165 sub-01，PROC → joint REML）里的后两处。00 今天为什么（挂下去只有“切”一种意思；FD 只认 fMRIPrep confounds；bare_bones 没说）；01 挂下去两种意思：切（今天，挂着那层是阈值）/ 限（上面那层阈值、BY、p 都留，只多“在里面”），挂着那行末字说是哪种、点了换；01′ 拖上去是哪种（●A 像 mask 的默认限、其余切 / B 放下时问 / C ⌥ 拖是另一种）；02 限之后 q（●A 只数 mask 里 / B 照旧全脑）、MIN 在交集上找簇、峰值表只列里面；03 FD（●A 从 volreg 六个参数算 Power FD、按 run 切 / B AFNI enorm / C 两个可切）；04 峰值（●A 时间条 FD 行下 + volreg 结果各 run 一行，点了跳帧 / B 只时间条 / C 加全体头动表）；05 选 bare_bones 时一行灰字；06 M1 限画出来、M2 数也只算里面、F1 PROC 的 FD、F2 峰值能点 | 定稿（用户 2026-12-03：按推荐；“stat 和 mask 可以猜”），已实现。实现时：只有 0 / 1 的层一律认作 mask（以前 0–1 范围的会猜成 r）；挂着那行的末字从“拿出来”改成切换限 / 切，拿出来改为把它拖走；峰值帧号按时间条的习惯从 1 数；FD 来自 ffs autoproc 每个 run 的 `stage02.moco.*.motion.1D`（roll pitch yaw 度、dS dL dP mm），算 Power FD，只在没有 fMRIPrep confounds 时用 |
 | MeshAlone · 单独打开网格 | 01 打开后看见什么（A 3D 整页、切片按需只画交线 / B 照常 1+3 / C 先问一张影像）；02 之后来了影像（A 拖进来垫在下面、网格成为图层 / B 旁边有影像时一行提示 / C 换文档）；03 多个网格（A 一份文档装多个 / B 一个一份 / C 自动带上另一半球）；04 入口与读数（打开对话框、拖入、最近 MESH、导航器、命令行；读数写顶点编号、RAS、图的值） | 用户定（2026-12-01）：01 A、02 A（另加：LAYERS 页里能换掉或拿走垫着的影像）、03 A；已实现（§7.32） |
 | ComputeWindow · ComputeFloat · ComputeAutoproc · ComputeCoexist · ComputeOpen · ComputeMenu · ComputeDetect · ComputeSubjects · ComputeToml · ComputeNotBids · ComputeLatest · 外置计算单元（ffs_autoproc） | 用户 2026-12-02 起：软件带一个外置的计算单元，用 uv 装 fastfuncstuff，跑 ffs_autoproc，只做等待和计时（不做进度条）。计算是独立的悬浮窗（左边看、右边算），从右栏 COMPUTE 页签进，算时白点呼吸；菜单里可全局停用、停用后可删计算环境；proc 检测、选被试、proc.toml 记版本、不合 BIDS 时怎么说、界面跟着 ffs 版本（三级：精选 / 由 argparse 生成 / 原样 `_opts`）；脚本只读，外部改过会记下并照改过的跑。设计时在单独的画布 https://claude.ai/artifact/E5jS6nA89KT28BXXCE2rWK 上，35 问全按推荐定（§7.50） | 已实现 PROC，PROC 的缺口已补（2026-12-03，已提交）；TOOLS 页画板 ComputeTools 已定（①–⑥ 全按推荐，2026-12-03），第一批已实现（§7.50 “TOOLS 第一批”），已提交，UI lint 已过 |
+| SurfStats · 本人 anat + stats + FS，切片和表面同时看 | 用户 2026-12-04“画个画板，按 ffs 的方式在表面上显示 stats”；2026-12-05“我主要是要形成这样一条工作流，本人 anat+stats+fs 可以在 volume 和 surface 同时看 stats”，且不只是 ffs 的结果。00 ffs 的两种结果（表面 GLM 的 `.func.gii`、体积统计）和今天；01 几列是时间还是子块（●A 按文件里的 intent / B 总是子块 / C 总是时间）；02 哪个网格（●A 指纹认网格、两半球一行、模板结果经 sphere.reg 映回 / B 只看顶点数）；03 体积统计上表面（●A 逐像素在 white–pial 之间取 / B 逐顶点几层 / C 先投成文件）；03′ 深度（●A 整条皮层带 5 层等体积 + DEPTH 点条、MEAN / B 中间一层）；04 切片（●A 经 RibbonMap 画进皮层带 / B 只给轮廓上色 / C 不画）；05 簇（●A 网格上按 mm² + SurfClustSim α / B 体素上）；06 工作流（网格由用户自己加到图层上，VoxelBase 不找 FreeSurfer 目录；决定 6 ●A 网格加进来时已有的同空间统计层自己挂上，网格行下“ON · stats ▾ ×” / B 照今天自己开 ON SURFACE / C 拖 stats 到网格行；决定 7 ●A 四格里一格 3D、十字线和表面小环联动 / B 3D 为主 / C 不改）；07 别的空间（读点送到体积的空间，体积不搬：P0 同一解剖像直接读、P1 MNI 经 fMRIPrep xfm.h5（`atlas::ToMni`）、P2 本人未配准找配准文件、P3 表面数据经 sphere.reg、P4 模板表面标 ≈、P5 普通网格；决定 8 ●A 找不到路拦下 + 仍然叠上 / B 照叠；决定 9 ●A 上表面要同一参考像或配准文件，比 `space::agree` 严 / B 同被试就读）；08 R1–R8；09 十个决定 | 定稿 2026-12-05：1–5 A、6 B（没有网格时 ON SURFACE 不出现）、7 C（加网格不改布局）、8 A、9 A |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -1468,7 +1469,54 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - 之后（同一 bench，转动中）：530×740 实心 2.8 / 透明 5.7 ms；1060×1480 实心 4.1 / 透明 6.6 ms（原来 8.9 / 11.5）。剩下的大头是显卡本身（透明剥层 4–5 ms）。下一步可选：渲染放到后台线程、透明少剥几层或降分辨率剥层。没在 App 里看过。
 - 修（2026-12-04）：表面刚加进来时一半没有曲率颜色、转一下才好。帧键里没有网格的颜色来源（之后才挂上的曲率、统计图等），静止时一直用旧帧；颜色缓存之后连转动也不会刷新。现在 `MeshLayer::colour_sig`（图、统计图、区域、分区、投影、颜色的便宜指纹）进了帧键和颜色缓存的状态；测试 `data_arriving_later_colours_the_next_frame`。
 
-### 7.56 用户手册与走查（2026-12-04，用户：“写一份非常详细的功能文档……图片展示具体每一步怎么做……你也可以做一遍看看有没有问题”；“注意这个文档是给人看”）
+### 7.56 表面上的 stats（画板 SurfStats，2026-12-04；定稿 2026-12-05：1–5 A、6 B、7 C、8 A、9 A）
+
+- 起因：问 ffs_viewer 怎么把 ffs 的多帧 stats 放上网格、空间怎么对齐，以及 ffs_autoproc（`-surface_target`）的结果和 FreeSurfer 表面在 ffs_viewer 上怎么采样。画板把 ffs_viewer 的做法拆成六个决定（01 帧的意思、02 认网格、03 体积统计上表面、03′ 深度、04 切片、05 簇），每个都推荐了 ffs 的做法。
+- 2026-12-05 用户：“我主要是要形成这样一条工作流，本人 anat+stats+fs 可以在 volume 和 surface 同时看 stats”，并问不是 ffs 的结果（别的空间）怎么办。画板加 06 工作流、07 别的空间，决定增到十个（见 §3）。用户随后纠正：VoxelBase 不会去认被试的 FreeSurfer 目录，FS 网格是用户自己加到图层上的；06 已按此改（决定 6 改成“网格加进来后 stats 怎么挂上去”）。核心：体积不搬，把每个顶点的 white / pial 读点换到体积所在空间再读（顶点上换一次、缓存，着色器不变）。
+- 定稿（2026-12-05，用户：“加上mesh还是不改布局，打开on surface的才投，如果没有surface on surface就不显示。其余的按推荐”）：1 A、2 A、3 A、3′ A、4 A、5 A、6 B、7 C、8 A、9 A。另：pinch zoom（`Surface::pinch` / `Pinched`，3D 和切片两指缩放）已写好未提交，测试没跑。
+- 实现分批：S1 3′ 深度（先在今天的逐顶点路上）→ S2 03 A 显卡逐像素读 → S3 01 A 帧的意思 + 02 A 指纹、两半球一行、sphere.reg 映回 → S4 04 A 皮层带填回切片 + 05 A 网格上的簇 → S5 07 读点送到体积的空间（P0 核对、P1 经 `atlas::ToMni`、P2 配准文件）+ 决定 8、9 + W4 联动。决定 6 B、7 C 就是今天的行为（没有网格时 `surface_row` 本来就不出 ON SURFACE；加网格不动布局），不用改。
+- **S1 已写（2026-12-05，未提交，测试没跑）**：`meshes::RIBBON`（0.1–0.9 五层）、`equivolume_depth`（同 ffs `equivolume_fraction`）、`vertex_areas`、`ribbon_points`、`Combine`（MEAN / MAX 取离 0 最远且保留符号 / MEDIAN）；`Layer::surface_color_ribbon`（本层和挂着的层各自在几层上读、合成，再按切片的阈值；MIN 看中间那层），`surface_color` 改为它的一点特例。ON SURFACE 的 DEPTH 行换成 W ●●●●● P：白点是读的层，按下拖过去收窄（单点就是一个深度），双击回到全部；读多层时后面一个 MEAN，点一下换 MAX / MEDIAN。投影行标题写“0.1–0.9 MEAN”。`surface_depth` 字段去掉（换成 `surface_layers`、`surface_combine`、`surface_layers_drag`）。UI lint 的探针仍叫 `surface-depth`（只罩五个点）。测试 `the_ribbon_is_read_at_equivolume_depths`、`ribbon_points_lie_between_white_and_pial`。clippy 干净。没在 App 里看过。
+- **S2–S5 已写（2026-12-05，未提交，测试没跑，没在 App 里看过；`cargo build`、workspace clippy 干净）**：
+  - S2 03 A：`vb_mesh::ribbon`（`Ribbon`、`RibbonMesh`、`Grid`、`Test`，CPU 每顶点参考 + `gpu.wgsl` 的 `ribbon()` 每像素读，binding 5–7：`RibU`、`rdata`、`ribv`）；`Layer::ribbon`；`meshes::SurfaceRibbon`。测试 `the_graphics_card_reads_the_ribbon`、`the_ribbon_reads_as_the_layer_does`。
+  - S3 01 A / 02 A：GIfTI 读文件和每列的 MetaData（`Gifti::meta`、`Column`）、`gifti::mesh_fingerprint`（同 ffs：`V{n}_F{m}_` + int32 面 SHA-1 前 12 位，新依赖 `sha1_smol`，Cargo.lock 里已有）。`VertexMap` 加 `names / stat_of / series / cut / via / clustsim / path / only / kept`；`surfstats::is_series`（TIME_SERIES；有名字、统计 intent、ffs 文件 → 子块；别的软件 >20 帧无名 → 时间）；子块打开时上色第一个统计列；只有时间序列跟 4D 时间轴。`surfstats::pick_mesh`：指纹 → 顶点数 → 两个都对上才按名字分 lh / rh；对不上的 `subject` + `mesh`（模板）→ 经两个 `sphere.reg` 映回（`SphereMap`，重心插值，整数图取最近角，缓存）。挂不上的进 `Viewer::surface_waiting`：暗行“等表面”，悬停说为什么，加网格时重试（**图不再自动去加 `{hemi}white`；annot / label / CIFTI 照旧**）。另一半球同名文件帧数相等时自动跟上（一行）。行尾“onavg → 本人”。选中的统计行下面两列“色 / 切”。R4：`X.func.gii` 旁有 `X.coverage.shape.gii` 时覆盖 < 0.5 的顶点没有值。
+  - S4 04 A / 05 A：`surfstats::ribbon_voxels`（pial 里、white 外按射线奇偶；归中厚面最近点所在三角形权重最大的角；按网格对缓存）。`Viewer::sync_surface_slices`：每个表面统计组自动在切片上多一层“… · 皮层带”（色帧填回皮层带，切帧不同时挂一层切），阈值、正负号、MIN 和表面同一个（哪边最后动听哪边），帧变了重做；手动删掉的不再重做。`Layer.on_mesh` / `min_alpha`：这层的簇在网格上找（沿边、正负分开、中厚面面积），`Cluster` 加 `area / alpha / hemi / vertex / need`；MIN 可以输“α 0.05”（各半球按自己的 SurfClustSim 表，没表回到体素数）。CLUSTER 页这时列 HEMI / AREA mm² / PEAK / α，下面一行“MIN α 0.05 → lh ≥ … mm²”；点一行十字线到峰值顶点的 white–pial 中点，3D 转过去。`ClustSim::alpha` / `min_area` 照 ffs `_cluster_alpha` / `clustsim_min_size`。
+  - S5 07 / 8 A / 9 A / W4：`surfroute::route`：P4 模板网格 + MNI 体积“≈”；P5 不说空间的网格“未核实”不读；P0 FS 网格文件尾的重建体积和底图中心差 < 2 mm、范围差 < 1/5（`MeshLayer.reference`），否则“网格不在这张底图上”；P1 MNI 层经底图的 `find_to_mni`（“经 xfm.h5”，只有仿射时 “≈”）；本人：同网格或名字说 `space-T1w/anat/orig` → 直接读；否则找配准文件（fMRIPrep `from-boldref_to-T1w…_xfm.txt`、`.lta`、`register.dat`、AFNI `.aff12.1D`）“经 …”；都没有 → “未配准到 T1w”，表面不读。投影行尾写路，悬停完整路径或原因；没路时“仍然叠上”（和 SpaceCheck 用同一个 `space_anyway`，只对这一对），叠上后可“拦下”。读点经 `meshes::ribbon_meshes_via` 换过去（面积仍用本人网格的）。W4：点表面十字线到那个顶点在 DEPTH 中间那层的位置（INFL 也按顶点号，`Viewer::vertex_at_depth`）；离十字线最近的 white / pial 顶点在 3D 每个看得见的同半球形状上画小环（`surface_mark`）。
+  - 测试（写了没跑）：`surfstats` 的 `time_or_sub_bricks`、`clustsim_reads_and_interpolates_as_ffs`、`clusters_join_along_edges_and_keep_signs_apart`、`a_sphere_maps_onto_itself`、`p_of_a_z_and_a_t`、`the_ribbon_is_the_shell_between_white_and_pial`、`a_bucket_on_its_mesh_on_the_slices_with_one_threshold`；`surfroute` 的 `registration_files_read`、`a_grid_is_on_the_anatomy_by_itself_or_by_its_name`；`gifti` 的 `file_and_array_metadata_and_the_fingerprint_read`。
+  - 已知：皮层带表第一次在 UI 线程上算（真实半球大概一两秒）；有统计的地方 ribbon 颜色盖住 ROI / annot 边线；`.aff12.1D` 的方向按 AFNI“base → source、base 是 anat”，文件名带 anat2 / anat_al 时反过来；`register.dat` 用网格文件尾的 c_ras。
+
+### 7.57 超大 NIfTI 打开（2026-12-05，用户：“problem opening very large nii.gz”“在打开速度和转换上做到硬件上的极限，注意峰值内存”）
+
+用的是 1970×2330×1890 uint16 的 100 µm 模板（gz 3 GB，解开 17 GB），机器 M4、24 GB。
+
+- **打开后卡死**：窗宽直方图（界面线程上）和 3D 网格在全分辨率上撒点，每个点从磁盘解一整个 brick，分别 121 秒和 64 秒。现在从金字塔粗层取（`IntensitySource::levels` / `level_value`，`vb_core::sample_level`），0.0 秒和 1.2 秒；3D 网格选“仍有第 0 层一半格数”的最粗层（这张图 99×117×95）。普通大小的图仍读第 0 层。
+- **转换 141 秒 → 13 秒，峰值内存 1.0 → 1.45 GB**：一遍流式（解压线程和压缩线程重叠，金字塔从内存里的 slab 往下并，不回读）；缓存改成 Zarr v3 sharding（8×8×1 brick 一个文件，31 万个文件 → 5.5 千个；和旧转换逐 brick 逐位一致）；buffer 全部复用（不复用时峰值 6 GB）。进度条按 slab 走，匀速。下限是单线程 gzip（flate2 已是 zlib-rs，1.75 GB/s，比系统 gzip 快）；再快只能并行解 gzip（rapidgzip 那种）或让数据用 .nii / .nii.zst。
+- 试过没用的：解压线程提 QoS、多缓冲一个 slab（+290 MB，不快）。
+- 旧缓存（一个 brick 一个文件）照样读；sharded 随机读每 brick 66 µs，旧的 572 µs。Python zarr 读 sharded 缓存按规范应可以，没验证（本机没装 zarr）。
+- **放大卡顿**（同一张图，三个 1500×1000 视图逐帧放大）：最慢一帧 285 ms → 14 ms。
+  - 找“要哪些 brick”原来逐像素跑着色器算式（每帧 9–15 ms）；现在按行跳跃找变化点、按行带跳过相同的行（坐标是像素的仿射函数再取整，单调，所以两端相同中间必相同），0.1–4 ms，和逐像素结果完全一致（300 个随机正交/斜切视图核对过）。
+  - 缩小时三个视图要 1.1 万个第 0 层 brick，GPU 池只有 4096 个：互相挤掉、永远加载不完。现在超出池容量就整体退一级（`bias`），装得下为止。
+  - 上传每帧限 4 ms（不等待时），剩下的下一帧传；淘汰槽位每帧排一次序，不再每个 brick 扫一遍全部槽位；页表改成 CPU 镜像、每帧一次写。
+  - 三个视图一次提交、一次等待（`render_views`），8–10 ms → 约 6 ms，图像逐帧一致。
+  - 还剩的：每个 brick 的 `write_buffer` 约 20–40 µs，4 ms 预算一帧只传 100–200 个，放大后细节约 0.3–0.5 秒补齐；要更快得把上传挪到别的线程。
+- **移动十字线时区块加载慢**（用户：“移动crosshair有些区块加载很慢”）：GPU 那边无头测过，十字线停下后 1–2 帧就齐了；真正卡的是三张小地图（mini map），它们在 UI 线程上用 CPU 按原分辨率逐像素读体数据，放大后每帧 1.1–3 s，把整个界面拖住。
+  - `vb_render::render_cpu_overview`：按 mm/像素挑金字塔层级读，行并行（rayon），整块读 brick（新的 `IntensitySource::level_brick`，相邻像素共用一块）。三张小地图 1.1 s → 7–15 ms。
+  - app 里缓存小地图（视图、图像、调色板代数都没变就复用），只在视图变了时重画。
+- **brick 流式加载推到上限**（用户：“持续优化至硬件上限，注意峰值内存”；同一张图，三个 1500×1000 视图）：
+  - 读：分片文件保持打开（pread，最多 64 个），zstd 直接解到最终的 `Arc<[f32]>`（不再三次拷贝），GPU 读不进 CPU 的 LRU。8 线程 6.4 万 → 10.2 万块/秒。全零块（store 本来就不存）新接口 `BrickSource::stored_brick` 返回 `None`，GPU 页表记 `EMPTY`，不占槽、不上传。
+  - 传：一块一次 `write_buffer` 约 17 µs → 映射的暂存缓冲（64 块一个，最多 4 个，32 MB），多线程拷进去再在 GPU 上拷到槽里，约 5 µs，已经是内存带宽（128 KB 的 memcpy 本身 3–4 µs）。缓冲 GPU 拷完就收回，一帧内能转几轮。
+  - 先后：每个视图除了本层，还要它上面两层（块数 1/4、1/16，十字线移动时换得也慢一半、四分之三），放得下就带上、先取；同层按离十字线（没有就视图中心）的像素距离排。新位置先出粗一两级的图，不再只剩最粗一层。
+  - 计划：视图不动就不重算、不重排队列；bias 按本层块数定，超了就升，降要留约 6% 余地，视图在装得下的边上不会来回换层整层重载。
+  - 结果：点一下跳到别处（三个视图全换）补齐 68–86 → 45–48 ms（0.05 mm/px）、273–312 → 105–120 ms（0.1）、最坏 2.7 s → 68 ms（0.2）；移动中最坏一帧 17–37 → 12–28 ms。第 0 层画面与 CPU 逐字节一致（第 1 层与 HEAD 相同，两边舍入本就有几处不同）。
+  - 再往上的杠杆：直接画到窗口不再回读（三视图回读约 3.5 ms 一帧）。
+- **brick 按原类型存**（用户：“可以把brick改成typed，这个各种类型都能支持”）：
+  - `vb_core::BrickType`（U8 / I8 / U16 / I16 / F32）+ `Encoding`（类型、slope、inter，值 = raw·slope + inter）。NIfTI 8/16 位按原类型带缩放存，其他（i32、u32、f64、RGB24）仍存缩放后的 f32。`BrickSource::raw_brick` 给原始元素（全 0 的块 `None`），取代 `stored_brick`；`brick()` 照旧给 f32 值，CPU 路径不变。没存的块读出来是 inter，不再是 0。
+  - 磁盘：Zarr `data_type` 跟着类型走，`voxelbase.version` 2，`scale: [slope, inter]`。粗层是平均后取整到最近的 raw 值（显示用，统计读第 0 层）。旧的 version 1 store 照样能读，`open_or_convert` 碰到会重转一次（这张图约 11 秒）。
+  - 转换：8/16 位第 0 层直接拿文件里的字节切 brick，不再解成 f32 slab。这张图 13 → 10.8 秒，峰值 1.45 → 0.84 GB，磁盘 4.1 → 3.2 GB；和先解 f32 再写的结果逐字节一致。
+  - GPU：池子按 u32 字绑定，每槽 = 一块原始元素，着色器 `raw_at` 按类型取再乘加。同样 512 MB，16 位能放 8192 块（原来 4096），0.1 mm/px 三视图现在用第 0 层，不必退到第 1 层；暂存缓冲按 8 MB 算，16 位一次 128 块。
+  - 结果（同上三视图）：读 5 万 → 9 万块/秒；跳转补齐 0.05 mm/px 44–67 → 45–51 ms、0.2 mm/px 92–114 → 29–59 ms；0.1 mm/px 改走第 0 层（多四倍块），80–117 ms。bench 进程峰值 0.45 → 0.34 GB（0.05）、0.67 → 0.44 GB（0.2）。第 0 层画面与 CPU 一致（0.1 mm/px 时 600 万字节里有 3–18 字节差，体素边界的舍入，整数值本身在 f32 里是精确的）。
+  - 远程同步（vb-sync）的 brick 仍按 f32 传。
+
+### 7.58 用户手册与走查（2026-12-04，用户：“写一份非常详细的功能文档……图片展示具体每一步怎么做……你也可以做一遍看看有没有问题”；“注意这个文档是给人看”）
 
 - **手册**：[`docs/manual/README.md`](manual/README.md)，中文，写给用户（不讲代码），19 节 + 三个附录（按键、格式、存在哪），72 张图在 `docs/manual/img/`（WebP，约 5 MB）。截图在 Xvfb 里用真实 7T 数据（ds001168）一步步操作得到，全部是真实数据（用户：“使用真实数据”）：皮层分层 / DEPTH 用 sub-01 的 T1w + 从同一次扫描 T1 map 分出的 rim（`tools/manual/t1map_rim.py`，比 autorim 干净，分层贴着真实脑回）+ prefrontal 的 z 图；单独打开网格用这个 rim 的 WM+GM 外表面（`cargo run -p vb-mesh --example labels_obj`）；BOLD 是静息态，没有 events.tsv，手册里写明有 events 时会多什么。
 - **截图工具**：`tools/manual/vb.py`（说明在 `tools/manual/README.md`）在 shell 里一条条驱动 App：按探针 id 点、按键、拖、滚轮、截图，每步等画面静止。以后改了界面可以用它重拍、也可以用它“走一遍”查问题。xdotool 在这里打不出 ⇧ 字符（@、大写）和中文。

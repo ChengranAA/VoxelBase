@@ -24,7 +24,7 @@ pub enum Align {
 }
 
 /// A per-vertex map on a surface.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct VertexMap {
     pub name: String,
     pub values: Vec<f32>,
@@ -41,9 +41,84 @@ pub struct VertexMap {
     /// The largest |value|: the top of the ramp.
     pub peak: f32,
     pub visible: bool,
+    /// Each frame's name (a func.gii's `Name`; empty without).
+    pub names: Vec<String>,
+    /// Each frame's statistic (t, F, z with its degrees of freedom).
+    pub stat_of: Vec<Option<crate::surfstats::StatOf>>,
+    /// The frames are a time series that follows the 4D timeline; else
+    /// sub-bricks, chosen by hand (board SurfStats 01 A).
+    pub series: bool,
+    /// Sub-bricks: the frame that decides where it shows (切), when not
+    /// the one coloured (`frame`).
+    pub cut: Option<usize>,
+    /// Made on a template and carried to this subject (02 A): its name.
+    pub via: Option<String>,
+    /// SurfClustSim tables from the file (05 A).
+    pub clustsim: Vec<crate::surfstats::ClustSim>,
+    pub path: Option<PathBuf>,
+    /// One sign only (true: positive), as its layer on the slices says.
+    pub only: Option<bool>,
+    /// MIN on: the vertices in clusters big enough (05 A).
+    pub kept: Option<std::sync::Arc<Vec<bool>>>,
 }
 
 impl VertexMap {
+    /// The values tested against the threshold: the cut frame's, else
+    /// those coloured.
+    pub fn test_values(&self) -> &[f32] {
+        match self.cut.and_then(|c| self.frames.get(c)) {
+            Some(f) if self.cut != Some(self.frame) => f,
+            _ => &self.values,
+        }
+    }
+
+    /// The largest |value| tested.
+    pub fn test_peak(&self) -> f32 {
+        if self.test_values().as_ptr() == self.values.as_ptr() {
+            return self.peak;
+        }
+        self.test_values().iter().filter(|v| v.is_finite()).fold(0.0f32, |m, v| m.max(v.abs()))
+    }
+
+    /// The frame tested (the cut, else the one coloured).
+    pub fn test_frame(&self) -> usize {
+        self.cut.filter(|&c| c < self.frames.len()).unwrap_or(self.frame)
+    }
+
+    /// The statistic of the frame tested.
+    pub fn test_stat(&self) -> Option<crate::surfstats::StatOf> {
+        self.stat_of.get(self.test_frame()).copied().flatten()
+    }
+
+    /// A frame's name as shown: its own, else `#k`.
+    pub fn frame_name(&self, k: usize) -> String {
+        match self.names.get(k) {
+            Some(n) if !n.is_empty() => n.clone(),
+            _ => format!("#{k}"),
+        }
+    }
+
+    /// Colour sub-brick `k` (returns whether it changed); the peak follows.
+    pub fn set_colour(&mut self, k: usize) -> bool {
+        if k >= self.frames.len() || k == self.frame {
+            return false;
+        }
+        self.values = self.frames[k].clone();
+        self.frame = k;
+        self.peak = self.values.iter().filter(|v| v.is_finite()).fold(0.0f32, |m, v| m.max(v.abs()));
+        true
+    }
+
+    /// Cut by sub-brick `k` (the colour frame itself: no separate cut).
+    pub fn set_cut(&mut self, k: usize) -> bool {
+        let want = (k < self.frames.len() && k != self.frame).then_some(k);
+        if want == self.cut {
+            return false;
+        }
+        self.cut = want;
+        true
+    }
+
     /// Show frame `t` (clamped); returns whether it changed.
     pub fn set_frame(&mut self, t: usize) -> bool {
         let t = t.min(self.frames.len().saturating_sub(1));
@@ -169,6 +244,10 @@ pub struct MeshLayer {
     /// ON SURFACE: an image layer sampled at each vertex, as colours
     /// (None: below threshold, the surface shows through).
     pub projection: Option<Vec<Option<[u8; 3]>>>,
+    /// A FreeSurfer surface's reconstruction volume (its trailer, else
+    /// the subject's `mri/orig.mgz`): what the anatomy is checked against
+    /// (SurfStats 07 P0).
+    pub reference: Option<vb_core::mgh::Geometry>,
 }
 
 /// Contour colours: paper white for the first mesh, then quieter greys,
@@ -220,14 +299,14 @@ fn transform(raw: &[[f32; 3]], a: &Affine) -> Vec<[f32; 3]> {
 
 /// tkReg → scanner from the reconstruction volume next to the surface
 /// (`../mri/orig.mgz`, `T1.mgz`, `brain.mgz`).
-fn subject_tkr_to_scanner(surface: &Path) -> Option<Affine> {
+fn subject_geometry(surface: &Path) -> Option<vb_core::mgh::Geometry> {
     let subject = surface.parent()?.parent()?;
     ["orig", "T1", "brain", "brainmask", "norm"]
         .iter()
         .flat_map(|v| ["mgz", "mgh"].map(|e| subject.join(format!("mri/{v}.{e}"))))
         .find(|p| p.is_file())
         .and_then(|p| vb_core::mgh::read_header(p).ok())
-        .and_then(|h| h.geometry.tkr_to_scanner())
+        .map(|h| h.geometry)
 }
 
 impl MeshLayer {
@@ -287,6 +366,7 @@ impl MeshLayer {
             rois: Vec::new(),
             annotation: None,
             projection: None,
+            reference: None,
         }
     }
 
@@ -345,12 +425,11 @@ impl MeshLayer {
             }
             _ => {
                 let s = vb_mesh::import::read_freesurfer(path).map_err(err)?;
-                let world = s
-                    .reference
-                    .and_then(|g| g.tkr_to_scanner())
-                    .or_else(|| subject_tkr_to_scanner(path));
+                let reference = s.reference.or_else(|| subject_geometry(path));
+                let world = reference.as_ref().and_then(|g| g.tkr_to_scanner());
                 let indices = s.mesh.triangles.iter().flatten().copied().collect();
                 let mut layer = Self::build(name, path, s.mesh.positions, indices, world);
+                layer.reference = reference;
                 // A FreeSurfer surface without any geometry is in tkReg
                 // space: its own millimetres are the best guess.
                 if layer.needs_align {
@@ -495,10 +574,26 @@ impl MeshLayer {
     /// Attach a per-vertex map (`lh.thickness`…) read from `path`: its
     /// geometry colours the surface, a statistic goes on top.
     pub fn load_map(&mut self, path: &Path) -> Result<(), String> {
+        self.load_map_via(path, None)
+    }
+
+    /// As `load_map`; `via`: made on a template, carried here through the
+    /// two `sphere.reg` (board SurfStats 02 A), with the template's name.
+    pub fn load_map_via(
+        &mut self,
+        path: &Path,
+        via: Option<(&crate::surfstats::SphereMap, &str)>,
+    ) -> Result<(), String> {
+        use crate::surfstats::{StatOf, clustsim_tables, is_series};
         let n = self.chunk.positions.len();
         let lower = path.to_string_lossy().to_ascii_lowercase();
         let mut frames: Vec<Vec<f32>> = Vec::new();
-        let values = if lower.ends_with(".mgh") || lower.ends_with(".mgz") {
+        let mut names: Vec<String> = Vec::new();
+        let mut intents: Vec<String> = Vec::new();
+        let mut stat_of: Vec<Option<StatOf>> = Vec::new();
+        let mut clustsim = Vec::new();
+        let mut from_ffs = false;
+        if lower.ends_with(".mgh") || lower.ends_with(".mgz") {
             // Per vertex: N×1×1, frames a time series.
             frames = vb_core::mgh::read_vertex_values(path)
                 .map_err(|e| format!("{}: {e}", path.display()))?
@@ -507,50 +602,93 @@ impl MeshLayer {
                     crate::i18n::tr("这是体积，不是表面上的图。", "This is a volume, not a surface map.")
                         .to_owned()
                 })?;
-            frames.first().cloned().unwrap_or_default()
         } else if path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("smp"))
         {
-            vb_core::bv::read_smp(path)
+            frames = vb_core::bv::read_smp(path)
                 .map_err(|e| format!("{}: {e}", path.display()))?
                 .into_iter()
                 .next()
-                .map(|(_, v)| v)
-                .unwrap_or_default()
+                .map(|(_, v)| vec![v])
+                .unwrap_or_default();
         } else if crate::cifti::kind(path).is_some() {
             // The CIFTI surface structure with as many vertices as this.
-            crate::cifti::read(path)?
+            frames = crate::cifti::read(path)?
                 .surfaces
                 .into_iter()
                 .find(|s| s.values.len() == n)
-                .map(|s| s.values)
-                .unwrap_or_default()
-        } else if path
-            .to_string_lossy()
-            .to_ascii_lowercase()
-            .ends_with(".gii")
-        {
-            // Several arrays: one frame each (func.gii time series).
-            frames = vb_mesh::gifti::read_gifti(path)
-                .map_err(|e| format!("{}: {e}", path.display()))?
-                .arrays
-                .into_iter()
-                .filter(|a| a.len() == n)
-                .collect();
-            frames.first().cloned().unwrap_or_default()
+                .map(|s| vec![s.values])
+                .unwrap_or_default();
+        } else if lower.ends_with(".gii") {
+            // Several arrays: a time series or sub-bricks (SurfStats 01 A).
+            let g = vb_mesh::gifti::read_gifti(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            from_ffs = g.meta("mesh_fingerprint").is_some();
+            clustsim = clustsim_tables(&g.meta);
+            for (a, c) in g.arrays.into_iter().zip(g.columns) {
+                names.push(c.get("Name").unwrap_or("").to_string());
+                stat_of.push(StatOf::from_meta(c.get("StatCode"), c.get("StatParams"), &c.intent));
+                intents.push(c.intent);
+                frames.push(a);
+            }
         } else {
-            read_curv(path)?
-        };
-        if frames.len() < 2 {
-            frames.clear();
+            frames = vec![read_curv(path)?];
         }
-        if values.len() != self.chunk.positions.len() {
+        if let Some((m, _)) = via {
+            // Whole numbers (labels, masks): the nearest corner.
+            let whole = intents.iter().any(|i| i == "LABEL")
+                || frames
+                    .first()
+                    .is_some_and(|f| f.iter().all(|v| !v.is_finite() || v.fract() == 0.0));
+            frames = frames.iter().map(|f| m.apply(f, whole)).collect();
+        }
+        // R4: beside an ffs result, its coverage: vertices whose footprint
+        // is less than half inside the EPI have no value.
+        if let Some(cov) = coverage_beside(path) {
+            let cov = match via {
+                Some((m, _)) => m.apply(&cov, false),
+                None => cov,
+            };
+            for f in frames.iter_mut().filter(|f| f.len() == cov.len()) {
+                for (v, c) in f.iter_mut().zip(&cov) {
+                    if c.is_nan() || *c < 0.5 {
+                        *v = f32::NAN;
+                    }
+                }
+            }
+        }
+        // Only the frames of this surface's vertices.
+        let keep: Vec<bool> = frames.iter().map(|f| f.len() == n).collect();
+        fn pick<T>(v: Vec<T>, keep: &[bool]) -> Vec<T> {
+            v.into_iter()
+                .zip(keep)
+                .filter(|(_, k)| **k)
+                .map(|(x, _)| x)
+                .collect()
+        }
+        if names.len() == keep.len() {
+            names = pick(names, &keep);
+            intents = pick(intents, &keep);
+            stat_of = pick(stat_of, &keep);
+        }
+        frames = pick(frames, &keep);
+        if frames.is_empty() {
             return Err(crate::i18n::tr(
                 "这个表面图的顶点数和表面不一致。",
                 "This map's vertex count does not match the surface.",
             )
             .to_owned());
+        }
+        let series = is_series(&intents, &names, frames.len(), from_ffs);
+        // Sub-bricks open on the first statistic.
+        let frame = if series {
+            0
+        } else {
+            stat_of.iter().position(Option::is_some).unwrap_or(0)
+        };
+        let values = frames[frame].clone();
+        if frames.len() < 2 {
+            frames.clear();
         }
         let mut sorted: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
         sorted.sort_by(f32::total_cmp);
@@ -568,22 +706,42 @@ impl MeshLayer {
             .first()
             .map_or(0.0, |v| v.abs())
             .max(sorted.last().map_or(0.0, |v| v.abs()));
+        // The threshold by what the column says it is, else by the name.
+        let named = match names.get(frame) {
+            Some(f) if !f.is_empty() => format!("{name} {f}"),
+            _ => name.clone(),
+        };
         let threshold = if name.to_ascii_lowercase().contains("sig") {
             // −log10(p): p < 0.01.
             2.0f32.min(peak * 0.5)
         } else {
             let range = (sorted.first().copied().unwrap_or(0.0), sorted.last().copied().unwrap_or(0.0));
-            crate::overlays::automatic_threshold(&name, range)
+            let kind = match stat_of.get(frame).copied().flatten().map(|s| s.code) {
+                Some(3) => format!("{named} tstat"),
+                Some(4) => format!("{named} fstat"),
+                Some(5) => format!("{named} zstat"),
+                _ => named,
+            };
+            crate::overlays::automatic_threshold(&kind, range)
         };
         let map = VertexMap {
             name,
             range: (at(0.02), at(0.98)),
             values,
             frames,
-            frame: 0,
+            frame,
             threshold,
             peak,
             visible: true,
+            names,
+            stat_of,
+            series,
+            cut: None,
+            via: via.map(|(_, t)| t.to_string()),
+            clustsim,
+            path: Some(path.to_path_buf()),
+            only: None,
+            kept: None,
         };
         if geometry {
             self.map = Some(map);
@@ -722,7 +880,8 @@ impl MeshLayer {
         let map = |h: &mut std::collections::hash_map::DefaultHasher, m: &VertexMap| {
             m.name.hash(h);
             vec_sig(h, &m.values, |x: f32| u64::from(x.to_bits()));
-            (m.frame, m.visible, m.threshold.to_bits(), m.peak.to_bits()).hash(h);
+            (m.frame, m.cut, m.visible, m.threshold.to_bits(), m.peak.to_bits(), m.only).hash(h);
+            m.kept.as_ref().map(|k| std::sync::Arc::as_ptr(k) as usize).hash(h);
         };
         self.color.hash(&mut h);
         self.stats_shown.hash(&mut h);
@@ -753,8 +912,17 @@ impl MeshLayer {
     pub fn data_color(&self, i: usize) -> [u8; 3] {
         for s in self.stats.iter().rev().filter(|s| s.visible && self.stats_shown) {
             let v = s.values.get(i).copied().unwrap_or(f32::NAN);
-            if v.is_finite() && v.abs() >= s.threshold && s.threshold > 0.0 {
-                let t = (v.abs() - s.threshold) / (s.peak - s.threshold).max(1e-6);
+            // Sub-bricks: the cut frame decides, the colour frame colours.
+            let cut = s.test_values();
+            let x = cut.get(i).copied().unwrap_or(f32::NAN);
+            let sign_ok = s.only.is_none_or(|pos| (x > 0.0) == pos);
+            let kept = s.kept.as_ref().is_none_or(|k| k.get(i) == Some(&true));
+            if v.is_finite() && x.is_finite() && x.abs() >= s.threshold && s.threshold > 0.0 && sign_ok && kept {
+                let t = if std::ptr::eq(cut, &s.values[..]) {
+                    (v.abs() - s.threshold) / (s.peak - s.threshold).max(1e-6)
+                } else {
+                    v.abs() / s.peak.max(1e-6)
+                };
                 return vb_render::OverlayMap::Hot.color(v > 0.0, t);
             }
         }
@@ -942,6 +1110,154 @@ pub fn sample_points(meshes: &[MeshLayer], k: usize, depth: f32) -> (Vec<[f64; 3
             false,
         ),
     }
+}
+
+pub use vb_mesh::ribbon::{Combine, DEPTHS as RIBBON, equivolume_depth};
+
+/// A third of each incident triangle's area, per vertex (mm²).
+pub fn vertex_areas(positions: &[[f32; 3]], indices: &[u32]) -> Vec<f64> {
+    vb_mesh::ribbon::vertex_areas(positions, indices)
+        .into_iter()
+        .map(f64::from)
+        .collect()
+}
+
+/// Where mesh `k` reads a volume across its ribbon: for each vertex, a
+/// point at each of `RIBBON[layers]` (equivolume), between its white and
+/// pial pair. Without the pair: one point, on the mesh itself. Scanner
+/// millimetres; the flag says whether the ribbon was used.
+pub fn ribbon_points(
+    meshes: &[MeshLayer],
+    k: usize,
+    layers: std::ops::RangeInclusive<usize>,
+) -> (Vec<Vec<[f64; 3]>>, bool) {
+    let Some((w, p)) = white_pial(meshes, k) else {
+        let (pts, _) = sample_points(meshes, k, 0.5);
+        return (pts.into_iter().map(|p| vec![p]).collect(), false);
+    };
+    let (wc, pc) = (&meshes[w].chunk, &meshes[p].chunk);
+    let (aw, ap) = (
+        vertex_areas(&wc.positions, &wc.indices),
+        vertex_areas(&pc.positions, &pc.indices),
+    );
+    let alphas: Vec<f64> = RIBBON
+        .get(layers)
+        .unwrap_or(&RIBBON[..])
+        .iter()
+        .map(|a| f64::from(*a))
+        .collect();
+    let pts = (0..wc.positions.len())
+        .map(|v| {
+            let (a, b) = (wc.positions[v].map(f64::from), pc.positions[v].map(f64::from));
+            alphas
+                .iter()
+                .map(|al| {
+                    let d = equivolume_depth(*al, aw[v], ap[v]);
+                    std::array::from_fn(|i| a[i] + d * (b[i] - a[i]))
+                })
+                .collect()
+        })
+        .collect();
+    (pts, true)
+}
+
+/// ON SURFACE as drawn (board SurfStats 03 A): the layer's ribbon (its
+/// grids, test and colours; no meshes) and, by mesh index, each mesh's
+/// white / pial points: its pair's, or its own when it has none.
+#[derive(Clone)]
+pub struct SurfaceRibbon {
+    pub ribbon: vb_mesh::ribbon::Ribbon,
+    pub per_mesh: Vec<Option<std::sync::Arc<vb_mesh::ribbon::RibbonMesh>>>,
+}
+
+impl SurfaceRibbon {
+    /// The ribbon for chunks that are meshes `ix` in order, after `skip`
+    /// chunks of something else.
+    pub fn for_chunks(&self, skip: usize, ix: impl IntoIterator<Item = usize>) -> vb_mesh::ribbon::Ribbon {
+        let mut r = self.ribbon.clone();
+        r.meshes = std::iter::repeat_n(None, skip)
+            .chain(ix.into_iter().map(|i| self.per_mesh.get(i).cloned().flatten()))
+            .collect();
+        r
+    }
+}
+
+/// Every mesh's white / pial points for the ribbon: between its pair, or
+/// on itself (both points the same) without one.
+pub fn ribbon_meshes(meshes: &[MeshLayer]) -> Vec<Option<std::sync::Arc<vb_mesh::ribbon::RibbonMesh>>> {
+    let mut made: std::collections::HashMap<(usize, usize), std::sync::Arc<vb_mesh::ribbon::RibbonMesh>> =
+        std::collections::HashMap::new();
+    (0..meshes.len())
+        .map(|k| {
+            if !meshes[k].placed() {
+                return None;
+            }
+            Some(match white_pial(meshes, k) {
+                Some((w, p)) => made
+                    .entry((w, p))
+                    .or_insert_with(|| {
+                        std::sync::Arc::new(vb_mesh::ribbon::RibbonMesh::new(
+                            &meshes[w].chunk.positions,
+                            &meshes[p].chunk.positions,
+                            &meshes[w].chunk.indices,
+                        ))
+                    })
+                    .clone(),
+                None => {
+                    let c = &meshes[k].chunk;
+                    std::sync::Arc::new(vb_mesh::ribbon::RibbonMesh::new(&c.positions, &c.positions, &c.indices))
+                }
+            })
+        })
+        .collect()
+}
+
+/// The coverage ffs writes beside a surface result
+/// (`X.func.gii` → `X.coverage.shape.gii`): per vertex, the smallest share
+/// of its footprint inside the EPI.
+fn coverage_beside(path: &Path) -> Option<Vec<f32>> {
+    let name = path.file_name()?.to_str()?;
+    let stem = name.strip_suffix(".func.gii")?;
+    let p = path.with_file_name(format!("{stem}.coverage.shape.gii"));
+    if !p.is_file() {
+        return None;
+    }
+    vb_mesh::gifti::read_gifti(&p).ok()?.arrays.into_iter().next()
+}
+
+/// `ribbon_meshes` with every white and pial point carried into another
+/// space by `to` (SurfStats 07: the volume stays, the read points move);
+/// a point with nowhere to go reads nothing. The areas stay the surface's.
+pub fn ribbon_meshes_via(
+    meshes: &[MeshLayer],
+    to: &(dyn Fn([f64; 3]) -> Option<[f64; 3]> + Sync),
+) -> Vec<Option<std::sync::Arc<vb_mesh::ribbon::RibbonMesh>>> {
+    use rayon::prelude::*;
+    let far = [1.0e9f32; 3];
+    let carry = |pts: &[[f32; 3]]| -> Vec<[f32; 3]> {
+        pts.par_iter()
+            .map(|p| to(p.map(f64::from)).map_or(far, |q| q.map(|x| x as f32)))
+            .collect()
+    };
+    let mut done: std::collections::HashMap<usize, std::sync::Arc<vb_mesh::ribbon::RibbonMesh>> =
+        std::collections::HashMap::new();
+    ribbon_meshes(meshes)
+        .into_iter()
+        .map(|r| {
+            r.map(|r| {
+                done.entry(std::sync::Arc::as_ptr(&r) as usize)
+                    .or_insert_with(|| {
+                        std::sync::Arc::new(vb_mesh::ribbon::RibbonMesh {
+                            white: carry(&r.white),
+                            pial: carry(&r.pial),
+                            white_area: r.white_area.clone(),
+                            pial_area: r.pial_area.clone(),
+                        })
+                    })
+                    .clone()
+            })
+        })
+        .collect()
 }
 
 fn be_i32(b: &[u8], at: usize) -> Option<i32> {
@@ -1313,5 +1629,72 @@ mod tests {
         m.projection = Some(vec![Some([1, 2, 3]), None, None, None]);
         assert_eq!(m.vertex_color(0), [1, 2, 3]);
         assert_eq!(m.vertex_color(1), [0x9A, 0x9A, 0x9A]);
+    }
+
+    /// Board SurfStats 03′ A: five equivolume depths, combined.
+    #[test]
+    fn the_ribbon_is_read_at_equivolume_depths() {
+        // Equal areas: the depth is the volume fraction; a larger pial
+        // (a crown) pushes the middle towards pial.
+        assert!((equivolume_depth(0.3, 2.0, 2.0) - 0.3).abs() < 1e-12);
+        let crown = equivolume_depth(0.5, 1.0, 3.0);
+        assert!(crown > 0.5 && crown < 1.0, "{crown}");
+        let fundus = equivolume_depth(0.5, 3.0, 1.0);
+        assert!(fundus < 0.5 && fundus > 0.0, "{fundus}");
+        // The volume between white and the depth is the fraction asked.
+        let (aw, ap, d) = (1.0, 3.0, crown);
+        let vol = aw * d + 0.5 * (ap - aw) * d * d;
+        assert!((vol / (0.5 * (aw + ap)) - 0.5).abs() < 1e-9);
+        // A tetrahedron's faces: a third of each face to its corners.
+        let areas = vertex_areas(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            &[0, 1, 2],
+        );
+        // f32 areas: single precision.
+        assert!(areas.iter().all(|a| (a - 0.5 / 3.0).abs() < 1e-6));
+        // Combining: the mean, the value farthest from 0 with its sign,
+        // the median; nothing read is nothing.
+        assert_eq!(Combine::Mean.of(vec![1.0, 2.0, 6.0]), Some(3.0));
+        assert_eq!(Combine::Max.of(vec![1.0, -4.0, 3.0]), Some(-4.0));
+        assert_eq!(Combine::Median.of(vec![5.0, 1.0, 2.0]), Some(2.0));
+        assert_eq!(Combine::Median.of(vec![4.0, 1.0, 2.0, 3.0]), Some(2.5));
+        assert_eq!(Combine::Mean.of(Vec::new()), None);
+        assert_eq!(Combine::Median.next().next().next(), Combine::Median);
+    }
+
+    #[test]
+    fn ribbon_points_lie_between_white_and_pial() {
+        let tetra = |name: &str, z: f32| {
+            let mut m = MeshLayer::build(
+                name.into(),
+                Path::new(name),
+                vec![
+                    [0.0, 0.0, z],
+                    [1.0, 0.0, z],
+                    [0.0, 1.0, z],
+                    [0.0, 0.0, z + 1.0],
+                ],
+                vec![0, 1, 2, 0, 1, 3, 0, 2, 3, 1, 2, 3],
+                Some(Affine::IDENTITY),
+            );
+            m.align = Some(Align::File);
+            m
+        };
+        let meshes = vec![tetra("lh.white", 0.0), tetra("lh.pial", 2.0), tetra("rh.white", 9.0)];
+        // Same shape, shifted: equal areas, so the depths are the fractions.
+        let (pts, between) = ribbon_points(&meshes, 1, 0..=RIBBON.len() - 1);
+        assert!(between);
+        assert_eq!(pts.len(), 4);
+        let z: Vec<f64> = pts[0].iter().map(|p| p[2]).collect();
+        for (got, want) in z.iter().zip(RIBBON) {
+            assert!((got - 2.0 * f64::from(want)).abs() < 1e-6, "{z:?}");
+        }
+        // One depth alone; no pair reads on the mesh itself.
+        let (pts, _) = ribbon_points(&meshes, 0, 2..=2);
+        assert_eq!(pts[0].len(), 1);
+        assert!((pts[0][0][2] - 1.0).abs() < 1e-6);
+        let (pts, between) = ribbon_points(&meshes, 2, 0..=4);
+        assert!(!between);
+        assert_eq!(pts[0], vec![[0.0, 0.0, 9.0]]);
     }
 }
