@@ -122,11 +122,13 @@ fn small_pool_evicts_and_stays_correct() {
     assert_eq!(r.pool_slots(), 7);
     let c = center(&*src);
 
-    // Too big for the pool: renders (partly coarse) without failing.
+    // Too big for the pool at its zoom: drawn from a coarser level that
+    // fits, completely, instead of bricks evicting each other.
     let big = view(Plane::Axial, c, 0.45, 192, 192);
     assert!(r.needed_bricks(&big, 0).len() > 6);
     let res = r.prepare(&[big], Some(Duration::from_millis(500)));
-    assert!(!res.complete());
+    assert!(res.complete());
+    assert!(r.level_for(&big) > 0);
     r.render(&big).unwrap();
 
     // Small views in different places, back and forth: each needs eviction,

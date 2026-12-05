@@ -123,6 +123,23 @@ impl Params {
             .then(|| v.map(|x| x as u32))
     }
 
+    /// For each axis, whether the nearest level-0 voxel to `c` is before
+    /// the volume (-1), in it (0) or past it (1); all 0 exactly when
+    /// [`Params::inside`] is `Some`.
+    #[inline]
+    pub fn side(&self, c: [f32; 3]) -> [i8; 3] {
+        [0, 1, 2].map(|a| {
+            let v = (c[a] + ROUND).floor();
+            if v < 0.0 {
+                -1
+            } else if v >= self.dims[a] as f32 {
+                1
+            } else {
+                0
+            }
+        })
+    }
+
     /// Nearest voxel of level `l` to continuous level-0 coordinate `c`.
     #[inline]
     pub fn level_voxel(&self, c: [f32; 3], vox0: [u32; 3], l: u32) -> [u32; 3] {

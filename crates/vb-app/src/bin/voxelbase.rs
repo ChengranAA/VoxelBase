@@ -349,9 +349,21 @@ impl Backend {
     ) -> (Panes, usize) {
         match self {
             Backend::Gpu(r, ..) => {
-                let res = r.prepare(&viewer.views_in(layout), wait);
+                let views = viewer.views_in(layout);
+                let res = r.prepare(&views, wait);
+                // Every pane in one GPU round trip; a view the layout
+                // composes beyond these is rendered on its own.
+                let mut batch: Vec<Option<Image>> = match r.render_views(&views) {
+                    Ok(images) => images.into_iter().map(Some).collect(),
+                    Err(_) => vec![None; views.len()],
+                };
                 let panes = viewer.compose_panes(layout, |v: &View| {
-                    r.render(v).unwrap_or_else(|_| {
+                    let ready = views
+                        .iter()
+                        .position(|w| w == v)
+                        .and_then(|i| batch[i].take())
+                        .map(Ok);
+                    ready.unwrap_or_else(|| r.render(v)).unwrap_or_else(|_| {
                         render_cpu_palette(
                             &*viewer.image,
                             Some(&*viewer.display()),
