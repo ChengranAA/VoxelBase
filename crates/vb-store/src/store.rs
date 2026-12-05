@@ -27,6 +27,10 @@ pub struct BrickStore {
     levels: Vec<LevelInfo>,
     window: (f32, f32),
     cache: Mutex<BrickCache>,
+    /// Stored in shards of `SHARD_BRICKS`² bricks (stores converted
+    /// before shards hold one file per brick).
+    sharded: bool,
+    shards: Mutex<std::collections::HashMap<(u32, BrickCoord), ShardIndex>>,
 }
 
 /// Bricks kept decompressed in memory (128 KiB each): 128 MiB. The GPU
@@ -49,6 +53,15 @@ fn invalid(path: &Path, reason: impl Into<String>) -> StoreError {
     }
 }
 
+/// Bricks along x and y in one shard file (one brick deep in z).
+pub(crate) const SHARD_BRICKS: u32 = 8;
+
+/// Where a shard's bricks start and how long each is; `None` for a
+/// shard not stored (all zero).
+type ShardIndex = Option<Arc<[[u64; 2]]>>;
+
+/// Path of chunk `c` of level `level` (a shard's coordinates in a sharded
+/// store).
 pub(crate) fn chunk_path(root: &Path, level: u32, c: BrickCoord) -> PathBuf {
     // Zarr default chunk key encoding, C order (z, y, x).
     root.join(level.to_string())
@@ -88,9 +101,21 @@ impl BrickStore {
             .as_u64()
             .ok_or_else(|| invalid(&root, "missing levels"))? as u32;
         let mut levels = Vec::new();
+        let mut sharded = false;
         for l in 0..n_levels {
             let arr: Value =
                 serde_json::from_slice(&fs::read(root.join(l.to_string()).join("zarr.json"))?)?;
+            if arr["codecs"][0]["name"] == "sharding_indexed" {
+                let shard = &arr["chunk_grid"]["configuration"]["chunk_shape"];
+                let k = (BRICK_SIZE * SHARD_BRICKS) as u64;
+                if shard[0].as_u64() != Some(BRICK_SIZE as u64)
+                    || shard[1].as_u64() != Some(k)
+                    || shard[2].as_u64() != Some(k)
+                {
+                    return Err(invalid(&root, "unexpected shard shape"));
+                }
+                sharded = true;
+            }
             let shape: Vec<u32> = arr["shape"]
                 .as_array()
                 .and_then(|s| s.iter().map(|x| x.as_u64().map(|v| v as u32)).collect())
@@ -115,7 +140,63 @@ impl BrickStore {
             levels,
             window,
             cache: Mutex::new(LruCache::new(NonZeroUsize::new(cache_bricks()).unwrap())),
+            sharded,
+            shards: Mutex::new(std::collections::HashMap::new()),
         })
+    }
+
+    /// The index of the shard holding brick `c` (read once, then kept:
+    /// 1 KiB a shard).
+    fn shard_index(&self, level: u32, shard: BrickCoord) -> Result<ShardIndex> {
+        if let Some(i) = self.shards.lock().unwrap().get(&(level, shard)) {
+            return Ok(i.clone());
+        }
+        let n = (SHARD_BRICKS * SHARD_BRICKS) as usize;
+        let index = match fs::File::open(chunk_path(&self.root, level, shard)) {
+            Ok(mut f) => {
+                use std::io::{Read, Seek, SeekFrom};
+                f.seek(SeekFrom::End(-(16 * n as i64)))?;
+                let mut b = vec![0u8; 16 * n];
+                f.read_exact(&mut b)?;
+                let words: Vec<u64> = b
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|w| u64::from_le_bytes(*w))
+                    .collect();
+                Some(words.as_chunks::<2>().0.to_vec().into())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        self.shards.lock().unwrap().insert((level, shard), index.clone());
+        Ok(index)
+    }
+
+    /// The compressed bytes of brick `c`, `None` when it is all zero.
+    fn chunk_bytes(&self, level: u32, c: BrickCoord) -> Result<Option<Vec<u8>>> {
+        if !self.sharded {
+            return match fs::read(chunk_path(&self.root, level, c)) {
+                Ok(b) => Ok(Some(b)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            };
+        }
+        let k = SHARD_BRICKS;
+        let shard = BrickCoord([c.0[0] / k, c.0[1] / k, c.0[2]]);
+        let Some(index) = self.shard_index(level, shard)? else {
+            return Ok(None);
+        };
+        let [offset, len] = index[((c.0[0] % k) + k * (c.0[1] % k)) as usize];
+        if offset == u64::MAX {
+            return Ok(None);
+        }
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = fs::File::open(chunk_path(&self.root, level, shard))?;
+        f.seek(SeekFrom::Start(offset))?;
+        let mut b = vec![0u8; len as usize];
+        f.read_exact(&mut b)?;
+        Ok(Some(b))
     }
 
     pub fn root(&self) -> &Path {
@@ -141,10 +222,9 @@ impl BrickStore {
         if let Some(b) = self.cache.lock().unwrap().get(&(level, c)) {
             return Ok(b.clone());
         }
-        let data: Arc<[f32]> = match fs::read(chunk_path(&self.root, level, c)) {
-            Ok(bytes) => decode_chunk(&bytes)?.into(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![0.0; BRICK_VOXELS].into(),
-            Err(e) => return Err(e.into()),
+        let data: Arc<[f32]> = match self.chunk_bytes(level, c)? {
+            Some(bytes) => decode_chunk(&bytes)?.into(),
+            None => vec![0.0; BRICK_VOXELS].into(),
         };
         self.cache.lock().unwrap().put((level, c), data.clone());
         Ok(data)
@@ -220,6 +300,14 @@ impl vb_core::IntensitySource for BrickStore {
 
     fn value(&self, v: Voxel) -> f32 {
         BrickStore::value(self, 0, v)
+    }
+
+    fn levels(&self) -> u32 {
+        self.levels.len() as u32
+    }
+
+    fn level_value(&self, level: u32, v: Voxel) -> f32 {
+        BrickStore::value(self, level, v)
     }
 }
 

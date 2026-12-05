@@ -1483,3 +1483,12 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - S5 07 / 8 A / 9 A / W4：`surfroute::route`：P4 模板网格 + MNI 体积“≈”；P5 不说空间的网格“未核实”不读；P0 FS 网格文件尾的重建体积和底图中心差 < 2 mm、范围差 < 1/5（`MeshLayer.reference`），否则“网格不在这张底图上”；P1 MNI 层经底图的 `find_to_mni`（“经 xfm.h5”，只有仿射时 “≈”）；本人：同网格或名字说 `space-T1w/anat/orig` → 直接读；否则找配准文件（fMRIPrep `from-boldref_to-T1w…_xfm.txt`、`.lta`、`register.dat`、AFNI `.aff12.1D`）“经 …”；都没有 → “未配准到 T1w”，表面不读。投影行尾写路，悬停完整路径或原因；没路时“仍然叠上”（和 SpaceCheck 用同一个 `space_anyway`，只对这一对），叠上后可“拦下”。读点经 `meshes::ribbon_meshes_via` 换过去（面积仍用本人网格的）。W4：点表面十字线到那个顶点在 DEPTH 中间那层的位置（INFL 也按顶点号，`Viewer::vertex_at_depth`）；离十字线最近的 white / pial 顶点在 3D 每个看得见的同半球形状上画小环（`surface_mark`）。
   - 测试（写了没跑）：`surfstats` 的 `time_or_sub_bricks`、`clustsim_reads_and_interpolates_as_ffs`、`clusters_join_along_edges_and_keep_signs_apart`、`a_sphere_maps_onto_itself`、`p_of_a_z_and_a_t`、`the_ribbon_is_the_shell_between_white_and_pial`、`a_bucket_on_its_mesh_on_the_slices_with_one_threshold`；`surfroute` 的 `registration_files_read`、`a_grid_is_on_the_anatomy_by_itself_or_by_its_name`；`gifti` 的 `file_and_array_metadata_and_the_fingerprint_read`。
   - 已知：皮层带表第一次在 UI 线程上算（真实半球大概一两秒）；有统计的地方 ribbon 颜色盖住 ROI / annot 边线；`.aff12.1D` 的方向按 AFNI“base → source、base 是 anat”，文件名带 anat2 / anat_al 时反过来；`register.dat` 用网格文件尾的 c_ras。
+
+### 7.57 超大 NIfTI 打开（2026-12-05，用户：“problem opening very large nii.gz”“在打开速度和转换上做到硬件上的极限，注意峰值内存”）
+
+用的是 1970×2330×1890 uint16 的 100 µm 模板（gz 3 GB，解开 17 GB），机器 M4、24 GB。
+
+- **打开后卡死**：窗宽直方图（界面线程上）和 3D 网格在全分辨率上撒点，每个点从磁盘解一整个 brick，分别 121 秒和 64 秒。现在从金字塔粗层取（`IntensitySource::levels` / `level_value`，`vb_core::sample_level`），0.0 秒和 1.2 秒；3D 网格选“仍有第 0 层一半格数”的最粗层（这张图 99×117×95）。普通大小的图仍读第 0 层。
+- **转换 141 秒 → 13 秒，峰值内存 1.0 → 1.45 GB**：一遍流式（解压线程和压缩线程重叠，金字塔从内存里的 slab 往下并，不回读）；缓存改成 Zarr v3 sharding（8×8×1 brick 一个文件，31 万个文件 → 5.5 千个；和旧转换逐 brick 逐位一致）；buffer 全部复用（不复用时峰值 6 GB）。进度条按 slab 走，匀速。下限是单线程 gzip（flate2 已是 zlib-rs，1.75 GB/s，比系统 gzip 快）；再快只能并行解 gzip（rapidgzip 那种）或让数据用 .nii / .nii.zst。
+- 试过没用的：解压线程提 QoS、多缓冲一个 slab（+290 MB，不快）。
+- 旧缓存（一个 brick 一个文件）照样读；sharded 随机读每 brick 66 µs，旧的 572 µs。Python zarr 读 sharded 缓存按规范应可以，没验证（本机没装 zarr）。

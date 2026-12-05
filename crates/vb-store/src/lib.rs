@@ -2,7 +2,9 @@
 //!
 //! A volume is stored as a Zarr v3 group with one array per resolution
 //! level (`0` = full resolution, each next level halves every axis). Chunks
-//! are 32³ — exactly the bricks used everywhere else — compressed with zstd.
+//! are 32³ — exactly the bricks used everywhere else — compressed with zstd,
+//! 8 × 8 × 1 of them to a file (Zarr's `sharding_indexed`, the index at the
+//! end; stores from before shards hold a file per chunk and still read).
 //! Chunks that are entirely zero are not written (Zarr fill value), so
 //! background costs nothing. Group attributes follow the OME-NGFF
 //! `multiscales` convention and add a `voxelbase` block (affine, window,
@@ -10,7 +12,7 @@
 //! (`zarr.open_group(path)`).
 //!
 //! * [`convert_nifti`]: stream a NIfTI (`.nii`, `.nii.gz`, or `.nii.zst`) into a store,
-//!   a slab of 32 slices at a time, without loading the whole volume
+//!   in one pass, a slab of 32 slices at a time, without loading the whole volume
 //! * [`open_or_convert`]: reuse a cached conversion keyed by the source file
 //! * [`BrickStore`]: read bricks (LRU-cached) and single voxels
 

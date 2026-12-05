@@ -86,9 +86,8 @@ fn level0_roundtrips_and_levels_are_means() {
         assert!((c[a] - m[a]).abs() < 1e-9);
     }
 
-    // The all-zero corner brick is not stored but reads as zeros.
-    let corner = store.root().join("0/c/0/0/0");
-    assert!(!corner.exists());
+    // The all-zero corner brick is not stored but reads as zeros; its
+    // neighbours share one shard file (8 × 8 bricks, one deep).
     assert!(
         store
             .read_brick(0, BrickCoord([0, 0, 0]))
@@ -96,7 +95,8 @@ fn level0_roundtrips_and_levels_are_means() {
             .iter()
             .all(|&v| v == 0.0)
     );
-    assert!(store.root().join("0/c/0/0/1").exists());
+    assert!(store.root().join("0/c/0/0/0").exists());
+    assert!(!store.root().join("0/c/0/0/1").exists());
 }
 
 #[test]

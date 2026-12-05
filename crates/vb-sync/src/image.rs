@@ -442,6 +442,15 @@ impl IntensitySource for RemoteImage {
             .map_or(0.0, |b| b[BrickCoord::local_index(v)])
     }
 
+    fn levels(&self) -> u32 {
+        self.levels
+    }
+
+    fn level_value(&self, level: u32, v: Voxel) -> f32 {
+        self.read(level, BrickCoord::of(v).0)
+            .map_or(0.0, |b| b[BrickCoord::local_index(v)])
+    }
+
     fn prefetch(&self, lo: Voxel, hi: Voxel) {
         let (a, b) = (BrickCoord::of(lo).0, BrickCoord::of(hi).0);
         let mut want = Vec::new();

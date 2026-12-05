@@ -95,14 +95,28 @@ pub struct Grid {
 
 impl Grid {
     /// Sample `image` every `s` voxels, `s` the smallest stride that keeps
-    /// the grid within `max_voxels`.
+    /// the grid within `max_voxels`. A very large image is sampled on a
+    /// coarser level, each value the mean of the voxels it stands for.
     pub fn sample(image: &dyn IntensitySource, max_voxels: usize) -> Grid {
-        let d = image.dims().0;
-        let mut s = 1u32;
-        let count = |s: u32| d.iter().map(|&n| n.div_ceil(s) as usize).product::<usize>();
-        while count(s) > max_voxels.max(1) {
-            s += 1;
-        }
+        // The smallest stride on level `l` within `max_voxels`, and the
+        // grid that makes.
+        let fit = |l: u32| {
+            let d = vb_core::level_dims(image.dims(), l).0;
+            let count = |s: u32| d.iter().map(|&n| n.div_ceil(s) as usize).product::<usize>();
+            let mut s = 1u32;
+            while count(s) > max_voxels.max(1) {
+                s += 1;
+            }
+            (d, s, count(s))
+        };
+        // Level 0 costs a brick read per sample on a large store: the
+        // coarsest level that still gives half the grid.
+        let full = fit(0).2;
+        let level = (0..image.levels())
+            .rev()
+            .find(|&l| 2 * fit(l).2 >= full)
+            .unwrap_or(0);
+        let (d, s, _) = fit(level);
         let g = [d[0].div_ceil(s), d[1].div_ceil(s), d[2].div_ceil(s)];
         let (gx, gy) = (g[0] as usize, g[1] as usize);
         let mut data = vec![0f32; gx * gy * g[2] as usize];
@@ -113,12 +127,13 @@ impl Grid {
                     for x in 0..gx {
                         let v = [x as u32 * s, y as u32 * s, z as u32 * s];
                         let v = [v[0].min(d[0] - 1), v[1].min(d[1] - 1), v[2].min(d[2] - 1)];
-                        let val = image.value(v);
+                        let val = image.level_value(level, v);
                         plane[y * gx + x] = if val.is_finite() { val } else { 0.0 };
                     }
                 }
             });
-        let affine = image.affine().compose(Affine::from_spacing([s as f64; 3]));
+        let affine = vb_core::level_affine(&image.affine(), level)
+            .compose(Affine::from_spacing([s as f64; 3]));
         let inv = affine.inverse().unwrap_or(Affine::IDENTITY);
         let smooth = box3(&data, g);
         let (auto_level, range) = levels(&smooth);

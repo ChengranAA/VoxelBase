@@ -1524,7 +1524,7 @@ mod tests {
         assert!(v.sync_surface_slices());
         let l = v.overlays.last().unwrap();
         assert!(l.on_mesh.is_some() && l.on.is_some(), "a ribbon layer, cut by the t");
-        assert!(l.volume.data.iter().any(|&x| x == 1.0), "the coefficient in the ribbon");
+        assert!(l.volume.data.contains(&1.0), "the coefficient in the ribbon");
         let cl = l.cutter().clusters();
         assert_eq!(cl.len(), 2, "positive and negative apart");
         assert!(cl[0].area.unwrap() > 0.0 && cl[0].hemi.as_deref() == Some("lh"));
