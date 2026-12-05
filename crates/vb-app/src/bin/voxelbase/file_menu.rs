@@ -155,7 +155,12 @@ impl VoxelBase {
                 this.request_open(path.clone(), nav::SegChoice::Default, cx);
             }))
         });
-        let layerable = !current && self.image_path.is_some() && vb_app::export::can_export(e);
+        // Images, and surfaces, meshes, maps and annotations (onto their
+        // surface) too.
+        let layerable = !current
+            && (self.image_path.is_some() || self.viewer.mesh_only)
+            && e.issue().is_none()
+            && (vb_app::export::can_export(e) || layers_onto_surface(e));
         let add_layer = item(
             "fm-layer".into(),
             self.tr("加为图层", "Add as layer"),
@@ -485,5 +490,22 @@ impl VoxelBase {
             .exporting
             .as_ref()
             .map(|e| e.progress.load(Ordering::Relaxed) as f32 / 1000.0)
+    }
+}
+
+/// Not an image, yet a layer: a surface or mesh, a per-vertex map, an
+/// annotation.
+fn layers_onto_surface(e: &vb_app::files::Entry) -> bool {
+    use vb_app::files::Class;
+    let lower = e.path.to_string_lossy().to_ascii_lowercase();
+    match e.class {
+        Class::Surface | Class::Mesh | Class::SurfaceMap => true,
+        Class::Label => {
+            lower.ends_with(".annot")
+                || lower.ends_with(".label")
+                || lower.ends_with(".label.gii")
+                || lower.ends_with(".dlabel.nii")
+        }
+        _ => false,
     }
 }

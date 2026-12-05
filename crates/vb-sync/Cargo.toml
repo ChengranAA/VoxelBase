@@ -4,6 +4,7 @@ description = "Collaborative segmentation: wire protocol, encrypted server and c
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 vb-core.workspace = true

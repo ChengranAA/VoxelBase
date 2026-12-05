@@ -137,6 +137,36 @@ fn decode(tag: &str, data: &str, dir: &Path) -> io::Result<Vec<f64>> {
 }
 
 /// Read a GIfTI file.
+/// A GIfTI surface's vertex and triangle counts from its DataArray tags,
+/// without decoding the data (board FsShapes 02).
+pub fn surface_counts(path: impl AsRef<Path>) -> io::Result<(usize, usize)> {
+    let bytes = std::fs::read(path)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut points = None;
+    let mut triangles = None;
+    for block in text.split("<DataArray").skip(1) {
+        let tag = &block[..block.find('>').unwrap_or(0)];
+        let rows = || {
+            let d0 = attr(tag, "Dim0").and_then(|v| v.parse::<usize>().ok());
+            let d1 = attr(tag, "Dim1").and_then(|v| v.parse::<usize>().ok());
+            // Column-major files may give the three first.
+            match (d0, d1) {
+                (Some(3), Some(n)) if n != 3 => Some(n),
+                (d, _) => d,
+            }
+        };
+        match attr(tag, "Intent").unwrap_or("") {
+            "NIFTI_INTENT_POINTSET" => points = rows(),
+            "NIFTI_INTENT_TRIANGLE" => triangles = rows(),
+            _ => {}
+        }
+    }
+    match (points, triangles) {
+        (Some(p), Some(t)) => Ok((p, t)),
+        _ => Err(invalid("no surface in this GIfTI file")),
+    }
+}
+
 pub fn read_gifti(path: impl AsRef<Path>) -> io::Result<Gifti> {
     let path = path.as_ref();
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -260,6 +290,7 @@ mod tests {
             [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
         );
         assert_eq!(m.triangles, [[0, 1, 2]]);
+        assert_eq!(surface_counts(&p).unwrap(), (3, 1));
         let label = r#"<GIFTI><LabelTable><Label Key="0" Red="0" Green="0" Blue="0"><![CDATA[???]]></Label><Label Key="5" Red="1" Green="0.5" Blue="0"><![CDATA[motor]]></Label></LabelTable>
 <DataArray Intent="NIFTI_INTENT_LABEL" DataType="NIFTI_TYPE_INT32" Encoding="ASCII"><Data>5 0 5</Data></DataArray></GIFTI>"#;
         let p = dir.join("lh.label.gii");

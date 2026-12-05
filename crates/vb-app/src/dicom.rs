@@ -499,6 +499,9 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
     }
     let series = groups
         .into_values()
+        // A series without a single frame is not an image (board I3DOutIn
+        // 08: nothing listed that cannot open).
+        .filter(|g| g.frames > 0)
         .map(|g| {
             let h = g.first;
             let multi = echoes.get(&h.uid).is_some_and(|e| e.len() > 1);

@@ -515,11 +515,15 @@ impl VoxelBase {
         moving && !reduced
     }
 
-    /// The world point under the mouse, when it is over a slice.
+    /// The world point under the mouse, when it is over a slice or over
+    /// a surface in 3D (there the surface point, board I3DConflicts 7).
     fn pointer_world(&self, window: &Window) -> Option<[f64; 3]> {
         let s = window.scale_factor() as f64;
         let (x, y) = (self.pointer.0 * s, self.pointer.1 * s);
         let layout = self.layout();
+        if let Some(w) = self.viewer.world_under_3d(&layout, x, y) {
+            return Some(w);
+        }
         layout.pane_at(x, y)?;
         self.viewer.world_under(&layout, x, y)
     }
@@ -1617,6 +1621,11 @@ impl VoxelBase {
     fn atlas_row(&self, i: usize, ch: &Check, cx: &mut Context<Self>) -> Div {
         let set = self.regions.settings.file(&ch.path);
         let used = atlas::used(ch, &set);
+        // With an image open the dot says whether this folder's group has
+        // it (AtlasBack 02 A); without one, whether it is used at all.
+        let here = self.image_path.is_some();
+        let in_group = here && self.in_folder_group(&ch.path);
+        let filled = if here { in_group } else { used };
         let open = self.regions.open_row.as_ref() == Some(&ch.path);
         let (zh, en) = ch.verdict.chip(ch.kind);
         let chip = self.tr(zh, en);
@@ -1650,12 +1659,20 @@ impl VoxelBase {
                                 .rounded_full()
                                 .border_1()
                                 .border_color(if can_use { ca(TEXT, 0.7) } else { line(0.2) })
-                                .when(used, |d| d.bg(c(TEXT))),
+                                .when(filled, |d| d.bg(c(TEXT))),
                         )
                         .when(can_use, |d| d.cursor_pointer())
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
                             if !can_use {
+                                return;
+                            }
+                            if here {
+                                if in_group {
+                                    this.atlas_take_out(&path, cx);
+                                } else {
+                                    this.atlas_put_back(&path, cx);
+                                }
                                 return;
                             }
                             let s = this.regions.settings.file_mut(&path);
@@ -1761,6 +1778,21 @@ impl VoxelBase {
         let p = ch.path.clone();
         match ch.verdict {
             Verdict::Atlas => {
+                if here {
+                    let q = p.clone();
+                    let label = if in_group {
+                        self.tr("拿出这个文件夹", "Take out of this folder")
+                    } else {
+                        self.tr("用在这个文件夹", "Use in this folder")
+                    };
+                    actions = actions.child(act(format!("atlas-here-{i}"), label).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if in_group {
+                            this.atlas_take_out(&q, cx);
+                        } else {
+                            this.atlas_put_back(&q, cx);
+                        }
+                    })));
+                }
                 actions = actions.child(act(format!("atlas-not-{i}"), self.tr("不当图谱", "Not an atlas")).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.regions.settings.file_mut(&p).override_ = Some(Verdict::Not);
                     this.regions_settings_changed(true, cx);

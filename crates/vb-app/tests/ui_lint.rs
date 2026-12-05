@@ -266,13 +266,16 @@ fn lint(d: &Dump, ctx: &str) -> Vec<String> {
             continue;
         }
         for t in &texts {
-            let (cx, cy) = t.b.centre();
+            // What is seen of the text: a name cut short by its own clip
+            // (a fading legend name) does not reach a button beside it.
+            let tv = t.b.intersect(&t.m);
+            let (cx, cy) = tv.centre();
             // Only text drawn in the visible part of the button.
             let vb = b.b.intersect(&b.m);
             if !(cx > vb.x && cx < vb.right() && cy > vb.y && cy < vb.bottom()) {
                 continue;
             }
-            let (l, r) = (t.b.x - b.b.x, b.b.right() - t.b.right());
+            let (l, r) = (tv.x - b.b.x, b.b.right() - tv.right());
             if l < 3.0 - TOL || r < 3.0 - TOL {
                 out.push(format!(
                     "{ctx}: button {:?} too tight around {:?}: {l:.1} px left, {r:.1} px right",
@@ -693,7 +696,11 @@ fn scratch_lang(name: &str, lang: &str) -> PathBuf {
     let cfg = p.join("config");
     std::fs::create_dir_all(&cfg).unwrap();
     let code = if lang == "en" { "en" } else { "zh-CN" };
-    std::fs::write(cfg.join("interface.json"), format!("{{\"language\": \"{code}\"}}\n")).unwrap();
+    std::fs::write(
+        cfg.join("interface.json"),
+        format!("{{\"language\": \"{code}\", \"collab\": true}}\n"),
+    )
+    .unwrap();
     p
 }
 
@@ -719,6 +726,7 @@ impl App {
         let xvfb = Kill(xvfb);
         let probe = dir.join("probe.tsv");
         let _ = std::fs::remove_file(&probe);
+        collab_on(&dir.join("config"));
         let app = Kill(
             Command::new(env!("CARGO_BIN_EXE_voxelbase"))
                 .args(["--size", &format!("{}x{}", size.0, size.1)])
@@ -1439,6 +1447,243 @@ fn transitions_hold_their_shape() {
         problems.extend(lint(&d, &format!("leave at {t} s")));
     }
     report(problems);
+}
+
+/// A FreeSurfer surface: a UV sphere of radius `r` about `c` (the same
+/// vertices whatever `r`, so its shapes blend).
+fn write_fs_sphere(path: &Path, c: [f32; 3], r: f32) {
+    let (rings, segs) = (12u32, 24u32);
+    let mut v = vec![[c[0], c[1], c[2] + r]];
+    for i in 1..rings {
+        let t = std::f32::consts::PI * i as f32 / rings as f32;
+        for j in 0..segs {
+            let p = 2.0 * std::f32::consts::PI * j as f32 / segs as f32;
+            v.push([c[0] + r * t.sin() * p.cos(), c[1] + r * t.sin() * p.sin(), c[2] + r * t.cos()]);
+        }
+    }
+    v.push([c[0], c[1], c[2] - r]);
+    let last = v.len() as u32 - 1;
+    let at = |i: u32, j: u32| 1 + (i - 1) * segs + j % segs;
+    let mut f = Vec::new();
+    for j in 0..segs {
+        f.push([0, at(1, j), at(1, j + 1)]);
+        f.push([last, at(rings - 1, j + 1), at(rings - 1, j)]);
+    }
+    for i in 1..rings - 1 {
+        for j in 0..segs {
+            f.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+            f.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+        }
+    }
+    let mut b = vec![0xFF, 0xFF, 0xFE];
+    b.extend_from_slice(b"created by test\n\n");
+    b.extend_from_slice(&(v.len() as i32).to_be_bytes());
+    b.extend_from_slice(&(f.len() as i32).to_be_bytes());
+    for p in &v {
+        for x in p {
+            b.extend_from_slice(&x.to_be_bytes());
+        }
+    }
+    for t in &f {
+        for x in t {
+            b.extend_from_slice(&x.to_be_bytes());
+        }
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+/// Issue #44 (board FsShapes): only lh.pial opened, the shapes beside it
+/// are on the SURFACE strip; FLAT without a patch says it is projected.
+#[test]
+fn the_shapes_beside_one_pial_make_the_strip() {
+    if !enabled() {
+        return;
+    }
+    let dir = scratch("fs-shapes");
+    let surf = dir.join("surf");
+    std::fs::create_dir_all(&surf).unwrap();
+    for (n, r) in [("lh.pial", 40.0), ("lh.white", 34.0), ("lh.inflated", 46.0), ("lh.sphere", 100.0)] {
+        write_fs_sphere(&surf.join(n), [-30.0, 0.0, 0.0], r);
+    }
+    let pial = surf.join("lh.pial");
+    let gallery = std::env::var_os("VB_GALLERY").map(PathBuf::from);
+    let mut problems = Vec::new();
+    for lang in LANGS {
+        let ctx = format!("fs shapes {lang}");
+        let run = scratch_lang("fs-shapes", lang);
+        let app = App::launch((1360, 935), &[pial.to_str().unwrap()], &run);
+        let mut d = app.settle();
+        for _ in 0..20 {
+            if d.button("page-5").is_some() {
+                break;
+            }
+            d = app.after(|a| a.rest());
+        }
+        let Some((x, y)) = d.button("page-5").map(|p| p.b.centre()) else {
+            problems.push(format!("{ctx}: no 3D page"));
+            continue;
+        };
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        problems.extend(lint(&d, &format!("{ctx} · 3D page")));
+        for stop in ["pial", "white", "infl", "sphere", "flat"] {
+            if d.button(&format!("d3-fs-{stop}")).is_none() {
+                problems.push(format!("{ctx}: no {stop} on the SURFACE strip"));
+            }
+        }
+        // The SURFACE name says on hover where each stop comes from.
+        if let Some((x, y)) = d.of("Text").find(|p| p.id == "SURFACE").map(|p| p.b.centre()) {
+            let h = app.after(|a| {
+                a.move_to(x, y);
+                std::thread::sleep(Duration::from_millis(300));
+                a.move_to(x + 2.0, y);
+                std::thread::sleep(Duration::from_millis(900));
+            });
+            // A line per stop, keyed by the stop (the files beside them
+            // wrap in pieces).
+            let tip = h.of("Tip").next().map(|t| t.b);
+            for stop in ["PIAL", "WHITE", "INFL", "SPHERE", "FLAT"] {
+                if !h.of("Text").any(|p| p.id == stop && tip.is_some_and(|t| t.contains(&p.b, TOL))) {
+                    problems.push(format!("{ctx}: the SURFACE hover has no {stop} line"));
+                }
+            }
+            problems.extend(lint(&h, &format!("{ctx} · SURFACE hover")));
+            if let Some(out) = &gallery {
+                std::fs::create_dir_all(out).unwrap();
+                app.capture().save_png(out.join(format!("fs-shapes-tip-{lang}.png"))).unwrap();
+            }
+        } else {
+            problems.push(format!("{ctx}: no SURFACE name"));
+        }
+        let Some((x, y)) = d.button("d3-fs-flat").map(|p| p.b.centre()) else {
+            continue;
+        };
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+            a.rest();
+        });
+        if let Some(out) = &gallery {
+            app.capture().save_png(out.join(format!("fs-shapes-flat-{lang}.png"))).unwrap();
+        }
+        problems.extend(lint(&d, &format!("{ctx} · FLAT")));
+        let word = if lang == "en" { "FLAT · LH · PROJECTED" } else { "展平 · LH · 投影" };
+        if !d.texts().iter().any(|t| t.starts_with(&format!("{word} @"))) {
+            problems.push(format!("{ctx}: the title does not say {word}: {:?}", d.texts()));
+        }
+    }
+    report(problems);
+}
+
+/// Issue #47: a click on INFL draws the inflated surface without another
+/// input in the 3D view, with motion and without.
+#[test]
+fn a_click_on_a_shape_draws_it() {
+    if !enabled() {
+        return;
+    }
+    let dir = scratch("fs-infl");
+    let image = dir.join("sub-01_T1w.nii.gz");
+    let (img, _) = vb_core::synthetic::mp2rage_phantom();
+    vb_core::nifti::write_volume(&image, &img).unwrap();
+    let c = img.affine.apply(img.dims.0.map(|n| (n as f64 - 1.0) / 2.0)).map(|x| x as f32);
+    let surf = dir.join("surf");
+    std::fs::create_dir_all(&surf).unwrap();
+    for (n, r) in [("lh.pial", 20.0), ("lh.white", 17.0), ("lh.inflated", 40.0), ("lh.sphere", 60.0)] {
+        write_fs_sphere(&surf.join(n), c, r);
+    }
+    let mut args = vec![image.to_str().unwrap().to_string()];
+    for n in ["lh.pial", "lh.white", "lh.inflated", "lh.sphere"] {
+        args.push("--mesh".into());
+        args.push(surf.join(n).to_str().unwrap().to_string());
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut problems = Vec::new();
+    for reduced in ["1", "0"] {
+        let ctx = format!("INFL, reduced motion {reduced}");
+        let run = scratch_lang(&format!("fs-infl-{reduced}"), "en");
+        let app = App::launch_env((1360, 935), &args, &run, &[("VOXELBASE_REDUCED_MOTION", reduced)]);
+        let click = |d: &Dump, id: &str| -> Option<Dump> {
+            let (x, y) = d.button(id)?.b.centre();
+            Some(app.after(|a| {
+                a.click(x, y);
+                a.rest();
+            }))
+        };
+        let d = app.settle();
+        let Some(d) = click(&d, "page-5") else {
+            problems.push(format!("{ctx}: no 3D page"));
+            continue;
+        };
+        let d = if d.of("Image").any(|p| p.id == "image-3d") { Some(d) } else { click(&d, "d3-show") };
+        let Some(d) = d.and_then(|d| if d.button("d3-source-fs").is_some() { click(&d, "d3-source-fs") } else { Some(d) })
+        else {
+            problems.push(format!("{ctx}: no 3D switch"));
+            continue;
+        };
+        let Some(view) = d.of("Image").find(|p| p.id == "image-3d").map(|p| p.b) else {
+            problems.push(format!("{ctx}: no 3D view"));
+            continue;
+        };
+        let crop = |img: &vb_render::Image| -> Vec<[u8; 4]> {
+            let (x0, y0) = (view.x as u32 + 10, view.y as u32 + 30);
+            let (w, h) = ((view.w as u32).saturating_sub(20), (view.h as u32).saturating_sub(40));
+            (y0..y0 + h).flat_map(|y| (x0..x0 + w).map(move |x| (x, y))).map(|(x, y)| img.pixel(x, y)).collect()
+        };
+        let before = crop(&app.capture());
+        let Some((x, y)) = d.button("d3-fs-infl").map(|p| p.b.centre()) else {
+            problems.push(format!("{ctx}: no INFL on the strip"));
+            continue;
+        };
+        // Click INFL, then leave the pointer where it is: no input in 3D.
+        app.click(x, y);
+        std::thread::sleep(Duration::from_millis(1500));
+        let after = crop(&app.capture());
+        let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+        if changed < before.len() / 50 {
+            problems.push(format!("{ctx}: the 3D view did not change after INFL ({changed} of {} pixels)", before.len()));
+        }
+        if let Some(out) = std::env::var_os("VB_GALLERY").map(PathBuf::from) {
+            std::fs::create_dir_all(&out).unwrap();
+            app.capture().save_png(out.join(format!("fs-infl-{reduced}.png"))).unwrap();
+        }
+    }
+    report(problems);
+}
+
+/// The 3D title's ⋯ is there in the four views, though the 3D pane is
+/// never the active slice (issue #43), and opens its menu.
+#[test]
+fn the_3d_title_offers_its_menu_in_four_views() {
+    if !enabled() {
+        return;
+    }
+    for lang in LANGS {
+        let (app, _dir) = phantom_lang((1360, 935), "d3-more", lang);
+        let (x, y) = app.settle().button("page-5").expect("3D page").b.centre();
+        let d = app.after(|a| a.click(x, y));
+        let (x, y) = d.button("d3-show").expect("3D switch").b.centre();
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
+        let (x, y) = d.button("d3-more").expect("the 3D title's ⋯").b.centre();
+        let d = app.after(|a| {
+            a.move_to(x, y);
+            a.click(x, y);
+        });
+        assert!(
+            d.panels().any(|p| p.id == "export-3d-menu"),
+            "{lang}: the 3D ⋯ opened no menu"
+        );
+        let d = app.after(|a| a.key("Escape"));
+        assert!(
+            !d.panels().any(|p| p.id == "export-3d-menu"),
+            "{lang}: Escape left the 3D menu open"
+        );
+    }
 }
 
 #[test]
@@ -5728,4 +5973,14 @@ fn compute_tools_pages() {
         drop(app);
     }
     report(problems);
+}
+
+/// Collaboration is off until turned on (board CollabSwitch); the app in
+/// these tests has it on, as before, unless the settings say otherwise.
+fn collab_on(cfg: &std::path::Path) {
+    std::fs::create_dir_all(cfg).unwrap();
+    let f = cfg.join("interface.json");
+    if !f.exists() {
+        std::fs::write(f, "{\"collab\": true}\n").unwrap();
+    }
 }

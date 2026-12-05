@@ -174,6 +174,7 @@ impl Viewer {
         if n > 0 {
             self.mark_dirty(writes.iter().map(|&(v, _)| vb_core::BrickCoord::of(v)));
             let op = self.seg.commit(writes);
+            self.surface_rois.seg_painted = Some(std::time::Instant::now());
             self.outbox.push(op);
         }
         let entries = table

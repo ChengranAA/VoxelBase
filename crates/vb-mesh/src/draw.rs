@@ -21,6 +21,13 @@ pub enum Cutaway {
     },
     /// The half where `(p − at)·normal > 0`.
     Plane { at: [f64; 3], normal: [f64; 3] },
+    /// A ball about `at`: its inside taken away, or (`keep_inside`) all
+    /// but its inside.
+    Sphere {
+        at: [f64; 3],
+        radius: f64,
+        keep_inside: bool,
+    },
 }
 
 impl Cutaway {
@@ -34,6 +41,10 @@ impl Cutaway {
             Cutaway::Half { at, away, axis } => side(at, away, (*axis).min(2)),
             Cutaway::Plane { at, normal } => {
                 (0..3).map(|a| (p[a] - at[a]) * normal[a]).sum::<f64>() > 0.0
+            }
+            Cutaway::Sphere { at, radius, keep_inside } => {
+                let d2: f64 = (0..3).map(|a| (p[a] - at[a]).powi(2)).sum();
+                (d2 < radius * radius) != *keep_inside
             }
         }
     }

@@ -219,6 +219,10 @@ pub fn open(
     };
     let window = store.window();
     let mut viewer = Viewer::with_source(store.clone(), window, lab);
+    // An RGB24 file shows its own colours (board I3DOutIn 08).
+    if vb_core::nifti::read_header(path).is_ok_and(|h| h.datatype == vb_core::nifti::DataType::Rgb24) {
+        viewer.colormap = vb_render::Colormap::Rgb;
+    }
     load_label_table(&mut viewer, used.as_deref(), &mut warnings);
     Ok(Opened {
         source: store,
@@ -509,6 +513,28 @@ mod tests {
         assert!(o.labels.is_none());
         assert_eq!(o.warnings.len(), 1);
         assert!(o.warnings[0].contains("+12.0") && !o.warnings[0].contains("does not match"), "{}", o.warnings[0]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_rgb24_file_opens_in_its_own_colours() {
+        let dir = std::env::temp_dir().join(format!("vb-open-rgb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("c.nii");
+        let rgb: Vec<u8> = (0..4 * 4 * 4).flat_map(|i| [i as u8 * 4, 255 - i as u8, 7]).collect();
+        let vol = vb_core::Volume {
+            dims: vb_core::Dims([12, 4, 4]),
+            affine: vb_core::Affine::IDENTITY,
+            data: rgb,
+        };
+        vb_core::nifti::write_volume(&p, &vol).unwrap();
+        let mut b = std::fs::read(&p).unwrap();
+        b[42..44].copy_from_slice(&4i16.to_le_bytes());
+        b[70..72].copy_from_slice(&128i16.to_le_bytes());
+        b[72..74].copy_from_slice(&24i16.to_le_bytes());
+        std::fs::write(&p, b).unwrap();
+        let o = open(Some(&p), None, Some(&dir.join("cache")), |_| {}).unwrap();
+        assert_eq!(o.viewer.colormap, vb_render::Colormap::Rgb);
         std::fs::remove_dir_all(&dir).ok();
     }
 

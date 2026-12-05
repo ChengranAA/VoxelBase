@@ -150,7 +150,7 @@ impl VoxelBase {
     fn depth_region(&self) -> (Region, Option<usize>) {
         let v = &self.viewer;
         for (k, l) in v.overlays.iter().enumerate() {
-            if l.missing || !depth::is_mask(&l.volume) {
+            if l.missing || l.held || !depth::is_mask(&l.volume) {
                 continue;
             }
             if let Some(x) = l.value_at(v.cursor).filter(|x| *x != 0.0) {
@@ -189,7 +189,7 @@ impl VoxelBase {
             .overlays
             .iter()
             .enumerate()
-            .filter(|(k, l)| Some(*k) != roi && !l.missing && !depth::is_mask(&l.volume))
+            .filter(|(k, l)| Some(*k) != roi && !l.missing && !l.held && !depth::is_mask(&l.volume))
             .map(|(_, l)| {
                 (
                     l.name.clone(),

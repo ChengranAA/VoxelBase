@@ -20,10 +20,15 @@ pub(crate) const STRIP_W: f32 = 152.0;
 /// The number after a strip of the card: a column this wide, the number
 /// at its right, so the strip never moves as the number grows.
 pub(crate) const FIGURE_W: f32 = 58.0;
+/// The end of a LEVEL row: `auto` on the first, × on the others.
+const LEVEL_END_W: f32 = 34.0;
 /// The name column of the card's rows.
 pub(crate) const NAME_W: f32 = 62.0;
 
 /// A row of the card: its name on the left, the control after it.
+/// The steps a LEVEL's opacity takes, a click at a time.
+const LEVEL_OPACITY: [f32; 5] = [1.0, 0.7, 0.5, 0.3, 0.15];
+
 pub(crate) fn row(name: &'static str) -> Div {
     div()
         .flex()
@@ -47,6 +52,42 @@ fn seg(id: SharedString, word: &str, on: bool) -> Stateful<Div> {
     } else {
         base.text_color(c(TEXT_4))
             .hover(|s| s.text_color(c(TEXT)).bg(line(0.06)))
+    }
+}
+
+/// [`seg`] for a name that may be long (a layer's file): it fades at the
+/// end of its box and says the whole on hover (names.md F2, F3).
+fn seg_name(id: String, name: String, on: bool) -> Stateful<Div> {
+    let need: ui::Need = {
+        let t = name.clone();
+        std::rc::Rc::new(move |cx| ui::tracked_width(cx, &t, ui::MONO, 10.0, 0.08))
+    };
+    let ground = if on { c(TEXT) } else { c(ui::FROSTED) };
+    let label = ui::faded_tip(
+        format!("{id}-name"),
+        ui::tracked(&name, ui::MONO, 10.0, 0.08).whitespace_nowrap(),
+        need,
+        name.clone(),
+        ground,
+        true,
+    )
+    .min_w_0()
+    .overflow_hidden();
+    let base = ui::probe_button(div(), id.clone())
+        .id(SharedString::from(id))
+        .max_w(px(160.0))
+        .min_w_0()
+        .flex_shrink(1.0)
+        .overflow_hidden()
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(3.0))
+        .cursor_pointer()
+        .child(label);
+    if on {
+        base.bg(c(TEXT)).text_color(c(INK))
+    } else {
+        base.text_color(c(TEXT_4)).hover(|s| s.text_color(c(TEXT)))
     }
 }
 
@@ -275,12 +316,79 @@ impl VoxelBase {
         true
     }
 
+    /// The SURFACE strip: dots from the first shape there is to the last,
+    /// four to a step, the words under their dots.
+    fn surface_strip(&self, stops: &[vb_app::morph::Stop], cx: &mut Context<Self>) -> Div {
+        use vb_app::morph::Stop;
+        const PER: usize = 4;
+        let first = stops[0].at();
+        let last = stops[stops.len() - 1].at();
+        let n = ((last - first).round() as usize) * PER + 1;
+        let at = self.viewer.surface_at();
+        let i_at = (((at - first) * PER as f32).round().max(0.0) as usize).min(n - 1);
+        let strip = self.scrub(
+            Strip {
+                id: "d3-surface".into(),
+                n,
+                at: Some(i_at),
+                mark: None,
+                red: true,
+                after: false,
+                follows: false,
+                dot: 4.0,
+                w: STRIP_W,
+                figure_w: 0.0,
+                edit: None,
+            },
+            String::new(),
+            |_| String::new(),
+            None,
+            move |v, i, twice| {
+                if twice {
+                    v.glide_surface(Stop::Pial, true);
+                } else {
+                    v.finish_surface_glide();
+                    v.set_surface_at(first + i as f32 / PER as f32);
+                }
+            },
+            cx,
+        );
+        let reduced = self.motion.reduced;
+        let mut words = div().relative().w(px(STRIP_W)).h(px(14.0));
+        for &k in stops {
+            let x = ((k.at() - first) * PER as f32 + 0.5) / n as f32 * STRIP_W;
+            let on = (k.at() - at).abs() < 1e-4;
+            words = words.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(x - 22.0))
+                    .w(px(44.0))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        ui::probe_button(div(), format!("d3-fs-{}", k.word().to_lowercase()))
+                            .id(SharedString::from(format!("d3-fs-{}", k.word().to_lowercase())))
+                            .cursor_pointer()
+                            .text_color(c(if on { TEXT } else { TEXT_4 }))
+                            .hover(|s| s.text_color(c(TEXT)))
+                            .child(ui::tracked(k.word(), ui::MONO, 9.0, 0.06))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.viewer.glide_surface(k, reduced);
+                                this.changed(cx);
+                            })),
+                    ),
+            );
+        }
+        div().flex().flex_col().gap(px(3.0)).child(strip).child(words)
+    }
+
     pub(crate) fn view3d_rows(&self, cx: &mut Context<Self>) -> Div {
         let v = &self.viewer;
         let draw = v.draw_3d();
         // SOURCE: what is drawn, only the sources that are open, ⌘ for a
         // second beside it (board Source3D 01 A); under it, how.
-        use vb_app::source3d::{FsColor, FsSurface, Hemi, Source};
+        use vb_app::source3d::{FsColor, Hemi, Source};
         let open = v.sources_open();
         let sources = v.sources_3d();
         let mut source_row = div().flex().items_center().gap(px(2.0));
@@ -310,17 +418,31 @@ impl VoxelBase {
         }
         let fs_rows = sources.has(Source::Fs).then(|| {
             let mut rows = div().flex().flex_col().gap(px(2.0));
-            let have = v.fs_surfaces();
-            if have.len() > 1 {
-                let now = v.fs_surface();
-                let mut r = div().flex().items_center().gap(px(2.0));
-                for k in FsSurface::ALL.into_iter().filter(|k| have.contains(k)) {
-                    r = r.child(
-                        choice(format!("d3-fs-{}", k.word().to_lowercase()), k.word(), now == Some(k))
-                            .on_click(Self::act(cx, move |v| v.set_fs_surface(k))),
-                    );
-                }
-                rows = rows.child(row("SURFACE").child(r));
+            // SURFACE: the five shapes on one dot strip, PIAL to FLAT
+            // (boards I3DFlatmap 03 A, I3DConflicts 1): a dot puts the
+            // surface there (a drag stops anywhere between), a word glides
+            // to it, a double click goes back to PIAL.
+            let stops = v.surface_stops();
+            if stops.len() > 1 {
+                // Its name says on hover where each stop comes from, and
+                // what beside the open surface was not used (board
+                // FsShapes 01 A, 02).
+                let lines = self.surface_tip_lines();
+                let name = div()
+                    .id("d3-surface-name")
+                    .w(px(NAME_W))
+                    .flex_none()
+                    .child(ui::caption("SURFACE"))
+                    .tooltip(move |_, cx| cx.new(|_| ShapesTip(lines.clone())).into());
+                rows = rows.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .min_h(px(26.0))
+                        .child(name)
+                        .child(self.surface_strip(&stops, cx)),
+                );
             }
             if v.fs_hemis() {
                 let now = v.hemi();
@@ -380,54 +502,193 @@ impl VoxelBase {
             .children(fs_rows)
             .children(mesh_files);
         if matches!(draw, Draw::Surface | Draw::Glass) {
-            let level = match (v.level_3d(), v.grid_3d()) {
-                (Some(l), Some(g)) => {
-                    let span = (g.range.1 - g.range.0).max(1e-6);
-                    let frac = ((l - g.range.0) / span).clamp(0.0, 1.0);
-                    let at = (frac * (STRIP - 1) as f32).round() as usize;
-                    let fmt = |l: f32| {
-                        if l.abs() >= 100.0 {
-                            format!("{l:.0}")
-                        } else {
-                            format!("{l:.2}")
+            match v.grid_3d() {
+                Some(_) if draw == Draw::Surface => {
+                    // LEVEL: one row per level, each its own surface (board
+                    // I3DStructures 01 A): swatch (in / out of 3D), strip,
+                    // value; + adds one (at most four).
+                    let levels = v.levels_3d();
+                    let n = levels.len();
+                    for (i, l) in levels.into_iter().enumerate() {
+                        let key = if i == 0 { "LEVEL" } else { "" };
+                        body = body.child(row(key).child(self.level_row(i, l, n, cx)));
+                    }
+                    if n < vb_app::view3d::MAX_LEVELS {
+                        body = body.child(
+                            row("").child(
+                                seg("d3-level-add".into(), self.tr("+ 加一层", "+ ADD LEVEL"), false)
+                                    .on_click(Self::act(cx, |v| {
+                                        v.add_level_3d();
+                                    })),
+                            ),
+                        );
+                    }
+                    // COLOR: the surface takes a layer's own colours, the
+                    // labels', or stays grey (board I3DColorBy 03 A).
+                    {
+                        use vb_app::view3d::ColorBy;
+                        let now = v.color_by_3d();
+                        let mut r = div().min_w_0().flex().flex_wrap().items_center().gap(px(2.0)).child(
+                            seg("d3-colorby-gray".into(), "GRAY", now == Some(ColorBy::Gray))
+                                .on_click(Self::act(cx, |v| v.set_color_by_3d(Some(ColorBy::Gray)))),
+                        );
+                        if v.seg.labels.dims().0.iter().all(|&n| n > 2) {
+                            r = r.child(
+                                seg("d3-colorby-label".into(), "LABEL", now == Some(ColorBy::Label))
+                                    .on_click(Self::act(cx, |v| v.set_color_by_3d(Some(ColorBy::Label)))),
+                            );
                         }
-                    };
-                    let lo = g.range.0;
-                    // A dot puts the level there; a double click goes back
-                    // to the automatic one.
-                    self.scrub(
-                        Strip {
-                            id: "d3-level".into(),
-                            n: STRIP,
-                            at: Some(at),
-                            mark: None,
-                            red: true,
-                            after: false,
-                            follows: false,
-                            dot: 4.0,
-                            w: STRIP_W,
-                            figure_w: FIGURE_W,
-                            edit: None,
-                        },
-                        fmt(l),
-                        move |i| fmt(lo + span * i as f32 / (STRIP - 1) as f32),
-                        None,
-                        |v, i, twice| {
-                            if twice {
-                                v.nudge_level_3d(0);
-                            } else {
-                                v.set_level_3d_frac(i as f32 / (STRIP - 1) as f32);
-                            }
-                        },
-                        cx,
-                    )
-                    .into_any_element()
+                        for (i, l) in v.overlays.iter().enumerate().filter(|(_, l)| !l.missing && !l.held) {
+                            let on = now == Some(ColorBy::Layer(i)) || (now.is_none() && l.visible && i == v.current_overlay);
+                            let name = vb_app::names::short(&l.name);
+                            r = r.child(
+                                seg_name(format!("d3-colorby-layer-{i}"), name, on)
+                                    .on_click(Self::act(cx, move |v| v.set_color_by_3d(Some(ColorBy::Layer(i))))),
+                            );
+                        }
+                        body = body.child(row("COLOR").child(r));
+                    }
+                    // CLEAN: islands left out (board I3DStructures 02 A).
+                    use vb_app::volume3d::Clean;
+                    let now = v.clean_3d();
+                    let mut r = div().flex().items_center().gap(px(2.0));
+                    for (k, c) in [Clean::Off, Clean::Min(200), Clean::Largest].into_iter().enumerate() {
+                        let on = std::mem::discriminant(&now) == std::mem::discriminant(&c);
+                        r = r.child(
+                            seg(format!("d3-clean-{k}").into(), c.word(), on).on_click(Self::act(cx, move |v| {
+                                if !(on && matches!(c, Clean::Min(_))) {
+                                    v.set_clean_3d(c);
+                                }
+                            })),
+                        );
+                    }
+                    body = body.child(row("CLEAN").child(r));
+                    if let Clean::Min(min) = now {
+                        body = body.child(row("").child(self.clean_strip(min, cx)));
+                    }
                 }
-                _ => ui::waiting_dots(5, 4.0, 3.0, true).into_any_element(),
-            };
-            body = body.child(row("LEVEL").child(level));
+                Some(g) => {
+                    // COLOR: GLASS in grey or along a colour map, the
+                    // ones the maps page offers (board I3DColorBy 04 B).
+                    {
+                        let now = v.glass_map_3d();
+                        let mut r = div().flex().flex_wrap().items_center().gap(px(2.0)).child(
+                            seg("d3-glass-gray".into(), "GRAY", now.is_none())
+                                .on_click(Self::act(cx, |v| v.set_glass_map_3d(None))),
+                        );
+                        let mut maps = vec![vb_render::OverlayMap::Inferno, vb_render::OverlayMap::Viridis];
+                        if let Some(m) = now.filter(|m| !maps.contains(m)) {
+                            maps.push(m);
+                        }
+                        for m in maps {
+                            r = r.child(
+                                seg(format!("d3-glass-map-{}", m.name().to_lowercase()).into(), &m.name(), now == Some(m))
+                                    .on_click(Self::act(cx, move |v| v.set_glass_map_3d(Some(m)))),
+                            );
+                        }
+                        body = body.child(row("COLOR").child(r));
+                    }
+                    // GLASS: FROM (clear below) and TO (full above), board
+                    // I3DColorBy 04 B; a double click goes back to the
+                    // ramp about the level.
+                    let (lo, span) = (g.range.0, (g.range.1 - g.range.0).max(1e-6));
+                    let (a, b) = v.glass_ramp_3d().unwrap_or((lo, lo + span));
+                    let fmt = |l: f32| if l.abs() >= 100.0 { format!("{l:.0}") } else { format!("{l:.2}") };
+                    for (key, to, value) in [("FROM", false, a), ("TO", true, b)] {
+                        let at = (((value - lo) / span).clamp(0.0, 1.0) * (STRIP - 1) as f32).round() as usize;
+                        let strip = self.scrub(
+                            Strip {
+                                id: format!("d3-glass-{}", key.to_lowercase()).into(),
+                                n: STRIP,
+                                at: Some(at),
+                                mark: None,
+                                red: true,
+                                after: to,
+                                follows: !v.glass_set_3d(),
+                                dot: 4.0,
+                                w: STRIP_W,
+                                figure_w: FIGURE_W,
+                                edit: None,
+                            },
+                            fmt(value),
+                            move |k| fmt(lo + span * k as f32 / (STRIP - 1) as f32),
+                            None,
+                            move |v, k, twice| {
+                                v.set_glass_3d(to, (!twice).then_some(k as f32 / (STRIP - 1) as f32));
+                            },
+                            cx,
+                        );
+                        body = body.child(row(key).child(strip));
+                    }
+                }
+                None => {
+                    body = body.child(row("LEVEL").child(ui::waiting_dots(5, 4.0, 3.0, true)));
+                }
+            }
+        }
+        // FLAT is a map, not a scene: no knife, no light (board
+        // I3DConflicts 3).
+        if v.on_flat() {
+            return body;
         }
         body = body.child(row("CUT").child(cuts));
+        if v.cut_3d() == Cut::Sphere {
+            // A ball about the crosshair (board I3DCutLook 05 A): its
+            // radius on a log strip, which side stays.
+            let (radius, inside) = v.sphere_3d();
+            let to_mm = |k: usize| 2.0 * 60f64.powf(k as f64 / (STRIP - 1) as f64);
+            let at = ((radius / 2.0).ln() / 60f64.ln() * (STRIP - 1) as f64).round().clamp(0.0, (STRIP - 1) as f64) as usize;
+            let strip = self.scrub(
+                Strip {
+                    id: "d3-sphere-radius".into(),
+                    n: STRIP,
+                    at: Some(at),
+                    mark: None,
+                    red: false,
+                    after: false,
+                    follows: false,
+                    dot: 4.0,
+                    w: STRIP_W,
+                    figure_w: FIGURE_W,
+                    edit: None,
+                },
+                format!("{radius:.0}"),
+                move |k| format!("{:.0}", to_mm(k)),
+                Some("MM"),
+                move |v, k, twice| v.set_sphere_radius_3d(if twice { 32.0 } else { to_mm(k) }),
+                cx,
+            );
+            let mut keep = div().flex().items_center().gap(px(2.0));
+            for (word, i) in [("OUTSIDE", false), ("INSIDE", true)] {
+                keep = keep.child(
+                    seg(format!("d3-keep-{}", word.to_lowercase()).into(), word, inside == i)
+                        .on_click(Self::act(cx, move |v| v.set_sphere_inside_3d(i))),
+                );
+            }
+            body = body.child(row("RADIUS").child(strip)).child(row("KEEP").child(keep));
+        }
+        // BY: only what lies in a label (board I3DCutLook 05 B; the 2D
+        // "cut by" word, I3DConflicts 23): ALL or the label in hand.
+        if draw != Draw::Seg && !v.mesh_only && v.seg.labels.dims().0.iter().all(|&n| n > 2) {
+            let by = v.by_3d();
+            let label = v.edit.label;
+            let name = if label == 0 { String::new() } else { v.label_name(label) };
+            let mut r = div().flex().items_center().gap(px(2.0)).child(
+                seg("d3-by-all".into(), self.tr("全部", "ALL"), by.is_none())
+                    .on_click(Self::act(cx, |v| v.set_by_3d(None))),
+            );
+            if let Some(l) = by.filter(|&l| l != label) {
+                let n = v.label_name(l);
+                r = r.child(seg("d3-by-held".into(), &n, true).on_click(Self::act(cx, |_| {})));
+            }
+            if label != 0 {
+                r = r.child(
+                    seg("d3-by-label".into(), &name, by == Some(label))
+                        .on_click(Self::act(cx, move |v| v.set_by_3d(Some(label)))),
+                );
+            }
+            body = body.child(row(self.tr("由", "BY")).child(r));
+        }
         if v.cut_3d() == Cut::Plane {
             // The knife on its own (VIEW: set from the camera, tilted by
             // its ring) or along a slice (board Look3D 06 A + B).
@@ -465,10 +726,214 @@ impl VoxelBase {
             )
             .child(row("SOFT").child(self.light_amount(true, cx)))
             .child(row("GLOSS").child(self.light_amount(false, cx)));
+        // LOOK: lit, outlined or a halftone (board I3DCutLook 06 A + B).
+        {
+            use vb_app::look3d::Look;
+            let now = v.solo().look;
+            let mut r = div().flex().items_center().gap(px(2.0));
+            for k in Look::ALL {
+                r = r.child(
+                    seg(format!("d3-look-{}", k.word().to_lowercase()).into(), k.word(), now == k)
+                        .on_click(Self::act(cx, move |v| v.set_look_3d(k))),
+                );
+            }
+            body = body.child(row("LOOK").child(r));
+        }
         if draw == Draw::Seg {
             body = body.child(row("OPACITY").child(self.opacity_control(cx)));
         }
         body
+    }
+
+    /// Write what 3D shows as meshes beside where edits go (board
+    /// I3DOutIn 07 A; formats rule 6, a secondary action: ⌘K).
+    /// The volume 3D draws from the image, as OpenVDB beside the save
+    /// (board I3DOutIn 07 B).
+    pub(crate) fn export_vdb(&mut self, cx: &mut Context<Self>) {
+        let Some((dims, affine, data)) = self.viewer.volume_for_vdb() else {
+            let text = self.tr("没有影像体积可以导出。", "No image volume to export.").to_string();
+            self.show_toast(text, false, cx);
+            return;
+        };
+        let dir = self.save_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let name = self.image_path.as_deref().map(vb_app::source3d::file_name).unwrap_or_else(|| "voxelbase".into());
+        let target = vb_app::files::fresh_beside(&dir.join(format!("{}_3d.vdb", vb_app::names::stem(&name))));
+        let (text, ok) = match vb_app::vdb::write(&target, "density", dims, &affine, &data) {
+            Ok(()) => (format!("{} · {}", self.tr("已导出", "Exported"), vb_app::source3d::file_name(&target)), true),
+            Err(e) => (e, false),
+        };
+        self.show_toast(text, ok, cx);
+    }
+
+    pub(crate) fn export_mesh(&mut self, format: vb_app::mesh_export::MeshFormat, cx: &mut Context<Self>) {
+        let parts = self.viewer.parts_3d();
+        let (dir, stem) = if self.viewer.mesh_only {
+            let p = self.viewer.meshes.first().map(|m| m.path.clone()).unwrap_or_default();
+            (p.parent().map(std::path::Path::to_path_buf).unwrap_or_default(), vb_app::source3d::file_name(&p))
+        } else {
+            let dir = self.save_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+            let name = self
+                .image_path
+                .as_deref()
+                .map(vb_app::source3d::file_name)
+                .unwrap_or_else(|| "voxelbase".into());
+            (dir, vb_app::names::stem(&name).to_string())
+        };
+        let target = vb_app::files::fresh_beside(&dir.join(format!("{stem}_3d.{}", format.extension())));
+        let (text, ok) = match vb_app::mesh_export::write(&parts, format, &target) {
+            Ok(files) => {
+                let shown = files.first().map(|p| vb_app::source3d::file_name(p)).unwrap_or_default();
+                let more = if files.len() > 1 { format!(" +{}", files.len() - 1) } else { String::new() };
+                (format!("{} · {shown}{more}", self.tr("已导出", "Exported")), true)
+            }
+            Err(e) => (e, false),
+        };
+        self.show_toast(text, ok, cx);
+    }
+
+    /// One LEVEL: its swatch (a click takes it in or out of 3D; only with
+    /// more than one), its strip (a double click: the first back to the
+    /// automatic value, another taken away).
+    fn level_row(&self, i: usize, l: vb_app::view3d::Level3d, n: usize, cx: &mut Context<Self>) -> Div {
+        let Some(g) = self.viewer.grid_3d() else {
+            return div();
+        };
+        let (lo, span) = (g.range.0, (g.range.1 - g.range.0).max(1e-6));
+        let frac = ((l.level - lo) / span).clamp(0.0, 1.0);
+        let at = (frac * (STRIP - 1) as f32).round() as usize;
+        let fmt = |l: f32| if l.abs() >= 100.0 { format!("{l:.0}") } else { format!("{l:.2}") };
+        let strip = self.scrub(
+            Strip {
+                id: format!("d3-level-{i}").replace("d3-level-0", "d3-level").into(),
+                n: STRIP,
+                at: Some(at),
+                mark: None,
+                red: true,
+                after: false,
+                follows: false,
+                dot: 4.0,
+                w: STRIP_W - if n > 1 { 54.0 } else { 0.0 } - LEVEL_END_W,
+                figure_w: FIGURE_W,
+                edit: None,
+            },
+            fmt(l.level),
+            move |k| fmt(lo + span * k as f32 / (STRIP - 1) as f32),
+            None,
+            move |v, k, twice| match (twice, i) {
+                (true, 0) => v.nudge_level_3d(0),
+                (true, _) => v.remove_level_3d(i),
+                (false, _) => v.set_level_3d_at(i, k as f32 / (STRIP - 1) as f32),
+            },
+            cx,
+        );
+        let [r, gg, b] = l.color;
+        let rgb = (u32::from(r) << 16) | (u32::from(gg) << 8) | u32::from(b);
+        let pct = format!("{:.0}%", l.opacity * 100.0);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .when(n > 1, |d| {
+                d.child(
+                    ui::hit(SharedId(format!("d3-level-swatch-{i}")))
+                        .size(px(12.0))
+                        .flex_none()
+                        .rounded(px(3.0))
+                        .cursor_pointer()
+                        .when(l.shown, |d| d.bg(c(rgb)))
+                        .when(!l.shown, |d| d.border_1().border_color(c(rgb)))
+                        .tooltip({
+                            let tip = format!("{} · {pct}", self.tr("进出 3D", "In / out of 3D"));
+                            move |_, cx| cx.new(|_| ui::Tip(tip.clone().into(), "".into())).into()
+                        })
+                        .on_click(Self::act(cx, move |v| v.toggle_level_3d(i))),
+                )
+            })
+            .child(strip)
+            .when(n > 1, |d| {
+                // Opacity as a figure: a click steps it down, 100 → 15
+                // and round again (board I3DStructures 01 A: “30%”).
+                let next = LEVEL_OPACITY
+                    .iter()
+                    .copied()
+                    .find(|&o| o < l.opacity - 0.01)
+                    .unwrap_or(LEVEL_OPACITY[0]);
+                d.child(
+                    ui::hit(SharedId(format!("d3-level-opacity-{i}")))
+                        .w(px(30.0))
+                        .flex_none()
+                        .cursor_pointer()
+                        .child(ui::caption(pct))
+                        .on_click(Self::act(cx, move |v| v.set_level_opacity_3d(i, next))),
+                )
+            })
+            // Its end: the first level back to its own value when moved
+            // (as WINDOW's auto), any other taken away (×).
+            .child({
+                let slot = div().w(px(LEVEL_END_W)).flex_none().flex().justify_end();
+                if i == 0 && !self.viewer.level_3d_auto() {
+                    let tip = self.tr("回到自动的值", "Back to the automatic value");
+                    slot.child(
+                        ui::hit("d3-level-auto")
+                            .px(px(4.0))
+                            .cursor_pointer()
+                            .border_b_1()
+                            .border_color(c(TEXT))
+                            .child(ui::mono("auto", 9.0).text_color(c(TEXT)))
+                            .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.into(), "".into())).into())
+                            .on_click(Self::act(cx, |v| v.nudge_level_3d(0))),
+                    )
+                } else if i > 0 {
+                    let tip = self.tr("去掉这一层", "Remove this level");
+                    slot.child(
+                        ui::hit(SharedId(format!("d3-level-remove-{i}")))
+                            .size(px(20.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(3.0))
+                            .cursor_pointer()
+                            .text_color(c(TEXT_4))
+                            .hover(|s| s.bg(line(0.10)).text_color(c(TEXT)))
+                            .child(ui::mono("×", 12.0))
+                            .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.into(), "".into())).into())
+                            .on_click(Self::act(cx, move |v| v.remove_level_3d(i))),
+                    )
+                } else {
+                    slot
+                }
+            })
+    }
+
+    /// CLEAN MIN: islands under this many voxels are not drawn, 10 to 10⁵
+    /// on a log strip.
+    fn clean_strip(&self, min: u32, cx: &mut Context<Self>) -> AnyElement {
+        let to_n = |k: usize| 10f64.powf(1.0 + 4.0 * k as f64 / (STRIP - 1) as f64).round() as u32;
+        let at = (((f64::from(min.max(10))).log10() - 1.0) / 4.0 * (STRIP - 1) as f64).round().clamp(0.0, (STRIP - 1) as f64) as usize;
+        self.scrub(
+            Strip {
+                id: "d3-clean-min".into(),
+                n: STRIP,
+                at: Some(at),
+                mark: None,
+                red: true,
+                after: false,
+                follows: false,
+                dot: 4.0,
+                w: STRIP_W,
+                figure_w: FIGURE_W,
+                edit: None,
+            },
+            format!("{min}"),
+            move |k| format!("{}", to_n(k)),
+            Some("VOX"),
+            move |v, k, twice| {
+                let n = if twice { 200 } else { to_n(k) };
+                v.set_clean_3d(vb_app::volume3d::Clean::Min(n));
+            },
+            cx,
+        )
+        .into_any_element()
     }
 
     /// DEPTH: the crosshair (and the knife) along the knife's normal. The
@@ -726,6 +1191,23 @@ impl VoxelBase {
             .text_color(c(if open { TEXT } else { TEXT_4 }))
             .hover(|s| s.text_color(c(TEXT)).bg(line(0.08)))
             .child(ui::mono(word, 10.0))
+            // What 3D draws from the image is a coarser grid than the
+            // slices (board I3DOutIn 08): said on hover.
+            // FLAT: where the map comes from (board FsShapes 03 A).
+            .when_some(self.flat_tip(), |d, text| {
+                d.tooltip(move |_, cx| cx.new(|_| FlatTip(text.clone(), word)).into())
+            })
+            .when_some(
+                self.viewer
+                    .grid_3d()
+                    .filter(|_| !self.viewer.on_flat())
+                    .filter(|_| self.viewer.draw_3d().from_image())
+                    .map(|g| g.dims.0),
+                |d, [x, y, z]| {
+                    let tip = format!("3D · {x}×{y}×{z} {}", self.tr("网格", "grid"));
+                    d.tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone().into(), "".into())).into())
+                },
+            )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                 let p = ev.position();
@@ -799,5 +1281,310 @@ impl VoxelBase {
                 )
                 .child(div().absolute().left(px(x)).top(px(y)).child(list)),
         )
+    }
+
+    /// ⋯ on the 3D strip: exports that do not earn a place of their own
+    /// (board I3DOutIn 07 A, format rule 6).
+    pub(crate) fn view3d_more(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let open = self.export_3d_menu.is_some();
+        ui::hit("d3-more")
+            .flex_none()
+            .h(px(16.0))
+            .px(px(4.0))
+            .flex()
+            .items_center()
+            .rounded(px(3.0))
+            .cursor_pointer()
+            .text_color(c(if open { TEXT } else { TEXT_4 }))
+            .hover(|s| s.text_color(c(TEXT)).bg(line(0.08)))
+            .child(ui::mono("⋯", 12.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                let p = ev.position();
+                this.export_3d_menu = if this.export_3d_menu.is_some() {
+                    None
+                } else {
+                    Some((f32::from(p.x) - 12.0, f32::from(p.y) + 12.0))
+                };
+                cx.notify();
+            }))
+    }
+
+    /// The shapes side by side: each tile's word at its top left (the
+    /// SURFACE strip's words).
+    pub(crate) fn shape_captions(&self, layout: &vb_app::Layout) -> Vec<AnyElement> {
+        let k = self.scale as f32;
+        let lp = |v: u32| px(v as f32 / k);
+        self.viewer
+            .shape_tiles(layout.surface)
+            .into_iter()
+            .map(|(stop, r)| {
+                div()
+                    .absolute()
+                    .left(lp(r.x) + px(8.0))
+                    .top(lp(r.y) + px(6.0))
+                    .child(ui::caption(stop.word()))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// The list under the 3D strip's ⋯: the surfaces as GLB, OBJ or STL.
+    pub(crate) fn export_3d_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        use vb_app::mesh_export::MeshFormat;
+        let at = self.export_3d_menu?;
+        const W: f32 = 190.0;
+        let mut list = ui::probe(ui::glass(8.0), ui::Probe::Float, "export-3d-menu")
+            .id("export-3d-menu")
+            .occlude()
+            .w(px(W))
+            .p(px(4.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let entries = [
+            (MeshFormat::Glb, "glb"),
+            (MeshFormat::Obj, "obj"),
+            (MeshFormat::Stl, "stl"),
+        ];
+        // The shapes of the surface side by side (board I3DConflicts 16):
+        // only with FreeSurfer surfaces of more than one shape.
+        if self.viewer.sources_3d().has(vb_app::source3d::Source::Fs) && self.viewer.surface_stops().len() > 1 {
+            let on = self.viewer.shapes_side_3d();
+            list = list.child(
+                ui::hit("d3-shapes-side")
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(line(0.08)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.0))
+                            .text_color(c(TEXT_2))
+                            .child(if on {
+                                self.tr("回到一个形态", "One shape again")
+                            } else {
+                                self.tr("各形态并排", "Shapes side by side")
+                            }),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.export_3d_menu = None;
+                        this.viewer.set_shapes_side_3d(!on);
+                        this.changed(cx);
+                    })),
+            );
+        }
+        for (format, key) in entries {
+            list = list.child(
+                ui::hit(SharedString::from(format!("d3-export-{key}")))
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(line(0.08)))
+                    .child(div().flex_1().text_size(px(12.0)).text_color(c(TEXT_2)).child(self.tr("导出表面", "Export surfaces")))
+                    .child(ui::mono(key.to_uppercase(), 10.0).text_color(c(TEXT_4)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.export_3d_menu = None;
+                        this.export_mesh(format, cx);
+                    })),
+            );
+        }
+        // The volume, when 3D draws one from the image.
+        if self.viewer.grid_3d().is_some() && !self.viewer.mesh_only {
+            list = list.child(
+                ui::hit("d3-export-vdb")
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(line(0.08)))
+                    .child(div().flex_1().text_size(px(12.0)).text_color(c(TEXT_2)).child(self.tr("导出体积", "Export volume")))
+                    .child(ui::mono("VDB", 10.0).text_color(c(TEXT_4)))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.export_3d_menu = None;
+                        this.export_vdb(cx);
+                    })),
+            );
+        }
+        let scale = self.scale as f32;
+        let (win_w, win_h) = (self.frame_size.0 as f32 / scale, self.frame_size.1 as f32 / scale);
+        let x = at.0.min(win_w - W - 8.0).max(8.0);
+        let y = at.1.min(win_h - 5.0 * 30.0 - 16.0).max(8.0);
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(
+                    div()
+                        .id("export-3d-dismiss")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.export_3d_menu = None;
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(div().absolute().left(px(x)).top(px(y)).child(list)),
+        )
+    }
+}
+
+/// The FLAT title's hover: where the map comes from, over the word.
+pub(crate) struct FlatTip(pub String, pub &'static str);
+
+impl gpui::Render for FlatTip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        ui::probe(div(), ui::Probe::Tip, "tip")
+            .w(px(280.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .rounded(px(4.0))
+            .bg(c(TEXT))
+            .text_color(c(INK))
+            .child(div().text_size(px(12.0)).line_height(px(16.0)).child(ui::prose(&self.0)))
+            .child(ui::mono(self.1, 9.0).opacity(0.6))
+    }
+}
+
+/// The SURFACE row's hover: a key and a file or a sentence per line.
+pub(crate) struct ShapesTip(pub Vec<(String, String)>);
+
+impl gpui::Render for ShapesTip {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        ui::probe(div(), ui::Probe::Tip, "tip")
+            .w(px(300.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .rounded(px(4.0))
+            .bg(c(TEXT))
+            .text_color(c(INK))
+            .children(self.0.iter().map(|(k, v)| {
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(ui::mono(k.clone(), 9.0).w(px(64.0)).flex_none().opacity(0.6))
+                    .child(ui::breakable(v).font_family(ui::MONO).text_size(px(10.0)).min_w_0())
+            }))
+    }
+}
+
+impl VoxelBase {
+    /// On FLAT, where the map comes from, per drawn hemisphere (the 3D
+    /// title's hover, board FsShapes 03 A).
+    pub(crate) fn flat_tip(&self) -> Option<String> {
+        use vb_app::morph::ShapeNote;
+        use vb_app::source3d::Hemi;
+        if !self.viewer.on_flat() {
+            return None;
+        }
+        let notes = self.viewer.surface_notes();
+        let both = notes.iter().any(|(h, _)| *h != notes[0].0);
+        let file = |p: &std::path::Path| vb_app::source3d::file_name(p);
+        let mut parts = Vec::new();
+        for (h, n) in &notes {
+            let text = match n {
+                ShapeNote::Patch(p) => self.tr("FreeSurfer 剪好的 patch：{f}。", "A FreeSurfer patch: {f}.").replace("{f}", &file(p)),
+                ShapeNote::Projected(p) => {
+                    let mut t = self
+                        .tr(
+                            "{f} 的等面积投影，以外侧为中心：内侧被拉开，面积不变。",
+                            "The equal-area projection of {f} about the lateral side: the medial side is stretched, areas are kept.",
+                        )
+                        .replace("{f}", &file(p));
+                    if !notes.iter().any(|(x, m)| x == h && matches!(m, ShapeNote::PatchOff { .. })) {
+                        t.push(' ');
+                        t.push_str(self.tr("旁边没有 patch。", "No patch beside it."));
+                    }
+                    t
+                }
+                ShapeNote::PatchOff { path, read } => if *read {
+                    self.tr("{f} 的顶点不在这张皮上，没用。", "{f} is not on this surface: not used.")
+                } else {
+                    self.tr("{f} 读不了，没用。", "{f} could not be read: not used.")
+                }
+                .replace("{f}", &file(path)),
+                _ => continue,
+            };
+            parts.push(if both {
+                format!("{}: {text}", if *h == Hemi::Rh { "RH" } else { "LH" })
+            } else {
+                text
+            });
+        }
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+
+    /// The SURFACE hover's lines (board FsShapes 01 A, 02, 03).
+    pub(crate) fn surface_tip_lines(&self) -> Vec<(String, String)> {
+        use vb_app::morph::ShapeNote;
+        use vb_app::source3d::Hemi;
+        let notes = self.viewer.surface_notes();
+        let both = notes.iter().any(|(h, _)| *h != notes[0].0);
+        let hemi = |h: Hemi| match h {
+            Hemi::Rh => "RH",
+            _ => "LH",
+        };
+        let key = |h: Hemi, word: &str| if both { format!("{} · {word}", hemi(h)) } else { word.to_string() };
+        let file = |p: &std::path::Path| vb_app::source3d::file_name(p);
+        notes
+            .iter()
+            .map(|(h, n)| match n {
+                ShapeNote::Open(stop, p) => (key(*h, stop.word()), format!("{} · {}", file(p), self.tr("打开的", "open"))),
+                ShapeNote::Beside(stop, p) => (key(*h, stop.word()), file(p)),
+                ShapeNote::Patch(p) => (key(*h, "FLAT"), format!("PATCH · {}", file(p))),
+                ShapeNote::Projected(p) => (
+                    key(*h, "FLAT"),
+                    self.tr("{f} 的等面积投影", "equal-area projection of {f}").replace("{f}", &file(p)),
+                ),
+                ShapeNote::Differs { path, counts, want } => (
+                    key(*h, "—"),
+                    match counts {
+                        Some((v, f)) if *v != want.0 => self
+                            .tr("{f} 顶点数不同（{a} ≠ {b}），没用", "{f}: other vertices ({a} ≠ {b}), not used")
+                            .replace("{a}", &v.to_string())
+                            .replace("{b}", &want.0.to_string()),
+                        Some((_, f)) => self
+                            .tr("{f} 面数不同（{a} ≠ {b}），没用", "{f}: other faces ({a} ≠ {b}), not used")
+                            .replace("{a}", &f.to_string())
+                            .replace("{b}", &want.1.to_string()),
+                        None => self.tr("{f} 读不了，没用", "{f}: unreadable, not used").to_string(),
+                    }
+                    .replace("{f}", &file(path)),
+                ),
+                ShapeNote::PatchOff { path, read } => (
+                    key(*h, "—"),
+                    if *read {
+                        self.tr("{f} 的顶点不在这张皮上，FLAT 用投影", "{f}: not on this surface, FLAT is projected")
+                    } else {
+                        self.tr("{f} 读不了，FLAT 用投影", "{f}: unreadable, FLAT is projected")
+                    }
+                    .replace("{f}", &file(path)),
+                ),
+            })
+            .collect()
     }
 }

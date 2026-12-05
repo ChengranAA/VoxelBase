@@ -4,11 +4,12 @@ description = "VoxelBase viewer: UI-independent viewer state plus the GPUI shell
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 default = ["gui"]
 # The GPUI shell. Disable to test the viewer logic without building GPUI.
-gui = ["dep:gpui", "dep:image", "dep:env_logger", "dep:log", "dep:x11rb", "dep:windows-sys", "dep:raw-window-handle", "dep:objc2", "dep:core-graphics"]
+gui = ["dep:gpui", "dep:gpui_platform", "dep:image", "dep:env_logger", "dep:log", "dep:x11rb", "dep:windows-sys", "dep:raw-window-handle", "dep:objc2", "dep:core-graphics"]
 
 [dependencies]
 vb-core.workspace = true
@@ -30,7 +31,10 @@ vb-seg = { path = "../vb-seg" }
 vb-store = { path = "../vb-store" }
 vb-sync = { path = "../vb-sync" }
 vb-layers = { path = "../vb-layers" }
-gpui = { version = "0.2.2", optional = true }
+# GPUI from Zed's repository (crates.io lags far behind), pinned to one
+# commit; move the pin forward deliberately (HANDOFF).
+gpui = { git = "https://github.com/zed-industries/zed", rev = "bbe809954bc3af6cd90af1c115025d1d57c03568", optional = true }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "bbe809954bc3af6cd90af1c115025d1d57c03568", optional = true, features = ["font-kit", "x11", "wayland"] }
 image = { version = "0.25", default-features = false, optional = true }
 env_logger = { version = "0.11", optional = true }
 log = { version = "0.4", optional = true }

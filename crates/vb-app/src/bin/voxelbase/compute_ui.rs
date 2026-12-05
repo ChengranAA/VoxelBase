@@ -1193,6 +1193,7 @@ impl VoxelBase {
             offset: gpui::point(px(0.0), px(0.0)),
             blur_radius: px(blur),
             spread_radius: px(0.0),
+            inset: false,
         };
         // Five dots down the middle of the left edge, lit together under
         // the pointer, as the column's own handle is; a click puts the

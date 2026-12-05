@@ -56,13 +56,75 @@ impl VertexMap {
     }
 }
 
-/// A region of a surface (FreeSurfer `.label`): drawn as its outline.
+/// A region of a surface (FreeSurfer `.label`): drawn as its outline,
+/// a dotted line in its own colour (board I3DConflicts 13–14).
 #[derive(Debug, Clone)]
 pub struct Roi {
     pub name: String,
     pub inside: Vec<bool>,
     pub edge: Vec<bool>,
     pub visible: bool,
+    pub color: [u8; 3],
+    /// Where it was read from or last written (None: drawn, never saved).
+    pub path: Option<PathBuf>,
+    /// Changed since it was read or written.
+    pub dirty: bool,
+    /// Slices draw it as the cortical ribbon between white and pial
+    /// (FILL) or on the surface's line (LINE), board I3DConflicts 18.
+    pub fill: bool,
+}
+
+/// ROI colours, away from the statistics' red–yellow and blue (board
+/// I3DConflicts 14): greens and purples first.
+pub const ROI_COLORS: [[u8; 3]; 6] = [
+    [0x5B, 0xC8, 0x73],
+    [0xB0, 0x7C, 0xE8],
+    [0x3F, 0xC1, 0xB0],
+    [0xE0, 0x7C, 0xC8],
+    [0x9A, 0xD0, 0x4A],
+    [0x8A, 0x8C, 0xF0],
+];
+
+impl Roi {
+    /// A region over `inside`, its outline from the triangles.
+    pub fn new(name: String, inside: Vec<bool>, indices: &[u32], color: [u8; 3]) -> Roi {
+        let mut r = Roi {
+            name,
+            edge: Vec::new(),
+            inside,
+            visible: true,
+            color,
+            path: None,
+            dirty: false,
+            fill: true,
+        };
+        r.outline(indices);
+        r
+    }
+
+    /// Work out the outline again: inside vertices with a neighbour
+    /// outside.
+    pub fn outline(&mut self, indices: &[u32]) {
+        let n = self.inside.len();
+        let mut edge = vec![false; n];
+        for t in indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| i as usize);
+            if a >= n || b >= n || c >= n {
+                continue;
+            }
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                if self.inside[p] != self.inside[q] {
+                    edge[if self.inside[p] { p } else { q }] = true;
+                }
+            }
+        }
+        self.edge = edge;
+    }
+
+    /// Vertices inside.
+    pub fn count(&self) -> usize {
+        self.inside.iter().filter(|x| **x).count()
+    }
 }
 
 /// A per-vertex annotation: a colour per vertex.
@@ -556,26 +618,14 @@ impl MeshLayer {
             }
             inside[v] = true;
         }
-        // The outline: inside vertices with a neighbour outside.
-        let mut edge = vec![false; n];
-        for t in self.chunk.indices.as_chunks::<3>().0 {
-            let [a, b, c] = t.map(|i| i as usize);
-            for (p, q) in [(a, b), (b, c), (c, a)] {
-                if inside[p] != inside[q] {
-                    edge[if inside[p] { p } else { q }] = true;
-                }
-            }
-        }
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().to_string());
         self.rois.retain(|r| r.name != name);
-        self.rois.push(Roi {
-            name,
-            inside,
-            edge,
-            visible: true,
-        });
+        let color = ROI_COLORS[self.rois.len() % ROI_COLORS.len()];
+        let mut roi = Roi::new(name, inside, &self.chunk.indices, color);
+        roi.path = Some(path.to_path_buf());
+        self.rois.push(roi);
         Ok(())
     }
 
@@ -632,17 +682,75 @@ impl MeshLayer {
         Ok(())
     }
 
+    /// Positions as read from the file (tkReg mm for FreeSurfer).
+    pub fn raw_positions(&self) -> &[[f32; 3]] {
+        &self.raw
+    }
+
     /// Number of vertices (maps must match it).
     pub fn vertices(&self) -> usize {
         self.chunk.positions.len()
     }
 
-    /// Vertex colour for the 3D view: a region's outline white; else the
-    /// top statistic that passes its threshold; else the colouring below.
+    /// Vertex colour for the 3D view: a region's outline in its colour;
+    /// else the top statistic that passes its threshold; else the
+    /// colouring below.
     pub fn vertex_color(&self, i: usize) -> [u8; 3] {
-        if self.rois.iter().any(|r| r.visible && r.edge[i]) {
-            return [0xF4, 0xF4, 0xF4];
+        if let Some(r) = self.rois.iter().rev().find(|r| r.visible && r.edge.get(i) == Some(&true)) {
+            return r.color;
         }
+        self.data_color(i)
+    }
+
+    /// The statistic over the colouring, without the regions.
+    /// A cheap fingerprint of everything its colours come from (maps,
+    /// statistics, regions, parcellation, projection, its colour): the
+    /// 3D frame and its kept colours change with it, whatever loaded or
+    /// changed them.
+    pub fn colour_sig(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        // A vector by where it is, its length and a sample of it.
+        fn vec_sig<T: Copy>(h: &mut impl Hasher, v: &[T], bits: impl Fn(T) -> u64) {
+            h.write_usize(v.as_ptr() as usize);
+            h.write_usize(v.len());
+            let step = (v.len() / 61).max(1);
+            for x in v.iter().step_by(step) {
+                h.write_u64(bits(*x));
+            }
+        }
+        let map = |h: &mut std::collections::hash_map::DefaultHasher, m: &VertexMap| {
+            m.name.hash(h);
+            vec_sig(h, &m.values, |x: f32| u64::from(x.to_bits()));
+            (m.frame, m.visible, m.threshold.to_bits(), m.peak.to_bits()).hash(h);
+        };
+        self.color.hash(&mut h);
+        self.stats_shown.hash(&mut h);
+        if let Some(m) = &self.map {
+            map(&mut h, m);
+        }
+        self.stats.len().hash(&mut h);
+        for m in &self.stats {
+            map(&mut h, m);
+        }
+        self.rois.len().hash(&mut h);
+        for r in &self.rois {
+            (r.visible, r.color, r.fill).hash(&mut h);
+            // Painted in place: the whole edge (bits, cheap).
+            r.edge.hash(&mut h);
+            r.inside.hash(&mut h);
+        }
+        if let Some(a) = &self.annotation {
+            a.name.hash(&mut h);
+            vec_sig(&mut h, &a.colors, |c: [u8; 3]| u64::from(u32::from_le_bytes([c[0], c[1], c[2], 0])));
+        }
+        if let Some(p) = &self.projection {
+            vec_sig(&mut h, p, |c: Option<[u8; 3]>| c.map_or(1 << 40, |c| u64::from(u32::from_le_bytes([c[0], c[1], c[2], 0]))));
+        }
+        h.finish()
+    }
+
+    pub fn data_color(&self, i: usize) -> [u8; 3] {
         for s in self.stats.iter().rev().filter(|s| s.visible && self.stats_shown) {
             let v = s.values.get(i).copied().unwrap_or(f32::NAN);
             if v.is_finite() && v.abs() >= s.threshold && s.threshold > 0.0 {
@@ -732,18 +840,28 @@ pub fn map_groups(meshes: &[MeshLayer]) -> Vec<MapGroup> {
             } else {
                 m.stats.iter().map(|s| (s.name.clone(), s.visible)).collect()
             };
+            // A region belongs to its hemisphere, not to one of its
+            // shapes (board I3DConflicts 6): → lh.
+            let hemi = crate::source3d::fs_kind(&m.file_name()).map(|(h, _)| {
+                if h == crate::source3d::Hemi::Rh { "rh" } else { "lh" }
+            });
             for (j, (name, visible)) in names.into_iter().enumerate() {
                 let key = without_hemi(&name);
                 match out.iter_mut().find(|g| g.roi == roi && g.key == key) {
                     Some(g) => {
                         g.members.push((k, j));
                         g.visible |= visible;
-                        let host = without_hemi(&m.name);
-                        g.title = format!("{key} → {host}");
+                        g.title = match (roi, hemi) {
+                            (true, Some(_)) => format!("{key} → lh · rh"),
+                            _ => format!("{key} → {}", without_hemi(&m.name)),
+                        };
                     }
                     None => out.push(MapGroup {
                         key,
-                        title: format!("{name} → {}", m.name),
+                        title: match (roi, hemi) {
+                            (true, Some(h)) => format!("{name} → {h}"),
+                            _ => format!("{name} → {}", m.name),
+                        },
                         roi,
                         members: vec![(k, j)],
                         visible,
@@ -879,6 +997,117 @@ pub fn read_annot(path: &Path, vertices: usize) -> Result<Vec<[u8; 3]>, String> 
         }
     }
     Ok(colors)
+}
+
+/// The region names of a FreeSurfer annotation, per vertex ("" where
+/// unnamed): its colour table names each packed colour.
+pub fn read_annot_names(path: &Path, vertices: usize) -> Result<Vec<String>, String> {
+    let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse_annot_names(&b, vertices).ok_or_else(|| format!("{}: no colour table", path.display()))
+}
+
+fn parse_annot_names(b: &[u8], vertices: usize) -> Option<Vec<String>> {
+    let n = usize::try_from(be_i32(b, 0)?).ok()?;
+    if n != vertices {
+        return None;
+    }
+    let mut packed = vec![0i32; n];
+    for k in 0..n {
+        let vno = usize::try_from(be_i32(b, 4 + 8 * k)?).ok()?;
+        if vno < n {
+            packed[vno] = be_i32(b, 8 + 8 * k)?;
+        }
+    }
+    let mut o = 4 + 8 * n;
+    if be_i32(b, o)? != 1 {
+        return None;
+    }
+    o += 4;
+    let text = |o: &mut usize| -> Option<String> {
+        let len = usize::try_from(be_i32(b, *o)?).ok()?;
+        let s = b.get(*o + 4..*o + 4 + len)?;
+        *o += 4 + len;
+        Some(String::from_utf8_lossy(s).trim_end_matches('\0').to_owned())
+    };
+    let entries = be_i32(b, o)?;
+    o += 4;
+    let mut names: Vec<(i32, String)> = Vec::new();
+    if entries > 0 {
+        text(&mut o)?;
+        for _ in 0..entries {
+            let name = text(&mut o)?;
+            let rgb: Vec<i32> = (0..4).map(|k| be_i32(b, o + 4 * k)).collect::<Option<_>>()?;
+            o += 16;
+            names.push((rgb[0] + rgb[1] * 256 + rgb[2] * 65536, name));
+        }
+    } else {
+        // Version 2: the largest index, the file name, then the entries.
+        o += 4;
+        text(&mut o)?;
+        let count = be_i32(b, o)?;
+        o += 4;
+        for _ in 0..count {
+            o += 4;
+            let name = text(&mut o)?;
+            let rgb: Vec<i32> = (0..4).map(|k| be_i32(b, o + 4 * k)).collect::<Option<_>>()?;
+            o += 16;
+            names.push((rgb[0] + rgb[1] * 256 + rgb[2] * 65536, name));
+        }
+    }
+    Some(
+        packed
+            .iter()
+            .map(|v| names.iter().find(|(k, _)| k == v).map_or_else(String::new, |(_, n)| n.clone()))
+            .collect(),
+    )
+}
+
+/// The annotation's region name at vertex `v` of `mesh` (read beside it).
+pub fn annot_name_at(mesh: &MeshLayer, v: usize) -> Option<String> {
+    let p = crate::source3d::annot_beside(mesh)?;
+    read_annot_names(&p, mesh.vertices())
+        .ok()?
+        .get(v)
+        .filter(|n| !n.is_empty())
+        .cloned()
+}
+
+/// Both hemispheres' INFL (or SPHERE) opened as files sit where
+/// FreeSurfer leaves them, each about its folded centre, and so run into
+/// each other at the midline. Each moves out to its side until a 2 mm gap
+/// is left between them (the midline halfway between their centres).
+/// Idempotent; true when something moved.
+pub fn keep_hemispheres_apart(meshes: &mut [MeshLayer]) -> bool {
+    use crate::source3d::{fs_kind, FsSurface, Hemi};
+    const GAP: f32 = 2.0;
+    let mut moved = false;
+    for kind in [FsSurface::Inflated, FsSurface::Sphere] {
+        let find = |h: Hemi| {
+            meshes
+                .iter()
+                .position(|m| m.placed() && !m.chunk.positions.is_empty() && fs_kind(&m.file_name()) == Some((h, kind)))
+        };
+        let (Some(l), Some(r)) = (find(Hemi::Lh), find(Hemi::Rh)) else {
+            continue;
+        };
+        let xs = |m: &MeshLayer| {
+            let p = &m.chunk.positions;
+            let (lo, hi, sum) = p.iter().fold((f32::MAX, f32::MIN, 0.0f64), |(lo, hi, s), q| {
+                (lo.min(q[0]), hi.max(q[0]), s + f64::from(q[0]))
+            });
+            (lo, hi, (sum / p.len() as f64) as f32)
+        };
+        let ((_, l_in, l_c), (r_in, _, r_c)) = (xs(&meshes[l]), xs(&meshes[r]));
+        let mid = (l_c + r_c) / 2.0;
+        // RAS: the left hemisphere's inner edge is its largest x.
+        for (i, dx) in [(l, (mid - GAP / 2.0 - l_in).min(0.0)), (r, (mid + GAP / 2.0 - r_in).max(0.0))] {
+            if dx.abs() > 1e-3 {
+                meshes[i].chunk.positions.iter_mut().for_each(|q| q[0] += dx);
+                moved = true;
+            }
+        }
+    }
+    moved
 }
 
 #[cfg(test)]

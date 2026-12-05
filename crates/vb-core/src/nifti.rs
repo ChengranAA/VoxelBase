@@ -42,6 +42,9 @@ pub enum DataType {
     U32,
     F32,
     F64,
+    /// RGB24: three bytes a voxel, read as one packed value
+    /// (`r << 16 | g << 8 | b`, exact in an f32).
+    Rgb24,
 }
 
 impl DataType {
@@ -55,6 +58,7 @@ impl DataType {
             768 => Self::U32,
             16 => Self::F32,
             64 => Self::F64,
+            128 => Self::Rgb24,
             c => return Err(NiftiError::UnsupportedDatatype(c)),
         })
     }
@@ -69,6 +73,7 @@ impl DataType {
             Self::U32 => 768,
             Self::F32 => 16,
             Self::F64 => 64,
+            Self::Rgb24 => 128,
         }
     }
 
@@ -78,6 +83,7 @@ impl DataType {
             Self::I16 | Self::U16 => 2,
             Self::I32 | Self::U32 | Self::F32 => 4,
             Self::F64 => 8,
+            Self::Rgb24 => 3,
         }
     }
 }
@@ -574,6 +580,13 @@ fn decode(raw: &[u8], dt: DataType, be: bool, slope: f64, inter: f64) -> Vec<f32
         DataType::U32 => conv!(u32, 4),
         DataType::F32 => conv!(f32, 4),
         DataType::F64 => conv!(f64, 8),
+        // Packed, not scaled: the colour is the value.
+        DataType::Rgb24 => raw
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|c| ((u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2])) as f32)
+            .collect(),
     }
 }
 
@@ -839,12 +852,12 @@ fn write_frames_ext<T: NiftiElement>(
             put(&mut h, 256 + 4 * i, &(*v as f32).to_le_bytes());
         }
     }
-    for r in 0..3 {
-        for c in 0..4 {
+    for (r, row) in vol.affine.0.iter().take(3).enumerate() {
+        for (c, x) in row.iter().enumerate() {
             put(
                 &mut h,
                 280 + 16 * r + 4 * c,
-                &(vol.affine.0[r][c] as f32).to_le_bytes(),
+                &(*x as f32).to_le_bytes(),
             );
         }
     }
@@ -893,6 +906,33 @@ fn write_frames_ext<T: NiftiElement>(
 
 #[cfg(test)]
 mod tests {
+
+    /// An RGB24 NIfTI-1 file of `nx × 1 × 1` voxels with these colours.
+    pub(crate) fn write_rgb24(path: &Path, rgb: &[[u8; 3]]) {
+        let nx = rgb.len();
+        let flat: Vec<u8> = rgb.iter().flatten().copied().collect();
+        let vol = Volume { dims: Dims([3 * nx as u32, 1, 1]), affine: Affine::IDENTITY, data: flat };
+        write_volume(path, &vol).unwrap();
+        let mut b = std::fs::read(path).unwrap();
+        b[42..44].copy_from_slice(&(nx as i16).to_le_bytes()); // dim[1]
+        b[70..72].copy_from_slice(&128i16.to_le_bytes()); // datatype
+        b[72..74].copy_from_slice(&24i16.to_le_bytes()); // bitpix
+        std::fs::write(path, b).unwrap();
+    }
+
+    #[test]
+    fn rgb24_reads_as_packed_colours() {
+        let dir = std::env::temp_dir().join(format!("vb-rgb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("c.nii");
+        write_rgb24(&p, &[[255, 0, 0], [0, 128, 255], [1, 2, 3]]);
+        assert_eq!(read_header(&p).unwrap().datatype, DataType::Rgb24);
+        let v = read_volume(&p).unwrap();
+        assert_eq!(v.dims.0, [3, 1, 1]);
+        assert_eq!(v.data, vec![0xFF0000 as f32, 0x0080FF as f32, 0x010203 as f32]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn tmp(name: &str) -> std::path::PathBuf {
@@ -1090,8 +1130,8 @@ mod tests {
         // beside the 2 mm sform keeps its scales.
         let mut scaled = q;
         for (c, k) in [1.8 / 2.0, 1.0, 2.2 / 2.0].iter().enumerate() {
-            for r in 0..3 {
-                scaled.0[r][c] *= k;
+            for row in scaled.0.iter_mut().take(3) {
+                row[c] *= k;
             }
         }
         write_volume_in(&p, &v, Forms { qform: 1, sform: 4, kept: Some((scaled, v.affine)) }).unwrap();

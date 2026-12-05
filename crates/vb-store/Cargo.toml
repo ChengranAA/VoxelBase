@@ -4,6 +4,7 @@ description = "Chunked multiscale brick cache (Zarr v3) for volumes larger than 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 vb-core.workspace = true

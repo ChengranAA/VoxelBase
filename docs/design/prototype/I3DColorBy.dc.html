@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>按另一张图上色、GLASS 色带</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.dt{width:4px;height:4px;border-radius:50%;flex:none}
+.view{position:relative;background:#040404;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden}
+.d{position:absolute;border-radius:50%}
+</style>
+</helmet>
+<div style="width:1440px;min-height:1400px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">03 · 按另一张图上色</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">等值面的颜色取自统计图</h1>
+  <p class="note" style="max-width:860px;font-size:13px">BioxelNodes 的 Scalar Layer to Color：取 From Min / From Max，再接一条色带，按数值给结构上色。我们的图层（LAYERS 页）本来就有色带和阈值（§7.47、§7.49），所以不必再设一套：让 SURFACE 直接借图层的颜色。</p>
+</header>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">3D · SURFACE 上叠 zstat1（阈值 3.1）</span>
+    <div class="view" style="width:480px;height:360px">
+      <img src="assets/i3d-brain.png" alt="脑表面按统计图上色的 3D 示意" style="display:block;width:480px;height:360px">
+    </div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;flex:1">
+    <div class="card rec"><span class="cap">A · 推荐</span><b style="font-weight:500">COLOR 跟图层</b><p class="note">05 · 3D 卡多一行 COLOR：GRAY / LABEL / 每个开着的图层的名字。选图层时，表面每个点取那个图层在这里的值，用它自己的色带和阈值上色；低于阈值的地方仍是灰。改 LAYERS 页，3D 一起变。</p></div>
+    <div class="card"><span class="cap">B</span><b style="font-weight:500">单独的上色设置</b><p class="note">卡里自己选图、自己设 MIN / MAX 和色带。更自由，但同一件事说两次（违反“同一件事只说一次”）。</p></div>
+    <div class="card"><span class="cap">C</span><b style="font-weight:500">往里取几毫米</b><p class="note">A 的补充：表面点沿法线往里取 0–3 mm 的最大值（像 Freeview 投影到表面）。统计图常在皮层里面一点，贴表面取会太淡。DEPTH 一条点阵条。</p></div>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">04 · GLASS 的色带</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">补上 §7.30 欠下的传递函数</h2>
+  <p class="note" style="max-width:860px;font-size:13px">BioxelNodes 的 SARS-CoV-2 教程：色带上每个点带透明度，透明度同时决定密度。低值的外膜几乎透明，高值的 RNP 实心。我们的 GLASS 现在只有一种灰。</p>
+</header>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px;width:440px">
+    <span class="cap">B · 两条点阵条 + 已有色带</span>
+    <div class="card" style="gap:6px;padding:14px">
+      <div class="vrow"><span class="vrk">DRAW</span><span class="vseg">SURFACE</span><span class="vseg">MIP</span><span class="vseg on">GLASS</span></div>
+      <div class="vrow"><span class="vrk">COLOR</span><span class="vseg">GRAY</span><span class="vseg on">INFERNO</span><span class="vseg">⋯</span></div>
+      <div class="vrow"><span class="vrk">FROM</span>
+        <span style="display:inline-flex;align-items:center"><span style="display:inline-block;width:28px;height:4px;background:radial-gradient(circle,#F4F4F4 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:7px;height:4px;background:radial-gradient(circle,#C8102E 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:77px;height:4px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2.0px) 0 0/7px 4px"></span></span>
+        <span class="num" style="font-size:13px">180</span><span class="cap">透明</span></div>
+      <div class="vrow"><span class="vrk">TO</span>
+        <span style="display:inline-flex;align-items:center"><span style="display:inline-block;width:91px;height:4px;background:radial-gradient(circle,#F4F4F4 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:7px;height:4px;background:radial-gradient(circle,#C8102E 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:14px;height:4px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2.0px) 0 0/7px 4px"></span></span>
+        <span class="num" style="font-size:13px">920</span><span class="cap">实</span></div>
+      <div style="margin:8px 0 0 70px;width:196px;height:8px;background:linear-gradient(90deg,rgba(0,0,4,0),rgba(40,11,84,.15) 15%,rgba(159,42,99,.5) 40%,rgba(245,125,21,.85) 65%,#FCFFA4 85%);-webkit-mask:radial-gradient(circle,#000 3.6px,transparent 4px) 0 0/7px 8px;mask:radial-gradient(circle,#000 3.6px,transparent 4px) 0 0/7px 8px"></div>
+    </div>
+    <p class="note">FROM 以下全透明，TO 以上全实，中间按色带上色、透明度线性升。色带用 ColorMaps（§7.49）那套，COLOR 的 ⋯ 打开同一个色带表。</p>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;flex:1">
+    <div class="card"><span class="cap">A</span><b style="font-weight:500">点阵上画曲线</b><p class="note">一块 28 × 8 的点阵：横轴是值，亮的高度是透明度，颜色取色带。拖着画。最强，但这是专家工具，卡里要多一大块。</p></div>
+    <div class="card rec"><span class="cap">B · 推荐</span><b style="font-weight:500">FROM / TO 两条</b><p class="note">和 BioxelNodes 的 From Min / From Max 一样少。够看 CT 骨、TOF 血管、统计图。安静。</p></div>
+    <div class="card"><span class="cap">C</span><b style="font-weight:500">几个预设</b><p class="note">CT 骨、血管、软组织。名字好懂，但我们的数据大多是 MRI，强度没有绝对单位，预设常常不准。</p></div>
+  </div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1400}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

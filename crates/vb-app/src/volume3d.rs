@@ -57,10 +57,12 @@ pub enum Cut {
     /// A knife at any angle through the crosshair, set from the camera
     /// and then held by the head (board Solo3D 03 A).
     Plane,
+    /// A ball about the crosshair (board I3DCutLook 05 A).
+    Sphere,
 }
 
 impl Cut {
-    pub const ALL: [Cut; 4] = [Cut::Off, Cut::Corner, Cut::Half, Cut::Plane];
+    pub const ALL: [Cut; 5] = [Cut::Off, Cut::Corner, Cut::Half, Cut::Plane, Cut::Sphere];
 
     pub fn word(self) -> &'static str {
         match self {
@@ -68,11 +70,13 @@ impl Cut {
             Cut::Corner => "CORNER",
             Cut::Half => "HALF",
             Cut::Plane => "PLANE",
+            Cut::Sphere => "SPHERE",
         }
     }
 }
 
 /// The image on a coarser grid.
+#[derive(Clone)]
 pub struct Grid {
     pub dims: Dims,
     /// Grid voxel → world mm.
@@ -137,6 +141,28 @@ impl Grid {
         } else {
             None
         }
+    }
+
+    /// The grid with everything outside `keep` (world mm) put to the
+    /// background: 3D BY a label (board I3DCutLook 05 B).
+    pub fn within(&self, keep: impl Fn([f64; 3]) -> bool + Sync) -> Grid {
+        let d = self.dims.0.map(|n| n as usize);
+        let mut g = self.clone();
+        let floor = self.range.0.min(0.0);
+        let mask: Vec<bool> = (0..d[0] * d[1] * d[2])
+            .into_par_iter()
+            .map(|i| {
+                let v = [i % d[0], (i / d[0]) % d[1], i / (d[0] * d[1])];
+                keep(self.affine.apply(v.map(|x| x as f64)))
+            })
+            .collect();
+        for (i, k) in mask.into_iter().enumerate() {
+            if !k {
+                g.data[i] = floor;
+                g.smooth[i] = floor;
+            }
+        }
+        g
     }
 
     /// Nearest grid value at world `p` (0 outside).
@@ -265,6 +291,132 @@ pub fn iso_surface(grid: &Grid, level: f32) -> SurfaceMesher {
     m
 }
 
+/// Small islands left out of an iso-surface (board I3DStructures 02 A):
+/// only how 3D draws, never the segmentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clean {
+    Off,
+    /// Islands of fewer voxels than this are not drawn.
+    Min(u32),
+    /// Only the largest piece.
+    Largest,
+}
+
+impl Default for Clean {
+    fn default() -> Clean {
+        Clean::Min(200)
+    }
+}
+
+impl Clean {
+    pub fn word(self) -> &'static str {
+        match self {
+            Clean::Off => "OFF",
+            Clean::Min(_) => "MIN",
+            Clean::Largest => "LARGEST",
+        }
+    }
+
+    /// A number for keys.
+    pub fn key(self) -> u64 {
+        match self {
+            Clean::Off => 0,
+            Clean::Min(n) => 1 | u64::from(n) << 2,
+            Clean::Largest => 2,
+        }
+    }
+}
+
+/// The voxels of `grid` at or above `level`, without the islands `clean`
+/// leaves out (6-connected pieces).
+pub fn kept_mask(grid: &Grid, level: f32, clean: Clean) -> Vec<bool> {
+    let above: Vec<bool> = grid.smooth.iter().map(|&x| x >= level).collect();
+    if clean == Clean::Off {
+        return above;
+    }
+    let d = grid.dims.0.map(|n| n as usize);
+    let mut piece = vec![u32::MAX; above.len()];
+    let mut sizes: Vec<u32> = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..above.len() {
+        if !above[start] || piece[start] != u32::MAX {
+            continue;
+        }
+        let id = sizes.len() as u32;
+        let mut n = 0u32;
+        piece[start] = id;
+        stack.push(start);
+        while let Some(i) = stack.pop() {
+            n += 1;
+            let (x, y, z) = (i % d[0], (i / d[0]) % d[1], i / (d[0] * d[1]));
+            let mut visit = |j: usize| {
+                if above[j] && piece[j] == u32::MAX {
+                    piece[j] = id;
+                    stack.push(j);
+                }
+            };
+            if x > 0 {
+                visit(i - 1);
+            }
+            if x + 1 < d[0] {
+                visit(i + 1);
+            }
+            if y > 0 {
+                visit(i - d[0]);
+            }
+            if y + 1 < d[1] {
+                visit(i + d[0]);
+            }
+            if z > 0 {
+                visit(i - d[0] * d[1]);
+            }
+            if z + 1 < d[2] {
+                visit(i + d[0] * d[1]);
+            }
+        }
+        sizes.push(n);
+    }
+    let keep: Vec<bool> = match clean {
+        Clean::Off => unreachable!(),
+        Clean::Min(min) => sizes.iter().map(|&n| n >= min).collect(),
+        Clean::Largest => {
+            let big = sizes.iter().copied().max().unwrap_or(0);
+            let first = sizes.iter().position(|&n| n == big);
+            (0..sizes.len()).map(|i| Some(i) == first).collect()
+        }
+    };
+    piece.iter().map(|&p| p != u32::MAX && keep[p as usize]).collect()
+}
+
+/// A kept mask as labels for Surface Nets.
+struct MaskLabels<'a> {
+    dims: Dims,
+    mask: &'a [bool],
+}
+
+impl LabelSource for MaskLabels<'_> {
+    fn dims(&self) -> Dims {
+        self.dims
+    }
+
+    fn label(&self, v: Voxel) -> u16 {
+        let d = self.dims.0;
+        let i = v[0] as usize + d[0] as usize * (v[1] as usize + d[1] as usize * v[2] as usize);
+        u16::from(self.mask.get(i).copied().unwrap_or(false))
+    }
+}
+
+/// The iso-surface of `grid` at `level`, cleaned.
+pub fn iso_surface_clean(grid: &Grid, level: f32, clean: Clean) -> SurfaceMesher {
+    if clean == Clean::Off {
+        return iso_surface(grid, level);
+    }
+    let mask = kept_mask(grid, level, clean);
+    let mut m = SurfaceMesher::new(grid.dims, grid.affine, LabelSet::NonZero);
+    m.rebuild(&MaskLabels { dims: grid.dims, mask: &mask });
+    m
+}
+
 /// A layer resampled onto the grid: per voxel the supra-threshold colour
 /// (rgb) and how strong (0 = below threshold, 255 = at the layer's top).
 pub type LayerGrid = Vec<[u8; 4]>;
@@ -308,6 +460,9 @@ pub struct Clip {
     /// PLANE: the knife's normal (unit, world), toward the side taken
     /// away.
     pub normal: [f64; 3],
+    /// SPHERE: its radius (mm), and whether only its inside is kept.
+    pub radius: f64,
+    pub keep_inside: bool,
 }
 
 impl Clip {
@@ -321,7 +476,16 @@ impl Clip {
             away,
             axis: axis.min(2),
             normal: f.map(|x| -x),
+            radius: 32.0,
+            keep_inside: false,
         }
+    }
+
+    /// SPHERE's radius and side.
+    pub fn with_sphere(mut self, radius: f64, keep_inside: bool) -> Clip {
+        self.radius = radius;
+        self.keep_inside = keep_inside;
+        self
     }
 
     /// The PLANE knife's normal (toward the side taken away).
@@ -344,6 +508,10 @@ impl Clip {
                 let n = self.normal;
                 (0..3).map(|a| (p[a] - self.at[a]) * n[a]).sum::<f64>() > 0.0
             }
+            Cut::Sphere => {
+                let d2: f64 = (0..3).map(|a| (p[a] - self.at[a]).powi(2)).sum();
+                (d2 < self.radius * self.radius) != self.keep_inside
+            }
         }
     }
 
@@ -365,12 +533,17 @@ impl Clip {
                 at: self.at,
                 normal: self.normal,
             }),
+            Cut::Sphere => Some(vb_mesh::Cutaway::Sphere {
+                at: self.at,
+                radius: self.radius,
+                keep_inside: self.keep_inside,
+            }),
         }
     }
 
     fn faces(&self) -> &'static [usize] {
         match (self.cut, self.axis) {
-            (Cut::Off | Cut::Plane, _) => &[],
+            (Cut::Off | Cut::Plane | Cut::Sphere, _) => &[],
             (Cut::Corner, _) => &[0, 1, 2],
             (Cut::Half, 0) => &[0],
             (Cut::Half, 1) => &[1],
@@ -383,7 +556,7 @@ impl Clip {
             Cut::Corner => (0..3)
                 .filter(|&b| b != axis)
                 .all(|b| (p[b] - self.at[b]) * self.away[b] >= 0.0),
-            Cut::Half | Cut::Plane => true,
+            Cut::Half | Cut::Plane | Cut::Sphere => true,
             Cut::Off => false,
         }
     }
@@ -414,7 +587,8 @@ pub fn paint_faces(
 ) {
     let faces = clip.faces();
     let plane = clip.cut == Cut::Plane;
-    if faces.is_empty() && !plane {
+    let sphere = clip.cut == Cut::Sphere;
+    if faces.is_empty() && !plane && !sphere {
         return;
     }
     let (w, h) = (frame.width, frame.height);
@@ -436,6 +610,21 @@ pub fn paint_faces(
                     let fn_: f64 = (0..3).map(|k| f[k] * n[k]).sum();
                     if fn_.abs() > 1e-9 {
                         let t = (0..3).map(|k| (clip.at[k] - o[k]) * n[k]).sum::<f64>() / fn_;
+                        let p = [0, 1, 2].map(|k| o[k] + f[k] * t);
+                        if inside(p) {
+                            best = Some((t, p));
+                        }
+                    }
+                }
+                if sphere {
+                    // The ball's wall: the far side seen through the hole
+                    // (keep outside), the near side (keep inside).
+                    let oc = [0, 1, 2].map(|k| o[k] - clip.at[k]);
+                    let b: f64 = (0..3).map(|k| oc[k] * f[k]).sum();
+                    let c: f64 = (0..3).map(|k| oc[k] * oc[k]).sum::<f64>() - clip.radius * clip.radius;
+                    let disc = b * b - c;
+                    if disc >= 0.0 {
+                        let t = if clip.keep_inside { -b - disc.sqrt() } else { -b + disc.sqrt() };
                         let p = [0, 1, 2].map(|k| o[k] + f[k] * t);
                         if inside(p) {
                             best = Some((t, p));
@@ -464,6 +653,47 @@ pub fn paint_faces(
         });
 }
 
+/// GLASS's density ramp from a level: clear at half of it, full at one
+/// and a half (the default when FROM / TO are not set).
+pub fn glass_ramp(level: f32) -> (f32, f32) {
+    (level * 0.5, level * 1.5)
+}
+
+/// GLASS's ramp (board I3DColorBy 04 B): clear below `from`, full above
+/// `to`, coloured along `colors` between them (None: the window's grey).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ramp {
+    pub from: f32,
+    pub to: f32,
+    pub colors: Option<[[u8; 3]; vb_mesh::gpu::RAMP_STOPS]>,
+}
+
+impl From<(f32, f32)> for Ramp {
+    fn from((from, to): (f32, f32)) -> Self {
+        Self { from, to, colors: None }
+    }
+}
+
+impl Ramp {
+    /// `map`'s colours, evenly from FROM to TO.
+    pub fn with_map(self, map: Option<vb_render::OverlayMap>) -> Self {
+        let n = vb_mesh::gpu::RAMP_STOPS;
+        let colors = map.map(|m| std::array::from_fn(|k| m.color(true, k as f32 / (n - 1) as f32)));
+        Self { colors, ..self }
+    }
+
+    /// The colour at `u` in 0..=1 (as the card's `ramp_at`).
+    fn at(&self, u: f32) -> Option<[f32; 3]> {
+        let c = self.colors.as_ref()?;
+        let n = c.len();
+        let f = u.clamp(0.0, 1.0) * (n - 1) as f32;
+        let i = (f.floor() as usize).min(n - 2);
+        let w = f - i as f32;
+        Some([0, 1, 2].map(|k| (c[i][k] as f32 * (1.0 - w) + c[i + 1][k] as f32 * w).round()))
+    }
+}
+
+
 /// MIP or GLASS of `grid` (window `lo..hi` for grey), with an optional
 /// layer glowing in it, skipping what `clip` takes away.
 #[allow(clippy::too_many_arguments)]
@@ -475,20 +705,21 @@ pub fn raymarch(
     h: u32,
     draw: Draw,
     window: (f32, f32),
-    level: f32,
+    ramp: impl Into<Ramp>,
     clip: &Clip,
     background: [u8; 3],
 ) -> Frame {
+    let ramp = ramp.into();
     // On the graphics card when there is one (board GPU3D 06 G4).
     if vb_mesh::on_gpu()
         && let Some(f) = raymarch_gpu(
-            grid, layer, camera, w, h, draw, window, level, clip, background,
+            grid, layer, camera, w, h, draw, window, ramp, clip, background,
         )
     {
         return f;
     }
     raymarch_cpu(
-        grid, layer, camera, w, h, draw, window, level, clip, background,
+        grid, layer, camera, w, h, draw, window, ramp, clip, background,
     )
 }
 
@@ -516,7 +747,7 @@ pub(crate) fn raymarch_gpu(
     h: u32,
     draw: Draw,
     window: (f32, f32),
-    level: f32,
+    ramp: Ramp,
     clip: &Clip,
     background: [u8; 3],
 ) -> Option<Frame> {
@@ -534,7 +765,8 @@ pub(crate) fn raymarch_gpu(
     let march = vb_mesh::gpu::March {
         glass: draw != Draw::Mip,
         window,
-        level,
+        ramp: (ramp.from, ramp.to),
+        colors: ramp.colors,
         t0,
         step,
         steps: n as u32,
@@ -568,7 +800,7 @@ pub(crate) fn raymarch_cpu(
     h: u32,
     draw: Draw,
     window: (f32, f32),
-    level: f32,
+    ramp: Ramp,
     clip: &Clip,
     background: [u8; 3],
 ) -> Frame {
@@ -640,7 +872,7 @@ pub(crate) fn raymarch_cpu(
                     _ => {
                         // GLASS, front to back.
                         let (mut acc, mut alpha) = ([0f32; 3], 0f32);
-                        let soft = (level * 0.5, level * 1.5);
+                        let soft = ramp;
                         for k in 0..n {
                             let t = t0 + (k as f64 + 0.5) * step;
                             let p = [0, 1, 2].map(|a| o[a] + f[a] * t);
@@ -651,10 +883,8 @@ pub(crate) fn raymarch_cpu(
                             let (c, a) = if l[3] > 0 {
                                 ([l[0] as f32, l[1] as f32, l[2] as f32], 0.35)
                             } else {
-                                let a = ((v - soft.0) / (soft.1 - soft.0).max(1e-6))
-                                    .clamp(0.0, 1.0)
-                                    * 0.035;
-                                ([grey(v) * 255.0; 3], a)
+                                let u = ((v - soft.from) / (soft.to - soft.from).max(1e-6)).clamp(0.0, 1.0);
+                                (soft.at(u).unwrap_or([grey(v) * 255.0; 3]), u * 0.035)
                             };
                             if a <= 0.0 {
                                 continue;
@@ -724,6 +954,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn clean_leaves_out_small_islands() {
+        // The ball plus a bright 2³ island far from it.
+        let mut vol = ball();
+        for (x, y, z) in (0..8).map(|k| (2 + (k & 1), 2 + (k >> 1 & 1), 2 + (k >> 2))) {
+            vol.data[x + 40 * (y + 40 * z)] = 100.0;
+        }
+        let g = Grid::sample(&vol, 1 << 20);
+        let l = 50.0;
+        let raw = g.smooth.iter().filter(|&&x| x >= l).count();
+        let off = kept_mask(&g, l, Clean::Off).iter().filter(|&&k| k).count();
+        assert_eq!(raw, off);
+        let min = kept_mask(&g, 20.0, Clean::Min(200));
+        let all = kept_mask(&g, 20.0, Clean::Off);
+        assert!(min.iter().filter(|&&k| k).count() < all.iter().filter(|&&k| k).count(), "the island goes");
+        let largest = kept_mask(&g, 20.0, Clean::Largest);
+        assert_eq!(largest, min);
+        assert!(iso_surface_clean(&g, 20.0, Clean::Largest).chunks().count() > 0);
+    }
+
     fn camera() -> Camera {
         Camera {
             target: [20.0, 20.0, 20.0],
@@ -773,7 +1023,7 @@ mod tests {
             100,
             Draw::Mip,
             (0.0, 100.0),
-            g.auto_level,
+            glass_ramp(g.auto_level),
             &clip,
             [0; 3],
         );
@@ -795,7 +1045,7 @@ mod tests {
             100,
             Draw::Glass,
             (0.0, 100.0),
-            g.auto_level,
+            glass_ramp(g.auto_level),
             &clip,
             [0; 3],
         );
@@ -823,7 +1073,9 @@ mod tests {
             let clip = Clip::new(cut, [21.0, 19.5, 20.0], &cam, 2).with_normal([0.4, -0.3, 0.87]);
             for draw in [Draw::Mip, Draw::Glass] {
                 for lay in [None, Some(&layer)] {
-                    let args = (draw, (0.0, 100.0), g.auto_level);
+                    // Coloured GLASS without the layer, grey with it.
+                    let map = lay.is_none().then_some(vb_render::OverlayMap::Inferno);
+                    let args = (draw, (0.0, 100.0), Ramp::from(glass_ramp(g.auto_level)).with_map(map));
                     let cpu =
                         raymarch_cpu(&g, lay, &cam, w, h, args.0, args.1, args.2, &clip, [5; 3]);
                     let t = std::time::Instant::now();

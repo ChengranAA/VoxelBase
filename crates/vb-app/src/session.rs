@@ -232,6 +232,26 @@ fn device_key_and_place() -> Result<(Arc<DeviceKey>, KeyPlace), String> {
         .map_err(|e| format!("device key {}: {e}", file.display()))
 }
 
+/// Collaboration turned off (board CollabSwitch 03 B): no trace left.
+/// This device's key (the keychain's item and `device.key`), the servers
+/// and devices it knew, and what shares left in the cache. Turned on
+/// again, it is a new device to everyone.
+pub fn forget_collaboration() -> Result<(), String> {
+    let file = crate::config::path("device.key");
+    DeviceKey::forget(&file, !crate::config::overridden())
+        .map_err(|e| format!("device key {}: {e}", file.display()))?;
+    for name in ["servers.json", "devices.json", "share-cache.json"] {
+        let p = crate::config::path(name);
+        match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: {e}", p.display()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// This device's fingerprint and where its key is kept (reads the
 /// keychain: call when the user asks, not every frame).
 pub fn this_device() -> Result<ThisDevice, String> {

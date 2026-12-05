@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>球形切开、线描画法</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.dt{width:4px;height:4px;border-radius:50%;flex:none}
+.view{position:relative;background:#040404;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden}
+.d{position:absolute;border-radius:50%}
+</style>
+</helmet>
+<div style="width:1440px;min-height:1500px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">05 · 球形切开</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">以十字线为心挖一个球</h1>
+  <p class="note" style="max-width:860px;font-size:13px">BioxelNodes 有球、盒、任意物体三种切割器，都能反选；教程用一个球把病毒的 RNP 和外膜分开。我们定过“十字线是中心”，所以球心就是十字线，半径用点阵条，影像上不放手柄（§7.38 否掉过裁剪盒）。</p>
+</header>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">CUT SPHERE · 球里切掉</span>
+    <div class="view" style="width:420px;height:320px">
+      <img src="assets/i3d-bite.png" alt="以十字线为心挖掉一个球，切面画切片" style="display:block;width:420px;height:320px">
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">INVERT · 只留球里</span>
+    <div class="view" style="width:300px;height:320px">
+      <img src="assets/i3d-core.png" alt="反选：只留球里，球面画切片" style="display:block;width:300px;height:320px">
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;width:300px">
+    <span class="cap">05 · 3D 卡</span>
+    <div class="card" style="gap:6px;padding:14px">
+      <div class="vrow"><span class="vrk">CUT</span><span class="vseg">CORNER</span><span class="vseg">HALF</span><span class="vseg">PLANE</span><span class="vseg on">SPHERE</span></div>
+      <div class="vrow"><span class="vrk">RADIUS</span>
+        <span style="display:inline-flex;align-items:center"><span style="display:inline-block;width:56px;height:4px;background:radial-gradient(circle,#F4F4F4 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:7px;height:4px;background:radial-gradient(circle,#C8102E 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:49px;height:4px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2.0px) 0 0/7px 4px"></span></span>
+        <span class="num" style="font-size:13px">32</span><span class="cap">MM</span></div>
+      <div class="vrow"><span class="vrk">KEEP</span><span class="vseg on">OUTSIDE</span><span class="vseg">INSIDE</span></div>
+      <div class="vrow"><span class="vrk">WITHIN</span><span class="vseg on">ALL</span><span class="vseg">CORTEX ▾</span></div>
+    </div>
+    <p class="note">球面上画真正的切片（和 CORNER / HALF 的切面一样，窗宽窗位 + 标签色 + 图层色）。点 3D 里双击换中心，球跟着走。</p>
+  </div>
+</section>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+  <div class="card rec"><span class="cap">A · 推荐</span><b style="font-weight:500">SPHERE 第五档</b><p class="note">CUT 多 SPHERE，下面 RADIUS（2–120 mm，对数）和 KEEP OUTSIDE / INSIDE。看深部核团、肿瘤周围最快。</p></div>
+  <div class="card rec"><span class="cap">B · 推荐，和 A 一起</span><b style="font-weight:500">WITHIN 一个标签</b><p class="note">BioxelNodes 的 Cut to Region。3D 只画落在某个标签或掩膜里的部分，是 2D“按另一张图切”（§7.46）在 3D 的版本。和任何一档 CUT 都能叠。</p></div>
+  <div class="card"><span class="cap">C</span><b style="font-weight:500">盒子</b><p class="note">六个面各一条点阵条。太多控件；§7.38 已否掉影像上的手柄版。</p></div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">06 · 线描画法</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">单色界面里的 3D，可以不写实</h2>
+  <p class="note" style="max-width:860px;font-size:13px">教程最后用 Blender 的 Line Art 描 RNP 的轮廓，作者说非写实的图更能讲清结构。对我们来说这还是设计语言的事：点阵是核心元素，3D 的明暗也可以用点来说。</p>
+</header>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+      <span class="cap">SHADED · 现在</span>
+      <div class="view" style="width:260px;height:220px"><img src="assets/i3d-shaded.png" alt="光照明暗" style="display:block;width:260px;height:220px"></div>
+      <p class="note" style="width:260px">光照明暗，§7.39 的 SOFT / GLOSS 照旧。</p>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <span class="cap">LINE</span>
+      <div class="view" style="width:260px;height:220px"><img src="assets/i3d-line.png" alt="剪影线和折痕线" style="display:block;width:260px;height:220px"></div>
+      <p class="note" style="width:260px">剪影线 + 折痕线，面是平的。适合讲结构、做图。</p>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <span class="cap">DOTS</span>
+      <div class="view" style="width:260px;height:220px">
+        <sc-for list="{{ dots }}" as="p" hint-placeholder-count="100"><span class="d" style="{{ p.s }}"></span></sc-for>
+      </div>
+      <p class="note" style="width:260px">明暗变成点的大小。只有这一档真的用点。</p>
+    </div>
+  <div style="display:flex;flex-direction:column;gap:12px;flex:1">
+    <div class="card rec"><span class="cap">推荐 · A + B</span><p class="note">LIGHT 下面多一行 <b>LOOK：SHADED / LINE / DOTS</b>，默认 SHADED（现在的样子）。LINE = 剪影线 + 折痕线，面是平的深灰，标签只在线上着色；DOTS = 明暗换成点的大小（半色调），点心距跟 §2.4 一样取 5–11 px。</p></div>
+    <div class="card"><p class="note">两种都在显卡上做：LINE 用深度和法线找边，DOTS 在合成后按屏幕格点重采样。截图、导出图片照着当前 LOOK 出。<b>切片视图永远不受影响</b>，像素可信只在切片上保证。</p></div>
+  </div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const V = (x, y, z) => ({ x, y, z });
+    const ell = (p, a, b, c) => { const k0 = Math.hypot(p.x / a, p.y / b, p.z / c), k1 = Math.hypot(p.x / a / a, p.y / b / b, p.z / c / c); return k1 < 1e-6 ? -Math.min(a, b, c) : k0 * (k0 - 1) / k1; };
+    const sph = (p, c, r) => Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z) - r;
+    const fold = (p) => 0.03 * Math.sin(19 * p.x + 4 * Math.sin(8 * p.y + 3 * p.z)) * Math.sin(16 * p.y + 6 * p.z + 2 * Math.sin(9 * p.x));
+    const L = (() => { const l = V(-0.42, -0.5, 0.76), n = Math.hypot(l.x, l.y, l.z); return V(l.x / n, l.y / n, l.z / n); })();
+    const march = (f, x, y) => { let z = 2; for (let i = 0; i < 90; i++) { const d = f(V(x, y, z)); if (d < 0.003) return V(x, y, z); z -= Math.max(d * 0.8, 0.004); if (z < -2) return null; } return null; };
+    const nrm = (f, p) => { const e = 0.004; const g = V(f(V(p.x + e, p.y, p.z)) - f(V(p.x - e, p.y, p.z)), f(V(p.x, p.y + e, p.z)) - f(V(p.x, p.y - e, p.z)), f(V(p.x, p.y, p.z + e)) - f(V(p.x, p.y, p.z - e))); const n = Math.hypot(g.x, g.y, g.z) || 1; return V(g.x / n, g.y / n, g.z / n); };
+    const lit = (n) => { const d = Math.max(0, n.x * L.x + n.y * L.y + n.z * L.z); const h = Math.pow(Math.max(0, n.z * 0.5 + d * 0.5), 12); return Math.min(1, 0.12 + 0.78 * d + 0.25 * h); };
+    // draw(W,H,P,scale,pix) — pix(x,y) returns {a, size?, color?} or null; x,y in world units
+    const draw = (W, H, P, s, pix) => { const out = []; for (let j = 0; j < Math.floor(H / P); j++) for (let i = 0; i < Math.floor(W / P); i++) { const px = i * P + P / 2, py = j * P + P / 2; const r = pix((px - W / 2) / s, (py - H / 2) / s); if (!r || r.a <= 0.02) continue; const sz = r.size ?? (P - 2); const col = r.color ?? `rgba(244,244,244,${Math.min(1, r.a).toFixed(2)})`; out.push({ s: `left:${(px - sz / 2).toFixed(1)}px;top:${(py - sz / 2).toFixed(1)}px;width:${sz.toFixed(1)}px;height:${sz.toFixed(1)}px;background:${col}` }); } return out; };
+
+    const bb = (p) => ell(p, 1.0, 0.75, 0.8) + fold(p);
+    const dots = draw(260, 220, 7, 105, (x, y) => { const h = march(bb, x, y); return h ? { a: 1, size: Math.max(1, lit(nrm(bb, h)) * 6) } : null; });
+    return { dots };
+  }
+}
+</script>
+</body>
+</html>

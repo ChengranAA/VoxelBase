@@ -299,7 +299,7 @@ impl VoxelBase {
             .grid()
             .grid_cols(4)
             .gap(px(2.0))
-            .children(IDLE_PAGES.iter().enumerate().map(|(i, &(n, name))| {
+            .children(IDLE_PAGES.iter().filter(|p| p.0 != 4 || self.collab_on()).enumerate().map(|(i, &(n, name))| {
                 let tile = ui::hit(SharedId(format!("idle-page-{n}")))
                     .relative()
                     .h(px(40.0))

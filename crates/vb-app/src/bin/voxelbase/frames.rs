@@ -3,7 +3,10 @@
 //! from `render` starting to the last paint (build, layout and paint on
 //! the CPU) and the time since the previous frame began.
 //!
-//!   frame  <n>  <cpu ms>  <gap ms>
+//!   frame  <n>  <cpu ms>  <gap ms>  [<part>=<ms> …]
+//!
+//! The parts include the 3D view's (`3d.*`, from `vb_mesh::stage`): its
+//! colours, drawing and reading back, overlays and the image for GPUI.
 
 use std::io::Write;
 use std::sync::Mutex;
@@ -29,6 +32,8 @@ pub fn on() -> bool {
         };
         match std::fs::File::create(path) {
             Ok(file) => {
+                // The 3D view's parts too (`vb_mesh::stage`).
+                vb_mesh::stage::collect(true);
                 *LOG.lock().unwrap() = Some(Log {
                     file,
                     n: 0,
@@ -81,7 +86,10 @@ pub fn end() -> impl IntoElement {
                 .map_or(0.0, |l| (began - l).as_secs_f64() * 1000.0);
             log.last_began = Some(began);
             log.n += 1;
-            let notes = std::mem::take(&mut log.notes);
+            let mut notes = std::mem::take(&mut log.notes);
+            for (name, ms) in vb_mesh::stage::take() {
+                notes.push_str(&format!("\t{name}={ms:.2}"));
+            }
             let _ = writeln!(log.file, "frame\t{}\t{cpu:.2}\t{gap:.2}{notes}", log.n);
         },
     )

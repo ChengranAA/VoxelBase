@@ -564,7 +564,7 @@ impl VoxelBase {
                     |_, _, _| (),
                     move |bounds, _, window, _| {
                         panel_at.set(Some(bounds));
-                        let _ = window.paint_image(bounds, px(8.0).into(), glass, 0, false);
+                        let _ = window.paint_image(bounds, bounds, px(8.0).into(), glass, 0, false);
                     },
                 )
                 .absolute()
@@ -732,6 +732,9 @@ impl VoxelBase {
     /// network, only while there is one. Pointing shows “knock”; knocking,
     /// the row waits in place.
     fn start_nearby(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.collab_on() {
+            return None;
+        }
         let knocking = self
             .fetching
             .as_ref()

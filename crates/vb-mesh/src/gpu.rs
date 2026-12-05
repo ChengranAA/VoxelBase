@@ -89,7 +89,12 @@ struct RayU {
     cut_away: [f32; 4],
     cut_n: [f32; 4],
     bg: [f32; 4],
+    /// GLASS colours from FROM to TO (`target.w` 1: in use).
+    colors: [[f32; 4]; RAMP_STOPS],
 }
+
+/// Colours a GLASS ramp carries to the card.
+pub const RAMP_STOPS: usize = 16;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -151,6 +156,10 @@ pub struct Gpu {
     comp: wgpu::RenderPipeline,
     ray: wgpu::RenderPipeline,
     chunks: HashMap<u64, Resident>,
+    /// The last frame's colours version and chunks (`Look::colours`).
+    last_colours: Option<(u64, Vec<u64>)>,
+    /// Read-back buffers kept for the next frame of the same size.
+    spare_reads: Vec<wgpu::Buffer>,
     tick: u64,
     /// `tick` when the frame being drawn began.
     frame_tick: u64,
@@ -177,7 +186,11 @@ pub struct Volume<'a> {
 pub struct March {
     pub glass: bool,
     pub window: (f32, f32),
-    pub level: f32,
+    /// GLASS: below `.0` clear, above `.1` at full density (FROM / TO,
+    /// board I3DColorBy 04 B).
+    pub ramp: (f32, f32),
+    /// GLASS: colours from FROM to TO (None: the window's grey).
+    pub colors: Option<[[u8; 3]; RAMP_STOPS]>,
     pub t0: f64,
     pub step: f64,
     pub steps: u32,
@@ -195,6 +208,11 @@ fn cut_uniform(cut: Option<&Cutaway>) -> ([f32; 4], [f32; 4], [f32; 4]) {
             (v4(*at, 2.0), v4(*away, (*axis).min(2) as f32), [0.0; 4])
         }
         Some(Cutaway::Plane { at, normal }) => (v4(*at, 3.0), [0.0; 4], v4(*normal, 0.0)),
+        Some(Cutaway::Sphere { at, radius, keep_inside }) => (
+            v4(*at, 4.0),
+            [0.0, 0.0, 0.0, if *keep_inside { 1.0 } else { 0.0 }],
+            [0.0, 0.0, 0.0, *radius as f32],
+        ),
     }
 }
 
@@ -500,6 +518,8 @@ impl Gpu {
             queue,
             adapter,
             chunks: HashMap::new(),
+            last_colours: None,
+            spare_reads: Vec::new(),
             tick: 0,
             frame_tick: 0,
             broken,
@@ -724,8 +744,16 @@ impl Gpu {
             .filter(|(_, c)| !c.indices.is_empty() && !c.positions.is_empty())
             .map(|(k, c)| (k, *c))
             .collect();
+        let t_res = crate::stage::start();
         let keys: Vec<u64> = drawn.iter().map(|(_, c)| self.resident(c)).collect();
-        let colors: Vec<(Vec<u32>, u64)> = drawn
+        crate::stage::mark("3d.resident", t_res);
+        let t_col = crate::stage::start();
+        // Only the camera moved: the colours on the card stand.
+        let same = look.colours.is_some()
+            && self.last_colours.as_ref().is_some_and(|(v, k)| Some(*v) == look.colours && *k == keys)
+            && keys.iter().all(|k| self.chunks[k].colors != 0);
+        self.last_colours = look.colours.map(|v| (v, keys.clone()));
+        let colors: Vec<(Vec<u32>, u64)> = if same { Vec::new() } else { drawn
             .par_iter()
             .map(|&(k, ch)| {
                 let c: Vec<u32> = (0..ch.positions.len())
@@ -738,7 +766,7 @@ impl Gpu {
                 h.bytes(bytemuck::cast_slice(&c));
                 (c, h.0)
             })
-            .collect();
+            .collect() };
         for (key, (c, h)) in keys.iter().zip(&colors) {
             let r = self.chunks.get_mut(key).expect("resident");
             if r.colors != *h {
@@ -746,6 +774,8 @@ impl Gpu {
                 r.colors = *h;
             }
         }
+        crate::stage::mark("3d.colours", t_col);
+        let t_gpu = crate::stage::start();
         // Depth range, front-face winding, opacity table.
         let (mut zmin, mut zmax) = (f64::INFINITY, f64::NEG_INFINITY);
         let mut agree = 0i64;
@@ -950,23 +980,44 @@ impl Gpu {
         let oz = t.out_z.create_view(&Default::default());
         let ol = t.out_label.create_view(&Default::default());
         full_pass(&mut enc, &self.comp, &cbind, &[&oc, &oz, &ol]);
-        let read = Readback::new(dev, &mut enc, size, &[&t.out_color, &t.out_z, &t.out_label]);
+        // Timing: the drawing waited for on its own, then the copy back.
+        let (mut enc, t_read) = if t_gpu.is_some() {
+            self.queue.submit([enc.finish()]);
+            dev.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
+            crate::stage::mark("3d.card", t_gpu);
+            (dev.create_command_encoder(&Default::default()), crate::stage::start())
+        } else {
+            (enc, None)
+        };
+        let planes_wanted: &[&wgpu::Texture] = if look.picture_only {
+            &[&t.out_color, &t.out_z]
+        } else {
+            &[&t.out_color, &t.out_z, &t.out_label]
+        };
+        let read = Readback::new(dev, &mut enc, size, planes_wanted, &mut self.spare_reads);
         self.queue.submit([enc.finish()]);
-        let mut planes = read.wait(dev)?;
+        let mut planes = read.wait(dev, &mut self.spare_reads)?;
+        crate::stage::mark("3d.readback", t_read);
         if self.broken() {
             return Err("the card reported an error".into());
         }
-        let label: Vec<u16> = planes
-            .pop()
-            .expect("label")
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| u32::from_le_bytes(*b) as u16)
-            .collect();
+        let t_unpack = crate::stage::start();
+        let label: Vec<u16> = if look.picture_only {
+            Vec::new()
+        } else {
+            planes
+                .pop()
+                .expect("label")
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b) as u16)
+                .collect()
+        };
         let depth = depths(&planes.pop().expect("depth"));
         let rgba = planes.pop().expect("colour");
-        let world = worlds(camera, size, &depth);
+        let world = if look.picture_only { Vec::new() } else { worlds(camera, size, &depth) };
+        crate::stage::mark("3d.unpack", t_unpack);
         Ok(Frame {
             width: size.0,
             height: size.1,
@@ -1036,7 +1087,7 @@ impl Gpu {
             right: v4(right, 0.0),
             up: v4(up, 0.0),
             fwd: v4(forward, 0.0),
-            target: v4(camera.target, 0.0),
+            target: v4(camera.target, if march.colors.is_some() { 1.0 } else { 0.0 }),
             view: [size.0 as f32, size.1 as f32, s as f32, size.0 as f32 / 2.0],
             view2: [
                 size.1 as f32 / 2.0,
@@ -1048,7 +1099,7 @@ impl Gpu {
                 if march.glass { 2.0 } else { 1.0 },
                 march.window.0,
                 march.window.1,
-                march.level,
+                march.ramp.0,
             ],
             inv0: row(vol.inv[0]),
             inv1: row(vol.inv[1]),
@@ -1066,8 +1117,11 @@ impl Gpu {
                 background[0] as f32,
                 background[1] as f32,
                 background[2] as f32,
-                0.0,
+                march.ramp.1,
             ],
+            colors: march
+                .colors
+                .map_or([[0.0; 4]; RAMP_STOPS], |c| c.map(|[r, g, b]| [r as f32, g as f32, b as f32, 0.0])),
         };
         let dev = &self.device;
         let rbuf = dev.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1099,9 +1153,9 @@ impl Gpu {
         let oz = t.out_z.create_view(&Default::default());
         let mut enc = dev.create_command_encoder(&Default::default());
         full_pass(&mut enc, &self.ray, &bind, &[&oc, &oz]);
-        let read = Readback::new(dev, &mut enc, size, &[&t.out_color, &t.out_z]);
+        let read = Readback::new(dev, &mut enc, size, &[&t.out_color, &t.out_z], &mut self.spare_reads);
         self.queue.submit([enc.finish()]);
-        let mut planes = read.wait(dev)?;
+        let mut planes = read.wait(dev, &mut self.spare_reads)?;
         if self.broken() {
             return Err("the card reported an error".into());
         }
@@ -1213,16 +1267,22 @@ impl Readback {
         enc: &mut wgpu::CommandEncoder,
         size: (u32, u32),
         textures: &[&wgpu::Texture],
+        spare: &mut Vec<wgpu::Buffer>,
     ) -> Readback {
         let row = (4 * size.0).div_ceil(256) * 256;
+        let bytes = row as u64 * size.1 as u64;
+        // Last frame's buffers again, while the size holds.
+        spare.retain(|b| b.size() == bytes);
         let bufs = textures
             .iter()
             .map(|tex| {
-                let buf = dev.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("readback"),
-                    size: row as u64 * size.1 as u64,
-                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
+                let buf = spare.pop().unwrap_or_else(|| {
+                    dev.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("readback"),
+                        size: bytes,
+                        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    })
                 });
                 enc.copy_texture_to_buffer(
                     tex.as_image_copy(),
@@ -1247,7 +1307,7 @@ impl Readback {
     }
 
     /// The planes, 4 bytes a pixel, rows packed.
-    fn wait(self, dev: &wgpu::Device) -> Result<Vec<Vec<u8>>, String> {
+    fn wait(self, dev: &wgpu::Device, spare: &mut Vec<wgpu::Buffer>) -> Result<Vec<Vec<u8>>, String> {
         let (tx, rx) = std::sync::mpsc::channel();
         for (i, (buf, _)) in self.bufs.iter().enumerate() {
             let tx = tx.clone();
@@ -1278,6 +1338,7 @@ impl Readback {
             buf.unmap();
             out.push(plane);
         }
+        spare.extend(self.bufs.into_iter().map(|(b, _)| b));
         Ok(out)
     }
 }

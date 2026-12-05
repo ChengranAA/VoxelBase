@@ -24,9 +24,9 @@ fn main() {
 
     // Synthetic z map on a 2.4 mm grid sharing the phantom's orientation.
     let mut affine = anat.affine;
-    for r in 0..3 {
-        for c in 0..3 {
-            affine.0[r][c] *= 3.0;
+    for row in affine.0.iter_mut().take(3) {
+        for x in row.iter_mut().take(3) {
+            *x *= 3.0;
         }
     }
     let dims = Dims([32, 32, 27]);

@@ -147,23 +147,22 @@ impl Hemi {
     }
 }
 
-/// What colours a FreeSurfer surface.
+/// What colours a FreeSurfer surface underneath: statistics are layers
+/// with their own eyes, so COLOR is the base only (board I3DConflicts 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FsColor {
     Curv,
     Thick,
-    Stat,
     Annot,
 }
 
 impl FsColor {
-    pub const ALL: [FsColor; 4] = [FsColor::Curv, FsColor::Thick, FsColor::Stat, FsColor::Annot];
+    pub const ALL: [FsColor; 3] = [FsColor::Curv, FsColor::Thick, FsColor::Annot];
 
     pub fn word(self) -> &'static str {
         match self {
             FsColor::Curv => "CURV",
             FsColor::Thick => "THICK",
-            FsColor::Stat => "STAT",
             FsColor::Annot => "ANNOT",
         }
     }
@@ -213,9 +212,14 @@ fn sibling(m: &MeshLayer, h: Hemi, c: FsColor) -> Option<PathBuf> {
         FsColor::Curv => dir.join(format!("{hw}.curv")),
         FsColor::Thick => dir.join(format!("{hw}.thickness")),
         FsColor::Annot => dir.parent()?.join("label").join(format!("{hw}.aparc.annot")),
-        FsColor::Stat => return None,
     };
     p.is_file().then_some(p)
+}
+
+/// The annotation beside a FreeSurfer surface (`../label/lh.aparc.annot`).
+pub fn annot_beside(m: &MeshLayer) -> Option<PathBuf> {
+    let h = fs_kind(&m.file_name()).map_or(Hemi::Lh, |x| x.0);
+    sibling(m, h, FsColor::Annot)
 }
 
 /// Whether a per-vertex map is FreeSurfer's own geometry (curv, sulc,
@@ -310,6 +314,8 @@ impl Viewer {
 
     pub fn set_fs_surface(&mut self, k: FsSurface) {
         self.surface.solo.fs_surface = Some(k);
+        self.surface.solo.surface_at = None;
+        self.surface.solo.surface_glide = None;
         self.meshes_generation += 1;
         self.apply_fs_color();
     }
@@ -339,7 +345,8 @@ impl Viewer {
         let s = self.sources_3d();
         match fs_kind(&m.file_name()) {
             Some((h, k)) => {
-                s.has(Source::Fs)
+                !self.morphing()
+                    && s.has(Source::Fs)
                     && self.fs_surface() == Some(k)
                     && self.surface.solo.hemi.holds(h)
             }
@@ -365,7 +372,6 @@ impl Viewer {
                 fs.iter().any(|m| {
                     let h = fs_kind(&m.file_name()).map_or(Hemi::Lh, |x| x.0);
                     match c {
-                        FsColor::Stat => !m.stats.is_empty(),
                         FsColor::Annot => m.annotation.is_some() || sibling(m, h, c).is_some(),
                         _ => sibling(m, h, c).is_some(),
                     }
@@ -374,15 +380,14 @@ impl Viewer {
             .collect()
     }
 
-    /// The colouring: the choice, else STAT when one is laid on, else
-    /// CURV (board Source3D 04).
+    /// The colouring: the choice, else CURV (board Source3D 04,
+    /// I3DConflicts 2).
     pub fn fs_color(&self) -> Option<FsColor> {
         let have = self.fs_colors();
         self.surface
             .solo
             .fs_color
             .filter(|c| have.contains(c))
-            .or_else(|| have.contains(&FsColor::Stat).then_some(FsColor::Stat))
             .or_else(|| have.contains(&FsColor::Curv).then_some(FsColor::Curv))
     }
 
@@ -393,7 +398,7 @@ impl Viewer {
 
     /// Colour every FreeSurfer surface as [`fs_color`](Self::fs_color)
     /// says, reading `lh.curv`, `lh.thickness` or the annotation beside it;
-    /// STAT is the statistics over the curvature.
+    /// statistics lie over it as their rows' eyes say.
     pub fn apply_fs_color(&mut self) {
         let Some(c) = self.fs_color() else {
             return;
@@ -403,9 +408,8 @@ impl Viewer {
             let Some((h, _)) = fs_kind(&m.file_name()) else {
                 continue;
             };
-            let shown = c == FsColor::Stat;
-            if m.stats_shown != shown {
-                m.stats_shown = shown;
+            if !m.stats_shown {
+                m.stats_shown = true;
                 changed = true;
             }
             if c == FsColor::Annot {

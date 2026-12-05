@@ -271,6 +271,10 @@ impl SliceRenderer {
     /// Level a view samples: the coarsest whose voxels are still no larger
     /// than one screen pixel, so zoomed-out views read far fewer bricks.
     pub fn level_for(&self, view: &View) -> u32 {
+        // Packed colours do not average: always the finest level.
+        if view.colormap == crate::Colormap::Rgb {
+            return 0;
+        }
         let voxel = self
             .affine
             .spacing()

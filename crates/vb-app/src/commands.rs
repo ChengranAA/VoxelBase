@@ -93,6 +93,21 @@ pub enum ShellCmd {
     /// The atlas region at the crosshair copied into the user's
     /// segmentation as a new label (board Pointer 05′).
     CopyRegion,
+    /// The parcellation region under the crosshair on a surface made a
+    /// surface ROI (board I3DConflicts 7).
+    RoiFromRegion,
+    /// The surface cluster above threshold under the crosshair made a
+    /// surface ROI (board I3DConflicts 7).
+    RoiFromCluster,
+    /// One more 3D LEVEL (board I3DStructures 01 A).
+    Level3dAdd,
+    /// What 3D shows, written as meshes (board I3DOutIn 07 A).
+    ExportMesh(crate::mesh_export::MeshFormat),
+    /// The image's volume as OpenVDB, for Blender (board I3DOutIn 07 B).
+    ExportVdb,
+    /// The FreeSurfer shapes side by side, or one again (board
+    /// I3DConflicts 16; the ⋯ can be crowded out, issue #43).
+    ShapesSide3d,
     /// The compute window open or closed (board ComputeOpen).
     ToggleCompute,
     /// Paste an ffs_autoproc command into PROC (board ComputeToml 03).
@@ -455,6 +470,71 @@ pub fn all() -> Vec<Command> {
             "",
         ),
         c(
+            s(S::RoiFromRegion),
+            "EDIT",
+            "把这个区做成 ROI",
+            "Make this region an ROI",
+            "roi region parcellation annot surface label make from",
+            "",
+        ),
+        c(
+            s(S::RoiFromCluster),
+            "EDIT",
+            "把这个团块做成 ROI",
+            "Make this cluster an ROI",
+            "roi cluster blob statistic threshold surface label make from",
+            "",
+        ),
+        c(
+            s(S::ExportMesh(crate::mesh_export::MeshFormat::Glb)),
+            "3D",
+            "导出表面 · GLB",
+            "Export surfaces · GLB",
+            "export mesh surface glb gltf blender 3d model save",
+            "",
+        ),
+        c(
+            s(S::ExportMesh(crate::mesh_export::MeshFormat::Obj)),
+            "3D",
+            "导出表面 · OBJ",
+            "Export surfaces · OBJ",
+            "export mesh surface obj wavefront 3d model save",
+            "",
+        ),
+        c(
+            s(S::ExportMesh(crate::mesh_export::MeshFormat::Stl)),
+            "3D",
+            "导出表面 · STL",
+            "Export surfaces · STL",
+            "export mesh surface stl print 3d model save",
+            "",
+        ),
+        c(
+            s(S::ExportVdb),
+            "3D",
+            "导出体积 · VDB",
+            "Export volume · VDB",
+            "export volume vdb openvdb blender glass density save",
+            "",
+        ),
+        c(
+            s(S::ShapesSide3d),
+            "3D",
+            "3D：各形态并排 / 回到一个",
+            "3D: shapes side by side / one again",
+            "3d shapes side by side pial white inflated sphere flat compare tiles",
+            "",
+        ),
+        c(
+            s(S::Level3dAdd),
+            "3D",
+            "3D：加一层",
+            "3D: add a level",
+            "3d level add layer iso surface skin bone threshold",
+            "",
+        ),
+
+        c(
             s(S::InstaCorrRun),
             "LAYERS",
             "InstaCorr · 换一个功能像",
@@ -553,9 +633,9 @@ pub fn all() -> Vec<Command> {
         c(
             s(S::Level3dAuto),
             "3D",
-            "3D：等值面阈值复原为自动",
-            "3D: Surface level back to automatic",
-            "level threshold auto surface",
+            "3D：层回到自动",
+            "3D: Levels back to automatic",
+            "level threshold auto surface layers otsu reset",
             "",
         ),
         c(

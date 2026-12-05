@@ -167,6 +167,7 @@ impl Viewer {
         writes.dedup_by_key(|(v, _)| *v);
         self.mark_dirty(writes.iter().map(|&(v, _)| BrickCoord::of(v)));
         let op = self.seg.commit(writes);
+        self.surface_rois.seg_painted = Some(std::time::Instant::now());
         self.outbox.push(op.clone());
         Some(op)
     }
@@ -401,6 +402,7 @@ impl Viewer {
         let n = writes.len();
         self.mark_dirty(writes.iter().map(|&(v, _)| BrickCoord::of(v)));
         let op = self.seg.commit(writes);
+        self.surface_rois.seg_painted = Some(std::time::Instant::now());
         self.outbox.push(op.clone());
         let (a, b) = (self.label_name(source), self.label_name(target));
         self.notice = Some(if crate::i18n::english() {
@@ -413,7 +415,7 @@ impl Viewer {
 }
 
 /// Lasso path: signal red, like every live marker on the image.
-const LASSO: [u8; 3] = [200, 16, 46];
+pub(crate) const LASSO: [u8; 3] = [200, 16, 46];
 
 #[cfg(test)]
 mod tests {

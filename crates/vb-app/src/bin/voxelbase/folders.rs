@@ -662,9 +662,18 @@ impl VoxelBase {
                         .flex()
                         .flex_col()
                         .gap(px(9.0))
+                        // One piece per fact, so a narrow column breaks
+                        // between them, never inside one or past the edge.
                         .child(
-                            ui::mono(facts.join(" · "), 9.0)
-                                .text_color(c(TEXT_4)),
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_x(px(6.0))
+                                .text_color(c(TEXT_4))
+                                .children(facts.iter().enumerate().map(|(i, f)| {
+                                    let f = if i == 0 { f.clone() } else { format!("· {f}") };
+                                    ui::mono(f, 9.0).flex_none()
+                                })),
                         )
                         .child(
                             div()

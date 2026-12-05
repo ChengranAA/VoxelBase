@@ -569,8 +569,12 @@ pub fn fill(tool: &Tool, cx: &Context, out: &Path) -> Vec<Filled> {
     let mut v = Vec::new();
     let inputs: Vec<toml::Value> = cx.inputs().iter().map(|f| toml::Value::String(f.display().to_string())).collect();
     let input_flag = p.map_or("-input", |p| p.input);
+    // A group test takes subject-level maps the user names; the run on the
+    // left is never one (issue #41).
+    let maps = p.is_some_and(|p| p.wants == Wants::Maps);
     if let Some(o) = tool.by_flag(input_flag) {
         let value = match (o.kind, inputs.len()) {
+            _ if maps => None,
             (_, 0) => None,
             (Kind::List, _) => Some(toml::Value::Array(inputs.clone())),
             _ => inputs.first().cloned(),
@@ -651,6 +655,20 @@ pub fn tool_dim(tool: &Tool, cx: &Context) -> Option<(&'static str, &'static str
         ));
     }
     None
+}
+
+/// A pick that takes maps the user names, none named yet in `set`
+/// (issue #41): RUN waits for them.
+pub fn maps_missing(tool: &Tool, set: &ToolToml) -> bool {
+    pick(&tool.name).is_some_and(|p| {
+        p.wants == Wants::Maps
+            && tool.by_flag(p.input).is_some()
+            && !set.values.get(p.input).is_some_and(|v| match v {
+                toml::Value::Array(a) => !a.is_empty(),
+                toml::Value::String(s) => !s.trim().is_empty(),
+                _ => true,
+            })
+    })
 }
 
 /// Picks whose several inputs are the echoes of one acquisition.
@@ -1044,6 +1062,35 @@ mod tests {
         // -cost is not guessed.
         assert!(!a.contains(&"-cost".to_string()));
         assert_eq!(t.sentence(), "GPU motion correction.");
+    }
+
+    #[test]
+    fn a_group_test_never_takes_the_run_on_the_left() {
+        // Issue #41: Dataset → GROUP filled -setA with the open raw run.
+        let t = Tool {
+            name: "group".into(),
+            about: String::new(),
+            groups: vec![Group {
+                title: "io".into(),
+                options: vec![opt("-setA", "setA", Kind::List), opt("-prefix", "prefix", Kind::Text)],
+            }],
+        };
+        let cx = Context {
+            left: Left::Func,
+            file: Some("/d/sub-01/func/sub-01_task-flanker_run-1_bold.nii.gz".into()),
+            scope: Scope::Dataset,
+            ..Context::default()
+        };
+        let f = fill(&t, &cx, Path::new("/out"));
+        assert!(f.iter().any(|f| f.flag == "-setA" && f.value.is_none()));
+        let mut set = ToolToml::default();
+        assert!(maps_missing(&t, &set));
+        set.values.insert(
+            "-setA".into(),
+            toml::Value::Array(vec![toml::Value::String("/d/sub-01_beta.nii.gz".into())]),
+        );
+        assert!(!maps_missing(&t, &set));
+        assert!(!maps_missing(&moco(), &ToolToml::default()));
     }
 
     #[test]

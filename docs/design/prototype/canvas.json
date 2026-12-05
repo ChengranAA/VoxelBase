@@ -968,6 +968,111 @@
       "w": 1440,
       "h": 3300,
       "title": "WindowLevel · 窗宽窗位（接 PairView 01）：00 今天；01 在哪里调；02 窗的那一行；03 调过的那一格写 W/L；04 记多久；05 4D；06 W1–W6；07 两步；定稿：全按推荐，已实现"
+    },
+    "I3DOverview.dc.html": {
+      "x": 0,
+      "y": 43460,
+      "w": 2240,
+      "h": 1700,
+      "title": "3D 改进 · 一张图（按工作流程）"
+    },
+    "I3DConflicts.dc.html": {
+      "x": 2320,
+      "y": 43460,
+      "w": 1600,
+      "h": 2100,
+      "title": "和现有界面的冲突（已有的说了算）"
+    },
+    "I3DMain.dc.html": {
+      "x": 0,
+      "y": 45860,
+      "w": 1440,
+      "h": 1440,
+      "title": "00 · 借什么、不借什么"
+    },
+    "I3DStructures.dc.html": {
+      "x": 1520,
+      "y": 45860,
+      "w": 1440,
+      "h": 1640,
+      "title": "01–02 · 一张图多层结构、清掉碎块"
+    },
+    "I3DColorBy.dc.html": {
+      "x": 3040,
+      "y": 45860,
+      "w": 1440,
+      "h": 1400,
+      "title": "03–04 · 按另一张图上色、GLASS 色带"
+    },
+    "I3DCutLook.dc.html": {
+      "x": 4560,
+      "y": 45860,
+      "w": 1440,
+      "h": 1500,
+      "title": "05–06 · 球形切开、线描画法"
+    },
+    "I3DOutIn.dc.html": {
+      "x": 6080,
+      "y": 45860,
+      "w": 1440,
+      "h": 1100,
+      "title": "07–08 · 导出给 Blender、导入的细节"
+    },
+    "I3DDraw3D.dc.html": {
+      "x": 7600,
+      "y": 45860,
+      "w": 1440,
+      "h": 1560,
+      "title": "09 · 在 3D 里画"
+    },
+    "I3DFlatmap.dc.html": {
+      "x": 9120,
+      "y": 45860,
+      "w": 1440,
+      "h": 2380,
+      "title": "10 · Flatmap：画 ROI，看它在各种表面上"
+    },
+    "I3DRoiMotion.dc.html": {
+      "x": 10640,
+      "y": 45860,
+      "w": 1440,
+      "h": 1500,
+      "title": "11 · ROI 和统计图：用动效分开"
+    },
+    "I3DParc.dc.html": {
+      "x": 12160,
+      "y": 45860,
+      "w": 1440,
+      "h": 1640,
+      "title": "12 · 表面的 parcellation"
+    },
+    "CollabSwitch.dc.html": {
+      "x": 83760,
+      "y": 18560,
+      "w": 1440,
+      "h": 2600,
+      "title": "CollabSwitch · 协作默认关、设置里打开、关掉删钥匙：00 今天；01 开关在哪；02 关着时什么不在；03 停用时清什么；04 点停用时；05 R1–R4；06 四个决定；定稿：A A B A，已实现"
+    },
+    "LayersTidy.dc.html": {
+      "x": 82240,
+      "y": 18560,
+      "w": 1440,
+      "h": 2700,
+      "title": "LayersTidy · LAYERS 收拾三处：00 今天；01 ATLAS 折起来；02 颜色 / 切的帧名能滚；03 底图的 WINDOW；04 R1–R4；05 三个决定；定稿：全按推荐，已实现"
+    },
+    "FsShapes.dc.html": {
+      "x": 80720,
+      "y": 18560,
+      "w": 1440,
+      "h": 3000,
+      "title": "FsShapes · 同一个半球的几种形态、FLAT 从哪来（#44）：00 今天；01 同文件夹的形态；02 先核对是不是同一张皮；03 FLAT 写清从哪来；04 R1–R6；05 两步；定稿：全按推荐，已实现"
+    },
+    "AtlasBack.dc.html": {
+      "x": 22800,
+      "y": 37700,
+      "w": 1440,
+      "h": 2780,
+      "title": "AtlasBack · 拿出这个文件夹的图谱怎么回来：00 今天的死角；01 图层页加回（A 线下写 ADD）；02 图谱页“用在这个文件夹”；03 空组不写标题；定稿：1 A 线下写 ADD、2 A 图谱页“用在这个文件夹”+实心空心点、3 A 下面有东西才写标题"
     }
   },
   "createdOnFiles": {
@@ -1074,6 +1179,14 @@
       "w": 240,
       "x": 0,
       "y": 37440
+    },
+    "ti3d": {
+      "kind": "title1",
+      "maxW": 13600,
+      "text": "3D improvement — 从 BioxelNodes 借来的看法、在 3D 里画、flatmap、ROI 动效、parcellation（2026-12-04 按推荐定稿，冲突以 I3DConflicts 为准）",
+      "w": 240,
+      "x": 0,
+      "y": 43160
     }
   },
   "order": [
@@ -1207,7 +1320,22 @@
     "FDSource.dc.html",
     "ProcCompare.dc.html",
     "PairView.dc.html",
-    "WindowLevel.dc.html"
+    "WindowLevel.dc.html",
+    "FsShapes.dc.html",
+    "LayersTidy.dc.html",
+    "CollabSwitch.dc.html",
+    "I3DOverview.dc.html",
+    "I3DConflicts.dc.html",
+    "I3DMain.dc.html",
+    "I3DStructures.dc.html",
+    "I3DColorBy.dc.html",
+    "I3DCutLook.dc.html",
+    "I3DOutIn.dc.html",
+    "I3DDraw3D.dc.html",
+    "I3DFlatmap.dc.html",
+    "I3DRoiMotion.dc.html",
+    "I3DParc.dc.html",
+    "AtlasBack.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

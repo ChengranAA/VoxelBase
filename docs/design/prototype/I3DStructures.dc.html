@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>一张图多层结构、清掉碎块</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.dt{width:4px;height:4px;border-radius:50%;background:#F4F4F4;flex:none}
+.view{position:relative;background:#040404;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden}
+.d{position:absolute;border-radius:50%}
+</style>
+</helmet>
+<div style="width:1440px;min-height:1640px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">01 · 一张图，多层结构</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">不做分割，也能骨头实心、皮肤半透明</h1>
+  <p class="note" style="max-width:860px;font-size:13px">BioxelNodes 一张 CT 剪两次：阈值 90 是骨，阈值 20 是软组织，各有颜色和密度，再叠起来。我们没有分割时 3D 只有一个 LEVEL。把 LEVEL 变成可以有好几层，每层就是 IN 3D 里的一组，§7.39 的透明度、开关、“最具体的说了算”都直接用上。</p>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">LEVEL 可以加层</b>
+    <p class="note">LEVEL 一行变成一张小表：每层一个色块、点阵条、数值、透明度。最后一行 <b>+</b> 加一层（默认放在已有各层之间的空当），最多 4 层。第一层仍是 Otsu 自动值。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">固定两层：外 / 内</b>
+    <p class="note">用多阈值 Otsu 自动分出 OUTER（皮）和 INNER（脑或骨），各一条点阵条。简单，但 TOF、统计图这种不是两层的图就不对。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">在直方图上点</b>
+    <p class="note">卡里一条点阵直方图，点一下就在那里加一层，拖着改。最直观，但卡要多高 48 px，常驻的读数也多了一组。可以以后作 A 的点阵条底纹。</p>
+  </div>
+</section>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">3D 格 · 两层：皮 30%、脑 100%</span>
+    <div class="view" style="width:520px;height:400px">
+      <img src="assets/i3d-head.png" alt="两层结构的 3D 示意：半透明的皮包着实心的脑" style="display:block;width:520px;height:400px">
+      <span class="cap" style="position:absolute;left:14px;top:12px">3D · 从左看</span>
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;width:300px">
+    <span class="cap">05 · 3D 卡（A）</span>
+    <div class="card" style="gap:6px;padding:14px">
+      <div class="vrow"><span class="vrk">DRAW</span><span class="vseg">SEG</span><span class="vseg on">SURFACE</span><span class="vseg">MIP</span><span class="vseg">GLASS</span></div>
+      <div class="vrow" style="align-items:flex-start"><span class="vrk" style="padding-top:6px">LEVEL</span>
+        <div style="display:flex;flex-direction:column;gap:4px;flex:1">
+          <div class="vrow" style="gap:6px"><span style="width:10px;height:10px;border-radius:2px;background:rgba(244,244,244,.35)"></span><span style="display:inline-flex;align-items:center"><span style="display:inline-block;width:21px;height:4px;background:radial-gradient(circle,#F4F4F4 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:7px;height:4px;background:radial-gradient(circle,#C8102E 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:56px;height:4px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2.0px) 0 0/7px 4px"></span></span><span class="num" style="font-size:13px;width:30px;text-align:right">312</span><span class="cap" style="width:28px;text-align:right">30%</span></div>
+          <div class="vrow" style="gap:6px"><span style="width:10px;height:10px;border-radius:2px;background:#F4F4F4"></span><span style="display:inline-flex;align-items:center"><span style="display:inline-block;width:49px;height:4px;background:radial-gradient(circle,#F4F4F4 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:7px;height:4px;background:radial-gradient(circle,#C8102E 1.6px,transparent 2.0px) 0 0/7px 4px"></span><span style="display:inline-block;width:28px;height:4px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2.0px) 0 0/7px 4px"></span></span><span class="num" style="font-size:13px;width:30px;text-align:right">540</span><span class="cap" style="width:28px;text-align:right">100</span></div>
+          <span class="cap">+ 加一层</span>
+        </div>
+      </div>
+      <div class="vrow"><span class="vrk">CLEAN</span><span class="vseg">OFF</span><span class="vseg on">MIN</span><span class="vseg">LARGEST</span></div>
+      <div class="vrow"><span class="vrk">CUT</span><span class="vseg on">OFF</span><span class="vseg">CORNER</span><span class="vseg">HALF</span><span class="vseg">PLANE</span></div>
+    </div>
+    <p class="note">色块点一下 = 这一层进出 3D（同 §7.39 的标签）。双击点阵条回到自动值。层的颜色默认是两档灰；要颜色时点色块换，和标签同一套色板。</p>
+    <p class="note">IN 3D 里多一组 <b>LEVELS</b>，每层一行，和分割、网格并列。</p>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;flex:1">
+    <span class="cap">记住与命令</span>
+    <p class="note">各层的值、颜色、透明度随文件记进 <b>laid.json</b> 的 3d 对象，回到文件时原样放回。</p>
+    <p class="note">⌘K：<b>3D：加一层</b>、<b>3D：层回到自动</b>。不加键。</p>
+    <p class="note">每多一层多一次 Surface Nets；128³ 网格上一层约几十毫秒（待量），4 层上限。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">02 · 清掉碎块</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">小于 N 体素的岛不画</h2>
+  <p class="note" style="max-width:860px;font-size:13px">BioxelNodes 的 Cut Small Parts 和 Remove Island Threshold：少于 N 点的碎片直接删。我们的网格已经用并查集求连通分量，代价很小。<b>只影响 3D 怎么画，不改分割数据。</b></p>
+</header>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">CLEAN OFF</span>
+    <div class="view" style="width:300px;height:220px">
+      <img src="assets/i3d-before.png" alt="清理前：主块周围有零碎小块" style="display:block;width:300px;height:220px">
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">CLEAN MIN · 200 VOX</span>
+    <div class="view" style="width:300px;height:220px">
+      <img src="assets/i3d-after.png" alt="清理后：只剩主块" style="display:block;width:300px;height:220px">
+    </div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;flex:1">
+    <div class="card rec"><span class="cap">A · 推荐</span><b style="font-weight:500">MIN 点阵条</b><p class="note">CLEAN 一行：OFF / MIN / LARGEST。MIN 时多一条点阵条，按对数从 10 到 10⁵ 体素。自动 LEVEL 时默认 MIN 200。</p></div>
+    <div class="card"><span class="cap">B</span><b style="font-weight:500">再去掉贴边的</b><p class="note">多一档 EDGE：碰到体积边界的块不画。治 §7.30 噪声围成的盒子，但颈部贴边的头也会被吃掉，要小心。</p></div>
+    <div class="card"><span class="cap">C</span><b style="font-weight:500">只留最大的</b><p class="note">一个开关。最简单，但脑和眼球、两侧海马这种分开的结构会丢。</p></div>
+  </div>
+</section>
+<p class="note" style="max-width:1100px">分割表面也吃 CLEAN（只是不画），拓扑检查照旧看原始数据。真的要从分割里删掉碎块，是编辑操作，以后另外设计。</p>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1640}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

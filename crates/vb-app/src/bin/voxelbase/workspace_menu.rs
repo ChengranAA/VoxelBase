@@ -22,12 +22,14 @@ pub(super) enum MotionLevel {
 }
 
 /// `interface.json`: `{"language": "zh-CN" | "en", "motion": "off" |
-/// "reduced" | "full"}`.
+/// "reduced" | "full", "collab": false | true}`. Collaboration is off
+/// until turned on in the menu (board CollabSwitch R1).
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(super) struct Preferences {
     pub language: Language,
     pub motion: MotionLevel,
+    pub collab: bool,
 }
 
 impl Preferences {
@@ -78,7 +80,7 @@ impl VoxelBase {
         self.tr(action.name(), action.english())
     }
 
-    fn apply_preferences(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
+    pub(super) fn apply_preferences(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
         self.preferences = prefs;
         vb_app::i18n::set_english(prefs.language == Language::English);
         self.motion.set_level(prefs.motion);
@@ -291,6 +293,9 @@ impl VoxelBase {
             // (board ComputeMenu).
             .child(div().h(px(1.0)).bg(line(0.12)))
             .child(self.compute_menu_section(cx))
+            // 协作: on / off; off deletes its key (board CollabSwitch).
+            .child(div().h(px(1.0)).bg(line(0.12)))
+            .child(self.collab_menu_section(cx))
             // 图谱 ›: the atlas page (board Pointer 05‴ A).
             .child(div().h(px(1.0)).bg(line(0.12)))
             .child(

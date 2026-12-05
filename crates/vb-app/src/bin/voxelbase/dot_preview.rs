@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use gpui::{
-    App, Application, Bounds, Context, FocusHandle, MouseButton, Pixels, Point, Window,
+    App, Bounds, Context, FocusHandle, MouseButton, Pixels, Point, Window,
     WindowBounds, WindowOptions, canvas, div, prelude::*, px, size,
 };
 use vb_app::dots::{DotField, Form, Ink, Shape};
@@ -359,7 +359,7 @@ pub(super) fn run(dimensions: (u32, u32), xyz: Option<&Path>) -> Result<(), Stri
     let (w, h) = dimensions;
     let result = std::rc::Rc::new(std::cell::RefCell::new(None));
     let launch_result = result.clone();
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let _ = cx.text_system().add_fonts(ui::fonts());
         let bounds = Bounds::centered(None, size(px(w as f32), px(h as f32)), cx);
         let opened = cx.open_window(
@@ -374,7 +374,7 @@ pub(super) fn run(dimensions: (u32, u32), xyz: Option<&Path>) -> Result<(), Stri
             |window, cx| {
                 cx.new(|cx| {
                     let focus = cx.focus_handle();
-                    window.focus(&focus);
+                    window.focus(&focus, cx);
                     Preview {
                         focus,
                         three_d: imported.is_some(),

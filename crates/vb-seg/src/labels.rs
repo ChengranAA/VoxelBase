@@ -378,6 +378,31 @@ impl LabelVolume {
     }
 
     /// Dense copy, for saving or handing to external tools.
+    /// Every labelled voxel, brick by brick (empty bricks skipped).
+    pub fn for_each_labelled(&self, mut f: impl FnMut(Voxel, u16)) {
+        let [nx, ny, nz] = self.grid.dims.0;
+        let [gx, gy, _] = self.grid.bricks;
+        let s = vb_core::BRICK_SIZE as usize;
+        for (bi, b) in self.bricks.iter().enumerate() {
+            let Some(b) = b else { continue };
+            let bc = BrickCoord([bi as u32 % gx, (bi as u32 / gx) % gy, bi as u32 / (gx * gy)]);
+            let o = bc.origin();
+            for (li, &l) in b.labels.iter().enumerate() {
+                if l == 0 {
+                    continue;
+                }
+                let v = [
+                    o[0] + (li % s) as u32,
+                    o[1] + ((li / s) % s) as u32,
+                    o[2] + (li / (s * s)) as u32,
+                ];
+                if v[0] < nx && v[1] < ny && v[2] < nz {
+                    f(v, l);
+                }
+            }
+        }
+    }
+
     pub fn to_dense(&self) -> Volume<u16> {
         let mut out = Volume::filled(self.grid.dims, self.affine, 0u16);
         let [nx, ny, nz] = self.grid.dims.0;

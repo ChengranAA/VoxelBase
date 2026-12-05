@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Flatmap：画 ROI，看它在各种表面上</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.view{position:relative;background:#040404;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden}
+.st{display:flex;flex-direction:column;gap:8px;align-items:center}
+</style>
+</helmet>
+<div style="width:1440px;min-height:2380px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">10 · FLATMAP · 主要的画法</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">在展平的皮层上画 ROI，再看它折起、鼓起、变成球</h1>
+  <p class="note" style="max-width:940px;font-size:13px">现在 FreeSurfer 被试能在 3D 里换 WHITE / PIAL / INFL / SPHERE（§7.44 SOURCE · FS），<b>.label</b> 能读成 ROI 画白色轮廓。缺三样：展平的皮层（FLAT）、在表面上画 ROI、以及从一种形态连续变到另一种。皮层上的 ROI 是一组顶点，五种形态共用同一组顶点，所以在哪种形态上画，其余形态上都是同一块。</p>
+</header>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">01 · FLAT 从哪来</span>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+    <div class="card rec"><span class="cap">A · 推荐</span><b style="font-weight:500">读 FreeSurfer 的 patch</b><p class="note">被试目录 <b>surf/</b> 里有 <b>lh.full.flat.patch.3d</b>（或 <b>lh.cortex.patch.flat</b>）就直接用，剪口和内侧壁都是做的人定好的。FILES 里这一行写 3D ONLY，和 inflated、sphere 一样。</p></div>
+    <div class="card rec"><span class="cap">B · 推荐，A 没有时</span><b style="font-weight:500">后台展平</b><p class="note">没有 patch 时，⌘K“展平这个半球”交给外置计算单元（PROC，§7.50）跑 mris_flatten，沿内侧壁和标准剪口剪开。要几分钟到几十分钟，期间先用 C 顶着。</p></div>
+    <div class="card"><span class="cap">C · 即时顶着</span><b style="font-weight:500">从球面投影</b><p class="note">sphere 一定有：按等面积投影直接摊平，一秒出来。变形大（边上拉伸），标题条写 PROJ。够画、够看大概位置，不建议拿来量面积。</p></div>
+  </div>
+</section>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">02 · 在平面上画 · LH · FLAT · CURV</span>
+    <div class="view" style="width:600px;height:400px">
+      <img src="assets/i3d-flatbig.png" alt="展平的左半球：灰色深浅是沟回，蓝色是画好的 ROI，一串点是正在画的第二个 ROI，红点是笔尖" style="display:block;width:600px;height:400px">
+      <span class="cap" style="position:absolute;left:14px;top:12px">LH · FLAT</span>
+    </div>
+    <p class="note" style="width:600px">浅灰 = 回，深灰 = 沟（CURV，和 Freeview 一致）。黑色缺口是剪口。COLOR 换成 STAT 时底下是统计图，照着激活画 ROI。</p>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px;flex:1">
+    <div class="card rec">
+      <span class="cap">A · 推荐</span>
+      <b style="font-weight:500">同一支笔：涂和圈</b>
+      <p class="note">FLAT 时 3D 格不转了，像一张图：滚轮缩放、右拖平移。拿着笔刷：<b>左拖 = 涂顶点</b>（半径按 white 表面上的毫米，和切片笔刷同一条点阵条），<b>⇧ 拖 = 圈一圈</b>，松开把圈里的顶点填进当前 ROI（和 09 的套索同一个手势），<b>⌥</b> = 擦。</p>
+      <p class="note">也能在 INFL、SPHERE 上画，规则一样；在 PIAL 上画会被沟藏住，所以推荐 FLAT 或 INFL。</p>
+    </div>
+    <div class="card" style="gap:6px;padding:14px">
+      <span class="cap">LAYERS · ROI（表面标签）</span>
+      <div class="vrow"><span style="width:10px;height:10px;border-radius:2px;background:#409CFF"></span><span style="flex:1">V5 · 手画</span><span class="cap">LH · 1 842 VTX · 612 MM²</span></div>
+      <div class="vrow"><span style="width:10px;height:10px;border-radius:2px;border:1px solid #F4F4F4;box-sizing:border-box"></span><span style="flex:1">新 ROI · 画着</span><span class="cap">LH</span></div>
+      <div class="vrow"><span style="width:10px;height:10px;border-radius:2px;background:rgba(244,244,244,.35)"></span><span style="flex:1;color:#9B9D9D">lh.V1_exvivo.label</span><span class="cap">读入</span></div>
+      <p class="note">每个 ROI 一行，色块是开关（同 §7.39）。面积按 white 算。保存写成 FreeSurfer <b>.label</b>，放在我们自己的保存目录（§7.52），不改被试目录；⋯ 里“导出到 label/”。</p>
+    </div>
+  </div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">03 · 看它在各种形态里 · 同一个 ROI</span>
+  <div style="display:flex;gap:16px;align-items:flex-end">
+    <div class="st"><div class="view" style="width:240px;height:190px"><img src="assets/i3d-pial.png" alt="pial 表面上的 ROI" style="display:block;width:240px;height:190px"></div><span class="cap">PIAL · 折起</span></div>
+    <div class="st"><div class="view" style="width:240px;height:190px"><img src="assets/i3d-white.png" alt="white 表面上的 ROI" style="display:block;width:240px;height:190px"></div><span class="cap">WHITE</span></div>
+    <div class="st"><div class="view" style="width:240px;height:190px"><img src="assets/i3d-infl.png" alt="inflated 表面上的 ROI" style="display:block;width:240px;height:190px"></div><span class="cap">INFL · 鼓起</span></div>
+    <div class="st"><div class="view" style="width:240px;height:190px"><img src="assets/i3d-sphere.png" alt="sphere 上的 ROI" style="display:block;width:240px;height:190px"></div><span class="cap">SPHERE</span></div>
+    <div class="st"><div class="view" style="width:240px;height:190px"><img src="assets/i3d-flatsmall.png" alt="flat 上的 ROI" style="display:block;width:240px;height:190px"></div><span class="cap">FLAT · 摊平</span></div>
+  </div>
+  <div style="display:flex;align-items:center;gap:0;margin:4px 0 0 120px;width:1024px">
+    <span style="width:10px;height:10px;border-radius:50%;background:#F4F4F4"></span>
+    <span style="flex:1;height:4px;background:radial-gradient(circle,rgba(244,244,244,.5) 1.6px,transparent 2px) 0 0/7px 4px"></span>
+    <span style="width:10px;height:10px;border-radius:50%;background:rgba(244,244,244,.4)"></span>
+    <span style="flex:1;height:4px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2px) 0 0/7px 4px"></span>
+    <span style="width:10px;height:10px;border-radius:50%;background:#C8102E"></span>
+    <span style="flex:1;height:4px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2px) 0 0/7px 4px"></span>
+    <span style="width:10px;height:10px;border-radius:50%;background:rgba(244,244,244,.4)"></span>
+    <span style="flex:1;height:4px;background:radial-gradient(circle,rgba(244,244,244,.16) 1.6px,transparent 2px) 0 0/7px 4px"></span>
+    <span style="width:10px;height:10px;border-radius:50%;background:rgba(244,244,244,.4)"></span>
+  </div>
+  <p class="note" style="margin-left:120px">上面这条就是 3D 卡里的 SURFACE 一行：五个站点连成一条点阵条，红点是现在的位置（停在两站之间 = 变形到一半）。</p>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+    <div class="card rec"><span class="cap">A · 推荐</span><b style="font-weight:500">拖着变形</b><p class="note">SURFACE 从五个字换成上面这条：拖红点，表面跟着手在两种形态之间连续变（同一组顶点插值；到 FLAT 时剪口外的顶点淡掉，镜头转到正对平面）。点一个站点 = 滑过去，2 拍（同 §7.38 的 glide）。变形只跟手或跟一次点击，从不自己播放，守住“影像上不放动画”。</p></div>
+    <div class="card"><span class="cap">B</span><b style="font-weight:500">只跳不变</b><p class="note">保留现在的五个字，点哪个直接换。最省事，但看不出 ROI 是怎么被折进沟里的。</p></div>
+    <div class="card rec"><span class="cap">C · 推荐，作 A 的补充</span><b style="font-weight:500">五种并排</b><p class="note">⌘K“五种形态并排”：3D 格分成一排五小格（像上面），共用一个镜头方向和同一组 ROI；在任何一格画，五格一起变。看完 × 关掉回到一格。</p></div>
+  </div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">04 · 两种用法：表面单独用，或挂在影像的图层里</span>
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px">
+    <div class="card">
+      <span class="cap">单独用 · 只打开表面（§7.32）</span>
+      <p class="note">没有影像时只有 3D 格：五种形态、FLAT、画 ROI 都照常。ROI 只在表面上；“ROI → 分割”不出现（没有体素格子可以填）。之后把影像拖进来，表面变成影像的图层，自动进入右边的情形，ROI 不丢。</p>
+    </div>
+    <div class="card rec">
+      <span class="cap">挂在影像的图层里 · 切片也显示 ROI</span>
+      <p class="note">LAYERS 里表面行“lh.pial → T1w”下面跟着它的 ROI 行。ROI 的眼睛同时管 3D 和切片：开着时，切片上就能看到它在体积里落在哪儿。影像的 3D 等值面不叠 ROI，只有表面上叠。</p>
+    </div>
+  </div>
+  <div style="display:flex;gap:24px;align-items:flex-start">
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <span class="cap">A · WHITE 和 PIAL 都在：填皮层带</span>
+      <div class="view" style="width:300px;height:260px"><img src="assets/i3d-ribbon.png" alt="切片上 white 和 pial 两条线之间的一段皮层带填成 ROI 的蓝色，两端白线收口" style="display:block;width:300px;height:260px"></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <span class="cap">只有一个表面：交线着色</span>
+      <div class="view" style="width:300px;height:260px"><img src="assets/i3d-lineonly.png" alt="切片上只有 pial 的交线，ROI 那一段画成蓝色加粗" style="display:block;width:300px;height:260px"></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px;flex:1">
+      <div class="card rec"><span class="cap">推荐 · 按有几个表面自动选</span><p class="note">同一个半球的 white 和 pial 都挂着：切片上把两条交线之间、属于 ROI 的那段皮层带填成 ROI 的颜色（半透明，底下的影像看得见），两端白线收口。只挂了一个表面：只把交线上 ROI 那段着色、加粗。不用选，按挂了什么自动来。</p></div>
+      <div class="card"><span class="cap">B · 以后再说</span><p class="note">在切片上也能改 ROI：LAYERS 选中 ROI 行时，切片里的笔刷改的是皮层带下面的顶点，而不是分割。顺手，但和切片画分割的习惯冲突，先只看不改。</p></div>
+      <div class="card"><span class="cap">不变</span><p class="note">十字线：在 FLAT 上点一下，切片翻到 white 上同一顶点。“ROI → 分割”（⌘K）只在挂着影像时出现。悬停 ROI 行：顶点数、面积、平均厚度、平均统计值。</p></div>
+    </div>
+  </div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2380}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

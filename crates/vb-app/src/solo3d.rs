@@ -147,7 +147,7 @@ impl Side {
 
     /// (yaw, pitch) of a camera looking from this side; from above and
     /// below the front of the head is up on screen.
-    fn angles(self) -> (f64, f64) {
+    pub(crate) fn angles(self) -> (f64, f64) {
         use std::f64::consts::{FRAC_PI_2, PI};
         match self {
             Side::R => (0.0, 0.0),
@@ -196,12 +196,27 @@ pub enum Grip {
     Tilt,
     /// Push the knife along its normal (its needle).
     Push,
+    /// FLAT is handled like a slice: the press and the drag put the
+    /// crosshair on the map (board I3DConflicts 12).
+    Point,
+    /// The brush on a surface: paints a region (board I3DFlatmap 02).
+    Paint,
+    /// The lasso on a surface: rings vertices for a region.
+    Lasso,
+    /// The brush on the segmentation's or the image's surface: paints the
+    /// segmentation (board I3DDraw3D 09 A).
+    SegPaint,
+    /// The lasso over the segmentation's surface: rings what is seen,
+    /// along the view (board I3DDraw3D 09 B).
+    SegLasso,
 }
 
 /// The 3D view's own state for all this.
 #[derive(Debug, Clone, Default)]
 pub struct Solo {
     pub light: Light,
+    /// SHADED, LINE or DOTS (board I3DCutLook 06).
+    pub look: crate::look3d::Look,
     /// What is drawn (board Source3D); None: the default.
     pub sources: Option<crate::source3d::Sources>,
     /// FS: which surface, hemisphere and colouring (None: the default).
@@ -239,6 +254,12 @@ pub struct Solo {
     pub knife_over: Option<crate::knife::KnifeHit>,
     pub knife_pointer: (f64, f64),
     pub glide: Option<Glide>,
+    /// Where the SURFACE strip is (0..=4, PIAL to FLAT; None: on the
+    /// chosen surface), and its glide (board I3DFlatmap 03 A).
+    pub surface_at: Option<f32>,
+    pub surface_glide: Option<crate::morph::SurfaceGlide>,
+    /// The shapes side by side in the 3D pane (board I3DConflicts 16).
+    pub shapes_side: bool,
     pub(crate) grip: Grip,
     /// The last press in the views was in 3D (\ tilts the knife back).
     pub focused: bool,
@@ -320,6 +341,8 @@ impl Viewer {
             opacity: s.see_through().then_some(opacity),
             soft: s.light.soft,
             gloss: s.light.gloss,
+            colours: None,
+            picture_only: false,
         }
     }
 
@@ -498,6 +521,13 @@ impl Viewer {
         self.surface.vol.cut = c;
     }
 
+    /// LOOK: SHADED, LINE or DOTS (board I3DCutLook 06).
+    pub fn set_look_3d(&mut self, l: crate::look3d::Look) {
+        self.surface.solo.look = l;
+        // The frame is reused by key; drop it so the new look shows.
+        self.surface.last.replace(None);
+    }
+
     /// OPACITY for every label (None: solid).
     pub fn set_opacity_3d(&mut self, o: Option<f32>) {
         self.surface.solo.opacity = o.map(|o| o.clamp(0.0, 1.0)).filter(|&o| o < 1.0);
@@ -621,6 +651,27 @@ pub struct Memory3d {
     /// IMAGE: ISO, MIP or GLASS.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draw: Option<String>,
+    /// LOOK: `line` or `dots` (board I3DCutLook 06).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
+    /// SPHERE: radius (mm) and whether only its inside stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sphere: Option<(f64, bool)>,
+    /// The LEVELs after the first: value and opacity; and the first's
+    /// opacity (board I3DStructures 01 A).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<(f32, f32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_opacity: Option<f32>,
+    /// CLEAN: `off`, `largest` or the MIN in voxels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clean: Option<String>,
+    /// GLASS FROM / TO.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glass: Option<(f32, f32)>,
+    /// GLASS's colour ramp, by its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glass_map: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -681,7 +732,11 @@ impl Viewer {
         m.mesh_opacity = s.mesh_opacity.clone();
         m.mesh_hidden = s.mesh_hidden.clone();
         m.source = s.sources.map(|x| x.code());
-        m.surface = s.fs_surface.map(|k| k.word().to_lowercase());
+        m.surface = if s.surface_at.is_some_and(|a| (a - crate::morph::Stop::Flat.at()).abs() < 1e-4) {
+            Some("flat".to_owned())
+        } else {
+            s.fs_surface.map(|k| k.word().to_lowercase())
+        };
         m.hemi = (s.hemi != crate::source3d::Hemi::Both).then(|| s.hemi.word().to_lowercase());
         m.color = s.fs_color.map(|k| k.word().to_lowercase());
         m.draw = self
@@ -690,6 +745,19 @@ impl Viewer {
             .draw
             .filter(|d| *d != crate::volume3d::Draw::Seg)
             .map(|d| d.word().to_lowercase());
+        m.look = (s.look != crate::look3d::Look::Shaded).then(|| s.look.word().to_lowercase());
+        let v = &self.surface.vol;
+        m.sphere = (cut == Cut::Sphere).then_some(v.sphere);
+        m.levels = v.extra.iter().map(|l| (l.level, l.opacity)).collect();
+        m.first_opacity = (v.first.0 < 1.0).then_some(v.first.0);
+        m.clean = match v.clean {
+            c if c == crate::volume3d::Clean::default() => None,
+            crate::volume3d::Clean::Off => Some("off".into()),
+            crate::volume3d::Clean::Largest => Some("largest".into()),
+            crate::volume3d::Clean::Min(n) => Some(n.to_string()),
+        };
+        m.glass = v.glass;
+        m.glass_map = v.glass_map.map(|m| m.name());
         (m != Memory3d::default()).then_some(m)
     }
 
@@ -748,19 +816,59 @@ impl Viewer {
                 &FsSurface::ALL.map(|k| (k.word(), k as u8)),
             )
             .map(|k| FsSurface::ALL[k as usize]);
+            solo.surface_at = m
+                .surface
+                .as_deref()
+                .filter(|w| w.eq_ignore_ascii_case("flat"))
+                .map(|_| crate::morph::Stop::Flat.at());
             solo.hemi = find(&m.hemi, &Hemi::ALL.map(|k| (k.word(), k as u8)))
                 .map_or(Hemi::Both, |k| Hemi::ALL[k as usize]);
-            solo.fs_color = find(&m.color, &FsColor::ALL.map(|k| (k.word(), k as u8)))
-                .map(|k| FsColor::ALL[k as usize]);
+            solo.fs_color = m.color.as_deref().and_then(|w| {
+                FsColor::ALL.into_iter().find(|k| k.word().eq_ignore_ascii_case(w))
+            });
             self.surface.vol.draw = m.draw.as_deref().and_then(|w| {
                 crate::volume3d::Draw::ALL
                     .into_iter()
                     .find(|d| d.word().eq_ignore_ascii_case(w))
             });
         }
+        solo.look = m
+            .look
+            .as_deref()
+            .and_then(|w| crate::look3d::Look::ALL.into_iter().find(|l| l.word().eq_ignore_ascii_case(w)))
+            .unwrap_or_default();
         solo.focused = self.surface.solo.focused;
         self.surface.solo = solo;
         self.surface.vol.cut = cut;
+        {
+            use crate::volume3d::Clean;
+            let v = &mut self.surface.vol;
+            v.sphere = m.sphere.unwrap_or((32.0, false));
+            v.first = (m.first_opacity.unwrap_or(1.0), true);
+            v.extra = m
+                .levels
+                .iter()
+                .take(crate::view3d::MAX_LEVELS - 1)
+                .enumerate()
+                .map(|(i, &(level, opacity))| crate::view3d::Level3d {
+                    level,
+                    opacity,
+                    shown: true,
+                    color: crate::view3d::level_grey(i),
+                })
+                .collect();
+            v.clean = match m.clean.as_deref() {
+                None => Clean::default(),
+                Some("off") => Clean::Off,
+                Some("largest") => Clean::Largest,
+                Some(n) => n.parse().map_or(Clean::default(), Clean::Min),
+            };
+            v.glass = m.glass;
+            v.glass_map = m
+                .glass_map
+                .as_deref()
+                .and_then(|n| vb_render::OverlayMap::all().into_iter().find(|o| o.name() == n));
+        }
         if cut == Cut::Plane && self.surface.solo.knife == [0.0; 3] {
             self.aim_knife();
         }

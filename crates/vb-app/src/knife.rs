@@ -54,6 +54,8 @@ impl Viewer {
     pub fn knife_handles_on(&self) -> bool {
         self.surface.shown
             && self.surface.vol.cut == Cut::Plane
+            // Not while drawing on the surface (board I3DConflicts 11).
+            && !matches!(self.edit.tool, crate::Tool::Paint(_) | crate::Tool::Lasso)
             && self.subjects_shown().is_none()
     }
 

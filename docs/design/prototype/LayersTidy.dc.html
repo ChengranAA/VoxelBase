@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>LayersTidy</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.mono{font-family:'Geist Mono',monospace;letter-spacing:0.1em}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.1em;color:#858787}
+.card{border-radius:8px;border:1px solid rgba(255,255,255,0.10);background:#0A0A0A}
+.rec{border-color:rgba(255,255,255,0.22);background:#0E0E0E}
+.doto{font-family:'Doto',monospace;font-weight:700}
+.panel{background:#141414;border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;width:340px;box-sizing:border-box}
+.tag{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;color:#858787}
+.row{display:flex;align-items:center;gap:10px;height:26px;font-size:13px;color:#E8E8E8}
+.sq{width:9px;height:9px;border:1px dashed #6A6C6C;flex:none}
+.sm{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:0.1em;color:#6A6C6C}
+.fr{height:22px;display:flex;align-items:center;padding:0 6px;font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.08em;color:#858787;border-radius:3px}
+.lit{background:#F4F4F4;color:#000}
+.dot{width:3px;height:3px;border-radius:50%;background:#5A5C5C}
+.on{background:#E8E8E8}
+.bad{color:#D71921}
+.note{font-size:12px;line-height:1.55;color:#B1B3B3}
+.dim{font-size:12px;line-height:1.55;color:#858787}
+</style>
+</helmet>
+<div style="width: 1440px; height: 2700px; box-sizing: border-box; padding: 40px 44px; background-color: #040404; background-image: radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.2px); background-size: 24px 24px; color: #F4F4F4; font-family: 'Geist', 'PingFang SC', sans-serif; display: flex; flex-direction: column; gap: 44px">
+
+  <header style="display: flex; gap: 48px; align-items: flex-end">
+    <div style="flex: 1; display: flex; flex-direction: column; gap: 12px">
+      <span class="mono" style="font-size: 11px; color: #9B9D9D">LAYERS · 收拾三处 · 定稿：全按推荐（1 A、2 A、3 A），已实现</span>
+      <span style="font-size: 30px; line-height: 1.35; max-width: 900px">ATLAS 能折起来；颜色 / 切的帧名能滚；底图的 WINDOW 改成两行，数字不再压在点阵上。</span>
+    </div>
+    <div style="width: 420px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; line-height: 1.6; color: #B1B3B3">
+      <span class="cap">WHY · 用户 2026-12-04 的截图</span>
+      <span>四个图谱占了四行，常驻；颜色 / 切两列的标题叠在一起，十几帧只看得到七帧、只能用 , . 走；WINDOW 的“0.00 – 1135”压在点阵上，点阵只有左边一根高柱，看不出组织在哪。</span>
+    </div>
+  </header>
+
+  <!-- 00 -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">00</span>
+      <span style="font-size: 15px">今天</span>
+      <span class="dim">截图里的三处，红字是问题。</span>
+    </div>
+    <div style="display: flex; gap: 24px; align-items: flex-start">
+      <div class="panel">
+        <span class="tag">LAYERS</span>
+        <div class="row"><span style="width:22px;height:5px;border-radius:3px;background:linear-gradient(90deg,#333,#ddd);flex:none"></span><span style="flex:1">stage10.anat_in_epi_fov</span><span class="sm">UNDER</span></div>
+        <div style="display:flex;align-items:center;gap:8px;position:relative;height:24px">
+          <span class="sm" style="width:58px">WINDOW</span>
+          <div style="flex:1;display:flex;gap:3px;align-items:center">
+            <span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          </div>
+          <span class="sm bad" style="position:absolute;left:150px;top:4px;color:#D71921">0.00 – 1135</span>
+          <span class="sm">AUTO</span>
+        </div>
+        <div style="height:1px;background:rgba(255,255,255,0.08)"></div>
+        <span class="tag">ATLAS · READ ONLY</span>
+        <div class="row"><span class="sq"></span><span style="flex:1">HO CORT</span><span class="sm">MNI – ×</span></div>
+        <div class="row"><span class="sq"></span><span style="flex:1">HO SUB</span><span class="sm">MNI – ×</span></div>
+        <div class="row"><span class="sq"></span><span style="flex:1">SCHAEFER</span><span class="sm">MNI – ×</span></div>
+        <div class="row"><span class="sq"></span><span style="flex:1">SCHAEFER</span><span class="sm">MNI – ×</span></div>
+        <div style="height:1px;background:rgba(255,255,255,0.08)"></div>
+        <div style="position:relative;height:16px"><span class="sm" style="position:absolute;left:0">COLOUR · BETTER_PYRF_SCREEN0</span><span class="sm" style="position:absolute;left:150px;color:#D71921">CUT · BETTER_PYRF_SC…</span></div>
+        <div style="display:flex;gap:20px">
+          <div style="flex:1;display:flex;flex-direction:column"><span class="fr lit">X</span><span class="fr">Y</span><span class="fr">SIGMA</span><span class="fr">EXPONENT</span><span class="fr">GAIN</span><span class="fr">ANGLE</span><span class="fr">ECCENTRICITY</span></div>
+          <div style="flex:1;display:flex;flex-direction:column"><span class="fr">ECCENTRICITY</span><span class="fr">RFSIZE</span><span class="fr">CORRELATION</span><span class="fr lit">R2</span><span class="fr">HRF_INDEX</span><span class="fr">GRID_INDEX</span><span class="fr">RESIDUAL_SS</span></div>
+        </div>
+      </div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:14px">
+        <div class="card" style="padding:14px"><span class="cap">T1 · ATLAS</span><p class="note" style="margin:6px 0 0">四个图谱四行，一直在。两个都叫 SCHAEFER，看不出是哪一版（100 / 400 区）。没法收起来。</p></div>
+        <div class="card" style="padding:14px"><span class="cap">T2 · 颜色 / 切</span><p class="note" style="margin:6px 0 0">两列的标题都是长文件名，第二列的标题压在第一列上面。每列只露七帧，窗口跟着亮的那帧走；想看第 12 帧只能一下一下按 , . ，鼠标滚不动。</p></div>
+        <div class="card" style="padding:14px"><span class="cap">T3 · WINDOW</span><p class="note" style="margin:6px 0 0">数字“0.00 – 1135”叠在点阵上，“AUTO”挤在最右。点阵用的是线性计数开方，背景的 0 那一格最高，组织的峰被压成一排平点。两端的白点掉在行下面。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 01 ATLAS -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">01</span>
+      <span style="font-size: 15px">ATLAS 折起来</span>
+      <span class="dim">图谱是参照，不常动；折起来时一行说清有几张、谁开着。</span>
+      <span class="cap" style="margin-top: 6px">决定 1 · 怎么折</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <div class="card rec" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">A · 标题行点一下</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
+        <div class="panel" style="width:100%">
+          <div style="display:flex;align-items:center;gap:8px"><span class="tag" style="color:#B1B3B3">ATLAS · 4</span><span class="sm">▸</span><span style="flex:1"></span></div>
+          <div class="sm" style="color:#858787;white-space:nowrap;overflow:hidden">HO CORT · HO SUB · SCHAEFER 100 · SCHAEFER 400</div>
+        </div>
+        <div class="panel" style="width:100%">
+          <div style="display:flex;align-items:center;gap:8px"><span class="tag" style="color:#B1B3B3">ATLAS · 4</span><span class="sm">▾</span><span style="flex:1"></span><span class="sm">只读</span></div>
+          <div class="row"><span class="sq"></span><span style="flex:1">HO CORT</span><span class="sm">MNI – ×</span></div>
+          <div class="row"><span class="sq"></span><span style="flex:1">SCHAEFER <span class="sm">400</span></span><span class="sm">MNI – ×</span></div>
+        </div>
+        <span class="note">标题“ATLAS · 4 ▸”，点一下开合。折起来时下面一行灰字列出名字，开着的图谱名字亮一点。“只读”挪到展开后的标题右边。</span>
+        <span class="dim">按文件夹记住开合（laid.json）。同名的图谱后面补一个区别字（100 / 400、版本），两处都用。</span>
+      </div>
+      <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <span class="mono" style="font-size:10px;color:#9B9D9D">B · 只留开着的</span>
+        <div class="panel" style="width:100%">
+          <span class="tag">ATLAS · 1 / 4</span>
+          <div class="row"><span class="sq" style="border-style:solid;border-color:#ddd"></span><span style="flex:1">HO CORT</span><span class="sm">MNI – ×</span></div>
+          <span class="sm">+3 关着</span>
+        </div>
+        <span class="note">折起来时只列开着的，关着的收成“+3 关着”，点它展开。</span>
+        <span class="dim">一个都没开时也要占一行；开关状态一变，列表就跳。</span>
+      </div>
+      <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <span class="mono" style="font-size:10px;color:#9B9D9D">C · 默认折起</span>
+        <div class="panel" style="width:100%">
+          <div style="display:flex;align-items:center;gap:8px"><span class="tag">ATLAS · 4</span><span class="sm">▸</span></div>
+        </div>
+        <span class="note">同 A，但新打开的文件夹一律折起，只有一行标题。</span>
+        <span class="dim">最安静；但刚挂上的图谱看不到，要多点一下。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 COLOUR / CUT -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">02</span>
+      <span style="font-size: 15px">颜色 / 切的帧名</span>
+      <span class="dim">两列各自能滚，标题各占一行不再叠；连线跟着两个亮的帧，滚出去时停在边上。</span>
+      <span class="cap" style="margin-top: 6px">决定 2 · 怎么看全</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <div class="card rec" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">A · 两列各自滚</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
+        <div class="panel" style="width:100%;gap:6px">
+          <div style="display:flex;gap:14px"><span class="tag" style="flex:1">COLOUR · 1/14</span><span class="tag" style="flex:1">CUT · 4/14</span></div>
+          <div style="display:flex;gap:14px"><span class="sm" style="flex:1;white-space:nowrap;overflow:hidden">better_pyrf_scr…</span><span class="sm" style="flex:1;white-space:nowrap;overflow:hidden">同一个文件</span></div>
+          <div style="display:flex;gap:14px;position:relative">
+            <div style="flex:1;display:flex;flex-direction:column;height:132px;overflow:hidden;position:relative"><span class="fr lit">X</span><span class="fr">Y</span><span class="fr">SIGMA</span><span class="fr">EXPONENT</span><span class="fr">GAIN</span><span class="fr">ANGLE</span><div style="position:absolute;left:0;right:0;bottom:0;height:20px;background:linear-gradient(180deg,transparent,#141414)"></div></div>
+            <div style="flex:1;display:flex;flex-direction:column;height:132px;overflow:hidden;position:relative"><span class="fr">ECCENTRICITY</span><span class="fr">RFSIZE</span><span class="fr">CORRELATION</span><span class="fr lit">R2</span><span class="fr">HRF_INDEX</span><span class="fr">GRID_INDEX</span><div style="position:absolute;left:0;right:0;bottom:0;height:20px;background:linear-gradient(180deg,transparent,#141414)"></div></div>
+          </div>
+        </div>
+        <span class="note">每列固定六行高，滚轮滚各自那一列，上下有边缘渐隐（和别处滚动区一样）。标题两行：第一行“COLOUR · 1/14”“CUT · 4/14”，第二行灰字文件名，两列同一个文件时写“同一个文件”。</span>
+        <span class="dim">, . 换帧时，亮的那帧滚进视野。连线两端滚出去时停在列的上 / 下边，画成一个小箭头 ▴ ▾。</span>
+      </div>
+      <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <span class="mono" style="font-size:10px;color:#9B9D9D">B · 一起滚</span>
+        <div class="panel" style="width:100%;gap:6px">
+          <div style="display:flex;gap:14px"><span class="tag" style="flex:1">COLOUR</span><span class="tag" style="flex:1">CUT</span></div>
+          <div style="display:flex;gap:14px;height:110px;overflow:hidden">
+            <div style="flex:1;display:flex;flex-direction:column"><span class="fr lit">X</span><span class="fr">Y</span><span class="fr">SIGMA</span><span class="fr">EXPONENT</span><span class="fr">GAIN</span></div>
+            <div style="flex:1;display:flex;flex-direction:column"><span class="fr">X</span><span class="fr">Y</span><span class="fr">SIGMA</span><span class="fr lit">EXPONENT</span><span class="fr">GAIN</span></div>
+          </div>
+        </div>
+        <span class="note">两列是同一个文件时排成同样的行，一个滚动条一起滚，连线永远在视野里。</span>
+        <span class="dim">两列是不同文件、帧数不同时就对不齐，还得回到 A。</span>
+      </div>
+      <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <span class="mono" style="font-size:10px;color:#9B9D9D">C · 展开全部</span>
+        <div class="panel" style="width:100%;gap:6px">
+          <div style="display:flex;gap:14px"><span class="tag" style="flex:1">COLOUR</span><span class="tag" style="flex:1">CUT</span></div>
+          <div style="display:flex;gap:14px"><div style="flex:1;display:flex;flex-direction:column"><span class="fr lit">X</span><span class="fr">…14 行</span></div><div style="flex:1;display:flex;flex-direction:column"><span class="fr">…14 行</span></div></div>
+          <span class="sm">⌄ 全部 14</span>
+        </div>
+        <span class="note">平时七行，底下“⌄ 全部 14”点开把两列全部铺开，整个 LAYERS 页跟着变长。</span>
+        <span class="dim">AFNI bucket 有几十上百帧时页面会很长。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 WINDOW -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">03</span>
+      <span style="font-size: 15px">底图的 WINDOW</span>
+      <span class="dim">数字和点阵分开；点阵看得出组织；两端是竖线，按得到。</span>
+      <span class="cap" style="margin-top: 6px">决定 3 · 怎么排</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px">
+      <div class="card rec" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;gap:8px;align-items:baseline"><span class="mono" style="font-size:10px">A · 两行</span><span style="flex:1"></span><span class="sm">● 推荐</span></div>
+        <div class="panel" style="width:100%;gap:8px">
+          <div style="display:flex;align-items:baseline;gap:10px"><span class="tag">WINDOW</span><span style="flex:1"></span><span class="mono" style="font-size:11px;color:#E8E8E8">120 – 1 135</span><span class="sm">AUTO</span></div>
+          <div style="position:relative;height:30px;display:flex;align-items:flex-end;gap:2px">
+            <div style="position:absolute;left:18%;right:20%;top:0;bottom:0;background:rgba(255,255,255,0.04);border-radius:2px"></div>
+            <div style="position:absolute;left:18%;top:-2px;bottom:-2px;width:2px;background:#F4F4F4;border-radius:1px"></div>
+            <div style="position:absolute;right:20%;top:-2px;bottom:-2px;width:2px;background:#F4F4F4;border-radius:1px"></div>
+            <span style="display:flex;flex-direction:column;gap:2px;margin-left:4px"><span class="dot"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot"></span><span class="dot"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot on"></span><span class="dot on"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span><span class="dot on"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot on"></span><span class="dot on"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot on"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot"></span></span>
+            <span style="display:flex;flex-direction:column;gap:2px"><span class="dot"></span></span>
+          </div>
+        </div>
+        <span class="note">第一行：WINDOW、数字、AUTO（调过时才亮、能点）。第二行：整宽的点阵，六层高；窗内点亮，窗外暗；两端是贯穿点阵的白色竖线，按住拖，中间按住平移。</span>
+        <span class="dim">点阵不数背景：正好为 0 的体素不进直方图，高度按对数，组织的峰就看得出来。数字用千分位空格，小数只在范围小于 10 时出现。</span>
+      </div>
+      <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <span class="mono" style="font-size:10px;color:#9B9D9D">B · 一行，数字在拖时浮出</span>
+        <div class="panel" style="width:100%;gap:8px">
+          <div style="display:flex;align-items:center;gap:10px;position:relative;height:28px"><span class="tag">WINDOW</span>
+            <div style="flex:1;position:relative;height:22px;background:rgba(255,255,255,0.03);border-radius:2px"><div style="position:absolute;left:20%;top:-2px;bottom:-2px;width:2px;background:#F4F4F4"></div><div style="position:absolute;right:18%;top:-2px;bottom:-2px;width:2px;background:#F4F4F4"></div><span class="sm" style="position:absolute;left:20%;top:-16px;color:#E8E8E8">120</span></div>
+            <span class="sm">AUTO</span></div>
+        </div>
+        <span class="note">只一行，平时不写数字；拖一端时那一端的值浮在竖线上方。</span>
+        <span class="dim">最省地方；但不拖就看不到窗是多少，和“调过就写 W/L”重了一半。</span>
+      </div>
+      <div class="card" style="padding:14px;display:flex;flex-direction:column;gap:12px">
+        <span class="mono" style="font-size:10px;color:#9B9D9D">C · 两个数字框</span>
+        <div class="panel" style="width:100%;gap:8px">
+          <div style="display:flex;align-items:center;gap:8px"><span class="tag">WINDOW</span><span style="flex:1"></span><span class="mono" style="font-size:11px;border:1px solid rgba(255,255,255,0.18);border-radius:3px;padding:2px 6px">120</span><span class="sm">–</span><span class="mono" style="font-size:11px;border:1px solid rgba(255,255,255,0.18);border-radius:3px;padding:2px 6px">1 135</span></div>
+          <div style="height:14px;background:linear-gradient(90deg,#222 0%,#222 18%,#666 18%,#eee 80%,#222 80%)"></div>
+        </div>
+        <span class="note">像阈值那样两个能敲的数，下面一条灰度条示意。</span>
+        <span class="dim">准；但没有直方图，看不出该切在哪。可以和 A 合用：A 的数字点一下变成框（ThreshMore 04 的做法）。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 rules -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">04</span>
+      <span style="font-size: 15px">不管选哪个</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px">
+      <div class="card" style="padding:12px 14px"><span class="cap">R1</span><p class="note" style="margin:6px 0 0">没有一个字压在别的字或点阵上：长名字在自己的格子里渐隐，悬停才出全名。</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">R2</span><p class="note" style="margin:6px 0 0">开合、滚动、数字变化都用 SETTLE ½ 拍；减少动效时直接到。</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">R3</span><p class="note" style="margin:6px 0 0">两种语言、窄栏（300 px）都过 UI lint：折起来、滚到底、数字最长（-32 768 – 32 767）。</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">R4</span><p class="note" style="margin:6px 0 0">图层行“ON BETTER_PYRF_…”那一条白底标题也按 R1 处理，不再伸出面板。</p></div>
+    </div>
+  </section>
+
+  <!-- 05 decisions -->
+  <section style="display: grid; grid-template-columns: 240px minmax(0,1fr); gap: 24px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="doto" style="font-size: 22px">05</span>
+      <span style="font-size: 15px">三个决定</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px">
+      <div class="card" style="padding:12px 14px"><span class="cap">1 · ATLAS 怎么折</span><p class="note" style="margin:6px 0 0">● A 标题行点一下，折起时一行列出名字<br>B 只留开着的<br>C 默认折起</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">2 · 帧名怎么看全</span><p class="note" style="margin:6px 0 0">● A 两列各自滚，标题分两行<br>B 一起滚<br>C 展开全部</p></div>
+      <div class="card" style="padding:12px 14px"><span class="cap">3 · WINDOW 怎么排</span><p class="note" style="margin:6px 0 0">● A 两行：数字一行、点阵一行（对数、不数 0）<br>B 一行，拖时浮出数字<br>C 两个数字框</p></div>
+    </div>
+  </section>
+</div>
+</x-dc>
+</body>
+</html>

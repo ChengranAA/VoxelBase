@@ -631,6 +631,48 @@ fn short_title(path: &Path, title: &str, short: &str) -> String {
     s
 }
 
+/// What tells apart atlases that share a short name (LayersTidy 01): for
+/// each file name, the first part where it differs from the others of its
+/// name, its leading number if it has one (`400Parcels7Networks` → `400`);
+/// empty for a name no other file shares.
+pub fn tell_apart(names: &[String], files: &[String]) -> Vec<String> {
+    let parts = |f: &str| -> Vec<String> {
+        crate::names::stem(f)
+            .split(['_', '-', '.', '+'])
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let split: Vec<Vec<String>> = files.iter().map(|f| parts(f)).collect();
+    (0..names.len())
+        .map(|i| {
+            let same: Vec<usize> = (0..names.len())
+                .filter(|&j| j != i && names[j] == names[i])
+                .collect();
+            if same.is_empty() {
+                return String::new();
+            }
+            let mine = &split[i];
+            let Some(part) = mine
+                .iter()
+                .enumerate()
+                .find(|(k, p)| same.iter().any(|&j| split[j].get(*k) != Some(*p)))
+                .map(|(_, p)| p)
+            else {
+                return (same.iter().filter(|&&j| j < i).count() + 1).to_string();
+            };
+            let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+            if digits.is_empty() {
+                let mut t = part.to_ascii_uppercase();
+                t.truncate(8);
+                t
+            } else {
+                digits
+            }
+        })
+        .collect()
+}
+
 /// Look at `path` as a possible atlas (header and name tables only).
 pub fn check(path: &Path) -> Check {
     let not = |zh: &str, en: &str| (zh.to_string(), en.to_string());
@@ -1864,6 +1906,8 @@ pub struct FolderSet {
     pub shown: Vec<PathBuf>,
     /// The group's order, dragged (the sources' order, 02 A).
     pub order: Vec<PathBuf>,
+    /// The group folded to its head and one line of names (LayersTidy 01 A).
+    pub folded: bool,
 }
 
 impl Settings {
@@ -2142,6 +2186,24 @@ pub fn found_on_machine() -> Vec<(String, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atlases_of_one_name_are_told_apart() {
+        let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let names = n(&["SCHAEFER", "HO CORT", "SCHAEFER"]);
+        let files = n(&[
+            "tpl-MNI152NLin2009cAsym_atlas-Schaefer2018_desc-100Parcels7Networks_dseg.nii.gz",
+            "HarvardOxford-cort-maxprob-thr25-2mm.nii.gz",
+            "tpl-MNI152NLin2009cAsym_atlas-Schaefer2018_desc-400Parcels7Networks_dseg.nii.gz",
+        ]);
+        assert_eq!(tell_apart(&names, &files), n(&["100", "", "400"]));
+        let same = n(&["A", "A"]);
+        assert_eq!(tell_apart(&same, &n(&["x.nii", "x.nii"])), n(&["1", "2"]));
+        assert_eq!(
+            tell_apart(&same, &n(&["a_left.nii", "a_right.nii"])),
+            n(&["LEFT", "RIGHT"])
+        );
+    }
 
     #[test]
     fn afni_tables_both_kinds() {

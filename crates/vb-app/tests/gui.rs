@@ -88,6 +88,7 @@ impl Session {
         let display = format!(":{n}");
         let scratch = std::env::temp_dir().join(format!("vb-gui-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&scratch).unwrap();
+        collab_on(&scratch.join("config"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1084,4 +1085,14 @@ fn notes_reach_a_colleague() {
     assert_eq!(def.id, id);
     mb.apply_note_def(&def, false);
     b.capture_matching("notes_b_received", &mb.compose_cpu(W, H));
+}
+
+/// Collaboration is off until turned on (board CollabSwitch); the app in
+/// these tests has it on, as before, unless the settings say otherwise.
+fn collab_on(cfg: &std::path::Path) {
+    std::fs::create_dir_all(cfg).unwrap();
+    let f = cfg.join("interface.json");
+    if !f.exists() {
+        std::fs::write(f, "{\"collab\": true}\n").unwrap();
+    }
 }

@@ -156,3 +156,10 @@
 - 2026-12-04 PairView 定稿：三个决定全按推荐（用户：“按推荐”）。
 - 2026-12-04 新增并已发布：WindowLevel（手动窗宽窗位：LAYERS 底图行展开 WINDOW、直方图点阵、调过的格子写 W/L、按文件记、4D 两套窗；三个决定），待确认。
 - 2026-12-04 WindowLevel 定稿：三个决定全按推荐（用户：“按推荐”），已实现。
+- 2026-12-04 新增：I3D*（3D 改进十一张：I3DOverview、I3DConflicts、I3DMain、I3DStructures、I3DColorBy、I3DCutLook、I3DOutIn、I3DDraw3D、I3DFlatmap、I3DRoiMotion、I3DParc）。展示在单独的画布 https://claude.ai/artifact/6gYEfDhQtQqUdFLhP13EcD ，未发布到主设计画布。用户“按推荐”定稿，状态见 HANDOFF §7.54。
+- 2026-12-04 新增并已发布：FsShapes（#44，同一个半球的几种形态：同文件夹自动认、先核对顶点数、FLAT 写清是 patch 还是球面投影；两个决定），待确认。
+- 2026-12-04 FsShapes 定稿：两个决定全按推荐（用户：“按推荐”），已实现。
+- 2026-12-04 新增并已发布：LayersTidy（LAYERS 收拾三处：ATLAS 折起来、颜色 / 切的帧名能滚、底图 WINDOW 改两行；三个决定），待确认。
+- 2026-12-04 LayersTidy 定稿：三个决定全按推荐（用户：“这些全按推荐”），已实现。
+- 2026-12-04 新增并已发布：CollabSwitch（协作默认关、工作区菜单里启用、停用时删这台设备的钥匙；四个决定），待确认。
+- 2026-12-04 CollabSwitch 定稿：1 A、2 A、3 B、4 A（用户：“AABA”），已实现。

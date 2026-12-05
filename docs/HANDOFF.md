@@ -1,6 +1,6 @@
 # VoxelBase 交接文档（新对话从这里开始）
 
-> 最后更新：2026-12-04（用户手册与走查发现，§7.54），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
+> 最后更新：2026-12-05（用户手册 §7.56；3D 改进三批已实现并补齐，§7.54；#43、#45–#47 已修，#44 FsShapes 已实现；LayersTidy 已实现），分支 `main`（原来的 C 版本 `main` 保存在 `legacy` 分支）。
 > 新的 Claude 对话：先读本文件，再按需读 `docs/DESIGN.md`（各功能的实现细节）和 `docs/design/`（设计研究、变量、原型）。
 
 > **定位（2026-11-30 起）**：VoxelBase 不再只是 7T 分割平台，而是**大而全的高性能核磁浏览平台**，以后再加分析工具。当前目标是把浏览功能做完整：从 AFNI、BrainVoyager、FreeSurfer/Freeview、ffs_viewer 借工具，用我们自己的设计语言重做。计划见 §7.21。
@@ -256,7 +256,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 
 **测试状态**：工作区共 251 个测试，GUI 测试 10 个，全部通过；clippy 无警告。
 
-当前 `codex/dot-field-extension` 在 macOS / Rust 1.99 上复跑 workspace 测试与 Clippy，构建输出均无警告。GPUI 传递依赖的兼容补丁见 `vendor/README.md`。本次图形检查使用原生启动页截图，未运行 Linux Xvfb 套件。
+GPUI 来自 zed 仓库（2026-12-04 起，不再用 crates.io 的 0.2.2），钉在一个提交上，见 §5。工具链 Rust 1.100（zed 要求）；`vendor/` 里给旧 GPUI 打的补丁已删。
 
 ### 4.1 Crates
 
@@ -335,7 +335,13 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 
 ---
 
-## 5. 技术约束与坑（GPUI 0.2.2）
+## 5. 技术约束与坑（GPUI，zed 仓库）
+
+- **来源：** `crates/vb-app/Cargo.toml` 里 `gpui` 和 `gpui_platform` 都指向 `zed-industries/zed` 的同一个 `rev`（2026-12-04 为 `bbe8099`，当天 main 的最新）。crates.io 上的 gpui 停在 0.2.2（2025-10），之后的修复（例如 macOS 右键拖动 `rightMouseDragged:`，zed#52689）只在仓库里有。
+  - 升级：把两处 `rev` 改成 zed main 的新提交，`cargo update -p gpui`，编译改 API，跑测试、clippy 和 UI lint。zed 的 `rust-toolchain.toml` 要求的 Rust 版本也要跟上（本机 `rustup update stable`，`tools/ui-lint/Dockerfile` 的 `FROM rust:…`）。
+  - 启动：`gpui_platform::application()`（不再是 `Application::new()`）；特性 `font-kit`（macOS 字形）、`x11`、`wayland`。
+  - 2026-12-04 迁移时改的 API：`BoxShadow` 多了 `inset`；`paint_image` 多了 `image_bounds`（和 `bounds` 相同即原来的画法）；`paint_svg` 多了 `data`（传 `None`）；`flex_grow` / `flex_shrink` 要给数值；`focus` 要带 `cx`；`ScrollHandle::max_offset` 是 `Point`（`.y`）；`ScrollWheelEvent` / `on_scroll_wheel` 改名为 `ScrollEvent` / `on_scroll`。
+  - UI lint 的容器把 cargo 的 git 缓存放在 `vb-cargo-git` 卷里（zed 仓库很大，不缓存每次都要重新拉）。
 
 - **没有的能力：** 自定义 shader、背景滤镜、字距 API。
   - 磨砂由我们自己做；
@@ -1208,6 +1214,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - **图谱页**：菜单向左滑走、图谱页从右滑进，两者交错时同时在场。
   - 单元测试（未跑）：xfm、FreeSurfer 名字、Reach 往返、位移场求逆与 LPS、folders 的 JSON。
   - **GET 下载**（用户 2026-12-03 同意做）：`atlas::OFFERS` 四份 TemplateFlow（MNI152NLin6Asym, res-01）图谱，各带 `.tsv` 名字表：Harvard-Oxford 皮层（HOCPA th25，FSL 许可 · 非商用）、皮层下（HOSPA th25，同上）、Schaefer 2018 400 · 7 与 100 · 7（MIT）。只在点 GET 后出确认（来源、大小、许可、放在哪），再点“下载”才联网；用系统 `curl`（只 https，先写 `.part`），放进 `atlases/`（和 atlases.json 同处），这个文件夹自动加进图谱路径。图谱页底部“可下载”一段和 LAYERS 的 ATLAS 组线下各列一遍没下的。已用下载到 `target/atlas-check` 的公开文件核对：HOCPA 的 tsv index 1–48 = 体素值，HOSPA 0–21（0 = Background），Schaefer 1–400；**HOCPAL（分左右的皮层）的 tsv 只有 52 行、坐标处的值对不上，不提供**。
+  - **拿掉的图谱怎么回来**（画板 AtlasBack，用户 2026-12-04 定稿：三个都选 A）：行上的 × 只把它记进这个文件夹的 `removed`，不再从 `folder_checks` 和 `added` 里删；LAYERS 的 ATLAS 组线下先列拿掉的（`MNI · 不在这个文件夹`，按钮 ADD，一点就回组里；全局关掉的会顺便打开），再列没下载的（GET）。图谱页“找到的”：打开图像时行首的点 = 在不在这个文件夹的组里（点它就拿出 / 用上），展开后多一个“用在这个文件夹 / 拿出这个文件夹”；没打开图像时点照旧是全局“用不用”。ATLAS 标题只在下面有东西时出现，组里没行时不画分隔线。
 - **还没做**：随包（不进仓库，等用户定）、FSL `highres2standard.mat`（要两张影像的头，未做）、ui lint 的长名守护（tests/ui_lint.rs 在别的对话手里）、fMRIPrep h5 的方向和 LPS 只按 ITK 约定写，本机没有 h5 可以验证。
 - **风险**：本机 `~/abin` 有几十个 1 mm 图谱，全部“用”时内存约每个 14 MB；默认只用非变体（FSL 的 maxprob、有 2 mm 时的 1 mm 不用）。读图谱在后台一个一个读，读的时候 ⌥ 点环转圈。
 
@@ -1300,6 +1307,22 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - #31 复测：只平移的情况已经通过，但 qform 和 sform 体素大小不同时，qform 的缩放被写成了 sform 的。现在写 qform 时 pixdim[1..3] 用 qform 自己的体素大小（sform 自带完整矩阵，不受影响）。
   - #32 标签锁：ITK-SNAP 表里加一行注释 `# VoxelBase locked: 3 5`（ITK-SNAP 不读注释），读回时恢复锁。
   - 都没在 app 里点过或量过。
+- **#45、#46、#47**（2026-12-04）：
+  - #47 点 INFL 后 3D 还是 PIAL，要再动一下 3D 才换：shell 先画 3D 图，再推进相机 / SURFACE 的滑动，滑动只要下一帧、没把 3D 标脏，最后一步连下一帧都没要。现在相机或 SURFACE 位置一变就 `surface_dirty`（滑到头时 `dirty`，切片上的表面可能换了），并要下一帧。UI 测试 `a_click_on_a_shape_draws_it`（T1w + 四个表面、四格、FS，动效开 / 关，点 INFL 后不碰 3D，看 3D 像素变了；不改时“动效开”那次 0 像素变化）。
+  - #45 Autoflatten 的 patch 从上面看是空的：两个渲染器都按法线投票定正面，平面图的法线全由绕向定，绕向反了从上面看全被剔除。`Shapes.flat_turned`：FLAT 三角形在 x、y 上的有向面积为负时，靠近 FLAT 画的三角形翻过来（`indices_at`），顶点号和坐标不动。测试 `a_flat_map_faces_up_whichever_way_it_is_wound`。没在真的 Autoflatten 输出上试过。
+  - #46 存过的表面 ROI 重开后不回来：原来没有恢复这一步。`Viewer::restore_surface_rois`（`update_surface` 里调，按打开的 FS 表面集合只找一次）在 `<subject>/voxelbase/` 里找 `lh.*.label` / `rh.*.label`，顶点号都在表面上、且坐标是这一半球某个打开的表面自己的（0.01 mm 内）才挂上，挂在 ROI 的 home（white，否则 pial）；别的被试、别的网格不挂。名字回到存之前的样子（`roi1.label`），再存写回原文件，新画的 ROI 不会占它的名字。测试 `a_saved_region_comes_back_with_its_surfaces`。
+- **#44**（2026-12-04）：画板 FsShapes 定稿（用户“按推荐”：决定 1 A、决定 2 A），已实现。
+  - 同文件夹的形态：打开 FS 表面时，`morph::beside` 在同一文件夹找同一半球的 pial（含 pial.T1）/ white / inflated / sphere（fMRIPrep GIFTI 按前缀换词；desc-reg、sphere.reg、orig、smoothwm 不算），只读文件头（`vb_mesh::import::freesurfer_counts`、`gifti::surface_counts`）比顶点数和面数，对得上才成站（`Viewer::found`，按网格集合缓存）。SURFACE 条的站点从文件头算（`hemi_stops`），不读整个文件；条第一次被用到（拖、点站点、各形态并排）时才读（`read_beside`，跟着打开的那个的 ALIGN），不进 FILES / IN 3D。停在只有“旁边”的站上时由条来画（`morphing` 改了条件），打开的那个照旧代表它（十字线、laid.json）。
+  - patch 的顶点不全在这张皮上时不用（`patch_fits`），FLAT 退回 sphere 投影。
+  - SURFACE 名字悬停（`ShapesTip`）：每站一行写来自哪个文件（打开的写“打开的”），FLAT 写 PATCH 文件或“lh.sphere 的等面积投影”；顶点数 / 面数不同、读不了、patch 不在这张皮上的各一行说为什么没用。
+  - FLAT 的来源：`Shapes.flat_from`、`Viewer::flat_from`（两个半球不同时为“混合”）。标题条写“展平 · LH · PATCH / 投影”（只开了一个半球时也写它，`strip_hemi`），窄时依次“展平 · 投影”“展平 ≈”，再和方位词一起让位；悬停（`FlatTip`，走 `ui::prose`）说 patch 文件名或投影方法、为什么没用 patch。
+  - 测试：`the_names_of_the_other_shapes`、`the_shapes_beside_an_open_surface_are_stops`（只读文件头、用到才读、顶点数不同不成站、patch / 投影 / 越界 patch），UI `the_shapes_beside_one_pial_make_the_strip`（1360×935 中英：五站、SURFACE 悬停每站一行、FLAT 标题写投影）。UI lint quick 26 个全过。
+  - 偏离：画板说第一次读时“那一站的点闪一下”，没做（读四个文件头之外的读取是同步的，合成数据上看不出等待）；没在 ds000102 真数据上试过。
+- **#43**（2026-12-04）：四格布局里 3D 标题条的 ⋯ 从来不出：它要求窗格是 `active`，而 3D 窗格没有切面（`plane = None`），永远不算 active。现在方位词显示时 ⋯ 跟着出（宽度 `MORE_3D_W` 计入标题条的空间），平时悬停才显，菜单开着时常显。窗格太窄、方位词都挤掉时 ⋯ 也没有，所以 ⌘K 多一条“3D：各形态并排 / 回到一个”（`ShellCmd::ShapesSide3d`，只在 FS 且多于一个形态时起作用）。测试 `the_3d_title_offers_its_menu_in_four_views`（1360×935，中英；不改修复时会失败）。UI lint quick 25 个全过。
+- **#41、#42**（2026-12-04）：
+  - #41 COMPUTE 里 GROUP（组分析）不再把左边打开的序列预填进 `-setA`（`tools::fill` 对 `Wants::Maps` 不填）。没写进 `-setA` 之前 RUN 是暗的，卡上提示“选被试层面的效应图或对比图：在 CMD 里写进 -setA”（`tools::maps_missing`）。测试 `a_group_test_never_takes_the_run_on_the_left`。现在只能在 CMD 里写文件；要在卡上点选效应图，得先画板。
+  - #42 空间对不上、被拦下（`held`）的图层：读数卡的图层行不再取值，写“不同空间”；CLUSTER 列表照列（坐标是它自己空间的），行变暗、点了不动十字线，下面说明为什么；DEPTH 的 ROI 和剖面也不用它。点“仍然叠上”后一切照旧。
+  - 单元测试和 clippy 通过；没跑 UI lint，没在 app 里看过。
 - **#40**（2026-12-04）：IN 3D 的显示开关和单独透明度原来按网格的文件名记，`left/cortex.surf.gii` 和 `right/cortex.surf.gii` 共用一个开关。现在按完整路径记（`MeshLayer::key`）；同名的两行在名字前加上文件夹（`LEFT/CORTEX.SURF.GII`）。文件夹记住的 3D 设置（laid.json）里旧的按名字记的隐藏和透明度对不上了，会回到默认。测试 `two_files_with_one_name_have_their_own_key`；没跑 UI lint，没在 app 里看过。
 - **#36–#39**（2026-12-04）：
   - #39 并排的格子在后台读完后，切片不重画（`update_subjects` 的“到了”被丢掉，读的时候也不安排重画），只有原来打开的那张有图，换一次平面才出来。现在 `Viewer.subjects_arrived` 记下来，下一帧重画切片；还有格子在读时每 0.1 s 再看一次。测试 `a_cell_that_arrives_after_the_slices_asks_for_them_again`。
@@ -1340,7 +1363,112 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - **菜单里“删除计算环境”不再出界**（2026-12-03，用户截图“text overflow”）：大小从名字后面挪到行尾（暗一级，和“图谱 › 0”的个数一样），名字放不下时尾巴淡出。已 build 和 clippy，未跑 lint，未在 App 里看过，未提交。
 - **没打开影像时不再拿合成体模占位**（2026-12-03，用户截图：idle 时标题栏写着“合成 MP2RAGE 体模 · 0.80 mm · 96×96×80”；用户：“可以不占位”）：新增 `vb_app::open::empty()`（一块 2×2×2 的空体积、没有分割），起始页背后、文件夹 idle（`enter_idle`）、卸下打开的文件（`browse_unload`）、回起始页都用它；体模只在 `--phantom`（GUI 与渲染测试）时载入。idle 时标题栏只写文件夹名，不显示网格。已 build、clippy，`cargo test --workspace` 已过，未在应用里看，未提交。
 
-### 7.54 用户手册与走查（2026-12-04，用户：“写一份非常详细的功能文档……图片展示具体每一步怎么做……你也可以做一遍看看有没有问题”；“注意这个文档是给人看”）
+### 7.54 3D 改进（画板 I3D*，2026-12-04；用户“就按推荐吧”定稿；三批已实现并补齐，已合并到 `main`）
+
+用户 2026-12-04：从 BioxelNodes（Blender 体数据插件）找 3D 的灵感，另画一张画布（不和设计画布混）；之后加“在 3D 里画”，主要是 **flatmap**：在展平的皮层上画 ROI，看它在 PIAL / WHITE / INFL / SPHERE 之间怎么变；表面可单独用，也可挂进影像的图层，挂进时切片也显示 ROI；ROI 和统计图要分得开（“我们的优势是动效”）；表面的 parcellation；最后“综合成一张图，考虑合理的工作流程”，再“解决和原来的 UI 的冲突”。
+
+- 画板：I3DOverview（按工作流程的一张图：影像 / 表面两条路线 × 打开、看形状、切开、叠数据、画 ROI、对照、带走）、**I3DConflicts（23 条和现有界面的冲突，已有的说了算；和其余画板有出入时以它为准）**、I3DMain、I3DStructures（01–02）、I3DColorBy（03–04）、I3DCutLook（05–06）、I3DOutIn（07–08）、I3DDraw3D（09）、I3DFlatmap（10）、I3DRoiMotion（11）、I3DParc（12）。展示副本在单独的画布 https://claude.ai/artifact/6gYEfDhQtQqUdFLhP13EcD （没有发布到主设计画布）。
+- 定稿（各节按推荐）：01 A 多个 LEVEL（= IN 3D 里 IMAGE 组下的行）；02 A CLEAN MIN；03 A COLOR 跟图层（只对 IMAGE 来源）；04 B GLASS FROM / TO；05 A + B CUT SPHERE + BY 一个标签；06 A + B LOOK SHADED / LINE / DOTS；07 导出 GLB / OBJ / STL / VDB；08 导入细节；09 A 3D 笔刷（贴表面的球，DEPTH SKIN / BALL）+ 套索工具在 3D 里也能用；10 flatmap 全按推荐；11 A + B ROI 走动点线 + 圈外呼吸；12 .annot 进 ATLAS 组。
+- 冲突的结论（详见 I3DConflicts）：
+  - **SURFACE** 一行原地变成五档点阵条 PIAL · WHITE · INFL · SPHERE · FLAT（按形状排；默认仍 PIAL；laid.json 按名字读，旧文件不坏）；点字 = 滑过去 2 拍（新动效卡 `surface.morph`），拖 = 停在中间；没有 patch 时 FLAT 空心，点它 = PROC 后台 mris_flatten。FLAT 档时 CUT、LIGHT 收起，标题条写“FLAT · LH”。
+  - **COLOR**（FS 来源）只管底色：CURV / THICK / ANNOT，去掉 STAT。ANNOT = 图谱颜色填色。
+  - **不加卡、不加修饰键**：笔刷半径用笔卡那条（在 white 上量 mm）；擦除 = 笔卡选“擦除”；3D 套索 = 已有的套索工具；⌥ 在表面上就是脑区指针（§7.48）；去掉“空格 + 拖”。⌘K 多两条：“把这个区做成 ROI”“把这个团块做成 ROI”。
+  - 拿着笔刷 / 套索在 3D 里：从表面起拖 = 画，从背景起拖 = 转（表面占满画面时转不了，用户接受）；刀的圈和针不出现。FLAT 像一张切片：左点 = 十字线到那个顶点，右拖平移，滚轮缩放，不转。
+  - **ROI 行**保留“x.label → lh”的样子（改写成半球，不写某个形态），眼睛前加色块；选中时行下出 **收进 CAPT**（统计团块有多少在 ROI 里）/ **过阈 ABOVE**（ROI 里有多少过阈），避开看法 COVERAGE 的名字。行尾 FILL / LINE 管切片上怎么画（FILL = white 与 pial 之间的皮层带；只挂一个表面时 FILL 灰掉）。
+  - **颜色与动效**：ROI 不再画白（白只给指针正指着的）；ROI 颜色避开当前色带（正负 HOT 时取绿、紫）。ROI 轮廓是点线：MOTION（TOOL 页，选中表面 ROI 时）OFF / **PEN（默认，只在画时动）** / ON；走 = 每拍一个点距，圈外呼吸 = 每 4 拍压暗到 62% 再回来；只有选中的 ROI 动；截图、导出出静止点线；UI lint 固定 OFF；系统减少动态 = OFF。
+  - **规则表加两条例外**：形态滑动、ROI 动效（“影像上不放动画”之外，和 view3d.glide 同类，用户触发；滚轮或按下直接到终点）。
+  - .annot 进 LAYERS 的 ATLAS 组（签“本被试 · FS”），眼睛 = 白细边；切片上不另画（ATLAS 已经画）。五种形态并排用已有的并排格。ROI 保存按 §7.52，存到我们自己的地方，不改 FreeSurfer 的 `label/`。
+- 实现顺序（第一批 = 表面路线打通）：① SURFACE 点阵条与形态插值（顶点一一对应，GPU 上按 t 混两套位置）② FLAT（读 patch，没有就 PROC）与 FLAT 的切片式输入 ③ 表面 ROI 的笔刷 / 套索 / 擦除、撤销、存 .label ④ ROI 点线、MOTION、CAPT / ABOVE ⑤ .annot 进 ATLAS 组、⌘K 两条 ⑥ 切片上的 ROI FILL / LINE；再做影像路线的 01、02、09。第二批 03–06，第三批 07、08。
+- **实现情况**（用户 2026-12-04 /goal“直接完成三批就行了”；`cargo test --workspace`、clippy 通过；未在 App 里看过；未提交——提交被自动模式拦下）：
+  - 第一批 · 表面路线：
+    - `morph.rs`：五档 `Stop`；形态插值在 CPU 上按 t 混位置（不是 GPU），每档以 pial / white 为中心对齐，SPHERE 放大到折叠半径的 1.15 倍。
+    - FLAT：读 FreeSurfer patch（`?h.*.patch.flat`），没有就把 sphere 绕外侧极点做 Lambert 等面积投影（**没有接 PROC 的 mris_flatten**）。
+    - FLAT 的输入：左点 / 拖 = 十字线（`Grip::Point`）。
+    - 3D 卡 SURFACE 行是点阵条（`surface_strip`）：点字 = 滑过去（动效卡 `surface.morph`，2 拍），双击回 PIAL；FLAT 时 CUT / LIGHT 等收起，标题条写“展平 · LH”。
+    - `surface_roi.rs`：
+      - 绘制：笔刷 / 套索 / 擦除画到半球的 white（没有就 pial）上；撤销和分割共用 ⌘Z（按时间先后）。
+      - 保存：⌘S 存到 `<被试>/voxelbase/lh.roiN.label`，未保存算进红点。
+      - 颜色：`ROI_COLORS` 绿紫系。
+      - 动效：点线走 + 圈外呼吸（动效卡 `roi.march`、`roi.breathe`）；MOTION OFF / PEN / ON 在笔卡里，只在选中表面 ROI 时出现。
+      - ROI 行：“x → lh”、色块、红点；选中时行下出收进 / 过阈 + FILL / LINE。
+      - 切片：FILL 填 white–pial 之间的皮层带（三棱柱截面的凸包），LINE 画 white、pial 的交线（`draw_surface_rois`）。
+      - .annot 进 ATLAS 组（“本被试 · FS”），眼睛 = 表面上的浅色边界。
+      - ⌘K 两条：“把这个区做成 ROI”“把这个团块做成 ROI”。
+      - FS 的 COLOR 去掉 STAT。
+  - 第一批 · 影像路线：
+    - 01：LEVEL 最多四层，每层一行（色块 = 进出 3D、点阵条、双击：第一层回自动 / 其余拿掉）+“+ 加一层”；加第二层时外层 30%。⌘K“3D：加一层”“3D：层回到自动”。各层记进 laid.json。
+    - 02：CLEAN OFF / MIN（对数点阵条 10–10⁵，默认 200）/ LARGEST，6 连通。
+    - 09：拿笔刷从表面起按下 = 画进分割（`stroke_begin_3d`，同一个撤销栈，十字线跟着笔走）；笔卡多“3D 深度”SKIN（表面下 2 mm）/ BALL。
+  - 第二批：
+    - 03：SURFACE 的 COLOR 行 GRAY / LABEL / 各图层名。
+    - 04：GLASS 时 FROM / TO 两条（GPU 和 CPU 都改了，TO 借 `bg.w` 传）；GLASS 的 COLOR 行 GRAY / INFERNO / VIRIDIS（色带 16 个色标经 uniform 传上显卡，`volume3d::Ramp`；GPU 与 CPU 逐像素一致），随文件记进 laid.json（`glass_map`）。
+    - 05：CUT 第五档 SPHERE（RADIUS 2–120 mm 对数、KEEP OUTSIDE / INSIDE，球面上画切片）；BY ALL / 当前标签（把网格里标签外的体素压成背景）。
+    - 06：LIGHT 下 LOOK SHADED / LINE / DOTS（`look3d.rs`，CPU 后处理）。
+  - 第三批：
+    - 07：⌘K“导出表面 · GLB / OBJ / STL”（`mesh_export.rs`，每个标签 / 层 / 网格一个对象，切掉的不导出，写到保存的地方）；⌘K“导出体积 · VDB”（`vdb.rs`，自己写的 OpenVDB 写出器：一个 `density` float 网格、5-4-3 树、不压缩；内容 = 3D 网格按 GLASS FROM / TO 归一到 0–1，刀切掉的为 0；已用 OpenVDB 10 的 pyopenvdb 读回核对体素数、数值和变换）。3D 标题条方位词后多一个 ⋯（只在当前窗格）：导出表面 GLB / OBJ / STL、导出体积 VDB、各形态并排。
+    - 08：
+      - 0 帧的 DICOM 序列不再列出；
+      - FILE 页多一行 KIND IMAGE / LABELS（LABELS = 把这个文件当分割读）；
+      - 3D 标题条的方位词悬停写“3D · 128×128×… 网格”。
+  - 补齐（同一天，第二轮）：
+    - 01：每个 LEVEL 行尾一个透明度读数（点一下 100 → 70 → 50 → 30 → 15 → 100）；IN 3D 多一组 LEVELS（组头 = 全部进出 / 统一透明度，每层一行：色块、数值、点阵透明度）。
+    - 09 A：拿笔刷悬停在 3D 表面上时，指针处一圈点贴着表面（远处的表面和背景上的点不画，`draw_brush_ring_3d`）；Viewer 多 `hover_3d`。
+    - 09 B：拿套索从分割表面起拖 = 3D 套索（`Grip::SegLasso`，`lasso_seg_3d`）：圈里沿视线，FIRST 只动看得见的那个标签、每条视线只到它断开为止，ALL 穿到底；擦除时改成 0，否则改成当前标签（只改已有标签的体素）；刀切掉的不动；同一个撤销栈。笔卡多一行“3D 穿过”FIRST / ALL（只在 3D 打开、拿套索时）。3D 里画套索时圈线可见（表面 ROI 的套索也用这条线）。拖的时候圈里将被改的分割表面先压暗。
+    - ⌥ 指针在 3D 表面上：指针下的表面点（换回影像空间）去问图谱，名字牌和区的白边照旧（`world_under_3d`）。用的是体积图谱（如 aparc+aseg），**不读 .annot 的区名**。
+    - 各形态并排：3D 标题条 ⋯ 里“各形态并排”，3D 窗格按形态分格（宽时一行，否则两行），同一个相机一起转，每格以自己的中心对齐，FLAT 从上看；格子左上角写形态名（`shape_tiles`、`shapes_image`）。没有走 subjects 的并排格（那套绑在文件块上）；只画，格子里不能点。
+  - 偏离 / 没做：
+    - FLAT 没有 patch 时**不接 PROC 的 mris_flatten**：PROC 是 ffs 流水线，mris_flatten 本身也要先有切好的 patch；现在用 sphere 的 Lambert 投影顶上。
+    - **RGB 的 KIND 只到切片**：NIfTI RGB24（datatype 128）读成每体素一个打包颜色 `r<<16|g<<8|b`，切片多一种 RGB 色图（CPU `shade.rs` 和 GPU `slice.wgsl` 同一套），打开时按文件头自动选上；FILE 页 KIND 改成 IMAGE / LABELS / RGB 三档。限制：粗层级是 2×2×2 平均，会把颜色混坏，所以 RGB 强制用第 0 层（大图慢一些）；3D（玻璃、等值面、raymarch）不认 RGB，仍按打包值当灰度；窗宽窗位对 RGB 无效。
+    - 形态插值在 CPU 上（不是 GPU 按 t 混）。
+    - UI lint（Xvfb，quick，中英）24 个全过。动效测试：fold、transitions 过；notice、cadence、leave、revert.flash 的轨迹多出 `fill-touch.p`（指针在 Xvfb 里的起始位置不同）。在原始提交上跑同一个测试也一样失败，所以是环境原因，不是这次的改动；golden 没有改。
+- **LayersTidy**（2026-12-04）：画板定稿（用户“这些全按推荐”：1 A、2 A、3 A），已实现。
+  - ATLAS 折叠：标题改成“ATLAS · N ▾/▸”，点一下开合（`atlas_fold`，THRESH_MORE 的弹簧；减少动效时直接到）。折起时一行灰字列名字，开着细边的亮一点；展开时右边写“只读”。开合按文件夹记在 `atlas::FolderSet.folded`（atlases.json 里每个文件夹那一份，**不是** laid.json：图谱组本来就记在那里）。ADD / GET 行折起时一起收。
+  - 同名图谱：`atlas::tell_apart` 取文件名里第一处不同的那一段（有数字取数字），行名和折起那行都写“SCHAEFER 100 / SCHAEFER 400”。
+  - 颜色 / 切：每列六行高、各自滚轮滚（`frame_scroll`，阻止滚轮传到切片），上下按 `ui::EDGE_FADE` 渐隐（lint 探针当遮挡）；`,` `.` 或点击换帧时，亮的那帧滚出视野才把它带回来，换图层时居中。标题两行：“色 · 1/14”“切 · 4/14”，下面一行灰字文件名，同一个文件写“同一个文件”。连线的一端滚出去时停在列的上 / 下边，画成小三角。
+  - WINDOW：两行，第一行 window、（并排时）主图 / 并排、数字、auto；第二行整宽点阵，六层，窗内有淡底，两端是贯穿点阵的 2 px 白竖线。直方图不数正好为 0 的体素（全是 0 时照数），高度按对数。数字按千分位空格，窗宽小于 10 才带两位小数（`ends`）。
+  - R4：图层行“由 / ON 某某”能缩，最宽 120 px，渐隐，悬停出全名。
+  - 测试：`atlases_of_one_name_are_told_apart`、`the_ends_read_as_numbers`，直方图测试补了背景为 0 的情况。都没在 App 里看过；UI lint 留给推送前的 hook。
+- **表面加不上图层**（2026-12-04，用户截图：FS 被试文件夹里的 lh.pial 等加不上）：在“另一个打开的文件夹”（不是当前图像所在的那个）里，点非图像的行原来什么都不做；现在表面 / 网格 / 皮层数据 / annot 点一下就按路径加成图层（`add_layer_file`），这些行也能拖到视图上（`drop_on_views` 在所有打开的文件夹里找）。⋯ 菜单的“加为图层”原来只认能打开的体积，表面一直是灰的，现在也认表面、网格、皮层数据和 annot。没在 App 里点过。
+- **3D 面板两处**（2026-12-04，用户截图）：
+  - COLOR 里图层的名字很长时会伸出面板。现在按惯例处理：最宽 160 px，末尾渐隐，悬停出全名（`seg_name`，names.md F2、F3）。
+  - LEVEL 能加不能去：原来只有双击条（第一层回自动、其他层去掉），看不出来。现在每行末尾留一格：第一层调过时写 `auto`（同 WINDOW），点一下回到自动的值；其他层是 ×，点一下去掉。双击照旧。没在 App 里点过。
+- **CollabSwitch**（2026-12-04）：画板定稿（用户“AABA”：1 A 工作区菜单、2 A 全藏、3 B 不留痕迹、4 A 先问一句），已实现。
+  - `interface.json` 多了 `collab`（默认 false，升级后也是关）。工作区菜单“计算”下面一段“协作 · 启用 / 停用”（`collab_switch.rs`），停用先出确认卡（正在分享时多一句“会先结束分享”），“停用并删除”后：结束分享 / 离开 / 断开服务器的会话，停掉 NEARBY，关 04 页，`vb_app::forget_collaboration` 删钥匙串那一项（`DeviceKey::forget`，`$VOXELBASE_CONFIG` 时只删文件）、`device.key`、`servers.json`、`devices.json`、`share-cache.json`。升级本身不删已有钥匙。
+  - 关着时（`collab_on()` = 开关开，或已经在会话里，例如命令行 `--join`）：没有 COLLAB 页签、Glyph、起始页 NEARBY、紧凑读数里的协作行；`listen_nearby` 不起。⌘K 里本来就没有分享 / 加入，“下一处冲突”“记录”留着。命令行 `--join` 照常能用（脚本和测试）。
+  - 测试：`DeviceKey::forget`（vb-sync）、`tests/collab_off.rs`（删干净、别的设置留着、再用是新钥匙）。gui / pixels / ui_lint 的设置目录里写 `"collab": true`，原来的截图和 lint 不变；没加“关着”的 lint 用例。没在 App 里点过。
+
+### 7.55 3D 性能（2026-12-04，用户：“我们后面应该优化 3D 的性能”；还没开始，没画板）
+
+起因：问到“我们现在 120hz 渲染吗”。GPUI（zed 仓库，bbe8099）在 macOS 14+ 按窗口的 `CADisplayLink` 出帧，上限是屏幕的 `maximumFramesPerSecond`（ProMotion 120）；我们没有限帧，只在有变化或动画时出帧；后台 / 低电量约 30 fps，过热约 60 fps（`WindowOptions` 默认）。大的 3D 窗格多半跑不满 8.3 ms 一帧。
+
+- 已知的帧时间去向（§7.41 bench）：小网格时光栅化不是瓶颈，时间在读回（颜色、深度、标签各约 3 MB）、算坐标、CPU 叠加（十字线、刀把手、标记、笔记、`paint_faces` 切面）、RGBA→BGRA、每帧新建 `RenderImage` 再由 GPUI 上传；而且都在界面线程上同步做。
+- 可选方向（待量后画板给用户挑）：
+  - 先量：用 `frames::note` 和 `surface_render_time` 把一帧拆成渲染 / 读回 / 叠加 / 换色 / 上传，在 ProMotion 屏和大窗格下量。
+  - 少读：标签和深度改成按需读一个像素（原 04 A），转动时只读颜色；着色器直接出 BGRA。
+  - 叠加和切面贴图挪进着色器，不在读回的帧上画。
+  - 异步：渲染和读回放到后台，界面线程只换图，慢了就显示上一帧（不阻塞输入）。
+  - 不做：macOS 专用的直接显示（`NativeView` + `CAMetalLayer`，不读回）。用户 2026-12-04：“我不想对 mac 多做一层适配”。只走各平台共用的路。
+- 规矩照旧：CPU 版是后备和测试参考，显卡图和 CPU 图差 ≤ 2/255；界面不加东西。
+- 已做（2026-12-04，未提交，未跑测试）：分段计时。`VOXELBASE_FRAMES=<文件>` 时每帧那一行多出 `3d.resident`、`3d.colours`（逐顶点取色 + 指纹）、`3d.card+readback`、`3d.unpack`（拆读回 + 算坐标）、`3d.surface_colours`（FreeSurfer 表面逐顶点着色，每帧都算）、`3d.frame`、`3d.overlays`、`3d.to_image`（拷贝 + BGRA + RenderImage），来自新的 `vb_mesh::stage`。看代码已知的嫌疑：FreeSurfer 表面的颜色每帧全量重算再全量哈希；读回缓冲每帧新建。
+- 同时修了 INFL / SPHERE 两个半球在中线穿插（`morph::to_its_side`：膨胀面、球面的内侧边对齐 PIAL 的内侧边）。直接打开的 `lh.inflated` / `rh.inflated`（或 sphere，不经形状条）也分开了：`meshes::keep_hemispheres_apart`（`update_surface` 里，两边都在时以两中心的中点为中线，各自外移到留 2 mm 缝）。
+- 量过（2026-12-04，`surface::bench::freesurfer_sized_parts`，ignore；合成的 ico7 左右半球各 16.4 万顶点 / 32.8 万三角形，显卡，转 20 帧取平均，计时时绘制和读回分开等待，所以总数略偏大）：
+
+  | 尺寸 | 外观 | 一帧 | 表面着色 | 取色 + 指纹 | 显卡 | 读回 | 拆包 + 坐标 | 叠加 |
+  |---|---|---|---|---|---|---|---|---|
+  | 530×740 | 实心 | 7.3 | 1.3 | 1.0 | 3.6 | 1.0 | 0.3 | 0.0 |
+  | 530×740 | 透明 0.4 | 8.5 | 1.2 | 0.9 | 5.0 | 1.0 | 0.3 | 0.0 |
+  | 1060×1480 | 实心 | 8.9 | 1.2 | 0.9 | 3.0 | 2.7 | 1.0 | 0.2 |
+  | 1060×1480 | 透明 0.4 | 11.5 | 1.2 | 0.9 | 5.6 | 2.7 | 0.9 | 0.2 |
+
+  另有不在表里的：`to_render_image`（拷贝 + BGRA）和 GPUI 上传。Retina 大窗格都超过 8.3 ms（120 Hz）。只转相机时颜色没变，那 2 ms 是白算的；读回三张里转动时只需要颜色。
+- 用户 2026-12-04“按顺序做”。已实现：
+  1. 颜色缓存：FreeSurfer 表面的颜色按“除相机和尺寸外的整个帧键”留着（`Surface::fs_colors`），并给出版本号 `Look::colours`；显卡看到版本和块都没变，就不再逐顶点取色和算指纹。
+  2. 转动时只要画面：拖动已经动起来、抓手是 Turn / Pan、外观 SHADED、没有被指脑区时，`Look::picture_only` 让显卡只读回颜色和深度，`Frame` 的 `label` / `world` 为空（`pick` / `label_at` 返回 None）；`Key::picture_only` 让松手后重画一帧完整的（应用在每帧检查 `surface_picture_only()`）。读回缓冲按大小复用（`spare_reads`）。
+  3. 着色器直接出 BGRA 没做：要改所有在帧上画叠加的代码，只省约 0.5 ms。改成按字换红蓝（`to_render_image`，Retina 一帧 0.55 → 0.27 ms，切片也受益）。
+- 之后（同一 bench，转动中）：530×740 实心 2.8 / 透明 5.7 ms；1060×1480 实心 4.1 / 透明 6.6 ms（原来 8.9 / 11.5）。剩下的大头是显卡本身（透明剥层 4–5 ms）。下一步可选：渲染放到后台线程、透明少剥几层或降分辨率剥层。没在 App 里看过。
+- 修（2026-12-04）：表面刚加进来时一半没有曲率颜色、转一下才好。帧键里没有网格的颜色来源（之后才挂上的曲率、统计图等），静止时一直用旧帧；颜色缓存之后连转动也不会刷新。现在 `MeshLayer::colour_sig`（图、统计图、区域、分区、投影、颜色的便宜指纹）进了帧键和颜色缓存的状态；测试 `data_arriving_later_colours_the_next_frame`。
+
+### 7.56 用户手册与走查（2026-12-04，用户：“写一份非常详细的功能文档……图片展示具体每一步怎么做……你也可以做一遍看看有没有问题”；“注意这个文档是给人看”）
 
 - **手册**：[`docs/manual/README.md`](manual/README.md)，中文，写给用户（不讲代码），19 节 + 三个附录（按键、格式、存在哪），72 张图在 `docs/manual/img/`（WebP，约 5 MB）。截图在 Xvfb 里用真实 7T 数据（ds001168）一步步操作得到，全部是真实数据（用户：“使用真实数据”）：皮层分层 / DEPTH 用 sub-01 的 T1w + 从同一次扫描 T1 map 分出的 rim（`tools/manual/t1map_rim.py`，比 autorim 干净，分层贴着真实脑回）+ prefrontal 的 z 图；单独打开网格用这个 rim 的 WM+GM 外表面（`cargo run -p vb-mesh --example labels_obj`）；BOLD 是静息态，没有 events.tsv，手册里写明有 events 时会多什么。
 - **截图工具**：`tools/manual/vb.py`（说明在 `tools/manual/README.md`）在 shell 里一条条驱动 App：按探针 id 点、按键、拖、滚轮、截图，每步等画面静止。以后改了界面可以用它重拍、也可以用它“走一遍”查问题。xdotool 在这里打不出 ⇧ 字符（@、大写）和中文。

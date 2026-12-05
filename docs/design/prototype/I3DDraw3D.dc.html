@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>在 3D 里画</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.view{position:relative;background:#040404;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden}
+table.g{border-collapse:collapse;width:100%;font-size:12px;color:#D6D8D8}
+table.g td,table.g th{border-top:1px solid rgba(255,255,255,.08);padding:8px 10px;text-align:left;vertical-align:top}
+table.g th{font-family:'Geist Mono',monospace;font-weight:400;font-size:10px;letter-spacing:.08em;color:#9B9D9D}
+table.g td.k{font-family:'Geist Mono',monospace;font-size:11px;color:#F4F4F4;white-space:nowrap}
+</style>
+</helmet>
+<div style="width:1440px;min-height:1560px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">09 · 在 3D 里画</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">拿起笔刷，3D 也能画</h1>
+  <p class="note" style="max-width:900px;font-size:13px">现在只能在切片上画分割，3D 只用来看。有些事在 3D 里做快得多：沿着皮层表面涂一片、把漂在外面的碎块一圈圈掉。<b>不加新工具</b>：工具栏里的笔刷拿起来时，3D 也接受它；放下笔刷，3D 回到只看。</p>
+</header>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">A · 笔刷落在表面上</span>
+    <div class="view" style="width:480px;height:360px">
+      <img src="assets/i3d-brush.png" alt="脑表面上一笔蓝色的标签，指针处一圈点是笔刷" style="display:block;width:480px;height:360px">
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px;flex:1">
+    <div class="card rec">
+      <span class="cap">A · 推荐</span>
+      <b style="font-weight:500">笔刷是贴着表面的一个球</b>
+      <p class="note">指针下的表面点就是球心，半径就是切片里笔刷的大小（同一条点阵条）。画进当前分割的当前标签；⌥ 擦。指针处一圈点贴在表面上，只在悬停时出现，红点是球心。</p>
+      <p class="note">画的是 <b>SURFACE</b>（还没有分割）时，第一笔就新建分割，和在切片上第一笔一样。</p>
+    </div>
+    <div class="card" style="gap:6px;padding:14px">
+      <span class="cap">笔刷卡里多两行（只在 3D 打开时）</span>
+      <div class="vrow"><span class="vrk">DEPTH</span><span class="vseg on">SKIN</span><span class="vseg">BALL</span></div>
+      <div class="vrow"><span class="vrk">THROUGH</span><span class="vseg on">FIRST</span><span class="vseg">ALL</span></div>
+      <p class="note">SKIN：只涂表面下 2 mm 一层（沿皮层涂，不会涂穿到白质）；BALL：整个球。THROUGH 给 B 用。</p>
+    </div>
+  </div>
+</section>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">B · 套索穿过去</span>
+    <div class="view" style="width:420px;height:300px">
+      <img src="assets/i3d-lasso.png" alt="一圈点围住右上角的三块碎片，碎片变暗表示将被擦掉" style="display:block;width:420px;height:300px">
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px;flex:1">
+    <div class="card rec">
+      <span class="cap">B · 推荐，和 A 一起</span>
+      <b style="font-weight:500">⇧ 拖一圈，沿视线擦掉圈里的</b>
+      <p class="note">拿着笔刷时 ⇧ 拖：画一圈点，松开后圈里沿视线方向的体素擦掉（⌥⇧ 是填成当前标签）。THROUGH FIRST 只动看得见的第一层，ALL 一直穿到底。圈里将被动的部分先变暗，松开才生效。</p>
+      <p class="note">和 02 CLEAN 互补：CLEAN 只是不画，套索是真的从分割里删。</p>
+    </div>
+    <div class="card">
+      <span class="cap">C</span>
+      <b style="font-weight:500">表面上的标记线</b>
+      <p class="note">在表面上画线、点，存成笔记（不改分割），给协作 QC 指地方用。和分割无关，建议以后跟“协作 QC”一起设计。</p>
+      <img src="assets/i3d-mark.png" alt="脑表面上一条虚线标记，末端一个红点" style="display:block;width:300px;height:240px;border-radius:6px;border:1px solid rgba(255,255,255,.10)">
+    </div>
+  </div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:12px">
+  <span class="cap">手势：拿着笔刷时，3D 里每个手势做什么</span>
+  <table class="g">
+    <tr><th style="width:220px">手势</th><th>拿着笔刷</th><th style="width:360px">没拿笔刷（现在，§7.38）</th></tr>
+    <tr><td class="k">左拖 · 从表面上开始</td><td>画（A）</td><td>绕十字线转</td></tr>
+    <tr><td class="k">左拖 · 从背景开始</td><td>绕十字线转（不用放下笔刷也能转）</td><td>绕十字线转</td></tr>
+    <tr><td class="k">空格 + 左拖</td><td>绕十字线转，起点在哪都行</td><td>—</td></tr>
+    <tr><td class="k">⌥ 左拖</td><td>擦</td><td>⌥ 点 = 这个标签透明度 0</td></tr>
+    <tr><td class="k">⇧ 左拖</td><td>套索（B）</td><td>—</td></tr>
+    <tr><td class="k">右拖 · ⇧ 右拖 · 双击 · 滚轮</td><td colspan="2">不变：平移 · 倾斜刀 · 换中心 · 缩放</td></tr>
+  </table>
+</section>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+  <div class="card"><span class="cap">和切片同一笔</span><p class="note">3D 里画的每一笔进同一个撤销栈；切片同时更新。十字线跟着最后一笔的球心走，切片翻到那里。</p></div>
+  <div class="card"><span class="cap">切开时</span><p class="note">CUT 打开时，笔刷落在切面上就等于在那张斜切片上画；落在表面上照常。刀让里面的结构能直接画到。</p></div>
+  <div class="card"><span class="cap">快</span><p class="note">网格按块缓存在显卡上（§7.41），画一笔只重算脏块。拖的时候先画笔刷本身，松开再补齐网格（≤ 1 拍）。</p></div>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1560}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

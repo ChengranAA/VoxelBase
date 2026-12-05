@@ -31,6 +31,10 @@ mod labels;
 pub mod laid;
 mod layout;
 pub mod meshes;
+pub mod look3d;
+pub mod mesh_export;
+pub mod morph;
+pub mod surface_roi;
 pub mod names;
 pub mod motion;
 mod notes;
@@ -60,6 +64,7 @@ pub mod tables;
 pub mod testkit;
 pub mod timecourse;
 mod tools;
+pub mod vdb;
 pub mod view3d;
 mod viewer;
 pub mod volume3d;
@@ -76,7 +81,7 @@ pub use notes::{NOTE_DONE, NOTE_OPEN, ago, now_secs};
 pub use qc::{CURVATURE, Coloring, NO_VALUE, THICKNESS_MM, describe_issue};
 pub use session::{
     ChangedServer, Knock, KnownServer, Link, Session, SessionOptions, ThisDevice, forget_server,
-    known_server_list, this_device,
+    forget_collaboration, known_server_list, this_device,
 };
 pub use surface::{SURFACE_BACKGROUND, SURFACE_ZOOM_STEPS, Surface};
 pub use vb_mesh::LabelSet;

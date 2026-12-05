@@ -351,8 +351,8 @@ mod tests {
         // Issue #30: the same image stored (x, y, z) and (x, z, y).
         let plain = vb_core::Affine::from_spacing([3.0, 3.0, 4.0]);
         let mut swapped = plain;
-        for r in 0..4 {
-            swapped.0[r].swap(1, 2);
+        for row in &mut swapped.0 {
+            row.swap(1, 2);
         }
         // Axial: right is +x, down is −y.
         let (u, v) = ([1.0, 0.0, 0.0], [0.0, -1.0, 0.0]);

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>导出给 Blender、导入的细节</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.mi{display:flex;justify-content:space-between;gap:16px;font-size:12px;color:#D6D8D8;padding:6px 10px;border-radius:4px}
+.mi.on{background:#F4F4F4;color:#040404}
+.k{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D}
+.mi.on .k{color:#040404}
+table.g{border-collapse:collapse;width:100%;font-size:12px;color:#D6D8D8}
+table.g td,table.g th{border-top:1px solid rgba(255,255,255,.08);padding:8px 10px;text-align:left;vertical-align:top}
+table.g th{font-family:'Geist Mono',monospace;font-weight:400;font-size:10px;letter-spacing:.08em;color:#9B9D9D}
+table.g td.k2{font-family:'Geist Mono',monospace;font-size:11px;color:#F4F4F4;white-space:nowrap}
+</style>
+</helmet>
+<div style="width:1440px;min-height:1100px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">07 · 导出给 Blender</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">我们读片，写实渲染交给别人</h1>
+  <p class="note" style="max-width:860px;font-size:13px">BioxelNodes 的 Extract Mesh 把结构变成网格对象，导出后的文件不依赖插件也能用。我们能读 OBJ / STL，但 3D 看到的东西还拿不出去。按格式规则 6，“导出在次级菜单”：不占常驻位置。</p>
+</header>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px;width:360px">
+    <span class="cap">3D 标题条 ⋯ / ⌘K</span>
+    <div class="card" style="gap:2px;padding:8px">
+      <div class="mi"><span>导出画面（PNG）</span><span class="k">IMAGE</span></div>
+      <div class="mi on"><span>导出表面…</span><span class="k">GLB · OBJ · STL</span></div>
+      <div class="mi"><span>导出体积给 Blender…</span><span class="k">VDB</span></div>
+    </div>
+    <p class="note">“导出表面”出的就是此刻 3D 里看见的：SEG 的每个标签、01 的每一层、导入的网格，各成一个对象，名字用标签名；带颜色和透明度（GLB 里是材质），坐标是 scanner RAS 毫米。切掉的部分照样切掉，CLEAN 掉的碎块不导出。</p>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;flex:1">
+    <div class="card rec"><span class="cap">A · 推荐</span><b style="font-weight:500">GLB 为主</b><p class="note">一个文件里有多个对象和材质，Blender、网页、PowerPoint 都直接打开。OBJ / STL 作 3D 打印和老软件的后备（STL 没有颜色，一个标签一个文件）。</p></div>
+    <div class="card"><span class="cap">B</span><b style="font-weight:500">再加 VDB 体积</b><p class="note">GLASS 和 MIP 是体渲染，网格出不去。OpenVDB 是 Blender 体积的原生格式，BioxelNodes 用户正好接得住。要多一个依赖，可以放第二步。</p></div>
+    <div class="card"><span class="cap">C</span><b style="font-weight:500">只导出 PNG</b><p class="note">最省事，但做图的人还是得回到别的软件重做一遍 3D。</p></div>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">08 · 导入的细节</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">三处小的细心</h2>
+  <p class="note" style="max-width:860px;font-size:13px">不是新功能，是对照 BioxelNodes 的导入流程，我们可以核对的地方。落点都在已有的位置（导航器的行、08 FILE 页、3D 标题条的悬停），不加新界面。</p>
+</header>
+
+<table class="g">
+  <tr><th style="width:200px">BIOXELNODES 怎么做</th><th>我们可以怎么做</th><th style="width:220px">落点</th></tr>
+  <tr><td class="k2">DICOM 序列列表</td><td>每个序列写成“检查 &gt; 序列（模态）· 宽×高×张数”，0 张的序列不列。我们按“是什么”说的规则已经很接近；要核对的是 0 张和只有定位像的序列有没有被当成影像列出来。</td><td>导航器 DICOM 行（T1 悬停写尺寸）</td></tr>
+  <tr><td class="k2">READ AS</td><td>它让人选当作 Scalar / Label / Color 读。我们自动判断；判断错时（比如整数的概率图被当成标签）要有地方改：08 FILE 页 KIND 一行可以点，选 IMAGE / LABELS / RGB。</td><td>08 FILE · KIND</td></tr>
+  <tr><td class="k2">SHAPE FROM → TO</td><td>它在读之前就说重采样后多大，太大标 TOO LARGE。我们 3D 用约 128³ 的网格（§7.30），看到的不是原分辨率；3D 标题条悬停时写一句“3D · 128³ 网格”，让人知道。</td><td>3D 标题条 · T1</td></tr>
+</table>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1100}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

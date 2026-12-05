@@ -335,6 +335,9 @@ impl VoxelBase {
         let tcx = self.tools_context_for(&tool);
         let filled = tools::fill(&tool, &tcx, &out);
         let set = self.tools_set(cmd);
+        if tools::maps_missing(&tool, &set) {
+            return;
+        }
         let argv = tools::argv(&tool, &set, &filled);
         let word = tools::pick(cmd).map_or(cmd.to_uppercase(), |p| p.word.to_string());
         let on = tcx
@@ -775,7 +778,12 @@ impl VoxelBase {
         if !read.is_empty() {
             card = card.child(div().text_size(px(11.0)).text_color(c(TEXT_4)).child(read.join(" · ")));
         }
-        let dim = tools::tool_dim(tool, &tcx);
+        let dim = tools::tool_dim(tool, &tcx).or_else(|| {
+            tools::maps_missing(tool, &set).then_some((
+                "选被试层面的效应图或对比图：在 CMD 里写进 -setA", // i18n: pair
+                "Choose subject-level effect or contrast maps: write them into -setA in CMD",
+            ))
+        });
         if let Some((zh, en_)) = dim {
             card = card.child(div().text_size(px(11.0)).text_color(c(LIVE)).child(self.ctr(zh, en_)));
         }
