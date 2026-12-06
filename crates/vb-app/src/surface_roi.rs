@@ -479,6 +479,37 @@ impl Viewer {
         changed
     }
 
+    /// Put the vertices `ids` of mesh `m` into the chosen region (or a new
+    /// one), or take them out: one step back. Returns how many changed.
+    pub fn mark_surface_roi(&mut self, m: usize, ids: &[usize], erase: bool) -> usize {
+        if m >= self.meshes.len() {
+            return 0;
+        }
+        let home = self.roi_home(m);
+        if erase && self.surface_rois.current.is_none_or(|(x, _)| x != home) {
+            return 0;
+        }
+        let r = self.roi_into(home);
+        self.begin_roi_stroke();
+        self.snapshot(home, r);
+        let mesh = &mut self.meshes[home];
+        let roi = &mut mesh.rois[r];
+        let mut changed = 0;
+        for &i in ids {
+            if i < roi.inside.len() && roi.inside[i] == erase {
+                roi.inside[i] = !erase;
+                changed += 1;
+            }
+        }
+        if changed > 0 {
+            roi.outline(&mesh.chunk.indices);
+            roi.dirty = true;
+            self.meshes_generation += 1;
+        }
+        self.end_roi_stroke();
+        changed
+    }
+
     /// The lasso closed over the 3D pane `rect`: the vertices seen inside
     /// it (the first layer only) join the region, or leave it.
     pub fn lasso_surface_roi(&mut self, poly: &[(f64, f64)], rect: Rect, erase: bool) -> usize {

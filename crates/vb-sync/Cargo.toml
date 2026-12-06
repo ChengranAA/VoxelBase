@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 vb-core.workspace = true
 vb-seg = { path = "../vb-seg" }
+vb-store = { path = "../vb-store" }
 thiserror.workspace = true
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["use-std"] }

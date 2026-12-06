@@ -1,0 +1,42 @@
+# Buttons that still change things without going through `perform` (board
+# Ctl 02′ G3), per file. tests/ctl_guard.rs fails if a count grows; lower
+# it as handlers move to `perform`: cargo run -p vb-app --example ctl_doc
+voxelbase/atlas_layers.rs 13
+voxelbase/collab_switch.rs 4
+voxelbase/compare_ui.rs 3
+voxelbase/compute_tools_ui.rs 16
+voxelbase/compute_ui.rs 38
+voxelbase/corr_ui.rs 5
+voxelbase/cortex_ui.rs 3
+voxelbase/depth_ui.rs 6
+voxelbase/desk.rs 11
+voxelbase/devices_ui.rs 6
+voxelbase/dot_preview.rs 2
+voxelbase/drawer.rs 8
+voxelbase/file_menu.rs 15
+voxelbase/folders.rs 9
+voxelbase/fourd.rs 14
+voxelbase/idle_column.rs 2
+voxelbase/join_ui.rs 6
+voxelbase/layers_ui.rs 17
+voxelbase/layout_bar.rs 2
+voxelbase/map_more.rs 16
+voxelbase/mesh_alone.rs 1
+voxelbase/nav.rs 29
+voxelbase/palette.rs 4
+voxelbase/pointer_ui.rs 19
+voxelbase/recent_ui.rs 5
+voxelbase/save_keep.rs 11
+voxelbase/scope_ui.rs 4
+voxelbase/share_ui.rs 26
+voxelbase/start.rs 5
+voxelbase/subjects_ui.rs 2
+voxelbase/surface_ui.rs 8
+voxelbase/swap.rs 1
+voxelbase/thresh_more.rs 11
+voxelbase/thresh_ui.rs 5
+voxelbase/ui.rs 1
+voxelbase/view3d_ui.rs 39
+voxelbase/window_ui.rs 3
+voxelbase/workspace_menu.rs 7
+voxelbase.rs 77

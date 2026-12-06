@@ -10,8 +10,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use vb_core::{
-    Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, BrickSource, Dims, IntensitySource,
-    LabelSource, Voxel, Volume, level_dims,
+    Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, BrickSource, BrickType, Dims,
+    Encoding, IntensitySource, LabelSource, Voxel, Volume, level_dims,
 };
 
 use crate::protocol::{ImageWire, LabelBrick};
@@ -41,6 +41,7 @@ impl Offer {
             labels: label_bricks(labels),
             table,
             look: String::new(),
+            encoding: wire_encoding(&*image),
         };
         Self { image, wire }
     }
@@ -62,6 +63,7 @@ impl Offer {
             labels: Vec::new(),
             table: String::new(),
             look,
+            encoding: wire_encoding(&*image),
         };
         Self { image, wire }
     }
@@ -84,6 +86,9 @@ pub fn label_bricks(labels: &dyn LabelSource) -> Vec<LabelBrick> {
         for y in 0..g.bricks[1] {
             for x in 0..g.bricks[0] {
                 let c = BrickCoord([x, y, z]);
+                if labels.known_empty(c) {
+                    continue;
+                }
                 labels.copy_brick(c, &mut buf);
                 if buf.iter().all(|&l| l == 0) {
                     continue;
@@ -100,6 +105,20 @@ pub fn label_bricks(labels: &dyn LabelSource) -> Vec<LabelBrick> {
         }
     }
     out
+}
+
+/// The labels a share began with, brick by brick (for
+/// [`LabelVolume::from_bricks`](vb_seg::LabelVolume::from_bricks)).
+pub fn wire_bricks(wire: &ImageWire) -> impl Iterator<Item = (BrickCoord, Vec<u16>)> + '_ {
+    wire.labels.iter().map(|b| {
+        let mut out = Vec::with_capacity(BRICK_VOXELS);
+        for &(l, n) in &b.runs {
+            let n = (n as usize).min(BRICK_VOXELS - out.len());
+            out.extend(std::iter::repeat_n(l, n));
+        }
+        out.resize(BRICK_VOXELS, 0);
+        (BrickCoord(b.coord), out)
+    })
 }
 
 /// The labels a share began with, as a dense volume on the image grid.
@@ -127,16 +146,47 @@ pub fn labels_volume(wire: &ImageWire) -> Volume<u16> {
 
 type Key = (u32, [u32; 3]);
 
-const BRICK_BYTES: u64 = (BRICK_VOXELS * 4) as u64;
+/// A brick as kept: raw elements of the image's type (native order), or
+/// None when all zero.
+type Raw = Option<Arc<[u8]>>;
+
+/// The element type `ImageWire::encoding` names.
+fn brick_type(code: u8) -> BrickType {
+    match code {
+        0 => BrickType::U8,
+        1 => BrickType::I8,
+        2 => BrickType::U16,
+        3 => BrickType::I16,
+        _ => BrickType::F32,
+    }
+}
+
+fn type_code(ty: BrickType) -> u8 {
+    match ty {
+        BrickType::U8 => 0,
+        BrickType::I8 => 1,
+        BrickType::U16 => 2,
+        BrickType::I16 => 3,
+        BrickType::F32 => 4,
+    }
+}
+
+/// `image`'s encoding for the wire.
+fn wire_encoding(image: &dyn BrickSource) -> (u8, f32, f32) {
+    let e = image.encoding();
+    (type_code(e.ty), e.slope, e.inter)
+}
 
 /// The bricks kept, with when each was last read (board ShareFiles 01):
 /// within `limit` bytes; the bricks read longest ago go first, never
 /// those of `keep` (the coarsest level, every pixel's fallback).
 struct Cache {
-    map: HashMap<Key, (Arc<[f32]>, u64)>,
+    map: HashMap<Key, (Raw, u64)>,
     tick: u64,
     limit: u64,
     keep: Option<u32>,
+    /// The bricks' element type (set when the image is known).
+    ty: BrickType,
 }
 
 impl Default for Cache {
@@ -146,20 +196,25 @@ impl Default for Cache {
             tick: 0,
             limit: u64::MAX,
             keep: None,
+            ty: BrickType::F32,
         }
     }
 }
 
 impl Cache {
+    fn brick_bytes(&self) -> u64 {
+        self.ty.brick_bytes() as u64
+    }
+
     fn bytes(&self) -> u64 {
-        self.map.len() as u64 * BRICK_BYTES
+        self.map.len() as u64 * self.brick_bytes()
     }
 
     fn contains(&self, k: &Key) -> bool {
         self.map.contains_key(k)
     }
 
-    fn get(&mut self, k: &Key) -> Option<Arc<[f32]>> {
+    fn get(&mut self, k: &Key) -> Option<Raw> {
         self.tick += 1;
         let t = self.tick;
         self.map.get_mut(k).map(|(b, used)| {
@@ -199,14 +254,30 @@ pub(crate) struct Inbox {
 }
 
 impl Inbox {
-    pub(crate) fn put(&self, level: u32, coord: [u32; 3], data: Vec<f32>) {
-        if data.len() != BRICK_VOXELS {
+    /// A brick as it came: packed (`vb_store::codec::pack`), empty when
+    /// all zero. One that does not unpack is dropped (asked again later).
+    pub(crate) fn put(&self, level: u32, coord: [u32; 3], data: Vec<u8>) {
+        let ty = self.cache.lock().unwrap().ty;
+        let raw = if data.is_empty() {
+            None
+        } else {
+            let filter = vb_store::codec::Filter::for_type(ty);
+            match vb_store::codec::unpack(&data, ty, filter) {
+                Ok(r) => Some(r),
+                Err(_) => return,
+            }
+        };
+        self.put_raw(level, coord, raw);
+    }
+
+    fn put_raw(&self, level: u32, coord: [u32; 3], raw: Raw) {
+        let mut c = self.cache.lock().unwrap();
+        if raw.as_ref().is_some_and(|r| r.len() != c.ty.brick_bytes()) {
             return;
         }
-        let mut c = self.cache.lock().unwrap();
         c.tick += 1;
         let t = c.tick;
-        c.map.insert((level, coord), (data.into(), t));
+        c.map.insert((level, coord), (raw, t));
         c.trim();
         drop(c);
         self.arrived.notify_all();
@@ -217,13 +288,16 @@ impl Inbox {
 pub(crate) type Ask = Box<dyn Fn(u32, Vec<[u32; 3]>) + Send + Sync>;
 
 /// A share's image read over the network: each brick is asked for the
-/// first time it is needed and kept. A read waits for its brick (the
-/// renderer reads on worker threads); one that never comes reads as zeros
-/// and is asked for again next time.
+/// first time it is needed and kept, in the image's own element type. A
+/// read waits for its brick (the renderer reads on worker threads, and
+/// says beforehand what it will read, so a screenful is asked for at
+/// once); one that never comes reads as zeros and is asked for again next
+/// time.
 pub struct RemoteImage {
     dims: Dims,
     affine: Affine,
     levels: u32,
+    encoding: Encoding,
     inbox: Arc<Inbox>,
     ask: Ask,
     asked: Mutex<HashMap<Key, Instant>>,
@@ -237,11 +311,22 @@ const ASK_AGAIN: Duration = Duration::from_secs(3);
 
 impl RemoteImage {
     pub(crate) fn new(wire: &ImageWire, inbox: Arc<Inbox>, ask: Ask) -> Self {
-        inbox.cache.lock().unwrap().keep = Some(wire.levels.max(1) - 1);
+        let (ty, slope, inter) = wire.encoding;
+        let encoding = Encoding {
+            ty: brick_type(ty),
+            slope,
+            inter,
+        };
+        {
+            let mut c = inbox.cache.lock().unwrap();
+            c.keep = Some(wire.levels.max(1) - 1);
+            c.ty = encoding.ty;
+        }
         Self {
             dims: Dims(wire.dims),
             affine: Affine(wire.affine),
             levels: wire.levels.max(1),
+            encoding,
             inbox,
             ask,
             asked: Mutex::new(HashMap::new()),
@@ -249,14 +334,18 @@ impl RemoteImage {
         }
     }
 
-    fn cached(&self, key: Key) -> Option<Arc<[f32]>> {
+    fn cached(&self, key: Key) -> Option<Raw> {
         self.inbox.cache.lock().unwrap().get(&key)
+    }
+
+    fn brick_bytes(&self) -> u64 {
+        self.encoding.ty.brick_bytes() as u64
     }
 
     /// Keep at most `bytes` of bricks here (the coarsest level always).
     pub fn set_limit(&self, bytes: u64) {
         let mut c = self.inbox.cache.lock().unwrap();
-        c.limit = bytes.max(BRICK_BYTES * 64);
+        c.limit = bytes.max(c.brick_bytes() * 64);
         c.trim();
     }
 
@@ -354,6 +443,29 @@ impl RemoteImage {
         }
     }
 
+    /// Values of a kept brick.
+    fn values(&self, raw: &Raw) -> Arc<[f32]> {
+        match raw {
+            Some(r) => {
+                let mut out = vec![0f32; BRICK_VOXELS];
+                self.encoding.decode(r, &mut out);
+                out.into()
+            }
+            None => vec![self.encoding.blank(); BRICK_VOXELS].into(),
+        }
+    }
+
+    /// The value of element `i` of a kept brick.
+    fn value_at(&self, raw: &Raw, i: usize) -> f32 {
+        let Some(r) = raw else {
+            return self.encoding.blank();
+        };
+        let n = self.encoding.ty.size();
+        let mut one = [0f32; 1];
+        self.encoding.decode(&r[i * n..(i + 1) * n], &mut one);
+        one[0]
+    }
+
     /// The whole full-resolution image, fetched now (an item given whole,
     /// e.g. a layer); the bricks are let go once it is put together. None
     /// if it did not all arrive in `timeout`.
@@ -367,7 +479,7 @@ impl RemoteImage {
         let s = BRICK_SIZE;
         let [nx, ny, nz] = self.dims.0;
         for c in self.all(0) {
-            let b = self.cached((0, c))?;
+            let b = self.values(&self.cached((0, c))?);
             let o = BrickCoord(c).origin();
             for z in 0..s.min(nz.saturating_sub(o[2])) {
                 for y in 0..s.min(ny.saturating_sub(o[1])) {
@@ -387,7 +499,7 @@ impl RemoteImage {
         self.inbox.cache.lock().unwrap().map.len()
     }
 
-    fn read(&self, level: u32, c: [u32; 3]) -> Option<Arc<[f32]>> {
+    fn read(&self, level: u32, c: [u32; 3]) -> Option<Raw> {
         let key = (level, c);
         if let Some(b) = self.cached(key) {
             return Some(b);
@@ -423,8 +535,28 @@ impl BrickSource for RemoteImage {
     }
 
     fn brick(&self, level: u32, c: BrickCoord) -> Arc<[f32]> {
-        self.read(level, c.0)
-            .unwrap_or_else(|| vec![0.0; BRICK_VOXELS].into())
+        self.values(&self.read(level, c.0).flatten())
+    }
+
+    fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
+    fn raw_brick(&self, level: u32, c: BrickCoord) -> Option<Arc<[u8]>> {
+        // One that never came reads as zeros (and is asked for again).
+        self.read(level, c.0).flatten()
+    }
+
+    fn want(&self, keys: &[(u32, BrickCoord)]) {
+        // A screenful in one go (per level, in the order given), not one
+        // round trip per brick as the workers get to each.
+        let mut levels: Vec<u32> = keys.iter().map(|k| k.0).collect();
+        levels.dedup();
+        levels.sort_unstable();
+        levels.dedup();
+        for l in levels {
+            self.request(l, keys.iter().filter(|k| k.0 == l).map(|k| k.1.0));
+        }
     }
 }
 
@@ -438,8 +570,7 @@ impl IntensitySource for RemoteImage {
     }
 
     fn value(&self, v: Voxel) -> f32 {
-        self.read(0, BrickCoord::of(v).0)
-            .map_or(0.0, |b| b[BrickCoord::local_index(v)])
+        self.level_value(0, v)
     }
 
     fn levels(&self) -> u32 {
@@ -448,7 +579,7 @@ impl IntensitySource for RemoteImage {
 
     fn level_value(&self, level: u32, v: Voxel) -> f32 {
         self.read(level, BrickCoord::of(v).0)
-            .map_or(0.0, |b| b[BrickCoord::local_index(v)])
+            .map_or(0.0, |b| self.value_at(&b, BrickCoord::local_index(v)))
     }
 
     fn level_brick(&self, level: u32, c: BrickCoord) -> Option<Arc<[f32]>> {
@@ -466,7 +597,7 @@ impl IntensitySource for RemoteImage {
             }
         }
         // More than half the limit would push out what it needs itself.
-        if want.len() as u64 * BRICK_BYTES <= self.limit() / 2 {
+        if want.len() as u64 * self.brick_bytes() <= self.limit() / 2 {
             self.wait_for(0, &want);
         }
     }
@@ -487,17 +618,20 @@ mod tests {
             labels: Vec::new(),
             table: String::new(),
             look: String::new(),
+            encoding: (4, 1.0, 0.0),
         };
         let inbox = Arc::new(Inbox::default());
         let img = RemoteImage::new(&wire, inbox.clone(), Box::new(|_, _| {}));
-        inbox.put(1, [0, 0, 0], vec![1.0; BRICK_VOXELS]);
+        let ones: Vec<u8> = [1f32; BRICK_VOXELS].iter().flat_map(|v| v.to_ne_bytes()).collect();
+        inbox.put_raw(1, [0, 0, 0], Some(ones.into()));
         for x in 0..80 {
-            inbox.put(0, [x % 64, 0, x / 64], vec![0.0; BRICK_VOXELS]);
+            inbox.put(0, [x % 64, 0, x / 64], Vec::new());
         }
         // Read the oldest one again: it is the newest now.
         assert!(img.cached((0, [0, 0, 0])).is_some());
-        img.set_limit(64 * BRICK_BYTES);
-        assert!(img.used() <= 64 * BRICK_BYTES);
+        let brick = (BRICK_VOXELS * 4) as u64;
+        img.set_limit(64 * brick);
+        assert!(img.used() <= 64 * brick);
         assert!(img.cached((1, [0, 0, 0])).is_some(), "the coarsest level stays");
         assert!(img.cached((0, [0, 0, 0])).is_some(), "read last, kept");
         assert!(img.cached((0, [1, 0, 0])).is_none(), "read longest ago, let go");
@@ -525,6 +659,7 @@ mod tests {
             labels: bricks,
             table: String::new(),
             look: String::new(),
+            encoding: (4, 1.0, 0.0),
         };
         assert_eq!(labels_volume(&wire).data, vol.data);
     }

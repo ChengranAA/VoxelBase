@@ -101,7 +101,7 @@ impl VoxelBase {
         .detach();
     }
 
-    fn compare_start(&mut self, subject: String, a: PathBuf, b: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn compare_start(&mut self, subject: String, a: PathBuf, b: PathBuf, cx: &mut Context<Self>) {
         if a == b {
             self.show_toast(self.tr("选的是同一次运行", "That is the same run").into(), false, cx);
             return;
@@ -210,11 +210,32 @@ impl VoxelBase {
     /// Save B − A and its JSON (board ProcCompare 05 · 4 A).
     fn compare_export(&mut self, cx: &mut Context<Self>) {
         let Some(c) = &self.compare else { return };
-        let (Some(found), Some(s)) = (c.found.clone(), c.shown.as_ref()) else { return };
+        let Some(s) = c.shown.as_ref() else { return };
         let name = s.crossing.name.replace(['#', '/', ' '], "_");
         let file = format!("{}_B-A_{name}.nii.gz", c.subject);
         let dir = c.b.parent().map(Path::to_path_buf).unwrap_or_else(|| c.b.clone());
-        let diff = s.diff.clone();
+        let rx = cx.prompt_for_new_path(&dir, Some(&file));
+        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+            let Ok(Ok(Some(path))) = rx.await else { return };
+            let _ = this.update(cx, |this: &mut VoxelBase, cx| match this.compare_write(&path) {
+                Ok(json) => {
+                    let saved = this.tr("已存差图和", "Saved the difference and");
+                    let name = json.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    this.show_toast(format!("{saved} {name}"), true, cx);
+                }
+                Err(e) => this.show_toast(e, false, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// B − A of the statistic shown at `path`, its JSON beside it;
+    /// returns the JSON's path.
+    pub(crate) fn compare_write(&self, path: &Path) -> Result<PathBuf, String> {
+        let c = self.compare.as_ref().ok_or("no comparison")?;
+        let (Some(found), Some(s)) = (c.found.clone(), c.shown.as_ref()) else {
+            return Err("no statistic shown yet".into());
+        };
         let forms = found
             .stats
             .as_ref()
@@ -230,20 +251,7 @@ impl VoxelBase {
             first_differing_stage: compare::first_differing(&found.stages).map(|k| found.stages[k].name.clone()),
             first_bytes_differing_stage: compare::first_bytes_differing(&found.stages).map(|k| found.stages[k].name.clone()),
         };
-        let rx = cx.prompt_for_new_path(&dir, Some(&file));
-        cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
-            let Ok(Ok(Some(path))) = rx.await else { return };
-            let res = compare::export(&path, &diff, forms, &report);
-            let _ = this.update(cx, |this: &mut VoxelBase, cx| match res {
-                Ok(json) => {
-                    let saved = this.tr("已存差图和", "Saved the difference and");
-                    let name = json.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    this.show_toast(format!("{saved} {name}"), true, cx);
-                }
-                Err(e) => this.show_toast(e, false, cx),
-            });
-        })
-        .detach();
+        compare::export(path, &s.diff, forms, &report)
     }
 
     /// Under `subject`'s run: the comparison, when there is one for it.

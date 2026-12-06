@@ -7,17 +7,22 @@
 //! end; stores from before shards hold a file per chunk and still read).
 //! 8- and 16-bit images keep their type (and NIfTI scaling, in the
 //! `voxelbase` block); everything else is `f32`. Chunks that are entirely
-//! zero are not written (Zarr fill value), so background costs nothing. Group attributes follow the OME-NGFF
-//! `multiscales` convention and add a `voxelbase` block (affine, window,
-//! source fingerprint), so the cache is also readable from Python
-//! (`zarr.open_group(path)`).
+//! zero are not written (Zarr fill value), so background costs nothing.
+//! Float images whose values are all whole numbers in 16-bit range are
+//! kept as 16 bits. Bricks go through a [`codec::Filter`] before zstd
+//! (prediction and byte planes), so the layout follows Zarr v3 but the
+//! chunks are VoxelBase's own: the cache is internal. Group attributes
+//! follow the OME-NGFF `multiscales` convention and add a `voxelbase`
+//! block (affine, window, filter, source fingerprint).
 //!
 //! * [`convert_nifti`]: stream a NIfTI (`.nii`, `.nii.gz`, or `.nii.zst`) into a store,
 //!   in one pass, a slab of 32 slices at a time, without loading the whole volume
 //! * [`open_or_convert`]: reuse a cached conversion keyed by the source file
 //! * [`BrickStore`]: read bricks (LRU-cached) and single voxels
 
+pub mod codec;
 mod convert;
+pub mod frames;
 mod memory;
 mod store;
 

@@ -588,7 +588,7 @@ impl VoxelBase {
     }
 
     /// ↵ in the name field: saves under that name, beside the old one.
-    fn save_name_take(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save_name_take(&mut self, cx: &mut Context<Self>) {
         let Some(typed) = self.save_ui.naming.clone() else {
             return;
         };

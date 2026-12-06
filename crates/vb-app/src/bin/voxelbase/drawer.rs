@@ -80,9 +80,13 @@ impl VoxelBase {
             // neighbours.
             Page::Grid if d.grid.as_ref().is_none_or(|(c, n, p, _)| *c != v || *n != d.n || *p != plane) => {
                 let axes = grid_axes(plane, &f.series.affine);
-                let cells = timecourse::grid_voxels(v, axes, d.n, dims)
+                let cells = timecourse::grid_voxels(v, axes, d.n, dims);
+                // Every cell's course at once: each brick of each frame read once.
+                let inside: Vec<_> = cells.iter().flatten().copied().collect();
+                let mut courses = f.series.time_courses(&inside).ok().map(Vec::into_iter);
+                let cells = cells
                     .into_iter()
-                    .map(|c| c.and_then(|c| f.series.time_course(c).ok()))
+                    .map(|c| c.and_then(|_| courses.as_mut().and_then(Iterator::next)))
                     .collect();
                 d.grid = Some((v, d.n, plane, Arc::new(cells)));
             }

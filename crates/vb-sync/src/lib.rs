@@ -28,7 +28,7 @@ pub use client::{ClientOptions, Event, SyncClient, SyncError};
 pub use identity::{DeviceKey, KeyPlace, PublicKey};
 pub use journal::{Journal, Restored, random_author};
 pub use image::{Offer, RemoteImage};
-pub use protocol::{EntryWire, ImageWire, PeerInfo, Role, ScopeWire, ViewWire};
+pub use protocol::{EntryWire, ImageWire, InkWire, PeerInfo, Role, ScopeWire, ViewWire};
 pub use server::ServerHandle;
 
 use vb_core::{BrickGrid, BrickSource, LabelSource};
@@ -75,6 +75,9 @@ pub fn room_id(image: &dyn BrickSource, labels: &dyn LabelSource) -> String {
             ((i / lg.bricks[0] as usize) % lg.bricks[1] as usize) as u32,
             (i / (lg.bricks[0] * lg.bricks[1]) as usize) as u32,
         ]);
+        if labels.known_empty(c) {
+            continue;
+        }
         labels.copy_brick(c, &mut buf);
         if buf.iter().any(|&l| l != 0) {
             h = fnv(&(i as u64).to_le_bytes(), h);

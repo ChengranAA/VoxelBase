@@ -66,7 +66,8 @@ fn chinese_text_has_english() {
     let mut missing = Vec::new();
     for f in &files {
         let name = f.file_name().unwrap().to_string_lossy();
-        if name == "commands.rs" || name == "quick.rs" || name == "i18n.rs" {
+        // ctl.rs: the command table, each row its Chinese and English.
+        if name == "commands.rs" || name == "quick.rs" || name == "i18n.rs" || name == "ctl.rs" {
             continue;
         }
         let src = std::fs::read_to_string(f).unwrap();
@@ -79,7 +80,10 @@ fn chinese_text_has_english() {
             // `tr(` right before the literal, on this line or the last.
             let before = format!("{}{}", if n > 0 { lines[n - 1] } else { "" }, line);
             let head = &before[..before.find(&format!("\"{lit}\"")).unwrap_or(0)];
-            if head.trim_end().ends_with("tr(") {
+            let head = head.trim_end();
+            // `tr(zh, en)`, and `CtlError::failed(zh, en)` (command-line
+            // answers carry both and pick by the app's language).
+            if head.ends_with("tr(") || head.ends_with("failed(") || head.ends_with("failed(format!(") {
                 continue;
             }
             // A language switch just above.

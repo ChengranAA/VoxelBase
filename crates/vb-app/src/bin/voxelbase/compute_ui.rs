@@ -96,8 +96,8 @@ pub(crate) struct Compute {
     groups_open: BTreeSet<String>,
     /// The missing field being given, and for whom: every subject that
     /// lacks it, or only the first (NotBids 03).
-    filling: Option<String>,
-    fill_all: bool,
+    pub(crate) filling: Option<String>,
+    pub(crate) fill_all: bool,
     /// Upgrading proc.toml, line by line (Toml 05): per changed default,
     /// keep the old value (true) or take the new; per removed option,
     /// dropped (true).
@@ -108,7 +108,7 @@ pub(crate) struct Compute {
     pinned: Option<String>,
     /// The install going on is for `pinned`, not a new current ffs.
     install_pin: bool,
-    records: BTreeMap<String, run::Record>,
+    pub(crate) records: BTreeMap<String, run::Record>,
     running: Option<Running>,
     /// Run as soon as the environment is ready (true: the first only).
     pending_run: Option<bool>,
@@ -317,7 +317,7 @@ impl VoxelBase {
 
     /// Write proc.toml after a change (only after one: opening PROC writes
     /// nothing into the dataset).
-    fn compute_save_proc(&mut self) {
+    pub(crate) fn compute_save_proc(&mut self) {
         let k = &mut self.compute;
         let (Some(p), Some(check)) = (k.proc.as_mut(), &k.check) else { return };
         p.scope.subjects = k.selected.iter().cloned().collect();
@@ -728,14 +728,14 @@ impl VoxelBase {
     }
 
     /// Set or clear an option shared by every subject.
-    fn compute_set(&mut self, dest: &str, v: Option<toml::Value>) {
+    pub(crate) fn compute_set(&mut self, dest: &str, v: Option<toml::Value>) {
         if let Some(p) = self.compute.proc.as_mut() {
             p.set(dest, v);
         }
         self.compute_save_proc();
     }
 
-    fn compute_set_recipe(&mut self, r: Option<String>) {
+    pub(crate) fn compute_set_recipe(&mut self, r: Option<String>) {
         if let Some(p) = self.compute.proc.as_mut() {
             p.recipe.base = r;
         }
@@ -860,7 +860,7 @@ impl VoxelBase {
 
     /// ↵ in the field: the value is read by the option's kind; an empty
     /// field clears it. A pasted command goes to ffs's own parser.
-    fn compute_commit_edit(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn compute_commit_edit(&mut self, cx: &mut Context<Self>) {
         let Some((what, text)) = self.compute.editing.take() else { return };
         if matches!(what, Edit::ToolOpt(..) | Edit::ToolCmd) {
             return self.tools_commit_edit(what, text, cx);
@@ -1025,7 +1025,7 @@ impl VoxelBase {
     }
 
     /// Upgrade proc.toml to the installed ffs (Toml 05, second path).
-    fn compute_upgrade(&mut self) {
+    pub(crate) fn compute_upgrade(&mut self) {
         let Some(s) = self.compute.schema.clone() else {
             return;
         };
@@ -1044,7 +1044,7 @@ impl VoxelBase {
     }
 
     /// Run with the ffs the file was written for (Toml 05, first path).
-    fn compute_use_file_version(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn compute_use_file_version(&mut self, cx: &mut Context<Self>) {
         let Some(commit) = self.compute.proc.as_ref().map(|p| p.ffs.commit.clone()) else { return };
         if commit.is_empty() {
             return;

@@ -172,30 +172,32 @@ pub struct Carpet {
 /// or by mean intensity when there is none).
 pub fn carpet(series: &Series, groups: &[(String, Vec<Voxel>)], rows: usize) -> Carpet {
     let total: usize = groups.iter().map(|(_, v)| v.len()).sum::<usize>().max(1);
+    // The voxels of every group, then all their courses in one read (each
+    // brick of each frame once).
+    let picked: Vec<(&String, Vec<Voxel>)> = groups
+        .iter()
+        .filter_map(|(name, voxels)| {
+            let k = ((voxels.len() * rows) as f64 / total as f64).round().max(1.0) as usize;
+            let k = k.min(voxels.len());
+            let step = voxels.len() as f64 / k.max(1) as f64;
+            (k > 0).then(|| (name, (0..k).map(|i| voxels[(i as f64 * step) as usize]).collect()))
+        })
+        .collect();
+    let all: Vec<Voxel> = picked.iter().flat_map(|(_, v)| v.iter().copied()).collect();
+    let mut courses = series.time_courses(&all).unwrap_or_default().into_iter();
     let mut out = Carpet {
         groups: Vec::new(),
         rows: Vec::new(),
     };
-    for (name, voxels) in groups {
-        let k = ((voxels.len() * rows) as f64 / total as f64)
-            .round()
-            .max(1.0) as usize;
-        let k = k.min(voxels.len());
-        if k == 0 {
-            continue;
-        }
-        let step = voxels.len() as f64 / k as f64;
+    for (name, voxels) in picked {
         let mut n = 0;
-        for i in 0..k {
-            let v = voxels[(i as f64 * step) as usize];
-            if let Ok(tc) = series.time_course(v) {
-                let m = tc.iter().sum::<f32>() / tc.len().max(1) as f32;
-                let sd = (tc.iter().map(|x| (x - m).powi(2)).sum::<f32>() / tc.len().max(1) as f32)
-                    .sqrt()
-                    .max(1e-6);
-                out.rows.push(tc.iter().map(|x| (x - m) / sd).collect());
-                n += 1;
-            }
+        for tc in courses.by_ref().take(voxels.len()) {
+            let m = tc.iter().sum::<f32>() / tc.len().max(1) as f32;
+            let sd = (tc.iter().map(|x| (x - m).powi(2)).sum::<f32>() / tc.len().max(1) as f32)
+                .sqrt()
+                .max(1e-6);
+            out.rows.push(tc.iter().map(|x| (x - m) / sd).collect());
+            n += 1;
         }
         out.groups.push((name.clone(), n));
     }

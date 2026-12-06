@@ -105,6 +105,10 @@ mod window_ui;
 mod workspace_menu;
 #[path = "voxelbase/collab_switch.rs"]
 mod collab_switch;
+#[path = "voxelbase/act.rs"]
+mod act;
+#[path = "voxelbase/ctl_ui.rs"]
+mod ctl_ui;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -153,6 +157,7 @@ options:
                          by their subject's mri/orig.mgz)
                          (repeatable; any grid)
       --cpu              force the CPU renderer (slices and 3D)
+      --ctl              let `voxelbase ctl …` control this window (this run)
       --screenshot FILE  capture the start window, or render slices / dot preview to a PNG
       --dot-preview      open the standalone 2D / 3D dot preview
       --dot-xyz FILE     open the dot preview with a custom XYZ point set
@@ -169,6 +174,8 @@ options:
       --save FILE        where ctrl+s writes the labels (and the table)
                          (default: <labels>_edited.nii.gz or labels_edited.nii.gz)
   -h, --help
+
+control a running window:  voxelbase ctl help   (docs/CTL.md)
 
 view:  left click/drag = crosshair (navigate tool), right click/drag = crosshair,
        wheel = slice, ctrl+wheel or +/- = zoom, 0 = reset view,
@@ -224,6 +231,8 @@ struct Args {
     size: (u32, u32),
     /// More folders, beside the first in the sidebar (board Folders).
     folders: Vec<PathBuf>,
+    /// Listen for `voxelbase ctl` this run (board Ctl 01 A).
+    ctl: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -246,6 +255,7 @@ fn parse_args() -> Result<Args, String> {
         name: std::env::var("USER").unwrap_or_else(|_| "anonymous".into()),
         size: (1200, 900),
         folders: Vec::new(),
+        ctl: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -256,6 +266,7 @@ fn parse_args() -> Result<Args, String> {
             "--overlay" => a.overlays.push(value(&arg)?.into()),
             "--mesh" => a.meshes.push(value(&arg)?.into()),
             "--cpu" => a.cpu = true,
+            "--ctl" => a.ctl = true,
             "--phantom" => a.phantom = true, // Internal GUI and rendering tests.
             "--dot-preview" => a.dot_preview = true,
             "--dot-xyz" => {
@@ -716,6 +727,8 @@ struct VoxelBase {
     /// The tool card shows its "more options".
     tool_more: bool,
     preferences: workspace_menu::Preferences,
+    /// `voxelbase ctl` listening (board Ctl 01 A).
+    ctl: Option<ctl_ui::CtlState>,
     workspace_menu_open: bool,
     workspace_menu_hover: Option<(&'static str, clock::Instant)>,
     brush_scale_hover: ui::DotHover,
@@ -929,7 +942,7 @@ impl VoxelBase {
         .detach();
     }
 
-    fn layout(&self) -> Layout {
+    pub(crate) fn layout(&self) -> Layout {
         self.layout_at(self.frame_size.0, self.frame_size.1, self.scale)
     }
 
@@ -943,7 +956,7 @@ impl VoxelBase {
     }
 
     /// Fold the inspector column to its rail, or open it (board Column A).
-    fn toggle_column(&mut self) {
+    pub(crate) fn toggle_column(&mut self) {
         let folded = !self.column.target();
         self.column.set(folded);
         if self.motion.reduced {
@@ -2585,7 +2598,7 @@ impl VoxelBase {
                 } else {
                     let a = self.quick.slots[i];
                     self.menu = None;
-                    self.run_quick(a, cx);
+                    self.perform_cmd(vb_app::commands::Cmd::Quick(a), cx);
                 }
             }
             Hit::Ring => {}
@@ -7514,6 +7527,11 @@ impl From<SharedId> for gpui::ElementId {
 impl Render for VoxelBase {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         frames::begin();
+        if let Some(s) = self.ctl.as_mut()
+            && s.window.is_none()
+        {
+            s.window = screenshot::window_id(window).ok();
+        }
         if self.idle() {
             self.settle_peek(window);
         }
@@ -8331,7 +8349,7 @@ impl Render for VoxelBase {
                     && let vb_app::quick::Hit::Slot(i) = m.hover
                     && m.editing.is_none()
                 {
-                    this.run_quick(this.quick.slots[i], cx);
+                    this.perform_cmd(vb_app::commands::Cmd::Quick(this.quick.slots[i]), cx);
                     this.menu = None;
                     cx.notify();
                 }
@@ -9351,6 +9369,10 @@ fn test_device(n: u32) -> std::sync::Arc<vb_sync::DeviceKey> {
 }
 
 fn main() -> ExitCode {
+    // `voxelbase ctl …` talks to the running window and exits (board Ctl).
+    if std::env::args().nth(1).as_deref() == Some("ctl") {
+        return ctl_client(std::env::args().skip(2).collect());
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let args = match parse_args() {
         Ok(a) => a,
@@ -9579,6 +9601,7 @@ fn main() -> ExitCode {
     let save_override = None;
     let initial_save = args.save.clone();
     let folders = args.folders.clone();
+    let ctl_flag = args.ctl;
     let cache = args.cache.clone();
     let force_cpu = args.cpu;
     let nav = Nav {
@@ -9797,6 +9820,7 @@ fn main() -> ExitCode {
                             start_scroll: gpui::ScrollHandle::new(),
                             tool_more: false,
                             preferences: workspace_menu::Preferences::load(),
+                            ctl: None,
                             workspace_menu_open: false,
                             workspace_menu_hover: None,
                             brush_scale_hover: ui::DotHover::default(),
@@ -9919,6 +9943,9 @@ fn main() -> ExitCode {
                             app.load_recents(cx);
                             app.listen_nearby(cx);
                         }
+                        if ctl_flag || app.preferences.ctl {
+                            app.ctl_start(cx);
+                        }
                         if let Some((p, labels)) = &initial {
                             let seg = labels.clone().map(SegChoice::File);
                             // Named on the command line (a script, the
@@ -9951,3 +9978,45 @@ fn main() -> ExitCode {
 const ZOOM_STRIP_W: f32 = 56.0;
 /// The 3D title's ⋯: its glyph, padding and gap.
 const MORE_3D_W: f32 = 20.0;
+
+/// `voxelbase ctl [--json] WORDS…`: send one command, print the answer
+/// (text, or with `--json` one JSON object a line), exit with its code.
+fn ctl_client(mut words: Vec<String>) -> ExitCode {
+    let json = if let Some(i) = words.iter().position(|w| w == "--json") {
+        words.remove(i);
+        true
+    } else {
+        false
+    };
+    let zh = workspace_menu::Preferences::load().language == workspace_menu::Language::Chinese;
+    let path = vb_app::ctl_wire::socket_path();
+    let print = |r: &vb_app::ctl_wire::Response| {
+        if json {
+            let mut v = r.json.clone().unwrap_or(serde_json::json!({}));
+            if let Some(o) = v.as_object_mut() {
+                o.remove("more");
+                o.insert("code".into(), r.code.into());
+                if !r.text.is_empty() && r.code != 0 {
+                    o.insert("error".into(), r.text.clone().into());
+                }
+            }
+            if r.json.is_some() || r.code != 0 {
+                println!("{v}");
+            }
+        } else if !r.text.is_empty() {
+            if r.code == 0 {
+                println!("{}", r.text);
+            } else {
+                eprintln!("{}", r.text);
+            }
+        }
+    };
+    match vb_app::ctl_wire::send(&path, words, print) {
+        Ok(r) => ExitCode::from(r.code),
+        Err(e) => {
+            let r = vb_app::ctl_wire::Response { code: e.exit_code(), text: e.text(zh), json: None };
+            print(&r);
+            ExitCode::from(r.code)
+        }
+    }
+}

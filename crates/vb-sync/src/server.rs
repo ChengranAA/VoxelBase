@@ -744,7 +744,13 @@ async fn session(link: Link, state: Shared) {
                             if !offer.has(level, c) {
                                 continue;
                             }
-                            let data = offer.image.brick(level, vb_core::BrickCoord(c)).to_vec();
+                            // Typed and packed as a store keeps it: a
+                            // 16-bit brick is a few kB, not 128 kB of f32.
+                            let raw = offer.image.raw_brick(level, vb_core::BrickCoord(c));
+                            let ty = offer.image.encoding().ty;
+                            let data = raw
+                                .and_then(|r| vb_store::codec::pack(ty, &r).ok().flatten())
+                                .unwrap_or_default();
                             let msg = ServerMsg::Brick {
                                 item,
                                 level,
@@ -847,6 +853,11 @@ async fn session(link: Link, state: Shared) {
             }
             ClientMsg::View(view) => {
                 r.broadcast(me, &ServerMsg::View { author: me, view });
+            }
+            ClientMsg::Ink(ink) => {
+                if role.can_edit() {
+                    r.broadcast(me, &ServerMsg::Ink { author: me, ink });
+                }
             }
             ClientMsg::Image | ClientMsg::Bricks { .. } | ClientMsg::Open { .. } => {}
             ClientMsg::Join { .. } | ClientMsg::Admit { .. } => {}

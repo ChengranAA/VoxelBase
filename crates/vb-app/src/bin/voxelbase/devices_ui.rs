@@ -53,7 +53,7 @@ impl VoxelBase {
         cx.notify();
     }
 
-    fn forget_device(&mut self, key: String, cx: &mut Context<Self>) {
+    pub(crate) fn forget_device(&mut self, key: String, cx: &mut Context<Self>) {
         let result = vb_app::known::forget(&key);
         let mut view = DevicesView::load();
         view.error = result.err();
@@ -61,7 +61,7 @@ impl VoxelBase {
         cx.notify();
     }
 
-    fn forget_server(&mut self, address: String, cx: &mut Context<Self>) {
+    pub(crate) fn forget_server(&mut self, address: String, cx: &mut Context<Self>) {
         let result = vb_app::forget_server(&address);
         let mut view = DevicesView::load();
         view.error = result.err();

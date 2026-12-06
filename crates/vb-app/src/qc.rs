@@ -99,6 +99,7 @@ impl Viewer {
         let overlay = crate::edit::Overlay {
             base: &self.seg.labels,
             pending: self.stroke.as_ref().map(|st| &st.pending),
+            ink: &self.ink,
         };
         if let Some(rx) = &s.field_building {
             match rx.try_recv() {

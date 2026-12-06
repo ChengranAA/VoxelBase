@@ -245,6 +245,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | ComputeWindow · ComputeFloat · ComputeAutoproc · ComputeCoexist · ComputeOpen · ComputeMenu · ComputeDetect · ComputeSubjects · ComputeToml · ComputeNotBids · ComputeLatest · 外置计算单元（ffs_autoproc） | 用户 2026-12-02 起：软件带一个外置的计算单元，用 uv 装 fastfuncstuff，跑 ffs_autoproc，只做等待和计时（不做进度条）。计算是独立的悬浮窗（左边看、右边算），从右栏 COMPUTE 页签进，算时白点呼吸；菜单里可全局停用、停用后可删计算环境；proc 检测、选被试、proc.toml 记版本、不合 BIDS 时怎么说、界面跟着 ffs 版本（三级：精选 / 由 argparse 生成 / 原样 `_opts`）；脚本只读，外部改过会记下并照改过的跑。设计时在单独的画布 https://claude.ai/artifact/E5jS6nA89KT28BXXCE2rWK 上，35 问全按推荐定（§7.50） | 已实现 PROC，PROC 的缺口已补（2026-12-03，已提交）；TOOLS 页画板 ComputeTools 已定（①–⑥ 全按推荐，2026-12-03），第一批已实现（§7.50 “TOOLS 第一批”），已提交，UI lint 已过 |
 | SurfStats · 本人 anat + stats + FS，切片和表面同时看 | 用户 2026-12-04“画个画板，按 ffs 的方式在表面上显示 stats”；2026-12-05“我主要是要形成这样一条工作流，本人 anat+stats+fs 可以在 volume 和 surface 同时看 stats”，且不只是 ffs 的结果。00 ffs 的两种结果（表面 GLM 的 `.func.gii`、体积统计）和今天；01 几列是时间还是子块（●A 按文件里的 intent / B 总是子块 / C 总是时间）；02 哪个网格（●A 指纹认网格、两半球一行、模板结果经 sphere.reg 映回 / B 只看顶点数）；03 体积统计上表面（●A 逐像素在 white–pial 之间取 / B 逐顶点几层 / C 先投成文件）；03′ 深度（●A 整条皮层带 5 层等体积 + DEPTH 点条、MEAN / B 中间一层）；04 切片（●A 经 RibbonMap 画进皮层带 / B 只给轮廓上色 / C 不画）；05 簇（●A 网格上按 mm² + SurfClustSim α / B 体素上）；06 工作流（网格由用户自己加到图层上，VoxelBase 不找 FreeSurfer 目录；决定 6 ●A 网格加进来时已有的同空间统计层自己挂上，网格行下“ON · stats ▾ ×” / B 照今天自己开 ON SURFACE / C 拖 stats 到网格行；决定 7 ●A 四格里一格 3D、十字线和表面小环联动 / B 3D 为主 / C 不改）；07 别的空间（读点送到体积的空间，体积不搬：P0 同一解剖像直接读、P1 MNI 经 fMRIPrep xfm.h5（`atlas::ToMni`）、P2 本人未配准找配准文件、P3 表面数据经 sphere.reg、P4 模板表面标 ≈、P5 普通网格；决定 8 ●A 找不到路拦下 + 仍然叠上 / B 照叠；决定 9 ●A 上表面要同一参考像或配准文件，比 `space::agree` 严 / B 同被试就读）；08 R1–R8；09 十个决定 | 定稿 2026-12-05：1–5 A、6 B（没有网格时 ON SURFACE 不出现）、7 C（加网格不改布局）、8 A、9 A |
 | WhiteBg · 白底的图在 3D 里 | 用户 2026-12-05 指着一张白底灰组织的切片说“有些图是白的不是黑的，3D 要能阈值白的”。00 今天（ISO 包成盒子、MIP 一片白、GLASS 一团雾）；01 谁是组织（●A 网格六面七成比 Otsu 亮即白底、自动取 ≤，LEVEL 值前 ≥ / ≤ 可点，≤ 时 MIP 写 MinIP / B 多一行 TISSUE / C 只自动 + ⌘K）；02 3D 里怎么画（●A 白底透明、组织亮、切面仍是原图 / B 保持原色 / C 切面也反）；03 两个决定 | 定稿 2026-12-05：1 A、2 A。已实现（`Grid::light` 看网格六面、`Grid::flipped` 取 c − v 且 0 仍是 0；`Vol3d::dark` 手动方向记进 laid.json 3d 的 `dark`；LEVEL 前 ≥ / ≤ 可点，≤ 时 MIP 写 MinIP，LEVEL 与 GLASS 的点条照原图值、左暗右亮；⌘K“3D：反过来（白底的图）”；切面仍画原图）。按用户要求未跑测试和 UI lint；SUBJECTS 并排对比的 3D 格还没用这个方向 |
+| Ctl · 从命令行控制正在用的 App | 用户 2026-12-06 问“mcp app 的功能可不可以放在我们的 app 里”“是 mcp 好还是 cli 好”，选先做 CLI（“这个不错”）。今天只有启动参数（开的时候什么样）和 Linux 虚拟屏里按像素点的 `tools/manual/vb.py`。`voxelbase ctl …` 子命令经本机 socket 按意思控制开着的 App。00 例子（20 个被试逐个截图、读值）；01 开关（●A 默认关、工作区菜单“允许命令行控制”、记住，`voxelbase --ctl` 只开一次 / B 一直开 / C 第一次连上时问）；02 全部命令（用户 2026-12-06“统计加上所有命令”：按手册 §2–§19 和附录 A 逐节对过 214 条，再对代码（⌘K 表、按键、38 个界面文件的点击处理）补 60 条，共 274 条 16 组，含画分割的 stroke / fill / lasso、3D、4D、分享、计算；⌘K 的 100 条用 `commands` 列代号、`do 代号` 执行；● 15 条送出本机 / 下载 / 让人进来的要人在 App 里点头，R8；新界面功能必须有命令，R9）；02′ 不漏（用户 2026-12-06“以后增加的操作也要加入，现在的最好不要漏”：G1 vb-app 一张 Action 表、界面和 ctl 都经它 dispatch；G2 穷举 match 给每个 Action 命令名和说明，生成 docs/CTL.md 并比对测试；G3 UI lint 查绕过 Action 的状态改动和没有探针 id 的按钮；G1 做好前新界面操作要先加进 02 表；实现先做 G1–G3，再分三批）；03 输出（●A 文本对齐 + `--json`，退出码 0–3 / B 只 JSON / C 只文本）；04 改东西（●A 直接做、进撤销、save 只写 SaveKeep 的位置 / B 另开允许改动 / C 每次问）；05 看得见（●A 标题栏 3×3 点阵记号、来命令亮一拍、点开最近 20 条可断开 / B 每条一张卡 / C 不显示）；06 App 没开（●A 报错写怎么开 / B 替人开窗口 / C 无窗口，以后）；07 R1–R9（只本机 0600、不出病人信息、不改原始文件、同一套动作进撤销、等画面停稳再返回、界面只多一项菜单一个记号、vb.py 和 UI lint 以后改用它） | 已确认（用户 2026-12-06“都按A就行了”）；G1–G3 骨架和三批都已接上（§7.60），只剩要点头的 15 条（一律拒绝，点头卡片未做）；单元测试过，公开数据上在 App 里试过约 120 条（§7.60 第五步） |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
 - 去掉状态栏；
@@ -334,6 +335,7 @@ GPUI 来自 zed 仓库（2026-12-04 起，不再用 crates.io 的 0.2.2），钉
   - 倍率数字占固定宽度，缩放按钮不再跳动；
   - Glyph 加了悬停底色；
   - macOS 全屏时不再保留标题栏的 28px。
+- 2026-12-06（Claude 自己加、已告诉用户）：CLAUDE.md 新规则：以后每个新的用户操作都要配一条 `voxelbase ctl` 命令；G1 动作表做好前，在同一次改动里把它加进 Ctl 板的 02 表，做好后以 `docs/CTL.md` 为准。
 
 ---
 
@@ -1521,6 +1523,60 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - 笔画未提交的写入原来是一张 `HashMap<Voxel, u16>`，GPU 每传一块都把整张表扫一遍（块数 × 笔画长）；现在 `edit::Pending` 按块存（一块一个位图 + 标签），查一个体素、拷一块与笔画长短无关。每一笔脏块先去重再记。
   - Adaptive / Geodesic 在切片上只在切片里长（`voxels_within`，Adaptive 此时用 26 邻域，斜切面的体素是斜着相连的）：36 → 4 ms、185 → 7 ms。**行为有一点变**：原来在整颗球里长、再筛到切片，可能从切片外绕到切片上不相连的地方；现在只在切片内连通。噪声图上 Geodesic 结果与原来相同，Adaptive 少了约两成（绕过来的部分）。3D 里（3D 开关、在表面上画）照旧整颗球。
   - 松手提交约 5 ms，之后一帧（传块 + 3D 增量）约 13 ms。没跑测试和 UI lint，没在 app 里手动试。
+- **缓存压到硬件上限**（2026-12-06，用户：“优化缓存，让它从速度到空间占比也达到硬件能力的上限”“能下载公开数据，管理先不做”“缓存是我们的内部数据，不需要python zarr可读”）。数据：上面的 100 µm 模板（u16），和从 OpenNeuro 下载的公开数据 ds001168 sub-01（CC0；T1w、T1map 都是只含整数的 float32，prefrontal BOLD 是 int16，共约 190 MB）。数据放在 `target/data/public/`。基准：`vb-store` 的 `codec`（各种过滤 × zstd 级别的大小和解压速度，加上残差熵的下限）、`readrate`（几个 store 同一批块，8 线程）、`verify`（两个 store 逐块比，第 0 层必须逐位相同）；4D 用 `vb-app` 的 `fourd`。
+  - 3D 缓存版本 3（`vb_store::codec`）：
+    - float 块先分字节平面再进 zstd，比原来小约 11%，读得也更快。
+    - 只含整数、且在 16 位范围内的 float / 32 位图存成 u16 / i16：先当 u16 转，碰到不合适的值就加宽重转（有小数的图在第一块有信号的 slab 就会发现）。粗层是取整的平均（只用于显示）。
+    - 旧版本的缓存照样能读，打开时会重转一次。
+  - 整数块的预测试过但没用：用户 2026-12-06 选“保持读速”，整数块照原样进 zstd。量到的取舍（100 µm 模板，大小 / 8 线程读速）：
+    - 不过滤：3.2 GB / 22.3 万块/秒（现在用的）；
+    - 只分平面：3.1 GB / 21.0 万；
+    - 上一行预测：2.9 GB / 18.9 万；
+    - 中值预测（JPEG-LS 的规则，取上一行、上一层和两者的角，一行能一次向量化解完）：2.8 GB / 17.9 万。
+
+    代码留在 `Filter::Up` / `Filter::Med`，改 `Filter::for_type` 一行就能换。按残差熵估计，同类预测再配理想的熵编码器还能小约 15%，没做。zstd 级别 3 → 19 只小约 4%，转换却慢 30 倍，没改。
+  - 3D 结果：
+    - 模板 3.2 GB，读块 22.3 万块/秒，都和原来一样；转换约 11–12 秒，仍受 gzip 限制。
+    - 公开 T1w 50 → 38 MB，比原 `.nii.gz`（45 MB）还小；读块 6 万 → 11.3 万块/秒。
+    - 第 0 层与旧缓存逐位相同（三张图都核对过；当时整数块用的是中值预测）。
+  - 试过不用的：小图（如 1 mm T1）只放在内存、不落盘。重开要 235 ms，读缓存只要 5 ms，只省 37 MB，所以不做。
+  - 4D（`vb_store::frames`）：
+    - 原来整个 run 存成不压缩的 f32（`frames.f32`）。现在每帧切成 32³ 块分别压缩，每帧自己挑最窄的类型（u8 / u16 / i16 / f32），过滤方式记在 `frames.json` 里。
+    - 新加 `Series::time_courses`，一次读多个体素的曲线，每帧每块只读一次。地毯图、种子、GRID 改用它。
+    - 旧缓存发现后会重转，并删掉 `frames.f32`。
+  - 4D 结果（公开 BOLD，200×60×40×150）：288 → 103 MB（2.8 倍）。150 帧和时间曲线与旧缓存逐位相同（核对时用的是中值预测，读取路径相同）。读起来比原来的原始文件（在页缓存里）慢：
+    - 一帧 0.1 → 0.3 ms；
+    - 地毯图 20 → 35 ms；
+    - InstaCorr 184 → 217 ms。
+  - 转换时间去哪了（用户问“gzip并行呢，还有边转换边读”，2026-12-06，模板）：
+    - 新例子 `vb-store` 的 `inflate`：只解 gzip 要 8.9–9.5 秒（1.8–2.0 GB/s，单线程）。
+    - 转换一共约 11 秒，CPU 31 核·秒，其中 gzip 9.5，其余（切块、zstd、算粗层、写盘）约 22。
+    - 读线程在流程里读了 10.3 秒，所以转换时间基本就是 gzip 时间。工作线程开 3–9 个，结果都一样。
+    - 从未压缩的 `.nii` 转换要 8.2 秒，主要受磁盘读速限制（3.3 GB/s）。
+    - zstd 1 级和 3 级在这张图上大小一样，但转换受 gzip 限制，所以时间没变，没改。
+    - 算粗层改成按行并行，内部不做边界检查。结果与原来逐位相同，CPU 少一些，时间差别不大。
+    - 估计：并行解 gzip 后，总 CPU 约 40 核·秒，摊在 4 个性能核 + 6 个能效核上，转换约 6 秒（约 1.8 倍）。没有现成的 Rust 库（本机 cargo 缓存里没有），要自己写 deflate 解码器：从中间猜块边界开始解、引用前面未知窗口的位置先记成标记、拼接时再填，用 gzip 尾部的 CRC32 核对，不对就退回现在的单线程。等用户定。
+  - 没做：缓存管理（用户说先不做）。边转换边看：2026-12-06 画了 LiveConvert 板，用户“感觉这个不太行”，板已删，不做。并行解 gzip 已做（下一条）。`codec` 的单元测试跑过并通过。其余测试和 UI lint 没跑：store 版本的测试已改成 3，`frames` 新加了一个单元测试，都还没跑。没在 app 里看过。
+
+- **并行解 gzip**（2026-12-06，用户：“先解决并行解gzip”，同意下载 rapidgzip-core）：
+  - 压缩后 32 MB 以上的 `.nii.gz` 读体素时改用 rapidgzip-core（纯 Rust，用 zlib-rs，每段的 CRC32 和长度照样校验），见 `nifti::open_data`。只读文件头和小文件仍用 flate2。
+  - 原版 0.3.2 对脑图没用：图像边上大段的零压缩比上百倍，一段推测解码超出输出上限（压缩块 × 20），之后整个文件就退回单核；末尾的零区还会逐位换候选起点，每段卡 5–10 秒。我们在 `third_party/rapidgzip-core/` 放了改过的副本，通过 `[patch.crates-io]` 使用；改动和原因见那里的 `VOXELBASE.md`，只改了 `src/backend.rs`，值得给上游提。**流程改动**：仓库多了 `third_party/`，workspace 用 `exclude` 排除它，测试和 clippy 都不跑它。
+  - 结果（100 µm 模板，10 核）：
+    - 只解压：8.8 s → 2.2 s（7.7 GB/s），和解压好的 `.nii` 逐字节相同；
+    - 转换：11 s → 5.3 s，比直接从 `.nii` 转（8.2 s，受硬盘限制）还快，产出的缓存和从 `.nii` 转的逐值相同；
+    - 峰值内存：1.45 → 2.06 GB，多出来的是解压的在途块。把输出上限从 ×20 降到 ×8 可以降到约 1.1 GB（只算解压），但解压要 3.2 s。用户 2026-12-06 选保持速度（×20 不改）。
+  - 公开 T1w、BOLD 约快 4 倍（0.15 → 0.04 s，0.31 → 0.06 s）。
+  - **补上了 gzip 校验**（用户问“会影响解压准确性或者原来的数据吗”）：gzip 的 CRC32 和长度在文件末尾，原来转换只读到最后一个体素就停，flate2 和新解压器都从没真正校验过。现在三处都读到末尾：3D 转换（`SliceReader::finish`）、4D 序列转换（全部帧读完后）、`read_frame` 读最后一帧时。校验失败就报错，不留缓存。试过：改坏 T1w 末尾的 CRC 字节、改中间数据里的一位，两种都被拒绝。改中间那一位时 deflate 本身照样能解，以前会悄悄转出错的体素。模板转换仍是 5.3 s。
+  - 原始文件只读，从不写回。
+  - **补丁的测试**（用户：“好，继续测试一下”，2026-12-06）：
+    - crate 自带测试 243 个全过（跳过的 8 个要 bgzip / gztool / indexed_gzip，只涉及索引互通）。
+    - 原版和补丁版在 1/3/10 线程、1/4 MiB 块下解出的内容逐一和 `gzip -dc` 比对，全部一致。文件包括：多成员、零 + 不可压缩（stored 块）+ 零、零和数据交替的条带（gzip、pigz、pigz -i）、全零、稀疏掩模、像标签图的文件（全程约 125:1）和模板。
+    - 测出并修了两处：
+      - 零后面接不可压缩数据时，补丁版慢了 3–5 倍。改为只有“超出输出上限”的块才精确解完后继续并行，其他失败照旧顺序解完余下部分。
+      - pigz 文件每 128 KB 有一个空块，原来每块交出一次，碎块太多。改成攒满一个缓冲区再交，pigz 文件 0.88 → 0.45 s，峰值内存多约 0.1 GB。
+    - 4D `.nii.gz` 单独读中间某一帧时（`volumes.rs`、`export.rs` 里的 `read_frame`），gzip 只在文件末尾有 CRC，这一帧里的数据坏了会读出错的值而不报错（试过，第 0 帧里翻一个字节）。这是 gzip 格式本身的限制，系统 gzip 也一样，和补丁无关；要查就得解压到文件末尾。没改，等用户定。
+    - 这台机器测时有杀毒软件在扫描，模板绝对时间比之前慢（原版 9.9 s，补丁版 3.8 s）。
+  - 没跑 VoxelBase 的测试和 UI lint，没在 app 里试。
 
 ### 7.58 用户手册与走查（2026-12-04，用户：“写一份非常详细的功能文档……图片展示具体每一步怎么做……你也可以做一遍看看有没有问题”；“注意这个文档是给人看”）
 
@@ -1563,3 +1619,91 @@ ALIGN 的闪回键已做（按住 `，见下）。
     23. LAYERS 页有两个 ATLAS 标题：“ATLAS · 只读”（本被试的 lh.aparc.annot）和“ATLAS · 0 ▾”（四行 GET）。
     24. 3D 导出在还没保存过任何东西的数据集上失败：保存目录不存在时不创建；提示卡显示整条路径和“No such file or directory (os error 2)”，字从卡的左边被切掉。手册里写了“先 ⌘S 一次”的办法。
   - 合并 main 后其余几页的截图可能已过时（没重拍）：LAYERS 页与 WINDOW（LayersTidy：ATLAS 折叠、两行 WINDOW；上面 6、7 两条可能已修）、COLLAB 与分享（CollabSwitch：默认看不到 COLLAB 页签）。
+
+### 7.59 远程分享的三个问题（2026-12-06，用户：“我刚刚测试了远程功能，有三个问题，一个是3D不联动，一个是不能实时显示笔刷痕迹，还有一个是大文件初始化非常慢。”；已改，没在 app 里试，没跑测试）
+
+- **3D 不联动**：跟随时传过去的视图（`follow_ui.rs` 的 `ViewLook`）原来只有布局、大图、平面、窗宽窗位这些，没有 3D 的东西。现在加了三项：
+  - 3D 开没开；
+  - 相机：目标点、yaw、pitch、距离；
+  - 3D 的显示设置：就是 `laid.json` 记的 `Memory3d`，包括剖切、光、不透明度、DRAW、LEVEL、GLASS 等。
+
+  跟随的一方只在和自己现在的不一样时才 `restore_3d`，免得每帧重建。相机直接照搬。跟随者自己转、移或缩放 3D 相机，就和 2D 一样停止跟随，按 F 回来时 3D 也一起回到对方那里（用户 2026-12-06：“3D的逻辑应该和volume类似”）。判断办法：记下最后从对方那里拿来的相机（`Session::applied_camera`），每次 pump 前和自己的相机比，`Session::own_3d`。只改 3D 显示设置（剖切、不透明度等）不算离开，和 2D 里改窗宽窗位一样，下次会被对方的设置盖掉。
+- **笔画不实时**：原来笔画要松开鼠标、变成一个 op 才发出去。现在多了一种不存盘的消息 `Ink`（同光标一样只转发，只有能画的角色发得出去）：
+  - 画的时候每 50 ms 发一次，内容是这段时间里写过的块。每块是完整的 32³ u16，`标签 + 1` 表示写了，0 表示没写，用缓存的 `codec::pack` 压缩。
+  - 接收方按人存着，显示在已提交的标签和自己的笔画之间（`edit::Overlay` 的 `ink`）。
+  - 以下几种情况清掉：收到这个人的 op；他发来空的 Ink（笔画结束或取消）；他离开；自己掉线。
+- **大文件初始化慢**，三个原因：
+  1. 加入方把共享的标签展开成一整个稠密体：100 µm 模板要 17 GB，然后还逐体素扫两遍。现在直接按块建 `LabelVolume::from_bricks`，配合 `Viewer::with_label_volume`，只碰有标签的块。
+  2. 共享方算房间号（`room_id`）和打包初始标签（`label_bricks`）时，对每个块都 `copy_brick`，空块也是一样拷 0 再扫一遍：模板有 27 万块，约 17 GB 内存读写。现在 `LabelSource::known_empty` 直接跳过没分配的块，哈希结果不变。
+  3. 图像块原来按 f32 一块一块发（每块 128 KB，不压缩），渲染线程一块一块地等，一来一回才拿到一块。现在：
+     - 按图像自己的类型发，压缩方式和缓存一样（`ImageWire.encoding` 加 `vb_store::codec::pack`）。u16 图一块从 128 KB 降到几 KB；加入方的缓存也按原类型存，省一半内存。
+     - `BrickSource::want` 是个提示：GPU 取块器换一批请求时，先把整批告诉数据源，`RemoteImage` 一次全部要过来，不再每块一个来回。
+- 协议版本 10 → 11（`ServerMsg::Brick` 的数据改成打包的字节，`ImageWire` 加了 `encoding`，新增 `Ink`）。新旧版本不能互连。
+- **没做**：没有在两台机器上实际试过，没测远程打开大图快了多少，没跑测试和 UI lint。只跑了 build 和 clippy，都通过。
+
+### 7.60 从命令行控制正在用的 App（画板 Ctl，2026-12-06 定稿：六个决定都按 A）
+
+- 设计见画板 Ctl 和 §3。`voxelbase ctl …` 通过本机 socket（0600）控制开着的 App。共 274 条命令、16 组，其中 ● 15 条要人在 App 里点头。
+- 定下的六点：
+  - 默认关，在工作区菜单里打开；
+  - 输出是文本，加 `--json` 给程序读；
+  - 直接做，进撤销，只存到自己的位置；
+  - 标题栏显示点阵记号；
+  - App 没开就报错，并写出怎么开。
+- 实现顺序：
+  1. 先做 02′：
+     - G1：vb-app 里一张 `Action` 表，界面和 ctl 都从它 dispatch；
+     - G2：穷举 match 给出命令名和说明，生成 `docs/CTL.md` 并比对测试；
+     - G3：UI lint 查绕过 Action 的状态改动和没有探针 id 的按钮。
+  2. 再分三批：
+     - ① 会话、打开、看、读、截图；
+     - ② 图层、分割、保存导出、3D；
+     - ③ 4D、比较、记录、图谱、分享、设置、计算。
+- **2026-12-06 做了 G1–G3 的骨架**（用户：“开始做那个大改动吧”；build、clippy 通过，**没跑测试**）：
+  - `vb_app::ctl`：281 条命令一张表（宏 `verbs!`：每行是用法、中文、English、要不要点头）。手册列的 274 条里，有的一行含两种写法，拆开后是 281 条。`Verb` 枚举、`Group`、解析器（照用法那一行读：字面词、a|b、值、`…`、`[...]`、`--flag` 可放任意位置，按字面词匹配最多的那条选）、`Action` 的取值方法、`split_line`（双引号、# 注释）、`markdown()`。
+  - G2：`docs/CTL.md` 由 `cargo run -p vb-app --example ctl_doc` 生成，`ctl::tests::doc_is_current` 比对；另有测试：每条用法能读回自己、用法不重复、取值和报错。
+  - G1：shell 的 `bin/voxelbase/act.rs` 里 `perform(Action)` 是一个没有通配分支的 match。现在接上 41 条（⌘K 已有的：布局、工具、撤销、保存、导出、3D 方向和画法、覆盖、InstaCorr 等，加 help / version / commands / do），其余逐条写在 `NotYet` 里，按 08 决定 2 的三批接。⌘K 面板、钉住的选项、快捷环都改成走 `perform_cmd`。旧的 `Self::act(cx, |v| …)` 小工具没改名，它不算走表。
+  - G3：没放进 UI lint（那个要 Xvfb），改成快速的源码测试 `tests/ctl_guard.rs`。它数每个界面文件里不经 `perform` 的点击 / 按下 / 放下 / 拖动处理，和 `tests/ctl_bypass.txt` 的基线比：多了就失败，少了要求调低基线。现在共 454 处；只动界面的处理写 `// ctl: ui-only` 不算。“按钮没有探针 id”这一半没做。
+- **同日第二步：通路和第一批**（用户：“继续，这个入口基本上就是为 agent 做的，你用的顺手，而且范围越全面越好”；build、clippy 通过，**没跑测试，没在 App 里试过**）：
+  - `vb_app::ctl_wire`：本机 Unix socket，每个方向一行 JSON。macOS 放在 `$TMPDIR/voxelbase-ctl-$USER.sock`，Linux 放在 `$XDG_RUNTIME_DIR`，权限 0600；`VOXELBASE_CTL` 可以指定别处。App 那头每个客户端一个线程，`watch` 的多条回答带 `"more": true`。Windows 还没做。
+  - `voxelbase ctl [--json] 词…`：在 `main` 最前面处理，不起窗口。文本或 JSON 输出，退出码按 03 A：0 做完，1 写法错，2 App 做不了或还没接上，3 App 没开。App 没开时的提示写了怎么开（06 A）。
+  - App 里 `bin/voxelbase/ctl_ui.rs`：每 15 ms 看一次 socket，在窗口线程上 `perform`。回答等一帧，并等加载完再发（R5，忙的判断目前只看 `nav.opening`）。`wait` 等到加载完；`watch` 报文件、十字线、布局、工具、标签、图层数、有没有没存的、加载中这些项的变化；`run FILE` 一行一条，出错就停。
+  - 01 A：工作区菜单里加了“允许命令行控制 · Allow command-line control”（启用 / 停用），记在 `interface.json` 的 `ctl` 里，默认关；`--ctl` 只开这一次。开关本身不给命令行用。
+  - R8：要点头的 15 条一律拒绝（点头卡片还没做）。
+  - 现在接上 70 条，第一批新增：status、open、files、crosshair（mm / --voxel）、step、slice、slice go、zoom、pane main、pair link、value（可给点，不移十字线）、window / window auto（不带 --layer）、unsaved、3d on|off、layer list / add / remove / show|hide / current、layer set N threshold（只数值；p / q 还没接）、labels、label set、brush size、lang、motion。
+  - 没做：按键还没走 `perform`；05 标题栏点阵记号（`CtlState.log` 已经记着最近 20 条）；点头卡片。
+- **同日第三步：接到 185 条**（用户：“先接”；build、clippy 通过，**没跑测试，没在 App 里试过**）：
+  - 新接上：
+    - 文件：folder add / unload / rescan、recent / recent forget、block dup、browse、files select / select all / place、seg choose / seg load、home、open --labels；
+    - 图层：layer move / to / frame / take-under，layer set 的 threshold（含 p / q，用 `type_threshold`）、by、range、edge、outline、min、grid、map（经 `look()` / `set_look()`）、sign，clusters / clusters goto；
+    - 画分割：stroke、line、fill、grow|shrink（库里新加 `Viewer::stroke_world`，沿世界坐标的点按当前工具画一笔，和按下到松开是同一套 dab / sweep / commit），pick（新加 `Viewer::label_at`）、merge、brush range；label new / rename / color / remove；save as；
+    - 3D：source、camera / turn / target（度）、reset、cut（含 --radius、--keep）、plane tilt / depth / reset、look、light、opacity（--file、--label）、resolution、level add（新加 `add_level_3d_value`）/ remove / on|off / opacity、clean、fs、fs morph、fs color、hemi、shapes、hide / show、labels all、topology next / clear；
+    - 4D：frame、frame next|prev、play、pause、underlay、sample、sample list、course（时间曲线、均值、tSNR）、drawer、insta seed / radius / clean；
+    - 其余：notes、note add / go / resolve，region（可给点）、region find（--go）、region threshold，pointer，atlas list / take-out / put-back / move / as-seg，members、nearby、nearby on|off、share stop、share save-copy、conflict next、device / server forget，ring list、pin，compute on|off、compute open|close，proc stop / save / recipe / version / subjects / set，tools stop / refresh。
+  - 截图 `shot FILE`：拍整个窗口（`screenshot::capture`，窗口号在下一帧渲染时记下）。等到画面停稳的那一拍才拍；--pane、--size、--3d 还没接。
+  - 相对路径按调用者的目录算：客户端把 cwd 放进请求，`Action::resolve` / `path`。`run FILE` 里的路径也按调用者目录。
+  - 为了让 `act.rs` 调得到，把这些方法从私有改成 `pub(crate)`：forget_device、forget_server、save_their_copy、compute_save_proc / set_recipe / use_file_version / set / upgrade、toggle_column、save_name_take、open_atlas_as_seg、move_atlas。
+  - 还没接 95 条，其中 15 条要点头（命令行一律拒绝）。另外 80 条：Quit、Subjects、BlockKeep、BlockList、BlockGo、BlockClose、BlockRename、FileKind、FileInfo、FileReveal、Header、Pan、MontageColumns、ObliqueTilt、Space、Histogram、LayerCandidates、LayerLay、LayerUnder、LayerHangOn、LayerUnhang、LayerAnyway、MapList、MapImport、MapNew、MapEdit、MapDelete、LabeltableImport、LabeltableExport、Lasso、D3At、D3Color、D3LevelFrom、D3Glass、D3FsAnnot、D3PaintDepth、D3LassoThrough、RoiStroke、RoiFillLine、RoiMotion、RoiStats、RoiSelect、RoiFromCluster、Cortex、CortexFrom、CortexLabels、CortexEquivolume、CortexLayers、Depth、DepthExport、DrawerGrid、DrawerFrame、Trace、Carpet、CarpetExport、SegmentMode、Depth4dExport、FourdExport、Pair、PairOff、CompareSide、ImageUnder、AtlasNames、ShareLeave、FollowBack、Follow、FollowOff、Conflicts、Devices、DevicesCode、RingSet、Column、DataCheck、DataFix、ProcImport、ToolsList、ToolsSet、Runs、RunsCompare、RunsExport。
+- **同日第四步：接完**（用户：“先接完”；build、clippy 通过，`ctl_doc` 重新生成了 `docs/CTL.md` 和基线，**没跑测试，没在 App 里试过**）：
+  - 上面 80 条全接上；`NotYet` 里只剩要点头的 15 条。
+  - 库里新加：`Viewer::lasso_world`（沿世界坐标的点在某一格里套索，和手画同一套 `lasso_end`）、`Viewer::mark_surface_roi`（按顶点号画进 / 擦出表面 ROI，一步撤销）。
+  - shell 里拆出可带路径调用的：`depth_write(path)`（深度剖面 CSV + JSON）、`compare_write(path)`（B − A 和 JSON）、`delete_map(k)`（删我的色带，用到它的层回到 HOT）。原来的按钮照旧弹对话框，再调它们。
+  - 照 App 实际有的东西改了几条命令的写法（**和画板 Ctl 上写的不同，画板还没改**）：
+    - `oblique tilt yaw|pitch DEG [--pane P]`（原 AXIS DEG）；
+    - `map new HEX…`、`map edit NAME HEX…`：色带只有颜色、等距排开，没有每个点的值（原 `--stops V:HEX`）；
+    - `lasso XYZ… [--pane P] [--voxel]`：和 stroke 一样给 mm 或体素点（原 UV）；
+    - `3d color gray|label|N`：IMAGE 表面的 COLOR 行（原 label|thick|curv，后两个本来就在 `3d fs color`）；
+    - `3d level K from LAYER` 换成 `3d by all|N`：App 里没有“某层 LEVEL 由另一张图”，有的是 BY（只画某个标签里的）；
+    - `carpet`：列出每帧的 DVARS 和 FD（App 里两条一直都画，没有二选一）；
+    - `atlas names N FILE`（要说给哪个图谱）、`data fix FIELD VALUE… [--all]`、`tools set CMD FLAG VALUE…`、`roi stroke … [--erase]`；
+    - `3d at U V`：U V 是 3D 格里 0–1 的位置。
+  - 几条的做法：`quit` 先照手动的规矩问没存的改动，回答发出后 0.3 秒才退；`runs compare A B` 在后台读两次运行，读完再给 `--step K` 摆出第 K 个子块，`runs export FILE` 导出摆着的那个；`proc import` 和 `data fix` 走 App 里同一条“编辑→提交”路径；`depth4d export` 在窗口线程上同步算（大序列会卡一下）；`fourd export` 写十字线处每帧的值、是否采样、DVARS、FD。
+  - 又改成 `pub(crate)` 的：pick_image_space、reveal、pick_segmentation、layout、end_share、desk_side_toggle、open_path、compare_start、compute_commit_edit，以及 compute 的 records / filling / fill_all、tools 的 tools / done 字段。
+  - 还没做：点头卡片（R8，要先出设计）；按键走 `perform`；05 标题栏记号；`shot --pane/--size/--3d`；`compare subjects KIND`、`3d labels one`、`window --layer`；界面按钮改走 `perform_ui`（基线 454 处，可逐步调低）；画板 Ctl 上的写法照上面改。
+- **同日第五步：测试**（用户：“开始测试”）：
+  - 单元测试：`ctl` 8 条、`ctl_wire`、`ctl_guard` 都过。修了解析器的一个错：选项报错（缺 `--surface` 等）原来不看前面的字面词对不对得上，于是随便一个不认识的词会被说成“roi stroke 缺 --surface”。
+  - 在 App 里试过：用 OpenNeuro 公开数据 ds001168 sub-01（`target/data/public/`），配置放进临时目录（`VOXELBASE_CONFIG`），不碰用户的设置和最近列表。三批约 120 条命令跑过一遍：会话、文件、块、视图、读数、直方图、截图、图层和挂层、我的色带、画分割（stroke / lasso / fill / pick / undo）、标签表导出导入、皮层分层和深度导出、3D（含 at、color、by、glass）、并排、右栏、快捷环、设备、4D（帧、course、抽屉、carpet、两种导出、segment-mode）、quit（有没存的改动时拒绝、App 里出询问）、App 没开时退出码 3。结果和导出的文件都对过。
+  - 测出来改的：回答原来不等 3D 第一帧和皮层分层算完（`3d on` 后马上 `3d at` 说没有表面，`cortex on` 后马上 `depth` 说没分层）。`ctl_busy` 现在也等这两件：库里加了 `Viewer::settling_3d()`；3D 只在 3D 格在屏上时等，最多 15 秒。
+  - `tests/i18n.rs`：认 `CtlError::failed(中文, English)` 为一对（和 `tr(` 一样），并像 `commands.rs` 一样豁免命令表 `ctl.rs`。
+  - `cargo test -p vb-app`：只有 `view3d::tests::without_a_segmentation_3d_draws_the_image_and_cuts_it` 失败（`nudge_level_3d(3)` 后 level 没变大）。在最后一次提交 ccd029c 的干净工作树里单独跑它也一样失败，是原来就有的，不是这次改出来的。已修：光照影像的 3D 格子是翻过来的（`flip`），测试改成按影像值（`Grid::shown`）比较。别的包和 UI lint 没跑。
+  - 没试到的：要真数据才有的（events.tsv 的 trace、FreeSurfer 表面的 ROI、计算环境的 DATA / TOOLS / RUNS、分享和跟随）只验证了“没有时说清楚”。

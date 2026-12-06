@@ -233,6 +233,12 @@ fn image_key(image: &Arc<dyn IntensitySource>) -> usize {
 }
 
 impl Viewer {
+    /// The 3D view is on and not drawn yet: its surfaces are being built,
+    /// or no frame has come out (command-line answers wait for it).
+    pub fn settling_3d(&self) -> bool {
+        self.surface.shown && (self.surface.vol.building() || self.surface.last.borrow().is_none())
+    }
+
     /// What the 3D view draws now.
     pub fn draw_3d(&self) -> Draw {
         // Meshes alone: only they are there to draw.
@@ -406,6 +412,19 @@ impl Viewer {
         if let Some(x) = self.surface.vol.extra.get_mut(i - 1) {
             x.level = l;
         }
+    }
+
+    /// One more LEVEL at image value `v` (`voxelbase ctl 3d level add`).
+    /// Returns its place (0-based), or None when no more fit.
+    pub fn add_level_3d_value(&mut self, v: f32) -> Option<usize> {
+        if !self.add_level_3d() {
+            return None;
+        }
+        let i = self.levels_3d().len().checked_sub(1)?;
+        let (lo, hi) = self.surface.vol.grid()?.range;
+        let frac = if hi > lo { (v - lo) / (hi - lo) } else { 0.0 };
+        self.set_level_3d_at(i, frac);
+        Some(i)
     }
 
     /// LEVEL `i` in or out of 3D (its swatch, like a label's).
@@ -1102,10 +1121,15 @@ mod tests {
         v.wait_volume3d();
         let cut = v.surface_image(l.surface).unwrap();
         assert_ne!(whole.rgba, cut.rgba);
-        // The level moves and comes back.
+        // The level moves and comes back. Up is brighter in the image's
+        // own values, also when the grid is turned over (board WhiteBg:
+        // the phantom's faces are light, so it is).
+        let shown = |v: &crate::Viewer| v.grid_3d().unwrap().shown(v.level_3d().unwrap());
+        assert!(v.grid_3d().unwrap().flip.is_some(), "a light phantom is turned over");
         let auto = v.level_3d().unwrap();
+        let auto_shown = shown(&v);
         v.nudge_level_3d(3);
-        assert!(v.level_3d().unwrap() > auto && !v.level_3d_auto());
+        assert!(shown(&v) > auto_shown && !v.level_3d_auto());
         v.nudge_level_3d(0);
         assert_eq!(v.level_3d(), Some(auto));
     }

@@ -577,7 +577,7 @@ impl VoxelBase {
     /// Save this moment's segmentation and label table where the user
     /// chooses; from then on it has nothing to do with theirs. The image
     /// is never saved (3 A).
-    fn save_their_copy(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn save_their_copy(&mut self, cx: &mut Context<Self>) {
         let dir = self
             .nav
             .ws

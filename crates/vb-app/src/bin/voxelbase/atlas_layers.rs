@@ -681,7 +681,7 @@ impl VoxelBase {
     }
 
     /// Put the dragged atlas before `before` in this folder's order.
-    fn move_atlas(&mut self, moved: &Path, before: &Path, cx: &mut Context<Self>) {
+    pub(crate) fn move_atlas(&mut self, moved: &Path, before: &Path, cx: &mut Context<Self>) {
         if moved == before {
             cx.notify();
             return;
@@ -701,7 +701,7 @@ impl VoxelBase {
 
     /// "作为我的分割打开（复制）": load the label image as the segmentation;
     /// saving writes our own file, the atlas stays as it is.
-    fn open_atlas_as_seg(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn open_atlas_as_seg(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.use_labels(SegChoice::File(path.clone()));
         if self.labels_path.as_ref() == Some(&path) {
             // Never write over the atlas: saving goes to our own file.
@@ -974,7 +974,7 @@ impl VoxelBase {
     }
 
     /// The image's space picked by hand: kept like an atlas's (atlases.json).
-    fn pick_image_space(&mut self, sp: Space, cx: &mut Context<Self>) {
+    pub(crate) fn pick_image_space(&mut self, sp: Space, cx: &mut Context<Self>) {
         self.regions.space_pick = false;
         let Some(path) = self.image_path.clone() else {
             return;

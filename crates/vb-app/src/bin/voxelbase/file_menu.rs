@@ -105,7 +105,7 @@ impl VoxelBase {
     }
 
     /// Show the file in Finder (or the system file manager).
-    fn reveal(path: &Path) {
+    pub(crate) fn reveal(path: &Path) {
         #[cfg(target_os = "macos")]
         let _ = std::process::Command::new("open")
             .arg("-R")

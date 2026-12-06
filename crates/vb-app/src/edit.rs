@@ -195,7 +195,13 @@ struct PendingBrick {
     /// One bit a voxel: written in this stroke.
     set: Box<[u64; BRICK_VOXELS / 64]>,
     labels: Box<[u16; BRICK_VOXELS]>,
+    /// Written since the last [`Pending::take_fresh`] (ink for others).
+    fresh: bool,
 }
+
+/// Collaborators' strokes in progress, by author: per brick, `label + 1`
+/// where the stroke wrote, 0 elsewhere (see `vb_sync::InkWire`).
+pub type Ink = std::collections::BTreeMap<u32, HashMap<BrickCoord, Box<[u16]>>>;
 
 const BRICK_VOXELS: usize = vb_core::BRICK_VOXELS;
 
@@ -214,7 +220,9 @@ impl Pending {
         let b = self.bricks.entry(BrickCoord::of(v)).or_insert_with(|| PendingBrick {
             set: Box::new([0; BRICK_VOXELS / 64]),
             labels: Box::new([0; BRICK_VOXELS]),
+            fresh: true,
         });
+        b.fresh = true;
         let i = BrickCoord::local_index(v);
         let bit = 1u64 << (i % 64);
         if b.set[i / 64] & bit == 0 {
@@ -233,6 +241,28 @@ impl Pending {
     /// The bricks written to.
     pub(crate) fn bricks(&self) -> impl Iterator<Item = BrickCoord> + '_ {
         self.bricks.keys().copied()
+    }
+
+    /// The bricks written to since the last call, each whole: `label + 1`
+    /// where this stroke wrote, 0 elsewhere.
+    pub(crate) fn take_fresh(&mut self) -> Vec<(BrickCoord, Vec<u16>)> {
+        let mut out = Vec::new();
+        for (c, b) in &mut self.bricks {
+            if !std::mem::take(&mut b.fresh) {
+                continue;
+            }
+            let mut ink = vec![0u16; BRICK_VOXELS];
+            for (w, &word) in b.set.iter().enumerate() {
+                let mut m = word;
+                while m != 0 {
+                    let i = w * 64 + m.trailing_zeros() as usize;
+                    ink[i] = b.labels[i].saturating_add(1);
+                    m &= m - 1;
+                }
+            }
+            out.push((*c, ink));
+        }
+        out
     }
 
     /// Lay this stroke over a copy of brick `c`.
@@ -272,9 +302,23 @@ impl Pending {
 }
 
 /// Committed labels with a stroke's pending writes on top.
+/// Collaborators' strokes in progress lie between the two.
 pub struct Overlay<'a> {
     pub(crate) base: &'a LabelVolume,
     pub(crate) pending: Option<&'a Pending>,
+    pub(crate) ink: &'a Ink,
+}
+
+impl Overlay<'_> {
+    fn ink_at(&self, v: Voxel) -> Option<u16> {
+        let (c, i) = (BrickCoord::of(v), BrickCoord::local_index(v));
+        self.ink
+            .values()
+            .filter_map(|m| m.get(&c))
+            .map(|b| b[i])
+            .find(|&x| x != 0)
+            .map(|x| x - 1)
+    }
 }
 
 impl LabelSource for Overlay<'_> {
@@ -285,14 +329,28 @@ impl LabelSource for Overlay<'_> {
     fn label(&self, v: Voxel) -> u16 {
         self.pending
             .and_then(|p| p.get(&v))
+            .or_else(|| self.ink_at(v))
             .unwrap_or_else(|| self.base.get(v))
     }
 
     fn copy_brick(&self, c: BrickCoord, out: &mut [u16]) {
         self.base.copy_brick(c, out);
+        for b in self.ink.values().filter_map(|m| m.get(&c)) {
+            for (o, &x) in out.iter_mut().zip(b.iter()) {
+                if x != 0 {
+                    *o = x - 1;
+                }
+            }
+        }
         if let Some(p) = self.pending {
             p.overlay(c, out);
         }
+    }
+
+    fn known_empty(&self, c: BrickCoord) -> bool {
+        self.base.known_empty(c)
+            && self.pending.is_none_or(|p| !p.bricks.contains_key(&c))
+            && self.ink.values().all(|m| !m.contains_key(&c))
     }
 }
 
@@ -339,6 +397,31 @@ impl Viewer {
         // The crosshair follows the brush; the slices turn there.
         self.cursor = w;
         self.dab(w)
+    }
+
+    /// One stroke through world points on `plane`'s slices, with the
+    /// current tool, label and radius, as the pen draws it from one press
+    /// to its release (`voxelbase ctl stroke`, `line`, `fill`, `grow`).
+    /// Returns the op when anything changed.
+    pub fn stroke_world(&mut self, plane: Plane, points: &[[f64; 3]]) -> Option<StrokeOp> {
+        let (&first, rest) = points.split_first()?;
+        self.cancel_stroke();
+        self.stroke = Some(Stroke {
+            plane,
+            pending: Pending::default(),
+            last: first,
+            toward: None,
+        });
+        self.dab(first);
+        for &w in rest {
+            self.sweep(w);
+        }
+        self.stroke_end()
+    }
+
+    /// The segmentation's label at world `w`, if inside the image.
+    pub fn label_at(&self, w: [f64; 3]) -> Option<u16> {
+        self.voxel_at(w).map(|v| self.seg.labels.get(v))
     }
 
     /// Carry a 3D stroke on to `w`.

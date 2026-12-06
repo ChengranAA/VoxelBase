@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Ctl</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.note code,.code{font-family:'Geist Mono',monospace;font-size:11px;color:#D6D8D8}
+.num{font-family:'Doto',monospace;font-weight:700}
+.term{font-family:'Geist Mono',monospace;font-size:11.5px;line-height:1.7;color:#D6D8D8;background:#000;border:1px solid rgba(255,255,255,.10);border-radius:6px;padding:12px 14px;white-space:pre;margin:0;overflow:hidden}
+.term .p{color:#6E7070}
+.term .d{color:#6E7070}
+.term .r{color:#C8102E}
+table.t{border-collapse:collapse;font-size:12px;color:#D6D8D8;width:100%}
+table.t td{padding:6px 14px 6px 0;border-bottom:1px solid rgba(255,255,255,.06);vertical-align:top;line-height:1.55}
+table.t td:first-child{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;letter-spacing:.06em;width:72px}
+table.t td:nth-child(2){font-family:'Geist Mono',monospace;font-size:11px;color:#F4F4F4;width:300px;white-space:nowrap}
+.bar{position:relative;height:34px;border:1px solid rgba(255,255,255,.10);border-radius:6px;background:#060606;display:flex;align-items:center;gap:10px;padding:0 12px;font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D}
+.lights{display:flex;gap:6px}.lights i{width:9px;height:9px;border-radius:50%;background:#2a2a2a;display:block}
+.glyph{display:inline-grid;grid-template-columns:repeat(3,4px);gap:2px}
+.glyph i{width:4px;height:4px;border-radius:50%;background:rgba(244,244,244,.85);display:block}
+.glyph i.o{background:rgba(244,244,244,.12)}
+.menu{border:1px solid rgba(255,255,255,.12);border-radius:8px;background:#0A0A0A;padding:6px;font-size:12px;color:#D6D8D8}
+.menu div{padding:6px 10px;border-radius:4px;display:flex;justify-content:space-between}
+.menu div.h{background:rgba(255,255,255,.06)}
+.menu .k{font-family:'Geist Mono',monospace;font-size:10px;color:#6E7070}
+.sep{height:1px;background:rgba(255,255,255,.08);margin:4px 0;padding:0!important}
+table.t2{border-collapse:collapse;font-size:11.5px;color:#B1B3B3;width:100%}
+table.t2 td{padding:4px 12px 4px 0;border-bottom:1px solid rgba(255,255,255,.05);vertical-align:top;line-height:1.5}
+table.t2 td.c{font-family:'Geist Mono',monospace;font-size:10.5px;color:#F4F4F4;width:58%}
+table.t2 .d{color:#4E5050}
+</style>
+</helmet>
+<div style="width:1440px;min-height:6850px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">CTL · 从命令行控制正在用的 App</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">一条命令，对开着的 VoxelBase 说一件事、拿回一个结果</h1>
+  <p class="note" style="max-width:980px;font-size:13px">用户 2026-12-06 问“MCP 好还是 CLI 好”，选了先做 CLI，随后要求“统计加上所有命令”（Claude Code、Codex 这类会用 shell 的代理直接能用，人也能写脚本批量做；以后要 MCP 只是在它外面包一层）。今天的命令行只能决定<b>开的时候</b>是什么样（<code>voxelbase IMAGE --labels … --screenshot</code>），开起来就管不了；<code>tools/manual/vb.py</code> 能驱动开着的 App，但只在 Linux 的虚拟屏里按像素点按钮，Mac 上那个正在用的 App 管不了，也拿不回数值。</p>
+</header>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px;width:640px">
+    <span class="cap">00 · 一段例子：代理替人把 20 个被试查一遍</span>
+<pre class="term"><span class="p">$</span> voxelbase ctl open ds001168/
+<span class="d">opened ds001168 · 20 subjects · sub-01_ses-1_T1w.nii.gz</span>
+<span class="p">$</span> for s in $(voxelbase ctl subjects); do
+    voxelbase ctl open $s --labels rim
+    voxelbase ctl layout three
+    voxelbase ctl shot qc/$s.png
+    voxelbase ctl labels --json &gt; qc/$s.json
+  done
+<span class="p">$</span> voxelbase ctl open sub-07 --labels rim
+<span class="p">$</span> voxelbase ctl crosshair 12 -40 8
+<span class="p">$</span> voxelbase ctl value
+<span class="d">mm      12.0  -40.0   8.0   (voxel 151 88 172)
+T1w     2381
+rim     3 · GM
+region  Left Precuneus (HO, 61%)</span></pre>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px;flex:1">
+    <span class="cap">它是什么、不是什么</span>
+    <p class="note"><b>是</b>：<code>voxelbase ctl …</code>，同一个程序的一个子命令（不另装东西），经本机的一个通道（macOS / Linux 是只有本人能连的 Unix socket，Windows 是命名管道）找到开着的 App，按<b>意思</b>下命令：“十字线到 12 −40 8”，不是“点屏幕 400,300”。</p>
+    <p class="note"><b>每条命令等画面停稳再返回</b>（转换、加载、算簇都算在内），所以脚本一条接一条写就行，不用自己 sleep。</p>
+    <p class="note"><b>不是</b>：不是 MCP，不连网，不跟模型说话。代理把命令结果拿去给谁看，是代理那边的事（见 07 的 R2）。</p>
+    <p class="note"><b>人在 App 里同时也能用</b>：命令和手动操作是同一套动作，命令做的事一样进撤销、一样被记住（laid.json）。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">01 · 开关</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">谁能控制这个 App</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">默认关；工作区菜单里一项“允许命令行控制”，开了就记住</b>
+    <div class="menu">
+      <div>打开文件夹…<span class="k">⌘O</span></div>
+      <div>启用协作</div>
+      <div class="h">允许命令行控制 · Allow command-line control<span class="k">✓</span></div>
+      <div class="sep"></div>
+      <div>回到起始页</div>
+    </div>
+    <p class="note">和协作开关（CollabSwitch）一个位置、一个规矩。关着时不开通道，<code>voxelbase ctl</code> 回一句“App 没有允许命令行控制（工作区菜单里打开）”，退出码 3。也可以启动时 <code>voxelbase --ctl</code> 只开这一次。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">一直开（只有本人能连）</b>
+    <p class="note">最省事，代理随时能用。但本机任何以你的身份跑的程序（包括别人发来的脚本）都能默默打开、截图、读值，没有人知道。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">第一次连上时在 App 里问一句</b>
+    <p class="note">“有程序要控制这个 App · 允许 / 不允许”。每次重启都问；批处理跑到一半卡在等人点。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">02 · 全部命令（用户 2026-12-06：“统计加上所有命令”）</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">App 里能做的，命令行都能做：274 条，16 组</h2>
+  <p class="note" style="max-width:1100px">对了四处来源：⌘K 的 100 条（commands.rs）、代码里全部按键（附录 A 之外还找到 ⌘Q、⌘A、↵ 放上台）、38 个界面文件里 254 个点击 / 拖放入口、手册 §2–§19。第一版按手册列了 214 条，对代码后补了 60 条（图谱组、设备与服务器钥匙、计算环境、块改名、半球、LEVEL 的“由”……）。每个页签、卡片上的每一行、每个按键都有一条命令。⌘K 里的 100 条不再一条条起名，<code>voxelbase ctl commands</code> 列出它们的稳定代号，<code>voxelbase ctl do 代号</code> 执行，以后 ⌘K 加了新命令，命令行自动就有。带 <span style="color:#C8102E">●</span> 的 15 条会把东西送出本机、下载、或让别人进来，执行前 App 里要人点头（R8）。坐标默认 mm，<code>--voxel</code> 换成体素；<code>N</code> 是图层号（<code>layer list</code> 里的顺序），也可以写图层名。</p>
+</header>
+<section style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 32px">
+<div style="display:flex;flex-direction:column;gap:6px"><span class="cap">会话 · SESSION</span><table class="t2"><tr><td class="c">help [CMD]<span class="d"> · </span>version</td><td>说明和例子；App 和协议版本</td></tr><tr><td class="c">commands [--group G]</td><td>⌘K 里的全部 100 条，带稳定代号（brush、shell:layoutsingle…）</td></tr><tr><td class="c">do CODE</td><td>执行一条 ⌘K 命令，和在 ⌘K 里选它一样</td></tr><tr><td class="c">status</td><td>文件、尺寸、十字线、布局、工具、图层、3D、帧：现在的一切</td></tr><tr><td class="c">wait [--for convert|load|clusters]</td><td>等到画面停稳 / 某件事做完</td></tr><tr><td class="c">watch</td><td>一行一个事件往外流：十字线动了、换文件、保存……</td></tr><tr><td class="c">run FILE</td><td>一个文件里一行一条命令，出错就停</td></tr><tr><td class="c">quit</td><td>⌘Q：有没存的改动时和手动一样先问</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">打开与文件 · §2 §3</span><table class="t2"><tr><td class="c">open PATH [--labels F] [--overlay F]… [--mesh F]</td><td>文件、文件夹、被试名；等转换完</td></tr><tr><td class="c">folder add PATH<span class="d"> · </span>folder unload [PATH]</td><td>侧栏多一个文件夹 / 拿掉</td></tr><tr><td class="c">files [--filter TEXT]<span class="d"> · </span>subjects</td><td>当前文件夹的文件 / 被试，一行一个，带进度</td></tr><tr><td class="c">image next|prev<span class="d"> · </span>subject next|prev [--underlay-only]</td><td>换影像 / 换被试（带着图层）</td></tr><tr><td class="c">recent<span class="d"> · </span>recent forget N [--folder]</td><td>起始页的最近；从最近里去掉</td></tr><tr><td class="c">block keep<span class="d"> · </span>block list<span class="d"> · </span>block go N<span class="d"> · </span>block close N</td><td>工作区的块：留下、列出、去、关</td></tr><tr><td class="c">file kind image|labels|rgb</td><td>FILE 页的 KIND：怎么读这个文件</td></tr><tr><td class="c">header</td><td>FILE 页：格式、矩阵、体素、空间、来源（不含病人信息）</td></tr><tr><td class="c">folder rescan</td><td>重新扫一遍文件夹</td></tr><tr><td class="c">file info F<span class="d"> · </span>file reveal F</td><td>名片（大小、体素、扫描参数）；在 Finder / 文件夹中显示</td></tr><tr><td class="c">files select F…<span class="d"> · </span>files select all<span class="d"> · </span>files place [--to on-screen]</td><td>选几个文件一起放上台（⌘A、↵）</td></tr><tr><td class="c">seg choose F|none</td><td>打开影像时用哪个分割</td></tr><tr><td class="c">block dup<span class="d"> · </span>block rename N NAME<span class="d"> · </span>browse keep|off</td><td>⌘D 复制块；块改名；浏览位留下 / 收起</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">看切片 · §5</span><table class="t2"><tr><td class="c">crosshair X Y Z [--voxel]<span class="d"> · </span>step DX DY DZ</td><td>十字线到某点（mm / 体素）；按体素走</td></tr><tr><td class="c">slice ±N [--pane P]<span class="d"> · </span>zoom F [--pane P]<span class="d"> · </span>pan DX DY</td><td>翻层、缩放、平移</td></tr><tr><td class="c">view reset</td><td>复位视图（0）</td></tr><tr><td class="c">layout single|quad|main|montage|pair</td><td>布局条</td></tr><tr><td class="c">pane main ax|cor|sag|3d</td><td>换主视图（拖标题条那件事）</td></tr><tr><td class="c">montage step ±N<span class="d"> · </span>montage columns N</td><td>胶片层距、几列</td></tr><tr><td class="c">strip on|off<span class="d"> · </span>grid on|off</td><td>邻层条、体素网格线</td></tr><tr><td class="c">oblique tilt AXIS DEG<span class="d"> · </span>oblique reset</td><td>斜切</td></tr><tr><td class="c">colormap gray|hot</td><td>底图色图</td></tr><tr><td class="c">space mni|tal|native</td><td>读数的坐标空间（? 时手动选）</td></tr><tr><td class="c">slice go K [--pane P]</td><td>邻层条上点一层：跳到那层</td></tr><tr><td class="c">pair link on|off</td><td>并排时两边联动</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">读数与窗宽 · §6</span><table class="t2"><tr><td class="c">value [X Y Z]</td><td>底图、标签、每个图层、DEPTH、REGION 的值</td></tr><tr><td class="c">window LO HI<span class="d"> · </span>window auto</td><td>窗宽窗位；回到自动</td></tr><tr><td class="c">histogram [--bins N]</td><td>WINDOW 点阵条背后的直方图</td></tr><tr><td class="c">shot FILE [--pane P] [--size WxH] [--3d]</td><td>截整窗或一格成 PNG</td></tr><tr><td class="c">window --layer N LO HI</td><td>给某一层（4D 的单帧 / 平均各一套）设窗</td></tr><tr><td class="c">copy</td><td>⌘C：把一行读数复制到剪贴板</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">图层 · §7</span><table class="t2"><tr><td class="c">layer list<span class="d"> · </span>layer candidates</td><td>现在的图层；“可叠上”的清单</td></tr><tr><td class="c">layer add F<span class="d"> · </span>layer lay CANDIDATE<span class="d"> · </span>layer remove N</td><td>叠上文件 / 叠上候选 / 卸下</td></tr><tr><td class="c">layer show|hide N|all<span class="d"> · </span>layer current N</td><td>显隐；当前层</td></tr><tr><td class="c">layer move N up|down|to K<span class="d"> · </span>layer under N</td><td>上下移；当底图</td></tr><tr><td class="c">layer frame N K</td><td>多帧图层换帧（色 / 切各自）</td></tr><tr><td class="c">layer set N threshold 3.1|&quot;p .001&quot;|&quot;q .05&quot;</td><td>阈值（和输入框同样的写法）</td></tr><tr><td class="c">layer set N by z|p|q<span class="d"> · </span>range auto|fixed LO HI|sym</td><td>THRESHOLD 细节</td></tr><tr><td class="c">layer set N edge hard|linear|quad<span class="d"> · </span>outline on|off</td><td></td></tr><tr><td class="c">layer set N min V<span class="d"> · </span>grid block|smooth|auto<span class="d"> · </span>sign ±|+|−</td><td></td></tr><tr><td class="c">layer set N map NAME [--reverse] [--bands K] [--opacity F]</td><td>色带 MAP</td></tr><tr><td class="c">map list<span class="d"> · </span>map import FILE<span class="d"> · </span>map new HEX…</td><td>色带清单；我的色带</td></tr><tr><td class="c">layer hang N on M [--cut|--limit]<span class="d"> · </span>layer unhang N</td><td>按另一张图切（挂层）</td></tr><tr><td class="c">layer anyway N</td><td>不同空间时“仍然叠上”</td></tr><tr><td class="c">clusters [N]<span class="d"> · </span>clusters goto K</td><td>CLUSTER 表；跳到第 K 个团的峰值</td></tr><tr><td class="c">map edit NAME --stops V:HEX…<span class="d"> · </span>map delete NAME</td><td>改 / 删我的色带</td></tr><tr><td class="c">layer take-under</td><td>网格下面垫的影像拿走</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">分割 · §8</span><table class="t2"><tr><td class="c">seg load F<span class="d"> · </span>seg show filled|outline|hidden</td><td>载入分割；三种显示</td></tr><tr><td class="c">labels<span class="d"> · </span>label new NAME [--color HEX]<span class="d"> · </span>label set N</td><td>标签表与体积；新标签；当前标签</td></tr><tr><td class="c">label rename N NAME<span class="d"> · </span>label color N HEX</td><td></td></tr><tr><td class="c">labeltable import F<span class="d"> · </span>labeltable export F</td><td>导入 / 导出标签表</td></tr><tr><td class="c">tool navigate|brush|adaptive|geodesic|grow|shrink|fill|lasso</td><td>选工具（V B A G O I F P）</td></tr><tr><td class="c">brush size R<span class="d"> · </span>erase on|off<span class="d"> · </span>brush 2d|3d<span class="d"> · </span>protect on|off</td><td>笔卡上的选项</td></tr><tr><td class="c">brush range LO HI|off</td><td>仅画强度范围内</td></tr><tr><td class="c">stroke X Y Z X Y Z … [--pane P] [--voxel]</td><td>一笔：沿这串点画（当前工具、标签、半径）</td></tr><tr><td class="c">line X1 Y1 Z1 X2 Y2 Z2</td><td>⇧ 点：画直线</td></tr><tr><td class="c">fill X Y Z<span class="d"> · </span>grow|shrink X Y Z [--steps K]</td><td>填充；外推 / 内收</td></tr><tr><td class="c">lasso --pane P U V U V …</td><td>套索：在某一格里圈一圈（格里的坐标或 mm）</td></tr><tr><td class="c">pick X Y Z</td><td>⌥ 点：吸取标签</td></tr><tr><td class="c">interpolate<span class="d"> · </span>merge X Y Z<span class="d"> · </span>replace-all</td><td>层间插值；合并这块；全部替换</td></tr><tr><td class="c">undo<span class="d"> · </span>redo</td><td>⌘Z / ⌘⇧Z</td></tr><tr><td class="c">label remove N</td><td>删一个标签</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">保存与导出 · §9</span><table class="t2"><tr><td class="c">save<span class="d"> · </span>save all<span class="d"> · </span>save as NAME</td><td>存到 SaveKeep 定的位置（不能指定别处）</td></tr><tr><td class="c">unsaved</td><td>哪些文件有没存的改动</td></tr><tr><td class="c">export nifti<span class="d"> · </span>export mesh glb|obj|stl<span class="d"> · </span>export vdb</td><td>导出到 VoxelBase 的导出位置；返回写到了哪</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">3D · §10</span><table class="t2"><tr><td class="c">3d on|off<span class="d"> · </span>3d source seg|image|fs|mesh</td><td>开关；来源</td></tr><tr><td class="c">3d camera YAW PITCH [DIST]<span class="d"> · </span>3d turn DYAW DPITCH<span class="d"> · </span>3d target X Y Z</td><td>镜头</td></tr><tr><td class="c">3d from right|left|front|back|above|below<span class="d"> · </span>3d reset</td><td>从哪面看；复位</td></tr><tr><td class="c">3d at U V</td><td>单击表面：十字线到那一点（返回 mm）</td></tr><tr><td class="c">3d cut off|corner|half|view|plane|sphere [--radius R] [--keep in|out]</td><td>切开</td></tr><tr><td class="c">3d plane tilt DYAW DPITCH<span class="d"> · </span>3d plane depth MM<span class="d"> · </span>3d plane reset</td><td>PLANE 刀</td></tr><tr><td class="c">3d look shaded|line|dots<span class="d"> · </span>3d light soft F gloss F<span class="d"> · </span>3d light reset</td><td>外观、光</td></tr><tr><td class="c">3d opacity F [--file F] [--label N]<span class="d"> · </span>3d hide N<span class="d"> · </span>3d show N</td><td>透明度、藏一个标签</td></tr><tr><td class="c">3d labels all|one<span class="d"> · </span>3d resolution full|half<span class="d"> · </span>3d color label|thick|curv</td><td></td></tr><tr><td class="c">3d draw iso|mip|glass<span class="d"> · </span>3d level add V|remove K|auto<span class="d"> · </span>3d flip</td><td>IMAGE 来源</td></tr><tr><td class="c">3d clean off|min N|largest<span class="d"> · </span>3d glass COLOR FROM TO</td><td></td></tr><tr><td class="c">3d fs pial|white|infl|sphere|flat|T<span class="d"> · </span>3d fs color curv|thick|annot</td><td>FreeSurfer 表面（T = 0–4 停在中间）</td></tr><tr><td class="c">3d shapes on|off</td><td>各形态并排</td></tr><tr><td class="c">3d paint depth skin|ball<span class="d"> · </span>3d lasso through first|all</td><td>在 3D 里画分割</td></tr><tr><td class="c">roi stroke --surface lh V V V …<span class="d"> · </span>roi fill|line<span class="d"> · </span>roi motion off|pen|on</td><td>在表面上画 ROI（顶点号）</td></tr><tr><td class="c">roi stats</td><td>CAPT / ABOVE</td></tr><tr><td class="c">3d topology [next]</td><td>拓扑检查 / 下一处</td></tr><tr><td class="c">3d hemi lh|rh|both</td><td>看哪个半球</td></tr><tr><td class="c">3d level K on|off<span class="d"> · </span>3d level K opacity F<span class="d"> · </span>3d level K from LAYER</td><td>每层 LEVEL 的开关、透明度、“由”另一张图</td></tr><tr><td class="c">3d fs annot on|off<span class="d"> · </span>roi select K<span class="d"> · </span>3d topology clear</td><td>分区颜色；选中某个表面 ROI；清掉拓扑标记</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">皮层分层 · §11</span><table class="t2"><tr><td class="c">cortex on|off<span class="d"> · </span>cortex from SEG<span class="d"> · </span>cortex labels N…</td><td>分层开关、用哪个分割、哪些标签</td></tr><tr><td class="c">cortex equivolume|equidistant<span class="d"> · </span>cortex layers N</td><td></td></tr><tr><td class="c">depth [--radius 3|5|10]<span class="d"> · </span>depth export FILE.csv</td><td>深度剖面；导出 CSV + JSON</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">4D · §12</span><table class="t2"><tr><td class="c">frame N|next|prev<span class="d"> · </span>play<span class="d"> · </span>pause</td><td>时间轴</td></tr><tr><td class="c">underlay frame|mean|tsnr|sample-mean|sbref</td><td>MEAN ▾</td></tr><tr><td class="c">sample add|remove N…<span class="d"> · </span>sample list</td><td>采样帧</td></tr><tr><td class="c">course [X Y Z] [--json]</td><td>COURSE：体素的时间曲线、均值、tSNR</td></tr><tr><td class="c">drawer grid|trace|carpet|insta|close<span class="d"> · </span>drawer grid 1|3|5</td><td>时间抽屉</td></tr><tr><td class="c">trace</td><td>β、R²、条件（有 events.tsv 时）</td></tr><tr><td class="c">carpet export FILE</td><td>DVARS / FD 表</td></tr><tr><td class="c">insta seed X Y Z<span class="d"> · </span>insta run next<span class="d"> · </span>insta off</td><td>InstaCorr</td></tr><tr><td class="c">coverage on|off<span class="d"> · </span>segment-mode on|off</td><td>功能像覆盖；画分割模式</td></tr><tr><td class="c">depth4d export FILE.tsv</td><td>4D 的深度剖面</td></tr><tr><td class="c">drawer frame N<span class="d"> · </span>carpet fd|dvars<span class="d"> · </span>fourd export FILE</td><td>抽屉里点帧；CARPET 下面画 FD 还是 DVARS；导出</td></tr><tr><td class="c">insta clean on|off<span class="d"> · </span>insta radius MM</td><td>InstaCorr 的清理与种子半径</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">比较 · §13</span><table class="t2"><tr><td class="c">pair FILE<span class="d"> · </span>pair off</td><td>两张图并排</td></tr><tr><td class="c">compare subjects [KIND]<span class="d"> · </span>compare off</td><td>所有被试并排</td></tr><tr><td class="c">image-under F</td><td>网格下面垫一张影像</td></tr><tr><td class="c">compare side K</td><td>所有被试并排时左右换边</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">记录板 · §14</span><table class="t2"><tr><td class="c">notes<span class="d"> · </span>note add TEXT [@name]</td><td>列出；在十字线处写一条</td></tr><tr><td class="c">note go K<span class="d"> · </span>note resolve K</td><td>跳回去；标为解决</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">脑区与图谱 · §15</span><table class="t2"><tr><td class="c">region [X Y Z]</td><td>脑区名、概率、各图谱来源</td></tr><tr><td class="c">region find NAME [--go]</td><td>按名字找；跳过去</td></tr><tr><td class="c">pointer on|off</td><td>⌥⌥ 常开</td></tr><tr><td class="c">atlas list<span class="d"> · </span>atlas get NAME<span style="color:#C8102E">●</span></td><td>图谱；下载标准图谱</td></tr><tr><td class="c">roi from-region<span class="d"> · </span>roi from-cluster K<span class="d"> · </span>region copy-to-seg</td><td></td></tr><tr><td class="c">atlas take-out N<span class="d"> · </span>atlas put-back N<span class="d"> · </span>atlas move N before M</td><td>图谱组的顺序与取舍</td></tr><tr><td class="c">atlas as-seg N<span class="d"> · </span>atlas paths add DIR<span style="color:#C8102E">●</span><span class="d"> · </span>atlas names FILE</td><td>把图谱当分割打开；设置里的图谱路径；名字表</td></tr><tr><td class="c">region threshold P<span class="d"> · </span>pointer off</td><td>概率门槛；Esc 关指针</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">分享与协作 · §16</span><table class="t2"><tr><td class="c">collab on|off<span style="color:#C8102E">●</span></td><td>工作区菜单的协作开关</td></tr><tr><td class="c">share start file|subject|workspace|folder<span style="color:#C8102E">●</span><span class="d"> · </span>share stop</td><td>本机分享</td></tr><tr><td class="c">members<span class="d"> · </span>role NAME follow|view|comment|edit<span style="color:#C8102E">●</span><span class="d"> · </span>kick NAME<span style="color:#C8102E">●</span></td><td>成员与角色</td></tr><tr><td class="c">nearby<span class="d"> · </span>knock NAME<span style="color:#C8102E">●</span><span class="d"> · </span>join URL<span style="color:#C8102E">●</span></td><td>附近的人；敲门；连服务器</td></tr><tr><td class="c">follow back<span class="d"> · </span>conflicts<span class="d"> · </span>conflict next|mine|theirs</td><td>F 回到分享者；冲突</td></tr><tr><td class="c">follow NAME|off<span class="d"> · </span>share leave<span class="d"> · </span>share save-copy</td><td>跟随；离开；存一份对方的</td></tr><tr><td class="c">devices<span class="d"> · </span>device forget NAME<span class="d"> · </span>server forget NAME</td><td>认得的设备与服务器；除名</td></tr><tr><td class="c">server key accept|refuse<span style="color:#C8102E">●</span><span class="d"> · </span>devices code</td><td>服务器钥匙变了；我的码</td></tr><tr><td class="c">nearby on|off</td><td>听不听局域网里的分享</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">设置 · §17</span><table class="t2"><tr><td class="c">lang zh|en<span class="d"> · </span>motion off|light|full</td><td>界面语言、动效</td></tr><tr><td class="c">ring list<span class="d"> · </span>ring set SLOT CODE<span class="d"> · </span>pin add|remove CODE</td><td>快捷环、钉住的选项</td></tr><tr><td class="c">column rail|full<span class="d"> · </span>home</td><td>右栏收起；回到起始页</td></tr></table></div><div style="display:flex;flex-direction:column;gap:6px"><span class="cap">计算 · §18</span><table class="t2"><tr><td class="c">compute on|off<span class="d"> · </span>compute open|close</td><td>启用计算单元；计算窗口</td></tr><tr><td class="c">compute install<span style="color:#C8102E">●</span><span class="d"> · </span>compute update<span style="color:#C8102E">●</span></td><td>装 / 更新环境（约 2 GB）</td></tr><tr><td class="c">data check<span class="d"> · </span>data fix FIELD…</td><td>DATA：BIDS 缺的字段</td></tr><tr><td class="c">proc subjects SUB…<span class="d"> · </span>proc set KEY VALUE<span class="d"> · </span>proc import CMD<span class="d"> · </span>proc run<span style="color:#C8102E">●</span></td><td>PROC 预处理</td></tr><tr><td class="c">tools list [VERB]<span class="d"> · </span>tools run CMD ARGS…<span style="color:#C8102E">●</span></td><td>TOOLS：81 个 ffs 命令</td></tr><tr><td class="c">runs<span class="d"> · </span>runs compare A B</td><td>运行记录；两次运行逐阶段比较</td></tr><tr><td class="c">compute remove-env<span style="color:#C8102E">●</span><span class="d"> · </span>compute rollback<span style="color:#C8102E">●</span></td><td>删掉计算环境；退回上一版</td></tr><tr><td class="c">proc save<span class="d"> · </span>proc recipe NAME<span class="d"> · </span>proc stop<span class="d"> · </span>proc version file|latest</td><td>存配方；换配方；停；用文件里的版本</td></tr><tr><td class="c">tools set OPT VALUE<span class="d"> · </span>tools stop<span class="d"> · </span>tools refresh</td><td>TOOLS 的选项；停；刷新</td></tr><tr><td class="c">runs compare A B --step K<span class="d"> · </span>runs export FILE</td><td>逐阶段比较时看哪一步；导出比较</td></tr></table></div>
+</section>
+
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">02′ · 现在不漏、以后也不漏（用户 2026-12-06：“以后增加的操作也要加入，然后现在的最好不要漏”）</span>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+    <div class="card rec">
+      <span class="cap">G1 · 一张动作表</span>
+      <b style="font-weight:500">界面和命令行走同一个 Action</b>
+      <p class="note">把“人能做的事”收成一个 <code>Action</code>（名字、参数、要不要点头），放在 <code>vb-app</code> 库里。按钮、按键、拖放、⌘K 都是先造一个 Action 再 <code>dispatch</code>；<code>voxelbase ctl</code> 把命令行解析成同一个 Action。界面上不再有“只有界面能做”的事。</p>
+    </div>
+    <div class="card rec">
+      <span class="cap">G2 · 编译器查</span>
+      <b style="font-weight:500">每个 Action 都要有命令写法和说明</b>
+      <p class="note">命令名、<code>--help</code>、例子由一个对 Action 的穷尽 match 给出：加了新 Action 不写命令写法，编译不过。<code>voxelbase ctl help --all</code> 生成全部命令的清单，存进 <code>docs/CTL.md</code>；测试比对，清单过时就失败。</p>
+    </div>
+    <div class="card rec">
+      <span class="cap">G3 · UI lint 查</span>
+      <b style="font-weight:500">点了东西却没经过 Action，就报错</b>
+      <p class="note">UI lint 点每个探针按钮、按附录 A 的每个键时记下发出的 Action；改了状态（视图、图层、文件、设置）却没有 Action 的，报“这个操作没有命令”。新按钮没有探针 id 也报。以后加界面功能，这三道关自动把它带进命令行。</p>
+    </div>
+  </div>
+  <p class="note">在 G1 做完之前（实现的第一步就是它），新加的界面操作要同时写进这张板的 02 表；做完后以 <code>docs/CTL.md</code> 为准，这张表不再手改。</p>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">03 · 输出</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">平时给人读，加 --json 给程序读</h2>
+</header>
+
+<section style="display:flex;gap:16px;align-items:flex-start">
+<pre class="term" style="width:420px"><span class="p">$</span> voxelbase ctl clusters zstat1
+<span class="d">#  VOXELS  mm³     PEAK  X     Y     Z     REGION</span>
+1  1840    631.1   6.21  -42   -58   48    L Angular
+2   912    312.8   5.47   44   -62   40    R Angular
+3   230     78.9   4.02   -6   -54   30    Precuneus</pre>
+<pre class="term" style="width:420px"><span class="p">$</span> voxelbase ctl value --json
+{"mm":[12,-40,8],"voxel":[151,88,172],
+ "layers":[{"name":"T1w","value":2381},
+           {"name":"rim","label":3,"label_name":"GM"}],
+ "region":{"atlas":"HO","name":"Left Precuneus",
+           "p":0.61}}</pre>
+  <div style="display:flex;flex-direction:column;gap:10px;flex:1">
+    <p class="note"><b>A · 推荐</b>　文本对齐成表（像 CLUSTER 页），<code>--json</code> 一个对象一行。错误写到 stderr，一句话，用界面同一套中英文（跟着 App 的语言）。</p>
+    <p class="note">退出码：0 成功；1 命令错（参数、文件不存在）；2 App 里做不了（比如没有图层就 clusters）；3 连不上（App 没开或没允许）。</p>
+    <p class="note">B 只有 JSON：程序方便，人读累。C 只有文本：代理也能读，但脚本要自己切。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">04 · 改东西的命令</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">加层、撤销、保存：要不要人点头</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">直接做；每一步进撤销，存只存到 VoxelBase 自己的位置</b>
+    <p class="note">和人手动做完全一样：加层、改阈值进撤销栈，⌘Z 能退。<code>save</code> 只写 SaveKeep 定的地方（BIDS 的 <code>derivatives/voxelbase/</code>），<b>从不改原始文件</b>，也不能指定别的路径覆盖。批处理不会卡在等人。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">看和读随便；改的要另开“允许改动”</b>
+    <p class="note">开关多一级（01 的菜单里再一项）。更稳，但大部分代理用法（加层看簇）都算改，多半人会两个都开。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">每次改都在 App 里问</b>
+    <p class="note">最稳。批处理没法跑；人不在屏幕前时代理一直等。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">05 · 在 App 里看得见</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">有程序在控制时，人要知道，但别吵</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">标题栏一个 3×3 点阵记号，来一条命令亮一下</b>
+    <div class="bar"><span class="lights"><i></i><i></i><i></i></span><span style="flex:1">DS001168 · SUB-07</span>
+      <span class="glyph"><i></i><i class="o"></i><i></i><i class="o"></i><i></i><i class="o"></i><i></i><i class="o"></i><i></i></span></div>
+    <p class="note">连着时在，断开后 3 秒淡掉。每来一条命令点阵亮一拍（律动里“确认”那种，不闪烁）。悬停：“命令行控制中 · 最近：crosshair 12 −40 8 / Controlled from the command line”。点它列出最近 20 条命令，可以“断开”。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">每条命令右下角一张小卡</b>
+    <p class="note">一眼知道发生了什么，但批处理时一秒几张卡，吵。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">不显示</b>
+    <p class="note">最安静。但画面自己在动、图层自己多了一层，人会以为出了 bug。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">06 · App 没开的时候</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500"><code style="font-size:24px">voxelbase ctl open …</code> 找不到 App</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">报错，告诉人怎么开</b>
+    <p class="note">“VoxelBase 没有开着，或没有允许命令行控制。开着的话：工作区菜单 → 允许命令行控制；没开：<code>voxelbase --ctl</code>。” 退出码 3。不替人开窗口。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">替人开一个窗口（只开这一次的控制）</b>
+    <p class="note">代理最省事。但人可能不在电脑前，突然弹出一个全屏大小的窗口。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">无窗口模式，在后台跑</b>
+    <p class="note">批量截图最快，也能在服务器上跑。要把渲染和界面分开，另一件大事；先不做，可以以后加 <code>--headless</code>。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">07 · 规矩</span>
+  <p class="note" style="font-size:13px"><b>R1</b>　只在本机：Unix socket 放在本人的配置目录、权限 0600；Windows 命名管道只给本人。不监听网络端口。</p>
+  <p class="note" style="font-size:13px"><b>R2</b>　DICOM 病人信息（姓名、ID、生日……）永远不出现在任何输出里，<code>status</code> 和 <code>header</code> 只给几何和格式。截图只写到给的路径。</p>
+  <p class="note" style="font-size:13px"><b>R3</b>　不改原始文件；<code>save</code> 只写 VoxelBase 自己的位置（04 A）。</p>
+  <p class="note" style="font-size:13px"><b>R4</b>　命令和手动是同一套动作：进撤销、进 laid.json、和协作同步一样。人在 App 里同时操作，按到达的先后。</p>
+  <p class="note" style="font-size:13px"><b>R5</b>　每条命令等画面停稳（转换、加载、算簇完成）再返回；<code>--no-wait</code> 立刻返回。超时（默认 120 秒）退出码 2。</p>
+  <p class="note" style="font-size:13px"><b>R6</b>　界面上只多 01 的一项菜单和 05 的一个记号；文字都走 tr()。</p>
+  <p class="note" style="font-size:13px"><b>R8</b>　带 <span style="color:#C8102E">●</span> 的命令（下载图谱、加图谱路径、装 / 更新 / 删 / 退回计算环境、跑 PROC / TOOLS、开协作、分享、改角色、请人走、敲门、连服务器、认新的服务器钥匙）执行前，App 里弹出和手动时同一张确认卡，人点了才做；命令一直等，人拒绝时退出码 2。其余命令不问（04 A）。</p>
+  <p class="note" style="font-size:13px"><b>R9</b>　以后加的每个操作都要有命令（02′：同一个 Action、编译器查、UI lint 查、docs/CTL.md 比对）。</p>
+  <p class="note" style="font-size:13px"><b>R7</b>　<code>tools/manual/vb.py</code> 和 UI lint 以后改用它（按意思驱动，Mac 上也能跑），按像素点按钮只留给测“点得到”本身。</p>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<section style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">08 · 六个决定 · 用户 2026-12-06 确认：都按 A</span>
+  <p class="note" style="font-size:13px"><b>1</b>　开关：A 默认关、工作区菜单开、记住 · B 一直开 · C 第一次连上时问</p>
+  <p class="note" style="font-size:13px"><b>2</b>　命令：02 的全部 274 条（含画分割、3D、4D、分享、计算）；实现先做 02′ 的 G1–G3，再分三批：① 会话、打开、看、读、截图 ② 图层、分割、保存导出、3D ③ 4D、比较、记录、图谱、分享、设置、计算</p>
+  <p class="note" style="font-size:13px"><b>3</b>　输出：A 文本 + --json · B 只 JSON · C 只文本</p>
+  <p class="note" style="font-size:13px"><b>4</b>　改东西：A 直接做、进撤销、只存到自己的位置 · B 另开“允许改动” · C 每次问</p>
+  <p class="note" style="font-size:13px"><b>5</b>　看得见：A 标题栏点阵记号 · B 每条一张卡 · C 不显示</p>
+  <p class="note" style="font-size:13px"><b>6</b>　App 没开：A 报错、写怎么开 · B 替人开窗口 · C 无窗口（以后）</p>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":6850}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

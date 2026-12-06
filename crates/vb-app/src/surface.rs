@@ -384,6 +384,7 @@ impl Viewer {
         let overlay = Overlay {
             base: &self.seg.labels,
             pending: self.stroke.as_ref().map(|st| &st.pending),
+            ink: &self.ink,
         };
         if let Some(rx) = &s.building {
             match rx.try_recv() {

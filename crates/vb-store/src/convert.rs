@@ -6,16 +6,18 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use serde_json::json;
 use vb_core::nifti::SliceReader;
-use vb_core::{BRICK_SIZE, BrickCoord, BrickType, Dims};
+use vb_core::{BRICK_SIZE, BrickCoord, BrickType, Dims, Encoding};
 
+use crate::codec::Filter;
 use crate::store::{BrickStore, SHARD_BRICKS, chunk_path};
 use crate::{Result, level_dims};
 
-const ZSTD_LEVEL: i32 = 3;
-/// `voxelbase.version` written: 2 keeps 8- and 16-bit images in their own
-/// type (1 kept everything as `f32`; still read, converted again by
-/// [`open_or_convert`]).
-pub(crate) const FORMAT_VERSION: u64 = 2;
+use crate::codec::LEVEL as ZSTD_LEVEL;
+/// `voxelbase.version` written: 3 filters bricks before zstd
+/// ([`Filter`]) and keeps whole-numbered float images as 16 bits; 2 kept
+/// 8- and 16-bit images in their own type; 1 kept everything as `f32`.
+/// Older stores still read; [`open_or_convert`] converts them again.
+pub(crate) const FORMAT_VERSION: u64 = 3;
 /// Values sampled for the display window estimate.
 const WINDOW_SAMPLES: usize = 200_000;
 
@@ -126,30 +128,45 @@ fn halve(
     d1: Dims,
     out: &mut Vec<f32>,
 ) {
-    let [nx, ny, _] = d.0;
-    let [mx, my, _] = d1.0;
-    let at = |x: u32, y: u32, z: u32| get((x + nx * (y + ny * z)) as usize);
+    let [nx, ny, _] = d.0.map(|v| v as usize);
+    let [mx, my, _] = d1.0.map(|v| v as usize);
+    let depth = depth as usize;
     let start = out.len();
-    out.resize(start + mx as usize * my as usize * depth.div_ceil(2) as usize, 0.0);
-    out[start..]
-        .par_chunks_mut(mx as usize * my as usize)
-        .enumerate()
-        .for_each(|(z, plane)| {
-            let z = z as u32;
-            for y in 0..my {
-                for x in 0..mx {
-                    let (mut sum, mut n) = (0f32, 0u32);
-                    for c in 0..8u32 {
-                        let q = [2 * x + (c & 1), 2 * y + ((c >> 1) & 1), 2 * z + (c >> 2)];
-                        if q[0] < nx && q[1] < ny && q[2] < depth {
-                            sum += at(q[0], q[1], q[2]);
-                            n += 1;
-                        }
-                    }
-                    plane[(x + mx * y) as usize] = sum / n.max(1) as f32;
+    out.resize(start + mx * my * depth.div_ceil(2), 0.0);
+    // Row by row (many more pieces of work than planes): inside the
+    // grid all eight children, summed in a fixed order; at the far edges
+    // only those in bounds.
+    out[start..].par_chunks_mut(mx).enumerate().for_each(|(r, row)| {
+        let (y, z) = (r % my, r / my);
+        let (y0, z0) = (2 * y, 2 * z);
+        let full_yz = y0 + 1 < ny && z0 + 1 < depth;
+        let at = |x: usize, y: usize, z: usize| get(x + nx * (y + ny * z));
+        // Whole pairs along x.
+        let inner = if full_yz { nx / 2 } else { 0 };
+        for (x, o) in row.iter_mut().enumerate().take(inner) {
+            let x0 = 2 * x;
+            let s = at(x0, y0, z0)
+                + at(x0 + 1, y0, z0)
+                + at(x0, y0 + 1, z0)
+                + at(x0 + 1, y0 + 1, z0)
+                + at(x0, y0, z0 + 1)
+                + at(x0 + 1, y0, z0 + 1)
+                + at(x0, y0 + 1, z0 + 1)
+                + at(x0 + 1, y0 + 1, z0 + 1);
+            *o = s / 8.0;
+        }
+        for (x, o) in row.iter_mut().enumerate().skip(inner) {
+            let (mut sum, mut n) = (0f32, 0u32);
+            for c in 0..8usize {
+                let q = [2 * x + (c & 1), y0 + ((c >> 1) & 1), z0 + (c >> 2)];
+                if q[0] < nx && q[1] < ny && q[2] < depth {
+                    sum += at(q[0], q[1], q[2]);
+                    n += 1;
                 }
             }
-        });
+            *o = sum / n.max(1) as f32;
+        }
+    });
 }
 
 /// What each worker keeps between shards: a zstd context, one brick's
@@ -158,6 +175,8 @@ fn halve(
 struct Packer {
     zstd: zstd::bulk::Compressor<'static>,
     raw: Vec<u8>,
+    /// `raw` through the store's [`Filter`].
+    filtered: Vec<u8>,
     file: Vec<u8>,
 }
 
@@ -202,11 +221,13 @@ fn write_slab(
                 *p = Some(Packer {
                     zstd: zstd::bulk::Compressor::new(ZSTD_LEVEL)?,
                     raw: Vec::new(),
+                    filtered: Vec::new(),
                     file: Vec::new(),
                 });
             }
             let p = p.as_mut().unwrap();
             p.raw.resize(ty.brick_bytes(), 0);
+            p.filtered.resize(ty.brick_bytes(), 0);
             p.file.clear();
             // Index: (offset, length) per brick, x fastest; empty: all ones.
             let mut index = [[u64::MAX; 2]; (SHARD_BRICKS * SHARD_BRICKS) as usize];
@@ -239,7 +260,8 @@ fn write_slab(
                     }
                     let at = p.file.len();
                     p.file.resize(at + zstd::zstd_safe::compress_bound(p.raw.len()), 0);
-                    let n = p.zstd.compress_to_buffer(&p.raw, &mut p.file[at..])?;
+                    Filter::for_type(ty).encode(ty, &p.raw, &mut p.filtered);
+                    let n = p.zstd.compress_to_buffer(&p.filtered, &mut p.file[at..])?;
                     p.file.truncate(at + n);
                     index[lx + k * ly] = [at as u64, n as u64];
                 }
@@ -274,6 +296,7 @@ fn array_meta(dims: Dims, ty: BrickType) -> serde_json::Value {
             "chunk_shape": [BRICK_SIZE, BRICK_SIZE, BRICK_SIZE],
             "codecs": [
                 {"name": "bytes", "configuration": {"endian": "little"}},
+                {"name": "voxelbase.filter", "configuration": {"filter": Filter::for_type(ty).name()}},
                 {"name": "zstd", "configuration": {"level": ZSTD_LEVEL, "checksum": false}}
             ],
             "index_codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
@@ -291,16 +314,43 @@ pub fn convert_nifti(
     dst: &Path,
     mut progress: impl FnMut(Progress),
 ) -> Result<BrickStore> {
+    use vb_core::nifti::DataType as D;
+    let header = vb_core::nifti::read_header(src)?;
+    // 8- and 16-bit images keep their type (and scaling) all the way to
+    // the GPU: half or a quarter of the bytes to read, keep and upload.
+    let mut encoding = header.brick_encoding();
+    // Float and 32-bit images are often whole numbers in 16-bit range
+    // (scanner images saved as float): tried as 16 bits first, widened
+    // (and converted again) at the first value that does not fit, which
+    // in an image with fractions is in its first slab with signal.
+    if matches!(header.datatype, D::F32 | D::F64 | D::I32 | D::U32) {
+        encoding = Encoding { ty: BrickType::U16, slope: 1.0, inter: 0.0 };
+    }
+    loop {
+        match convert_as(src, dst, &header, encoding, &mut progress)? {
+            Ok(store) => return Ok(store),
+            Err(wider) => encoding = wider,
+        }
+    }
+}
+
+/// [`convert_nifti`] with bricks of `encoding`; `Err` with a wider one
+/// when a value does not fit a narrowed type.
+fn convert_as(
+    src: &Path,
+    dst: &Path,
+    header: &vb_core::nifti::NiftiHeader,
+    encoding: Encoding,
+    progress: &mut impl FnMut(Progress),
+) -> Result<std::result::Result<BrickStore, Encoding>> {
     let tmp = PathBuf::from(format!("{}.partial", dst.display()));
     if tmp.exists() {
         fs::remove_dir_all(&tmp)?;
     }
     fs::create_dir_all(&tmp)?;
-
-    let header = vb_core::nifti::read_header(src)?;
-    // 8- and 16-bit images keep their type (and scaling) all the way to
-    // the GPU: half or a quarter of the bytes to read, keep and upload.
-    let encoding = header.brick_encoding();
+    // Narrowed from the file's own type: every value is checked.
+    let narrowed = encoding.ty != header.brick_encoding().ty;
+    let (mut lo_seen, mut hi_seen) = (f32::INFINITY, f32::NEG_INFINITY);
     let dims = header.dims;
     let affine = header.affine;
     let n_levels = levels_for(dims);
@@ -326,7 +376,7 @@ pub fn convert_nifti(
     let plane = nx as usize * ny as usize;
     let size = header.datatype.size();
     let mut pyramid = Pyramid::new(&tmp, encoding.ty, dims, n_levels);
-    std::thread::scope(|scope| -> Result<()> {
+    let widen = std::thread::scope(|scope| -> Result<Option<Encoding>> {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Vec<u8>>>(0);
         // Raw slabs go back to the reader to be filled again.
         let (back, spare) = std::sync::mpsc::channel::<Vec<u8>>();
@@ -343,7 +393,18 @@ pub fn convert_nifti(
                 let raw = reader.read_raw_into(BRICK_SIZE, &mut buf).map(|()| buf);
                 let raw = raw.map_err(Into::into);
                 let failed = raw.is_err();
-                if raw.as_ref().is_ok_and(Vec::is_empty) || tx.send(raw).is_err() || failed {
+                if raw.as_ref().is_ok_and(Vec::is_empty) {
+                    // The whole image read: let a compressed file check
+                    // itself (CRC32, length) before the cache is kept. A
+                    // series has more frames after the first: not read.
+                    if reader.header().frames <= 1
+                        && let Err(e) = reader.finish()
+                    {
+                        let _ = tx.send(Err(e.into()));
+                    }
+                    return;
+                }
+                if tx.send(raw).is_err() || failed {
                     return;
                 }
             }
@@ -358,7 +419,7 @@ pub fn convert_nifti(
             .map_err(std::io::Error::other)?;
         // 8- and 16-bit images go from the file to the bricks as they
         // are (no f32 slab: a quarter or half the memory, and no decoding).
-        let direct = encoding.ty != BrickType::F32;
+        let direct = !narrowed && encoding.ty != BrickType::F32;
         for raw in rx {
             let mut raw = raw?;
             let n = raw.len() / size;
@@ -387,6 +448,32 @@ pub fn convert_nifti(
                         .zip(raw.par_chunks(plane * size))
                         .for_each(|(out, raw)| header.decode_stored_into(raw, out))
                 });
+                if narrowed {
+                    let (whole, lo, hi) = pool.install(|| {
+                        slab.par_iter()
+                            .fold(
+                                || (true, f32::INFINITY, f32::NEG_INFINITY),
+                                |(w, lo, hi), &v| (w && v.fract() == 0.0, lo.min(v), hi.max(v)),
+                            )
+                            .reduce(
+                                || (true, f32::INFINITY, f32::NEG_INFINITY),
+                                |a, b| (a.0 && b.0, a.1.min(b.1), a.2.max(b.2)),
+                            )
+                    });
+                    (lo_seen, hi_seen) = (lo_seen.min(lo), hi_seen.max(hi));
+                    let fits = |t: BrickType| match t {
+                        BrickType::U16 => lo_seen >= 0.0 && hi_seen <= 65535.0,
+                        _ => lo_seen >= -32768.0 && hi_seen <= 32767.0,
+                    };
+                    if !whole || !fits(encoding.ty) {
+                        let ty = if whole && encoding.ty == BrickType::U16 && fits(BrickType::I16) {
+                            BrickType::I16
+                        } else {
+                            BrickType::F32
+                        };
+                        return Ok(Some(Encoding { ty, ..Encoding::F32 }));
+                    }
+                }
                 samples.extend(
                     slab.iter()
                         .skip(first)
@@ -405,8 +492,13 @@ pub fn convert_nifti(
                 total: nz as u64,
             });
         }
-        Ok(())
+        Ok(None)
     })?;
+    if let Some(wider) = widen {
+        drop(pyramid);
+        fs::remove_dir_all(&tmp)?;
+        return Ok(Err(wider));
+    }
 
     samples.sort_unstable_by(f32::total_cmp);
     let window = if samples.is_empty() {
@@ -441,6 +533,7 @@ pub fn convert_nifti(
             }]},
             "voxelbase": {
                 "version": FORMAT_VERSION,
+                "filter": Filter::for_type(encoding.ty).name(),
                 "complete": true,
                 "scale": [encoding.slope, encoding.inter],
                 "levels": n_levels,
@@ -456,7 +549,7 @@ pub fn convert_nifti(
         fs::remove_dir_all(dst)?;
     }
     fs::rename(&tmp, dst)?;
-    BrickStore::open(dst)
+    BrickStore::open(dst).map(Ok)
 }
 
 /// Cache directory: `$VOXELBASE_CACHE`, else `$XDG_CACHE_HOME/voxelbase`,

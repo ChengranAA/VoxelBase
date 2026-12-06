@@ -22,7 +22,7 @@ use vb_seg::{OpId, StrokeOp};
 
 use crate::identity::{self, DeviceKey, PublicKey};
 use crate::protocol::{
-    ClientMsg, LabelWire, NoteWire, PROTOCOL, PeerInfo, Role, SeqOp, ServerMsg, Signed,
+    ClientMsg, InkWire, LabelWire, NoteWire, PROTOCOL, PeerInfo, Role, SeqOp, ServerMsg, Signed,
     StrokeWire, ViewWire, chain_next, decode, encode,
 };
 use crate::transport::{self, Reader, Writer};
@@ -110,6 +110,11 @@ pub enum Event {
         author: u32,
         world: [f64; 3],
     },
+    /// A collaborator's stroke in progress (see [`InkWire`]).
+    Ink {
+        author: u32,
+        ink: InkWire,
+    },
     PeerJoined {
         author: u32,
         key: PublicKey,
@@ -189,6 +194,7 @@ enum Cmd {
     Label,
     Note,
     Cursor([f64; 3]),
+    Ink(InkWire),
     Trust(PublicKey),
     Admit(PublicKey, Option<Role>),
     View(ViewWire),
@@ -344,6 +350,11 @@ impl SyncClient {
     /// Share our crosshair (dropped while offline).
     pub fn send_cursor(&self, world: [f64; 3]) {
         let _ = self.cmd.send(Cmd::Cursor(world));
+    }
+
+    /// Our stroke in progress, for others to see (dropped while offline).
+    pub fn send_ink(&self, ink: InkWire) {
+        let _ = self.cmd.send(Cmd::Ink(ink));
     }
 
     pub fn online(&self) -> bool {
@@ -680,6 +691,9 @@ async fn connected(
                 Some(Cmd::Cursor(world)) => {
                     put(&mut sink, &ClientMsg::Cursor { world }).await?;
                 }
+                Some(Cmd::Ink(ink)) => {
+                    put(&mut sink, &ClientMsg::Ink(ink)).await?;
+                }
                 // Already connected with a key that was accepted.
                 Some(Cmd::Trust(_)) => {}
                 Some(Cmd::View(view)) => {
@@ -719,6 +733,7 @@ async fn connected(
                             continue;
                         }
                         Ok(ServerMsg::Cursor { author, world }) => Event::Cursor { author, world },
+                        Ok(ServerMsg::Ink { author, ink }) => Event::Ink { author, ink },
                         Ok(ServerMsg::PeerJoined { author, key, name, role }) => {
                             shared.lock().unwrap().keys.insert(author, key);
                             Event::PeerJoined { author, key, name, role }

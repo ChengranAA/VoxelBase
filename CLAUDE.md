@@ -19,6 +19,11 @@ Standing rules (details in HANDOFF §1):
 - Keep HANDOFF.md current when progress or plans change.
 - Every interface string is bilingual: `tr(中文, English)`; body text goes
   through `ui::prose`; run the UI lint (both languages) after UI changes.
+- Every new user operation also gets a `voxelbase ctl` command: a line in
+  the table in `crates/vb-app/src/ctl.rs`, an arm in the shell's `perform`
+  (`bin/voxelbase/act.rs`), the button calling `perform_ui`, then
+  `cargo run -p vb-app --example ctl_doc` (regenerates `docs/CTL.md` and
+  the bypass baseline). Never raise a count in `tests/ctl_bypass.txt`.
 - Work on `main` (the old C version is on `legacy`).
 - Before committing: `cargo test --workspace` and
   `cargo clippy --workspace --all-targets` clean.

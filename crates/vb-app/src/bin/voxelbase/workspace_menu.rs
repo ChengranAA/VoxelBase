@@ -4,7 +4,7 @@ use super::*;
 use vb_app::dots::{DotField, Form, Ink};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(super) enum Language {
+pub(crate) enum Language {
     #[serde(rename = "zh-CN")]
     #[default]
     Chinese,
@@ -22,14 +22,16 @@ pub(super) enum MotionLevel {
 }
 
 /// `interface.json`: `{"language": "zh-CN" | "en", "motion": "off" |
-/// "reduced" | "full", "collab": false | true}`. Collaboration is off
-/// until turned on in the menu (board CollabSwitch R1).
+/// "reduced" | "full", "collab": false | true, "ctl": false | true}`.
+/// Collaboration is off until turned on in the menu (board CollabSwitch
+/// R1); so is command-line control (board Ctl 01 A).
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-pub(super) struct Preferences {
+pub(crate) struct Preferences {
     pub language: Language,
     pub motion: MotionLevel,
     pub collab: bool,
+    pub ctl: bool,
 }
 
 impl Preferences {
@@ -51,7 +53,7 @@ impl Preferences {
         prefs
     }
 
-    pub fn load() -> Self {
+    pub(crate) fn load() -> Self {
         let prefs = vb_app::config::load(&Self::path(), Self::legacy).unwrap_or_default();
         vb_app::i18n::set_english(prefs.language == Language::English);
         prefs
@@ -296,6 +298,9 @@ impl VoxelBase {
             // 协作: on / off; off deletes its key (board CollabSwitch).
             .child(div().h(px(1.0)).bg(line(0.12)))
             .child(self.collab_menu_section(cx))
+            // 命令行控制: on / off (board Ctl 01 A).
+            .child(div().h(px(1.0)).bg(line(0.12)))
+            .child(self.ctl_menu_section(cx))
             // 图谱 ›: the atlas page (board Pointer 05‴ A).
             .child(div().h(px(1.0)).bg(line(0.12)))
             .child(

@@ -268,6 +268,33 @@ fn open(path: &Path) -> Result<Box<dyn Read>> {
     }
 }
 
+/// Compressed files from this size up are inflated on several cores
+/// (below it, starting the workers costs more than it saves).
+const PARALLEL_GZIP: u64 = 32 << 20;
+
+/// [`open`] for reading the voxels: a large `.nii.gz` is inflated in
+/// parallel (rapidgzip's method: blocks are decoded speculatively from
+/// guessed starts, then their back references resolved), several times
+/// gzip's one-core speed. Every member's CRC32 and length are still
+/// checked.
+fn open_data(path: &Path) -> Result<Box<dyn Read>> {
+    let mut magic = [0u8; 2];
+    let mut f = File::open(path)?;
+    let len = f.metadata()?.len();
+    let gz = f.read_exact(&mut magic).is_ok() && magic == [0x1f, 0x8b];
+    if !gz || len < PARALLEL_GZIP {
+        return open(path);
+    }
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let r = rapidgzip_core::Decoder::builder()
+        .decoder_threads(threads)
+        .build()
+        .map_err(std::io::Error::other)?
+        .open(path)
+        .map_err(std::io::Error::other)?;
+    Ok(Box::new(BufReader::with_capacity(1 << 20, r)))
+}
+
 fn parse_header(r: &mut dyn Read) -> Result<NiftiHeader> {
     let mut first = [0u8; 4];
     r.read_exact(&mut first)?;
@@ -496,7 +523,7 @@ fn afni_xml(text: &str, frames: usize) -> AfniBricks {
 
 /// Read one frame of a (possibly 4D) image as `f32`, with `scl_slope`/`scl_inter` applied.
 pub fn read_frame(path: impl AsRef<Path>, frame: u64) -> Result<(NiftiHeader, Volume<f32>)> {
-    let mut r = open(path.as_ref())?;
+    let mut r = open_data(path.as_ref())?;
     let h = parse_header(&mut *r)?;
     if frame >= h.frames {
         return Err(NiftiError::FrameOutOfRange {
@@ -510,6 +537,11 @@ pub fn read_frame(path: impl AsRef<Path>, frame: u64) -> Result<(NiftiHeader, Vo
 
     let mut raw = vec![0u8; h.frame_bytes()];
     r.read_exact(&mut raw)?;
+    // The last frame: read the few bytes left so a compressed file's
+    // CRC32 and length are checked (see `SliceReader::finish`).
+    if frame + 1 == h.frames {
+        io::copy(&mut r, &mut io::sink())?;
+    }
     let (slope, inter) = h.scaling();
     let data = decode(&raw, h.datatype, h.big_endian, slope, inter);
     let vol = Volume {
@@ -530,7 +562,7 @@ pub struct SliceReader {
 
 impl SliceReader {
     pub fn open(path: impl AsRef<Path>, frame: u64) -> Result<Self> {
-        let mut reader = open(path.as_ref())?;
+        let mut reader = open_data(path.as_ref())?;
         let header = parse_header(&mut *reader)?;
         if frame >= header.frames {
             return Err(NiftiError::FrameOutOfRange {
@@ -578,6 +610,15 @@ impl SliceReader {
         let mut raw = Vec::new();
         self.read_raw_into(n, &mut raw)?;
         Ok(raw)
+    }
+
+    /// Read what is left of the file, so a compressed file's checks run:
+    /// gzip's CRC32 and length are compared only at its end, which reading
+    /// the voxels alone never reaches. An error means the voxels read were
+    /// not what the file holds. For the last frame this is a few bytes.
+    pub fn finish(mut self) -> Result<()> {
+        io::copy(&mut self.reader, &mut io::sink())?;
+        Ok(())
     }
 
     /// [`SliceReader::read_raw`] into `raw` (resized; its memory reused).

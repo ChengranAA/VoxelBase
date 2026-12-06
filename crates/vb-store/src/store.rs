@@ -9,6 +9,7 @@ use lru::LruCache;
 use serde_json::Value;
 use vb_core::{Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, BrickType, Dims, Encoding, Voxel};
 
+use crate::codec::Filter;
 use crate::{Result, StoreError};
 
 type BrickCache = LruCache<(u32, BrickCoord), Arc<[f32]>>;
@@ -28,6 +29,8 @@ pub struct BrickStore {
     window: (f32, f32),
     /// How bricks are kept on disk (raw type and scaling).
     encoding: Encoding,
+    /// What bricks went through before zstd (none before version 3).
+    filter: Filter,
     /// `voxelbase.version` of the store (1: everything `f32`).
     version: u64,
     /// A brick not stored: every value [`Encoding::blank`].
@@ -105,38 +108,6 @@ pub(crate) fn chunk_path(root: &Path, level: u32, c: BrickCoord) -> PathBuf {
         .join(c.0[0].to_string())
 }
 
-/// A compressed brick of `ty`, decompressed straight into its final
-/// buffer (native byte order).
-pub(crate) fn decode_brick(bytes: &[u8], ty: BrickType) -> std::io::Result<Arc<[u8]>> {
-    thread_local! {
-        static DECODER: std::cell::RefCell<Option<zstd::bulk::Decompressor<'static>>> =
-            const { std::cell::RefCell::new(None) };
-    }
-    let len = ty.brick_bytes();
-    // SAFETY: zeroed bytes are initialised bytes.
-    let mut out = unsafe { Arc::<[u8]>::new_zeroed_slice(len).assume_init() };
-    let dst: &mut [u8] = Arc::get_mut(&mut out).expect("just made");
-    let n = DECODER.with(|d| {
-        let mut d = d.borrow_mut();
-        if d.is_none() {
-            *d = Some(zstd::bulk::Decompressor::new()?);
-        }
-        d.as_mut().unwrap().decompress_to_buffer(bytes, &mut *dst)
-    })?;
-    if n != len {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "chunk has wrong size",
-        ));
-    }
-    if cfg!(target_endian = "big") {
-        for e in dst.chunks_exact_mut(ty.size()) {
-            e.reverse();
-        }
-    }
-    Ok(out)
-}
-
 impl BrickStore {
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
@@ -189,6 +160,10 @@ impl BrickStore {
             slope: scale[0].as_f64().unwrap_or(1.0) as f32,
             inter: scale[1].as_f64().unwrap_or(0.0) as f32,
         };
+        let filter = match vb["filter"].as_str() {
+            None => Filter::None,
+            Some(f) => Filter::from_name(f).ok_or_else(|| invalid(&root, format!("unknown filter {f:?}")))?,
+        };
         let w = &vb["window"];
         let window = (
             w[0].as_f64().unwrap_or(0.0) as f32,
@@ -200,6 +175,7 @@ impl BrickStore {
             window,
             encoding,
             version: vb["version"].as_u64().unwrap_or(1),
+            filter,
             blank: vec![encoding.blank(); BRICK_VOXELS].into(),
             cache: Mutex::new(LruCache::new(NonZeroUsize::new(cache_bricks()).unwrap())),
             sharded,
@@ -320,7 +296,7 @@ impl BrickStore {
     /// for a reader that keeps bricks itself (the GPU).
     pub fn raw_brick(&self, level: u32, c: BrickCoord) -> Result<Option<Arc<[u8]>>> {
         match self.chunk_bytes(level, c)? {
-            Some(bytes) => Ok(Some(decode_brick(&bytes, self.encoding.ty)?)),
+            Some(bytes) => Ok(Some(crate::codec::unpack(&bytes, self.encoding.ty, self.filter)?)),
             None => Ok(None),
         }
     }

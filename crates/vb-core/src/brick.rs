@@ -258,6 +258,10 @@ pub trait BrickSource: Send + Sync {
         let b = self.brick(level, c);
         Some(b.iter().flat_map(|v| v.to_ne_bytes()).collect())
     }
+    /// The bricks about to be read, most wanted first: a source that is
+    /// slow one brick at a time (over a network) may ask for them all at
+    /// once. A hint; nothing need come of it.
+    fn want(&self, _keys: &[(u32, BrickCoord)]) {}
 }
 
 /// Label values from here up are drawn with a sequential colormap instead of
@@ -290,6 +294,12 @@ pub trait LabelSource {
             }
         }
     }
+
+    /// Whether brick `c` is all 0 known without reading it (a sparse
+    /// volume keeps no such brick). False when not known.
+    fn known_empty(&self, _c: BrickCoord) -> bool {
+        false
+    }
 }
 
 impl<T: LabelSource + ?Sized> LabelSource for &T {
@@ -303,6 +313,10 @@ impl<T: LabelSource + ?Sized> LabelSource for &T {
 
     fn copy_brick(&self, c: BrickCoord, out: &mut [u16]) {
         (**self).copy_brick(c, out)
+    }
+
+    fn known_empty(&self, c: BrickCoord) -> bool {
+        (**self).known_empty(c)
     }
 }
 

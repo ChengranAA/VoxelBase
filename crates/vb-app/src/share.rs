@@ -731,8 +731,14 @@ impl Fetch {
     fn open(&mut self) -> Result<Joined, String> {
         let (wire, remote, _) = self.image.take().ok_or("no image")?;
         let client = self.client.take().ok_or("no connection")?;
-        let labels = vb_sync::image::labels_volume(&wire);
-        let mut viewer = Viewer::with_source(remote.clone(), wire.window, Some(labels));
+        // Bricked as they came: a dense copy of a large image's labels is
+        // gigabytes, and scanning it was most of a large share's start.
+        let labels = vb_seg::LabelVolume::from_bricks(
+            vb_core::Dims(wire.dims),
+            vb_core::Affine(wire.affine),
+            vb_sync::image::wire_bricks(&wire),
+        );
+        let mut viewer = Viewer::with_label_volume(remote.clone(), wire.window, labels);
         let image = remote.clone();
         if !wire.table.is_empty() {
             let _ = viewer.load_initial_label_text(&wire.table);

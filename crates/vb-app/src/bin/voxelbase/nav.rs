@@ -3388,7 +3388,7 @@ impl VoxelBase {
     /// Use `seg` with the image at `path`: in place when it is the open
     /// image with nothing unsaved, else through opening (which asks about
     /// unsaved edits).
-    fn pick_segmentation(&mut self, path: PathBuf, seg: SegChoice, cx: &mut Context<Self>) {
+    pub(crate) fn pick_segmentation(&mut self, path: PathBuf, seg: SegChoice, cx: &mut Context<Self>) {
         let here = self.image_path.as_deref() == Some(path.as_path());
         if here && !self.unsaved() && self.session.is_none() {
             self.use_labels(seg);

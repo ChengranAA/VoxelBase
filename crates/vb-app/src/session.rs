@@ -63,6 +63,10 @@ pub struct Session {
     client: SyncClient,
     journal: Journal,
     last_cursor: Option<[f64; 3]>,
+    /// When our stroke in progress last went out, and whether one is out
+    /// (others show it until it ends).
+    ink_sent: Option<std::time::Instant>,
+    inking: bool,
     pub link: Link,
     /// Last error the server reported.
     pub error: Option<String>,
@@ -122,6 +126,9 @@ pub struct Session {
     pub followed_look: Option<String>,
     /// The look last handed to the app.
     applied_look: String,
+    /// The 3D camera (target, yaw, pitch, radius) last taken from the one
+    /// followed: ours moving away from it is our own move.
+    pub applied_camera: Option<[f64; 6]>,
     /// Glide to where the followed one looks (ShareScope 05 A); off:
     /// jump (reduced motion).
     pub glide: bool,
@@ -393,6 +400,8 @@ impl Session {
             client,
             journal,
             last_cursor: None,
+            ink_sent: None,
+            inking: false,
             link: Link::Connecting,
             error: None,
             url: opts.url.clone(),
@@ -419,6 +428,7 @@ impl Session {
             view_look: String::new(),
             followed_look: None,
             applied_look: String::new(),
+            applied_camera: None,
             glide: true,
             gliding: None,
             room: room.to_string(),
@@ -460,6 +470,8 @@ impl Session {
             client,
             journal,
             last_cursor: None,
+            ink_sent: None,
+            inking: false,
             link: Link::Connecting,
             error: None,
             url: opts.url.clone(),
@@ -486,6 +498,7 @@ impl Session {
             view_look: String::new(),
             followed_look: None,
             applied_look: String::new(),
+            applied_camera: None,
             glide: true,
             gliding: None,
             room: room.to_string(),
@@ -563,6 +576,7 @@ impl Session {
         self.detached = false;
         self.applied = None;
         self.applied_look.clear();
+        self.applied_camera = None;
         self.gliding = None;
     }
 
@@ -571,6 +585,25 @@ impl Session {
         self.detached = false;
         self.applied = None;
         self.applied_look.clear();
+        self.applied_camera = None;
+    }
+
+    /// Our 3D camera now: turned, moved or zoomed by us while following,
+    /// we stop copying until F, as in the slices. Whether that happened.
+    pub fn own_3d(&mut self, camera: [f64; 6]) -> bool {
+        let moved = self.applied_camera.is_some_and(|a| {
+            let scale = a[5].abs().max(1.0);
+            (0..3).any(|k| (a[k] - camera[k]).abs() > 1e-6 * scale)
+                || (3..5).any(|k| (a[k] - camera[k]).abs() > 1e-6)
+                || (a[5] - camera[5]).abs() > 1e-6 * scale
+        });
+        if self.following.is_some() && !self.detached && moved {
+            self.detached = true;
+            self.gliding = None;
+            self.applied_camera = None;
+            return true;
+        }
+        false
     }
 
     /// `v` is in another room of the share: the app is asked to go
@@ -632,6 +665,36 @@ impl Session {
         self.link == Link::Online
     }
 
+    /// Our stroke as it is drawn, twenty times a second: the bricks it
+    /// wrote to meanwhile. When it ends, word that it did (its op, sent
+    /// before, replaces it for the others).
+    fn send_ink(&mut self, viewer: &mut Viewer) {
+        if self.ink_sent.is_some_and(|t| t.elapsed() < INK_EVERY) {
+            return;
+        }
+        match viewer.take_ink() {
+            Some(bricks) if !bricks.is_empty() => {
+                let bricks = bricks
+                    .into_iter()
+                    .filter_map(|(c, b)| {
+                        let raw: Vec<u8> = b.iter().flat_map(|v| v.to_le_bytes()).collect();
+                        let packed = vb_store::codec::pack(vb_core::BrickType::U16, &raw).ok()??;
+                        Some((c.0, packed))
+                    })
+                    .collect();
+                self.client.send_ink(vb_sync::InkWire { bricks });
+                self.ink_sent = Some(std::time::Instant::now());
+                self.inking = true;
+            }
+            Some(_) => {}
+            None if self.inking => {
+                self.client.send_ink(vb_sync::InkWire::default());
+                self.inking = false;
+            }
+            None => {}
+        }
+    }
+
     /// Journal and send local ops and cursor moves, apply what arrived.
     /// Returns whether anything changed (needs a redraw).
     pub fn pump(&mut self, viewer: &mut Viewer) -> bool {
@@ -651,6 +714,7 @@ impl Session {
             self.client.send_label(&d);
             changed = true;
         }
+        self.send_ink(viewer);
         if self.last_cursor != Some(viewer.cursor) {
             self.last_cursor = Some(viewer.cursor);
             self.client.send_cursor(viewer.cursor);
@@ -871,8 +935,10 @@ impl Session {
                 Event::Offline { reason } => {
                     self.link = Link::Offline(reason);
                     viewer.peers.clear();
+                    viewer.drop_ink();
                 }
                 Event::Cursor { author, world } => viewer.peer_cursor(author, world),
+                Event::Ink { author, ink } => viewer.peer_ink(author, unpack_ink(ink)),
                 Event::PeerJoined {
                     author,
                     key,
@@ -952,3 +1018,22 @@ impl Session {
         changed
     }
 }
+
+/// How often our stroke in progress goes out.
+const INK_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// A collaborator's stroke in progress as it came (see `vb_sync::InkWire`);
+/// a brick that does not unpack is left out.
+fn unpack_ink(ink: vb_sync::InkWire) -> Vec<(vb_core::BrickCoord, Vec<u16>)> {
+    let ty = vb_core::BrickType::U16;
+    let filter = vb_store::codec::Filter::for_type(ty);
+    ink.bricks
+        .into_iter()
+        .filter_map(|(c, data)| {
+            let raw = vb_store::codec::unpack(&data, ty, filter).ok()?;
+            let b = raw.as_chunks::<2>().0.iter().map(|e| u16::from_ne_bytes(*e)).collect();
+            Some((vb_core::BrickCoord(c), b))
+        })
+        .collect()
+}
+

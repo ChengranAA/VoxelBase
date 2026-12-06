@@ -45,7 +45,7 @@ struct Live {
 
 #[derive(Default)]
 pub(crate) struct ToolsUi {
-    tools: Option<Arc<Tools>>,
+    pub(crate) tools: Option<Arc<Tools>>,
     tools_for: Option<String>,
     job: Option<(Receiver<Result<Tools, String>>, Instant)>,
     error: Option<String>,
@@ -64,7 +64,7 @@ pub(crate) struct ToolsUi {
     queue: VecDeque<Job>,
     live: Option<Live>,
     /// This session's finished runs, newest first.
-    done: Vec<tools::Record>,
+    pub(crate) done: Vec<tools::Record>,
     log: VecDeque<String>,
     /// PROC's RUN pressed while a tool runs: it goes after (06).
     pub proc_after: Option<bool>,

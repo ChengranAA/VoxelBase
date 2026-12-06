@@ -321,8 +321,8 @@ pub fn seed_voxels(series: &Series, world: [f64; 3], radius_mm: f64) -> Vec<Voxe
 pub fn correlate(series: &Series, prep: &Prepared, seed: &[Voxel]) -> std::io::Result<Volume<f32>> {
     let n = series.frames;
     let mut s = vec![0f64; n];
-    for v in seed {
-        for (a, x) in s.iter_mut().zip(series.time_course(*v)?) {
+    for tc in series.time_courses(seed)? {
+        for (a, x) in s.iter_mut().zip(tc) {
             *a += x as f64;
         }
     }

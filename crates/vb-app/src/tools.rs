@@ -255,6 +255,25 @@ impl Viewer {
         self.commit_label(voxels, label)
     }
 
+    /// A lasso through world points on the `plane` pane of `layout`, closed
+    /// and filled as one drawn by hand.
+    pub fn lasso_world(&mut self, layout: &Layout, plane: Plane, points: &[[f64; 3]]) -> Option<StrokeOp> {
+        let (_, rect) = layout.panes.iter().copied().find(|(p, _)| *p == plane)?;
+        let view = self.view(plane, rect);
+        let o = view.pixel_to_world(-0.5, -0.5);
+        let s = view.mm_per_pixel;
+        let points = points
+            .iter()
+            .map(|w| {
+                let d = [w[0] - o[0], w[1] - o[1], w[2] - o[2]];
+                (dot(d, view.u) / s, dot(d, view.v) / s)
+            })
+            .collect();
+        self.cancel_stroke();
+        self.lasso = Some(Lasso { plane, rect, view, points });
+        self.lasso_end()
+    }
+
     /// Outline of the lasso being drawn, for the pane overlay.
     pub(crate) fn draw_lasso(&self, plane: Plane, img: &mut vb_render::Image) {
         let Some(l) = &self.lasso else { return };

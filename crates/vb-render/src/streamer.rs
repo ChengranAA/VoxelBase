@@ -28,10 +28,12 @@ pub struct Streamer {
     queue: Arc<(Mutex<Queue>, Condvar)>,
     rx: Receiver<Arrival>,
     workers: Vec<JoinHandle<()>>,
+    source: Arc<dyn BrickSource>,
 }
 
 impl Streamer {
     pub fn new(source: Arc<dyn BrickSource>, threads: usize) -> Self {
+        let held = source.clone();
         let queue = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let (tx, rx): (Sender<Arrival>, _) = channel();
         let workers = (0..threads.max(1))
@@ -62,7 +64,12 @@ impl Streamer {
                 })
             })
             .collect();
-        Self { queue, rx, workers }
+        Self {
+            queue,
+            rx,
+            workers,
+            source: held,
+        }
     }
 
     /// Replace the queue with `keys` (in priority order), skipping bricks already being read.
@@ -74,7 +81,10 @@ impl Streamer {
             .into_iter()
             .filter(|k| !in_flight.contains(k))
             .collect();
+        let want: Vec<BrickKey> = q.pending.iter().copied().collect();
         cv.notify_all();
+        drop(q);
+        self.source.want(&want);
     }
 
     /// Bricks that have arrived, without waiting.

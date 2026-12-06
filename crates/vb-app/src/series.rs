@@ -1,11 +1,12 @@
 //! 4D series (BOLD fMRI) for the sample mode.
 //!
-//! A 4D NIfTI is converted once into a cache of raw `f32` frames
-//! (`<cache>/series/<key>/frames.f32`, frame after frame), computing on the
-//! way the mean image, temporal SNR, and DVARS (RMS of frame-to-frame
-//! change, % of the mean signal) with its spikes. Frames and single-voxel
-//! time courses are then read from that file on demand, so a run larger
-//! than memory is fine.
+//! A 4D NIfTI is converted once into a cache of packed bricks
+//! (`<cache>/series/<key>/frames.*`, [`vb_store::frames`]: each frame in
+//! the narrowest type that holds it, a 16-bit run about a third of its
+//! old raw `f32` size), computing on the way the mean image, temporal
+//! SNR, and DVARS (RMS of frame-to-frame change, % of the mean signal)
+//! with its spikes. Frames and time courses are then read from it on
+//! demand, so a run larger than memory is fine.
 //!
 //! Laminar sampling: given cortical layers on the series' grid (from a rim
 //! segmentation drawn on it, e.g. on the mean EPI), [`laminar_profile`]
@@ -14,9 +15,10 @@
 //! per-layer time courses for export.
 
 use std::fs::File;
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+
+use vb_store::frames::{FrameStore, FrameWriter};
 
 use vb_core::{Affine, Dims, Volume, Voxel};
 use vb_layers::LayerField;
@@ -35,7 +37,7 @@ pub struct Series {
     pub dvars: Vec<f32>,
     /// Frames whose DVARS is an outlier (> median + 3 × 1.4826 MAD).
     pub spikes: Vec<usize>,
-    data: Mutex<File>,
+    data: FrameStore,
 }
 
 fn fnv(bytes: &[u8], mut h: u64) -> u64 {
@@ -62,6 +64,12 @@ fn read_f32s(path: &Path) -> std::io::Result<Vec<f32>> {
         .copied()
         .map(f32::from_le_bytes)
         .collect())
+}
+
+/// Whether the run in `dir` was converted (into packed frames: a cache
+/// of raw `f32` frames from before is converted again).
+fn is_done(dir: &Path) -> bool {
+    dir.join("done").exists() && dir.join("frames.json").exists()
 }
 
 /// Frames whose value is above median + 3 × 1.4826 × MAD (robust outliers).
@@ -117,14 +125,14 @@ impl Series {
         let dir = root.join("series").join(format!("{key:016x}"));
         let tr = h.tr_seconds().unwrap_or(1.0);
         let done = dir.join("done");
-        if !done.exists() {
+        if !is_done(&dir) {
             std::fs::create_dir_all(&dir).map_err(|e| err(&e))?;
             let io = |e: vb_core::nifti::NiftiError| std::io::Error::other(e.to_string());
             let mut r = vb_core::nifti::SliceReader::open(path, 0)
                 .map_err(io)
                 .map_err(|e| err(&e))?;
             let nz = h.dims.0[2];
-            Self::convert(&dir, n, h.dims.len(), &mut progress, |_| {
+            Self::convert(&dir, n, h.dims, &mut progress, |_| {
                 let mut frame = Vec::with_capacity(h.dims.len());
                 while r.next_z() < nz {
                     frame.extend(r.read_slices(8).map_err(io)?);
@@ -133,6 +141,9 @@ impl Series {
                 Ok(frame)
             })
             .map_err(|e| err(&e))?;
+            // Every frame read: a compressed file checks itself (CRC32,
+            // length) before the cache counts as done.
+            r.finish().map_err(io).map_err(|e| err(&e))?;
             std::fs::write(&done, b"").map_err(|e| err(&e))?;
         }
         progress(1.0);
@@ -163,9 +174,9 @@ impl Series {
         let (dims, affine, n) = (m.dims(), m.affine(), m.frame_count());
         let tr = m.tr_seconds().filter(|t| *t > 0.0).unwrap_or(1.0);
         let done = dir.join("done");
-        if !done.exists() {
+        if !is_done(&dir) {
             std::fs::create_dir_all(&dir).map_err(|e| err(&e))?;
-            Self::convert(&dir, n, dims.len(), &mut progress, |i| {
+            Self::convert(&dir, n, dims, &mut progress, |i| {
                 m.frame(i).map(|v| v.data).map_err(std::io::Error::other)
             })
             .map_err(|e| err(&e))?;
@@ -200,10 +211,10 @@ impl Series {
             .unwrap_or_else(vb_store::default_cache_dir);
         let dir = root.join("series").join(format!("{key:016x}"));
         let done = dir.join("done");
-        if !done.exists() {
+        if !is_done(&dir) {
             std::fs::create_dir_all(&dir).map_err(|e| err(&e))?;
             let first_data = first.data.clone();
-            Self::convert(&dir, n, first.dims.len(), &mut progress, |i| {
+            Self::convert(&dir, n, first.dims, &mut progress, |i| {
                 if i == 0 {
                     Ok(first_data.clone())
                 } else {
@@ -246,7 +257,7 @@ impl Series {
             tsnr: vol("tsnr.f32")?,
             dvars,
             spikes,
-            data: Mutex::new(File::open(dir.join("frames.f32"))?),
+            data: FrameStore::open(dir)?.ok_or_else(|| std::io::Error::other("no frames in the cache"))?,
         })
     }
 
@@ -255,11 +266,15 @@ impl Series {
     fn convert(
         dir: &Path,
         n: usize,
-        len: usize,
+        dims: Dims,
         progress: &mut impl FnMut(f64),
         mut next: impl FnMut(usize) -> std::io::Result<Vec<f32>>,
     ) -> std::io::Result<()> {
-        let mut out = BufWriter::with_capacity(1 << 20, File::create(dir.join("frames.f32"))?);
+        let len = dims.len();
+        // A cache of raw f32 frames from before: its space back.
+        let _ = std::fs::remove_file(dir.join("frames.f32"));
+        let _ = std::fs::remove_file(dir.join("frames.json"));
+        let mut out = FrameWriter::create(dir, dims)?;
         let mut sum = vec![0f64; len];
         let mut sq = vec![0f64; len];
         let mut prev: Vec<f32> = Vec::new();
@@ -285,15 +300,10 @@ impl Series {
                 let m = (m / len as f64).abs().max(1e-6);
                 ((d2 / len as f64).sqrt() / m * 100.0) as f32
             });
-            let mut bytes = Vec::with_capacity(4 * len);
-            for x in &frame {
-                bytes.extend_from_slice(&x.to_le_bytes());
-            }
-            out.write_all(&bytes)?;
+            out.push(&frame)?;
             prev = frame;
             progress((f + 1) as f64 / n as f64 * 0.99);
         }
-        out.flush()?;
         let nf = n as f64;
         let mean: Vec<f32> = sum.iter().map(|s| (s / nf) as f32).collect();
         let tsnr: Vec<f32> = sum
@@ -312,47 +322,28 @@ impl Series {
         write_f32s(&dir.join("mean.f32"), &mean)?;
         write_f32s(&dir.join("tsnr.f32"), &tsnr)?;
         write_f32s(&dir.join("dvars.f32"), &dvars)?;
-        Ok(())
-    }
-
-    fn index(&self, v: Voxel) -> usize {
-        let [nx, ny, _] = self.dims.0;
-        v[0] as usize + nx as usize * (v[1] as usize + ny as usize * v[2] as usize)
+        // Last: the frames count as there once this is.
+        out.finish()
     }
 
     /// Frame `i` as a volume.
     pub fn frame(&self, i: usize) -> std::io::Result<Volume<f32>> {
-        let len = self.dims.len();
-        let mut b = vec![0u8; 4 * len];
-        let mut f = self.data.lock().unwrap();
-        f.seek(SeekFrom::Start((i.min(self.frames - 1) * 4 * len) as u64))?;
-        f.read_exact(&mut b)?;
         Ok(Volume {
             dims: self.dims,
             affine: self.affine,
-            data: b
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .copied()
-                .map(f32::from_le_bytes)
-                .collect(),
+            data: self.data.frame(i)?,
         })
     }
 
     /// The signal of voxel `v` over time.
     pub fn time_course(&self, v: Voxel) -> std::io::Result<Vec<f32>> {
-        let len = self.dims.len() as u64;
-        let at = self.index(v) as u64;
-        let mut f = self.data.lock().unwrap();
-        let mut out = Vec::with_capacity(self.frames);
-        let mut b = [0u8; 4];
-        for t in 0..self.frames as u64 {
-            f.seek(SeekFrom::Start(4 * (t * len + at)))?;
-            f.read_exact(&mut b)?;
-            out.push(f32::from_le_bytes(b));
-        }
-        Ok(out)
+        Ok(self.data.time_courses(&[v])?.pop().unwrap_or_default())
+    }
+
+    /// The signals of `voxels` over time, `[voxel][frame]`: each frame's
+    /// bricks read once for all of them.
+    pub fn time_courses(&self, voxels: &[Voxel]) -> std::io::Result<Vec<Vec<f32>>> {
+        self.data.time_courses(voxels)
     }
 
     /// Mean of the given frames (empty: the run mean).

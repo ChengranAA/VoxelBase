@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use vb_core::{Affine, BRICK_VOXELS, BrickCoord, BrickGrid, Dims, LabelSource, Volume, Voxel};
+use vb_core::{Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, Dims, LabelSource, Volume, Voxel};
 
 use crate::op::{AuthorId, OpId, StrokeOp};
 
@@ -124,6 +124,53 @@ impl LabelVolume {
             }
         }
         lv
+    }
+
+    /// Build from whole bricks (`BRICK_VOXELS` each, x fastest), as a share
+    /// sends them: no dense copy of the volume on the way. Voxels past the
+    /// edge stay 0; all-zero bricks are not kept. Owned by [`OpId::ORIGIN`].
+    pub fn from_bricks(
+        dims: Dims,
+        affine: Affine,
+        bricks: impl IntoIterator<Item = (BrickCoord, Vec<u16>)>,
+    ) -> Self {
+        let mut lv = Self::new(dims, affine);
+        let s = BRICK_SIZE;
+        for (c, mut labels) in bricks {
+            if labels.len() != BRICK_VOXELS || (0..3).any(|a| c.0[a] >= lv.grid.bricks[a]) {
+                continue;
+            }
+            let o = c.origin();
+            if (0..3).any(|a| o[a] + s > dims.0[a]) {
+                for (k, l) in labels.iter_mut().enumerate() {
+                    let k = k as u32;
+                    let v = [o[0] + k % s, o[1] + (k / s) % s, o[2] + k / (s * s)];
+                    if (0..3).any(|a| v[a] >= dims.0[a]) {
+                        *l = 0;
+                    }
+                }
+            }
+            if labels.iter().all(|&l| l == 0) {
+                continue;
+            }
+            let bi = lv.grid.brick_index(c);
+            lv.bricks[bi] = Some(Brick {
+                labels: labels.into_boxed_slice(),
+                owner: vec![0; BRICK_VOXELS].into_boxed_slice(),
+            });
+        }
+        lv
+    }
+
+    /// Every label value in the volume but 0, read from the kept bricks only.
+    pub fn present(&self) -> BTreeSet<u16> {
+        let mut seen = vec![false; u16::MAX as usize + 1];
+        for b in self.bricks.iter().flatten() {
+            for &l in b.labels.iter() {
+                seen[l as usize] = true;
+            }
+        }
+        (1..=u16::MAX).filter(|&l| seen[l as usize]).collect()
     }
 
     /// Record undo information for ops authored by `author`.
@@ -444,5 +491,9 @@ impl LabelSource for LabelVolume {
             Some(b) => out.copy_from_slice(&b.labels),
             None => out.fill(0),
         }
+    }
+
+    fn known_empty(&self, c: BrickCoord) -> bool {
+        self.bricks[self.grid.brick_index(c)].is_none()
     }
 }

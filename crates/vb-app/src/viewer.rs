@@ -91,6 +91,8 @@ pub struct Viewer {
     pub hover_3d: Option<(f64, f64)>,
     /// Collaborators by author id.
     pub peers: BTreeMap<u32, Peer>,
+    /// Their strokes in progress, shown until each one's op arrives.
+    pub(crate) ink: crate::edit::Ink,
     /// The view last clicked (keyboard focus, highlighted frame).
     pub active_plane: Plane,
     pub(crate) stroke: Option<Stroke>,
@@ -414,6 +416,7 @@ impl Viewer {
             hover: None,
             hover_3d: None,
             peers: BTreeMap::new(),
+            ink: BTreeMap::new(),
             active_plane: Plane::Axial,
             stroke: None,
             conflict_focus: None,
@@ -440,6 +443,22 @@ impl Viewer {
             extent: extent * 1.05,
             step,
         };
+        v.seg.table = table;
+        v.rebuild_palette();
+        v
+    }
+
+    /// As [`with_source`](Self::with_source), the labels already bricked
+    /// (a share's, as they came): no dense copy, no scan of empty bricks.
+    pub fn with_label_volume(
+        image: Arc<dyn IntensitySource>,
+        window: (f32, f32),
+        labels: LabelVolume,
+    ) -> Self {
+        let mut v = Self::with_source(image, window, None);
+        let mut table = vb_seg::LabelTable::rim();
+        table.ensure(labels.present().into_iter().filter(|&l| l <= vb_seg::MAX_LABEL));
+        v.seg = Replica::new(1, labels);
         v.seg.table = table;
         v.rebuild_palette();
         v
@@ -1308,6 +1327,7 @@ impl Viewer {
         Overlay {
             base: &self.seg.labels,
             pending: self.stroke.as_ref().map(|s| &s.pending),
+            ink: &self.ink,
         }
     }
 
@@ -1344,6 +1364,7 @@ impl Viewer {
             let overlay = Overlay {
                 base: &self.seg.labels,
                 pending: self.stroke.as_ref().map(|s| &s.pending),
+                ink: &self.ink,
             };
             f.update(&overlay, &dirty)
         } else {
@@ -1448,6 +1469,7 @@ impl Viewer {
                 let overlay = Overlay {
                     base: &self.seg.labels,
                     pending: self.stroke.as_ref().map(|s| &s.pending),
+                    ink: &self.ink,
                 };
                 f.update(&overlay, &dirty);
                 self.layers = Some(f);
@@ -1513,6 +1535,50 @@ impl Viewer {
     /// An op from a collaborator, numbered `seq` by the server.
     pub fn apply_remote(&mut self, op: &StrokeOp, seq: u64) {
         self.seg.receive_seq(op, seq);
+        // Its stroke as it was drawn is now this op.
+        self.clear_ink(op.id.author);
+    }
+
+    /// Our stroke in progress since the last call, for collaborators: the
+    /// bricks written to meanwhile, each whole (`label + 1` where written,
+    /// 0 elsewhere). None when no stroke is being drawn.
+    pub fn take_ink(&mut self) -> Option<Vec<(BrickCoord, Vec<u16>)>> {
+        self.stroke.as_mut().map(|s| s.pending.take_fresh())
+    }
+
+    /// A collaborator's stroke in progress (bricks as [`take_ink`](Self::take_ink)
+    /// gives them; none: it is over).
+    pub fn peer_ink(&mut self, author: u32, bricks: Vec<(BrickCoord, Vec<u16>)>) {
+        if bricks.is_empty() {
+            self.clear_ink(author);
+            return;
+        }
+        let g = self.seg.labels.grid().bricks;
+        let bricks: Vec<_> = bricks
+            .into_iter()
+            .filter(|(c, b)| b.len() == vb_core::BRICK_VOXELS && (0..3).all(|a| c.0[a] < g[a]))
+            .collect();
+        let coords: Vec<BrickCoord> = bricks.iter().map(|b| b.0).collect();
+        let mine = self.ink.entry(author).or_default();
+        for (c, b) in bricks {
+            {
+                mine.insert(c, b.into_boxed_slice());
+            }
+        }
+        self.mark_dirty(coords);
+    }
+
+    /// Let go of every collaborator's stroke in progress (offline).
+    pub fn drop_ink(&mut self) {
+        for a in self.ink.keys().copied().collect::<Vec<_>>() {
+            self.clear_ink(a);
+        }
+    }
+
+    fn clear_ink(&mut self, author: u32) {
+        if let Some(m) = self.ink.remove(&author) {
+            self.mark_dirty(m.into_keys());
+        }
     }
 
     /// The server stored one of our ops as `seq`.
@@ -1536,6 +1602,7 @@ impl Viewer {
 
     pub fn peer_left(&mut self, author: u32) {
         self.peers.remove(&author);
+        self.clear_ink(author);
     }
 
     /// Committed ops waiting to be sent to collaborators.

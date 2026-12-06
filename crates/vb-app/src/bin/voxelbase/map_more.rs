@@ -747,8 +747,14 @@ impl VoxelBase {
             return;
         };
         self.num_edit = None;
+        self.delete_map(k, cx);
+    }
+
+    /// Delete my map `k`: layers using it go back to HOT, and a toast says
+    /// how many. Returns that number.
+    pub(crate) fn delete_map(&mut self, k: usize, cx: &mut Context<Self>) -> usize {
         let Some(gone) = self.colormaps.remove(k) else {
-            return;
+            return 0;
         };
         let _ = self.colormaps.save(&Colormaps::file());
         let mut hit = 0;
@@ -774,6 +780,7 @@ impl VoxelBase {
         };
         self.show_toast(text, true, cx);
         self.changed(cx);
+        hit
     }
 
     /// Add (`d` > 0, after the chosen stop) or drop the chosen stop.

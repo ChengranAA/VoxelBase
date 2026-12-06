@@ -353,7 +353,7 @@ impl VoxelBase {
                         self.toggle_pin(cmd);
                     } else {
                         self.palette = None;
-                        self.run_cmd(cmd, cx);
+                        self.perform_cmd(cmd, cx);
                     }
                 }
             }
@@ -497,7 +497,7 @@ impl VoxelBase {
                     })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.palette = None;
-                        this.run_cmd(cm.cmd, cx);
+                        this.perform_cmd(cm.cmd, cx);
                     })),
             );
         }
@@ -626,7 +626,7 @@ impl VoxelBase {
                     })
                     .child(ui::mono(name, 10.0))
                     .on_click(
-                        cx.listener(move |this, _: &ClickEvent, _, cx| this.run_cmd(cmd, cx)),
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.perform_cmd(cmd, cx)),
                     ),
             );
         }

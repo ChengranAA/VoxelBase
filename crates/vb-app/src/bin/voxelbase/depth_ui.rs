@@ -475,12 +475,9 @@ impl VoxelBase {
     /// The profile as CSV beside where edits are saved, with its settings
     /// in a JSON of the same name (issue #12); never overwrites.
     fn export_depth_csv(&mut self, cx: &mut Context<Self>) {
-        let Some((region, series)) = self.depth_profiles() else {
+        if self.depth_profiles().is_none() || self.viewer.layer_field().is_none() {
             return;
-        };
-        let Some(params) = self.viewer.layer_field().map(|f| f.params()) else {
-            return;
-        };
+        }
         let dir = self
             .save_path
             .parent()
@@ -505,6 +502,28 @@ impl VoxelBase {
             path = dir.join(format!("{stem}_depth-profile-{k}.csv"));
             k += 1;
         }
+        let result = self.depth_write(&path);
+        match result {
+            Ok(()) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let prefix = self.tr("已导出剖面", "Profile exported");
+                self.show_toast(format!("{prefix} · {name}"), true, cx);
+            }
+            Err(e) => {
+                let prefix = self.tr("无法导出剖面：", "Could not export the profile: ");
+                self.show_toast(format!("{prefix}{e}"), false, cx);
+            }
+        }
+    }
+
+    /// The depth profile at the crosshair as CSV at `path`, its settings
+    /// beside it as JSON.
+    pub(crate) fn depth_write(&self, path: &Path) -> Result<(), String> {
+        let (region, series) = self.depth_profiles().ok_or("no layered grey matter")?;
+        let params = self.viewer.layer_field().map(|f| f.params()).ok_or("layers are off")?;
         let files: Vec<(String, Option<PathBuf>)> = series
             .iter()
             .map(|(name, _)| {
@@ -529,23 +548,11 @@ impl VoxelBase {
             series: files,
         });
         let json = serde_json::to_string_pretty(&settings).unwrap_or_default();
-        let result = std::fs::create_dir_all(&dir)
-            .and_then(|_| std::fs::write(&path, depth::csv(&series)))
-            .and_then(|_| std::fs::write(path.with_extension("json"), json + "\n"));
-        match result {
-            Ok(()) => {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                let prefix = self.tr("已导出剖面", "Profile exported");
-                self.show_toast(format!("{prefix} · {name}"), true, cx);
-            }
-            Err(e) => {
-                let prefix = self.tr("无法导出剖面：", "Could not export the profile: ");
-                self.show_toast(format!("{prefix}{e}"), false, cx);
-            }
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
+        std::fs::write(path, depth::csv(&series)).map_err(|e| e.to_string())?;
+        std::fs::write(path.with_extension("json"), json + "\n").map_err(|e| e.to_string())
     }
 }
 

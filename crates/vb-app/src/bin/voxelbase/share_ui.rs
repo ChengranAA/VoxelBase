@@ -128,10 +128,12 @@ impl VoxelBase {
                 let go = this.update(cx, |this: &mut VoxelBase, cx| {
                     let look = this.my_view_look();
                     let reduced = this.motion.reduced;
+                    let camera = this.camera_3d();
                     let mut changed = this.session.as_mut().is_some_and(|s| {
+                        let away = s.own_3d(camera);
                         s.view_look = look;
                         s.glide = !reduced;
-                        s.pump(&mut this.viewer)
+                        s.pump(&mut this.viewer) | away
                     });
                     // Following: their layout, frame, window… (ShareScope 04 A).
                     if let Some(l) = this.session.as_mut().and_then(|s| s.followed_look.take()) {

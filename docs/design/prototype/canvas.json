@@ -1087,6 +1087,13 @@
       "w": 1440,
       "h": 2300,
       "title": "WhiteBg · 白底的图在 3D 里：00 今天；01 谁是组织（A 自动 + LEVEL 前 ≥ / ≤ 可点）；02 3D 里怎么画（A 白底透明、组织亮、切面原图）；03 两个决定；定稿：1 A、2 A，已实现"
+    },
+    "Ctl.dc.html": {
+      "x": 88400,
+      "y": 18560,
+      "w": 1440,
+      "h": 6850,
+      "title": "Ctl · 从命令行控制正在用的 App：00 例子；01 开关（A 默认关、工作区菜单开）；02 全部命令 274 条 16 组（⌘K 100 条用 do 代号，● 15 条要人点头）；02′ 不漏（G1 一张动作表、G2 编译器查、G3 UI lint 查）；03 输出（A 文本 + --json）；04 改东西（A 直接做、进撤销、只存自己的位置）；05 看得见（A 标题栏点阵记号）；06 App 没开（A 报错）；07 R1–R9；08 六个决定用户 2026-12-06 确认都按 A"
     }
   },
   "createdOnFiles": {
@@ -1351,7 +1358,8 @@
     "I3DRoiMotion.dc.html",
     "I3DParc.dc.html",
     "AtlasBack.dc.html",
-    "WhiteBg.dc.html"
+    "WhiteBg.dc.html",
+    "Ctl.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

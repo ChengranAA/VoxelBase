@@ -238,7 +238,7 @@ fn stores_before_typed_bricks_still_read_and_get_converted_again() {
     // Mark it as written by version 1.
     let p = root.join("zarr.json");
     let meta = std::fs::read_to_string(&p).unwrap();
-    std::fs::write(&p, meta.replace("\"version\": 2", "\"version\": 1")).unwrap();
+    std::fs::write(&p, meta.replace("\"version\": 3", "\"version\": 1")).unwrap();
     let old = BrickStore::open(&root).unwrap();
     assert_eq!(old.version(), 1);
     assert_eq!(old.read_level(0).unwrap().data, vol.data);
@@ -246,5 +246,5 @@ fn stores_before_typed_bricks_still_read_and_get_converted_again() {
     let mut converted = false;
     let again = open_or_convert(&src, Some(&cache), |_| converted = true).unwrap();
     assert!(converted, "a version 1 store is converted again");
-    assert_eq!(again.version(), 2);
+    assert_eq!(again.version(), 3);
 }

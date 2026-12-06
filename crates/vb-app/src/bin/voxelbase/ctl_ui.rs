@@ -1,0 +1,568 @@
+//! `voxelbase ctl` inside the window (board Ctl 01 A, 03 A, R1, R5): the
+//! socket's requests are polled on the window's thread, carried out with
+//! `perform`, and answered once the screen has settled. `watch` streams
+//! what changes; `wait` holds its answer until loading is done; `run`
+//! carries out a file of lines and stops at the first error.
+
+use super::*;
+use crate::clock::Instant;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use vb_app::ctl::{Action, CtlError, Reply, Verb};
+use vb_app::ctl_wire::{Listener, Pending, Response};
+
+/// How often the window looks at the socket.
+const POLL: Duration = Duration::from_millis(15);
+
+pub(crate) struct CtlState {
+    listener: Listener,
+    /// Answers held until the screen settles (one frame, and nothing
+    /// loading).
+    settling: Vec<(mpsc::Sender<Response>, Response)>,
+    /// `wait`: answered when nothing is loading any more.
+    waiting: Vec<mpsc::Sender<Response>>,
+    /// `watch`: every change, one line each.
+    watchers: Vec<mpsc::Sender<Response>>,
+    /// What `watch` compares against.
+    last: Vec<(&'static str, String)>,
+    /// The window's compositor id, for `shot` (learnt at the next frame).
+    pub(crate) window: Option<u32>,
+    /// `shot`: taken once the screen has settled.
+    shots: Vec<(mpsc::Sender<Response>, PathBuf)>,
+    /// The latest commands, newest last (board Ctl 05 A: the title bar's
+    /// glyph opens them).
+    pub(crate) log: VecDeque<(String, Instant)>,
+    /// Since when the 3D pane has been waiting for its first frame.
+    d3_since: Option<std::time::Instant>, // clock: real
+}
+
+impl VoxelBase {
+    /// The workspace menu's switch (board Ctl 01 A): remembered, off by
+    /// default.
+    pub(crate) fn ctl_menu_section(&self, cx: &mut Context<Self>) -> Div {
+        let on = self.preferences.ctl;
+        let option = |app: &Self, cx: &mut Context<Self>, id: &'static str, label: &'static str, selected: bool| {
+            app.menu_control(id, cx)
+                .flex_1()
+                .h(px(30.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(5.0))
+                .child(app.menu_dots(id, 1, selected))
+                .child(div().text_size(px(11.0)).text_color(c(if selected { TEXT } else { TEXT_3 })).child(label))
+        };
+        let switch = div()
+            .flex()
+            // The switch itself stays a person's: `ctl` cannot turn it.
+            .child(option(self, cx, "wm-ctl-on", self.tr("启用", "On"), on).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| this.ctl_set(true, cx), // ctl: ui-only
+            )))
+            .child(option(self, cx, "wm-ctl-off", self.tr("停用", "Off"), !on).on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| this.ctl_set(false, cx), // ctl: ui-only
+            )));
+        let hint = if on {
+            self.tr(
+                "已启用。只有这台电脑上的你能用 voxelbase ctl 控制这个窗口。",
+                "On. Only you, on this computer, can control this window with voxelbase ctl.",
+            )
+        } else {
+            self.tr("已停用。voxelbase --ctl 可只开这一次。", "Off. voxelbase --ctl turns it on for one run.")
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(div().text_size(px(11.0)).text_color(c(TEXT_3)).child(self.tr("允许命令行控制", "Allow command-line control")))
+            .child(switch)
+            .child(div().text_size(px(11.0)).text_color(c(TEXT_3)).child(ui::prose(hint)))
+    }
+
+    /// Turn the switch, remember it, and start or stop listening.
+    pub(crate) fn ctl_set(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.preferences.ctl != on {
+            let mut p = self.preferences;
+            p.ctl = on;
+            self.apply_preferences(p, cx);
+        }
+        if on {
+            self.ctl_start(cx);
+        } else {
+            self.ctl_stop();
+        }
+        cx.notify();
+    }
+
+    /// Start listening (the menu switch, or `--ctl` for this run).
+    pub(crate) fn ctl_start(&mut self, cx: &mut Context<Self>) {
+        if self.ctl.is_some() {
+            return;
+        }
+        let path = vb_app::ctl_wire::socket_path();
+        match Listener::start(path) {
+            Ok(listener) => {
+                self.ctl = Some(CtlState {
+                    listener,
+                    settling: Vec::new(),
+                    waiting: Vec::new(),
+                    watchers: Vec::new(),
+                    last: Vec::new(),
+                    window: None,
+                    shots: Vec::new(),
+                    log: VecDeque::new(),
+                    d3_since: None,
+                });
+                cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
+                    loop {
+                        cx.background_executor().timer(POLL).await;
+                        let alive = this
+                            .update(cx, |this: &mut VoxelBase, cx| {
+                                if this.ctl.is_none() {
+                                    return false;
+                                }
+                                this.ctl_poll(cx);
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !alive {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(e) => {
+                let t = format!("{}{e}", self.tr("命令行控制没能打开：", "Command-line control could not start: "));
+                self.show_toast(t, false, cx);
+            }
+        }
+    }
+
+    /// Stop listening; the socket file goes with it.
+    pub(crate) fn ctl_stop(&mut self) {
+        self.ctl = None;
+    }
+
+    /// Loading or converting, cortical layers being computed, or the 3D
+    /// pane on screen and not drawn yet (at most 15 s): answers wait for
+    /// it (R5).
+    fn ctl_busy(&mut self) -> bool {
+        let d3 = self.viewer.settling_3d() && self.viewer.subjects_shown().is_none() && self.layout().surface.w > 0;
+        let since = self.ctl.as_mut().map(|s| &mut s.d3_since);
+        let d3 = match since {
+            Some(t) if d3 => t.get_or_insert_with(std::time::Instant::now).elapsed().as_secs() < 15, // clock: real
+            Some(t) => {
+                *t = None;
+                false
+            }
+            None => d3,
+        };
+        self.nav.opening.is_some() || d3 || self.viewer.layers_progress().is_some()
+    }
+
+    fn ctl_poll(&mut self, cx: &mut Context<Self>) {
+        let busy = self.ctl_busy();
+        let zh = self.lang_zh();
+        // Answers held from the last tick: a frame has passed since.
+        if !busy && let Some(s) = self.ctl.as_mut() {
+            for (tx, r) in s.settling.drain(..) {
+                let _ = tx.send(r);
+            }
+            for tx in s.waiting.drain(..) {
+                let _ = tx.send(Response::default());
+            }
+            // Shots asked for last tick: the frame since is on screen.
+            let window = s.window;
+            for (tx, path) in std::mem::take(&mut s.shots) {
+                let r = match window.ok_or_else(|| "the window is not on screen yet".to_string()).and_then(|id| screenshot::capture(id, &path)) {
+                    Ok(()) => Response {
+                        code: 0,
+                        text: path.display().to_string(),
+                        json: Some(serde_json::json!({ "file": path })),
+                    },
+                    Err(e) => answer(Err(CtlError::failed(format!("截图没成：{e}"), format!("Screenshot failed: {e}"))), zh),
+                };
+                let _ = tx.send(r);
+            }
+        }
+        // `watch`: what changed since the last tick.
+        if self.ctl.as_ref().is_some_and(|s| !s.watchers.is_empty()) {
+            let now = self.ctl_watched();
+            let s = self.ctl.as_mut().unwrap();
+            let mut lines = Vec::new();
+            for (k, v) in &now {
+                if !s.last.iter().any(|(k2, v2)| k2 == k && v2 == v) {
+                    lines.push((*k, v.clone()));
+                }
+            }
+            if !s.last.is_empty() {
+                for (k, v) in lines {
+                    let r = Response {
+                        code: 0,
+                        text: format!("{k} {v}"),
+                        json: Some(serde_json::json!({ "more": true, "event": k, "value": v })),
+                    };
+                    s.watchers.retain(|tx| tx.send(r.clone()).is_ok());
+                }
+            }
+            s.last = now;
+        }
+        loop {
+            let Some(p) = self.ctl.as_ref().and_then(|s| s.listener.rx.try_recv().ok()) else {
+                break;
+            };
+            self.ctl_one(p, zh, cx);
+        }
+    }
+
+    fn ctl_one(&mut self, p: Pending, zh: bool, cx: &mut Context<Self>) {
+        let Pending { request, reply } = p;
+        let words = if request.words.is_empty() { vec!["help".to_string()] } else { request.words };
+        let a = match Action::parse(&words) {
+            Ok(a) => a.with_base(request.cwd),
+            Err(e) => {
+                let _ = reply.send(answer(Err(e), zh));
+                return;
+            }
+        };
+        if let Some(s) = self.ctl.as_mut() {
+            s.log.push_back((words.join(" "), Instant::now()));
+            while s.log.len() > 20 {
+                s.log.pop_front();
+            }
+        }
+        match a.verb {
+            Verb::Watch => {
+                let first = Response {
+                    code: 0,
+                    text: String::new(),
+                    json: Some(serde_json::json!({ "more": true, "event": "watching" })),
+                };
+                if reply.send(first).is_ok()
+                    && let Some(s) = self.ctl.as_mut()
+                {
+                    s.watchers.push(reply);
+                }
+            }
+            Verb::Wait => {
+                if let Some(s) = self.ctl.as_mut() {
+                    s.waiting.push(reply);
+                }
+            }
+            Verb::Shot => {
+                if a.value("--pane").is_some() || a.value("--size").is_some() || a.flag("--3d") {
+                    let _ = reply.send(answer(Err(CtlError::NotYet(a.verb)), zh));
+                } else {
+                    match a.path(0) {
+                        Ok(path) => {
+                            if let Some(s) = self.ctl.as_mut() {
+                                s.shots.push((reply, path));
+                            }
+                        }
+                        Err(e) => {
+                            let _ = reply.send(answer(Err(e), zh));
+                        }
+                    }
+                }
+            }
+            Verb::Run => {
+                let file = a.path(0).map(|p| p.display().to_string()).unwrap_or_default();
+                let r = self.ctl_run(&file, Some(a.resolve(".")), zh, cx);
+                self.ctl_settle(reply, r);
+            }
+            _ => {
+                let r = if a.verb.spec().consent {
+                    // R8: a person agrees in the app; the card is not built
+                    // yet, so these stay in the app's hands.
+                    Err(CtlError::failed(
+                        "这一步要人在 App 里点头，命令行不能替人做",
+                        "This needs a person to agree in the app; the command line cannot do it for them",
+                    ))
+                } else {
+                    self.perform(a, cx)
+                };
+                self.ctl_settle(reply, answer(r, zh));
+            }
+        }
+        cx.notify();
+    }
+
+    fn ctl_settle(&mut self, tx: mpsc::Sender<Response>, r: Response) {
+        if let Some(s) = self.ctl.as_mut() {
+            s.settling.push((tx, r));
+        }
+    }
+
+    /// `run FILE`: one command a line; stops at the first error.
+    fn ctl_run(&mut self, file: &str, base: Option<PathBuf>, zh: bool, cx: &mut Context<Self>) -> Response {
+        let text = match std::fs::read_to_string(file) {
+            Ok(t) => t,
+            Err(e) => {
+                return answer(Err(CtlError::failed(format!("读不了 {file}：{e}"), format!("Cannot read {file}: {e}"))), zh);
+            }
+        };
+        let mut out = Vec::new();
+        for (n, line) in text.lines().enumerate() {
+            let words = match vb_app::ctl::split_line(line) {
+                Ok(w) if w.is_empty() => continue,
+                Ok(w) => w,
+                Err(e) => return answer(Err(CtlError::Unknown(format!("{file}:{}: {e}", n + 1))), zh),
+            };
+            let r = Action::parse(&words).map(|a| a.with_base(base.clone())).and_then(|a| {
+                if matches!(a.verb, Verb::Run | Verb::Watch | Verb::Wait) || a.verb.spec().consent {
+                    Err(CtlError::Usage(a.verb, "not inside run".into()))
+                } else {
+                    self.perform(a, cx)
+                }
+            });
+            match r {
+                Ok(reply) => {
+                    if !reply.text.is_empty() {
+                        out.push(reply.text);
+                    }
+                }
+                Err(e) => {
+                    let mut r = answer(Err(e), zh);
+                    r.text = format!("{file}:{}: {}", n + 1, r.text);
+                    return r;
+                }
+            }
+        }
+        Response { code: 0, text: out.join("\n"), json: None }
+    }
+
+    /// What `watch` reports when it changes.
+    fn ctl_watched(&self) -> Vec<(&'static str, String)> {
+        let v = &self.viewer;
+        let cross = match v.cursor_voxel() {
+            Some(x) => format!("{} {} {}", x[0], x[1], x[2]),
+            None => "-".into(),
+        };
+        vec![
+            ("file", self.image_path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()),
+            ("crosshair", cross),
+            ("layout", format!("{:?}", self.arrangement).to_lowercase()),
+            ("tool", tool_word(v.edit.tool).into()),
+            ("label", v.edit.label.to_string()),
+            ("layers", v.overlays.len().to_string()),
+            ("unsaved", self.unsaved().to_string()),
+            ("loading", self.nav.opening.is_some().to_string()),
+        ]
+    }
+
+    /// `status`: everything now, as text and JSON.
+    pub(crate) fn ctl_status(&self) -> Reply {
+        let v = &self.viewer;
+        let d = v.image.dims().0;
+        let sp = v.image.spacing();
+        let vox = v.cursor_voxel();
+        let layers: Vec<serde_json::Value> = v
+            .overlays
+            .iter()
+            .enumerate()
+            .map(|(i, l)| serde_json::json!({ "n": i + 1, "name": l.name, "visible": l.visible, "current": i == v.current_overlay }))
+            .collect();
+        let json = serde_json::json!({
+            "file": self.image_path.as_ref().map(|p| p.display().to_string()),
+            "dims": d,
+            "spacing": sp,
+            "crosshair_mm": v.cursor,
+            "crosshair_voxel": vox,
+            "layout": format!("{:?}", self.arrangement).to_lowercase(),
+            "main": format!("{:?}", v.active_plane).to_lowercase(),
+            "zoom": v.zoom,
+            "window": [v.window.0, v.window.1],
+            "tool": tool_word(v.edit.tool),
+            "label": v.edit.label,
+            "radius_mm": v.edit.radius_mm,
+            "erase": v.edit.erase,
+            "layers": layers,
+            "3d": v.surface.shown,
+            "unsaved": self.unsaved(),
+            "loading": self.nav.opening.is_some(),
+            "start_page": self.start,
+        });
+        let mut t = String::new();
+        let file = self.image_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "-".into());
+        t.push_str(&format!("file       {file}\n"));
+        t.push_str(&format!("dims       {} × {} × {}  ({:.2} × {:.2} × {:.2} mm)\n", d[0], d[1], d[2], sp[0], sp[1], sp[2]));
+        t.push_str(&format!("crosshair  {:.1} {:.1} {:.1} mm", v.cursor[0], v.cursor[1], v.cursor[2]));
+        if let Some(x) = vox {
+            t.push_str(&format!("  (voxel {} {} {})", x[0], x[1], x[2]));
+        }
+        t.push('\n');
+        t.push_str(&format!("layout     {}  main {:?}  zoom {:.2}\n", format!("{:?}", self.arrangement).to_lowercase(), v.active_plane, v.zoom));
+        t.push_str(&format!("window     {} {}\n", v.window.0, v.window.1));
+        t.push_str(&format!("tool       {}  label {}  radius {} mm{}\n", tool_word(v.edit.tool), v.edit.label, v.edit.radius_mm, if v.edit.erase { "  erase" } else { "" }));
+        for (i, l) in v.overlays.iter().enumerate() {
+            t.push_str(&format!(
+                "layer {}    {}{}{}\n",
+                i + 1,
+                l.name,
+                if l.visible { "" } else { "  (hidden)" },
+                if i == v.current_overlay { "  ◀" } else { "" }
+            ));
+        }
+        t.push_str(&format!("3d         {}\n", if v.surface.shown { "on" } else { "off" }));
+        t.push_str(&format!("unsaved    {}", if self.unsaved() { "yes" } else { "no" }));
+        Reply { text: t, json: Some(json) }
+    }
+}
+
+impl VoxelBase {
+    /// The crosshair now, as `ctl` answers after moving it.
+    pub(crate) fn ctl_where(&self) -> Reply {
+        let v = &self.viewer;
+        let c = v.cursor;
+        let vox = v.cursor_voxel();
+        let mut text = format!("{:.2} {:.2} {:.2} mm", c[0], c[1], c[2]);
+        if let Some(x) = vox {
+            text.push_str(&format!("  (voxel {} {} {})", x[0], x[1], x[2]));
+        }
+        Reply { text, json: Some(serde_json::json!({ "mm": c, "voxel": vox })) }
+    }
+
+    /// Move the crosshair in voxels; outside the image is refused.
+    pub(crate) fn ctl_move_voxel(&mut self, f: impl FnOnce([i64; 3]) -> [i64; 3]) -> Result<(), CtlError> {
+        let Some(v) = self.viewer.cursor_voxel() else {
+            return Err(CtlError::failed("十字线不在影像里", "The crosshair is outside the image"));
+        };
+        let to = f(v.map(i64::from));
+        let d = self.viewer.image.dims().0;
+        if (0..3).any(|i| to[i] < 0 || to[i] >= i64::from(d[i])) {
+            return Err(CtlError::failed("出了影像的范围", "Outside the image"));
+        }
+        self.viewer.cursor = self.viewer.image.affine().apply(to.map(|x| x as f64));
+        Ok(())
+    }
+
+    /// The voxel axis that pages `plane`'s slices.
+    pub(crate) fn ctl_axis(&self, plane: vb_render::Plane) -> usize {
+        let world = match plane {
+            vb_render::Plane::Sagittal => 0,
+            vb_render::Plane::Coronal => 1,
+            vb_render::Plane::Axial => 2,
+        };
+        let a = self.viewer.image.affine();
+        let o = a.apply([0.0; 3]);
+        (0..3)
+            .max_by(|&i, &j| {
+                let along = |k: usize| {
+                    let mut e = [0.0; 3];
+                    e[k] = 1.0;
+                    (a.apply(e)[world] - o[world]).abs()
+                };
+                along(i).total_cmp(&along(j))
+            })
+            .unwrap_or(2)
+    }
+
+    /// `--pane ax|cor|sag`, or the main view.
+    pub(crate) fn ctl_plane(&self, pane: Option<&str>) -> Result<vb_render::Plane, CtlError> {
+        use vb_render::Plane as P;
+        Ok(match pane {
+            None => self.viewer.active_plane,
+            Some("ax") => P::Axial,
+            Some("cor") => P::Coronal,
+            Some("sag") => P::Sagittal,
+            Some(p) => {
+                return Err(CtlError::failed(format!("没有这一格：{p}（ax、cor、sag）"), format!("No such pane: {p} (ax, cor, sag)")));
+            }
+        })
+    }
+
+    /// Three values from `i` on as a point in mm.
+    pub(crate) fn ctl_point(&self, a: &Action, i: usize) -> Result<[f64; 3], CtlError> {
+        Ok([a.num(i)?, a.num(i + 1)?, a.num(i + 2)?])
+    }
+
+    /// Atlas `N` of `atlas list` (1-based) as its path.
+    pub(crate) fn ctl_atlas(&self, a: &Action, i: usize) -> Result<PathBuf, CtlError> {
+        let n: usize = a.num(i)?;
+        self.regions
+            .checks
+            .get(n.wrapping_sub(1))
+            .map(|c| c.path.clone())
+            .ok_or_else(|| CtlError::failed(format!("没有第 {n} 个图谱（atlas list）"), format!("No atlas {n} (atlas list)")))
+    }
+
+    /// Layer `N` of the words (1-based) as an index.
+    /// What can go on the open image (the LAYERS page's "can go on"):
+    /// its segmentations, then the runs' coverage. No path is coverage.
+    pub(crate) fn ctl_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
+        let mut out: Vec<(String, Option<PathBuf>)> = Vec::new();
+        if let Some(e) = self
+            .nav
+            .ws
+            .as_ref()
+            .and_then(|ws| ws.images.iter().find(|e| Some(&e.path) == self.image_path.as_ref()))
+        {
+            for s in &e.segmentations {
+                out.push((if s.ours { "voxelbase-edited".into() } else { s.label.clone() }, Some(s.path.clone())));
+            }
+            for l in self.nav.seg_extra.get(&e.path).into_iter().flatten() {
+                if !out.iter().any(|o| o.1.as_ref() == Some(l)) {
+                    let name = l.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    out.push((name, Some(l.clone())));
+                }
+            }
+        }
+        if self.coverage_offered() {
+            out.push(("coverage".into(), None));
+        }
+        out
+    }
+
+    pub(crate) fn ctl_layer(&self, a: &Action, i: usize) -> Result<usize, CtlError> {
+        let n: usize = a.num(i)?;
+        if n == 0 || n > self.viewer.overlays.len() {
+            let m = self.viewer.overlays.len();
+            return Err(CtlError::failed(format!("没有第 {n} 层（共 {m} 层）"), format!("No layer {n} (there are {m})")));
+        }
+        Ok(n - 1)
+    }
+
+    /// `value`: the readout line, and each value as JSON.
+    pub(crate) fn ctl_value(&self) -> Reply {
+        let v = &self.viewer;
+        let at = v.cursor;
+        let vox = v.cursor_voxel();
+        let image = vox.map(|x| v.image.value(x));
+        let layers: Vec<serde_json::Value> = v
+            .overlays
+            .iter()
+            .enumerate()
+            .map(|(i, l)| serde_json::json!({ "n": i + 1, "name": l.name, "value": l.value_at(at) }))
+            .collect();
+        let text = self.readout_line().unwrap_or_else(|| match image {
+            Some(x) => format!("{x}"),
+            None => "-".into(),
+        });
+        Reply {
+            text,
+            json: Some(serde_json::json!({ "mm": at, "voxel": vox, "image": image, "layers": layers })),
+        }
+    }
+}
+
+pub(crate) fn tool_word(t: vb_app::Tool) -> &'static str {
+    use vb_app::{BrushKind as B, Tool as T};
+    match t {
+        T::Navigate => "navigate",
+        T::Paint(B::Sphere) => "brush",
+        T::Paint(B::Adaptive) => "adaptive",
+        T::Paint(B::Geodesic) => "geodesic",
+        T::Grow => "grow",
+        T::Shrink => "shrink",
+        T::Fill => "fill",
+        T::Lasso => "lasso",
+    }
+}
+
+fn answer(r: Result<Reply, CtlError>, zh: bool) -> Response {
+    match r {
+        Ok(reply) => Response { code: 0, text: reply.text, json: reply.json },
+        Err(e) => Response { code: e.exit_code(), text: e.text(zh), json: None },
+    }
+}

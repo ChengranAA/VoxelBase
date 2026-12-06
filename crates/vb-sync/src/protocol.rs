@@ -17,7 +17,7 @@ use vb_seg::{OpId, StrokeOp};
 use crate::identity::{DeviceKey, PublicKey};
 
 /// Bump when messages change incompatibly.
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 /// What a person in a room may do (board ShareRoles 03). On a server
 /// without a gate everyone may edit; on a share the sharer gives each
@@ -350,6 +350,9 @@ pub enum ClientMsg {
     },
     /// Where the sender is looking (for those who follow it). Not stored.
     View(ViewWire),
+    /// The sender's stroke in progress (others see it as it is drawn).
+    /// Not stored: the op on release replaces it.
+    Ink(InkWire),
     /// The sharer only: let a knocking device in with `role`, change the
     /// role of one already in, or (`None`) refuse it / send it away.
     Admit {
@@ -414,6 +417,19 @@ pub struct ImageWire {
     /// An item's look as its owner set it (the app's own text; empty: as
     /// it opens).
     pub look: String,
+    /// How the bricks' elements are kept and map to values: the element
+    /// type (`BrickType` as u8: u8, i8, u16, i16, f32), slope, intercept.
+    pub encoding: (u8, f32, f32),
+}
+
+/// A stroke in progress: the bricks it wrote to since the last ink, each
+/// whole (x fastest) as `u16` elements packed as a store packs them
+/// (`vb_store::codec::pack`), an element `label + 1` where the stroke
+/// wrote and 0 where it did not. No bricks: the stroke is over (cancelled,
+/// or its op is on the way).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InkWire {
+    pub bricks: Vec<([u32; 3], Vec<u8>)>,
 }
 
 /// One label brick (x fastest), run-length coded as (label, run).
@@ -513,6 +529,10 @@ pub enum ServerMsg {
         author: u32,
         world: [f64; 3],
     },
+    Ink {
+        author: u32,
+        ink: InkWire,
+    },
     PeerJoined {
         author: u32,
         key: PublicKey,
@@ -533,12 +553,13 @@ pub enum ServerMsg {
     /// Reply to `ClientMsg::Image` (None: this room shares no image).
     Image(Option<Box<ImageWire>>),
     /// One brick of the shared image or of an item (x fastest, zero
-    /// outside it).
+    /// outside it): its raw elements of `ImageWire::encoding`'s type as a
+    /// store packs them (`vb_store::codec::pack`); empty when all zero.
     Brick {
         item: u32,
         level: u32,
         coord: [u32; 3],
-        data: Vec<f32>,
+        data: Vec<u8>,
     },
 }
 
