@@ -123,6 +123,26 @@ pub fn mesh_on_anatomy(meshes: &[MeshLayer], base: &Grid) -> Result<(), String> 
     }
 }
 
+/// The T1 an ffs work folder aligned everything to (`stage09.anat_head`,
+/// the input voxel for voxel), for a layer ffs wrote from stage 10 on:
+/// its final runs and statistics, on the warpmaster grid, which keeps
+/// that T1's world however it was cropped. None outside an ffs folder.
+pub fn ffs_anatomy(layer: &Path) -> Option<(PathBuf, Grid)> {
+    let name = layer.file_name()?.to_str()?;
+    let stage: u32 = name.strip_prefix("stage")?.get(..2)?.parse().ok()?;
+    if stage < 10 {
+        return None;
+    }
+    let anat = layer.parent()?.join("stage09.anat_head.nii.gz");
+    let h = vb_core::nifti::read_header(&anat).ok()?;
+    Some((anat, Grid { dims: h.dims.0, affine: h.affine }))
+}
+
+/// FreeSurfer surfaces with a reconstruction volume, made on `anat`.
+fn mesh_made_on(meshes: &[MeshLayer], anat: &Grid) -> bool {
+    meshes.iter().any(|m| m.placed() && m.reference.is_some()) && mesh_on_anatomy(meshes, anat).is_ok()
+}
+
 /// The space of the surfaces (their files say it, as SpaceCheck reads).
 fn mesh_space(meshes: &[MeshLayer]) -> Space {
     let m = meshes.iter().filter(|m| m.placed()).collect::<Vec<_>>();
@@ -221,7 +241,12 @@ pub fn route(a: &Ask) -> RouteCheck {
         Space::Native(_) => {}
     }
     if let Err(why) = mesh_on_anatomy(a.meshes, &a.base_grid) {
-        return RouteCheck::none(tr("网格不在这张底图上", "surfaces not on this image"), why);
+        // The base is an ffs output: on the T1 the surfaces were made on
+        // when ffs's record of it is (SurfFfs 02 A).
+        let ffs = a.base.and_then(ffs_anatomy).is_some_and(|(_, g)| mesh_made_on(a.meshes, &g));
+        if !ffs {
+            return RouteCheck::none(tr("网格不在这张底图上", "surfaces not on this image"), why);
+        }
     }
     // P1: a template volume, through the anatomy's way to MNI.
     if is_mni(a.layer_space) {
@@ -267,6 +292,16 @@ pub fn route(a: &Ask) -> RouteCheck {
     // P0: on the anatomy itself.
     if on_anatomy(a.layer, &a.layer_grid, &a.base_grid) {
         return RouteCheck::same(false, "", String::new());
+    }
+    // An ffs output: already on the T1 ffs recorded (SurfFfs 01 A).
+    if let Some((anat, g)) = a.layer.and_then(ffs_anatomy)
+        && (g.same_as(&a.base_grid) || mesh_made_on(a.meshes, &g))
+    {
+        return RouteCheck::same(
+            false,
+            "ffs → T1w",
+            format!("{} {}", tr("ffs 已把它配准到", "ffs aligned it to"), anat.display()),
+        );
     }
     // P2: a registration file to the anatomy.
     if let Some(p) = a.layer
@@ -492,15 +527,20 @@ fn find_registration(layer: &Path, grid: &Grid, meshes: &[MeshLayer], base: &Gri
                 Arc::new(move |p| Some(to.apply([p[0] - shift[0], p[1] - shift[1], p[2] - shift[2]]))),
             ));
         }
-        if n.ends_with(".aff12.1D") {
+        // ffs's own matrices (stageNN.…) are already applied to what it
+        // wrote; never read them again.
+        let ffs_own = n.strip_prefix("stage").is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit()));
+        if n.ends_with(".aff12.1D") && !ffs_own {
             let Some(text) = read() else { continue };
-            let Some(m) = text
+            let rows: Vec<Vec<f64>> = text
                 .lines()
                 .filter(|l| !l.trim_start().starts_with('#'))
                 .map(numbers)
-                .find(|v| v.len() >= 12)
-                .and_then(|n| affine12(&n))
-            else {
+                .filter(|v| v.len() >= 12)
+                .collect();
+            // One row a volume is motion, not a registration.
+            let [row] = rows.as_slice() else { continue };
+            let Some(m) = affine12(row) else {
                 continue;
             };
             // AFNI maps base → source (DICOM order): the anatomy as base;
@@ -531,6 +571,24 @@ mod tests {
         let (ras, src, dst) = read_lta(lta).unwrap();
         assert_eq!(ras.apply([0.0; 3]), [5.0, 0.0, 0.0]);
         assert_eq!((src, dst), (Some([64, 64, 30]), Some([256, 256, 256])));
+    }
+
+    #[test]
+    fn ffs_outputs_are_on_the_t1_it_recorded_and_its_matrices_are_not_read() {
+        let dir = std::env::temp_dir().join(format!("vb-ffs-route-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let anat = vb_core::Volume::<f32>::filled(vb_core::Dims([8, 6, 8]), Affine::IDENTITY, 0.0);
+        vb_core::nifti::write_volume(dir.join("stage09.anat_head.nii.gz"), &anat).unwrap();
+        let (_, g) = ffs_anatomy(&dir.join("stage12.stats-ols.task-x.nii.gz")).unwrap();
+        assert_eq!(g.dims, [8, 6, 8]);
+        assert!(ffs_anatomy(&dir.join("stage02.moco.task-x_mean.nii.zst")).is_none());
+        assert!(ffs_anatomy(&dir.join("sub-01_task-x_bold.nii.gz")).is_none());
+        // A motion file (a row a volume) and ffs's own matrix: no way.
+        std::fs::write(dir.join("stage09.anat.aff12.1D"), "1 0 0 5 0 1 0 0 0 0 1 0\n").unwrap();
+        std::fs::write(dir.join("moco.task-x.aff12.1D"), "1 0 0 0 0 1 0 0 0 0 1 0\n1 0 0 1 0 1 0 0 0 0 1 0\n").unwrap();
+        let other = Grid { dims: [2, 2, 2], affine: Affine::IDENTITY };
+        assert!(find_registration(&dir.join("stage12.stats-ols.task-x.nii.gz"), &other, &[], &g).is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

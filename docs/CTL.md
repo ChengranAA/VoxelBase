@@ -3,9 +3,9 @@
 <!-- Generated from crates/vb-app/src/ctl.rs by
      `cargo run -p vb-app --example ctl_doc`; a test compares it. Do not edit. -->
 
-从命令行控制正在用的 VoxelBase（画板 Ctl）。共 302 条命令；● 15 条要人在 App 里点头。
+从命令行控制正在用的 VoxelBase（画板 Ctl）。共 303 条命令；● 15 条要人在 App 里点头。
 
-Control the running VoxelBase from the command line (board Ctl). 302 commands; ● 15 need a person to agree in the app.
+Control the running VoxelBase from the command line (board Ctl). 303 commands; ● 15 need a person to agree in the app.
 
 ## 会话 · Session
 
@@ -129,6 +129,7 @@ Control the running VoxelBase from the command line (board Ctl). 302 commands; �
 | `layer hang N on M [--cut] [--limit]` | 按另一张图切（挂层） | Cut by another image (hang) |  |
 | `layer unhang N` | 取消挂层 | Unhang |  |
 | `layer anyway N` | 不同空间时仍然叠上 | Lay on anyway, across spaces |  |
+| `layer surface on\|off` | 当前层读到表面上（层的 SURFACE 开关） | Read the current layer on the surfaces (its SURFACE switch) |  |
 | `map list` | 色带清单 | Colour maps |  |
 | `map import FILE` | 导入色带 | Import a colour map |  |
 | `map new HEX…` | 新建我的色带：从低到高的颜色 | New colour map of mine: its colours, low to high |  |

@@ -133,8 +133,9 @@ impl VoxelBase {
             let eye = eye_dot(SharedId("surface-projected-eye".into()), true, false).on_click(
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    this.on_surface = false;
-                    cx.notify();
+                    if let Ok(a) = vb_app::ctl::Action::parse(&["layer", "surface", "off"]) {
+                        this.perform_ui(a, cx);
+                    }
                 }),
             );
             let kind: SharedString = if words.is_empty() { "stat".into() } else { words.into() };

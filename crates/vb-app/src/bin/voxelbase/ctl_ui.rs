@@ -719,7 +719,7 @@ impl VoxelBase {
                 None => String::new(),
             };
             t.push_str(&format!(
-                "layer {}    {}  {}  ≥ {}{p} {}  {:.0}%{}{}\n",
+                "layer {}    {}  {}  ≥ {}{p} {}  {:.0}%{}{}{}\n",
                 i + 1,
                 l.name,
                 stat_word(l.cutter()),
@@ -727,7 +727,16 @@ impl VoxelBase {
                 format!("{:?}", st.sign).to_lowercase(),
                 st.opacity * 100.0,
                 if l.visible { "" } else { "  (hidden)" },
-                if i == v.current_overlay { "  ◀" } else { "" }
+                if i == v.current_overlay { "  ◀" } else { "" },
+                // Read on the surfaces: by which way, or why not.
+                match (&self.surface_route, i == v.current_overlay && self.on_surface) {
+                    (Some(r), true) => format!(
+                        "  surface {}{}",
+                        if r.route.is_some() { "" } else { "✕ " },
+                        if r.words.is_empty() { "same" } else { r.words.as_str() }
+                    ),
+                    _ => String::new(),
+                }
             ));
         }
         t.push_str(&format!("3d         {}\n", if v.surface.shown { "on" } else { "off" }));

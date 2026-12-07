@@ -180,6 +180,7 @@ verbs! {
         LayerHangOn = "layer hang N on M [--cut] [--limit]", "按另一张图切（挂层）", "Cut by another image (hang)";
         LayerUnhang = "layer unhang N", "取消挂层", "Unhang";
         LayerAnyway = "layer anyway N", "不同空间时仍然叠上", "Lay on anyway, across spaces";
+        LayerSurface = "layer surface on|off", "当前层读到表面上（层的 SURFACE 开关）", "Read the current layer on the surfaces (its SURFACE switch)";
         MapList = "map list", "色带清单", "Colour maps";
         MapImport = "map import FILE", "导入色带", "Import a colour map";
         MapNew = "map new HEX…", "新建我的色带：从低到高的颜色", "New colour map of mine: its colours, low to high";

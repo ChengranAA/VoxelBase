@@ -8,7 +8,7 @@ voxelbase/compute_tools_ui.rs 16
 voxelbase/compute_ui.rs 38
 voxelbase/corr_ui.rs 4
 voxelbase/cortex_ui.rs 3
-voxelbase/depth_ui.rs 6
+voxelbase/depth_ui.rs 5
 voxelbase/desk.rs 11
 voxelbase/devices_ui.rs 6
 voxelbase/dot_preview.rs 2
@@ -31,7 +31,7 @@ voxelbase/scope_ui.rs 4
 voxelbase/share_ui.rs 26
 voxelbase/start.rs 5
 voxelbase/subjects_ui.rs 2
-voxelbase/surface_ui.rs 8
+voxelbase/surface_ui.rs 7
 voxelbase/swap.rs 1
 voxelbase/thresh_more.rs 11
 voxelbase/thresh_ui.rs 5

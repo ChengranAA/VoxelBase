@@ -245,10 +245,12 @@ impl VoxelBase {
                         .child(key("surface"))
                         .child(
                             ui::probe_button(ui::switch("surface-on", on), "surface-on")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     cx.stop_propagation();
-                                    this.on_surface = !this.on_surface;
-                                    cx.notify();
+                                    let to = if on { "off" } else { "on" };
+                                    if let Ok(a) = vb_app::ctl::Action::parse(&["layer", "surface", to]) {
+                                        this.perform_ui(a, cx);
+                                    }
                                 })),
                         )
                         .child(div().flex_1())

@@ -1941,6 +1941,16 @@ impl VoxelBase {
                 self.pull_out(k, cx);
                 Ok(Reply::none())
             }
+            Verb::LayerSurface => {
+                self.on_surface = match a.arg(0)? {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(CtlError::failed("写 on 或 off", "Say on or off")),
+                };
+                self.dirty = true;
+                cx.notify();
+                Ok(Reply::none())
+            }
             Verb::LayerAnyway => {
                 let k = self.ctl_layer(&a, 0)?;
                 let Some(path) = self.viewer.overlays[k].path.clone() else {
