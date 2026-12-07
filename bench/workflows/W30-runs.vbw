@@ -1,0 +1,32 @@
+# W30 Going through a subject's runs: next image from run-01 reaches run-02
+# (it used to stop on run-01's events.tsv, failing there on every press),
+# and the crosshair stays on the same place in scanner space, so the same
+# voxel's trace can be compared run by run (it used to jump back to the
+# middle). Data: tools/real-data/fetch_more.sh.
+title 逐个 run / Run by run
+needs $TARGET/real-more/ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-03_bold.nii.gz
+
+## run-01
+open $TARGET/real-more/ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
+crosshair 0 0 0
+trace
+expect voxel.0 = 31
+expect percent.len = 4
+header
+expect fields.scan ~ TR 2.0 S
+
+## run-02, the same place
+image next
+status
+expect file ~ run-02_bold
+trace
+expect voxel.0 = 31
+expect voxel.2 = 27
+
+## run-03, and back
+image next
+status
+expect file ~ run-03_bold
+image prev
+status
+expect file ~ run-02_bold

@@ -80,6 +80,48 @@ impl Table {
 /// `color.chart.categorical`); conditions beyond four share the last.
 pub const CONDITION_COLORS: [u32; 4] = [0x4492F6, 0xEE5C3B, 0x17AC77, 0xB46AEA];
 
+/// Condition names as a legend shows them: a part every name shares,
+/// cut at `_`, `-` or `.` (`pumps_demean`, `cash_demean` → `pumps`,
+/// `cash`), says nothing about which is which and takes the room the
+/// telling part needs. The whole name stays in the tip. One name, or
+/// names that would come out empty or alike, stay whole.
+pub fn short_names(names: &[String]) -> Vec<String> {
+    if names.len() < 2 {
+        return names.to_vec();
+    }
+    let sep = |c: char| matches!(c, '_' | '-' | '.');
+    // The longest shared ending that starts at a separator.
+    let first = &names[0];
+    let mut tail = 0;
+    for (i, ch) in first.char_indices().rev() {
+        if !sep(ch) {
+            continue;
+        }
+        let end = &first[i..];
+        if names.iter().all(|n| n.len() > end.len() && n.ends_with(end)) {
+            tail = end.len();
+        } else {
+            break;
+        }
+    }
+    // The longest shared beginning that ends at a separator.
+    let mut head = 0;
+    for (i, ch) in first.char_indices() {
+        if !sep(ch) {
+            continue;
+        }
+        let start = &first[..=i];
+        if names.iter().all(|n| n.len() > start.len() + tail && n.starts_with(start)) {
+            head = start.len();
+        } else {
+            break;
+        }
+    }
+    let short: Vec<String> = names.iter().map(|n| n[head..n.len() - tail].to_string()).collect();
+    let alike = short.iter().enumerate().any(|(i, a)| a.is_empty() || short[..i].contains(a));
+    if alike { names.to_vec() } else { short }
+}
+
 /// What the timeline shows of a run's tables, per frame.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RunTables {
@@ -595,6 +637,18 @@ pub fn is_run_table(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legend_names_lose_what_they_share() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(short_names(&v(&["pumps_demean", "explode_demean", "cash_demean", "control_pumps_demean"])), v(&["pumps", "explode", "cash", "control_pumps"]));
+        assert_eq!(short_names(&v(&["cond-left_hand", "cond-right_hand"])), v(&["left", "right"]));
+        // Nothing shared at a separator, one name, or names that would come out alike: whole.
+        assert_eq!(short_names(&v(&["faces", "houses"])), v(&["faces", "houses"]));
+        assert_eq!(short_names(&v(&["go_demean"])), v(&["go_demean"]));
+        assert_eq!(short_names(&v(&["a_x", "a_x_y"])), v(&["x", "x_y"]));
+        assert_eq!(short_names(&v(&["run_1", "run_1"])), v(&["run_1", "run_1"]));
+    }
 
     #[test]
     fn events_and_confounds_read() {

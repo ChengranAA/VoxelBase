@@ -36,14 +36,21 @@ pub(super) fn window_id(_: &gpui::Window) -> Result<u32, String> {
 
 #[cfg(target_os = "macos")]
 pub(super) fn capture(id: u32, path: &Path) -> Result<(), String> {
+    capture_at(id, path, false)
+}
+
+/// The window as the compositor holds it: in logical pixels, or (`device`)
+/// in the display's own pixels, for comparing pixel for pixel.
+#[cfg(target_os = "macos")]
+pub(super) fn capture_at(id: u32, path: &Path, device: bool) -> Result<(), String> {
     use core_graphics::{
         base::{kCGBitmapByteOrder32Big, kCGImageAlphaNoneSkipLast},
         color_space::CGColorSpace,
         context::CGContext,
         geometry::{CGPoint, CGRect, CGSize},
         window::{
-            create_image, kCGWindowImageBoundsIgnoreFraming, kCGWindowImageNominalResolution,
-            kCGWindowListOptionIncludingWindow,
+            create_image, kCGWindowImageBestResolution, kCGWindowImageBoundsIgnoreFraming,
+            kCGWindowImageNominalResolution, kCGWindowListOptionIncludingWindow,
         },
     };
     unsafe extern "C" {
@@ -55,7 +62,8 @@ pub(super) fn capture(id: u32, path: &Path) -> Result<(), String> {
         unsafe { CGRectNull },
         kCGWindowListOptionIncludingWindow,
         id,
-        kCGWindowImageBoundsIgnoreFraming | kCGWindowImageNominalResolution,
+        kCGWindowImageBoundsIgnoreFraming
+            | if device { kCGWindowImageBestResolution } else { kCGWindowImageNominalResolution },
     )
     .ok_or("could not capture the VoxelBase start window")?;
     let (w, h) = (image.width(), image.height());
@@ -68,7 +76,9 @@ pub(super) fn capture(id: u32, path: &Path) -> Result<(), String> {
         h,
         8,
         w * 4,
-        &CGColorSpace::create_device_rgb(),
+        // In sRGB, as the app paints: the pixels come back as painted.
+        &CGColorSpace::create_with_name(unsafe { core_graphics::color_space::kCGColorSpaceSRGB })
+            .unwrap_or_else(CGColorSpace::create_device_rgb),
         kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big,
     );
     context.draw_image(
@@ -86,6 +96,12 @@ pub(super) fn capture(id: u32, path: &Path) -> Result<(), String> {
     }
     .save_png(path)
     .map_err(|e| e.to_string())
+}
+
+/// X11 windows are captured in device pixels either way.
+#[cfg(not(target_os = "macos"))]
+pub(super) fn capture_at(id: u32, path: &Path, _device: bool) -> Result<(), String> {
+    capture(id, path)
 }
 
 #[cfg(target_os = "linux")]
@@ -107,4 +123,84 @@ pub(super) fn capture(id: u32, path: &Path) -> Result<(), String> {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn capture(_: u32, _: &Path) -> Result<(), String> {
     Err("start-screen screenshots are supported on macOS and X11".into())
+}
+
+/// A background window kept uncovered yet out of sight: on top,
+/// click-through, in sRGB, and moved off the screen's right edge but for
+/// one column of pixels. macOS stops drawing a window once it is wholly covered or off
+/// screen, and its shots would show an old frame.
+#[cfg(target_os = "macos")]
+pub(super) fn unseen(native: usize) {
+    use objc2::encode::{Encode, Encoding};
+    use objc2::{msg_send, runtime::AnyObject};
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Point {
+        x: f64,
+        y: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        origin: Point,
+        size: Point,
+    }
+    unsafe impl Encode for Point {
+        const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+    }
+    unsafe impl Encode for Rect {
+        const ENCODING: Encoding = Encoding::Struct(
+            "CGRect",
+            &[Point::ENCODING, Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING])],
+        );
+    }
+    // The NSWindow lives as long as the gpui window the caller just reached.
+    let native = unsafe { &*(native as *const AnyObject) };
+    let screen: Option<&AnyObject> = unsafe { msg_send![native, screen] };
+    let Some(screen) = screen else {
+        return;
+    };
+    let frame: Rect = unsafe { msg_send![screen, frame] };
+    let edge = Point {
+        x: frame.origin.x + frame.size.x - 1.0,
+        y: frame.origin.y,
+    };
+    unsafe {
+        // Kept in sRGB, as the app paints, so shots read back the very
+        // pixels painted (not rounded through the display's colour space).
+        if let Some(class) = objc2::runtime::AnyClass::get(c"NSColorSpace") {
+            let srgb: *mut AnyObject = msg_send![class, sRGBColorSpace];
+            if !srgb.is_null() {
+                let _: () = msg_send![native, setColorSpace: srgb];
+            }
+        }
+        let _: () = msg_send![native, setIgnoresMouseEvents: true];
+        // NSFloatingWindowLevel.
+        let _: () = msg_send![native, setLevel: 3isize];
+        let _: () = msg_send![native, setFrameOrigin: edge];
+        let _: () = msg_send![native, orderFrontRegardless];
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn unseen(_: usize) {}
+
+/// The window's NSWindow, for `unseen`: moved outside any update of the
+/// app, since gpui answers the move.
+#[cfg(target_os = "macos")]
+pub(super) fn native(window: &gpui::Window) -> Option<usize> {
+    use objc2::{msg_send, runtime::AnyObject};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return None;
+    };
+    let view = handle.ns_view.cast::<AnyObject>();
+    let native: Option<&AnyObject> = unsafe { msg_send![view.as_ref(), window] };
+    native.map(|n| n as *const AnyObject as usize)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn native(_: &gpui::Window) -> Option<usize> {
+    None
 }

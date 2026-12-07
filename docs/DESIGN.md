@@ -190,9 +190,9 @@ StrokeOp {
 - **无显示器 CI**：Linux 上用 Mesa lavapipe（软件 Vulkan）运行
 - 失败时把 actual / expected / diff 三张图写到 `target/visual-diff/`
 - 有意修改后用 `UPDATE_GOLDEN=1` 重新生成
-- **端到端 GUI 测试**（`VB_GUI_TEST=1`）：在 Xvfb 下启动真正的 GPUI 窗口，用 xdotool 发送点击、滚轮、按键，每步截取窗口，要求三个切片区域与 `Viewer` 离线渲染逐像素一致（同样的容差），信息面板必须有文字
+- **端到端 GUI 测试**（`VB_GUI_TEST=1`）：启动真正的 GPUI 窗口（后台窗口，见 §14.8 的“驱动方式”），用 `voxelbase ctl input …` 发送点击、滚轮、按键，每步 `shot --device` 截取窗口，要求三个切片区域与 `Viewer` 离线渲染逐像素一致（同样的容差），信息面板必须有文字
 - 交互逻辑全部在 `vb_app::Viewer` 里（输入为设备像素），GPUI 只做显示和事件转发，所以逻辑可以单元测试
-- 已知：Xvfb 下（无窗口管理器）GPUI 的第一帧要等到第一个输入事件才呈现，测试启动后先把鼠标移到信息面板上
+- 测试开局先 `3d on`：模型按四格（三切片加 3D）排版，App 默认关 3D
 
 ## 11. 界面编辑模型（已实现）
 
@@ -534,7 +534,9 @@ StrokeOp {
 - 长度：名字不按字数截、不用 “…”（`docs/design/names.md` N1、N2）：放不下的一行名字末尾淡出进底色（`ui::long_name` / `ui::faded` / `ui::cut`；淡出条 `ui::name_fade` 在画的时候量名字，放不下才画），全名在悬停提示（`ui::NameTip`）；屏幕上写什么由 `vb_app::names`（`short`、`seg`）决定。快捷环用短英文名（`QuickAction::english`）。
 - 换行：GPUI 在任何汉字前都可能断行，"，"会跑到行首。正文段落用 `ui::prose`：按 `i18n::chunks` 切成不可断的小块再排，中文标点不在行首、左括号不在行尾；不换行空格（U+00A0）把"(B / A / G …)"这样的组合绑在一起。
 
-**运行**：`VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint`（需要 Xvfb 和 xdotool，约 1 分钟）。规则本身另有不需要窗口的单元测试。
+**运行**：`VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint`，或 `tools/ui-lint/run.sh`。规则本身另有不需要窗口的单元测试。
+
+**驱动方式**（2026-12-07 起，替换 Docker/Xvfb/xdotool）：App 以 `--ctl` 和 `VOXELBASE_BACKGROUND=1` 启动，输入走 `voxelbase ctl input move|click|down|up|wheel|key|type` 和 `window size`，画面读探针和 `shot`。macOS 上后台窗口放在屏幕右边缘外、只留一列像素在屏内，置顶、点击穿透、sRGB：系统只给没被完全遮住的窗口画新帧，这样既不挡人，截图也是当前帧。Linux 真机上同一套（X11 会话；截图用 ImageMagick `import`）。
 
 **第二轮（用户发现分层进度条溢出后补的规则）找出并修复的问题**
 - 分层计算中，进度条（24 个 6px 点）加百分比比卡片宽，"62%" 超出卡片和窗口。改为 18 个 5px 点，百分比靠右。
@@ -575,7 +577,7 @@ StrokeOp {
 
 **测试**
 - `views_land_on_whole_pixels_at_every_scale`（无窗口）：7 种缩放比例 × 数百种窗口尺寸 × 导航器/时间轴/标题栏组合，每个视图矩形都在整数像素上。
-- `the_screen_shows_the_render_exactly`（Xvfb，用 `GPUI_X11_SCALE_FACTOR` 模拟 1、1.5、2 倍屏）：窗口截图里每个视图逐像素等于 CPU 参考渲染，零容差；包括静止和 4 档放大。只排除视图底部圆角和放大时的小地图。
+- `the_screen_shows_the_render_exactly`（真窗口经 ctl；X11 上用 `GPUI_X11_SCALE_FACTOR` 模拟 1、1.5、2 倍屏，macOS 用屏幕本身的倍数）：窗口截图（设备像素）里每个视图逐像素等于 CPU 参考渲染，零容差（macOS 允许 1 级：Apple GPU 对混合的十字线取整差 1）；包括静止和 4 档放大。只排除视图底部圆角和放大时的小地图。
 - `every_voxel_is_the_same_clean_square`：旋转 12° 的棋盘格体积，在 8 档放大下渲染三个视图。每行、每列的色块长度都等于整数 k，每一行的色块边界位置都相同（无锯齿）。撤掉修复时这个测试会失败。
 - 原有 GUI 测试从"每通道差 2、允许 0.2% 像素不同"收紧为零容差，只排除圆角和小地图。斜切视图里只允许采样点离体素分界线 1/1000 体素以内的像素不同。
 - 收紧容差后找出两个被原来的宽松容差掩盖的测试错误：冲突测试的模型残留了一个悬停位置；快捷环测试在并行运行时点得太早。
@@ -641,7 +643,7 @@ StrokeOp {
 - `VOXELBASE_CLOCK=manual` 加 `VOXELBASE_CLOCK_STEP=<文件>`：测试往文件里追加 `<n> <秒>`，外壳把手动时钟推进这么多秒并重画，探针里写 `clock\t<n>` 和本帧的动画值（`anim\t元素\to=… dx=… dy=…`：Stage 的各块、wordmark、折叠、文件侧栏、页签）。
 - `ui_lint::motion_traces`：进入工作区、文件侧栏开 / 合、切页签、折叠 / 展开 / 中途反向，以及起始页波纹、字标悬停、ARRIVE、点阵与菜单悬停、储备区触碰、新文件行、小窗口等待（只在播放时写探针，`anim\tarrive p=…` 等），每 1/16 拍一帧；循环卡用 `loop_period` 量两次回绕的间隔；已知不合规列在 `KNOWN_TRACE`（motion.md §5）；`a_note_for_me_plays_notice` 用进程内 `vb_sync::ServerHandle` 和第二个客户端测 NOTICE；检查 M2（实测时长等于卡片）和 M5（相邻两帧不跳），轨迹存成 `crates/vb-app/tests/motion/*.trace`（`UPDATE_GOLDEN=1` 重写）。
 - 胶片：`cargo run -p vb-app --bin motion-sheet -- <场景>` 把轨迹画成点阵 PNG（每个值一行、每 1/16 拍一列，上一帧的位置淡显，跳变标红点）。只给人看，不参与判定。
-- macOS 上用 `tools/ui-lint/run.sh` 在 Docker 里跑 Xvfb 套件。
+- macOS 和 Linux 上都直接用 `tools/ui-lint/run.sh`（本机窗口，经 ctl 驱动）。
 
 ## 14.16 时间抽屉（2026-12-01，`vb_app::timecourse`、外壳 `drawer.rs`）
 

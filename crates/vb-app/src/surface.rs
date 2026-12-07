@@ -988,6 +988,7 @@ impl Viewer {
             _ => {}
         }
         self.surface.drag = Some(((x, y), (x, y), false));
+        self.drag_scale = layout.scale.max(1e-6);
         self.surface.drag_alt = mods.alt && grip == Grip::Turn;
         self.surface.drag_rect = layout.surface;
         true
@@ -1134,7 +1135,7 @@ impl Viewer {
     /// Pointer moved with a button held. Returns whether the view changed.
     pub(crate) fn surface_drag(&mut self, x: f64, y: f64) -> Option<bool> {
         let (start, last, moved) = self.surface.drag?;
-        let moved = moved || (x - start.0).hypot(y - start.1) > 3.0;
+        let moved = moved || (x - start.0).hypot(y - start.1) > 3.0 * self.drag_scale;
         self.surface.drag = Some((start, (x, y), moved));
         if moved {
             let (dx, dy) = (x - last.0, y - last.1);
@@ -1144,13 +1145,14 @@ impl Viewer {
                 // About the crosshair: it stays where it is on screen.
                 Grip::Turn => {
                     let pivot = self.cursor;
-                    self.surface.camera.orbit_about(pivot, dx, dy);
+                    let k = self.drag_scale;
+                    self.surface.camera.orbit_about(pivot, dx / k, dy / k);
                 }
                 Grip::Pan => {
                     let r = self.surface.drag_rect;
                     self.surface.camera.pan(dx, dy, r.w, r.h);
                 }
-                Grip::Tilt => self.tilt_knife(dx, dy),
+                Grip::Tilt => self.tilt_knife(dx / self.drag_scale, dy / self.drag_scale),
                 Grip::Push => {
                     let r = self.surface.drag_rect;
                     self.push_knife(r, dx, dy);

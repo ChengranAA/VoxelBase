@@ -44,12 +44,102 @@ pub(crate) struct CtlState {
     /// The window's compositor id, for `shot` (learnt at the next frame).
     pub(crate) window: Option<u32>,
     /// `shot`: taken once the screen has settled.
-    shots: Vec<(mpsc::Sender<Response>, PathBuf)>,
+    /// Shots asked for, and whether in device pixels (`--device`).
+    shots: Vec<(mpsc::Sender<Response>, PathBuf, bool)>,
     /// The latest commands, newest last (board Ctl 05 A: the title bar's
     /// glyph opens them).
     pub(crate) log: VecDeque<(String, Instant)>,
     /// Since when the 3D pane has been waiting for its first frame.
     d3_since: Option<std::time::Instant>, // clock: real
+    /// The window, for `input` and `window size` (learnt at the next frame).
+    pub(crate) handle: Option<gpui::AnyWindowHandle>,
+    /// The window's size at the last frame (logical pixels) and its scale.
+    pub(crate) size: (f32, f32, f32),
+    /// `input …`: events for the window, sent between ticks.
+    pub(crate) inputs: Vec<InputOp>,
+    /// A background window's NSWindow, still to be moved out of sight
+    /// (`screenshot::unseen`).
+    pub(crate) unseen: Option<usize>,
+    /// `run FILE`: scripts being carried out, the first one line by line.
+    scripts: VecDeque<Script>,
+}
+
+/// A `run FILE` being carried out: one line a tick, each once the screen
+/// has settled from the one before (an `open` finished loading), as if
+/// typed one after another. It used to run every line at once, so lines
+/// after an `open` met the image before it (a note landed there and was
+/// lost with it).
+struct Script {
+    tx: mpsc::Sender<Response>,
+    file: String,
+    lines: Vec<String>,
+    next: usize,
+    base: Option<PathBuf>,
+    zh: bool,
+    out: Vec<String>,
+    /// The line that ran last and the toast serial before it: a red toast
+    /// since is that line not happening (an open that failed).
+    last: Option<(usize, u64)>,
+    /// A `shot` line waiting for its picture.
+    shot: Option<(usize, mpsc::Receiver<Response>)>,
+}
+
+/// One `input` command: what reaches the window as if from the mouse or
+/// keyboard (the platform's own events, sent straight to this window: no
+/// system permission, no other application touched).
+pub(crate) enum InputOp {
+    Event(gpui::PlatformInput),
+    /// A key, then its text into the focused field when nothing took it.
+    Key(gpui::Keystroke),
+    Type(String),
+    Size(f32, f32),
+}
+
+/// `--mods shift+ctrl+alt+cmd`.
+pub(crate) fn input_mods(a: &Action) -> gpui::Modifiers {
+    let mut m = gpui::Modifiers::default();
+    for w in a.value("--mods").unwrap_or("").split(['+', '-', ',']) {
+        match w.trim().to_ascii_lowercase().as_str() {
+            "shift" => m.shift = true,
+            "ctrl" | "control" => m.control = true,
+            "alt" | "option" => m.alt = true,
+            "cmd" | "super" | "meta" | "platform" => m.platform = true,
+            _ => {}
+        }
+    }
+    m
+}
+
+/// `ctrl-shift-z`, `escape`, `a`, `shift-a`: a keystroke and the text it
+/// types (none with ctrl, alt or cmd).
+pub(crate) fn keystroke(text: &str) -> Result<gpui::Keystroke, CtlError> {
+    let parts: Vec<&str> = text.split('-').collect();
+    let (key, mods) = match parts.split_last() {
+        Some((k, m)) if !k.is_empty() => (k.to_string(), m),
+        // `ctrl--`: the minus key.
+        _ => ("-".to_string(), &parts[..parts.len().saturating_sub(2)]),
+    };
+    let mut m = gpui::Modifiers::default();
+    for w in mods {
+        match w.to_ascii_lowercase().as_str() {
+            "shift" => m.shift = true,
+            "ctrl" | "control" => m.control = true,
+            "alt" | "option" => m.alt = true,
+            "cmd" | "super" | "meta" | "platform" => m.platform = true,
+            "fn" => m.function = true,
+            other => {
+                return Err(CtlError::failed(format!("不认识的修饰键：{other}"), format!("Unknown modifier: {other}")));
+            }
+        }
+    }
+    let key = key.to_ascii_lowercase();
+    let typed = !(m.control || m.alt || m.platform);
+    let key_char = match key.as_str() {
+        "space" if typed => Some(" ".to_string()),
+        k if typed && k.chars().count() == 1 => Some(if m.shift { k.to_uppercase() } else { k.to_string() }),
+        _ => None,
+    };
+    Ok(gpui::Keystroke { modifiers: m, key, key_char })
 }
 
 impl VoxelBase {
@@ -127,6 +217,11 @@ impl VoxelBase {
                     shots: Vec::new(),
                     log: VecDeque::new(),
                     d3_since: None,
+                    handle: None,
+                    size: (0.0, 0.0, 1.0),
+                    inputs: Vec::new(),
+                    unseen: None,
+                    scripts: VecDeque::new(),
                 });
                 cx.spawn(async move |this: gpui::WeakEntity<VoxelBase>, cx| {
                     loop {
@@ -142,6 +237,49 @@ impl VoxelBase {
                             .unwrap_or(false);
                         if !alive {
                             break;
+                        }
+                        // `input …` asked this tick: to the window, outside
+                        // the view's own update.
+                        let (handle, ops, unseen) = this
+                            .update(cx, |this: &mut VoxelBase, _| {
+                                let s = this.ctl.as_mut().unwrap();
+                                (s.handle, std::mem::take(&mut s.inputs), s.unseen.take())
+                            })
+                            .unwrap_or((None, Vec::new(), None));
+                        if let Some(native) = unseen {
+                            screenshot::unseen(native);
+                        }
+                        if let Some(handle) = handle {
+                            for op in ops {
+                                let entity = this.clone();
+                                let _ = cx.update_window(handle, move |_, window, cx| {
+                                    let type_text = |text: &str, window: &mut Window, cx: &mut App| {
+                                        let _ = entity.update(cx, |v: &mut VoxelBase, cx| {
+                                            gpui::EntityInputHandler::replace_text_in_range(v, None, text, window, cx);
+                                        });
+                                    };
+                                    match op {
+                                        InputOp::Event(e) => {
+                                            window.dispatch_event(e, cx);
+                                        }
+                                        InputOp::Key(k) => {
+                                            let text = k.key_char.clone();
+                                            let down = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke: k.clone(), is_held: false, prefer_character_input: false });
+                                            let r = window.dispatch_event(down, cx);
+                                            // As the platform does: text only when no binding or handler took the key.
+                                            if r.propagate && !r.default_prevented
+                                                && let Some(t) = text
+                                            {
+                                                type_text(&t, window, cx);
+                                            }
+                                            window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: k }), cx);
+                                        }
+                                        InputOp::Type(t) => type_text(&t, window, cx),
+                                        InputOp::Size(w, h) => window.resize(gpui::size(px(w), px(h))),
+                                    }
+                                    window.refresh();
+                                });
+                            }
                         }
                     }
                 })
@@ -188,7 +326,8 @@ impl VoxelBase {
         // Atlases being looked for or read (`atlas put-back`, a name table):
         // `region` asked next must see them.
         let atlases = self.regions.scanning || !self.regions.pending.is_empty();
-        self.nav.opening.is_some() || self.nav.exporting.is_some() || d3 || self.viewer.layers_progress().is_some() || header || drawer || glide || grid || atlases
+        let inputs = self.ctl.as_ref().is_some_and(|s| !s.inputs.is_empty());
+        self.nav.opening.is_some() || self.nav.exporting.is_some() || d3 || self.viewer.layers_progress().is_some() || header || drawer || glide || grid || atlases || inputs
     }
 
     fn ctl_poll(&mut self, cx: &mut Context<Self>) {
@@ -252,8 +391,8 @@ impl VoxelBase {
             }
             // Shots asked for last tick: the frame since is on screen.
             let window = s.window;
-            for (tx, path) in std::mem::take(&mut s.shots) {
-                let r = match window.ok_or_else(|| "the window is not on screen yet".to_string()).and_then(|id| screenshot::capture(id, &path)) {
+            for (tx, path, device) in std::mem::take(&mut s.shots) {
+                let r = match window.ok_or_else(|| "the window is not on screen yet".to_string()).and_then(|id| screenshot::capture_at(id, &path, device)) {
                     Ok(()) => Response {
                         code: 0,
                         text: path.display().to_string(),
@@ -263,6 +402,9 @@ impl VoxelBase {
                 };
                 let _ = tx.send(r);
             }
+        }
+        if !busy {
+            self.ctl_script_step(cx);
         }
         // `watch`: what changed since the last tick.
         if self.ctl.as_ref().is_some_and(|s| !s.watchers.is_empty()) {
@@ -336,7 +478,7 @@ impl VoxelBase {
                     match a.path(0) {
                         Ok(path) => {
                             if let Some(s) = self.ctl.as_mut() {
-                                s.shots.push((reply, path));
+                                s.shots.push((reply, path, a.flag("--device")));
                             }
                         }
                         Err(e) => {
@@ -347,8 +489,26 @@ impl VoxelBase {
             }
             Verb::Run => {
                 let file = a.path(0).map(|p| p.display().to_string()).unwrap_or_default();
-                let r = self.ctl_run(&file, Some(a.resolve(".")), zh, cx);
-                self.ctl_settle(reply, r, since);
+                match std::fs::read_to_string(&file) {
+                    Ok(text) => {
+                        if let Some(s) = self.ctl.as_mut() {
+                            s.scripts.push_back(Script {
+                                tx: reply,
+                                file,
+                                lines: text.lines().map(String::from).collect(),
+                                next: 0,
+                                base: Some(a.resolve(".")),
+                                zh,
+                                out: Vec::new(),
+                                last: None,
+                                shot: None,
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        let _ = reply.send(answer(Err(CtlError::failed(format!("读不了 {file}：{e}"), format!("Cannot read {file}: {e}"))), zh));
+                    }
+                }
             }
             _ => {
                 let r = if a.verb.spec().consent {
@@ -381,42 +541,92 @@ impl VoxelBase {
         }
     }
 
-    /// `run FILE`: one command a line; stops at the first error.
-    fn ctl_run(&mut self, file: &str, base: Option<PathBuf>, zh: bool, cx: &mut Context<Self>) -> Response {
-        let text = match std::fs::read_to_string(file) {
-            Ok(t) => t,
-            Err(e) => {
-                return answer(Err(CtlError::failed(format!("读不了 {file}：{e}"), format!("Cannot read {file}: {e}"))), zh);
+    /// `run FILE`, one step: the line before has settled (this is called
+    /// only when nothing is loading); carry out the next one. Stops at the
+    /// first error, naming the line.
+    fn ctl_script_step(&mut self, cx: &mut Context<Self>) {
+        let Some(mut sc) = self.ctl.as_mut().and_then(|s| s.scripts.pop_front()) else { return };
+        let fail = |sc: Script, n: usize, mut r: Response| {
+            r.text = format!("{}:{}: {}", sc.file, n + 1, r.text);
+            if r.code == 0 {
+                r.code = 2;
             }
+            let _ = sc.tx.send(r);
         };
-        let mut out = Vec::new();
-        for (n, line) in text.lines().enumerate() {
-            let words = match vb_app::ctl::split_line(line) {
-                Ok(w) if w.is_empty() => continue,
-                Ok(w) => w,
-                Err(e) => return answer(Err(CtlError::Unknown(format!("{file}:{}: {e}", n + 1))), zh),
-            };
-            let r = Action::parse(&words).map(|a| a.with_base(base.clone())).and_then(|a| {
-                if matches!(a.verb, Verb::Run | Verb::Watch | Verb::Wait) || a.verb.spec().consent {
-                    Err(CtlError::Usage(a.verb, "not inside run".into()))
-                } else {
-                    self.perform(a, cx)
-                }
-            });
-            match r {
-                Ok(reply) => {
-                    if !reply.text.is_empty() {
-                        out.push(reply.text);
+        if let Some((n, rx)) = sc.shot.take() {
+            match rx.try_recv() {
+                Ok(r) if r.code == 0 => sc.out.push(r.text),
+                Ok(r) => return fail(sc, n, r),
+                Err(mpsc::TryRecvError::Empty) => {
+                    sc.shot = Some((n, rx));
+                    if let Some(s) = self.ctl.as_mut() {
+                        s.scripts.push_front(sc);
                     }
+                    return;
                 }
-                Err(e) => {
-                    let mut r = answer(Err(e), zh);
-                    r.text = format!("{file}:{}: {}", n + 1, r.text);
-                    return r;
-                }
+                Err(mpsc::TryRecvError::Disconnected) => return fail(sc, n, Response { code: 2, text: "shot".into(), json: None }),
             }
         }
-        Response { code: 0, text: out.join("\n"), json: None }
+        // The line before showed a red toast meanwhile: it did not happen.
+        if let Some((n, since)) = sc.last.take()
+            && let Some((text, false, serial)) = &self.toast
+            && *serial > since
+        {
+            let text = text.clone();
+            return fail(sc, n, Response { code: 2, text, json: None });
+        }
+        let zh = sc.zh;
+        while sc.next < sc.lines.len() {
+            let n = sc.next;
+            sc.next += 1;
+            let words = match vb_app::ctl::split_line(&sc.lines[n]) {
+                Ok(w) if w.is_empty() => continue,
+                Ok(w) => w,
+                Err(e) => return fail(sc, n, answer(Err(CtlError::Unknown(e.to_string())), zh)),
+            };
+            let a = match Action::parse(&words) {
+                Ok(a) => a.with_base(sc.base.clone()),
+                Err(e) => return fail(sc, n, answer(Err(e), zh)),
+            };
+            let since = self.toast_serial;
+            match a.verb {
+                // Every line waits for the one before anyway.
+                Verb::Wait => continue,
+                Verb::Run | Verb::Watch => return fail(sc, n, answer(Err(CtlError::Usage(a.verb, "not inside run".into())), zh)),
+                _ if a.verb.spec().consent => return fail(sc, n, answer(Err(CtlError::Usage(a.verb, "not inside run".into())), zh)),
+                Verb::Shot => {
+                    if a.value("--pane").is_some() || a.value("--size").is_some() || a.flag("--3d") {
+                        return fail(sc, n, answer(Err(CtlError::NotYet(a.verb)), zh));
+                    }
+                    let path = match a.path(0) {
+                        Ok(p) => p,
+                        Err(e) => return fail(sc, n, answer(Err(e), zh)),
+                    };
+                    let (tx, rx) = mpsc::channel();
+                    sc.shot = Some((n, rx));
+                    if let Some(s) = self.ctl.as_mut() {
+                        s.shots.push((tx, path, a.flag("--device")));
+                    }
+                }
+                _ => match self.perform(a, cx) {
+                    Ok(reply) => {
+                        if !reply.text.is_empty() {
+                            sc.out.push(reply.text);
+                        }
+                    }
+                    Err(e) => return fail(sc, n, answer(Err(e), zh)),
+                },
+            }
+            // The next line once this one has settled (a frame, nothing
+            // loading).
+            sc.last = Some((n, since));
+            cx.notify();
+            if let Some(s) = self.ctl.as_mut() {
+                s.scripts.push_front(sc);
+            }
+            return;
+        }
+        let _ = sc.tx.send(Response { code: 0, text: sc.out.join("\n"), json: None });
     }
 
     /// What `watch` reports when it changes.
@@ -448,7 +658,15 @@ impl VoxelBase {
             .overlays
             .iter()
             .enumerate()
-            .map(|(i, l)| serde_json::json!({ "n": i + 1, "name": l.name, "visible": l.visible, "current": i == v.current_overlay }))
+            .map(|(i, l)| {
+                let st = &l.cutter().style;
+                serde_json::json!({
+                    "n": i + 1, "name": l.name, "visible": l.visible, "current": i == v.current_overlay,
+                    "kind": stat_word(l.cutter()), "threshold": st.threshold, "max": st.max,
+                    "p": l.cutter().has_p().then(|| l.cutter().p()).flatten(),
+                    "sign": format!("{:?}", st.sign).to_lowercase(), "opacity": (f64::from(st.opacity) * 100.0).round() / 100.0,
+                })
+            })
             .collect();
         let json = serde_json::json!({
             "file": self.image_path.as_ref().map(|p| p.display().to_string()),
@@ -458,6 +676,8 @@ impl VoxelBase {
             "frames": self.fourd.as_ref().map(|f| f.series.frames),
             "tr": self.fourd.as_ref().map(|f| f.series.tr),
             "crosshair_mm": v.cursor,
+            "window_size": self.ctl.as_ref().map(|s| [s.size.0, s.size.1]),
+            "scale": self.ctl.as_ref().map(|s| s.size.2),
             "space": format!("{:?}", self.image_space_cached()).to_lowercase(),
             "crosshair_voxel": vox,
             "layout": format!("{:?}", self.arrangement).to_lowercase(),
@@ -491,10 +711,21 @@ impl VoxelBase {
         t.push_str(&format!("window     {} {}\n", v.window.0, v.window.1));
         t.push_str(&format!("tool       {}  label {}  radius {} mm{}\n", tool_word(v.edit.tool), v.edit.label, v.edit.radius_mm, if v.edit.erase { "  erase" } else { "" }));
         for (i, l) in v.overlays.iter().enumerate() {
+            // What a researcher reads off a layer: the statistic, where
+            // it is cut and which side shows.
+            let st = &l.cutter().style;
+            let p = match l.cutter().has_p().then(|| l.cutter().p()).flatten() {
+                Some(p) => format!(" (p {}{})", if l.cutter().p_estimated() { "≈" } else { "" }, vb_app::overlays::show_p(p)),
+                None => String::new(),
+            };
             t.push_str(&format!(
-                "layer {}    {}{}{}\n",
+                "layer {}    {}  {}  ≥ {}{p} {}  {:.0}%{}{}\n",
                 i + 1,
                 l.name,
+                stat_word(l.cutter()),
+                st.threshold,
+                format!("{:?}", st.sign).to_lowercase(),
+                st.opacity * 100.0,
                 if l.visible { "" } else { "  (hidden)" },
                 if i == v.current_overlay { "  ◀" } else { "" }
             ));
@@ -641,15 +872,45 @@ impl VoxelBase {
             .overlays
             .iter()
             .enumerate()
-            .map(|(i, l)| serde_json::json!({ "n": i + 1, "name": l.name, "value": l.value_at(at) }))
+            .map(|(i, l)| {
+                let value = l.value_at(at);
+                let p = value.filter(|_| l.cutter().has_p()).and_then(|x| l.cutter().p_at(x.abs()));
+                serde_json::json!({ "n": i + 1, "name": l.name, "value": value, "p": p })
+            })
             .collect();
-        let text = self.readout_line().unwrap_or_else(|| match image {
+        // The number first, saying what it is for a 4D image (a mean, tSNR,
+        // one frame) in the words a person reads too, not only in the JSON;
+        // then the regions there when atlases are open (that line used to
+        // stand in for the number).
+        let mut text = match image {
             Some(x) => format!("{x}"),
             None => "-".into(),
-        });
+        };
+        if let Some(shown) = self.ctl_shown() {
+            text = format!("{text}  ({shown})");
+        }
+        // The label there, by name (`17 · Left-Hippocampus`).
+        let label = vox.map(|x| v.labels().label(x)).filter(|&l| l != 0);
+        if let Some(l) = label {
+            text = format!("{text}\nlabel {l} · {}", v.label_name(l));
+        }
+        // Each layer's value there, with its p where it has one: what the
+        // crosshair is put on a peak for.
+        for (i, l) in v.overlays.iter().enumerate() {
+            let Some(x) = l.value_at(at) else { continue };
+            let mut line = format!("layer {}  {}  {x}", i + 1, l.name);
+            if let Some(p) = l.cutter().has_p().then(|| l.cutter().p_at(x.abs())).flatten() {
+                let approx = if l.cutter().p_estimated() { "≈" } else { "" };
+                line.push_str(&format!("  p {approx}{}", vb_app::overlays::show_p(p)));
+            }
+            text = format!("{text}\n{line}");
+        }
+        if let Some(regions) = self.readout_line() {
+            text = format!("{text}\n{regions}");
+        }
         Reply {
             text,
-            json: Some(serde_json::json!({ "mm": at, "voxel": vox, "image": image, "shown": self.ctl_shown(), "layers": layers })),
+            json: Some(serde_json::json!({ "mm": at, "voxel": vox, "image": image, "shown": self.ctl_shown(), "label": label, "label_name": label.map(|l| v.label_name(l)), "layers": layers })),
         }
     }
 }
@@ -672,5 +933,18 @@ fn answer(r: Result<Reply, CtlError>, zh: bool) -> Response {
     match r {
         Ok(reply) => Response { code: 0, text: reply.text, json: reply.json },
         Err(e) => Response { code: e.exit_code(), text: e.text(zh), json: None },
+    }
+}
+
+/// A layer's statistic as a researcher names it: `z`, `t(48)`,
+/// `f(2,48)`, `r`, `count`, `plain`, or `image` for a scan laid over.
+pub(crate) fn stat_word(l: &vb_app::overlays::Layer) -> String {
+    if l.kind_word() == "image" {
+        return "image".into();
+    }
+    let w = format!("{:?}", l.stat).to_lowercase();
+    match l.dof_text() {
+        Some(d) => format!("{w}({d})"),
+        None => w,
     }
 }

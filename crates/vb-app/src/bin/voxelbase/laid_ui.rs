@@ -69,7 +69,8 @@ impl VoxelBase {
 
     /// A segmentation is under the image (loaded, or drawn and unsaved).
     pub(crate) fn has_labels(&self) -> bool {
-        self.labels_path.is_some() || self.unsaved()
+        // The phantom comes with its segmentation, in memory, no file.
+        self.labels_path.is_some() || self.unsaved() || self.phantom
     }
 
     /// How the segmentation is drawn now (what it was before the brush,

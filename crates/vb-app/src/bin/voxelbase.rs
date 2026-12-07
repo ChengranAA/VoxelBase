@@ -3668,7 +3668,9 @@ impl VoxelBase {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(ui::mono("KIND", 10.0).w(px(74.0)).flex_none().text_color(c(TEXT_4)))
+                    // Not KIND: the card's first row is already that (what
+                    // the file is); this one is how it opens.
+                    .child(ui::mono("OPEN AS", 10.0).w(px(74.0)).flex_none().text_color(c(TEXT_4)))
                     .child(word("file-kind-image", "IMAGE", !as_labels && !as_rgb).on_click(cx.listener(
                         move |this, _: &ClickEvent, _, cx| {
                             if this.viewer.colormap == Colormap::Rgb {
@@ -4765,6 +4767,17 @@ impl VoxelBase {
             ("t-fill", "fill", "F", Tool::Fill),
             ("t-lasso", "lasso", "P", Tool::Lasso),
         ];
+        // Meshes alone: nothing to paint on, only the navigate tool.
+        let paints = !self.viewer.mesh_only;
+        // A short rail (a low window, the macOS title bar) takes its tools
+        // at 32 px rather than 36, so the quick ring keeps its full circle:
+        // files, tools and erase; their hairlines; the spacer, ring and menu.
+        let buttons = if paints { 10.0 } else { 2.0 };
+        let lines = if paints { 2.0 } else { 1.0 };
+        let gaps = buttons + lines + 3.0 - 1.0;
+        let need = 12.0 + 36.0 * buttons + 9.0 * lines + 32.0 + 32.0 + 4.0 * gaps;
+        let side = if (self.layout().rail.h as f64 / self.scale) < need { 32.0 } else { 36.0 };
+        let button = move |id: &'static str, icon: &'static str, on: bool| ui::tool_sized(id, icon, on, side);
         let mut rail = ui::glass(8.0)
             .size_full()
             .flex()
@@ -4773,15 +4786,13 @@ impl VoxelBase {
             .gap(px(4.0))
             .py(px(6.0))
             .child(
-                ui::tool("t-files", "folder", self.nav.open)
+                button("t-files", "folder", self.nav.open)
                     .tooltip(tip("files", "`"))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.toggle_navigator();
                         cx.notify();
                     })),
             );
-        // Meshes alone: nothing to paint on, only the navigate tool.
-        let paints = !self.viewer.mesh_only;
         for (i, (id, icon, key, tool)) in tools.into_iter().enumerate() {
             if !paints && i > 0 {
                 break;
@@ -4794,7 +4805,7 @@ impl VoxelBase {
             // A share role that may not paint: the brushes stay, dimmed
             // and inert (ShareRoles 04 B).
             let locked = i > 0 && self.viewer.read_only;
-            let t = ui::tool(id, icon, e.tool == tool && !locked)
+            let t = button(id, icon, e.tool == tool && !locked)
                 .tooltip(move |_, cx| cx.new(|_| ui::Tip(name.into(), key.into())).into());
             rail = rail.child(if locked {
                 t.opacity(0.3)
@@ -4807,11 +4818,11 @@ impl VoxelBase {
         let ring_open = self.menu.is_some();
         let locked = self.viewer.read_only;
         rail.when(paints && locked, |r| {
-            r.child(ui::tool("t-erase", "erase", false).opacity(0.3))
+            r.child(button("t-erase", "erase", false).opacity(0.3))
         })
         .when(paints && !locked, |r| {
             r.child(
-                ui::tool("t-erase", "erase", erasing)
+                button("t-erase", "erase", erasing)
                     .tooltip(tip(self.tr("擦除", "Erase"), "E"))
                     .on_click(Self::act(cx, |v| {
                         v.edit.erase = !v.edit.erase;
@@ -5522,9 +5533,10 @@ impl VoxelBase {
                         if n == 13 {
                             return this.toggle_compute(cx);
                         }
-                        this.open_section = if this.open_section == n { 0 } else { n };
-                        this.listen_nearby(cx);
-                        cx.notify();
+                        let word = if this.open_section == n { "close" } else { name };
+                        if let Ok(a) = vb_app::ctl::Action::parse(&["page", word]) {
+                            this.perform_ui(a, cx);
+                        }
                     }))
             }));
         div()
@@ -5580,7 +5592,8 @@ impl VoxelBase {
                 .is_some_and(|s| s.changed_server().is_some());
         let sample = self.fourd.as_ref().is_some_and(|f| f.sample_mode);
         let mut pages: Vec<(u8, &'static str, bool)> = vec![(11, "layers", false)];
-        if !v.overlays.is_empty() {
+        // Clusters are of a statistic: a scan laid over has none.
+        if v.overlays.iter().any(|l| l.kind_word() != "image") {
             pages.push((12, "cluster", false));
         }
         // Meshes alone: their layers and 3D only (board MeshAlone 04 T2).
@@ -7530,10 +7543,16 @@ impl From<SharedId> for gpui::ElementId {
 impl Render for VoxelBase {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         frames::begin();
-        if let Some(s) = self.ctl.as_mut()
-            && s.window.is_none()
-        {
-            s.window = screenshot::window_id(window).ok();
+        if let Some(s) = self.ctl.as_mut() {
+            if s.window.is_none() {
+                s.window = screenshot::window_id(window).ok();
+                if background_window() {
+                    s.unseen = screenshot::native(window);
+                }
+            }
+            s.handle.get_or_insert(window.window_handle());
+            let vs = window.viewport_size();
+            s.size = (f32::from(vs.width), f32::from(vs.height), window.scale_factor());
         }
         if self.idle() {
             self.settle_peek(window);
@@ -9641,6 +9660,10 @@ fn main() -> ExitCode {
                         traffic_light_position: cfg!(target_os = "macos")
                             .then(|| gpui::point(px(14.0), px(9.0))),
                     }),
+                    // The UI lint's windows (VOXELBASE_BACKGROUND): shown,
+                    // never taking the keyboard or the front from the
+                    // person at the machine.
+                    focus: !background_window(),
                     ..Default::default()
                 },
                 |window, cx| {
@@ -9974,7 +9997,9 @@ fn main() -> ExitCode {
                 },
             )
             .expect("open window");
-            cx.activate(true);
+            if !background_window() {
+                cx.activate(true);
+            }
         });
     if start_capture {
         eprintln!("error: start window closed before capture");
@@ -9982,6 +10007,12 @@ fn main() -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// `VOXELBASE_BACKGROUND=1`: the window opens behind, unfocused (tests
+/// driving it through `voxelbase ctl input`).
+fn background_window() -> bool {
+    std::env::var_os("VOXELBASE_BACKGROUND").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// The zoom scale's dot strip in a view's bar (board DotSliders).

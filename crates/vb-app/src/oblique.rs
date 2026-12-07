@@ -92,7 +92,7 @@ fn index(plane: Plane) -> usize {
     }
 }
 
-/// Radians per pixel of tilting drag.
+/// Radians per logical pixel of tilting drag.
 const DRAG_RATE: f64 = 0.005;
 
 impl Viewer {
@@ -166,6 +166,7 @@ impl Viewer {
         };
         self.active_plane = plane;
         self.tilting = Some((plane, (x, y)));
+        self.drag_scale = layout.scale.max(1e-6);
         true
     }
 
@@ -176,7 +177,8 @@ impl Viewer {
         if dx == 0.0 && dy == 0.0 {
             return Some(false);
         }
-        self.tilt_pane(plane, dx * DRAG_RATE, dy * DRAG_RATE);
+        let k = DRAG_RATE / self.drag_scale;
+        self.tilt_pane(plane, dx * k, dy * k);
         Some(true)
     }
 
@@ -317,5 +319,23 @@ mod tests {
         assert_eq!(v.cursor, c);
         assert!((v.tilt_degrees(Plane::Sagittal) - (60.0 * DRAG_RATE).to_degrees()).abs() < 1e-6);
         assert_eq!(v.active_plane, Plane::Sagittal);
+    }
+
+    /// The same hand movement tilts as far on a 2× screen: 60 logical
+    /// pixels are 120 device pixels there.
+    #[test]
+    fn tilting_goes_by_logical_pixels() {
+        let mut v = crate::viewer::tests::viewer();
+        let l = Layout::scaled(2400, 1800, 2.0);
+        let (_, sa) = l.panes[2];
+        let (x, y) = ((sa.x + sa.w / 2) as f64, (sa.y + sa.h / 2) as f64);
+        let shift = crate::Mods {
+            shift: true,
+            alt: false,
+        };
+        v.pointer_down_with(&l, x, y, Button::Secondary, shift);
+        v.pointer_move(&l, x + 120.0, y, Some(Button::Secondary));
+        v.pointer_up();
+        assert!((v.tilt_degrees(Plane::Sagittal) - (60.0 * DRAG_RATE).to_degrees()).abs() < 1e-6);
     }
 }

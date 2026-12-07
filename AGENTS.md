@@ -15,7 +15,9 @@ Standing rules (details in HANDOFF §1):
   repo copy with the canvas: merge the user's canvas edits back into it.
 - Report any workflow (ergonomic) change you make on your own.
 - Native window; match colours only. Reply in Chinese by default.
-- "可以不是最好用的，但一定要是最好看的": calm by default, details on demand.
+- "好看又好用" (2026-12-07, replacing "可以不是最好用的，但一定要是最好看的"):
+  calm by default, details on demand, and nothing beautiful at the cost of
+  getting the work done.
 - Keep HANDOFF.md current when progress or plans change.
 - Work on `main` (the old C version is on `legacy`).
 - Before committing: `cargo test --workspace` and

@@ -1,0 +1,24 @@
+# W27 Checking a BIDS dataset before processing: ds000001 (OpenNeuro,
+# 3T, balloon analog risk task) has no SliceTiming in its sidecars, which
+# slice timing correction (stage 01) needs. The check names it and the
+# subject. The window of the compute unit stays closed: the check is asked
+# for from the command line alone. What is filled in is kept in
+# code/voxelbase/proc.toml, made from the installed environment's options:
+# without it, filling says so (it used to do nothing, silently).
+# Data: tools/real-data/fetch_more.sh.
+title 数据检查 / Checking the data
+needs $TARGET/real-more/ds000001/dataset_description.json
+
+## the gap
+copy $TARGET/real-more/ds000001 $OUT/ds000001
+open $OUT/ds000001
+compute on
+data check
+expect gaps.len = 1
+expect gaps.0.field = SliceTiming
+expect gaps.0.subjects.0 = sub-01
+
+## filling, without the environment
+fail data fix SliceTiming 0 1 --all
+data check
+expect gaps.len = 1

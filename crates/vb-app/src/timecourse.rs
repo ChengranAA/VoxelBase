@@ -109,6 +109,23 @@ pub struct Fit {
     pub fitted: Vec<f64>,
 }
 
+/// Each condition's modelled peak as percent signal change: β times its
+/// regressor's peak, over the course's mean. β alone is the response to a
+/// sustained block (the HRF sums to 1); a brief event's regressor peaks far
+/// below 1, so β over the mean would overstate it many times. `None` where
+/// the mean is 0 or the condition never occurs.
+pub fn percent_change(y: &[f32], fit: &Fit, xs: &[Vec<f64>]) -> Vec<Option<f64>> {
+    let mean = y.iter().map(|&v| v as f64).sum::<f64>() / y.len().max(1) as f64;
+    fit.betas
+        .iter()
+        .zip(xs)
+        .map(|(b, x)| {
+            let peak = x.iter().cloned().fold(0.0f64, f64::max);
+            (mean.abs() > 1e-9 && peak > 1e-9).then(|| b * peak / mean * 100.0)
+        })
+        .collect()
+}
+
 /// Ordinary least squares by the normal equations (a handful of columns).
 pub fn fit(y: &[f32], xs: &[Vec<f64>]) -> Option<Fit> {
     let n = y.len();
@@ -281,6 +298,18 @@ pub fn instacorr(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_change_is_the_modelled_peak() {
+        // A brief event: its regressor peaks at 0.5, β 10, mean 100 → 5 %.
+        let fit = Fit { betas: vec![10.0, 3.0], r2: 0.5, fitted: Vec::new() };
+        let xs = vec![vec![0.0, 0.5, 0.1], vec![0.0, 0.0, 0.0]];
+        let p = percent_change(&[90.0, 100.0, 110.0], &fit, &xs);
+        assert!((p[0].unwrap() - 5.0).abs() < 1e-9, "{p:?}");
+        // A condition that never occurs has no peak: nothing to say.
+        assert_eq!(p[1], None);
+        assert_eq!(percent_change(&[0.0, 0.0], &fit, &xs), vec![None, None]);
+    }
 
     #[test]
     fn the_hrf_peaks_near_five_seconds_and_sums_to_one() {

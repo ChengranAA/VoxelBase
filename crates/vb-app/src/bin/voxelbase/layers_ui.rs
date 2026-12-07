@@ -604,7 +604,7 @@ impl VoxelBase {
                     .text_color(c(TEXT_4))
                     .child(ui::mono(format!("layer {} / {}", i + 1, n), 10.0))
                     .child(ui::mono("·", 10.0))
-                    .child(ui::mono(l.stat.kind(), 10.0))
+                    .child(ui::mono(l.kind_word(), 10.0))
                     .children(by.map(|b| ui::mono(b, 10.0)))
                     .child(div().flex_1())
                     .child(ui::mono(if l.visible { "file" } else { "hidden" }, 10.0)),
@@ -977,7 +977,7 @@ impl VoxelBase {
                     if l.missing {
                         "missing"
                     } else {
-                        self.space_tag(l.path.as_deref()).unwrap_or(l.stat.kind())
+                        self.space_tag(l.path.as_deref()).unwrap_or(l.kind_word())
                     },
                     div().bg(gpui::linear_gradient(
                         90.0,
@@ -1437,23 +1437,45 @@ impl VoxelBase {
                     }),
             );
         }
-        let note = if held && !clusters.is_empty() {
+        let note: String = if held && !clusters.is_empty() {
             self.tr(
                 "这张图在另一个空间，坐标是它自己空间里的；没有配准，不能跳到这张影像上。",
                 "This map is in another space: the coordinates are in its own space. With no registration, rows do not move this image's crosshair.",
             )
+            .into()
         } else if clusters.is_empty() {
-            self.tr("阈上没有体素。", "Nothing above the threshold.")
+            self.tr("阈上没有体素。", "Nothing above the threshold.").into()
         } else if surf {
             self.tr(
                 "在网格上沿边相连，正负分开，面积量在中厚面上。点一行跳到峰值顶点。",
                 "Joined along the mesh's edges, positive and negative apart, area on the mid-thickness. Click a row to go to its peak vertex.",
             )
+            .into()
         } else {
-            self.tr(
-                "随阈值实时重算。点一行跳到峰值。",
-                "Follows the threshold. Click a row to go to its peak.",
-            )
+            // What a table elsewhere needs to match this one: the
+            // neighbours that join (faces only: FSL's default is 26, SPM's
+            // 18, so they find fewer, larger clusters) and what a voxel is.
+            let s = l.volume.spacing();
+            let cc = s[0] * s[1] * s[2];
+            let cc = if (cc - cc.round()).abs() < 0.05 { format!("{cc:.0}") } else { format!("{cc:.2}") };
+            let more = clusters.len().saturating_sub(12);
+            let mut t = self
+                .tr(
+                    "只按面相连（6 邻接），正负分开；一个体素 {cc} mm³。随阈值重算，点一行跳到峰值。",
+                    "Joined by faces only (6 neighbours), positive and negative apart; a voxel is {cc} mm³. Follows the threshold. Click a row to go to its peak.",
+                )
+                .replace("{cc}", &cc);
+            if more > 0 {
+                t.push_str(
+                    &self
+                        .tr(
+                            "另有 {more} 个更小的团没列出，clusters 命令可列全部。",
+                            " {more} smaller ones are not listed; the clusters command lists all.",
+                        )
+                        .replace("{more}", &more.to_string()),
+                );
+            }
+            t
         };
         // MIN by α: what each hemisphere's table asks for (05 A).
         let rule = l.cutter().min_alpha.zip(l.cutter().on_mesh.as_ref()).map(|(a, m)| {
@@ -1470,7 +1492,55 @@ impl VoxelBase {
                 .collect();
             format!("MIN α {a} → {}", each.join(" · "))
         });
-        ui::card().child(ui::section_head("cluster", None)).child(
+        // EXPORT beside the map, under a free name (as the depth
+        // profile): the table for a paper, its threshold and rule in a
+        // JSON next to it.
+        let export = (!clusters.is_empty()).then(|| {
+            div()
+                .id("cluster-export")
+                .cursor_pointer()
+                .text_color(c(TEXT_3))
+                .hover(|s| s.text_color(c(TEXT)))
+                .child(ui::mono(self.tr("导出", "export"), 10.0))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    let Some(path) = this.cluster_export_path() else { return };
+                    let words = ["clusters".to_string(), "export".into(), path.display().to_string()];
+                    let Ok(a) = vb_app::ctl::Action::parse(&words) else { return };
+                    match this.perform(a, cx) {
+                        Ok(_) => {
+                            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                            let prefix = this.tr("已导出团表", "Cluster table exported");
+                            this.show_toast(format!("{prefix} · {name}"), true, cx);
+                        }
+                        Err(e) => {
+                            let zh = this.lang_zh();
+                            this.show_toast(e.text(zh), false, cx);
+                        }
+                    }
+                }))
+                .into_any_element()
+        });
+        self.cluster_card(list, rule, note, export)
+    }
+
+    /// Where EXPORT writes: beside the map, `<map>_clusters.tsv`, a free name.
+    fn cluster_export_path(&self) -> Option<std::path::PathBuf> {
+        let l = self.viewer.overlays.get(self.viewer.current_overlay)?;
+        let p = l.path.as_ref()?;
+        let dir = p.parent()?.to_path_buf();
+        let name = p.file_name()?.to_string_lossy().to_string();
+        let stem = vb_core::nifti::file_stem(&name).unwrap_or(&name).to_string();
+        let mut path = dir.join(format!("{stem}_clusters.tsv"));
+        let mut k = 2;
+        while path.exists() || path.with_extension("json").exists() {
+            path = dir.join(format!("{stem}_clusters-{k}.tsv"));
+            k += 1;
+        }
+        Some(path)
+    }
+
+    fn cluster_card(&self, list: Div, rule: Option<String>, note: String, export: Option<AnyElement>) -> Div {
+        ui::card().child(ui::section_head("cluster", export)).child(
             div()
                 .pb(px(12.0))
                 .flex()

@@ -1049,6 +1049,21 @@ impl VoxelBase {
                 .current_overlay
                 .min(viewer.overlays.len().saturating_sub(1));
         }
+        // The same subject's next image (another run, the T1 beside the
+        // BOLD): the crosshair stays where it was in scanner space, if that
+        // is inside the new image. Comparing runs is looking at the same
+        // place; it used to jump back to the middle on every image.
+        if !start && !carried && had_image && !viewer.mesh_only {
+            let subject = |p: Option<&std::path::Path>| {
+                let ws = self.nav.ws.as_ref()?;
+                let s = &ws.images[ws.find(p?)?].subject;
+                (!s.is_empty()).then(|| s.clone())
+            };
+            let same = subject(self.image_path.as_deref()).is_some_and(|a| subject(o.image.as_deref()) == Some(a));
+            if same && viewer.voxel_at(self.viewer.cursor).is_some() {
+                viewer.cursor = self.viewer.cursor;
+            }
+        }
         let mut warnings = o.warnings;
         let back_peers = back.as_ref().map(|b| b.viewer.peers.clone());
         let scope_room = if back.is_none() && next_in {
@@ -1612,9 +1627,24 @@ impl VoxelBase {
         self.save_path = self.compute_save_path();
     }
 
-    /// Open the previous / next visible image.
+    /// Open the previous / next visible image. Rows that are not one (an
+    /// events.tsv beside its run, a file that cannot be read) are passed
+    /// over: stepping used to stop on the events table, failing there
+    /// again on every press, so run-02 was never reached.
     pub(crate) fn step_image(&mut self, delta: i32, cx: &mut Context<Self>) {
-        let vis = self.visible();
+        let ws = self.nav.ws.as_ref();
+        let current = self.current_entry();
+        let vis: Vec<usize> = self
+            .visible()
+            .into_iter()
+            .filter(|&i| {
+                Some(i) == current
+                    || ws.is_some_and(|ws| {
+                        let e = &ws.images[i];
+                        e.class != vb_app::files::Class::Table && e.unreadable.is_none()
+                    })
+            })
+            .collect();
         if vis.is_empty() {
             return;
         }

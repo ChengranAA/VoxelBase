@@ -102,6 +102,10 @@ pub struct Viewer {
     pub(crate) tilt: [crate::oblique::Mat3; 3],
     /// A tilting drag in progress: pane and last pointer position.
     pub(crate) tilting: Option<(Plane, (f64, f64))>,
+    /// Device pixels per logical pixel of the drag in progress: turning
+    /// and tilting go by logical pixels, so a hand's movement turns as far
+    /// on a Retina screen as on any other.
+    pub(crate) drag_scale: f64,
     /// This user's display name (on notes).
     pub user_name: String,
     /// Note changes not yet sent; new notes from others not yet announced.
@@ -428,6 +432,7 @@ impl Viewer {
             note_focus: None,
             tilt: [crate::oblique::IDENTITY; 3],
             tilting: None,
+            drag_scale: 1.0,
             notice: None,
             outbox: Vec::new(),
             label_dirty: BTreeSet::new(),

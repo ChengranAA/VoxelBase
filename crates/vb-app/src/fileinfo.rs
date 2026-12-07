@@ -45,9 +45,59 @@ pub fn nifti_format(path: &Path) -> String {
         }
     };
     match vb_core::nifti::read_header(path) {
-        Ok(h) => format!("NIFTI-{}{compression}", h.version),
+        Ok(h) => format!("NIFTI-{}{compression} · {}", h.version, type_word(h.datatype)),
         Err(_) => format!("NIFTI{compression}"),
     }
+}
+
+/// How the values are stored, as tools print it.
+fn type_word(t: vb_core::nifti::DataType) -> &'static str {
+    use vb_core::nifti::DataType as T;
+    match t {
+        T::U8 => "UINT8",
+        T::I8 => "INT8",
+        T::I16 => "INT16",
+        T::U16 => "UINT16",
+        T::I32 => "INT32",
+        T::U32 => "UINT32",
+        T::F32 => "FLOAT32",
+        T::F64 => "FLOAT64",
+        T::Rgb24 => "RGB24",
+    }
+}
+
+/// A NIfTI file's scaling (`scl_slope`, `scl_inter`) when it changes the
+/// stored numbers: the values shown are the scaled ones, and a researcher
+/// comparing with another tool needs to know. `None` for 1 and 0 (or a
+/// slope of 0, which means none).
+pub fn nifti_scale(path: &Path) -> Option<String> {
+    let h = vb_core::nifti::read_header(path).ok()?;
+    let (m, b) = (h.scl_slope, h.scl_inter);
+    if m == 0.0 || !m.is_finite() || ((m - 1.0).abs() < 1e-12 && b == 0.0) {
+        return None;
+    }
+    Some(if b == 0.0 { format!("×{m}") } else { format!("×{m} {} {}", if b < 0.0 { "−" } else { "+" }, b.abs()) })
+}
+
+/// A NIfTI file's placement when it needs a word: both forms set and
+/// they disagree (tools that read the other one put the image elsewhere;
+/// the farthest corner apart, in mm), or neither set (only the voxel
+/// size is known). `None` in the usual case, where SPACE says enough.
+pub fn nifti_xform(path: &Path) -> Option<String> {
+    let h = vb_core::nifti::read_header(path).ok()?;
+    if h.sform_code <= 0 && h.qform_code <= 0 {
+        return Some("NONE · VOXEL SIZE ONLY".into());
+    }
+    let q = h.qform_affine.filter(|_| h.sform_code > 0)?;
+    let [x, y, z] = h.dims.0.map(|d| f64::from(d.max(1) - 1));
+    let far = (0..8)
+        .map(|i| {
+            let p = [x * f64::from(i & 1), y * f64::from((i >> 1) & 1), z * f64::from((i >> 2) & 1)];
+            let (a, b) = (h.affine.apply(p), q.apply(p));
+            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+        })
+        .fold(0.0, f64::max);
+    (far >= 0.5).then(|| format!("SFORM ≠ QFORM · {far:.1} MM APART"))
 }
 
 /// Space of a NIfTI file: the BIDS `space-` entity, else from its form
@@ -76,6 +126,25 @@ pub fn nifti_space(entry: Option<&Entry>, path: &Path) -> String {
 
 /// `176×256×256 · 1.00 MM` (voxel size when isotropic, else all three),
 /// plus ` · 150 VOL` for a 4D run.
+/// Which way each voxel axis runs in world space, as the three letters
+/// tools print (`RAS`, `LAS`, `LPI`): the world axis each one follows most,
+/// with its sign. A flipped first axis (LAS, as many scanners write) is
+/// what a researcher checks before trusting left and right.
+pub fn orientation(affine: &Affine) -> String {
+    let m = affine.0;
+    (0..3)
+        .map(|j| {
+            let (i, v) = (0..3)
+                .map(|i| (i, m[i][j]))
+                .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+                .unwrap_or((j, 1.0));
+            let pos = ['R', 'A', 'S'];
+            let neg = ['L', 'P', 'I'];
+            if v >= 0.0 { pos[i] } else { neg[i] }
+        })
+        .collect()
+}
+
 pub fn grid(dims: Dims, affine: &Affine, frames: usize) -> String {
     let [x, y, z] = dims.0;
     let s = affine.spacing();
@@ -137,6 +206,9 @@ pub fn describe(
                 "GRID",
                 opened.map_or_else(|| "—".into(), |(d, a, f)| grid(d, &a, f)),
             ));
+            if let Some((_, a, _)) = opened {
+                fields.push(field("ORIENT", orientation(&a)));
+            }
             fields.push(field(
                 "SPACE",
                 if issue.is_some() {
@@ -154,6 +226,9 @@ pub fn describe(
                 line.push_str(&format!(" · ECHO {e}"));
             }
             fields.push(field("SERIES", line));
+            if let Some(tr) = s.tr_ms.filter(|&t| t > 0) {
+                fields.push(field("SCAN", format!("TR {:.1} S", f64::from(tr) / 1000.0)));
+            }
             fields.push(Field {
                 key: "PATIENT",
                 value: "HIDDEN".into(),
@@ -172,6 +247,18 @@ pub fn describe(
                 "GRID",
                 opened.map_or_else(|| "—".into(), |(d, a, f)| grid(d, &a, f)),
             ));
+            if let Some((_, a, _)) = opened {
+                fields.push(field("ORIENT", orientation(&a)));
+            }
+            if let Some(scale) = nifti_scale(path) {
+                fields.push(field("SCALE", scale));
+            }
+            if let Some(x) = nifti_xform(path).filter(|_| issue.is_none()) {
+                fields.push(field("XFORM", x));
+            }
+            if let Some(scan) = crate::peek::scan_line(path) {
+                fields.push(field("SCAN", scan));
+            }
             fields.push(field(
                 "SPACE",
                 if issue.is_some() {
@@ -230,6 +317,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn orientation_names_each_axis() {
+        let diag = |x: f64, y: f64, z: f64| Affine([[x, 0.0, 0.0, 0.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+        assert_eq!(orientation(&diag(1.0, 1.33, 1.33)), "RAS");
+        // ds000001's BOLD: the first axis runs right to left.
+        assert_eq!(orientation(&diag(-3.125, 3.125, 4.0)), "LAS");
+        assert_eq!(orientation(&diag(-1.0, -1.0, -1.0)), "LPI");
+        // A sagittal acquisition: voxel x runs along A, y along S, z along R.
+        let sag = Affine([[0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
+        assert_eq!(orientation(&sag), "ASR");
+    }
+
+    #[test]
     fn a_dicom_series_reads_without_patient_information() {
         let base = std::env::temp_dir().join(format!("vb-fileinfo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -243,7 +342,7 @@ mod tests {
         assert_eq!(
             keys,
             [
-                "KIND", "FORMAT", "GRID", "SPACE", "SERIES", "PATIENT", "FROM", "SOURCE"
+                "KIND", "FORMAT", "GRID", "ORIENT", "SPACE", "SERIES", "SCAN", "PATIENT", "FROM", "SOURCE"
             ]
         );
         let value = |k: &str| {
@@ -265,6 +364,41 @@ mod tests {
     }
 
     #[test]
+    fn xform_speaks_only_when_the_forms_disagree_or_are_missing() {
+        let dir = std::env::temp_dir().join(format!("vb-fileinfo-xform-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (img, _) = vb_core::synthetic::mp2rage_phantom();
+        let nii = dir.join("a.nii");
+        vb_core::nifti::write_volume(&nii, &img).unwrap();
+        let mut b = std::fs::read(&nii).unwrap();
+        // Both forms on, agreeing: nothing to say.
+        b[252..254].copy_from_slice(&1i16.to_le_bytes());
+        b[254..256].copy_from_slice(&1i16.to_le_bytes());
+        std::fs::write(&nii, &b).unwrap();
+        let h = vb_core::nifti::read_header(&nii).unwrap();
+        let q = h.qform_affine.unwrap();
+        for (r, row) in q.0.iter().take(3).enumerate() {
+            for (c, v) in row.iter().enumerate() {
+                let at = 280 + 4 * (4 * r + c);
+                b[at..at + 4].copy_from_slice(&(*v as f32).to_le_bytes());
+            }
+        }
+        std::fs::write(&nii, &b).unwrap();
+        assert_eq!(nifti_xform(&nii), None);
+        // The sform moved 10 mm along x.
+        let x = f32::from_le_bytes(b[292..296].try_into().unwrap()) + 10.0;
+        b[292..296].copy_from_slice(&x.to_le_bytes());
+        std::fs::write(&nii, &b).unwrap();
+        assert_eq!(nifti_xform(&nii).as_deref(), Some("SFORM ≠ QFORM · 10.0 MM APART"));
+        // Neither form.
+        b[252..256].fill(0);
+        std::fs::write(&nii, &b).unwrap();
+        assert_eq!(nifti_xform(&nii).as_deref(), Some("NONE · VOXEL SIZE ONLY"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn a_nifti_names_its_version_compression_and_space() {
         let dir = std::env::temp_dir().join(format!("vb-fileinfo-nii-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -274,8 +408,8 @@ mod tests {
         vb_core::nifti::write_volume(&gz, &img).unwrap();
         let zst = dir.join("T1w.nii.zst");
         vb_core::nifti::write_volume(&zst, &img).unwrap();
-        assert_eq!(nifti_format(&gz), "NIFTI-1 · GZIP");
-        assert_eq!(nifti_format(&zst), "NIFTI-1 · ZSTD");
+        assert_eq!(nifti_format(&gz), "NIFTI-1 · GZIP · FLOAT32");
+        assert_eq!(nifti_format(&zst), "NIFTI-1 · ZSTD · FLOAT32");
         let ws = Workspace::scan(&dir);
         let i = ws.find(&gz).unwrap();
         let info = describe(

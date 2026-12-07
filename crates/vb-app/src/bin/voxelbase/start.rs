@@ -431,8 +431,8 @@ impl VoxelBase {
                     "OPEN FILE",
                     "⌘O",
                     self.tr(
-                        "打开 NIfTI 或 DICOM 序列，自动载入已有分割。",
-                        "Open NIfTI or a DICOM series. Matching segmentations load automatically.",
+                        "打开影像，自动载入已有分割。支持 NIfTI、DICOM、MGH、AFNI、MINC 等。",
+                        "Open NIfTI, DICOM, MGH, AFNI, MINC and more. Matching segmentations load automatically.",
                     ),
                     false,
                 )

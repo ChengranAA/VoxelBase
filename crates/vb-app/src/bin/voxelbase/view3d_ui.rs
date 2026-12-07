@@ -1120,6 +1120,7 @@ impl VoxelBase {
                 }),
             );
         let toggle = ui::hit("d3-light-camera")
+            .pr(px(4.0))
             .flex()
             .items_center()
             .gap(px(6.0))

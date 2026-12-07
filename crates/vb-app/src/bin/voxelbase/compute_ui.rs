@@ -80,7 +80,7 @@ pub(crate) struct Compute {
     /// The folder the check is for, and what it found.
     pub(crate) folder: Option<PathBuf>,
     pub(crate) check: Option<bids::Check>,
-    proc: Option<ProcToml>,
+    pub(crate) proc: Option<ProcToml>,
     selected: BTreeSet<String>,
     /// Where a ⇧ click's run of subjects starts (Subjects 01).
     anchor: Option<String>,
@@ -229,7 +229,7 @@ impl VoxelBase {
     /// Bring the window's knowledge up to date: the option table of the
     /// installed ffs, a look for a newer one (at most daily), the check of
     /// the open folder. `force` re-reads the folder.
-    fn compute_refresh(&mut self, force: bool) {
+    pub(crate) fn compute_refresh(&mut self, force: bool) {
         let k = &mut self.compute;
         if let Some(commit) = k.commit()
             && k.schema_for.as_deref() != Some(commit.as_str())
@@ -923,6 +923,11 @@ impl VoxelBase {
                         }
                     }
                 };
+                if self.compute.proc.is_none() {
+                    let t = self.ctr("先装好计算环境，才能记下补的值", "Install the environment first to keep what is filled in");
+                    self.show_toast(t.into(), false, cx);
+                    return;
+                }
                 let k = &mut self.compute;
                 let (Some(check), Some(p)) = (k.check.as_ref(), k.proc.as_mut()) else {
                     return;

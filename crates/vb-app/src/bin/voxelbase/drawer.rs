@@ -13,6 +13,8 @@ use super::*;
 
 /// The most a condition's name in the legend takes before it fades.
 const LEGEND_W: f32 = 132.0;
+/// Room for a condition's percent signal change (`+12.3%`) in the trace legend.
+const PCT_W: f32 = 52.0;
 use vb_app::timecourse::{self, Carpet, Fit};
 use vb_core::Voxel;
 
@@ -422,12 +424,18 @@ impl VoxelBase {
         };
         let (frame, n) = (f.frame, f.series.frames);
         let events = f.tables.events.clone();
+        // Each condition's modelled peak beside its name, as percent
+        // signal change (timecourse::percent_change). It used to show the
+        // first condition's raw β alone, unnamed.
+        let pct: Vec<Option<f64>> = match (&data.1, &f.tables.events) {
+            (Some(fit), Some(ev)) => {
+                let xs = timecourse::regressors(ev, f.tables.conditions.len().max(1), f.series.tr);
+                timecourse::percent_change(&data.0, fit, &xs)
+            }
+            _ => Vec::new(),
+        };
         let fit_text = match &data.1 {
-            Some(fit) => format!(
-                "β {:.2} · R² {:.2}",
-                fit.betas.first().copied().unwrap_or(0.0),
-                fit.r2
-            ),
+            Some(fit) => format!("R² {:.2}", fit.r2),
             None => self
                 .tr("没有事件表：无模型", "No events table: no model")
                 .to_string(),
@@ -448,10 +456,11 @@ impl VoxelBase {
             .child(legend_item(c(TEXT), "voxel".into()))
             .child(legend_item(c(TEXT_3), "fit".into()));
         let room = (self.layout().timeline.w as f32 / self.scale as f32) >= 700.0;
-        for (k, name) in f
+        for (k, (full, name)) in f
             .tables
             .conditions
             .iter()
+            .zip(vb_app::tables::short_names(&f.tables.conditions))
             .take(if room { 4 } else { 0 })
             .enumerate()
         {
@@ -462,15 +471,19 @@ impl VoxelBase {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .max_w(px(LEGEND_W))
+                    // The name keeps its room; the percent beside it gets its own.
+                    .max_w(px(LEGEND_W + if pct.get(k).copied().flatten().is_some() { PCT_W } else { 0.0 }))
                     .child(ui::dot(rgb(vb_app::tables::CONDITION_COLORS[k]), 5.0))
                     .child(ui::faded(
                         format!("condition-{k}"),
                         ui::mono(name.clone(), 10.0),
                         ui::need_mono(name.clone(), 10.0),
-                        name.clone(),
+                        full.clone(),
                         c(ui::FROSTED),
-                    )),
+                    ))
+                    .when_some(pct.get(k).copied().flatten(), |d, p| {
+                        d.child(ui::mono(format!("{p:+.1}%"), 10.0).flex_none().text_color(c(TEXT_2)))
+                    }),
             );
         }
         legend = legend
@@ -551,12 +564,20 @@ impl VoxelBase {
         };
         let (frame, n) = (f.frame, f.series.frames);
         let dvars = f.series.dvars.clone();
+        // What the groups are, on demand: without a segmentation the rows
+        // are sorted by each voxel's mean, a stand-in for tissue.
+        let groups_tip = self.tr(
+            "按每个体素的平均强度分四组（没打开分割时代替组织）",
+            "Four groups by each voxel's mean intensity (a stand-in for tissue without a segmentation)",
+        );
         let mut names = div()
+            .id("carpet-groups")
             .w(px(64.0))
             .flex_none()
             .flex()
             .flex_col()
-            .text_color(c(TEXT_4));
+            .text_color(c(TEXT_4))
+            .tooltip(move |_, cx| cx.new(|_| ui::Tip(groups_tip.into(), "".into())).into());
         let total: usize = carpet.groups.iter().map(|(_, k)| *k).sum::<usize>().max(1);
         for (name, k) in &carpet.groups {
             names = names.child(
@@ -608,9 +629,10 @@ impl VoxelBase {
             },
         )
         .size_full();
+        let spikes = f.series.spikes.clone();
         let dv_plot = canvas(
             |_, _, _| (),
-            move |bounds, _, window, _| plot_dots(window, bounds, &dvars, usize::MAX, TEXT_3, n),
+            move |bounds, _, window, _| plot_dvars(window, bounds, &dvars, &spikes, n),
         )
         .size_full();
         let lay = self.layout();
@@ -761,6 +783,29 @@ fn plot_dots(
     let lo = v.iter().cloned().fold(f32::INFINITY, f32::min);
     let hi = v.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     plot_dots_range(window, bounds, v, frame, colour, n, (lo, hi), 2.0);
+}
+
+/// DVARS, one dot a frame. The first frame has no frame before it (its
+/// 0 is not a value): left out, so it neither shows as a dip nor flattens
+/// the rest against the scale. The spikes found in it are red, as FD's
+/// frames above 0.5 mm are.
+fn plot_dvars(window: &mut Window, bounds: gpui::Bounds<gpui::Pixels>, v: &[f32], spikes: &[usize], n: usize) {
+    let rest = v.get(1..).unwrap_or_default();
+    let lo = rest.iter().cloned().fold(f32::INFINITY, f32::min);
+    let hi = rest.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+    let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let span = (hi - lo).max(1e-6);
+    let n = n.max(1);
+    for (t, &y) in v.iter().enumerate().take(n).skip(1) {
+        let bad = spikes.contains(&t);
+        let size = if bad { 4.0 } else { 2.0 };
+        let x = (t as f32 + 0.5) * w / n as f32 - size / 2.0;
+        let yy = (1.0 - (y - lo) / span) * (h - size);
+        window.paint_quad(
+            gpui::fill(gpui::Bounds::new(bounds.origin + gpui::point(px(x), px(yy)), gpui::size(px(size), px(size))), c(if bad { LIVE } else { TEXT_3 }))
+                .corner_radii(px(size / 2.0)),
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

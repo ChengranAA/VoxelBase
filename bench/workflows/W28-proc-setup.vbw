@@ -1,0 +1,25 @@
+# W28 Setting up processing from the command line, before the environment
+# is installed: a script picks subjects, sets an option and saves the
+# recipe. Each step must either do it or say why not (they used to answer
+# "ok" and do nothing). Subjects not in the dataset are refused by name.
+# Data: tools/real-data/fetch_more.sh.
+title 准备处理 / Setting up processing
+needs $TARGET/real-more/ds000001/dataset_description.json
+
+## the window
+copy $TARGET/real-more/ds000001 $OUT/ds000001
+open $OUT/ds000001
+compute on
+compute open
+compute close
+
+## subjects
+fail proc subjects sub-99
+proc subjects sub-01
+runs
+expect runs.len = 0
+
+## options without the environment
+fail proc set slice_timing true
+fail proc save
+fail proc recipe default

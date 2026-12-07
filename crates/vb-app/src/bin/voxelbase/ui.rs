@@ -681,12 +681,14 @@ pub fn segmented() -> Div {
 
 /// A rail tool: an icon only (name and key live in its tooltip). At rest
 /// it has no frame; hover draws a faint one; the current tool is paper.
-pub fn tool(id: impl Into<ElementId>, icon_name: &'static str, on: bool) -> Stateful<Div> {
+/// `side` px square: 36, or 32 when the rail is short (the quick ring and
+/// the menu button keep their room).
+pub fn tool_sized(id: impl Into<ElementId>, icon_name: &'static str, on: bool, side: f32) -> Stateful<Div> {
     let id: ElementId = id.into();
     let name = id.to_string();
     let b = probe_button(div(), name)
         .id(id)
-        .size(px(36.0))
+        .size(px(side))
         .flex()
         .flex_none()
         .items_center()

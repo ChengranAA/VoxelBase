@@ -36,6 +36,44 @@ impl VoxelBase {
         match a.verb {
             // ---- session
             Verb::Help => help(&a, zh).map(Reply::text),
+            // ---- input (tests): events for the window, sent between ticks
+            Verb::InputMove | Verb::InputClick | Verb::InputDown | Verb::InputUp | Verb::InputWheel => {
+                let position = gpui::point(px(a.num::<f32>(0)?), px(a.num::<f32>(1)?));
+                let modifiers = super::ctl_ui::input_mods(&a);
+                let button = if a.flag("--right") { gpui::MouseButton::Right } else { gpui::MouseButton::Left };
+                let mv = |pressed| gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: pressed, modifiers });
+                let down = |n| gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button, position, modifiers, click_count: n, first_mouse: false });
+                let up = |n| gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position, modifiers, click_count: n });
+                let events = match a.verb {
+                    Verb::InputMove => vec![mv(a.flag("--held").then_some(button))],
+                    Verb::InputDown => vec![mv(None), down(1)],
+                    // A drag ends where the pointer is, button still held.
+                    Verb::InputUp => vec![mv(Some(button)), up(1)],
+                    Verb::InputWheel => {
+                        let n: f32 = a.num(2)?;
+                        vec![mv(None), gpui::PlatformInput::Scroll(gpui::ScrollEvent { position, delta: gpui::ScrollDelta::Lines(gpui::point(0.0, n)), modifiers, ..Default::default() })]
+                    }
+                    _ if a.flag("--double") => vec![mv(None), down(1), up(1), down(2), up(2)],
+                    _ => vec![mv(None), down(1), up(1)],
+                };
+                let Some(s) = self.ctl.as_mut() else {
+                    return Err(CtlError::failed("命令行控制没开", "Command-line control is off"));
+                };
+                s.inputs.extend(events.into_iter().map(super::ctl_ui::InputOp::Event));
+                Ok(Reply::none())
+            }
+            Verb::InputKey | Verb::InputType | Verb::WindowSize => {
+                let op = match a.verb {
+                    Verb::InputKey => super::ctl_ui::InputOp::Key(super::ctl_ui::keystroke(a.arg(0)?)?),
+                    Verb::InputType => super::ctl_ui::InputOp::Type(a.rest().join(" ")),
+                    _ => super::ctl_ui::InputOp::Size(a.num(0)?, a.num(1)?),
+                };
+                let Some(s) = self.ctl.as_mut() else {
+                    return Err(CtlError::failed("命令行控制没开", "Command-line control is off"));
+                };
+                s.inputs.push(op);
+                Ok(Reply::none())
+            }
             Verb::Version => Ok(Reply::text(format!(
                 "VoxelBase {}",
                 env!("CARGO_PKG_VERSION")
@@ -417,15 +455,29 @@ impl VoxelBase {
             // ---- segmentation
             Verb::Labels => {
                 let v = &self.viewer;
-                let ids: Vec<u16> = v.label_table().iter().map(|(id, _)| id).collect();
-                let mut text = Vec::new();
+                // With each label its volume, as the table promises: the
+                // number a researcher reports (hippocampus, lesion load).
+                // Labels in the image but not in the table come too.
+                let counts: std::collections::HashMap<u16, u64> = vb_app::cortex::counts(&v.labels()).into_iter().collect();
+                let mut ids: Vec<u16> = v.label_table().iter().map(|(id, _)| id).collect();
+                for id in counts.keys() {
+                    if !ids.contains(id) {
+                        ids.push(*id);
+                    }
+                }
+                ids.sort_unstable();
+                let s = v.image.spacing();
+                let cc = s[0] * s[1] * s[2];
+                let mut text = vec![format!("{:>5}  {:>9}  {:>11}  name", "id", "voxels", "mm3")];
                 let mut list = Vec::new();
                 for id in ids {
                     let name = v.label_name(id);
-                    text.push(format!("{id:>5}  {name}"));
-                    list.push(serde_json::json!({ "id": id, "name": name }));
+                    let n = counts.get(&id).copied().unwrap_or(0);
+                    let mm3 = n as f64 * cc;
+                    text.push(format!("{id:>5}  {n:>9}  {mm3:>11.1}  {name}"));
+                    list.push(serde_json::json!({ "id": id, "name": name, "voxels": n, "mm3": mm3 }));
                 }
-                Ok(Reply { text: text.join("\n"), json: Some(serde_json::json!({ "labels": list })) })
+                Ok(Reply { text: text.join("\n"), json: Some(serde_json::json!({ "labels": list, "voxel_mm3": cc })) })
             }
             Verb::LabelSet => {
                 self.viewer.edit.label = a.num(0)?;
@@ -590,7 +642,17 @@ impl VoxelBase {
                 let k = self.ctl_layer(&a, 0)?;
                 let text = a.arg(1)?;
                 let Some(typed) = vb_app::overlays::parse_threshold(text) else {
-                    return Err(CtlError::Usage(a.verb, format!("not a threshold: {text}")));
+                    return Err(CtlError::Usage(a.verb, format!("not a threshold: {text} (write 3.1, \"p .001\" or \"q .05\": p or q first)")));
+                };
+                // As the field reads it: under BY P or Q a bare number
+                // below 1 is a p or a q.
+                let typed = {
+                    use vb_app::overlays::{By, Typed};
+                    match (typed, self.viewer.overlays.get(k).map(|l| l.cutter().by)) {
+                        (Typed::Value(v), Some(By::P)) if v > 0.0 && v < 1.0 => Typed::P(v as f64),
+                        (Typed::Value(v), Some(By::Q)) if v > 0.0 && v < 1.0 => Typed::Q(v as f64),
+                        (t, _) => t,
+                    }
                 };
                 if !self.viewer.overlays[k].cutter_mut().type_threshold(typed) {
                     return Err(CtlError::failed("这一层算不出这个 p / q", "This layer cannot turn that p / q into a threshold"));
@@ -657,7 +719,7 @@ impl VoxelBase {
                 self.changed(cx);
                 Ok(Reply::none())
             }
-            Verb::Clusters | Verb::ClustersGoto => {
+            Verb::Clusters | Verb::ClustersGoto | Verb::ClustersExport => {
                 let k = match (a.verb, a.opt(0)) {
                     (Verb::Clusters, Some(_)) => self.ctl_layer(&a, 0)?,
                     _ => self.viewer.current_overlay,
@@ -675,13 +737,91 @@ impl VoxelBase {
                     self.changed(cx);
                     return Ok(self.ctl_where());
                 }
-                let mut text = vec![format!("{:>3}  {:>8}  {:>8}  {:>7} {:>7} {:>7}", "#", "voxels", "peak", "x", "y", "z")];
+                // mm³ beside voxels and the rule under the table: what a
+                // table from another tool needs to be compared with this.
+                let s = l.volume.spacing();
+                let cc = s[0] * s[1] * s[2];
+                let threshold = l.cutter().style.threshold;
+                // The label at each peak when a segmentation or atlas is
+                // open: where a cluster is, in the words a table reports.
+                // Not for a map held in another space (its peaks are not
+                // places on this image).
+                let named = self.has_labels() && !l.held;
+                let peak_label = |at: [f64; 3]| -> Option<String> {
+                    let v = &self.viewer;
+                    let id = v.voxel_at(at).map(|x| v.labels().label(x)).filter(|&id| id != 0)?;
+                    Some(v.label_name(id))
+                };
+                let labels: Vec<Option<String>> = cl.iter().map(|c| if named { peak_label(c.at) } else { None }).collect();
+                let mut text = vec![format!("{:>3}  {:>8}  {:>9}  {:>8}  {:>7} {:>7} {:>7}{}", "#", "voxels", "mm3", "peak", "x", "y", "z", if named { "  label" } else { "" })];
                 let mut list = Vec::new();
                 for (i, c) in cl.iter().enumerate() {
-                    text.push(format!("{:>3}  {:>8}  {:>8.2}  {:>7.1} {:>7.1} {:>7.1}", i + 1, c.voxels, c.peak, c.at[0], c.at[1], c.at[2]));
-                    list.push(serde_json::json!({ "n": i + 1, "voxels": c.voxels, "peak": c.peak, "at": c.at, "area": c.area, "hemi": c.hemi }));
+                    let mm3 = c.voxels as f64 * cc;
+                    let at_label = labels[i].clone();
+                    text.push(format!(
+                        "{:>3}  {:>8}  {:>9.0}  {:>8.2}  {:>7.1} {:>7.1} {:>7.1}{}",
+                        i + 1,
+                        c.voxels,
+                        mm3,
+                        c.peak,
+                        c.at[0],
+                        c.at[1],
+                        c.at[2],
+                        at_label.as_ref().map_or_else(String::new, |n| format!("  {n}"))
+                    ));
+                    list.push(serde_json::json!({ "n": i + 1, "voxels": c.voxels, "mm3": mm3, "peak": c.peak, "at": c.at, "area": c.area, "hemi": c.hemi, "label": at_label }));
                 }
-                Ok(Reply { text: text.join("\n"), json: Some(serde_json::json!({ "layer": k + 1, "clusters": list })) })
+                if a.verb == Verb::ClustersExport {
+                    // A table a paper or pandas reads as it is; what it
+                    // was cut at goes in a JSON beside it (as BIDS does).
+                    let path = a.path(0)?;
+                    let na = |x: Option<String>| x.unwrap_or_else(|| "n/a".into());
+                    let mut rows = vec!["cluster\tvoxels\tmm3\tpeak\tx\ty\tz\themi\tarea_mm2\tpeak_label".to_string()];
+                    for (i, c) in cl.iter().enumerate() {
+                        rows.push(format!(
+                            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                            i + 1,
+                            c.voxels,
+                            c.voxels as f64 * cc,
+                            c.peak,
+                            c.at[0],
+                            c.at[1],
+                            c.at[2],
+                            na(c.hemi.as_ref().map(|h| h.to_string())),
+                            na(c.area.map(|x| x.to_string())),
+                            na(labels[i].clone()),
+                        ));
+                    }
+                    let fail = |e: std::io::Error| CtlError::failed(format!("写不了：{e}"), format!("Could not write: {e}"));
+                    std::fs::write(&path, rows.join("\n") + "\n").map_err(fail)?;
+                    let side = serde_json::json!({
+                        "Source": l.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()),
+                        "Statistic": super::ctl_ui::stat_word(l.cutter()),
+                        "Threshold": threshold,
+                        "P": l.cutter().has_p().then(|| l.cutter().p()).flatten(),
+                        "PEstimated": l.cutter().p_estimated(),
+                        "Sign": format!("{:?}", l.cutter().style.sign),
+                        "Connectivity": 6,
+                        "ConnectivityRule": "faces (6 neighbours); positive and negative apart",
+                        "VoxelVolumeMm3": cc,
+                        "Coordinates": "world mm of the map's own affine (sform, else qform)",
+                    });
+                    let json = path.with_extension("json");
+                    std::fs::write(&json, serde_json::to_string_pretty(&side).unwrap_or_default() + "\n").map_err(fail)?;
+                    return Ok(Reply { text: path.display().to_string(), json: Some(serde_json::json!({ "path": path, "sidecar": json, "clusters": cl.len() })) });
+                }
+                text.push(
+                    self.tr(
+                        "阈值 |值| ≥ {t}，按面相连（6 邻接），正负分开；一个体素 {cc} mm³",
+                        "threshold |value| ≥ {t}, joined by faces (6 neighbours), positive and negative apart; a voxel is {cc} mm³",
+                    )
+                    .replace("{t}", &threshold.to_string())
+                    .replace("{cc}", &format!("{cc:.2}")),
+                );
+                Ok(Reply {
+                    text: text.join("\n"),
+                    json: Some(serde_json::json!({ "layer": k + 1, "threshold": threshold, "connectivity": 6, "voxel_mm3": cc, "clusters": list })),
+                })
             }
             Verb::BrushRange => {
                 let (lo, hi) = (a.num::<f32>(0)?, a.num::<f32>(1)?);
@@ -1124,16 +1264,19 @@ impl VoxelBase {
                 Ok(Reply::none())
             }
             Verb::ProcSave => {
+                self.ctl_proc()?;
                 self.compute_save_proc();
                 cx.notify();
                 Ok(Reply::none())
             }
             Verb::ProcRecipe => {
+                self.ctl_proc()?;
                 self.compute_set_recipe(Some(a.arg(0)?.to_string()));
                 cx.notify();
                 Ok(Reply::none())
             }
             Verb::ProcVersion => {
+                self.ctl_proc()?;
                 if a.arg(0)? == "file" {
                     self.compute_use_file_version(cx);
                 } else {
@@ -1143,6 +1286,10 @@ impl VoxelBase {
                 Ok(Reply::none())
             }
             Verb::ProcSubjects => {
+                let check = self.ctl_dataset()?;
+                if let Some(s) = a.rest().iter().find(|s| !check.subjects.iter().any(|t| t.name == **s)) {
+                    return Err(CtlError::failed(format!("数据集里没有被试 {s}（data check）"), format!("No subject {s} in the dataset (data check)")));
+                }
                 for s in a.rest() {
                     self.compute_toggle_subject(s, false);
                 }
@@ -1150,6 +1297,7 @@ impl VoxelBase {
                 Ok(Reply::none())
             }
             Verb::ProcSet => {
+                self.ctl_proc()?;
                 let (key, raw) = (a.arg(0)?, a.arg(1)?);
                 // A TOML value as typed; a bare word is a string.
                 let value = format!("v = {raw}")
@@ -1559,6 +1707,27 @@ impl VoxelBase {
                     }
                 }
                 self.changed(cx);
+                Ok(Reply::none())
+            }
+            Verb::Page => {
+                let w = a.arg(0)?.to_lowercase();
+                if w == "close" {
+                    self.open_section = 0;
+                    cx.notify();
+                    return Ok(Reply::none());
+                }
+                // COMPUTE has its own window (`compute open`).
+                let pages: Vec<_> = self.inspector_pages().into_iter().filter(|p| p.0 != 13).collect();
+                let Some(&(n, _, _)) = pages.iter().find(|p| p.1 == w) else {
+                    let have = pages.iter().map(|p| p.1).collect::<Vec<_>>().join(", ");
+                    return Err(CtlError::failed(
+                        format!("这里没有 {w} 页，有：{have}"),
+                        format!("No {w} page here; there are: {have}"),
+                    ));
+                };
+                self.open_section = n;
+                self.listen_nearby(cx);
+                cx.notify();
                 Ok(Reply::none())
             }
             Verb::Header => {
@@ -2083,11 +2252,14 @@ impl VoxelBase {
                 let Some(fit) = vb_app::timecourse::fit(&tc, &xs) else {
                     return Err(CtlError::failed("拟合不了（帧太少？）", "Could not fit (too few frames?)"));
                 };
+                // Percent signal change as the trace shows it.
+                let pct = vb_app::timecourse::percent_change(&tc, &fit, &xs);
                 let mut text = vec![format!("voxel {} {} {}  R² {:.3}", v[0], v[1], v[2], fit.r2)];
                 for (i, b) in fit.betas.iter().enumerate() {
-                    text.push(format!("  β {}  {:.4}", conditions.get(i).map(String::as_str).unwrap_or("?"), b));
+                    let p = pct[i].map(|p| format!("  {p:+.2}%")).unwrap_or_default();
+                    text.push(format!("  β {}  {:.4}{p}", conditions.get(i).map(String::as_str).unwrap_or("?"), b));
                 }
-                Ok(Reply { text: text.join("\n"), json: Some(serde_json::json!({ "voxel": v, "r2": fit.r2, "betas": fit.betas, "conditions": conditions })) })
+                Ok(Reply { text: text.join("\n"), json: Some(serde_json::json!({ "voxel": v, "r2": fit.r2, "betas": fit.betas, "percent": pct, "conditions": conditions })) })
             }
             Verb::Carpet | Verb::CarpetExport | Verb::FourdExport => {
                 let Some(f) = self.fourd.as_ref() else {
@@ -2332,9 +2504,7 @@ impl VoxelBase {
 
             // ---- compute, more
             Verb::DataCheck => {
-                let Some(check) = self.compute.check.as_ref() else {
-                    return Err(CtlError::failed("左边没有打开 BIDS 数据集（或计算没启用）", "No BIDS dataset open on the left (or compute is off)"));
-                };
+                let check = self.ctl_dataset()?;
                 let text = if check.gaps.is_empty() {
                     "nothing missing".to_string()
                 } else {
@@ -2345,6 +2515,8 @@ impl VoxelBase {
             }
             Verb::DataFix => {
                 let field = a.arg(0)?.to_string();
+                // What is filled in is kept in code/voxelbase/proc.toml.
+                self.ctl_proc()?;
                 if !self.compute.check.as_ref().is_some_and(|c| c.gaps.iter().any(|g| g.field == field)) {
                     return Err(CtlError::failed(format!("没缺这个字段：{field}（data check）"), format!("Not a missing field: {field} (data check)")));
                 }
@@ -2480,6 +2652,28 @@ impl VoxelBase {
     }
 
     /// A ⌘K command, as if picked there.
+    /// The BIDS dataset open on the left, checked as it is now, window open
+    /// or not (a field filled by hand since is no longer missing).
+    fn ctl_dataset(&mut self) -> Result<&vb_app::compute::bids::Check, CtlError> {
+        if !self.compute.settings.enabled {
+            return Err(CtlError::failed("计算单元没启用（compute on）", "The compute unit is off (compute on)"));
+        }
+        self.compute_refresh(false);
+        self.compute.check = self.compute.folder.as_deref().map(vb_app::compute::bids::check);
+        self.compute.check.as_ref().ok_or_else(|| CtlError::failed("左边没有打开 BIDS 数据集", "No BIDS dataset open on the left"))
+    }
+
+    /// The dataset's processing file, code/voxelbase/proc.toml: it is made
+    /// from the installed environment's options, so without one nothing
+    /// set here could be kept (it used to answer ok and keep nothing).
+    fn ctl_proc(&mut self) -> Result<(), CtlError> {
+        self.ctl_dataset()?;
+        if self.compute.proc.is_none() {
+            return Err(CtlError::failed("先装好计算环境：设置记在 code/voxelbase/proc.toml 里，它要按环境的选项来建", "Install the environment first: settings are kept in code/voxelbase/proc.toml, made from the environment's options"));
+        }
+        Ok(())
+    }
+
     fn run(&mut self, cmd: Cmd, cx: &mut Context<Self>) -> Done {
         self.run_cmd(cmd, cx);
         cx.notify();

@@ -293,10 +293,10 @@ GPU tests use any available adapter; on headless Linux install Mesa's
 software Vulkan driver (`mesa-vulkan-drivers`, lavapipe). Set
 `VB_REQUIRE_GPU=1` to fail instead of skipping when no adapter exists.
 
-End-to-end GUI test (real GPUI window under Xvfb, driven with xdotool, panes
-compared pixel-for-pixel with the offline render):
+End-to-end GUI test (the real window in the background, driven through
+`voxelbase ctl`, panes compared pixel-for-pixel with the offline render; on
+Linux an X11 session and ImageMagick's `import` for screenshots):
 
 ```sh
-sudo apt install xvfb xdotool imagemagick mesa-vulkan-drivers
 VB_GUI_TEST=1 cargo test -p vb-app --test gui
 ```

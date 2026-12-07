@@ -414,7 +414,7 @@ fn run(app: &Path, w: &Workflow, lang: &str, data: &Path, out: &Path, cache: &Pa
                 if let Some(dir) = Path::new(&to).parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
-                let r = std::fs::copy(&from, &to);
+                let r = copy_tree(Path::new(&from), Path::new(&to));
                 done.push(Done { step: step.clone(), no: l.no, what: format!("copy → {}", Path::new(&to).file_name().unwrap_or_default().to_string_lossy()), ms: None, ok: r.is_ok(), note: r.err().map(|e| e.to_string()).unwrap_or_default() });
             }
             Kind::Run(c) => {
@@ -435,7 +435,7 @@ fn run(app: &Path, w: &Workflow, lang: &str, data: &Path, out: &Path, cache: &Pa
             }
             Kind::Write(to, text) => {
                 let to = subst(to, data, out);
-                let r = std::fs::write(&to, text);
+                let r = std::fs::write(&to, subst(text, data, out));
                 done.push(Done { step: step.clone(), no: l.no, what: format!("write → {}", Path::new(&to).file_name().unwrap_or_default().to_string_lossy()), ms: None, ok: r.is_ok(), note: r.err().map(|e| e.to_string()).unwrap_or_default() });
             }
             Kind::TruthCourse { file, ijk } => {
@@ -487,6 +487,8 @@ fn run(app: &Path, w: &Workflow, lang: &str, data: &Path, out: &Path, cache: &Pa
                 done.push(Done { step: step.clone(), no: l.no, what, ms: None, ok, note });
             }
             Kind::Shot(name) => {
+                // A picture is in the scenario's language too, even first.
+                lang_once(&mut ask, &mut done, lang, &step);
                 ask(&format!("shot \"$OUT/{name}.png\""), &mut done, &step, l.no, Want::Ok);
             }
             Kind::Read(file) => {
@@ -1046,5 +1048,19 @@ mod synth {
         } else {
             std::fs::write(to, &h).map_err(|e| e.to_string())
         }
+    }
+}
+
+/// A file, or a folder with everything in it.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    if from.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            copy_tree(&e.path(), &to.join(e.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(from, to).map(|_| ())
     }
 }

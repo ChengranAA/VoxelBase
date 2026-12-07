@@ -1,0 +1,31 @@
+# W26 Input as from the mouse and keyboard (the UI lint drives the window
+# this way): pointer, clicks, wheel, keys, typing, window size.
+title 鼠标与键盘 / Mouse and keyboard
+needs $DATA/sub-01_ses-1_T1w.nii.gz
+
+## window
+open $DATA/sub-01_ses-1_T1w.nii.gz
+window size 1100 760
+status
+expect window_size.0 = 1100
+expect window_size.1 = 760
+shot 01-size
+
+## keys
+input key cmd-k
+shot 02-palette
+input type layout
+shot 03-typed
+input key escape
+shot 04-closed
+
+## mouse
+input move 300 300
+input click 300 300
+status
+input wheel 300 300 3
+status
+input down 300 300
+input move 340 320 --mods shift
+input up 340 320
+fail input key hyper-x

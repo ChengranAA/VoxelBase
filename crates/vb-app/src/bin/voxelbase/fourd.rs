@@ -807,9 +807,10 @@ impl VoxelBase {
                             f.tables
                                 .conditions
                                 .iter()
+                                .zip(vb_app::tables::short_names(&f.tables.conditions))
                                 .take(if width >= 1000.0 { 4 } else { 0 })
                                 .enumerate()
-                                .map(|(k, name)| {
+                                .map(|(k, (full, name))| {
                                     // A long condition name fades in its
                                     // own room (names.md F3).
                                     div()
@@ -824,7 +825,7 @@ impl VoxelBase {
                                             format!("track-condition-{k}"),
                                             ui::mono(name.clone(), 10.0),
                                             ui::need_mono(name.clone(), 10.0),
-                                            name.clone(),
+                                            full.clone(),
                                             c(ui::FROSTED),
                                         ))
                                 }),

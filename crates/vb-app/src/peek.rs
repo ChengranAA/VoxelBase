@@ -75,6 +75,18 @@ fn scan(json: &serde_json::Value) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
+/// The acquisition line for an image file, for the FILE card: the BIDS
+/// sidecar's (`3 T · EPI · TR 2.0 S · TE 30.0 MS`), else the header's
+/// TR for a 4D run. `None` when neither says anything.
+pub fn scan_line(path: &Path) -> Option<String> {
+    if let Some(line) = sidecar(path).as_ref().and_then(scan) {
+        return Some(line);
+    }
+    let h = vb_core::nifti::read_header(path).ok()?;
+    let tr = h.tr_seconds().filter(|&t| t > 0.0 && h.frames > 1)?;
+    Some(format!("TR {}", seconds(tr)))
+}
+
 /// Read what the card needs for `e`.
 pub fn peek(e: &Entry) -> Peek {
     let name = e

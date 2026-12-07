@@ -3,9 +3,9 @@
 <!-- Generated from crates/vb-app/src/ctl.rs by
      `cargo run -p vb-app --example ctl_doc`; a test compares it. Do not edit. -->
 
-从命令行控制正在用的 VoxelBase（画板 Ctl）。共 282 条命令；● 15 条要人在 App 里点头。
+从命令行控制正在用的 VoxelBase（画板 Ctl）。共 292 条命令；● 15 条要人在 App 里点头。
 
-Control the running VoxelBase from the command line (board Ctl). 282 commands; ● 15 need a person to agree in the app.
+Control the running VoxelBase from the command line (board Ctl). 292 commands; ● 15 need a person to agree in the app.
 
 ## 会话 · Session
 
@@ -18,8 +18,21 @@ Control the running VoxelBase from the command line (board Ctl). 282 commands; �
 | `status` | 现在的一切：文件、尺寸、十字线、布局、工具、图层、3D、帧 | Everything now: file, size, crosshair, layout, tool, layers, 3D, frame |  |
 | `wait [--for convert\|load\|clusters]` | 等到画面停稳，或某件事做完 | Wait until the screen settles, or a job is done |  |
 | `watch` | 一行一个事件往外流：十字线动了、换文件、保存…… | Stream events, one per line: crosshair moved, file changed, saved… |  |
-| `run FILE` | 一个文件里一行一条命令，出错就停 | Run a file of commands, one per line; stop at the first error |  |
+| `run FILE` | 一个文件里一行一条命令，每行等上一行做完（加载完）再走，出错就停 | Run a file of commands, one per line, each once the one before is done (loaded); stop at the first error |  |
 | `quit` | 退出（⌘Q）；有没存的改动时和手动一样先问 | Quit (⌘Q); asks first about unsaved edits, as by hand |  |
+
+## 输入（测试用） · Input (for tests)
+
+| 命令 · Command | 说明 | Help | ● |
+|---|---|---|---|
+| `input move X Y [--held] [--right] [--mods M]` | 指针移到窗口里 X Y（逻辑像素；--held 按着左键，加 --right 是右键） | Move the pointer to X Y in the window (logical pixels; --held: left button down, with --right the right one) |  |
+| `input click X Y [--right] [--double] [--mods M]` | 在 X Y 点一下（--mods shift+ctrl+alt+cmd） | Click at X Y (--mods shift+ctrl+alt+cmd) |  |
+| `input down X Y [--right] [--mods M]` | 在 X Y 按下鼠标 | Press the mouse button at X Y |  |
+| `input up X Y [--right] [--mods M]` | 在 X Y 松开鼠标 | Release the mouse button at X Y |  |
+| `input wheel X Y N [--mods M]` | 在 X Y 滚 N 格（正数向上） | Scroll N steps at X Y (positive: up) |  |
+| `input key K` | 按一个键（escape、ctrl-z、cmd-k、shift-a……） | Press a key (escape, ctrl-z, cmd-k, shift-a…) |  |
+| `input type TEXT…` | 打字，像在键盘上敲进当前输入框 | Type text into the focused field, as on the keyboard |  |
+| `window size W H` | 窗口大小（逻辑像素） | Window size (logical pixels) |  |
 
 ## 打开与文件 · Open and files
 
@@ -42,10 +55,11 @@ Control the running VoxelBase from the command line (board Ctl). 282 commands; �
 | `block dup` | 复制当前块（⌘D） | Duplicate the block (⌘D) |  |
 | `block rename N NAME` | 块改名 | Rename a block |  |
 | `browse keep\|off` | 浏览位留下或收起 | Keep or fold the browse slot |  |
-| `file kind image\|labels\|rgb` | FILE 页的 KIND：怎么读这个文件 | FILE page KIND: how to read the file |  |
+| `file kind image\|labels\|rgb` | FILE 页的 OPEN AS：按影像、标签还是 RGB 读这个文件 | FILE page OPEN AS: read the file as an image, labels or RGB |  |
 | `file info F` | 文件名片：大小、体素、扫描参数 | File card: size, voxels, scan parameters |  |
 | `file reveal F` | 在 Finder 或文件夹中显示 | Show in Finder or the folder |  |
-| `header` | FILE 页：格式、矩阵、体素、空间、来源（不含病人信息） | FILE page: format, matrix, voxels, space, origin (no patient data) |  |
+| `page NAME\|close` | 打开检查栏的一页（layers、tool、3d、notes、file……），或收起 | Open an inspector page (layers, tool, 3d, notes, file…) or close it |  |
+| `header` | FILE 页：格式、矩阵、方向、缩放、空间、采集参数、来源（不含病人信息） | FILE page: format, matrix, orientation, scaling, space, acquisition, origin (no patient data) |  |
 | `files select F…` | 选几个文件 | Pick files |  |
 | `files select all` | 选中列表里的全部（⌘A） | Pick every listed file (⌘A) |  |
 | `files place [--to on-screen]` | 把选中的放上台（↵） | Put the picked files on screen (↵) |  |
@@ -82,7 +96,7 @@ Control the running VoxelBase from the command line (board Ctl). 282 commands; �
 | `window LO HI [--layer N]` | 窗宽窗位（可给某一层） | Window (or a layer's window) |  |
 | `window auto [--layer N]` | 窗宽回到自动 | Window back to automatic |  |
 | `histogram [--bins N]` | WINDOW 背后的直方图 | Histogram behind WINDOW |  |
-| `shot FILE [--pane P] [--size WxH] [--3d]` | 截整窗成 PNG，画面停稳后才拍（--pane、--size、--3d 还没接） | Screenshot the window as PNG once the screen settles (--pane, --size, --3d not yet) |  |
+| `shot FILE [--device] [--pane P] [--size WxH] [--3d]` | 截整窗成 PNG，画面停稳后才拍；--device 按屏幕的实际像素（--pane、--size、--3d 还没接） | Screenshot the window as PNG once the screen settles; --device in the display's own pixels (--pane, --size, --3d not yet) |  |
 | `copy` | 把一行读数复制到剪贴板（⌘C） | Copy the readout line (⌘C) |  |
 
 ## 图层 · Layers
@@ -121,6 +135,7 @@ Control the running VoxelBase from the command line (board Ctl). 282 commands; �
 | `map delete NAME` | 删我的色带 | Delete a colour map of mine |  |
 | `clusters [N]` | CLUSTER 表 | CLUSTER table |  |
 | `clusters goto K` | 跳到第 K 个团的峰值 | Go to the peak of cluster K |  |
+| `clusters export FILE` | 导出 CLUSTER 表（TSV，旁边一个 JSON 记阈值和规则） | Export the CLUSTER table (TSV, with a JSON beside it for the threshold and rule) |  |
 
 ## 分割 · Segmentation
 

@@ -19,6 +19,11 @@ synth qs-differ $OUT/qs.nii
 open $OUT/qs.nii
 truth $OUT/qs.nii 10 10 10
 truth $OUT/qs.nii 33 2 30
+header
+expect fields.xform ~ SFORM ≠ QFORM
+page file
+fail page nope
+page close
 synth aniso $OUT/aniso.nii
 open $OUT/aniso.nii
 status
@@ -29,6 +34,8 @@ shot 02-aniso
 ## values
 synth slope $OUT/slope.nii
 open $OUT/slope.nii
+header
+expect fields.scale ~ ×
 truth $OUT/slope.nii 3 4 5
 truth $OUT/slope.nii 30 20 10
 synth f64 $OUT/f64.nii
@@ -47,6 +54,10 @@ layer add $OUT/tmap.nii
 truth $OUT/tmap.nii 3 4 5 --layer 1
 truth $OUT/tmap.nii 30 40 20 --layer 1
 clusters
+expect connectivity = 6
+expect clusters.0.mm3 != null
+clusters export $OUT/tmap_clusters.tsv
+expect clusters = 19
 shot 03-tmap
 
 ## NaN and Inf
@@ -74,3 +85,24 @@ open $OUT/5d.nii
 status
 frame 3
 truth $OUT/5d.nii 3 4 5 --frame 3
+
+## p thresholds through ctl, as the field reads them
+synth tmap $OUT/zstat1.nii
+open $OUT/i8.nii
+layer add $OUT/zstat1.nii
+fail layer set 1 threshold 0.001p
+layer set 1 threshold p.001
+layer list
+expect layers.0.kind = z
+expect layers.0.p < 0.0011
+expect layers.0.p > 0.0009
+layer set 1 by p
+layer set 1 threshold 0.05
+layer list
+expect layers.0.threshold > 1.95
+expect layers.0.threshold < 1.97
+clusters export $OUT/zstat1_clusters.tsv
+clusters goto 1
+value
+expect layers.0.p < 0.001
+expect text ~ layer 1  zstat1

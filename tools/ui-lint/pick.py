@@ -36,7 +36,6 @@ SHARED = (
     "crates/vb-app/src/i18n.rs",
     "crates/vb-app/src/layout.rs",
     "crates/vb-render/",
-    "tools/ui-lint/Dockerfile",
     "tools/ui-lint/run.sh",
     "Cargo.lock",
     "Cargo.toml",

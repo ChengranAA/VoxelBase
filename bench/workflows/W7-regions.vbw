@@ -8,6 +8,14 @@ needs $TARGET/real-fs/sub-0001/mri/aparc+aseg.mgz
 open $TARGET/real-fs/sub-0001/mri/T1.mgz --labels $TARGET/real-fs/sub-0001/mri/aparc+aseg.mgz
 labels
 expect text ~ Hippocampus
+value
+expect label != null
+expect text ~ label
+synth tmap $OUT/zstat1.nii
+layer add $OUT/zstat1.nii
+clusters
+expect clusters.0.label != null
+layer remove 1
 shot 01-aparc
 
 ## readout

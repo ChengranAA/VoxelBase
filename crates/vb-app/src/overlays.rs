@@ -340,6 +340,17 @@ pub struct Layer {
     pub given: Option<u32>,
 }
 
+/// A file name that says it is a scan (a BIDS suffix of raw data), not a
+/// map computed from one.
+pub fn is_scan(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    let n = n.trim_end_matches(".gz").trim_end_matches(".nii");
+    const SUFFIXES: [&str; 14] = [
+        "_bold", "_sbref", "_boldref", "_t1w", "_t2w", "_flair", "_pdw", "_t2starw", "_epi", "_dwi", "_inplanet2", "_magnitude", "_magnitude1", "_magnitude2",
+    ];
+    SUFFIXES.iter().any(|s| n.ends_with(s))
+}
+
 /// The next layer's `uid`.
 fn next_uid() -> u64 {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -368,6 +379,24 @@ impl Layer {
             .filter(|v| v.is_finite() && **v != 0.0)
             .count();
         let (threshold, max) = Self::automatic(stat, range);
+        // A scan, not a statistic (`…_bold`, `…_T1w`): laid over another
+        // to see whether they line up, so grey and half through, its
+        // background left out. It used to come in as a hot statistic
+        // thresholded at a quarter of its peak, an orange slab over the
+        // anatomy.
+        if !binary && stat == Stat::Plain && is_scan(&name) {
+            let peak = range.1.max(1e-6);
+            return Layer::new_styled(name, path, volume, stat, range, tests, OverlayStyle {
+                threshold: peak * 0.15,
+                max: peak,
+                map: OverlayMap::Gray,
+                sign: Sign::Positive,
+                edge: Edge::Hard,
+                sampling: vb_render::Sampling::Nearest,
+                opacity: 0.5,
+                ..OverlayStyle::default()
+            });
+        }
         let style = OverlayStyle {
             threshold,
             max,
@@ -387,6 +416,16 @@ impl Layer {
             sampling: vb_render::Sampling::Nearest,
             ..OverlayStyle::default()
         };
+        Layer::new_styled(name, path, volume, stat, range, tests, style)
+    }
+
+    /// The kind word on the layer card: a scan laid over is an image, not
+    /// a statistic.
+    pub fn kind_word(&self) -> &'static str {
+        if self.stat == Stat::Plain && is_scan(&self.name) { "image" } else { self.stat.kind() }
+    }
+
+    fn new_styled(name: String, path: Option<PathBuf>, volume: Volume<f32>, stat: Stat, range: (f32, f32), tests: usize, style: OverlayStyle) -> Layer {
         Layer {
             name,
             path,
@@ -1701,6 +1740,19 @@ mod tests {
         check(&list[0], "limited");
         list[0].set_limit(false);
         check(&list[0], "cut");
+    }
+
+    #[test]
+    fn a_scan_laid_over_is_grey_and_half_through() {
+        assert!(is_scan("sub-01_task-x_run-01_bold"));
+        assert!(is_scan("sub-01_T1w.nii.gz"));
+        assert!(!is_scan("sub-01_desc-run1TemporalSNR_statmap"));
+        assert!(!is_scan("zstat1"));
+        let v = blobs();
+        let l = Layer::new("sub-01_task-x_bold".into(), None, v.clone());
+        assert_eq!((l.style.map, l.style.opacity, l.kind_word()), (OverlayMap::Gray, 0.5, "image"));
+        let s = Layer::new("beta_0001".into(), None, v);
+        assert_eq!((s.style.map, s.kind_word()), (OverlayMap::Hot, "stat"));
     }
 
     #[test]

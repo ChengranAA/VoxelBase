@@ -1,0 +1,27 @@
+# W29 A script of commands (`run FILE`): open a scan, go to a point, read
+# the value, leave a note, all from one file. A broken line stops the run
+# there and names the line; what came before it stays done.
+# Data: tools/real-data/fetch_more.sh.
+title 命令脚本 / A script of commands
+needs $TARGET/real-more/ds000001/sub-01/anat/sub-01_T1w.nii.gz
+
+## a script
+write $OUT/qc.txt # quick look at sub-01\nopen $TARGET/real-more/ds000001/sub-01/anat/sub-01_T1w.nii.gz\ncrosshair 0 0 0\nvalue\nnote add checked\nshot $OUT/qc.png
+run $OUT/qc.txt
+expect text ~ qc.png
+notes
+expect notes.len = 1
+
+## a file that is not there stops the script at its line
+write $OUT/gone.txt open $OUT/nothing-here.nii.gz\nnote add never
+fail run $OUT/gone.txt
+expect text ~ gone.txt:1
+notes
+expect notes.len = 1
+
+## a broken line
+write $OUT/bad.txt note add first\nno-such-command\nnote add never
+fail run $OUT/bad.txt
+expect text ~ bad.txt:2
+notes
+expect notes.len = 2

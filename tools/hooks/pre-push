@@ -40,11 +40,6 @@ done
 if [ -z "$need" ]; then
     exit 0
 fi
-if ! docker info >/dev/null 2>&1; then
-    echo "pre-push: Docker is not running, so the UI lint cannot run." >&2
-    echo "pre-push: start Docker, or push with VB_SKIP_UI_LINT=1 to skip it." >&2
-    exit 1
-fi
 if [ -n "$motion" ]; then
     echo "pre-push: the motion code changed: motion tests (tools/ui-lint/run.sh --motion) …" >&2
     if ! VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" --motion; then
@@ -68,8 +63,8 @@ if "${pick[@]}" VB_LINT_REV="$rev" "$root/tools/ui-lint/run.sh" ${mode[@]+"${mod
     rm -f "$log"
     exit 0
 fi
-# Many windows share one software renderer, so with several tests at once
-# a test can miss a frame. Each failed test runs once more on its own, at
+# Many windows at once share the machine, so with several tests at once a
+# test can miss a frame. Each failed test runs once more on its own, at
 # the same (smallest) size; only a test that fails alone too stops the push.
 failed=$(awk '/^failures:$/ {n++; next} n == 2 && /^    [a-z_0-9]+$/ {print $1}' "$log")
 rm -f "$log"

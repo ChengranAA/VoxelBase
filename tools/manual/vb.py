@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Drive a running VoxelBase under Xvfb, step by step from the shell:
-how the screenshots in docs/manual/ were taken (Linux; needs Xvfb,
-xdotool, ImageMagick and `cargo build --release -p vb-app`).
+"""Drive a running VoxelBase step by step from the shell, through
+`voxelbase ctl`: how the screenshots in docs/manual/ are taken. The same on
+macOS and Linux (an X11 session there); needs
+`cargo build --release -p vb-app`. The window opens in the background
+(VOXELBASE_BACKGROUND): on macOS just off the screen's edge, so the screen,
+keyboard and mouse stay yours.
 
 Buttons are found by their probe ids (the same ones the UI lint uses,
-VOXELBASE_PROBE). Each command waits for the screen to hold still.
-xdotool cannot type shifted characters (@, capitals) or Chinese here.
+VOXELBASE_PROBE). Each command waits for the screen to hold still. Keys
+are X key names (Escape, Return, ctrl+z, equal…): ctrl means the platform's
+primary modifier (Cmd on macOS).
 
   vb.py start NAME WxH [app args...]   (lang via VB_LANG=zh|en; a fresh
                             settings folder per NAME under target/manual-state)
@@ -15,9 +19,9 @@ xdotool cannot type shifted characters (@, capitals) or Chinese here.
   vb.py click ID|X,Y [n]    vb.py rclick X,Y   vb.py dclick ID|X,Y
   vb.py hover ID|X,Y
   vb.py key K [K...]        vb.py type TEXT
-  vb.py drag X,Y X,Y [btn] [mods]
+  vb.py drag X,Y X,Y [btn] [mods]     (btn 1 left, 3 right)
   vb.py wheel up|down N ID|X,Y [mods]
-  vb.py shot FILE [crop]
+  vb.py shot FILE [crop]    (crop WxH+X+Y needs ImageMagick's mogrify)
   vb.py wait SECONDS
 """
 import json, os, subprocess, sys, time
@@ -25,19 +29,45 @@ import json, os, subprocess, sys, time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ST = os.environ.get("VB_STATE", os.path.join(ROOT, "target", "manual-state"))
 BIN = os.path.join(ROOT, "target", "release", "voxelbase")
+MAC = sys.platform == "darwin"
 
 
 def state():
     return json.load(open(os.path.join(ST, "state.json")))
 
 
-def x(*args, check=True):
-    s = state()
-    env = dict(os.environ, DISPLAY=s["display"])
-    r = subprocess.run(["xdotool", *args], env=env, capture_output=True, text=True)
+def ctl(*args, check=True):
+    """One `voxelbase ctl` command to the running app."""
+    env = dict(os.environ, VOXELBASE_CTL=state()["sock"])
+    r = subprocess.run([BIN, "ctl", *map(str, args)], env=env, capture_output=True, text=True)
     if check and r.returncode:
-        print(r.stderr, file=sys.stderr)
+        sys.exit(f"ctl {' '.join(map(str, args))}: {r.stdout.strip()} {r.stderr.strip()}")
     return r.stdout
+
+
+def key_name(k):
+    """An X key chord (ctrl+shift+z, Escape, grave) as ctl names it."""
+    names = {"Escape": "escape", "Return": "enter", "BackSpace": "backspace", "Tab": "tab",
+             "grave": "`", "semicolon": ";", "equal": "=", "plus": "+", "minus": "-",
+             "backslash": "\\", "bracketleft": "[", "bracketright": "]", "space": "space"}
+    out = []
+    for p in k.split("+"):
+        if p in ("ctrl", "super"):
+            out.append("cmd" if MAC else "ctrl")
+        elif p in ("Up", "Down", "Left", "Right", "Home", "End"):
+            out.append(p.lower())
+        else:
+            out.append(names.get(p, p))
+    return "-".join(out)
+
+
+def mods_of(text):
+    """X modifier names (ctrl+shift) as ctl --mods."""
+    if not text:
+        return []
+    m = ["cmd" if (p in ("ctrl", "super") and MAC) else ("ctrl" if p == "super" else p)
+         for p in text.split("+")]
+    return ["--mods", "+".join(m)]
 
 
 def read_probe():
@@ -48,6 +78,7 @@ def read_probe():
 
 
 def settle(quiet=0.5, limit=20):
+    ctl("wait", check=False)
     t = time.time()
     last = read_probe()
     since = time.time()
@@ -84,9 +115,8 @@ def find(d, ident):
     sys.exit(f"no {ident!r} on screen")
 
 
-def move(px, py):
-    s = state()
-    x("mousemove", "--window", s["window"], str(round(px)), str(round(py)))
+def move(px, py, *extra):
+    ctl("input", "move", round(px), round(py), *extra)
 
 
 def rest():
@@ -105,33 +135,33 @@ def main():
         cfg = os.path.join(d, "config", "interface.json")
         if not os.path.exists(cfg):
             json.dump({"language": "en" if lang == "en" else "zh-CN"}, open(cfg, "w"))
-        xv = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "2000x1300x24",
-                               "-extension", "COMPOSITE", "-nolisten", "tcp"],
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
-        disp = ":" + xv.stdout.readline().decode().strip()
         probe = os.path.join(d, "probe.tsv")
         if os.path.exists(probe):
             os.remove(probe)
-        env = dict(os.environ, DISPLAY=disp, XDG_RUNTIME_DIR=d,
+        sock = os.path.join("/tmp" if MAC else (os.environ.get("XDG_RUNTIME_DIR") or "/tmp"),
+                            f"vb-manual-{os.getpid()}.sock")
+        env = dict(os.environ, XDG_RUNTIME_DIR=d,
                    VOXELBASE_CONFIG=os.path.join(d, "config"),
                    VOXELBASE_CACHE=os.environ.get("VB_CACHE", os.path.join(ST, "cache")),
-                   VOXELBASE_PROBE=probe, VOXELBASE_3D="cpu", RUST_BACKTRACE="1")
-        env.pop("WAYLAND_DISPLAY", None)
+                   VOXELBASE_PROBE=probe, VOXELBASE_3D="cpu", RUST_BACKTRACE="1",
+                   VOXELBASE_CTL=sock, VOXELBASE_BACKGROUND="1")
         for k in list(env):
             if k.startswith("VBX_"):
                 env[k[4:]] = env.pop(k)
         w, h = size.split("x")
         log = open(os.path.join(d, "app.log"), "a")
-        app = subprocess.Popen([BIN, "--size", size, *args], env=env, stdout=log, stderr=log,
+        app = subprocess.Popen([BIN, "--ctl", "--size", size, *args], env=env, stdout=log, stderr=log,
                                start_new_session=True)
-        r = subprocess.run(["timeout", "60", "xdotool", "search", "--sync", "--onlyvisible",
-                            "--name", "^VoxelBase"], env=env, capture_output=True, text=True)
-        win = r.stdout.split()[0]
-        json.dump({"display": disp, "window": win, "probe": probe, "size": [int(w), int(h)],
-                   "pids": [app.pid, xv.pid], "dir": d}, open(os.path.join(ST, "state.json"), "w"))
+        json.dump({"sock": sock, "probe": probe, "size": [int(w), int(h)],
+                   "pids": [app.pid], "dir": d}, open(os.path.join(ST, "state.json"), "w"))
+        t = time.time()
+        while ctl("version", check=False) == "":
+            if time.time() - t > 60:
+                sys.exit("the app did not answer on its ctl socket")
+            time.sleep(0.2)
         rest()
         settle()
-        print("started", disp, win)
+        print("started", sock)
     elif cmd == "stop":
         stop_quiet()
     elif cmd in ("ids", "texts", "all"):
@@ -146,68 +176,57 @@ def main():
     elif cmd in ("click", "dclick", "rclick", "hover", "mclick"):
         d = settle()
         px, py = find(d, a[0])
-        move(px, py)
-        time.sleep(0.15)
-        if cmd == "click":
-            x("click", "--repeat", a[1] if len(a) > 1 else "1", "--delay", "80", "1")
+        if cmd == "hover":
+            move(px, py)
+        elif cmd == "click":
+            for _ in range(int(a[1]) if len(a) > 1 and a[1].isdigit() else 1):
+                ctl("input", "click", round(px), round(py))
+                time.sleep(0.08)
         elif cmd == "dclick":
-            x("click", "--repeat", "2", "--delay", "60", "1")
+            ctl("input", "click", round(px), round(py), "--double")
         elif cmd == "rclick":
-            x("click", "3")
-        elif cmd == "mclick":
-            x("click", "2")
+            ctl("input", "click", round(px), round(py), "--right")
+        else:
+            sys.exit("the middle button is not offered")
         if cmd != "hover" and "--stay" not in a:
             time.sleep(0.1)
             rest()
         time.sleep(0.15)
         settle()
     elif cmd == "key":
-        s = state()
         for k in a:
-            x("key", "--window", s["window"], k)
+            ctl("input", "key", key_name(k))
             time.sleep(0.12)
         settle()
     elif cmd == "type":
-        s = state()
-        x("type", "--window", s["window"], "--delay", "40", a[0])
+        ctl("input", "type", a[0])
         settle()
     elif cmd == "drag":
         d = settle()
         f = find(d, a[0]); t = find(d, a[1])
-        btn = a[2] if len(a) > 2 else "1"
-        mods = a[3].split("+") if len(a) > 3 and a[3] else []
+        right = ["--right"] if len(a) > 2 and a[2] == "3" else []
+        mods = mods_of(a[3] if len(a) > 3 else "")
         move(*f)
-        for m in mods:
-            x("keydown", m)
-        x("mousedown", btn)
+        ctl("input", "down", round(f[0]), round(f[1]), *right, *mods)
         for k in range(1, 13):
             tt = k / 12
-            move(f[0] + (t[0] - f[0]) * tt, f[1] + (t[1] - f[1]) * tt)
+            move(f[0] + (t[0] - f[0]) * tt, f[1] + (t[1] - f[1]) * tt, "--held", *right, *mods)
             time.sleep(0.02)
-        x("mouseup", btn)
-        for m in mods:
-            x("keyup", m)
+        ctl("input", "up", round(t[0]), round(t[1]), *right, *mods)
         settle()
     elif cmd == "wheel":
         d = settle()
         px, py = find(d, a[2])
-        move(px, py)
-        mods = a[3].split("+") if len(a) > 3 else []
-        for m in mods:
-            x("keydown", m)
-        x("click", "--repeat", a[1], "--delay", "40", "4" if a[0] == "up" else "5")
-        for m in mods:
-            x("keyup", m)
+        n = int(a[1]) if a[0] == "up" else -int(a[1])
+        ctl("input", "wheel", round(px), round(py), n, *mods_of(a[3] if len(a) > 3 else ""))
         settle()
     elif cmd == "rest":
         rest(); settle()
     elif cmd == "shot":
         settle()
-        s = state()
-        env = dict(os.environ, DISPLAY=s["display"])
-        out = a[0]
+        out = os.path.abspath(a[0])
         os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-        subprocess.run(["import", "-window", s["window"], "PNG24:" + out], env=env, check=True)
+        ctl("shot", out)
         if len(a) > 1:
             subprocess.run(["mogrify", "-crop", a[1], "+repage", out], check=True)
         print(out)

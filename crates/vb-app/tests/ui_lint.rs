@@ -1,4 +1,4 @@
-//! UI lint: drive the real window under Xvfb and check, frame by frame,
+//! UI lint: drive the real window through `voxelbase ctl` and check, frame by frame,
 //! the small things that are tedious to find by hand.
 //!
 //! The shell records every text label, button, image area and floating
@@ -25,11 +25,13 @@
 //! Brief states (computing layers, meshing) are pinned on screen with
 //! `VOXELBASE_PROBE_PROGRESS` so their layout is checked too.
 //!
-//! Needs `Xvfb`, `xdotool` and ImageMagick `import`; enable with
-//! `VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint`.
+//! Every input goes through the app's own `voxelbase ctl` (`input …`,
+//! `window size`, `shot`): the same on macOS and on Linux, no X server, no
+//! system permission; the windows open behind, unfocused. Enable with
+//! `VB_GUI_TEST=1 cargo test -p vb-app --test ui_lint`
+//! (`tools/ui-lint/run.sh` picks the tests a change touches).
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
@@ -410,6 +412,9 @@ fn lint_pixels(d: &Dump, shot: &vb_render::Image, ctx: &str) -> Vec<String> {
             w: p.b.w + 2.0,
             h: p.b.h + 2.0,
         })
+        // macOS draws its own window buttons over the title bar's corner
+        // (traffic lights at 14, 9: three 12 px circles 20 px apart).
+        .chain(cfg!(target_os = "macos").then_some(R { x: 6.0, y: 2.0, w: 72.0, h: 26.0 }))
         .collect();
     let (w, h) = (shot.width as usize, shot.height as usize);
     let mut n = 0usize;
@@ -632,7 +637,7 @@ fn lint_room(d: &Dump, shot: &vb_render::Image, ctx: &str) -> Vec<String> {
     out
 }
 
-// --- The app under Xvfb ------------------------------------------------
+// --- The app, driven through voxelbase ctl -----------------------------
 
 struct Kill(Child);
 impl Drop for Kill {
@@ -642,29 +647,23 @@ impl Drop for Kill {
     }
 }
 
-fn run(cmd: &mut Command) -> String {
-    let out = cmd.output().unwrap_or_else(|e| panic!("{cmd:?}: {e}"));
-    assert!(
-        out.status.success(),
-        "{cmd:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
 struct App {
-    display: String,
-    window: String,
+    /// The app's `voxelbase ctl` socket: every input goes through it.
+    sock: PathBuf,
     shot: PathBuf,
     probe: PathBuf,
     /// The window's size now (`resize_to` keeps it; `resize` does not).
     size: std::cell::Cell<(u32, u32)>,
+    /// Where the pointer is, and whether the left button is held.
+    pointer: std::cell::Cell<(f32, f32)>,
+    held: std::cell::Cell<bool>,
+    /// Modifiers held down (`hold`), sent with every pointer event.
+    mods: std::cell::RefCell<String>,
     /// What the last settle saw, and since when it had held still; any
     /// input forgets it. A settle with nothing done since then goes on
     /// counting the stillness instead of waiting it out again.
     still: std::cell::RefCell<Option<(String, Instant)>>,
     _app: Kill,
-    _xvfb: Kill,
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -711,27 +710,23 @@ impl App {
 
     fn launch_env(size: (u32, u32), args: &[&str], dir: &Path, env: &[(&str, &str)]) -> Self {
         let _t = timed("launch");
-        let mut xvfb = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "2000x1300x24"])
-            .args(["-extension", "COMPOSITE", "-nolisten", "tcp"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("Xvfb");
-        let mut line = String::new();
-        BufReader::new(xvfb.stdout.take().unwrap())
-            .read_line(&mut line)
-            .expect("Xvfb display");
-        let display = format!(":{}", line.trim());
-        let xvfb = Kill(xvfb);
         let probe = dir.join("probe.tsv");
         let _ = std::fs::remove_file(&probe);
+        // Unix socket paths are short: in the temp folder, by process and test.
+        let sock = std::env::temp_dir().join(format!(
+            "vbl-{}-{}.sock",
+            std::process::id(),
+            dir.file_name().map(|n| n.to_string_lossy().chars().rev().take(24).collect::<String>()).unwrap_or_default()
+        ));
+        let _ = std::fs::remove_file(&sock);
         collab_on(&dir.join("config"));
         let app = Kill(
             Command::new(env!("CARGO_BIN_EXE_voxelbase"))
-                .args(["--size", &format!("{}x{}", size.0, size.1)])
+                .args(["--ctl", "--size", &format!("{}x{}", size.0, size.1)])
                 .args(args)
-                .env("DISPLAY", &display)
+                .env("VOXELBASE_CTL", &sock)
+                // Behind, unfocused: the person at the machine keeps it.
+                .env("VOXELBASE_BACKGROUND", "1")
                 .env("XDG_RUNTIME_DIR", dir)
                 .env("VOXELBASE_CONFIG", dir.join("config"))
                 // The CPU renderer is the reference for pixels (board GPU3D).
@@ -742,60 +737,94 @@ impl App {
                 // A panic in the app shows where it came from.
                 .env("RUST_BACKTRACE", "1")
                 .envs(env.iter().copied())
-                .env_remove("WAYLAND_DISPLAY")
                 .stdout(Stdio::null())
                 .stderr(Stdio::inherit())
                 .spawn()
                 .expect("voxelbase"),
         );
-        let window = run(Command::new("timeout")
-            .args([
-                "30",
-                "xdotool",
-                "search",
-                "--sync",
-                "--onlyvisible",
-                "--name",
-                "^VoxelBase",
-            ])
-            .env("DISPLAY", &display));
-        let window = window.lines().next().unwrap().to_string();
         let a = App {
-            display,
-            window,
+            sock,
             shot: dir.join("shot.png"),
             probe,
             size: std::cell::Cell::new(size),
+            pointer: std::cell::Cell::new((0.0, 0.0)),
+            held: std::cell::Cell::new(false),
+            mods: std::cell::RefCell::new(String::new()),
             still: std::cell::RefCell::new(None),
             _app: app,
-            _xvfb: xvfb,
         };
-        // GPUI presents its first frame after an input event; rest the
-        // pointer on an empty spot of the inspector column.
+        // The socket answers once the window is up.
+        let t = Instant::now();
+        while vb_app::ctl_wire::send(&a.sock, vec!["version".into()], |_| {}).is_err() {
+            assert!(t.elapsed() < Duration::from_secs(30), "the app did not answer on its ctl socket");
+            sleep(Duration::from_millis(100));
+        }
         a.rest();
         a
     }
 
-    fn xdotool(&self, args: &[&str]) {
+    /// One `voxelbase ctl` command; it must answer.
+    fn ctl(&self, words: &[&str]) -> vb_app::ctl_wire::Response {
+        let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+        let r = vb_app::ctl_wire::send(&self.sock, words.clone(), |_| {})
+            .unwrap_or_else(|e| panic!("ctl {words:?}: {e:?}"));
+        assert!(r.code != 1, "ctl {words:?}: {}", r.text);
+        r
+    }
+
+    /// An `input` command at the pointer's place, with the held modifiers.
+    fn input(&self, what: &str, rest: &[&str]) {
         self.still.take();
-        run(Command::new("xdotool")
-            .args(args)
-            .env("DISPLAY", &self.display));
+        let (x, y) = self.pointer.get();
+        let (x, y) = (format!("{}", x.round()), format!("{}", y.round()));
+        let mods = self.mods.borrow().clone();
+        let mut words = vec!["input", what, x.as_str(), y.as_str()];
+        words.extend_from_slice(rest);
+        if !mods.is_empty() {
+            words.extend_from_slice(&["--mods", mods.as_str()]);
+        }
+        self.ctl(&words);
     }
 
     fn move_to(&self, x: f32, y: f32) {
-        let (x, y) = (x.round().to_string(), y.round().to_string());
-        self.xdotool(&["mousemove", "--window", &self.window, &x, &y]);
+        self.pointer.set((x, y));
+        if self.held.get() {
+            self.input("move", &["--held"]);
+        } else {
+            self.input("move", &[]);
+        }
+    }
+
+    /// Press the left button where the pointer is.
+    fn press(&self) {
+        self.held.set(true);
+        self.input("down", &[]);
+    }
+
+    /// Let the left button go where the pointer is.
+    fn release(&self) {
+        self.held.set(false);
+        self.input("up", &[]);
+    }
+
+    /// Hold a modifier (`cmd`, `shift`, `ctrl`, `alt`) for what follows.
+    fn hold(&self, m: &str) {
+        let mut mods = self.mods.borrow_mut();
+        if !mods.split('+').any(|x| x == m) {
+            if !mods.is_empty() {
+                mods.push('+');
+            }
+            mods.push_str(m);
+        }
+    }
+
+    fn let_go(&self) {
+        self.mods.borrow_mut().clear();
     }
 
     fn resize(&self, width: u32, height: u32) {
-        self.xdotool(&[
-            "windowsize",
-            "--sync",
-            &self.window,
-            &width.to_string(),
-            &height.to_string(),
-        ]);
+        self.still.take();
+        self.ctl(&["window", "size", &width.to_string(), &height.to_string()]);
     }
 
     /// Another window size for the same app, as if it had been opened at
@@ -823,32 +852,38 @@ impl App {
         self.move_to(w as f32 - 140.0, h as f32 - 60.0);
     }
 
+    /// A key as the tests name it (X keysyms: `Escape`, `ctrl+z`, `grave`),
+    /// sent as the platform's: the primary modifier is ⌘ on macOS.
     fn key(&self, k: &str) {
-        self.xdotool(&["key", "--window", &self.window, k]);
+        self.still.take();
+        self.ctl(&["input", "key", &key_name(k)]);
     }
 
     fn click(&self, x: f32, y: f32) {
-        self.move_to(x, y);
-        self.xdotool(&["click", "1"]);
+        self.pointer.set((x, y));
+        self.input("click", &[]);
+    }
+
+    fn right_click(&self, x: f32, y: f32) {
+        self.pointer.set((x, y));
+        self.input("click", &["--right"]);
     }
 
     fn double_click(&self, x: f32, y: f32) {
-        self.move_to(x, y);
-        self.xdotool(&["click", "--repeat", "2", "--delay", "60", "1"]);
+        self.pointer.set((x, y));
+        self.input("click", &["--double"]);
     }
 
     /// `n` wheel steps up over (x, y).
     fn wheel_up(&self, x: f32, y: f32, n: u32) {
-        self.move_to(x, y);
-        let n = n.to_string();
-        self.xdotool(&["click", "--repeat", &n, "--delay", "20", "4"]);
+        self.pointer.set((x, y));
+        self.input("wheel", &[&n.to_string()]);
     }
 
     /// `n` wheel steps down over (x, y).
     fn wheel_down(&self, x: f32, y: f32, n: u32) {
-        self.move_to(x, y);
-        let n = n.to_string();
-        self.xdotool(&["click", "--repeat", &n, "--delay", "20", "5"]);
+        self.pointer.set((x, y));
+        self.input("wheel", &[&format!("-{n}")]);
     }
 
     fn read(&self) -> String {
@@ -859,12 +894,12 @@ impl App {
     /// Press at `from`, move to `to` in steps, release.
     fn drag(&self, from: (f32, f32), to: (f32, f32)) {
         self.move_to(from.0, from.1);
-        self.xdotool(&["mousedown", "1"]);
+        self.press();
         for k in 1..=8 {
             let t = k as f32 / 8.0;
             self.move_to(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
         }
-        self.xdotool(&["mouseup", "1"]);
+        self.release();
     }
 
     /// Pick a layout from the header's layout bar (layouts have no keys):
@@ -922,16 +957,11 @@ impl App {
         d
     }
 
-    /// The window's pixels now.
+    /// The window's pixels now (logical pixels, as the probes).
     fn capture(&self) -> vb_render::Image {
         let _t = timed("capture");
-        run(Command::new("import")
-            .args([
-                "-window",
-                &self.window,
-                &format!("PNG32:{}", self.shot.display()),
-            ])
-            .env("DISPLAY", &self.display));
+        let path = self.shot.display().to_string();
+        self.ctl(&["shot", &path]);
         vb_render::Image::load_png(&self.shot).expect("capture")
     }
 
@@ -959,6 +989,33 @@ impl App {
     }
 }
 
+/// An X keysym chord (`ctrl+shift+z`, `Escape`, `grave`) as a ctl key
+/// (`cmd-shift-z`, `escape`, `` ` ``). `ctrl` and `super` are the platform's
+/// primary modifier: ⌘ on macOS, Ctrl elsewhere.
+fn key_name(k: &str) -> String {
+    let primary = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    k.split('+')
+        .map(|p| match p {
+            "ctrl" | "super" => primary.to_string(),
+            "Escape" => "escape".into(),
+            "Return" => "enter".into(),
+            "BackSpace" => "backspace".into(),
+            "Tab" => "tab".into(),
+            "grave" => "`".into(),
+            "semicolon" => ";".into(),
+            "equal" => "=".into(),
+            "plus" => "+".into(),
+            "minus" => "-".into(),
+            "backslash" => "\\".into(),
+            "bracketleft" => "[".into(),
+            "bracketright" => "]".into(),
+            "Up" | "Down" | "Left" | "Right" | "Home" | "End" => p.to_ascii_lowercase(),
+            other => other.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 /// VB_LINT_TIMING=1: how long a step took, written when it ends.
 struct Timed(&'static str, Instant);
 
@@ -983,7 +1040,7 @@ type Opener = Box<dyn Fn(&App)>;
 
 fn enabled() -> bool {
     if std::env::var_os("VB_GUI_TEST").is_none() {
-        eprintln!("skipping UI lint (set VB_GUI_TEST=1; needs Xvfb, xdotool)");
+        eprintln!("skipping UI lint (set VB_GUI_TEST=1: opens real windows, behind)");
         return false;
     }
     true
@@ -1760,6 +1817,13 @@ fn topology_statistics_stay_inside_the_qc_panel() {
             d.button("issue-0").is_some(),
             "expected a populated QC result"
         );
+        // The result row can open below the fold of a short window: scroll
+        // the inspector to it, as a reader would, before measuring.
+        let (x, y) = d.button("topo-run").expect("topology check").b.centre();
+        let d = app.after(|a| {
+            a.wheel_down(x, y, 6);
+            a.rest();
+        });
         let stats = if lang == "en" {
             ["COMPONENTS 1332", "GENUS 0", "BAD EDGES 0"]
         } else {
@@ -3548,7 +3612,7 @@ fn motion_traces() {
                 let header = (700.0, 22.0);
                 // Put back: carried out over the header and let go.
                 t.app.move_to(strip.0, strip.1);
-                t.app.xdotool(&["mousedown", "1"]);
+                t.app.press();
                 t.app.move_to(strip.0 + 12.0, strip.1 + 6.0);
                 t.app.settle();
                 t.run(16);
@@ -3557,13 +3621,13 @@ fn motion_traces() {
                 t.run(4);
                 scene(
                     "swap.return",
-                    &|a: &App| a.xdotool(&["mouseup", "1"]),
+                    &|a: &App| a.release(),
                     &m::SWAP_RETURN,
                     &[("swap-return", "p")],
                     4,
                 );
                 t.app.move_to(strip.0, strip.1);
-                t.app.xdotool(&["mousedown", "1"]);
+                t.app.press();
                 t.app.settle();
                 scene(
                     "swap.lift",
@@ -3582,7 +3646,7 @@ fn motion_traces() {
                 );
                 scene(
                     "swap.glide",
-                    &|a: &App| a.xdotool(&["mouseup", "1"]),
+                    &|a: &App| a.release(),
                     &m::SWAP_GLIDE,
                     &[("swap-glide", "p")],
                     8,
@@ -5533,14 +5597,14 @@ fn folders_gallery() {
                 let from = (row.x + 40.0, row.centre().1);
                 let to = to.centre();
                 app.move_to(from.0, from.1);
-                app.xdotool(&["mousedown", "1"]);
+                app.press();
                 for k in 1..=10 {
                     let t = k as f32 / 10.0;
                     app.move_to(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
                 }
                 std::thread::sleep(Duration::from_millis(900));
                 save(&app, "desk-drag");
-                app.xdotool(&["mouseup", "1"]);
+                app.release();
                 save(&app, "desk-dropped");
             }
             // Workspace 01 A: a click on a block shows only it, ⌘-click
@@ -5552,11 +5616,11 @@ fn folders_gallery() {
             }
             if let Some(b) = app.settle().button("desk-2").map(|p| p.b) {
                 let (x, y) = b.centre();
-                // ⌘ is the platform key: Super under X.
+                // ⌘ (the platform key) held.
                 app.after(|a| {
-                    a.xdotool(&["keydown", "super"]);
+                    a.hold("cmd");
                     a.click(x, y);
-                    a.xdotool(&["keyup", "super"]);
+                    a.let_go();
                 });
                 save(&app, "desk-pair");
             }
@@ -5629,8 +5693,7 @@ fn a_folder_opened_the_first_time_waits() {
         };
         let (x, y) = card.centre();
         let m = app.after(|a| {
-            a.move_to(x, y);
-            a.xdotool(&["click", "3"]);
+            a.right_click(x, y);
         });
         if m.of("Float").all(|p| p.id != "recent-menu") {
             problems.push(format!("{ctx}: the right button opened no menu on the recent card"));

@@ -9,24 +9,26 @@
 //!    pixels; a view at x.5 would be moved and stretched by one device
 //!    pixel and resampled, smearing every voxel edge (half pixels, dark
 //!    seams).
-//! 2. **The screen equals the render** (Xvfb, scales 1, 1.5 and 2 via
-//!    `GPUI_X11_SCALE_FACTOR`): each view's pixels in a window capture are
+//! 2. **The screen equals the render** (the real window through
+//!    `voxelbase ctl`; on X11 at scales 1, 1.5 and 2 via
+//!    `GPUI_X11_SCALE_FACTOR`, elsewhere at the display's own scale): each
+//!    view's pixels in a window capture are
 //!    compared with the CPU reference render of the same layout, at rest
 //!    and zoomed to whole and fractional voxel sizes. Only the rounded
 //!    bottom corners of a view are left out.
 //!
-//! The window part needs `Xvfb`, `xdotool` and ImageMagick `import`;
-//! enable with `VB_GUI_TEST=1 cargo test -p vb-app --test pixels`.
+//! Enable the window part with
+//! `VB_GUI_TEST=1 cargo test -p vb-app --test pixels`.
 
-use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+mod window;
+
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use vb_app::{Layout, Rect, Viewer};
 use vb_core::synthetic::mp2rage_phantom;
 use vb_render::Image;
+use window::Win;
 
 /// Scales the views must be exact at (macOS Retina is 2, Windows has
 /// 1.25 / 1.5 / 1.75, some Linux setups 3).
@@ -90,123 +92,31 @@ fn views_land_on_whole_pixels_at_every_scale() {
 
 // --- The window --------------------------------------------------------
 
-struct Kill(Child);
-impl Drop for Kill {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
+/// The app at `logical` size, through `voxelbase ctl` (`window/mod.rs`).
+/// On X11 `scale` is forced with GPUI_X11_SCALE_FACTOR; elsewhere the
+/// display's own scale is used whatever is asked.
+fn open(logical: (u32, u32), scale: f64) -> Win {
+    let dir = std::env::temp_dir().join(format!(
+        "vb-pixels-{}-{}",
+        std::process::id(),
+        (scale * 100.0) as u32
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    collab_on(&dir.join("config"));
+    let factor = scale.to_string();
+    let w = Win::open(logical, &["--phantom"], &dir, &[("GPUI_X11_SCALE_FACTOR", factor.as_str())]);
+    // The views as the layout below has them: three slices and 3D.
+    w.ctl(&["3d", "on"]);
+    // Rest the pointer in the inspector column (no brush outline).
+    w.move_to(logical.0 - 120, logical.1 - 80);
+    w.ctl(&["wait"]);
+    w
 }
 
-fn run(cmd: &mut Command) -> String {
-    let out = cmd.output().unwrap_or_else(|e| panic!("{cmd:?}: {e}"));
-    assert!(
-        out.status.success(),
-        "{cmd:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-struct Win {
-    display: String,
-    window: String,
-    shot: PathBuf,
-    _app: Kill,
-    _xvfb: Kill,
-}
-
-impl Win {
-    fn open(logical: (u32, u32), scale: f64) -> Self {
-        let mut xvfb = Command::new("Xvfb")
-            .args(["-displayfd", "1", "-screen", "0", "3400x2400x24"])
-            .args(["-extension", "COMPOSITE", "-nolisten", "tcp"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("Xvfb");
-        let mut line = String::new();
-        BufReader::new(xvfb.stdout.take().unwrap())
-            .read_line(&mut line)
-            .expect("Xvfb display");
-        let display = format!(":{}", line.trim());
-        let xvfb = Kill(xvfb);
-        let dir = std::env::temp_dir().join(format!(
-            "vb-pixels-{}-{}",
-            std::process::id(),
-            (scale * 100.0) as u32
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        collab_on(&dir.join("config"));
-        let app = Kill(
-            Command::new(env!("CARGO_BIN_EXE_voxelbase"))
-                .args(["--size", &format!("{}x{}", logical.0, logical.1)])
-                .arg("--phantom")
-                .env("DISPLAY", &display)
-                .env("GPUI_X11_SCALE_FACTOR", scale.to_string())
-                .env("XDG_RUNTIME_DIR", &dir)
-                .env("VOXELBASE_CONFIG", dir.join("config"))
-                // The CPU renderer is the reference for pixels (board GPU3D).
-                .env("VOXELBASE_3D", "cpu")
-                .env("VOXELBASE_CACHE", dir.join("cache"))
-                .env("VOXELBASE_REDUCED_MOTION", "1")
-                .env_remove("WAYLAND_DISPLAY")
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("voxelbase"),
-        );
-        let window = run(Command::new("timeout")
-            .args([
-                "30",
-                "xdotool",
-                "search",
-                "--sync",
-                "--onlyvisible",
-                "--name",
-                "^VoxelBase",
-            ])
-            .env("DISPLAY", &display));
-        let window = window.lines().next().unwrap().to_string();
-        let w = Win {
-            display,
-            window,
-            shot: dir.join("shot.png"),
-            _app: app,
-            _xvfb: xvfb,
-        };
-        // Rest the pointer in the inspector column (no brush outline).
-        w.xdotool(&[
-            "mousemove",
-            "--window",
-            &w.window,
-            &((logical.0 as f64 - 120.0) * scale).round().to_string(),
-            &((logical.1 as f64 - 80.0) * scale).round().to_string(),
-        ]);
-        w
-    }
-
-    fn xdotool(&self, args: &[&str]) {
-        run(Command::new("xdotool")
-            .args(args)
-            .env("DISPLAY", &self.display));
-    }
-
-    fn key(&self, k: &str) {
-        self.xdotool(&["key", "--window", &self.window, k]);
-    }
-
-    fn capture(&self) -> Image {
-        run(Command::new("import")
-            .args([
-                "-window",
-                &self.window,
-                &format!("PNG32:{}", self.shot.display()),
-            ])
-            .env("DISPLAY", &self.display));
-        Image::load_png(&self.shot).expect("capture")
-    }
-}
+/// Exact, except that Apple's GPU rounds blended overlays (the crosshair
+/// over a slice) one level off the CPU reference; a misplaced or resampled
+/// voxel is off by far more.
+const TOL: u8 = if cfg!(target_os = "macos") { 1 } else { 0 };
 
 /// A differing pixel: x, y, shown, expected.
 type Mismatch = (u32, u32, [u8; 4], [u8; 4]);
@@ -269,19 +179,21 @@ fn differences(
 #[test]
 fn the_screen_shows_the_render_exactly() {
     if std::env::var_os("VB_GUI_TEST").is_none() {
-        eprintln!("skipping pixel test (set VB_GUI_TEST=1; needs Xvfb, xdotool, ImageMagick)");
+        eprintln!("skipping pixel test (set VB_GUI_TEST=1)");
         return;
     }
     let mut problems = Vec::new();
     // Odd logical sizes on purpose: halves appear when splitting them.
-    for scale in [1.0, 1.5, 2.0] {
-        let logical = (1003u32, 701u32);
-        let win = Win::open(logical, scale);
+    let scales: &[f64] = if cfg!(target_os = "linux") { &[1.0, 1.5, 2.0] } else { &[0.0] };
+    for &asked in scales {
+        let win = open((1003, 701), asked);
+        let scale = win.scale;
+        let logical = win.size();
         let (dw, dh) = (
             (logical.0 as f64 * scale).round() as u32,
             (logical.1 as f64 * scale).round() as u32,
         );
-        let layout = Layout::with_options(dw, dh, scale, false, 0.0, 0.0);
+        let layout = window::layout(logical.0, logical.1, scale);
         let (img, lab) = mp2rage_phantom();
         let mut model = Viewer::new(img, Some(lab));
         // At rest, then zoomed: whole and fractional pixels per voxel.
@@ -293,7 +205,7 @@ fn the_screen_shows_the_render_exactly() {
             ("zoom 4", 1),
         ] {
             for _ in 0..keys {
-                win.key("equal");
+                win.key("=");
                 model.zoom_step(1);
             }
             let want = model.compose_panes(&layout, |v| {
@@ -318,9 +230,8 @@ fn the_screen_shows_the_render_exactly() {
                 } else {
                     last.clear();
                     for (plane, r, pane) in &want {
-                        // Exact: no tolerance at all.
                         let (n, first) =
-                            differences(&crop(&shot, *r), pane, scale, 0, step != "rest");
+                            differences(&crop(&shot, *r), pane, scale, TOL, step != "rest");
                         if n > 0 {
                             last.push_str(&format!(
                                 "\n  {plane:?} view {r:?}: {n} pixels differ, e.g. {first:?}"

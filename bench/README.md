@@ -27,7 +27,7 @@ are kept.
 | `truth-course FILE I J K` | the same for every frame against `course` (values, mean, tSNR) |
 | `synth KIND TO` | writes an edge-case NIfTI with known values: oblique, las, qs-differ, aniso, nan, slope, f64, i8, 2d, 5d, tmap, u8-gz; `shell-rim` and `shell-bold` are a grey-matter shell of known depth and a run over it (W24) |
 | `read FILE` | a TSV or CSV the app wrote becomes the answer: `expect rows.N.COLUMN …` |
-| `copy FROM TO`, `cut FROM TO BYTES`, `write TO TEXT` | prepare files in `$OUT` (edits never touch the data; `cut` makes a damaged copy) |
+| `copy FROM TO` (a file or a folder), `cut FROM TO BYTES`, `write TO TEXT` | prepare files in `$OUT` (edits never touch the data; `cut` makes a damaged copy) |
 | `shot NAME` | screenshot |
 
 `$DATA` is `target/data/public`, `$TARGET` is `target/`, `$OUT` is the run's
