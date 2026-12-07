@@ -399,6 +399,9 @@ verbs! {
         ProcSave = "proc save", "存配方", "Save the recipe";
         ProcRecipe = "proc recipe NAME", "换配方", "Switch recipe";
         ProcVersion = "proc version file|latest", "用文件里的版本或最新", "Version from the file or latest";
+        ProcQc = "proc qc [SUB]", "ffs 的 QC：标了 WARN 的和每阶段一个数（给 SUB 列全部指标和图）", "ffs's QC: its WARNs and one number per stage (SUB: every metric and figure)";
+        ProcQcShow = "proc qc show SUB N", "把 SUB 的第 N 张 QC 图铺在视图上", "Fill the views with SUB's QC figure N";
+        ProcQcClose = "proc qc close", "收起 QC 图", "Put the QC figure away";
         ToolsList = "tools list [VERB]", "TOOLS：ffs 命令", "TOOLS: ffs commands";
         ToolsRun ! "tools run CMD…", "跑一个 ffs 命令", "Run an ffs command";
         ToolsSet = "tools set CMD FLAG VALUE…", "TOOLS 里某个命令的选项", "An option of a TOOLS command";

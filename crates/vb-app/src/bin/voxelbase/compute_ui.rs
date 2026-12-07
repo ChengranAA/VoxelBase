@@ -16,7 +16,7 @@ use vb_app::compute::{self, Settings, bids, env, proc_toml::ProcToml, proc_toml:
 use super::*;
 
 /// The window's width (ComputeWindow 04).
-const PANEL_W: f32 = 400.0;
+pub(crate) const PANEL_W: f32 = 400.0;
 /// Lines of output kept for the OUTPUT view.
 const LOG_LINES: usize = 400;
 
@@ -109,6 +109,12 @@ pub(crate) struct Compute {
     /// The install going on is for `pinned`, not a new current ffs.
     install_pin: bool,
     pub(crate) records: BTreeMap<String, run::Record>,
+    /// What ffs wrote in each subject's qc/ (board ComputeQC).
+    pub(crate) qc: BTreeMap<String, compute::qc::Review>,
+    /// Subjects whose every QC metric is open (ComputeQC 02 A, folded).
+    pub(crate) qc_all: BTreeSet<String>,
+    /// The QC figure filling the views: subject and its index (01 A).
+    pub(crate) figure: Option<(String, usize)>,
     running: Option<Running>,
     /// Run as soon as the environment is ready (true: the first only).
     pending_run: Option<bool>,
@@ -307,10 +313,15 @@ impl VoxelBase {
     fn compute_read_records(&mut self) {
         let k = &mut self.compute;
         k.records.clear();
+        k.qc.clear();
+        k.figure = None;
         let Some(check) = &k.check else { return };
         for s in &check.subjects {
             if let Some(r) = run::Record::read(&check.root, &s.name) {
                 k.records.insert(s.name.clone(), r);
+            }
+            if let Some(q) = compute::qc::Review::read(&run::work_dir(&check.root, &s.name)) {
+                k.qc.insert(s.name.clone(), q);
             }
         }
     }
@@ -524,6 +535,11 @@ impl VoxelBase {
                         r.stage = None;
                     }
                     k.finished.insert(subject.clone(), None);
+                    if let Some(check) = &k.check
+                        && let Some(q) = compute::qc::Review::read(&run::work_dir(&check.root, &subject))
+                    {
+                        k.qc.insert(subject.clone(), q);
+                    }
                     k.records.insert(subject, record);
                 }
                 run::Event::Writing { subject } => {
@@ -1941,6 +1957,8 @@ impl VoxelBase {
             let now = running.and_then(|r| r.subject.as_ref()).filter(|(n, _)| n == &s.name);
             let queued = running.is_some_and(|r| r.queue.contains(&s.name));
             let rec = k.records.get(&s.name);
+            let qc = k.qc.get(&s.name);
+            let warns = qc.map_or(0, |q| q.warns().count());
             let (state, colour): (String, u32) = if let Some((_, since)) = now {
                 let stage = running
                     .and_then(|r| r.stage.as_ref())
@@ -1970,6 +1988,8 @@ impl VoxelBase {
                     run::Status::Failed => ("FAILED".into(), TEXT),
                     run::Status::Stopped => ("STOPPED".into(), TEXT_3),
                 }
+            } else if qc.is_some() {
+                ("QC".into(), TEXT_3)
             } else {
                 (String::new(), TEXT_4)
             };
@@ -1987,7 +2007,7 @@ impl VoxelBase {
                 div().size(px(6.0)).rounded(px(3.0)).border_1().border_color(line(if can { 0.4 } else { 0.12 }))
             };
             let here = left.as_deref() == Some(s.name.as_str());
-            let opened = k.opened_sub.as_deref() == Some(s.name.as_str()) && rec.is_some();
+            let opened = k.opened_sub.as_deref() == Some(s.name.as_str()) && (rec.is_some() || qc.is_some());
             let (n1, n2, n3) = (name.clone(), name.clone(), name.clone());
             div()
                 .flex()
@@ -2050,7 +2070,7 @@ impl VoxelBase {
                                 .items_center()
                                 .px(px(2.0))
                                 .rounded(px(3.0))
-                                .when(rec.is_some() && now.is_none(), |d| {
+                                .when((rec.is_some() || qc.is_some()) && now.is_none(), |d| {
                                     d.cursor_pointer().hover(|h| h.bg(line(0.06))).on_click(
                                         cx.listener(move |this, _: &ClickEvent, _, cx| {
                                             let again = this.compute.opened_sub.as_deref()
@@ -2064,7 +2084,11 @@ impl VoxelBase {
                                         }),
                                     )
                                 })
-                                .child(ui::mono(state, 9.0).text_color(c(colour))),
+                                .child(ui::mono(state, 9.0).text_color(c(colour)))
+                                // ffs's flags, counted (ComputeQC 01 A).
+                                .when(warns > 0 && now.is_none(), |d| {
+                                    d.child(ui::mono(format!(" · {warns} WARN"), 9.0).text_color(c(LIVE)))
+                                }),
                         )
                         .child(div().flex_1())
                         .when(external, |d| {
@@ -2091,6 +2115,12 @@ impl VoxelBase {
                 .children(
                     rec.filter(|_| opened)
                         .map(|r| self.compute_record_rows(&s.name, r, cx)),
+                )
+                .children(
+                    (opened && rec.is_none())
+                        .then(|| self.compute_qc_rows(&s.name, cx))
+                        .flatten()
+                        .map(|q| q.pl(px(24.0)).pb(px(6.0))),
                 )
         });
         let n = k.selected.len();
@@ -2168,6 +2198,7 @@ impl VoxelBase {
             .pl(px(24.0))
             .pb(px(6.0))
             .gap(px(1.0));
+        out = out.children(self.compute_qc_rows(name, cx).map(|q| q.pb(px(6.0))));
         for st in &r.stages {
             let moco = st.label == "moco";
             out = out.child(

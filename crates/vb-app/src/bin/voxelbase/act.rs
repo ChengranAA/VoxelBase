@@ -1300,6 +1300,25 @@ impl VoxelBase {
                 }
                 Ok(Reply::none())
             }
+            Verb::ProcQc => self.ctl_proc_qc(a.opt(0)),
+            Verb::ProcQcShow => {
+                let sub = self.qc_subject(a.arg(0)?)?;
+                let k: usize = a.num(1)?;
+                let n = self.compute.qc[&sub].figures.len();
+                if k == 0 || k > n {
+                    return Err(CtlError::failed(format!("{sub} 只有 {n} 张图"), format!("{sub} has {n} figures")));
+                }
+                self.compute.figure = Some((sub.clone(), k - 1));
+                let f = &self.compute.qc[&sub].figures[k - 1];
+                let text = format!("{k} / {n}  {}  {}", f.title, f.path.display());
+                cx.notify();
+                Ok(Reply::text(text))
+            }
+            Verb::ProcQcClose => {
+                self.compute.figure = None;
+                cx.notify();
+                Ok(Reply::none())
+            }
             Verb::ProcStop => {
                 self.compute_stop();
                 cx.notify();

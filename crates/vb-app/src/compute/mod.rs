@@ -14,6 +14,7 @@ pub mod bids;
 pub mod cmdline;
 pub mod env;
 pub mod proc_toml;
+pub mod qc;
 pub mod run;
 pub mod schema;
 pub mod tools;

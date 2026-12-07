@@ -21,6 +21,8 @@ mod roi_ui;
 mod compute_tools_ui;
 #[path = "voxelbase/compute_ui.rs"]
 mod compute_ui;
+#[path = "voxelbase/qc_ui.rs"]
+mod qc_ui;
 #[path = "voxelbase/idle_column.rs"]
 mod idle_column;
 #[path = "voxelbase/cortex_ui.rs"]
@@ -1770,6 +1772,20 @@ impl VoxelBase {
                 return true;
             }
             return false;
+        }
+        // A QC figure over the views: ← → turn, Esc goes back (ComputeQC).
+        if self.compute.figure.is_some() {
+            match e.keystroke.key.as_str() {
+                "escape" => {
+                    self.qc_perform(vec!["proc".into(), "qc".into(), "close".into()], cx);
+                    return true;
+                }
+                "left" | "right" => {
+                    self.qc_turn(if e.keystroke.key == "left" { -1 } else { 1 }, cx);
+                    return true;
+                }
+                _ => {}
+            }
         }
         if self.export_3d_menu.is_some() {
             if e.keystroke.key == "escape" {
@@ -8719,6 +8735,7 @@ impl Render for VoxelBase {
             // The 4D timeline belongs to the workspace: under every
             // floating card, menu and overlay.
             .children((!self.start).then(|| self.timeline(&layout, cx)).flatten())
+            .children(self.qc_figure_layer(&layout, cx))
             .children(toast)
             .children(self.ask_card(cx))
             .children(self.compute_panel(&layout, cx))

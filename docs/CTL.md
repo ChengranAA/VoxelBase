@@ -3,9 +3,9 @@
 <!-- Generated from crates/vb-app/src/ctl.rs by
      `cargo run -p vb-app --example ctl_doc`; a test compares it. Do not edit. -->
 
-从命令行控制正在用的 VoxelBase（画板 Ctl）。共 298 条命令；● 15 条要人在 App 里点头。
+从命令行控制正在用的 VoxelBase（画板 Ctl）。共 301 条命令；● 15 条要人在 App 里点头。
 
-Control the running VoxelBase from the command line (board Ctl). 298 commands; ● 15 need a person to agree in the app.
+Control the running VoxelBase from the command line (board Ctl). 301 commands; ● 15 need a person to agree in the app.
 
 ## 会话 · Session
 
@@ -381,6 +381,9 @@ Control the running VoxelBase from the command line (board Ctl). 298 commands; �
 | `proc save` | 存配方 | Save the recipe |  |
 | `proc recipe NAME` | 换配方 | Switch recipe |  |
 | `proc version file\|latest` | 用文件里的版本或最新 | Version from the file or latest |  |
+| `proc qc [SUB]` | ffs 的 QC：标了 WARN 的和每阶段一个数（给 SUB 列全部指标和图） | ffs's QC: its WARNs and one number per stage (SUB: every metric and figure) |  |
+| `proc qc show SUB N` | 把 SUB 的第 N 张 QC 图铺在视图上 | Fill the views with SUB's QC figure N |  |
+| `proc qc close` | 收起 QC 图 | Put the QC figure away |  |
 | `tools list [VERB]` | TOOLS：ffs 命令 | TOOLS: ffs commands |  |
 | `tools run CMD…` | 跑一个 ffs 命令 | Run an ffs command | ● |
 | `tools set CMD FLAG VALUE…` | TOOLS 里某个命令的选项 | An option of a TOOLS command |  |
