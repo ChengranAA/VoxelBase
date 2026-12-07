@@ -1997,6 +1997,7 @@ impl VoxelBase {
                         // SurfLayers 04 A).
                         return match self.viewer.project_flat() {
                             Ok(name) => {
+                                self.viewer.glide_surface(Stop::Flat, self.motion.reduced);
                                 self.layer_added(Ok(name), cx);
                                 Ok(Reply::none())
                             }
@@ -2021,6 +2022,12 @@ impl VoxelBase {
                 }
                 if stops != [Stop::Flat] {
                     self.mesh_joined(cx);
+                }
+                // A click on a hollow word goes there once it is laid on.
+                if let [k] = stops[..]
+                    && self.viewer.surface_stops().contains(&k)
+                {
+                    self.viewer.glide_surface(k, self.motion.reduced);
                 }
                 self.layer_added(Ok(names.join(", ")), cx);
                 Ok(Reply::none())

@@ -1549,8 +1549,10 @@ fn write_fs_sphere(path: &Path, c: [f32; 3], r: f32) {
     std::fs::write(path, b).unwrap();
 }
 
-/// Issue #44 (board FsShapes): only lh.pial opened, the shapes beside it
-/// are on the SURFACE strip; FLAT without a patch says it is projected.
+/// Issue #44 (boards FsShapes, SurfLayers 02 A, 04 A): only lh.pial
+/// opened, all five words are on the SURFACE strip and the hover names
+/// the files beside; a click on hollow SPHERE lays it on, then one on
+/// FLAT (no patch beside) projects the sphere and the title says so.
 #[test]
 fn the_shapes_beside_one_pial_make_the_strip() {
     if !enabled() {
@@ -1601,7 +1603,7 @@ fn the_shapes_beside_one_pial_make_the_strip() {
             // A line per stop, keyed by the stop (the files beside them
             // wrap in pieces).
             let tip = h.of("Tip").next().map(|t| t.b);
-            for stop in ["PIAL", "WHITE", "INFL", "SPHERE", "FLAT"] {
+            for stop in ["PIAL", "WHITE", "INFL", "SPHERE"] {
                 if !h.of("Text").any(|p| p.id == stop && tip.is_some_and(|t| t.contains(&p.b, TOL))) {
                     problems.push(format!("{ctx}: the SURFACE hover has no {stop} line"));
                 }
@@ -1614,6 +1616,13 @@ fn the_shapes_beside_one_pial_make_the_strip() {
         } else {
             problems.push(format!("{ctx}: no SURFACE name"));
         }
+        let Some((x, y)) = d.button("d3-fs-sphere").map(|p| p.b.centre()) else {
+            continue;
+        };
+        let d = app.after(|a| {
+            a.click(x, y);
+            a.rest();
+        });
         let Some((x, y)) = d.button("d3-fs-flat").map(|p| p.b.centre()) else {
             continue;
         };

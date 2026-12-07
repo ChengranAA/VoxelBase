@@ -2024,7 +2024,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
 
 - 不再自动读旁边的形态：SURFACE 条上只有叠上的曲面才是一档；旁边的文件只看文件头，列出来。`morph::hemi_shapes` 只用叠上的网格，`read_beside` 和缓存里的 `read` 去掉了。
 - 展平图挂在曲面下（01 A）：`MeshLayer.flats: Vec<FlatMap>`。`Viewer::add_flat` 按 lh./rh. 找同一半球、顶点数对得上的已叠曲面（先 white，再 pial），对不上就说清楚要先叠什么、差多少顶点。`layer add` 一张 `.patch.3d` / `.patch.flat` / `.patch` 就走这里，`files::mesh_class` 把它们当 Surface。曲面卸下，它下面的展平图也一起卸下。
-- SURFACE 条一直显示五个词（02 A）。点只排在叠上的档之间；没叠的档画成空心圈，字暗一点，悬停时列出旁边的文件或“没有找到”，点一下走 `layer shape KIND` 叠上。FLAT 的规则：旁边只有一张 patch 就叠上它；有好几张就报错，让人去候选里选；一张都没有但叠了 sphere，就投影一张；什么都没有就报“没有找到”。叠上的档被卸下后，`surface_at` 会收回到叠上的范围里，3D 标题不会再停在“展平 ·”。
+- SURFACE 条一直显示五个词（02 A）。点只排在叠上的档之间；没叠的档画成空心圈，字暗一点，悬停时列出旁边的文件或“没有找到”，点一下走 `layer shape KIND` 叠上，然后滑到这一档。FLAT 的规则：旁边只有一张 patch 就叠上它；有好几张就报错，让人去候选里选；一张都没有但叠了 sphere，就投影一张；什么都没有就报“没有找到”。叠上的档被卸下后，`surface_at` 会收回到叠上的范围里，3D 标题不会再停在“展平 ·”。
 - 选哪张展平图（03 A）：新叠上的那张被选中。一个半球有两张以上时，LAYERS 的展平行前面出现一个选择点（`layer flat NAME`），行尾的 ✕ 是 `layer flat remove NAME`。3D 标题写出展平图的名字，比如“展平 · AUTOFLATTEN”“展平 · 投影”，两个半球不同时写“A / B”。`Viewer::flat_title`、`flat_groups`、`hemi_flat`。
 - 球面投影要手动做（04 A）：`layer flat project` 需要先叠上 sphere，然后在 white/pial 下挂一张名叫 `sphere.projected` 的展平图（界面上显示“sphere 投影”，提示里说内侧会被拉开）。`shapes_from(ins, h, patch, project)` 不再自动退到投影。靠近 FLAT 的时候着色取宿主曲面的，不取 sphere 的，否则投影那张图上没有统计色。
 - 候选（05）：`Viewer::surface_candidates` 列出同一文件夹里的形态和展平图，同名的左右半球排在一起，接在 `layer candidates` 后面，`layer lay NAME` 叠上。LAYERS 里多了一组“旁边”的行，每行有 +，另有“全部形态”按钮（`layer shape all`）。`layer list` 现在会列出网格和它们下面的展平图，选中的标 ◀。`3d fs flat` 没有展平图时报“没有叠上展平图（layer add 一张 patch，或 layer flat project）”。
