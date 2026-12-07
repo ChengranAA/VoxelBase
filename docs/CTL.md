@@ -3,9 +3,9 @@
 <!-- Generated from crates/vb-app/src/ctl.rs by
      `cargo run -p vb-app --example ctl_doc`; a test compares it. Do not edit. -->
 
-从命令行控制正在用的 VoxelBase（画板 Ctl）。共 303 条命令；● 15 条要人在 App 里点头。
+从命令行控制正在用的 VoxelBase（画板 Ctl）。共 307 条命令；● 15 条要人在 App 里点头。
 
-Control the running VoxelBase from the command line (board Ctl). 303 commands; ● 15 need a person to agree in the app.
+Control the running VoxelBase from the command line (board Ctl). 307 commands; ● 15 need a person to agree in the app.
 
 ## 会话 · Session
 
@@ -129,6 +129,10 @@ Control the running VoxelBase from the command line (board Ctl). 303 commands; �
 | `layer hang N on M [--cut] [--limit]` | 按另一张图切（挂层） | Cut by another image (hang) |  |
 | `layer unhang N` | 取消挂层 | Unhang |  |
 | `layer anyway N` | 不同空间时仍然叠上 | Lay on anyway, across spaces |  |
+| `layer shape pial\|white\|infl\|sphere\|flat\|all` | 叠上旁边的形态（SURFACE 上空心的一档；all：全部形态） | Lay on a shape beside it (a hollow stop on SURFACE; all: every shape) |  |
+| `layer flat NAME` | 选 FLAT 画哪张展平图 | Choose the flat map FLAT draws |  |
+| `layer flat project` | 从 sphere 投影一张展平图（内侧被拉开） | Project a flat map from the sphere (the medial side is stretched) |  |
+| `layer flat remove NAME` | 拿掉一张展平图 | Take a flat map off |  |
 | `layer surface on\|off` | 当前层读到表面上（层的 SURFACE 开关） | Read the current layer on the surfaces (its SURFACE switch) |  |
 | `map list` | 色带清单 | Colour maps |  |
 | `map import FILE` | 导入色带 | Import a colour map |  |

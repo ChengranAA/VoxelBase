@@ -26,6 +26,15 @@ impl VoxelBase {
         self.perform_ui(Action::cmd(cmd), cx);
     }
 
+    /// No flat map by that name: say which there are.
+    fn no_flat(&self, name: &str) -> CtlError {
+        let have: Vec<String> = self.viewer.flat_groups().into_iter().map(|g| g.0).collect();
+        CtlError::failed(
+            format!("没有叫 {name} 的展平图（叠上的：{}）", have.join(", ")),
+            format!("No flat map named {name} (laid on: {})", have.join(", ")),
+        )
+    }
+
     pub(crate) fn lang_zh(&self) -> bool {
         matches!(self.preferences.language, workspace_menu::Language::Chinese)
     }
@@ -1037,10 +1046,16 @@ impl VoxelBase {
                     "sphere" => S::Sphere,
                     _ => S::Flat,
                 };
+                if k == S::Flat && !self.viewer.surface_stops().contains(&k) {
+                    return Err(CtlError::failed(
+                        "没有叠上展平图（layer add 一张 patch，或 layer flat project）",
+                        "No flat map laid on (layer add a patch, or layer flat project)",
+                    ));
+                }
                 if !self.viewer.surface_stops().contains(&k) {
                     return Err(CtlError::failed(
-                        format!("这个被试没有 {w} 表面（SURFACE 条上没有这一档）"),
-                        format!("This subject has no {w} surface (not on the SURFACE strip)"),
+                        format!("没有叠上 {w} 表面（layer shape {w}）"),
+                        format!("No {w} surface laid on (layer shape {w})"),
                     ));
                 }
                 self.viewer.glide_surface(k, self.motion.reduced);
@@ -1891,14 +1906,14 @@ impl VoxelBase {
 
             // ---- layers, more
             Verb::LayerCandidates => {
-                let list = self.ctl_candidates();
+                let list = self.ctl_candidates_all();
                 let text = list.iter().enumerate().map(|(i, (name, p))| format!("{:>3}  {name}  {}", i + 1, p.as_ref().map(|p| p.display().to_string()).unwrap_or_default())).collect::<Vec<_>>().join("\n");
                 let json: Vec<serde_json::Value> = list.iter().enumerate().map(|(i, (name, p))| serde_json::json!({ "n": i + 1, "name": name, "path": p })).collect();
                 Ok(Reply { text, json: Some(serde_json::json!({ "candidates": json })) })
             }
             Verb::LayerLay => {
                 let want = a.arg(0)?;
-                let list = self.ctl_candidates();
+                let list = self.ctl_candidates_all();
                 let hit = match want.parse::<usize>() {
                     Ok(n) => n.checked_sub(1).and_then(|i| list.get(i)).cloned(),
                     Err(_) => list.iter().find(|(name, p)| name.eq_ignore_ascii_case(want) || p.as_ref().and_then(|p| p.file_name()).is_some_and(|f| f.to_string_lossy() == want)).cloned(),
@@ -1906,6 +1921,14 @@ impl VoxelBase {
                 let Some((_, path)) = hit else {
                     return Err(CtlError::failed(format!("候选里没有：{want}（layer candidates）"), format!("Not a candidate: {want} (layer candidates)")));
                 };
+                // A shape or flat map beside the surfaces (board SurfLayers 05).
+                if let Some(p) = path.as_ref().filter(|p| self.viewer.surface_candidates().contains(p)) {
+                    let class = super::layers_ui::layer_class(p);
+                    if !self.add_layer_file(p, class, cx) {
+                        return Err(CtlError::failed("没能叠上（看 App 里的提示）", "Could not lay it on (see the app's message)"));
+                    }
+                    return Ok(Reply::none());
+                }
                 match (path, self.image_path.clone()) {
                     (Some(seg), Some(image)) => self.pick_segmentation(image, nav::SegChoice::File(seg), cx),
                     (None, _) if !self.coverage_laid() => self.toggle_coverage(cx),
@@ -1940,6 +1963,87 @@ impl VoxelBase {
                     return Err(CtlError::failed("这一层下面没挂东西", "Nothing hangs under this layer"));
                 }
                 self.pull_out(k, cx);
+                Ok(Reply::none())
+            }
+            Verb::LayerShape => {
+                use vb_app::morph::Stop;
+                let w = a.arg(0)?;
+                let stops: Vec<Stop> = match w {
+                    "pial" => vec![Stop::Pial],
+                    "white" => vec![Stop::White],
+                    "infl" => vec![Stop::Inflated],
+                    "sphere" => vec![Stop::Sphere],
+                    "flat" => vec![Stop::Flat],
+                    _ => vec![Stop::Pial, Stop::White, Stop::Inflated, Stop::Sphere],
+                };
+                let mut paths = Vec::new();
+                for &k in &stops {
+                    for (_, ps) in self.viewer.beside_stop(k) {
+                        match (k, ps.len()) {
+                            (Stop::Flat, n) if n > 1 => {
+                                let names: Vec<String> = ps.iter().map(|p| vb_app::source3d::file_name(p)).collect();
+                                return Err(CtlError::failed(
+                                    format!("旁边有 {n} 张展平图，在 LAYERS 的候选里选一张（layer candidates）：{}", names.join(", ")),
+                                    format!("{n} flat maps beside it: pick one among LAYERS' candidates (layer candidates): {}", names.join(", ")),
+                                ));
+                            }
+                            _ => paths.extend(ps),
+                        }
+                    }
+                }
+                if paths.is_empty() {
+                    if stops == [Stop::Flat] {
+                        // No patch: the sphere's projection, by hand (board
+                        // SurfLayers 04 A).
+                        return match self.viewer.project_flat() {
+                            Ok(name) => {
+                                self.layer_added(Ok(name), cx);
+                                Ok(Reply::none())
+                            }
+                            Err(_) => Err(CtlError::failed(
+                                "没有找到展平图（旁边没有 patch；叠上 sphere 后可以投影一张）",
+                                "No flat map found (no patch beside it; with the sphere laid on, one can be projected)",
+                            )),
+                        };
+                    }
+                    return Err(CtlError::failed(format!("没有找到 {w}（旁边没有这个文件）"), format!("No {w} found (no such file beside it)")));
+                }
+                let mut names = Vec::new();
+                for p in &paths {
+                    let r = if stops == [Stop::Flat] { self.viewer.add_flat(p) } else { self.add_mesh(p) };
+                    match r {
+                        Ok(n) => names.push(n),
+                        Err(e) => {
+                            self.layer_added(Err(e.clone()), cx);
+                            return Err(CtlError::failed(e.clone(), e));
+                        }
+                    }
+                }
+                if stops != [Stop::Flat] {
+                    self.mesh_joined(cx);
+                }
+                self.layer_added(Ok(names.join(", ")), cx);
+                Ok(Reply::none())
+            }
+            Verb::LayerFlat => {
+                let name = a.arg(0)?;
+                if !self.viewer.choose_flat(name) {
+                    return Err(self.no_flat(name));
+                }
+                self.changed(cx);
+                Ok(Reply::none())
+            }
+            Verb::LayerFlatProject => {
+                let name = self.viewer.project_flat().map_err(|e| CtlError::failed(e.clone(), e))?;
+                self.layer_added(Ok(name), cx);
+                Ok(Reply::none())
+            }
+            Verb::LayerFlatRemove => {
+                let name = a.arg(0)?;
+                if !self.viewer.remove_flat(name) {
+                    return Err(self.no_flat(name));
+                }
+                self.changed(cx);
                 Ok(Reply::none())
             }
             Verb::LayerSurface => {

@@ -744,6 +744,14 @@ impl VoxelBase {
                 }
             ));
         }
+        // Meshes and the flat maps hung under them (board SurfLayers R1).
+        for m in &v.meshes {
+            t.push_str(&format!("layer mesh {}{}\n", m.file_name(), if m.visible { "" } else { "  (hidden)" }));
+            let two = m.flats.len() > 1 || v.flat_groups().len() > 1;
+            for f in &m.flats {
+                t.push_str(&format!("layer flat   {}{}\n", f.name, if f.chosen && two { "  ◀" } else { "" }));
+            }
+        }
         t.push_str(&format!("3d         {}\n", if v.surface.shown { "on" } else { "off" }));
         t.push_str(&format!("unsaved    {}", if self.unsaved() { "yes" } else { "no" }));
         Reply { text: t, json: Some(json) }
@@ -830,6 +838,16 @@ impl VoxelBase {
     /// Layer `N` of the words (1-based) as an index.
     /// What can go on the open image (the LAYERS page's "can go on"):
     /// its segmentations, then the runs' coverage. No path is coverage.
+    /// The candidates and, after them, the shapes and flat maps beside
+    /// the laid surfaces (board SurfLayers 05).
+    pub(crate) fn ctl_candidates_all(&self) -> Vec<(String, Option<PathBuf>)> {
+        let mut list = self.ctl_candidates();
+        for p in self.viewer.surface_candidates() {
+            list.push((vb_app::source3d::file_name(&p), Some(p)));
+        }
+        list
+    }
+
     pub(crate) fn ctl_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
         let mut out: Vec<(String, Option<PathBuf>)> = Vec::new();
         if let Some(e) = self

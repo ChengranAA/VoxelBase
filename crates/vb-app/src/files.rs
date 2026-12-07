@@ -326,6 +326,10 @@ pub fn mesh_class(path: &Path) -> Option<Class> {
     if name.ends_with(".srf") {
         return Some(Class::Mesh);
     }
+    // A FreeSurfer flat map: laid on under its surface.
+    if crate::meshes::is_patch(&name) {
+        return Some(Class::Surface);
+    }
     if name.ends_with(".smp") {
         return Some(Class::SurfaceMap);
     }

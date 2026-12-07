@@ -251,6 +251,11 @@ impl VoxelBase {
             || lower.ends_with(".label")
             || lower.ends_with(".label.gii")
             || lower.ends_with(".dlabel.nii");
+        // A flat map hangs under its surface (board SurfLayers 01 A).
+        if vb_app::meshes::is_patch(&vb_app::source3d::file_name(path)) {
+            let r = self.viewer.add_flat(path);
+            return self.layer_added(r, cx);
+        }
         let result: Result<String, String> = match class {
             Class::Surface | Class::Mesh => self.add_mesh(path).inspect(|_| self.mesh_joined(cx)),
             Class::SurfaceMap => self.attach_to_surface(path, false),
@@ -278,7 +283,7 @@ impl VoxelBase {
         self.layer_added(result, cx)
     }
 
-    fn layer_added(&mut self, result: Result<String, String>, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn layer_added(&mut self, result: Result<String, String>, cx: &mut Context<Self>) -> bool {
         match result {
             Ok(name) => {
                 self.restore_look();
@@ -296,7 +301,7 @@ impl VoxelBase {
     }
 
     /// A surface or mesh as a MESH layer.
-    fn add_mesh(&mut self, path: &std::path::Path) -> Result<String, String> {
+    pub(crate) fn add_mesh(&mut self, path: &std::path::Path) -> Result<String, String> {
         let mut m = vb_app::meshes::MeshLayer::open(path)?;
         let colors = [
             [0xF4, 0xF4, 0xF4],
@@ -1116,6 +1121,7 @@ impl VoxelBase {
                 ),
             );
             table = table.children(self.space_note(format!("mesh-space-{k}"), Some(m.path.clone()), cx));
+            table = table.children(self.flat_map_rows(k, cx));
             if !m.placed() {
                 // ALIGN TO, asked once, in place (no dialog).
                 let mut align = ui::segmented();
@@ -1151,6 +1157,7 @@ impl VoxelBase {
                 );
             }
         }
+        table = table.children(self.shapes_beside_rows(cx));
         table = table.children(self.surface_map_rows(cx));
         // Atlases: their own read-only group (board Pointer 05 A, 05′).
         table = table.children(self.atlas_layer_rows(cx));
@@ -1686,5 +1693,140 @@ impl VoxelBase {
                         })),
                 ),
         )
+    }
+}
+
+impl VoxelBase {
+    /// A surface's flat maps, hung under it (board SurfLayers 01 A); with
+    /// two or more in its hemisphere, a dot chooses the one FLAT draws
+    /// (03 A).
+    fn flat_map_rows(&self, k: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use super::thresh_ui::{HUNG_H, INDENT};
+        let v = &self.viewer;
+        let Some(m) = v.meshes.get(k) else {
+            return Vec::new();
+        };
+        let hemi = vb_app::source3d::fs_kind(&m.file_name()).map(|x| x.0);
+        let two = hemi.is_some_and(|h| v.hemi_flats(h).len() > 1);
+        m.flats
+            .iter()
+            .enumerate()
+            .map(|(j, f)| {
+                let name = f.name.clone();
+                let shown = if name == vb_app::morph::PROJECTED {
+                    self.tr("sphere 投影", "sphere projected").to_string()
+                } else {
+                    name.clone()
+                };
+                let (n1, n2) = (name.clone(), name.clone());
+                let chosen = f.chosen;
+                let tip = match &f.path {
+                    Some(p) => p.display().to_string(),
+                    None => self
+                        .tr("从 sphere 投影：内侧被拉开，面积不变", "Projected from the sphere: the medial side is stretched, areas are kept")
+                        .to_string(),
+                };
+                ui::hit(SharedId(format!("mesh-{k}-flat-{j}")))
+                    .ml(px(INDENT))
+                    .h(px(HUNG_H))
+                    .pl(px(4.0))
+                    .pr(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .rounded(px(4.0))
+                    .text_color(c(if chosen || !two { TEXT_2 } else { TEXT_4 }))
+                    .hover(|s| s.bg(line(0.06)))
+                    .when(two, |d| {
+                        d.child(
+                            div()
+                                .size(px(7.0))
+                                .rounded(px(3.5))
+                                .border_1()
+                                .border_color(c(TEXT))
+                                .when(chosen, |d| d.bg(c(TEXT))),
+                        )
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if let Ok(a) = vb_app::ctl::Action::parse(&["layer", "flat", &n1]) {
+                                this.perform_ui(a, cx);
+                            }
+                        }))
+                    })
+                    .child(div().flex_1().min_w_0().text_size(px(11.0)).truncate().child(shown))
+                    .child(ui::mono(self.tr("展平", "flat"), 9.0).text_color(c(TEXT_4)))
+                    .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone().into(), "".into())).into())
+                    .child(remove_button(format!("mesh-{k}-flat-remove-{j}"), false).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            if let Ok(a) = vb_app::ctl::Action::parse(&["layer", "flat", "remove", &n2]) {
+                                this.perform_ui(a, cx);
+                            }
+                        },
+                    )))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// The shapes and flat maps beside the laid surfaces, not laid on:
+    /// listed by their headers, a click lays one on; ALL SHAPES lays on
+    /// the shapes (board SurfLayers 05).
+    fn shapes_beside_rows(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let list = self.viewer.surface_candidates();
+        if list.is_empty() {
+            return None;
+        }
+        let shapes = list.iter().any(|p| !vb_app::meshes::is_patch(&vb_app::source3d::file_name(p)));
+        let mut col = div().pt(px(4.0)).flex().flex_col().gap(px(2.0)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .pl(px(4.0))
+                .child(div().flex_1().child(ui::mono(self.tr("旁边", "beside"), 9.0).text_color(c(TEXT_4))))
+                .when(shapes, |d| {
+                    d.child(
+                        ui::probe_button(div(), "layers-shapes-all")
+                            .id("layers-shapes-all")
+                            .px(px(5.0))
+                            .rounded(px(3.0))
+                            .cursor_pointer()
+                            .text_color(c(TEXT_4))
+                            .hover(|s| s.text_color(c(TEXT)).bg(line(0.08)))
+                            .child(ui::mono(self.tr("全部形态", "all shapes"), 9.0))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                if let Ok(a) = vb_app::ctl::Action::parse(&["layer", "shape", "all"]) {
+                                    this.perform_ui(a, cx);
+                                }
+                            })),
+                    )
+                }),
+        );
+        for (i, p) in list.iter().enumerate() {
+            let file = vb_app::source3d::file_name(p);
+            let f2 = file.clone();
+            col = col.child(
+                ui::hit(SharedId(format!("layers-beside-{i}")))
+                    .h(px(22.0))
+                    .pl(px(4.0))
+                    .pr(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .text_color(c(TEXT_4))
+                    .hover(|s| s.bg(line(0.06)).text_color(c(TEXT_2)))
+                    .child(div().text_size(px(11.0)).flex_1().min_w_0().truncate().child(file))
+                    .child(ui::mono("+", 10.0))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Ok(a) = vb_app::ctl::Action::parse(&["layer", "lay", &f2]) {
+                            this.perform_ui(a, cx);
+                        }
+                    })),
+            );
+        }
+        Some(col.into_any_element())
     }
 }

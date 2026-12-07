@@ -248,6 +248,49 @@ pub struct MeshLayer {
     /// the subject's `mri/orig.mgz`): what the anatomy is checked against
     /// (SurfStats 07 P0).
     pub reference: Option<vb_core::mgh::Geometry>,
+    /// Flat maps laid on this surface (board SurfLayers 01 A): a patch
+    /// keeps only flat positions per vertex, the surface gives the rest.
+    pub flats: Vec<FlatMap>,
+}
+
+/// A flat map hung on a surface (board SurfLayers 01 A, 03 A, 04 A).
+#[derive(Debug, Clone)]
+pub struct FlatMap {
+    /// What its row says: the file name without the hemisphere and the
+    /// patch endings (`autoflatten.flat`), or "sphere 投影".
+    pub name: String,
+    /// The patch file; None for the sphere's projection made here.
+    pub path: Option<PathBuf>,
+    pub patch: crate::morph::Patch,
+    /// The one FLAT draws for its hemisphere.
+    pub chosen: bool,
+}
+
+/// A flat map's short name: `lh.autoflatten.flat.patch.3d` →
+/// `autoflatten.flat`, `lh.cortex.patch.flat` → `cortex.flat`.
+pub fn flat_name(file: &str) -> String {
+    let mut n = file.to_string();
+    for pre in ["lh.", "rh."] {
+        if let Some(r) = n.strip_prefix(pre) {
+            n = r.to_string();
+        }
+    }
+    for end in [".patch.3d", ".patch.flat", ".3d"] {
+        if let Some(r) = n.strip_suffix(end) {
+            n = r.to_string();
+            if end == ".patch.flat" {
+                n.push_str(".flat");
+            }
+            break;
+        }
+    }
+    n
+}
+
+/// Whether a file is a FreeSurfer patch (`*.patch.3d`, `*.patch.flat`).
+pub fn is_patch(file: &str) -> bool {
+    let n = file.to_ascii_lowercase();
+    n.ends_with(".patch.3d") || n.ends_with(".patch.flat") || n.ends_with(".patch")
 }
 
 /// Contour colours: paper white for the first mesh, then quieter greys,
@@ -367,6 +410,7 @@ impl MeshLayer {
             annotation: None,
             projection: None,
             reference: None,
+            flats: Vec::new(),
         }
     }
 

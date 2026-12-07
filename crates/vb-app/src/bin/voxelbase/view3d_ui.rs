@@ -318,11 +318,15 @@ impl VoxelBase {
         true
     }
 
-    /// The SURFACE strip: dots from the first shape there is to the last,
-    /// four to a step, the words under their dots.
+    /// The SURFACE strip: all five words, PIAL to FLAT; dots run from
+    /// the first laid shape to the last, four to a step; a shape not laid
+    /// on is a hollow ring and a dim word, a click lays on the file beside
+    /// it (board SurfLayers 02 A).
     fn surface_strip(&self, stops: &[vb_app::morph::Stop], cx: &mut Context<Self>) -> Div {
-        use vb_app::morph::Stop;
+        use vb_app::morph::{ShapeNote, Stop};
         const PER: usize = 4;
+        // The pitch of the whole strip, PIAL to FLAT.
+        let pitch = STRIP_W / (4 * PER + 1) as f32;
         let first = stops[0].at();
         let last = stops[stops.len() - 1].at();
         let n = ((last - first).round() as usize) * PER + 1;
@@ -338,7 +342,7 @@ impl VoxelBase {
                 after: false,
                 follows: false,
                 dot: 4.0,
-                w: STRIP_W,
+                w: pitch * n as f32,
                 figure_w: 0.0,
                 edit: None,
             },
@@ -347,7 +351,9 @@ impl VoxelBase {
             None,
             move |v, i, twice| {
                 if twice {
-                    v.glide_surface(Stop::Pial, true);
+                    if let Some(&s) = v.surface_stops().first() {
+                        v.glide_surface(s, true);
+                    }
                 } else {
                     v.finish_surface_glide();
                     v.set_surface_at(first + i as f32 / PER as f32);
@@ -355,36 +361,75 @@ impl VoxelBase {
             },
             cx,
         );
+        let x_of = |k: Stop| k.at() * PER as f32 * pitch + 2.0;
+        let mut track = div()
+            .relative()
+            .w(px(STRIP_W))
+            .h(px(18.0))
+            .child(div().absolute().top_0().left(px(first * PER as f32 * pitch)).child(strip));
+        // What is beside each shape not laid on (its hover).
+        let notes = self.viewer.surface_notes();
+        let file = |p: &std::path::Path| vb_app::source3d::file_name(p);
         let reduced = self.motion.reduced;
         let mut words = div().relative().w(px(STRIP_W)).h(px(14.0));
-        for &k in stops {
-            // Under its dot: the strip's dots sit at i · pitch + dot / 2
-            // (the field starts at its left edge), not mid-cell (§7.58 17).
-            let x = (k.at() - first) * PER as f32 * (STRIP_W / n as f32) + 2.0;
-            let on = (k.at() - at).abs() < 1e-4;
+        for k in Stop::ALL {
+            let x = x_of(k);
+            let laid = stops.contains(&k);
+            let on = laid && (k.at() - at).abs() < 1e-4;
+            if !laid {
+                track = track.child(
+                    div()
+                        .absolute()
+                        .top(px(7.0))
+                        .left(px(x - 2.0))
+                        .size(px(4.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(line(0.32)),
+                );
+            }
+            let id = format!("d3-fs-{}", k.word().to_lowercase());
+            let mut word = ui::probe_button(div(), id.clone())
+                .id(SharedString::from(id))
+                .cursor_pointer()
+                .text_color(c(if on { TEXT } else { TEXT_4 }))
+                .when(!laid, |d| d.opacity(0.55))
+                .hover(|s| s.text_color(c(TEXT)).opacity(1.0))
+                .child(ui::tracked(k.word(), ui::MONO, 9.0, 0.06));
+            if laid {
+                word = word.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.viewer.glide_surface(k, reduced);
+                    this.changed(cx);
+                }));
+            } else {
+                let beside: Vec<String> = notes
+                    .iter()
+                    .filter(|(_, n)| match n {
+                        ShapeNote::Beside(s, _) => *s == k,
+                        ShapeNote::PatchBeside(_) => k == Stop::Flat,
+                        _ => false,
+                    })
+                    .map(|(_, n)| file(n.path()))
+                    .collect();
+                let tip = if beside.is_empty() {
+                    self.tr("没叠上 · 旁边没有找到", "Not laid on · nothing found beside").to_string()
+                } else {
+                    format!("{} · {}", self.tr("点一下叠上", "Click to lay on"), beside.join(", "))
+                };
+                let verb = k.word().to_lowercase();
+                word = word
+                    .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone().into(), "".into())).into())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Ok(a) = vb_app::ctl::Action::parse(&["layer", "shape", &verb]) {
+                            this.perform_ui(a, cx);
+                        }
+                    }));
+            }
             words = words.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(x - 22.0))
-                    .w(px(44.0))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        ui::probe_button(div(), format!("d3-fs-{}", k.word().to_lowercase()))
-                            .id(SharedString::from(format!("d3-fs-{}", k.word().to_lowercase())))
-                            .cursor_pointer()
-                            .text_color(c(if on { TEXT } else { TEXT_4 }))
-                            .hover(|s| s.text_color(c(TEXT)))
-                            .child(ui::tracked(k.word(), ui::MONO, 9.0, 0.06))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.viewer.glide_surface(k, reduced);
-                                this.changed(cx);
-                            })),
-                    ),
+                div().absolute().top_0().left(px(x - 22.0)).w(px(44.0)).flex().justify_center().child(word),
             );
         }
-        div().flex().flex_col().gap(px(3.0)).child(strip).child(words)
+        div().flex().flex_col().gap(px(3.0)).child(track).child(words)
     }
 
     pub(crate) fn view3d_rows(&self, cx: &mut Context<Self>) -> Div {
@@ -432,7 +477,7 @@ impl VoxelBase {
             // surface there (a drag stops anywhere between), a word glides
             // to it, a double click goes back to PIAL.
             let stops = v.surface_stops();
-            if stops.len() > 1 {
+            if !stops.is_empty() {
                 // Its name says on hover where each stop comes from, and
                 // what beside the open surface was not used (board
                 // FsShapes 01 A, 02).
@@ -1225,7 +1270,7 @@ impl VoxelBase {
 
     /// The side the 3D view is seen from, one word on its strip; a click
     /// opens the six (board Look3D 07 C).
-    pub(crate) fn view3d_from(&self, word: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn view3d_from(&self, word: SharedString, cx: &mut Context<Self>) -> Stateful<Div> {
         let open = self.sides_menu.is_some();
         ui::hit("d3-from")
             .flex_none()
@@ -1237,12 +1282,12 @@ impl VoxelBase {
             .cursor_pointer()
             .text_color(c(if open { TEXT } else { TEXT_4 }))
             .hover(|s| s.text_color(c(TEXT)).bg(line(0.08)))
-            .child(ui::mono(word, 10.0))
+            .child(ui::mono(word.clone(), 10.0))
             // What 3D draws from the image is a coarser grid than the
             // slices (board I3DOutIn 08): said on hover.
             // FLAT: where the map comes from (board FsShapes 03 A).
             .when_some(self.flat_tip(), |d, text| {
-                d.tooltip(move |_, cx| cx.new(|_| FlatTip(text.clone(), word)).into())
+                d.tooltip(move |_, cx| cx.new(|_| FlatTip(text.clone(), word.clone())).into())
             })
             .when_some(
                 self.viewer
@@ -1495,7 +1540,7 @@ impl VoxelBase {
 }
 
 /// The FLAT title's hover: where the map comes from, over the word.
-pub(crate) struct FlatTip(pub String, pub &'static str);
+pub(crate) struct FlatTip(pub String, pub SharedString);
 
 impl gpui::Render for FlatTip {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -1510,7 +1555,7 @@ impl gpui::Render for FlatTip {
             .bg(c(TEXT))
             .text_color(c(INK))
             .child(div().text_size(px(12.0)).line_height(px(16.0)).child(ui::prose(&self.0)))
-            .child(ui::mono(self.1, 9.0).opacity(0.6))
+            .child(ui::mono(self.1.clone(), 9.0).opacity(0.6))
     }
 }
 
@@ -1554,26 +1599,13 @@ impl VoxelBase {
         let mut parts = Vec::new();
         for (h, n) in &notes {
             let text = match n {
-                ShapeNote::Patch(p) => self.tr("FreeSurfer 剪好的 patch：{f}。", "A FreeSurfer patch: {f}.").replace("{f}", &file(p)),
-                ShapeNote::Projected(p) => {
-                    let mut t = self
-                        .tr(
-                            "{f} 的等面积投影，以外侧为中心：内侧被拉开，面积不变。",
-                            "The equal-area projection of {f} about the lateral side: the medial side is stretched, areas are kept.",
-                        )
-                        .replace("{f}", &file(p));
-                    if !notes.iter().any(|(x, m)| x == h && matches!(m, ShapeNote::PatchOff { .. })) {
-                        t.push(' ');
-                        t.push_str(self.tr("旁边没有 patch。", "No patch beside it."));
-                    }
-                    t
-                }
-                ShapeNote::PatchOff { path, read } => if *read {
-                    self.tr("{f} 的顶点不在这张皮上，没用。", "{f} is not on this surface: not used.")
-                } else {
-                    self.tr("{f} 读不了，没用。", "{f} could not be read: not used.")
-                }
-                .replace("{f}", &file(path)),
+                ShapeNote::Patch(p) => self.tr("展平图：{f}。", "Flat map: {f}.").replace("{f}", &file(p)),
+                ShapeNote::Projected(p) => self
+                    .tr(
+                        "{f} 的等面积投影，以外侧为中心：内侧被拉开，面积不变。",
+                        "The equal-area projection of {f} about the lateral side: the medial side is stretched, areas are kept.",
+                    )
+                    .replace("{f}", &file(p)),
                 _ => continue,
             };
             parts.push(if both {
@@ -1600,9 +1632,16 @@ impl VoxelBase {
         notes
             .iter()
             .map(|(h, n)| match n {
-                ShapeNote::Open(stop, p) => (key(*h, stop.word()), format!("{} · {}", file(p), self.tr("打开的", "open"))),
-                ShapeNote::Beside(stop, p) => (key(*h, stop.word()), file(p)),
-                ShapeNote::Patch(p) => (key(*h, "FLAT"), format!("PATCH · {}", file(p))),
+                ShapeNote::Open(stop, p) => (key(*h, stop.word()), file(p)),
+                ShapeNote::Beside(stop, p) => (
+                    key(*h, stop.word()),
+                    self.tr("{f} · 在旁边，点一下叠上", "{f} · beside it, click to lay on").replace("{f}", &file(p)),
+                ),
+                ShapeNote::Patch(p) => (key(*h, "FLAT"), file(p)),
+                ShapeNote::PatchBeside(p) => (
+                    key(*h, "FLAT"),
+                    self.tr("{f} · 在旁边，没叠上", "{f} · beside it, not laid on").replace("{f}", &file(p)),
+                ),
                 ShapeNote::Projected(p) => (
                     key(*h, "FLAT"),
                     self.tr("{f} 的等面积投影", "equal-area projection of {f}").replace("{f}", &file(p)),
@@ -1619,15 +1658,6 @@ impl VoxelBase {
                             .replace("{a}", &f.to_string())
                             .replace("{b}", &want.1.to_string()),
                         None => self.tr("{f} 读不了，没用", "{f}: unreadable, not used").to_string(),
-                    }
-                    .replace("{f}", &file(path)),
-                ),
-                ShapeNote::PatchOff { path, read } => (
-                    key(*h, "—"),
-                    if *read {
-                        self.tr("{f} 的顶点不在这张皮上，FLAT 用投影", "{f}: not on this surface, FLAT is projected")
-                    } else {
-                        self.tr("{f} 读不了，FLAT 用投影", "{f}: unreadable, FLAT is projected")
                     }
                     .replace("{f}", &file(path)),
                 ),

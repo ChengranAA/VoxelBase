@@ -180,6 +180,10 @@ verbs! {
         LayerHangOn = "layer hang N on M [--cut] [--limit]", "按另一张图切（挂层）", "Cut by another image (hang)";
         LayerUnhang = "layer unhang N", "取消挂层", "Unhang";
         LayerAnyway = "layer anyway N", "不同空间时仍然叠上", "Lay on anyway, across spaces";
+        LayerShape = "layer shape pial|white|infl|sphere|flat|all", "叠上旁边的形态（SURFACE 上空心的一档；all：全部形态）", "Lay on a shape beside it (a hollow stop on SURFACE; all: every shape)";
+        LayerFlat = "layer flat NAME", "选 FLAT 画哪张展平图", "Choose the flat map FLAT draws";
+        LayerFlatProject = "layer flat project", "从 sphere 投影一张展平图（内侧被拉开）", "Project a flat map from the sphere (the medial side is stretched)";
+        LayerFlatRemove = "layer flat remove NAME", "拿掉一张展平图", "Take a flat map off";
         LayerSurface = "layer surface on|off", "当前层读到表面上（层的 SURFACE 开关）", "Read the current layer on the surfaces (its SURFACE switch)";
         MapList = "map list", "色带清单", "Colour maps";
         MapImport = "map import FILE", "导入色带", "Import a colour map";

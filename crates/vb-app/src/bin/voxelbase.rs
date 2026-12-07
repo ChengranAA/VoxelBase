@@ -7098,48 +7098,34 @@ impl VoxelBase {
             // is a FreeSurfer patch or the sphere projected (board FsShapes
             // 03 A); narrower, LH goes first, then the projection becomes
             // ≈, then the word gives way with the rest.
-            let fromv: Vec<&'static str> = if !three_d {
+            // FLAT names the flat map it draws (board SurfLayers 03 A).
+            let fromv: Vec<SharedString> = if !three_d {
                 Vec::new()
             } else if self.viewer.on_flat() {
-                use vb_app::morph::FlatFrom;
                 use vb_app::source3d::Hemi;
-                let from = self.viewer.flat_from();
-                match (self.viewer.strip_hemi(), from) {
-                    (_, None) => vec![self.tr("展平 · 混合", "FLAT · MIXED"), self.tr("展平 ≈", "FLAT ≈")],
-                    (Hemi::Lh, Some(FlatFrom::Patch)) => vec![
-                        self.tr("展平 · LH · PATCH", "FLAT · LH · PATCH"),
-                        self.tr("展平 · PATCH", "FLAT · PATCH"),
-                        self.tr("展平", "FLAT"),
-                    ],
-                    (Hemi::Rh, Some(FlatFrom::Patch)) => vec![
-                        self.tr("展平 · RH · PATCH", "FLAT · RH · PATCH"),
-                        self.tr("展平 · PATCH", "FLAT · PATCH"),
-                        self.tr("展平", "FLAT"),
-                    ],
-                    (Hemi::Both, Some(FlatFrom::Patch)) => {
-                        vec![self.tr("展平 · PATCH", "FLAT · PATCH"), self.tr("展平", "FLAT")]
-                    }
-                    (Hemi::Lh, Some(FlatFrom::Projected)) => vec![
-                        self.tr("展平 · LH · 投影", "FLAT · LH · PROJECTED"),
-                        self.tr("展平 · 投影", "FLAT · PROJECTED"),
-                        self.tr("展平 ≈", "FLAT ≈"),
-                    ],
-                    (Hemi::Rh, Some(FlatFrom::Projected)) => vec![
-                        self.tr("展平 · RH · 投影", "FLAT · RH · PROJECTED"),
-                        self.tr("展平 · 投影", "FLAT · PROJECTED"),
-                        self.tr("展平 ≈", "FLAT ≈"),
-                    ],
-                    (Hemi::Both, Some(FlatFrom::Projected)) => {
-                        vec![self.tr("展平 · 投影", "FLAT · PROJECTED"), self.tr("展平 ≈", "FLAT ≈")]
-                    }
+                let name = self.viewer.flat_title().unwrap_or_default();
+                let name = name
+                    .split(" / ")
+                    .map(|n| if n == vb_app::morph::PROJECTED { self.tr("投影", "PROJECTED") } else { n.trim_end_matches(".flat") })
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                let flat = self.tr("展平", "FLAT");
+                let mut v = Vec::new();
+                match self.viewer.strip_hemi() {
+                    Hemi::Lh => v.push(format!("{flat} · LH · {name}")),
+                    Hemi::Rh => v.push(format!("{flat} · RH · {name}")),
+                    Hemi::Both => {}
                 }
+                v.push(format!("{flat} · {name}"));
+                v.push(flat.to_string());
+                v.into_iter().map(SharedString::from).collect()
             } else {
                 let (zh, en) = vb_app::solo3d::Side::nearest(&self.viewer.surface.camera).words();
-                vec![self.tr(zh, en)]
+                vec![SharedString::from(self.tr(zh, en))]
             };
             let width = |w: &str| 7.0 * w.chars().count() as f32;
             // The first that fits takes its room.
-            let from = fromv.iter().copied().find(|w| fits(width(w)));
+            let from = fromv.iter().find(|w| fits(width(w))).cloned();
             let show_from = from.is_some();
             // Its ⋯ (exports, shapes side by side) goes with it in every
             // layout: the 3D pane is never the active slice (issue #43).
