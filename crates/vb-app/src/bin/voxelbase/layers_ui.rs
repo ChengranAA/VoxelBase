@@ -1453,16 +1453,16 @@ impl VoxelBase {
             .into()
         } else {
             // What a table elsewhere needs to match this one: the
-            // neighbours that join (faces only: FSL's default is 26, SPM's
-            // 18, so they find fewer, larger clusters) and what a voxel is.
+            // neighbours that join (the line above, a click away: board
+            // ClusterJoin 02 A) and what a voxel is.
             let s = l.volume.spacing();
             let cc = s[0] * s[1] * s[2];
             let cc = if (cc - cc.round()).abs() < 0.05 { format!("{cc:.0}") } else { format!("{cc:.2}") };
             let more = clusters.len().saturating_sub(12);
             let mut t = self
                 .tr(
-                    "只按面相连（6 邻接），正负分开；一个体素 {cc} mm³。随阈值重算，点一行跳到峰值。",
-                    "Joined by faces only (6 neighbours), positive and negative apart; a voxel is {cc} mm³. Follows the threshold. Click a row to go to its peak.",
+                    "一个体素 {cc} mm³。随阈值重算，点一行跳到峰值。",
+                    "A voxel is {cc} mm³. Follows the threshold. Click a row to go to its peak.",
                 )
                 .replace("{cc}", &cc);
             if more > 0 {
@@ -1520,7 +1520,45 @@ impl VoxelBase {
                 }))
                 .into_any_element()
         });
-        self.cluster_card(list, rule, note, export)
+        // How the clusters join, the count a click away (board
+        // ClusterJoin 02 A): part of the note, underlined like WhiteBg's ≥.
+        let join = (!held && !surf && !clusters.is_empty()).then(|| {
+            let n = l.cutter().join;
+            let next = l.cutter().next_join();
+            let layer = self.viewer.current_overlay + 1;
+            let tip = self.tr(
+                "共面 6 · 共边 18 · 共角 26（FSL 26，SPM 18）· 点一下换",
+                "Faces 6 · edges 18 · corners 26 (FSL 26, SPM 18) · click to change",
+            );
+            let word = ui::hit("cluster-join")
+                .flex_none()
+                .ml(px(4.0))
+                .when(self.lang_zh(), |d| d.mr(px(4.0)))
+                .cursor_pointer()
+                .border_b_1()
+                .border_color(line(0.5))
+                .text_color(c(TEXT))
+                .hover(|s| s.border_color(c(TEXT)))
+                .child(format!("{n} {}", self.tr("邻接", "neighbours")))
+                .tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.into(), "".into())).into())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let words = ["layer".to_string(), "set".into(), layer.to_string(), "join".into(), next.to_string()];
+                    if let Ok(a) = vb_app::ctl::Action::parse(&words) {
+                        this.perform_ui(a, cx);
+                    }
+                }));
+            div()
+                .px(px(14.0))
+                .flex()
+                .flex_wrap()
+                .text_size(px(11.0))
+                .text_color(c(TEXT_4))
+                .child(self.tr("按", "Joined by"))
+                .child(word)
+                .child(self.tr("相连，正负分开。", ", positive and negative apart."))
+                .into_any_element()
+        });
+        self.cluster_card(list, rule, join, note, export)
     }
 
     /// Where EXPORT writes: beside the map, `<map>_clusters.tsv`, a free name.
@@ -1539,7 +1577,14 @@ impl VoxelBase {
         Some(path)
     }
 
-    fn cluster_card(&self, list: Div, rule: Option<String>, note: String, export: Option<AnyElement>) -> Div {
+    fn cluster_card(
+        &self,
+        list: Div,
+        rule: Option<String>,
+        join: Option<AnyElement>,
+        note: String,
+        export: Option<AnyElement>,
+    ) -> Div {
         ui::card().child(ui::section_head("cluster", export)).child(
             div()
                 .pb(px(12.0))
@@ -1550,6 +1595,7 @@ impl VoxelBase {
                 .children(rule.map(|r| {
                     ui::mono(r, 10.0).px(px(14.0)).text_color(c(TEXT_2))
                 }))
+                .children(join)
                 .child(
                     ui::prose(note)
                         .px(px(14.0))

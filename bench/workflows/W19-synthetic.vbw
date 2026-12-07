@@ -54,10 +54,19 @@ layer add $OUT/tmap.nii
 truth $OUT/tmap.nii 3 4 5 --layer 1
 truth $OUT/tmap.nii 30 40 20 --layer 1
 clusters
-expect connectivity = 6
+expect connectivity = 26
 expect clusters.0.mm3 != null
 clusters export $OUT/tmap_clusters.tsv
+# Smooth solid blobs: corners join nothing faces did not (the unit test
+# overlays::clusters_join_by_faces_edges_or_corners has a case that differs).
 expect clusters = 19
+layer set 1 join 6
+clusters
+expect connectivity = 6
+clusters export $OUT/tmap_clusters6.tsv
+expect clusters = 19
+fail layer set 1 join 8
+layer set 1 join 26
 shot 03-tmap
 
 ## NaN and Inf

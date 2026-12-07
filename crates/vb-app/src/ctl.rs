@@ -174,6 +174,7 @@ verbs! {
         LayerSetOutline = "layer set N outline on|off", "描边", "Outline";
         LayerSetMin = "layer set N min V", "最小值", "Minimum";
         LayerSetGrid = "layer set N grid block|smooth|auto", "插值", "Interpolation";
+        LayerSetJoin = "layer set N join 6|18|26", "团怎么连：共面 6、共边 18、共角 26（默认，同 FSL）", "How clusters join: faces 6, edges 18, corners 26 (default, as FSL)";
         LayerSetSign = "layer set N sign ±|+|−", "正负号", "Sign";
         LayerSetMap = "layer set N map NAME [--reverse] [--bands K] [--opacity F]", "色带", "Colour map";
         LayerHangOn = "layer hang N on M [--cut] [--limit]", "按另一张图切（挂层）", "Cut by another image (hang)";
@@ -278,6 +279,10 @@ verbs! {
         RoiSelect = "roi select K", "选中某个表面 ROI", "Select a surface ROI";
         RoiFromRegion = "roi from-region", "指针下的分区做成 ROI", "Region under the pointer as ROI";
         RoiFromCluster = "roi from-cluster K", "团做成 ROI", "Cluster as ROI";
+        RoiTable = "roi table [--of N]", "按标签的 ROI 表：体积和均值（N 0 是影像，k 是第 k 层）", "ROI table by label: volume and mean (N 0 is the image, k layer k)";
+        RoiTableOf = "roi table of N", "ROI 页看哪个来源的均值", "Which source the ROI page shows";
+        RoiTableGoto = "roi table goto ID", "跳到标签 ID 的中心", "Go to label ID's centre";
+        RoiTableExport = "roi table export FILE", "导出 ROI 表（所有来源，TSV + JSON）", "Export the ROI table (every source, TSV + JSON)";
     }
     Cortex "皮层分层" "Cortical layers" {
         Cortex = "cortex on|off", "分层开关", "Layers on or off";

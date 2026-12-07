@@ -156,6 +156,8 @@ pub struct Viewer {
     pub meshes: Vec<crate::meshes::MeshLayer>,
     /// Bumped whenever the meshes or their colours change (3D cache).
     pub meshes_generation: u64,
+    /// Bumped by every label edit (the ROI table's cache).
+    pub labels_generation: u64,
     /// ON SURFACE: the current layer read across the ribbon of each mesh
     /// (board SurfStats 03 A), by mesh index; drawn per pixel on the card.
     pub surface_ribbon: Option<crate::meshes::SurfaceRibbon>,
@@ -378,6 +380,7 @@ impl Viewer {
             current_overlay: 0,
             meshes: Vec::new(),
             meshes_generation: 0,
+            labels_generation: 0,
             surface_ribbon: None,
             surface_waiting: Vec::new(),
             surface_sync: Vec::new(),
@@ -1351,6 +1354,7 @@ impl Viewer {
     }
 
     pub(crate) fn mark_dirty(&mut self, bricks: impl IntoIterator<Item = BrickCoord>) {
+        self.labels_generation += 1;
         for b in bricks {
             self.label_dirty.insert(b);
             self.edit_dirty.insert(b);

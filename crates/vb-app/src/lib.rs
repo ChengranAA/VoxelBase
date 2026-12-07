@@ -34,6 +34,7 @@ pub mod meshes;
 pub mod look3d;
 pub mod mesh_export;
 pub mod morph;
+pub mod roi_table;
 pub mod surface_roi;
 pub mod names;
 pub mod motion;

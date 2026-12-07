@@ -667,6 +667,7 @@ impl VoxelBase {
             | Verb::LayerSetOutline
             | Verb::LayerSetMin
             | Verb::LayerSetGrid
+            | Verb::LayerSetJoin
             | Verb::LayerSetMap => {
                 use vb_app::overlays::{By, Range};
                 let k = self.ctl_layer(&a, 0)?;
@@ -686,6 +687,14 @@ impl VoxelBase {
                     Verb::LayerSetOutline => look.outline = a.arg(1)? == "on",
                     Verb::LayerSetMin => look.min = a.num(1)?,
                     Verb::LayerSetGrid => look.grid = a.arg(1)?.to_string(),
+                    Verb::LayerSetJoin => {
+                        look.join = match a.arg(1)? {
+                            "6" => 6,
+                            "18" => 18,
+                            "26" => 0,
+                            j => return Err(CtlError::Usage(a.verb, format!("6, 18 or 26, not {j}"))),
+                        }
+                    }
                     _ => {
                         let name = a.arg(1)?;
                         // A map of the user's is stored as my:NAME; `map list`
@@ -742,6 +751,13 @@ impl VoxelBase {
                 let s = l.volume.spacing();
                 let cc = s[0] * s[1] * s[2];
                 let threshold = l.cutter().style.threshold;
+                // Which neighbours join (board ClusterJoin): 6, 18 or 26.
+                let join = l.cutter().join;
+                let (join_zh, join_en) = match join {
+                    6 => (self.tr("面", "faces"), "faces"),
+                    18 => (self.tr("面和边", "faces and edges"), "faces and edges"),
+                    _ => (self.tr("面、边和角", "faces, edges and corners"), "faces, edges and corners"),
+                };
                 // The label at each peak when a segmentation or atlas is
                 // open: where a cluster is, in the words a table reports.
                 // Not for a map held in another space (its peaks are not
@@ -801,8 +817,8 @@ impl VoxelBase {
                         "P": l.cutter().has_p().then(|| l.cutter().p()).flatten(),
                         "PEstimated": l.cutter().p_estimated(),
                         "Sign": format!("{:?}", l.cutter().style.sign),
-                        "Connectivity": 6,
-                        "ConnectivityRule": "faces (6 neighbours); positive and negative apart",
+                        "Connectivity": join,
+                        "ConnectivityRule": format!("{} ({join} neighbours); positive and negative apart", join_en),
                         "VoxelVolumeMm3": cc,
                         "Coordinates": "world mm of the map's own affine (sform, else qform)",
                     });
@@ -812,15 +828,17 @@ impl VoxelBase {
                 }
                 text.push(
                     self.tr(
-                        "阈值 |值| ≥ {t}，按面相连（6 邻接），正负分开；一个体素 {cc} mm³",
-                        "threshold |value| ≥ {t}, joined by faces (6 neighbours), positive and negative apart; a voxel is {cc} mm³",
+                        "阈值 |值| ≥ {t}，按{how}相连（{n} 邻接），正负分开；一个体素 {cc} mm³",
+                        "threshold |value| ≥ {t}, joined by {how} ({n} neighbours), positive and negative apart; a voxel is {cc} mm³",
                     )
+                    .replace("{how}", join_zh)
+                    .replace("{n}", &join.to_string())
                     .replace("{t}", &threshold.to_string())
                     .replace("{cc}", &format!("{cc:.2}")),
                 );
                 Ok(Reply {
                     text: text.join("\n"),
-                    json: Some(serde_json::json!({ "layer": k + 1, "threshold": threshold, "connectivity": 6, "voxel_mm3": cc, "clusters": list })),
+                    json: Some(serde_json::json!({ "layer": k + 1, "threshold": threshold, "connectivity": join, "voxel_mm3": cc, "clusters": list })),
                 })
             }
             Verb::BrushRange => {
@@ -2085,6 +2103,24 @@ impl VoxelBase {
                 cx.notify();
                 Ok(Reply::none())
             }
+            Verb::RoiTable => {
+                let of = a.value("--of").map(|s| s.parse::<usize>().map_err(|_| CtlError::Usage(a.verb, format!("not a number: {s}")))).transpose()?;
+                self.ctl_roi_table(of)
+            }
+            Verb::RoiTableOf => {
+                let of: usize = a.num(0)?;
+                if of > self.viewer.overlays.len() {
+                    return Err(CtlError::failed(format!("没有来源 {of}（0 是影像）"), format!("No source {of} (0 is the image)")));
+                }
+                self.roi.of = of;
+                cx.notify();
+                Ok(Reply::none())
+            }
+            Verb::RoiTableGoto => {
+                let id: u16 = a.num(0)?;
+                self.ctl_roi_goto(id, cx)
+            }
+            Verb::RoiTableExport => self.ctl_roi_export(std::path::PathBuf::from(a.arg(0)?)),
             Verb::RoiStats | Verb::RoiSelect => {
                 let all: Vec<(usize, usize)> = self
                     .viewer

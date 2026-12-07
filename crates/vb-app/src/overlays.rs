@@ -180,6 +180,8 @@ pub struct Look {
     pub opacity: Option<f32>,
     /// Only the edge where the layer crosses its threshold (ColorMaps T6).
     pub edges: bool,
+    /// How clusters join (6, 18); 0: the default, 26 (board ClusterJoin).
+    pub join: u8,
 }
 
 /// One cluster of supra-threshold voxels.
@@ -303,6 +305,9 @@ pub struct Layer {
     /// Clusters smaller than this many voxels are not drawn nor listed
     /// (ThreshMore MIN); 0: any.
     pub min_cluster: usize,
+    /// Which neighbours join a cluster: 6 (faces), 18 (edges) or 26
+    /// (corners, as FSL's cluster; board ClusterJoin 01 A).
+    pub join: u8,
     /// A surface statistic laid on the slices (board SurfStats 04 A): its
     /// meshes, where its clusters are found (05 A).
     pub on_mesh: Option<Arc<crate::surfstats::OnMesh>>,
@@ -444,6 +449,7 @@ impl Layer {
             by: By::Stat,
             range_mode: Range::Auto,
             min_cluster: 0,
+            join: 26,
             on_mesh: None,
             min_alpha: None,
             frames: crate::volumes::numbered(1),
@@ -494,6 +500,7 @@ impl Layer {
         l.by = self.by;
         l.range_mode = self.range_mode;
         l.min_cluster = self.min_cluster;
+        l.join = self.join;
         l.min_alpha = self.min_alpha;
         l.frames = self.frames.clone();
         l.frame = self.frame;
@@ -1186,6 +1193,7 @@ impl Layer {
             opacity: ((self.style.opacity - OverlayStyle::default().opacity).abs() > 1e-4)
                 .then_some(self.style.opacity),
             edges: self.style.edges,
+            join: if self.join == 26 { 0 } else { self.join },
         }
     }
 
@@ -1209,6 +1217,10 @@ impl Layer {
         };
         self.style.outline = look.outline;
         self.min_cluster = look.min;
+        self.join = match look.join {
+            6 | 18 => look.join,
+            _ => 26,
+        };
         self.style.sampling = match look.grid.as_str() {
             "smooth" => vb_render::Sampling::Linear,
             "auto" => vb_render::Sampling::Auto,
@@ -1291,15 +1303,25 @@ impl Layer {
 
     /// MIN as one number, for the caches.
     fn min_key(&self) -> usize {
-        self.min_cluster ^ self.min_alpha.map_or(0, |a| (a.to_bits() as usize) | (1 << 63))
+        (self.min_cluster ^ self.min_alpha.map_or(0, |a| (a.to_bits() as usize) | (1 << 63)))
+            ^ ((self.join as usize) << 48)
+    }
+
+    /// The next way of joining, 6 → 18 → 26 → 6.
+    pub fn next_join(&self) -> u8 {
+        match self.join {
+            6 => 18,
+            18 => 26,
+            _ => 6,
+        }
     }
 
     fn supra(&self, v: f32) -> bool {
         v.is_finite() && self.style.sign.allows(v) && v.abs() >= self.style.threshold
     }
 
-    /// Clusters at the current threshold and sign (face-connected, one
-    /// sign each), largest first. Cached until the threshold or sign
+    /// Clusters at the current threshold and sign (joined by `join`
+    /// neighbours, one sign each), largest first. Cached until the threshold or sign
     /// changes.
     pub fn clusters(&self) -> Arc<Vec<Cluster>> {
         let inside = self.inside();
@@ -1388,6 +1410,7 @@ impl Layer {
         let [w, h, d] = self.volume.dims.0.map(|x| x as usize);
         let data = &self.volume.data;
         let ok = |i: usize| self.supra(data[i]) && inside.is_none_or(|m| m[i]);
+        let steps = neighbours(self.join);
         let mut label = vec![0u32; data.len()];
         let mut out = Vec::new();
         let mut stack = Vec::new();
@@ -1407,29 +1430,19 @@ impl Layer {
                     at = i;
                 }
                 let (x, y, z) = (i % w, (i / w) % h, i / (w * h));
-                let mut visit = |j: usize| {
+                for &(dx, dy, dz) in &steps {
+                    let (Some(nx), Some(ny), Some(nz)) = (
+                        x.checked_add_signed(dx).filter(|&v| v < w),
+                        y.checked_add_signed(dy).filter(|&v| v < h),
+                        z.checked_add_signed(dz).filter(|&v| v < d),
+                    ) else {
+                        continue;
+                    };
+                    let j = nx + ny * w + nz * w * h;
                     if label[j] == 0 && ok(j) && (data[j] > 0.0) == positive {
                         label[j] = id;
                         stack.push(j);
                     }
-                };
-                if x > 0 {
-                    visit(i - 1);
-                }
-                if x + 1 < w {
-                    visit(i + 1);
-                }
-                if y > 0 {
-                    visit(i - w);
-                }
-                if y + 1 < h {
-                    visit(i + w);
-                }
-                if z > 0 {
-                    visit(i - w * h);
-                }
-                if z + 1 < d {
-                    visit(i + w * h);
                 }
             }
             let v = [at % w, (at / w) % h, at / (w * h)].map(|c| c as f64);
@@ -1442,6 +1455,28 @@ impl Layer {
         }
         (label, out)
     }
+}
+
+/// The neighbour offsets that join a cluster: 6 share a face, 18 a face
+/// or an edge, 26 also a corner.
+fn neighbours(join: u8) -> Vec<(isize, isize, isize)> {
+    let mut out = Vec::new();
+    for dz in -1isize..=1 {
+        for dy in -1isize..=1 {
+            for dx in -1isize..=1 {
+                let n = dx.abs() + dy.abs() + dz.abs();
+                let keep = match join {
+                    6 => n == 1,
+                    18 => n == 1 || n == 2,
+                    _ => n >= 1,
+                };
+                if keep {
+                    out.push((dx, dy, dz));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Whether layer `from` can hang under layer `onto` (board ThreshOn 01):
@@ -1907,6 +1942,31 @@ mod tests {
         assert_eq!(l.clusters()[0].voxels, 1);
         assert_eq!(l.value_at([3.0, 3.0, 3.0]), Some(6.0));
         assert_eq!(l.value_at([-5.0, 3.0, 3.0]), None);
+    }
+
+    #[test]
+    fn clusters_join_by_faces_edges_or_corners() {
+        let mut v = blobs();
+        // One voxel on the blob's edge (4,4,3), one on its corner (4,4,4).
+        v.set([5, 5, 3], 4.0);
+        v.set([5, 5, 5], 4.0);
+        let mut l = Layer::new("zstat1".into(), None, v);
+        l.style.threshold = 3.1;
+        assert_eq!(l.join, 26);
+        assert_eq!(l.clusters().len(), 2);
+        assert_eq!(l.clusters()[0].voxels, 29);
+        l.join = 18;
+        assert_eq!(l.clusters().len(), 3);
+        l.join = 6;
+        assert_eq!(l.clusters().len(), 4);
+        assert_eq!(l.next_join(), 18);
+        // Kept as 6, read back; an old look without it reads as 26.
+        let look = l.look();
+        let mut m = Layer::new("zstat1".into(), None, blobs());
+        m.set_look(&look);
+        assert_eq!(m.join, 6);
+        m.set_look(&Look::default());
+        assert_eq!(m.join, 26);
     }
 
     #[test]

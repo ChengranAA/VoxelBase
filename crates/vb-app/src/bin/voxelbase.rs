@@ -15,6 +15,8 @@ mod clock;
 mod compact;
 #[path = "voxelbase/compare_ui.rs"]
 mod compare_ui;
+#[path = "voxelbase/roi_ui.rs"]
+mod roi_ui;
 #[path = "voxelbase/compute_tools_ui.rs"]
 mod compute_tools_ui;
 #[path = "voxelbase/compute_ui.rs"]
@@ -665,6 +667,8 @@ struct VoxelBase {
     pins: Vec<vb_app::commands::Cmd>,
     /// The inspector section that is open (0 = none).
     open_section: u8,
+    /// The ROI page: its source and cached table (board RoiTable).
+    roi: roi_ui::RoiPage,
     /// The 04 page shows the known devices instead of its rows.
     devices: Option<devices_ui::DevicesView>,
     /// The image in focus, for starting a share session on it.
@@ -5441,6 +5445,7 @@ impl VoxelBase {
             12 if !self.viewer.overlays.is_empty() => {
                 Some(self.page(12, self.cluster_page(cx), cx))
             }
+            14 if self.has_labels() => Some(self.page(14, self.roi_page(cx), cx)),
             9 if sample => self.course_card().map(|c| self.page(9, c, cx)),
             10 if sample => self.profile_card(cx).map(|c| self.page(10, c, cx)),
             _ => None,
@@ -5595,6 +5600,10 @@ impl VoxelBase {
         // Clusters are of a statistic: a scan laid over has none.
         if v.overlays.iter().any(|l| l.kind_word() != "image") {
             pages.push((12, "cluster", false));
+        }
+        // ROI by label, with a segmentation or atlas (board RoiTable 01 A).
+        if self.has_labels() && !v.mesh_only {
+            pages.push((14, "roi", false));
         }
         // Meshes alone: their layers and 3D only (board MeshAlone 04 T2).
         if v.mesh_only {
@@ -9822,6 +9831,7 @@ fn main() -> ExitCode {
                             commands: vb_app::commands::all(),
                             pins: palette::load_pins(),
                             open_section: 0,
+                            roi: Default::default(),
                             devices: None,
                             image_source,
                             share: None,
