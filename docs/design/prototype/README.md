@@ -168,3 +168,4 @@
 - 2026-12-05 SurfStats 06 改：网格由用户自己加到图层上（不找 FreeSurfer 目录），决定 6 改为网格加进来后 stats 怎么挂上去（A 自己挂上 / B 自己开 ON SURFACE / C 拖到网格行）。
 - 2026-12-05 SurfStats 定稿（用户：“加上mesh还是不改布局，打开on surface的才投，如果没有surface on surface就不显示。其余的按推荐”）：1–5 A、6 B、7 C、8 A、9 A。
 - 2026-12-06 新增并已发布：Ctl（从命令行控制正在用的 App：开关、全部 274 条命令、02′ 不漏（G1–G3）、输出、改东西、看得见、App 没开、R1–R9），用户 2026-12-06 确认六个决定都按 A。
+- 2026-12-07 新增并已发布：RoiTable（按标签的 ROI 表）、ClusterJoin（团按 6 / 18 / 26 邻接）、TsnrStart（tSNR 去掉开头不稳定的帧），待确认。
