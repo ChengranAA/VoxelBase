@@ -1122,6 +1122,13 @@
       "w": 1440,
       "h": 2700,
       "title": "ComputeQC · 跑完以后看什么：00 ds000114 的 qc_review；01 在哪看（A COMPUTE 里被试下面一块 QC）；02 一行写什么（A WARN + 每阶段一个关键数）；待确认"
+    },
+    "SurfFfs.dc.html": {
+      "x": 96400,
+      "y": 18560,
+      "w": 1440,
+      "h": 2300,
+      "title": "SurfFfs · ffs 统计图上完整 T1 的 FreeSurfer 表面：00 实测（切片对，表面一处误用头动矩阵、一处错拦）；01 怎么证明同一空间（A 看 ffs 的 stage09 记录）；02 统计图当底图（A 底图也按 01 过）；待确认"
     }
   },
   "createdOnFiles": {
@@ -1391,7 +1398,8 @@
     "RoiTable.dc.html",
     "ClusterJoin.dc.html",
     "TsnrStart.dc.html",
-    "ComputeQC.dc.html"
+    "ComputeQC.dc.html",
+    "SurfFfs.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"
