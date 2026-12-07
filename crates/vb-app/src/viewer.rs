@@ -129,6 +129,9 @@ pub struct Viewer {
     /// Bricks whose displayed labels changed since the last
     /// [`Viewer::take_label_updates`].
     pub(crate) label_dirty: BTreeSet<BrickCoord>,
+    /// Bricks edited since the label counts were last brought up to date
+    /// (taken by whoever keeps counts; cleared with nothing else).
+    pub stats_dirty: BTreeSet<BrickCoord>,
     /// Label bricks edited since layers were last brought up to date.
     edit_dirty: BTreeSet<BrickCoord>,
     /// Cortical layers computed from the labels, when shown.
@@ -439,6 +442,7 @@ impl Viewer {
             notice: None,
             outbox: Vec::new(),
             label_dirty: BTreeSet::new(),
+            stats_dirty: BTreeSet::new(),
             edit_dirty: BTreeSet::new(),
             layers: None,
             layers_job: None,
@@ -1357,6 +1361,7 @@ impl Viewer {
         self.labels_generation += 1;
         for b in bricks {
             self.label_dirty.insert(b);
+            self.stats_dirty.insert(b);
             self.edit_dirty.insert(b);
             self.surface.mark([b]);
         }

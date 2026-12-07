@@ -10,8 +10,6 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use vb_core::Volume;
-
 /// What a draft belongs to.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Meta {
@@ -59,14 +57,19 @@ fn paths(cache: &Path, image: &Path) -> (PathBuf, PathBuf, PathBuf) {
 
 /// Write `image`'s draft (replacing an earlier one): the labels first,
 /// the note of what they belong to last, each through a temporary file.
-pub fn write(cache: &Path, meta: &Meta, labels: &Volume<u16>, table: &str) -> std::io::Result<()> {
+/// The labels go out slice by slice from their painted bricks: a draft of
+/// a 100 µm template never becomes a 17 GB volume in memory.
+pub fn write(cache: &Path, meta: &Meta, labels: &vb_seg::LabelSnapshot, table: &str) -> std::io::Result<()> {
     let (vol, tab, note) = paths(cache, &meta.image);
     std::fs::create_dir_all(dir(cache))?;
     let tmp = |p: &Path| p.with_extension("tmp");
     // `x.nii.gz.tmp` would not be read as gzip: the temporary keeps the
     // ending and the rename gives the name.
     let vol_tmp = vol.with_file_name(format!("{}.tmp.nii.gz", key(&meta.image)));
-    vb_core::nifti::write_volume(&vol_tmp, labels).map_err(std::io::Error::other)?;
+    vb_core::nifti::write_volume_slices(&vol_tmp, labels.dims, labels.affine, Default::default(), |z, buf| {
+        labels.slice(z, buf)
+    })
+    .map_err(std::io::Error::other)?;
     std::fs::rename(&vol_tmp, &vol)?;
     std::fs::write(tmp(&tab), table)?;
     std::fs::rename(tmp(&tab), &tab)?;
@@ -138,7 +141,7 @@ pub fn pending(cache: &Path, root: &Path) -> Vec<Draft> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vb_core::{Affine, Dims};
+    use vb_core::{Affine, Dims, Volume};
 
     fn tmpdir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("vb-drafts-{name}-{}", std::process::id()));
@@ -158,9 +161,13 @@ mod tests {
             save_path: root.join("derivatives/sub-01_dseg.nii.gz"),
             labels_path: None,
         };
-        let mut vol = Volume::filled(Dims([4, 4, 4]), Affine::IDENTITY, 0u16);
+        let mut vol = Volume::filled(Dims([40, 5, 35]), Affine::IDENTITY, 0u16);
         vol.data[5] = 3;
-        write(&cache, &meta, &vol, "3 255 0 0 1 1 1 \"rim\"\n").unwrap();
+        // Past the first brick in x and z, in a brick cut by the edge.
+        let far = 33 + 40 * (4 + 5 * 34);
+        vol.data[far] = 7;
+        let labels = vb_seg::LabelVolume::from_dense(&vol).snapshot();
+        write(&cache, &meta, &labels, "3 255 0 0 1 1 1 \"rim\"\n").unwrap();
         // Another folder's drafts are not offered.
         assert!(pending(&cache, &base.join("other")).is_empty());
         let found = pending(&cache, &root);
@@ -168,6 +175,8 @@ mod tests {
         assert_eq!(found[0].meta, meta);
         let back = vb_core::nifti::read_labels(&found[0].labels).unwrap();
         assert_eq!(back.data[5], 3);
+        assert_eq!(back.data[far], 7);
+        assert_eq!(back.data.iter().filter(|&&l| l != 0).count(), 2);
         assert!(
             std::fs::read_to_string(&found[0].table)
                 .unwrap()
@@ -190,7 +199,7 @@ mod tests {
             save_path: saved.clone(),
             labels_path: Some(saved.clone()),
         };
-        let vol = Volume::filled(Dims([2, 2, 2]), Affine::IDENTITY, 0u16);
+        let vol = vb_seg::LabelVolume::new(Dims([2, 2, 2]), Affine::IDENTITY).snapshot();
         write(&cache, &meta, &vol, "").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(&saved, b"newer").unwrap();

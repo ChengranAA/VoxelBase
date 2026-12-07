@@ -1988,3 +1988,14 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - 单视图（Single、Pair）下被藏起来的视图仍画了小地图：它们的格子是左上角的零尺寸矩形，小地图落在 (−40, −25)，盖住红绿灯和 logo。藏起的视图不再做、不再画小地图。
 - `voxelbase ctl zoom` 只改倍数不重画（缺 `dirty`），单视图里看着没变；补上。
 - ICBM 2009 模板认不出空间（如 BigBrain 的 `full16_100um_2009b_sym`，REGION 写“空间未知”）：名字里 `2009a/b/c` + sym、`icbm`、`colin27` 认作 MNI；常见 MNI 网格的 1/2、1/5、1/10 细化版（0.5、0.2、0.1 mm）也认。
+
+### 7.92 大笔刷在大体积上抬笔卡顿（2026-12-07，用户：“特大的brush在大nii上还是最后会卡一下ui。”）
+
+用合成的 985×1165×945、0.2 mm（10 亿体素）体积和真实拖动（`ctl input down/move --held/up`）+ `sample` 找出四处：
+
+- CORTEX 页的标签计数每帧重扫所有区块（新区域一笔就让缓存失效，~280 ms）：改为按区块缓存计数，只重数脏区块（`cortex::Counts`、`Viewer::stats_dirty`）。
+- 标签上传每个区块一个 staging buffer：改为攒成一个缓冲、一次提交（`LabelPool::flush`）。
+- 提交笔画（`LabelVolume::apply`）：撤销记录从“每体素一个 SipHash 表项”改成按 32³ 区块的位图 + 数组（`VoxelLog`，撤销的“恢复归属”同理），脏区块按区块记一次；`Pending::into_writes` 不再排序几千万体素，按区块顺序输出。
+- 每分钟写草稿时在主线程 `to_dense()`（用户的 100 µm 体积是 17 GB）：改为只拷贝涂过的区块（`LabelSnapshot`），后台逐层流式写 `.nii.gz`（`nifti::write_volume_slices`）。
+
+结果（同一合成体积）：2D 笔抬笔最差帧 ~300 ms → 13–18 ms；3D 15 mm 笔抬笔 3.8 s → ~0.3 s；撤销/重做该笔 1.5 s → 0.45 s。0.1 mm 体积上的 3D 大笔仍按体素数线性增长（约 8 倍）。

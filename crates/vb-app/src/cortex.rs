@@ -22,24 +22,87 @@ pub struct CortexMemory {
 
 /// Every non-zero label of `labels` with its voxel count, most first.
 pub fn counts(labels: &dyn LabelSource) -> Vec<(u16, u64)> {
+    Counts::full(labels).sorted.as_ref().clone()
+}
+
+/// Bricks of `labels` that may hold a label (a sparse segmentation keeps
+/// none of the rest: a large image's grid is mostly empty bricks).
+fn bricks(labels: &dyn LabelSource) -> impl Iterator<Item = BrickCoord> + '_ {
     let d = labels.dims().0;
-    let mut n: HashMap<u16, u64> = HashMap::new();
-    let mut buf = vec![0u16; BRICK_VOXELS];
-    for bz in 0..d[2].div_ceil(BRICK_SIZE) {
-        for by in 0..d[1].div_ceil(BRICK_SIZE) {
-            for bx in 0..d[0].div_ceil(BRICK_SIZE) {
-                labels.copy_brick(BrickCoord([bx, by, bz]), &mut buf);
-                for &l in &buf {
-                    if l != 0 && l <= MAX_LABEL {
-                        *n.entry(l).or_default() += 1;
+    let n = d.map(|x| x.div_ceil(BRICK_SIZE));
+    (0..n[2])
+        .flat_map(move |z| (0..n[1]).flat_map(move |y| (0..n[0]).map(move |x| BrickCoord([x, y, z]))))
+        .filter(|&c| !labels.known_empty(c))
+}
+
+/// The labels' voxel counts, kept brick by brick so an edit recounts the
+/// bricks it touched, not the whole segmentation (a stroke on a 0.1 mm
+/// image counted 270 000 bricks again).
+#[derive(Debug, Default, Clone)]
+pub struct Counts {
+    per_brick: HashMap<BrickCoord, Vec<(u16, u32)>>,
+    totals: HashMap<u16, u64>,
+    /// Every non-zero label with its count, most first.
+    pub sorted: std::sync::Arc<Vec<(u16, u64)>>,
+}
+
+impl Counts {
+    pub fn full(labels: &dyn LabelSource) -> Counts {
+        let mut c = Counts::default();
+        let mut buf = vec![0u16; BRICK_VOXELS];
+        for b in bricks(labels).collect::<Vec<_>>() {
+            c.add(labels, b, &mut buf);
+        }
+        c.resort();
+        c
+    }
+
+    /// Count brick `b` again (it changed).
+    pub fn recount(&mut self, labels: &dyn LabelSource, changed: impl IntoIterator<Item = BrickCoord>) {
+        let mut buf = vec![0u16; BRICK_VOXELS];
+        for b in changed {
+            if let Some(old) = self.per_brick.remove(&b) {
+                for (l, n) in old {
+                    if let Some(t) = self.totals.get_mut(&l) {
+                        *t -= u64::from(n);
+                        if *t == 0 {
+                            self.totals.remove(&l);
+                        }
                     }
                 }
             }
+            if !labels.known_empty(b) {
+                self.add(labels, b, &mut buf);
+            }
+        }
+        self.resort();
+    }
+
+    fn add(&mut self, labels: &dyn LabelSource, b: BrickCoord, buf: &mut [u16]) {
+        labels.copy_brick(b, buf);
+        let mut here: Vec<(u16, u32)> = Vec::new();
+        for &l in buf.iter() {
+            if l == 0 || l > MAX_LABEL {
+                continue;
+            }
+            match here.iter_mut().find(|(k, _)| *k == l) {
+                Some((_, n)) => *n += 1,
+                None => here.push((l, 1)),
+            }
+        }
+        for &(l, n) in &here {
+            *self.totals.entry(l).or_default() += u64::from(n);
+        }
+        if !here.is_empty() {
+            self.per_brick.insert(b, here);
         }
     }
-    let mut v: Vec<(u16, u64)> = n.into_iter().collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    v
+
+    fn resort(&mut self) {
+        let mut v: Vec<(u16, u64)> = self.totals.iter().map(|(&l, &n)| (l, n)).collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        self.sorted = std::sync::Arc::new(v);
+    }
 }
 
 /// For each label in `gm`, the non-zero label (not in `gm`) its voxels
@@ -53,6 +116,9 @@ pub fn most_touched(labels: &dyn LabelSource, gm: &[u16]) -> Vec<u16> {
         for by in 0..d[1].div_ceil(s) {
             for bx in 0..d[0].div_ceil(s) {
                 let c = BrickCoord([bx, by, bz]);
+                if labels.known_empty(c) {
+                    continue;
+                }
                 labels.copy_brick(c, &mut buf);
                 if !buf.iter().any(|l| gm.contains(l)) {
                     continue;

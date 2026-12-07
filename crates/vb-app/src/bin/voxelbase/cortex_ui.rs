@@ -4,7 +4,6 @@
 //! a line under it says what the inside and the outside are.
 
 use super::*;
-use std::rc::Rc;
 use vb_app::cortex::{self, CortexMemory};
 
 /// A list row's height, and how many rows show before it scrolls.
@@ -29,20 +28,41 @@ fn voxels(n: u64) -> String {
 
 impl VoxelBase {
     /// The segmentation's non-zero labels and their voxel counts, most
-    /// first; counted again when the segmentation or its bricks change.
-    pub(crate) fn cortex_present(&self) -> Rc<Vec<(u16, u64)>> {
-        let key = (
-            self.labels_path.clone(),
-            self.viewer.seg.labels.allocated_bricks(),
-        );
-        if let Some((k, v)) = self.cortex_present.borrow().as_ref()
+    /// first (kept by [`VoxelBase::update_cortex_counts`]).
+    pub(crate) fn cortex_present(&self) -> Arc<Vec<(u16, u64)>> {
+        let key = self.cortex_counts_key();
+        if let Some((k, c)) = self.cortex_present.borrow().as_ref()
             && *k == key
         {
-            return v.clone();
+            return c.sorted.clone();
         }
-        let v = Rc::new(cortex::counts(&self.viewer.labels()));
-        *self.cortex_present.borrow_mut() = Some((key, v.clone()));
+        let c = cortex::Counts::full(&self.viewer.labels());
+        let v = c.sorted.clone();
+        *self.cortex_present.borrow_mut() = Some((key, c));
         v
+    }
+
+    /// What, changed, means another segmentation: count it all again.
+    fn cortex_counts_key(&self) -> (Option<PathBuf>, u64, usize) {
+        (
+            self.labels_path.clone(),
+            self.viewer.display_generation,
+            Arc::as_ptr(&self.viewer.image) as *const () as usize,
+        )
+    }
+
+    /// Every frame: the bricks edited since are counted again, only them.
+    pub(crate) fn update_cortex_counts(&mut self) {
+        let dirty = std::mem::take(&mut self.viewer.stats_dirty);
+        if dirty.is_empty() {
+            return;
+        }
+        let key = self.cortex_counts_key();
+        if let Some((k, c)) = self.cortex_present.borrow_mut().as_mut()
+            && *k == key
+        {
+            c.recount(&self.viewer.labels(), dirty);
+        }
     }
 
     /// Every frame: a new segmentation layers what the folder chose for

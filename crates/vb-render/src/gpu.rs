@@ -817,6 +817,7 @@ impl SliceRenderer {
                     l.copy_brick(c, &mut scratch);
                     pool.write(&self.ctx, c, &scratch)?;
                 }
+                pool.flush(&self.ctx);
                 Some(pool)
             }
         };
@@ -837,6 +838,7 @@ impl SliceRenderer {
             labels.copy_brick(c, &mut scratch);
             pool.write(&self.ctx, c, &scratch)?;
         }
+        pool.flush(&self.ctx);
         Ok(())
     }
 
@@ -1044,11 +1046,23 @@ fn needed_with(p: &Params, view: &View, level: u32) -> HashMap<BrickCoord, f32> 
 struct LabelPool {
     buffer: wgpu::Buffer,
     page: wgpu::Buffer,
+    /// The page table as on the GPU; changed entries go up as one range.
+    page_cpu: Vec<u32>,
+    page_dirty: Option<(usize, usize)>,
+    /// Bricks written since the last flush, back to back, and the slot
+    /// each goes to: one staging buffer for all of them. A write_buffer
+    /// a brick made hundreds of buffers per stroke, and Metal took a
+    /// third of a second to submit them (a large stroke on a large image).
+    staged: Vec<u16>,
+    staged_slots: Vec<u32>,
     slots: u32,
     used: HashMap<usize, u32>,
     free: Vec<u32>,
     grid: BrickGrid,
 }
+
+/// Flush the staged bricks once they reach this many bytes.
+const LABEL_STAGE_BYTES: usize = 64 << 20;
 
 const LABEL_BRICK_BYTES: u64 = (BRICK_VOXELS * 2) as u64;
 
@@ -1064,10 +1078,51 @@ impl LabelPool {
                     contents: bytemuck::cast_slice(&vec![0u32; grid.brick_count().max(1)]),
                     usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 }),
+            page_cpu: vec![0u32; grid.brick_count().max(1)],
+            page_dirty: None,
+            staged: Vec::new(),
+            staged_slots: Vec::new(),
             slots,
             used: HashMap::new(),
             free: (0..slots).rev().collect(),
             grid,
+        }
+    }
+
+    fn set_page(&mut self, idx: usize, value: u32) {
+        self.page_cpu[idx] = value;
+        self.page_dirty = Some(match self.page_dirty {
+            Some((lo, hi)) => (lo.min(idx), hi.max(idx + 1)),
+            None => (idx, idx + 1),
+        });
+    }
+
+    /// Send what [`LabelPool::write`] staged: the bricks in one buffer and
+    /// one submission, the page table as one range.
+    fn flush(&mut self, ctx: &GpuContext) {
+        if !self.staged_slots.is_empty() {
+            let staging = ctx.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("label bricks staged"),
+                contents: bytemuck::cast_slice(&self.staged),
+                usage: wgpu::BufferUsages::COPY_SRC,
+            });
+            let mut enc = ctx.device.create_command_encoder(&Default::default());
+            for (k, &slot) in self.staged_slots.iter().enumerate() {
+                enc.copy_buffer_to_buffer(
+                    &staging,
+                    k as u64 * LABEL_BRICK_BYTES,
+                    &self.buffer,
+                    slot as u64 * LABEL_BRICK_BYTES,
+                    LABEL_BRICK_BYTES,
+                );
+            }
+            ctx.queue.submit([enc.finish()]);
+            self.staged.clear();
+            self.staged_slots.clear();
+        }
+        if let Some((lo, hi)) = self.page_dirty.take() {
+            ctx.queue
+                .write_buffer(&self.page, (lo * 4) as u64, bytemuck::cast_slice(&self.page_cpu[lo..hi]));
         }
     }
 
@@ -1113,6 +1168,7 @@ impl LabelPool {
         Ok(())
     }
 
+    /// Stage brick `c` (sent by [`LabelPool::flush`]).
     fn write(&mut self, ctx: &GpuContext, c: BrickCoord, data: &[u16]) -> Result<(), GpuError> {
         let idx = self.grid.brick_index(c);
         let empty = data.iter().all(|&l| l == 0);
@@ -1121,31 +1177,29 @@ impl LabelPool {
             (Some(slot), true) => {
                 self.used.remove(&idx);
                 self.free.push(slot);
-                ctx.queue
-                    .write_buffer(&self.page, (idx * 4) as u64, bytemuck::bytes_of(&0u32));
+                self.set_page(idx, 0);
             }
             (existing, false) => {
                 let slot = match existing {
                     Some(s) => s,
                     None => {
                         if self.free.is_empty() {
+                            // Grow copies the pool as it is on the GPU:
+                            // what is staged goes first.
+                            self.flush(ctx);
                             self.grow(ctx)?;
                         }
                         let s = self.free.pop().expect("grown");
                         self.used.insert(idx, s);
-                        ctx.queue.write_buffer(
-                            &self.page,
-                            (idx * 4) as u64,
-                            bytemuck::bytes_of(&(s + 1)),
-                        );
+                        self.set_page(idx, s + 1);
                         s
                     }
                 };
-                ctx.queue.write_buffer(
-                    &self.buffer,
-                    slot as u64 * LABEL_BRICK_BYTES,
-                    bytemuck::cast_slice(data),
-                );
+                self.staged.extend_from_slice(data);
+                self.staged_slots.push(slot);
+                if self.staged.len() * 2 >= LABEL_STAGE_BYTES {
+                    self.flush(ctx);
+                }
             }
         }
         Ok(())

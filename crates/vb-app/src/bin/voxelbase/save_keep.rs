@@ -1460,7 +1460,7 @@ impl VoxelBase {
                 save_path: save_path.to_path_buf(),
                 labels_path: labels_path.map(Path::to_path_buf),
             };
-            jobs.push((meta, seg.labels.to_dense(), table));
+            jobs.push((meta, seg.labels.snapshot(), table));
         };
         if let Some(image) = self.image_path.clone()
             && !self.viewer.mesh_only

@@ -881,6 +881,56 @@ fn write_frames_ext<T: NiftiElement>(
     let path = path.as_ref();
     let vol = frames[0];
     let n = frames.len();
+    let dt = T::DATATYPE;
+    let h = header(dt, vol.dims, &vol.affine, n, tr, forms, extensions)?;
+    let mut body = Vec::with_capacity(n * vol.data.len() * dt.size());
+    for f in frames {
+        for v in &f.data {
+            v.write_le(&mut body);
+        }
+    }
+    write_out(path, &h, |w| w.write_all(&body))
+}
+
+/// Write a 3D volume slice by slice, never holding it whole: `slice(z,
+/// buf)` fills the zeroed `buf` (x fastest) with slice `z`. For volumes
+/// kept sparse (a segmentation of a 100 µm template is 17 GB dense).
+pub fn write_volume_slices<T: NiftiElement + Default>(
+    path: impl AsRef<Path>,
+    dims: Dims,
+    affine: Affine,
+    forms: Forms,
+    mut slice: impl FnMut(u32, &mut [T]),
+) -> Result<()> {
+    let dt = T::DATATYPE;
+    let h = header(dt, dims, &affine, 1, 1.0, forms, &[])?;
+    let [nx, ny, nz] = dims.0;
+    let mut buf = vec![T::default(); nx as usize * ny as usize];
+    let mut bytes = Vec::with_capacity(buf.len() * dt.size());
+    write_out(path.as_ref(), &h, |w| {
+        for z in 0..nz {
+            buf.fill(T::default());
+            slice(z, &mut buf);
+            bytes.clear();
+            for v in &buf {
+                v.write_le(&mut bytes);
+            }
+            w.write_all(&bytes)?;
+        }
+        Ok(())
+    })
+}
+
+/// A NIfTI-1 header (and its extensions) for `n` frames on `dims`/`affine`.
+fn header(
+    dt: DataType,
+    vdims: Dims,
+    affine: &Affine,
+    n: usize,
+    tr: f64,
+    forms: Forms,
+    extensions: &[(i32, Vec<u8>)],
+) -> Result<Vec<u8>> {
     let mut h = vec![0u8; 352];
     let put = |h: &mut Vec<u8>, off: usize, bytes: &[u8]| {
         h[off..off + bytes.len()].copy_from_slice(bytes)
@@ -888,26 +938,25 @@ fn write_frames_ext<T: NiftiElement>(
     put(&mut h, 0, &348i32.to_le_bytes());
     let dims = [
         if n > 1 { 4i16 } else { 3 },
-        vol.dims.0[0] as i16,
-        vol.dims.0[1] as i16,
-        vol.dims.0[2] as i16,
+        vdims.0[0] as i16,
+        vdims.0[1] as i16,
+        vdims.0[2] as i16,
         n as i16,
         1,
         1,
         1,
     ];
-    if vol.dims.0.iter().any(|&d| d > i16::MAX as u32) {
+    if vdims.0.iter().any(|&d| d > i16::MAX as u32) {
         return Err(NiftiError::BadDims(
-            vol.dims.0.iter().map(|&d| d as i64).collect(),
+            vdims.0.iter().map(|&d| d as i64).collect(),
         ));
     }
     for (i, d) in dims.iter().enumerate() {
         put(&mut h, 40 + 2 * i, &d.to_le_bytes());
     }
-    let dt = T::DATATYPE;
     put(&mut h, 70, &dt.code().to_le_bytes());
     put(&mut h, 72, &((dt.size() * 8) as i16).to_le_bytes());
-    let sp = vol.affine.spacing();
+    let sp = affine.spacing();
     let pixdim = [
         1.0f32,
         sp[0] as f32,
@@ -933,8 +982,8 @@ fn write_frames_ext<T: NiftiElement>(
     // (issue #31: a scanner qform beside an MNI sform stays itself).
     let same = |a: &Affine, b: &Affine| (0..3).all(|r| (0..4).all(|c| (a.0[r][c] - b.0[r][c]).abs() < 1e-4));
     let qaffine = match forms.kept {
-        Some((q, read_as)) if same(&read_as, &vol.affine) => q,
-        _ => vol.affine,
+        Some((q, read_as)) if same(&read_as, affine) => q,
+        _ => *affine,
     };
     if forms.qform > 0
         && let Some((q, off, qfac)) = quatern_of(&qaffine)
@@ -952,7 +1001,7 @@ fn write_frames_ext<T: NiftiElement>(
             put(&mut h, 256 + 4 * i, &(*v as f32).to_le_bytes());
         }
     }
-    for (r, row) in vol.affine.0.iter().take(3).enumerate() {
+    for (r, row) in affine.0.iter().take(3).enumerate() {
         for (c, x) in row.iter().enumerate() {
             put(
                 &mut h,
@@ -977,28 +1026,26 @@ fn write_frames_ext<T: NiftiElement>(
         put(&mut h, 108, &at.to_le_bytes());
     }
 
-    let mut body = Vec::with_capacity(n * vol.data.len() * dt.size());
-    for f in frames {
-        for v in &f.data {
-            v.write_le(&mut body);
-        }
-    }
+    Ok(h)
+}
+
+/// Write `h` then the body, gzip or Zstandard by the file's ending.
+fn write_out(path: &Path, h: &[u8], mut body: impl FnMut(&mut dyn Write) -> io::Result<()>) -> Result<()> {
     let file = BufWriter::new(File::create(path)?);
-    let gz = path.extension().is_some_and(|e| e == "gz");
-    if gz {
+    if path.extension().is_some_and(|e| e == "gz") {
         let mut w = GzEncoder::new(file, Compression::fast());
-        w.write_all(&h)?;
-        w.write_all(&body)?;
+        w.write_all(h)?;
+        body(&mut w)?;
         w.finish()?.flush()?;
     } else if path.extension().is_some_and(|e| e == "zst") {
         let mut w = zstd::stream::write::Encoder::new(file, 3)?;
-        w.write_all(&h)?;
-        w.write_all(&body)?;
+        w.write_all(h)?;
+        body(&mut w)?;
         w.finish()?.flush()?;
     } else {
         let mut w = file;
-        w.write_all(&h)?;
-        w.write_all(&body)?;
+        w.write_all(h)?;
+        body(&mut w)?;
         w.flush()?;
     }
     Ok(())

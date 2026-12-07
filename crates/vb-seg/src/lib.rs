@@ -20,7 +20,7 @@ pub mod op;
 pub mod replica;
 pub mod table;
 
-pub use labels::{Conflict, LabelVolume};
+pub use labels::{Conflict, LabelSnapshot, LabelVolume, VoxelLog, VoxelMap};
 pub use notes::{Note, NoteBoard, NoteDef};
 pub use op::{AuthorId, Clock, OpId, StrokeOp};
 pub use replica::{Replica, Resolution};

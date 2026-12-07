@@ -187,7 +187,7 @@ impl EditSettings {
 /// stroke is.
 #[derive(Default)]
 pub(crate) struct Pending {
-    bricks: HashMap<BrickCoord, PendingBrick>,
+    bricks: HashMap<BrickCoord, PendingBrick, std::hash::BuildHasherDefault<vb_seg::labels::VoxelHasher>>,
     len: usize,
 }
 
@@ -283,7 +283,11 @@ impl Pending {
     /// Every write, in z, y, x order.
     pub(crate) fn into_writes(self) -> Vec<(Voxel, u16)> {
         let mut out = Vec::with_capacity(self.len);
-        for (c, b) in self.bricks {
+        // Brick by brick in a fixed order, x fastest inside: sorting tens
+        // of millions of voxels of a big 3D stroke took half a second.
+        let mut bricks: Vec<_> = self.bricks.into_iter().collect();
+        bricks.sort_unstable_by_key(|(c, _)| (c.0[2], c.0[1], c.0[0]));
+        for (c, b) in bricks {
             let o = c.origin();
             for (w, &word) in b.set.iter().enumerate() {
                 let mut m = word;
@@ -296,7 +300,6 @@ impl Pending {
                 }
             }
         }
-        out.sort_unstable_by_key(|(v, _)| (v[2], v[1], v[0]));
         out
     }
 }

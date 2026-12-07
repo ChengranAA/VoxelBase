@@ -842,7 +842,7 @@ struct VoxelBase {
     /// The segmentation's labels and voxel counts, for the segmentation
     /// and brick count they were counted at.
     #[allow(clippy::type_complexity)]
-    cortex_present: std::cell::RefCell<Option<((Option<PathBuf>, usize), std::rc::Rc<Vec<(u16, u64)>>)>>,
+    cortex_present: std::cell::RefCell<Option<((Option<PathBuf>, u64, usize), vb_app::cortex::Counts)>>,
     /// IN 3D: the segmentation's labels folded under its head.
     seg_folded: bool,
     /// IN 3D's LEVELS group folded.
@@ -8055,6 +8055,7 @@ impl Render for VoxelBase {
         // image's own comes); put down, the display comes back.
         self.follow_tool();
         self.corr_follow_layers();
+        self.update_cortex_counts();
         self.follow_cortex();
         // New FreeSurfer surfaces take the colouring (CURV by default).
         let seen = self.viewer.meshes.len()

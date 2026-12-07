@@ -1,6 +1,7 @@
 //! Sparse, bricked label volume with per-voxel last-writer-wins merge.
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use vb_core::{Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, BrickGrid, Dims, LabelSource, Volume, Voxel};
 
@@ -22,13 +23,148 @@ impl Brick {
 }
 
 /// Writes that revert an op, and per voxel the op whose value they restore.
-pub type RevertWrites = (Vec<(Voxel, u16)>, HashMap<Voxel, OpId>);
+pub type RevertWrites = (Vec<(Voxel, u16)>, VoxelLog<OpId>);
+
+/// A map keyed by voxel with a fast multiplicative hash: a 3D stroke at
+/// 100 µm logs tens of millions of voxels for undo, and the default
+/// SipHash made lifting the pen stall for seconds.
+pub type VoxelMap<V> = HashMap<Voxel, V, BuildHasherDefault<VoxelHasher>>;
+
+/// The hasher of [`VoxelMap`] (FxHash's mixing; not for untrusted keys).
+#[derive(Default, Clone, Copy)]
+pub struct VoxelHasher(u64);
+
+impl VoxelHasher {
+    fn add(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0xf135_7aea_2e62_a9c5);
+    }
+}
+
+impl Hasher for VoxelHasher {
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        // A voxel's three u32 arrive as one 12-byte slice.
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.add(u64::from_le_bytes(*w));
+        }
+        for &b in rest {
+            self.add(u64::from(b));
+        }
+    }
+    fn write_u32(&mut self, i: u32) {
+        self.add(u64::from(i));
+    }
+    fn write_u64(&mut self, i: u64) {
+        self.add(i);
+    }
+    fn write_usize(&mut self, i: usize) {
+        self.add(i as u64);
+    }
+}
 
 /// What a tracked op overwrote at one voxel, for undo.
 #[derive(Debug, Clone, Copy)]
 struct Prev {
     label: u16,
     owner: u32,
+}
+
+/// Values at voxels, kept brick by brick (a bit and a slot a voxel): what
+/// a tracked op overwrote, or whom an undo gave voxels back to. A 3D
+/// stroke at 100 µm writes tens of millions of voxels, and a map entry
+/// per voxel made lifting the pen take seconds (and gigabytes).
+#[derive(Clone)]
+pub struct VoxelLog<T> {
+    bricks: Vec<(BrickCoord, LogBrick<T>)>,
+    index: HashMap<BrickCoord, usize, BuildHasherDefault<VoxelHasher>>,
+    /// The brick the last voxel fell in (writes come brick by brick).
+    last: Option<(BrickCoord, usize)>,
+}
+
+#[derive(Clone)]
+struct LogBrick<T> {
+    /// One bit a voxel: logged.
+    set: Box<[u64]>,
+    vals: Box<[T]>,
+}
+
+impl<T> Default for VoxelLog<T> {
+    fn default() -> Self {
+        Self { bricks: Vec::new(), index: HashMap::default(), last: None }
+    }
+}
+
+impl<T: Copy> VoxelLog<T> {
+    fn slot(&self, c: BrickCoord) -> Option<usize> {
+        match self.last {
+            Some((l, i)) if l == c => Some(i),
+            _ => self.index.get(&c).copied(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bricks.is_empty()
+    }
+
+    /// Keep `val` at `v` unless something is kept there already (the
+    /// first write of an op is what undo goes back to).
+    pub fn keep(&mut self, v: Voxel, val: T) {
+        let c = BrickCoord::of(v);
+        let i = match self.slot(c) {
+            Some(i) => i,
+            None => {
+                self.bricks.push((
+                    c,
+                    LogBrick {
+                        set: vec![0; BRICK_VOXELS / 64].into_boxed_slice(),
+                        vals: vec![val; BRICK_VOXELS].into_boxed_slice(),
+                    },
+                ));
+                self.index.insert(c, self.bricks.len() - 1);
+                self.bricks.len() - 1
+            }
+        };
+        self.last = Some((c, i));
+        let b = &mut self.bricks[i].1;
+        let li = BrickCoord::local_index(v);
+        if b.set[li / 64] >> (li % 64) & 1 == 0 {
+            b.set[li / 64] |= 1 << (li % 64);
+            b.vals[li] = val;
+        }
+    }
+
+    pub fn get(&self, v: Voxel) -> Option<&T> {
+        let b = &self.bricks[self.slot(BrickCoord::of(v))?].1;
+        let li = BrickCoord::local_index(v);
+        (b.set[li / 64] >> (li % 64) & 1 == 1).then(|| &b.vals[li])
+    }
+
+    pub fn get_mut(&mut self, v: Voxel) -> Option<&mut T> {
+        let i = self.slot(BrickCoord::of(v))?;
+        let b = &mut self.bricks[i].1;
+        let li = BrickCoord::local_index(v);
+        (b.set[li / 64] >> (li % 64) & 1 == 1).then(move || &mut b.vals[li])
+    }
+
+    /// Every kept voxel, bricks in (z, y, x) order, x fastest inside.
+    pub fn for_each(mut self, mut f: impl FnMut(Voxel, T)) {
+        self.bricks.sort_unstable_by_key(|(c, _)| (c.0[2], c.0[1], c.0[0]));
+        let s = BRICK_SIZE as usize;
+        for (c, b) in self.bricks {
+            let o = c.origin();
+            for (w, &word) in b.set.iter().enumerate() {
+                let mut m = word;
+                while m != 0 {
+                    let i = w * 64 + m.trailing_zeros() as usize;
+                    m &= m - 1;
+                    f([o[0] + (i % s) as u32, o[1] + (i / s % s) as u32, o[2] + (i / (s * s)) as u32], b.vals[i]);
+                }
+            }
+        }
+    }
 }
 
 /// Causal metadata of an op.
@@ -67,6 +203,35 @@ struct Candidate {
 /// Applying [`StrokeOp`]s is commutative and idempotent: a voxel is only
 /// overwritten by an op with a greater [`OpId`] than its current owner, so
 /// replicas that receive the same set of ops in any order end up identical.
+/// The painted bricks of a [`LabelVolume`] at one moment
+/// ([`LabelVolume::snapshot`]).
+pub struct LabelSnapshot {
+    pub dims: Dims,
+    pub affine: Affine,
+    bricks: Vec<(BrickCoord, Box<[u16]>)>,
+}
+
+impl LabelSnapshot {
+    /// Fill `buf` (zeroed, x fastest) with slice `z`.
+    pub fn slice(&self, z: u32, buf: &mut [u16]) {
+        let s = BRICK_SIZE;
+        let [nx, ny, _] = self.dims.0;
+        for (bc, labels) in &self.bricks {
+            let o = bc.origin();
+            if z < o[2] || z >= o[2] + s {
+                continue;
+            }
+            let lz = (z - o[2]) as usize;
+            for ly in 0..s.min(ny.saturating_sub(o[1])) {
+                let w = s.min(nx.saturating_sub(o[0])) as usize;
+                let src = &labels[(lz * s as usize + ly as usize) * s as usize..][..w];
+                let at = (o[1] + ly) as usize * nx as usize + o[0] as usize;
+                buf[at..at + w].copy_from_slice(src);
+            }
+        }
+    }
+}
+
 pub struct LabelVolume {
     grid: BrickGrid,
     pub affine: Affine,
@@ -76,13 +241,13 @@ pub struct LabelVolume {
     meta: Vec<OpMeta>,
     op_index: HashMap<OpId, u32>,
     /// Voxels where a tracked author's op met a different author's op.
-    candidates: HashMap<Voxel, Candidate>,
+    candidates: VoxelMap<Candidate>,
     /// Undo information for ops by `tracked` authors (normally just the local user).
-    undo_logs: HashMap<OpId, HashMap<Voxel, Prev>>,
+    undo_logs: HashMap<OpId, VoxelLog<Prev>>,
     /// For ops that revert another op (undo / redo): at each voxel they
     /// restored, the op the voxel logically belongs to again. Undoing that
     /// op later must reach these voxels too.
-    restored: HashMap<OpId, HashMap<Voxel, OpId>>,
+    restored: HashMap<OpId, VoxelLog<OpId>>,
     tracked: Option<AuthorId>,
     dirty: BTreeSet<BrickCoord>,
 }
@@ -99,7 +264,7 @@ impl LabelVolume {
             ops: vec![OpId::ORIGIN],
             meta: vec![OpMeta::default()],
             op_index: HashMap::from([(OpId::ORIGIN, 0)]),
-            candidates: HashMap::new(),
+            candidates: VoxelMap::default(),
             undo_logs: HashMap::new(),
             restored: HashMap::new(),
             tracked: None,
@@ -188,6 +353,26 @@ impl LabelVolume {
 
     pub fn allocated_bricks(&self) -> usize {
         self.bricks.iter().filter(|b| b.is_some()).count()
+    }
+
+    /// A copy of the painted bricks only (64 KB each), cheap enough to
+    /// take on the UI thread and write elsewhere without a dense volume.
+    pub fn snapshot(&self) -> LabelSnapshot {
+        let [gx, gy, _] = self.grid.bricks;
+        let bricks = self
+            .bricks
+            .iter()
+            .enumerate()
+            .filter_map(|(bi, b)| {
+                let b = b.as_ref()?;
+                if !b.labels.iter().any(|&l| l != 0) {
+                    return None;
+                }
+                let bi = bi as u32;
+                Some((BrickCoord([bi % gx, (bi / gx) % gy, bi / (gx * gy)]), b.labels.clone()))
+            })
+            .collect();
+        LabelSnapshot { dims: self.grid.dims, affine: self.affine, bricks }
     }
 
     pub fn get(&self, v: Voxel) -> u16 {
@@ -302,9 +487,11 @@ impl LabelVolume {
         let mut log = if track {
             self.undo_logs.remove(&op.id).unwrap_or_default()
         } else {
-            HashMap::new()
+            VoxelLog::default()
         };
         let mut changed = 0;
+        // Writes come dab by dab, x fastest: most share the last brick.
+        let mut last_dirty = None;
 
         for &(v, label) in &op.writes {
             if !dims.contains([v[0] as i64, v[1] as i64, v[2] as i64]) {
@@ -328,10 +515,13 @@ impl LabelVolume {
                 b.labels[li] = label;
                 b.owner[li] = idx;
                 if track {
-                    log.entry(v).or_insert(prev);
+                    log.keep(v, prev);
                 }
                 changed += 1;
-                self.dirty.insert(BrickCoord::of(v));
+                if last_dirty != Some(bi) {
+                    last_dirty = Some(bi);
+                    self.dirty.insert(BrickCoord::of(v));
+                }
                 if involved(op.id, cur_id) && prev.label != label {
                     self.candidates.insert(
                         v,
@@ -358,7 +548,7 @@ impl LabelVolume {
                 }
                 // This op arrived late and lost. If the winner is a tracked op,
                 // this op may be what the winner should fall back to on undo.
-                if let Some(entry) = self.undo_logs.get_mut(&cur_id).and_then(|l| l.get_mut(&v))
+                if let Some(entry) = self.undo_logs.get_mut(&cur_id).and_then(|l| l.get_mut(v))
                     && self.ops[entry.owner as usize] < op.id
                 {
                     *entry = Prev { label, owner: idx };
@@ -388,7 +578,7 @@ impl LabelVolume {
             if o == id {
                 return true;
             }
-            match self.restored.get(&o).and_then(|m| m.get(&v)) {
+            match self.restored.get(&o).and_then(|m| m.get(v)) {
                 Some(&p) => o = p,
                 None => return false,
             }
@@ -403,22 +593,21 @@ impl LabelVolume {
     pub fn revert_writes_attributed(&mut self, id: OpId) -> Option<RevertWrites> {
         let log = self.undo_logs.remove(&id)?;
         let mut writes = Vec::new();
-        let mut owners = HashMap::new();
-        for (v, p) in log {
+        let mut owners = VoxelLog::default();
+        log.for_each(|v, p| {
             if !self.owns(id, v) {
-                continue;
+                return;
             }
             writes.push((v, p.label));
             // The direct previous owner: chains (undo of a redo of an
             // undo…) stay walkable by `owns`.
-            owners.insert(v, self.ops[p.owner as usize]);
-        }
-        writes.sort_unstable_by_key(|(v, _)| (v[2], v[1], v[0]));
+            owners.keep(v, self.ops[p.owner as usize]);
+        });
         Some((writes, owners))
     }
 
     /// Record that op `by` restored voxels to the given logical owners.
-    pub fn note_restored(&mut self, by: OpId, owners: HashMap<Voxel, OpId>) {
+    pub fn note_restored(&mut self, by: OpId, owners: VoxelLog<OpId>) {
         if !owners.is_empty() {
             self.restored.insert(by, owners);
         }
