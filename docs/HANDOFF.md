@@ -1980,7 +1980,7 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - P0：底图自己是 ffs 输出，且表面是在它记录的 T1 上做的，就放行（02 A）。
 - P2：`stageNN.*.aff12.1D` 是 ffs 已用过的矩阵，不再读；多于一行矩阵的 .aff12.1D 是头动，不当配准。
 - 新命令 `layer surface on|off`（层的 SURFACE 开关、表面那行的眼睛都走它）；`status`/`layer list` 在当前层后写 `surface <路>`（读不了是 `surface ✕ <原因>`）。绕过数 depth_ui 6→5、surface_ui 8→7。
-- 实测：拿带 orig.mgz 几何的合成白质/软脑膜面（`target/explore/fakefs`），在 ds000114 sub-01 上验了四种情况：T1 + 统计、T1 + anat_in_epi_fov 都是 `ffs → T1w`；统计当底图是 `same`；原始 BOLD 还是 `✕ 未配准到 T1w`。真的 recon-all 在 `target/explore/fs` 里跑，出来后再用真表面复核。
+- 实测：拿带 orig.mgz 几何的合成白质/软脑膜面（`target/explore/fakefs`），在 ds000114 sub-01 上验了四种情况：T1 + 统计、T1 + anat_in_epi_fov 都是 `ffs → T1w`；统计当底图是 `same`；原始 BOLD 还是 `✕ 未配准到 T1w`。真表面已复核（recon-all 8.1 跑完 ds000114 sub-01，并行时 `lh.white.H` 链接被抢掉一次，补链接后去掉 `-parallel` 从 autorecon3 接着跑完）：T1 + 统计图、统计图当底图 + anat_in_epi_fov 都是 `ffs → T1w`，white/pial 轮廓贴着灰白质边界，3D 表面上的投影也对。
 
 
 ### 7.91 三个界面 bug（2026-12-07，用户截图：“又一些UIbug”）
