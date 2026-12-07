@@ -142,6 +142,9 @@ pub(crate) struct Nav {
     /// The file opened becomes the current block's base and the old base
     /// stays in the block with its eye closed (board FilesOnly 02 A, 03).
     pub keep_base: bool,
+    /// The segmentation goes along to the next image, if it is on the
+    /// same grid (LAYERS' UNDER: the same brain in another contrast).
+    pub carry_seg: bool,
     /// The desk as last drawn, and when each item came on it.
     pub desk_seen: Vec<u64>,
     pub desk_arrivals: std::collections::HashMap<u64, super::clock::Instant>,
@@ -1009,7 +1012,19 @@ impl VoxelBase {
         };
         // The open file's unsaved edits stay in memory (SaveKeep 02 A);
         // a shared file's always (its room may change it meanwhile).
-        self.park_open_edits(o.image.as_deref(), leaving.is_some());
+        let grid = (o.viewer.image.dims(), o.viewer.image.affine());
+        let carry_seg = (std::mem::take(&mut self.nav.carry_seg)
+            && !start
+            && self.has_labels()
+            && !self.viewer.mesh_only
+            && self.viewer.image.dims() == grid.0
+            && (0..3).all(|r| {
+                (0..4).all(|c| (self.viewer.image.affine().0[r][c] - grid.1.0[r][c]).abs() < 1e-3)
+            }))
+        .then(|| self.take_edits());
+        if carry_seg.is_none() {
+            self.park_open_edits(o.image.as_deref(), leaving.is_some());
+        }
         if let Some(path) = leaving
             && let Some(mut session) = self.session.take()
         {
@@ -1149,6 +1164,16 @@ impl VoxelBase {
         } else {
             self.viewer.subjects.take()
         };
+        // How the brush is set (size, range, KEEP OTHERS…) stays from image
+        // to image; the tool in hand only when the segmentation came along
+        // or the same file opened again.
+        if !start && !self.viewer.mesh_only {
+            let mut edit = self.viewer.edit.clone();
+            if carry_seg.is_none() && self.image_path != o.image {
+                edit.tool = viewer.edit.tool;
+            }
+            viewer.edit = edit;
+        }
         self.viewer = viewer;
         if let Some((p, k)) = self.nav.frame_after_open.take()
             && o.image.as_ref() == Some(&p)
@@ -1280,7 +1305,10 @@ impl VoxelBase {
         self.save_override = self.initial_save.take();
         self.save_path = self.compute_save_path();
         // …and come back when their file does.
-        self.unpark_edits();
+        match carry_seg {
+            Some(p) => self.put_edits(p),
+            None => self.unpark_edits(),
+        }
         self.start = start;
         // NEARBY lives on the start page (Share 03): listen there only.
         self.listen_nearby(cx);

@@ -2031,3 +2031,13 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - 新增 ctl 命令：`layer shape pial|white|infl|sphere|flat|all`、`layer flat NAME`、`layer flat project`、`layer flat remove NAME`；bypass 计数没有增加。
 - 实测（sub-01）：先叠 lh/rh.white，条上只有 WHITE 是实点，其余四档是空心圈；`layer shape flat` 叠上两张 autoflatten，标题是“展平 · AUTOFLATTEN”；再 `layer shape sphere` 加 `layer flat project`，标题是“展平 · 投影”，统计色正常；`layer flat sphere.projected` 和 LAYERS 里的选择点都能来回切换。
 - 没做 R5：laid.json 现在不保存网格，所以重开以后叠上的曲面和展平图都不会恢复。要做的话得先让 laid.json 能存网格。
+
+### 7.97 笔刷分割时发现的三个问题（2026-12-07，用户：“先把bug修了”）
+
+用 ds001168 sub-01（7T MP2RAGE）只靠笔刷分全脑 GM/WM 时发现的：
+
+- 换底图（LAYERS 的 UNDER，`layer under N`）会把分割丢掉：旧底图没存的修改被停放到旧文件名下，新底图打开的是空分割。现在 `make_base` 打上 `nav.carry_seg`；新图和旧图网格一样（尺寸相同、仿射差 < 1e-3）时，分割连同保存位置（`take_edits` / `put_edits`，从 `park_open_edits` / `unpark_edits` 拆出来）跟到新底图上，原来的停放就不做了。网格不一样时还是照旧停放。实测：T1 上的 rim 换到 INV2 底图后，三个标签的体素数一个不差。
+- 换图后笔刷设置回到默认值：每次打开都会新建 Viewer，`edit` 也是新的。现在不在开始页、也不是只开网格时，`EditSettings` 会从上一张图带过来（大小、强度范围、保护其他标签、3D、标签……）。手里的工具只在分割跟过来或重开同一个文件时保留，打开别的文件还是回到浏览。
+- 拿着刷子时 `seg show outline` 不生效：原来的设计是拿刷子时一律填充，选的显示方式要等放下刷子才用上。现在明确选了就立刻生效，放下刷子后也还是这个。
+- 保护其他标签本来就有命令 `protect on|off`，是我当时没找到。面板上的开关现在改走命令表（`ToggleKeepOthers`），`voxelbase.rs` 的 bypass 计数减 1。
+- 还没做：笔刷的强度范围只能读底图，不能读某一层（比如在 UNI 底图上按 INV2 的范围画）。这是新功能，要先出设计稿。

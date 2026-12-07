@@ -5133,8 +5133,9 @@ impl VoxelBase {
                     .gap(px(10.0))
                     .text_size(px(13.0))
                     .child(
-                        ui::switch("keep", !e.overwrite)
-                            .on_click(Self::act(cx, |v| v.edit.overwrite = !v.edit.overwrite)),
+                        ui::switch("keep", !e.overwrite).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.perform_cmd(vb_app::commands::Cmd::Quick(vb_app::quick::QuickAction::ToggleKeepOthers), cx);
+                        })),
                     )
                     .child(self.tr("保护其他标签", "Protect other labels"))
                     .child(div().flex_1())

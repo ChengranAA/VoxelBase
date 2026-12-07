@@ -155,6 +155,7 @@ impl VoxelBase {
         self.viewer.overlays.remove(k);
         self.viewer.current_overlay = self.viewer.current_overlay.min(self.viewer.overlays.len().saturating_sub(1));
         self.nav.keep_base = !self.viewer.mesh_only;
+        self.nav.carry_seg = true;
         self.request_open(path, nav::SegChoice::Default, cx);
         self.changed(cx);
     }

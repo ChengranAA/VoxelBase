@@ -96,13 +96,13 @@ impl VoxelBase {
                 return;
             }
         }
-        // With a brush in hand the fill stays; the choice is what comes
-        // back when it is put down.
+        // Asked for, it shows now, a brush in hand or not (picking one up
+        // only fills what was shown before); it is also what comes back
+        // when the brush is put down.
         if self.seg_before_brush.is_some() {
             self.seg_before_brush = Some(show);
-        } else {
-            (self.viewer.show_labels, self.viewer.label_outline) = show.switches();
         }
+        (self.viewer.show_labels, self.viewer.label_outline) = show.switches();
         self.dirty = true;
         cx.notify();
     }

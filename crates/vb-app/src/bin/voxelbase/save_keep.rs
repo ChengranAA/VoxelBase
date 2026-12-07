@@ -76,20 +76,24 @@ impl VoxelBase {
         if next == Some(old.as_path()) || self.viewer.mesh_only || (!force && !self.unsaved()) {
             return;
         }
+        let kept = self.take_edits();
+        self.parked.insert(old, kept);
+    }
+
+    /// The open file's segmentation and where it saves, taken out (an
+    /// empty one is left).
+    pub(crate) fn take_edits(&mut self) -> Parked {
         let empty = vb_seg::LabelVolume::new(self.viewer.image.dims(), self.viewer.image.affine());
         let seg = std::mem::replace(&mut self.viewer.seg, vb_seg::Replica::new(1, empty));
-        self.parked.insert(
-            old,
-            Parked {
-                seg,
-                labels_path: self.labels_path.clone(),
-                save_path: self.save_path.clone(),
-                save_override: self.save_override.clone(),
-                saved_at: self.saved_at,
-                saved_tip: self.saved_tip,
-                saved_table: self.saved_table.clone(),
-            },
-        );
+        Parked {
+            seg,
+            labels_path: self.labels_path.clone(),
+            save_path: self.save_path.clone(),
+            save_override: self.save_override.clone(),
+            saved_at: self.saved_at,
+            saved_tip: self.saved_tip,
+            saved_table: self.saved_table.clone(),
+        }
     }
 
     /// The file that just opened gets its kept edits back.
@@ -101,6 +105,12 @@ impl VoxelBase {
         else {
             return;
         };
+        self.put_edits(p);
+    }
+
+    /// Put a taken-out segmentation on the open image (it must be on the
+    /// same grid).
+    pub(crate) fn put_edits(&mut self, p: Parked) {
         match self.viewer.put_seg(p.seg) {
             Ok(_) => {
                 self.labels_path = p.labels_path;
