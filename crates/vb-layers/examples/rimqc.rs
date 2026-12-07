@@ -1,0 +1,865 @@
+//! rimqc: how close a LayNii rim (1 CSF, 2 WM, 3 GM) is to an expert's.
+//!
+//! cargo run --release -p vb-layers --example rimqc -- RIM.nii.gz T1.nii.gz [--list N]
+//! cargo run --release -p vb-layers --example rimqc -- RIM T1 --crop I J K OUT.png [--crop …] [--half 24]
+//!
+//! cargo run --release -p vb-layers --example rimqc -- RIM T1 --islands OUT.ctl
+//!
+//! `--islands` lists the pieces an expert clicks away (WM islands, cavities
+//! inside WM, vessel dots inside GM) as `voxelbase ctl run` lines: `label
+//! set L` then `merge X Y Z` (mm) per piece. CSF pockets inside GM that are
+//! bigger than a vessel dot are left (and counted): they are usually sulci
+//! to open, not to fill. Give `--from L` to list one label's pieces only,
+//! and run one label per pass: a merge creates its target label, which can
+//! join pieces listed later (a WM island turned CSF can connect a CSF dot
+//! to the background, whose merge then floods the whole background).
+//!
+//! `--crop` draws, instead of the report, the three planes through voxel
+//! I J K (axial | coronal | sagittal, 2·half+1 voxels each, ×4) with the
+//! boundaries on T1: yellow GM/WM, cyan GM/CSF, red WM/CSF; GM is tinted
+//! green and WM blue.
+//!
+//! It only measures; it never changes the rim. The checks are the ones a
+//! layer-fMRI expert makes by eye, turned into numbers:
+//!
+//! - tissue: every label 1/2/3, one GM and one WM piece, no WM face on CSF;
+//! - boundaries on the image: a k-means on T1 (3 classes inside the head)
+//!   gives the CSF/GM and GM/WM thresholds; a boundary voxel is "wrong" when
+//!   it is clearly on the other side (past a quarter of the gap);
+//! - thickness from LN2_LAYERS (d_in + d_out): too thick (> 5 mm, fused
+//!   banks or a missing WM core) and too thin (< 1 mm);
+//! - topology: the Euler number of WM and of WM+GM (a ball is 1; each
+//!   handle takes 1 away, each cavity adds 1);
+//! - jaggedness: spikes (≤ 1 face neighbour of the same label) and
+//!   one-voxel holes.
+//!
+//! Then the largest clusters of each problem, with their voxel centre, so
+//! they can be looked at and fixed one by one.
+use std::collections::VecDeque;
+
+const N6: [(i64, i64, i64); 6] = [(-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1)];
+
+struct G {
+    n: [usize; 3],
+}
+impl G {
+    fn idx(&self, x: usize, y: usize, z: usize) -> usize {
+        x + self.n[0] * (y + self.n[1] * z)
+    }
+    fn xyz(&self, i: usize) -> [usize; 3] {
+        [i % self.n[0], (i / self.n[0]) % self.n[1], i / (self.n[0] * self.n[1])]
+    }
+    fn nb(&self, i: usize, d: (i64, i64, i64)) -> Option<usize> {
+        let [x, y, z] = self.xyz(i);
+        let (a, b, c) = (x as i64 + d.0, y as i64 + d.1, z as i64 + d.2);
+        if a < 0 || b < 0 || c < 0 || a >= self.n[0] as i64 || b >= self.n[1] as i64 || c >= self.n[2] as i64 {
+            return None;
+        }
+        Some(self.idx(a as usize, b as usize, c as usize))
+    }
+}
+
+/// Euler number of the union of closed unit cubes at `fg` voxels
+/// (26-connected foreground): V − E + F − C over the cubical complex.
+fn euler(g: &G, fg: &dyn Fn(usize) -> bool) -> i64 {
+    let [nx, ny, nz] = g.n;
+    let at = |x: i64, y: i64, z: i64| -> bool {
+        x >= 0 && y >= 0 && z >= 0 && (x as usize) < nx && (y as usize) < ny && (z as usize) < nz && fg(g.idx(x as usize, y as usize, z as usize))
+    };
+    let (mut v, mut e, mut f, mut c) = (0i64, 0i64, 0i64, 0i64);
+    // Each lattice element (vertex, edge, face) is present when any voxel
+    // touching it is foreground. Walk lattice points 0..=n.
+    for z in 0..=nz as i64 {
+        for y in 0..=ny as i64 {
+            for x in 0..=nx as i64 {
+                if x < nx as i64 && y < ny as i64 && z < nz as i64 && at(x, y, z) {
+                    c += 1;
+                }
+                // vertex (x,y,z) touches voxels x-1..x, y-1..y, z-1..z
+                let mut any = false;
+                'v: for dz in -1..=0 {
+                    for dy in -1..=0 {
+                        for dx in -1..=0 {
+                            if at(x + dx, y + dy, z + dz) {
+                                any = true;
+                                break 'v;
+                            }
+                        }
+                    }
+                }
+                if any {
+                    v += 1;
+                }
+                // edges along x (from (x,y,z) to (x+1,y,z)): voxels x, y-1..y, z-1..z
+                if x < nx as i64 && (at(x, y, z) || at(x, y - 1, z) || at(x, y, z - 1) || at(x, y - 1, z - 1)) {
+                    e += 1;
+                }
+                if y < ny as i64 && (at(x, y, z) || at(x - 1, y, z) || at(x, y, z - 1) || at(x - 1, y, z - 1)) {
+                    e += 1;
+                }
+                if z < nz as i64 && (at(x, y, z) || at(x - 1, y, z) || at(x, y - 1, z) || at(x - 1, y - 1, z)) {
+                    e += 1;
+                }
+                // faces normal to x at plane x: voxels (x-1|x, y, z)
+                if y < ny as i64 && z < nz as i64 && (at(x, y, z) || at(x - 1, y, z)) {
+                    f += 1;
+                }
+                if x < nx as i64 && z < nz as i64 && (at(x, y, z) || at(x, y - 1, z)) {
+                    f += 1;
+                }
+                if x < nx as i64 && y < ny as i64 && (at(x, y, z) || at(x, y, z - 1)) {
+                    f += 1;
+                }
+            }
+        }
+    }
+    v - e + f - c
+}
+
+/// 26-connected clusters of `mark`, largest first: (size, centre voxel).
+fn clusters(g: &G, mark: &[bool]) -> Vec<(usize, [usize; 3])> {
+    let mut seen = vec![false; mark.len()];
+    let mut out = Vec::new();
+    let mut q = VecDeque::new();
+    for s in 0..mark.len() {
+        if !mark[s] || seen[s] {
+            continue;
+        }
+        seen[s] = true;
+        q.push_back(s);
+        let (mut n, mut sum) = (0usize, [0usize; 3]);
+        let mut members = Vec::new();
+        while let Some(i) = q.pop_front() {
+            n += 1;
+            members.push(i);
+            let p = g.xyz(i);
+            for k in 0..3 {
+                sum[k] += p[k];
+            }
+            for dz in -1..=1 {
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        if let Some(j) = g.nb(i, (dx, dy, dz))
+                            && mark[j]
+                            && !seen[j]
+                        {
+                            seen[j] = true;
+                            q.push_back(j);
+                        }
+                    }
+                }
+            }
+        }
+        // the member nearest the centre (a big cluster's centre may lie outside it)
+        let m = [sum[0] as f64 / n as f64, sum[1] as f64 / n as f64, sum[2] as f64 / n as f64];
+        let near = members
+            .iter()
+            .map(|&i| g.xyz(i))
+            .min_by(|a, b| {
+                let d = |p: &[usize; 3]| (0..3).map(|k| (p[k] as f64 - m[k]).powi(2)).sum::<f64>();
+                d(a).total_cmp(&d(b))
+            })
+            .unwrap();
+        out.push((n, near));
+    }
+    out.sort_by_key(|c| std::cmp::Reverse(c.0));
+    out
+}
+
+/// 6-connected components of label `l`: (count, largest share).
+fn pieces(g: &G, d: &[u16], l: u16) -> (usize, f64) {
+    let mark: Vec<bool> = d.iter().map(|&v| v == l).collect();
+    let mut seen = vec![false; d.len()];
+    let (mut count, mut big, mut total) = (0usize, 0usize, 0usize);
+    let mut q = VecDeque::new();
+    for s in 0..d.len() {
+        if !mark[s] || seen[s] {
+            continue;
+        }
+        count += 1;
+        seen[s] = true;
+        q.push_back(s);
+        let mut n = 0;
+        while let Some(i) = q.pop_front() {
+            n += 1;
+            for o in N6 {
+                if let Some(j) = g.nb(i, o)
+                    && mark[j]
+                    && !seen[j]
+                {
+                    seen[j] = true;
+                    q.push_back(j);
+                }
+            }
+        }
+        big = big.max(n);
+        total += n;
+    }
+    (count, big as f64 / total.max(1) as f64)
+}
+
+fn kmeans3(v: &mut [f32]) -> [f32; 3] {
+    v.sort_by(|a, b| a.total_cmp(b));
+    let q = |p: f64| v[((v.len() - 1) as f64 * p) as usize];
+    let mut m = [q(0.15), q(0.5), q(0.85)];
+    for _ in 0..50 {
+        let (mut s, mut n) = ([0f64; 3], [0usize; 3]);
+        for &x in v.iter() {
+            let k = (0..3).min_by(|&a, &b| (x - m[a]).abs().total_cmp(&(x - m[b]).abs())).unwrap();
+            s[k] += x as f64;
+            n[k] += 1;
+        }
+        let new: [f32; 3] = std::array::from_fn(|k| if n[k] > 0 { (s[k] / n[k] as f64) as f32 } else { m[k] });
+        if new == m {
+            break;
+        }
+        m = new;
+    }
+    m
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let rim_path = args.get(1).expect("usage: rimqc RIM T1 [--list N]");
+    let t1_path = args.get(2).expect("usage: rimqc RIM T1 [--list N]");
+    let list: usize = args.iter().position(|a| a == "--list").and_then(|i| args.get(i + 1)).map_or(8, |s| s.parse().unwrap());
+    let rim = vb_core::nifti::read_labels(rim_path).expect("read rim");
+    let t1 = vb_core::nifti::read_volume(t1_path).expect("read T1");
+    let dims = rim.dims.0;
+    assert_eq!(dims, t1.dims.0, "rim and T1 must share the grid");
+    let g = G { n: [dims[0] as usize, dims[1] as usize, dims[2] as usize] };
+    let d: &[u16] = &rim.data;
+    let img: &[f32] = &t1.data;
+    let sp = rim.spacing();
+    if args.iter().any(|a| a == "--crop") {
+        let half: i64 = args.iter().position(|a| a == "--half").and_then(|i| args.get(i + 1)).map_or(24, |s| s.parse().unwrap());
+        let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3).map(|i| img[i]).collect();
+        sample.sort_by(|a, b| a.total_cmp(b));
+        let (lo, hi) = (0.0f32, sample[sample.len() * 99 / 100] * 1.1);
+        let marks: Option<Vec<bool>> = args.iter().any(|a| a == "--show-fused").then(|| fused(&g, d, img, sp).0);
+        for (k, a) in args.iter().enumerate() {
+            if a == "--crop" {
+                let p: Vec<i64> = (1..4).map(|o| args[k + o].parse().unwrap()).collect();
+                crop(&g, d, img, [p[0], p[1], p[2]], half, (lo, hi), &args[k + 4], marks.as_deref());
+            }
+        }
+        return;
+    }
+    if let Some(k) = args.iter().position(|a| a == "--fused") {
+        let (paint, pairs) = fused(&g, d, img, sp);
+        let n = paint.iter().filter(|&&b| b).count();
+        println!("  GM-GM contacts between different gyri: {pairs}; dark side to paint CSF: {n} voxels");
+        let cl = clusters(&g, &paint);
+        let shown: Vec<String> = cl.iter().take(8).map(|(n, p)| format!("{n}@{} {} {}", p[0], p[1], p[2])).collect();
+        println!("  {} clusters: {}", cl.len(), shown.join(", "));
+        write_paint(&g, &paint, &rim.affine, 1, &args[k + 1]);
+        return;
+    }
+    if let Some(k) = args.iter().position(|a| a == "--wm") {
+        // GM/WM boundary to the image: one voxel per pass, local cut.
+        let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3).map(|i| img[i]).collect();
+        let m = kmeans3(&mut sample);
+        let cut = local_gw(&g, d, img, (m[1], m[2]));
+        let near = |i: usize, l: u16| N6.iter().any(|&o| g.nb(i, o).is_some_and(|j| d[j] == l));
+        let grow: Vec<bool> = (0..d.len()).map(|i| d[i] == 3 && near(i, 2) && { let (c, gap) = cut(i); img[i] > c + 0.25 * gap }).collect();
+        let shrink: Vec<bool> = (0..d.len()).map(|i| d[i] == 2 && near(i, 3) && { let (c, gap) = cut(i); img[i] < c - 0.25 * gap }).collect();
+        // Large dark WM clusters are deep GM (thalamus, putamen) kept as 2
+        // on purpose: only small ones are boundary errors.
+        let keep_small = |mark: Vec<bool>, max: usize| -> (Vec<bool>, usize) {
+            let mut out = vec![false; mark.len()];
+            let mut seen = vec![false; mark.len()];
+            let mut big = 0;
+            for s in 0..mark.len() {
+                if !mark[s] || seen[s] {
+                    continue;
+                }
+                let mut members = vec![s];
+                seen[s] = true;
+                let mut k = 0;
+                while k < members.len() {
+                    let i = members[k];
+                    k += 1;
+                    for dz in -1..=1 {
+                        for dy in -1..=1 {
+                            for dx in -1..=1 {
+                                if let Some(j) = g.nb(i, (dx, dy, dz))
+                                    && mark[j]
+                                    && !seen[j]
+                                {
+                                    seen[j] = true;
+                                    members.push(j);
+                                }
+                            }
+                        }
+                    }
+                }
+                if members.len() <= max {
+                    for i in members {
+                        out[i] = true;
+                    }
+                } else {
+                    big += 1;
+                }
+            }
+            (out, big)
+        };
+        let (shrink, big) = keep_small(shrink, 200);
+        let c = |v: &[bool]| v.iter().filter(|&&b| b).count();
+        println!("  GM → WM {} voxels; WM → GM {} voxels ({big} large dark WM clusters left: deep GM)", c(&grow), c(&shrink));
+        write_paint(&g, &grow, &rim.affine, 2, &args[k + 1]);
+        let more = format!("{}.shrink", args[k + 1]);
+        write_paint(&g, &shrink, &rim.affine, 3, &more);
+        return;
+    }
+    if let Some(k) = args.iter().position(|a| a == "--spikes") {
+        // A GM or WM voxel with at most one face neighbour of its own label
+        // sticks out of its surface: give it the label most of its face
+        // neighbours have (never 0).
+        for target in 1..4u16 {
+            let mark: Vec<bool> = (0..d.len())
+                .map(|i| {
+                    if !(d[i] == 2 || d[i] == 3) {
+                        return false;
+                    }
+                    let mut n = [0usize; 4];
+                    for o in N6 {
+                        if let Some(j) = g.nb(i, o) {
+                            n[(d[j] as usize).min(3)] += 1;
+                        }
+                    }
+                    n[d[i] as usize] <= 1 && (1..4).max_by_key(|&l| n[l]) == Some(target as usize) && target != d[i]
+                })
+                .collect();
+            println!("  spikes → {target}: {}", mark.iter().filter(|&&b| b).count());
+            write_paint(&g, &mark, &rim.affine, target, &format!("{}.{target}", args[k + 1]));
+        }
+        return;
+    }
+    if let Some(k) = args.iter().position(|a| a == "--islands") {
+        let only: Option<u16> = args.iter().position(|a| a == "--from").and_then(|i| args.get(i + 1)).map(|s| s.parse().unwrap());
+        islands(&g, d, img, &rim.affine, &args[k + 1], only);
+        return;
+    }
+    let vox_ml = sp[0] * sp[1] * sp[2] / 1000.0;
+    let pct = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
+
+    // ── tissue ──
+    let mut count = [0usize; 4];
+    let mut other = 0usize;
+    for &v in d {
+        if v < 4 { count[v as usize] += 1 } else { other += 1 }
+    }
+    let (gm_pieces, gm_big) = pieces(&g, d, 3);
+    let (wm_pieces, wm_big) = pieces(&g, d, 2);
+    let near = |i: usize, l: u16| N6.iter().any(|&o| g.nb(i, o).is_some_and(|j| d[j] == l));
+    let wm_csf: Vec<bool> = (0..d.len()).map(|i| d[i] == 2 && near(i, 1)).collect();
+    let wm_surface = (0..d.len()).filter(|&i| d[i] == 2 && N6.iter().any(|&o| g.nb(i, o).is_some_and(|j| d[j] != 2))).count();
+    println!("── tissue");
+    println!("  GM {:.0} mL, WM {:.0} mL, other labels {}", count[3] as f64 * vox_ml, count[2] as f64 * vox_ml, other);
+    println!("  GM pieces {gm_pieces} (largest {:.2}%), WM pieces {wm_pieces} (largest {:.2}%)", gm_big * 100.0, wm_big * 100.0);
+    let n_wm_csf = wm_csf.iter().filter(|&&b| b).count();
+    println!("  WM touching CSF: {n_wm_csf} voxels ({:.2}% of the WM surface)", pct(n_wm_csf, wm_surface));
+
+    // ── intensity classes ──
+    // Inside the head: GM, WM, and CSF-labelled voxels within 2 of GM.
+    let mut near_gm = vec![false; d.len()];
+    for (i, &l) in d.iter().enumerate() {
+        if l == 3 {
+            for dz in -2..=2 {
+                for dy in -2..=2 {
+                    for dx in -2..=2 {
+                        if let Some(j) = g.nb(i, (dx, dy, dz)) {
+                            near_gm[j] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3 || (d[i] == 1 && near_gm[i])).map(|i| img[i]).collect();
+    let m = kmeans3(&mut sample);
+    let (t_cg, t_gw) = ((m[0] + m[1]) / 2.0, (m[1] + m[2]) / 2.0);
+    let (gap_cg, gap_gw) = (m[1] - m[0], m[2] - m[1]);
+    println!("── boundaries on the image (k-means CSF {:.0}, GM {:.0}, WM {:.0}; cuts {:.0} / {:.0})", m[0], m[1], m[2], t_cg, t_gw);
+    // GM/WM: B1 makes both brighter or darker in places, so the cut is
+    // local: per 16³ block, the medians of GM and of inner WM (all six
+    // neighbours WM) over the 48³ around it.
+    let local = local_gw(&g, d, img, (m[1], m[2]));
+    let lcut = |i: usize| local(i);
+    // clearly-wrong boundary voxels (past a quarter of the gap)
+    let gm_like_wm: Vec<bool> = (0..d.len()).map(|i| d[i] == 3 && near(i, 2) && { let (c, gap) = lcut(i); img[i] > c + 0.25 * gap }).collect();
+    let wm_like_gm: Vec<bool> = (0..d.len()).map(|i| d[i] == 2 && near(i, 3) && { let (c, gap) = lcut(i); img[i] < c - 0.25 * gap }).collect();
+    let _ = (t_gw, gap_gw);
+    let csf_like_gm: Vec<bool> = (0..d.len()).map(|i| d[i] == 1 && near(i, 3) && img[i] > t_cg + 0.25 * gap_cg && img[i] < t_gw).collect();
+    let gm_like_csf: Vec<bool> = (0..d.len()).map(|i| d[i] == 3 && near(i, 1) && img[i] < t_cg - 0.25 * gap_cg).collect();
+    let gw_faces = (0..d.len()).filter(|&i| (d[i] == 3 && near(i, 2)) || (d[i] == 2 && near(i, 3))).count();
+    let cg_faces = (0..d.len()).filter(|&i| (d[i] == 3 && near(i, 1)) || (d[i] == 1 && near(i, 3))).count();
+    let c = |v: &[bool]| v.iter().filter(|&&b| b).count();
+    println!("  GM/WM boundary voxels {gw_faces}: GM that looks like WM {:.2}%, WM that looks like GM {:.2}%", pct(c(&gm_like_wm), gw_faces), pct(c(&wm_like_gm), gw_faces));
+    println!("  CSF/GM boundary voxels {cg_faces}: CSF that looks like GM {:.2}%, GM that looks like CSF {:.2}%", pct(c(&csf_like_gm), cg_faces), pct(c(&gm_like_csf), cg_faces));
+    let mean = |l: u16| {
+        let (s, n) = (0..d.len()).filter(|&i| d[i] == l && (l != 1 || near_gm[i])).fold((0f64, 0usize), |(s, n), i| (s + img[i] as f64, n + 1));
+        s / n.max(1) as f64
+    };
+    println!("  mean T1: CSF next to GM {:.0}, GM {:.0}, WM {:.0}", mean(1), mean(3), mean(2));
+
+    // ── thickness ──
+    let rim8: Vec<u8> = d.iter().map(|&v| if v < 4 { v as u8 } else { 0 }).collect();
+    let pix = [sp[0] as f32, sp[1] as f32, sp[2] as f32];
+    let out = vb_layers::laynii::run(&rim8, dims, pix, 3, false, None, &|_, _| {}).expect("layers");
+    let mut th: Vec<f32> = out.d_in.iter().zip(&out.d_out).map(|(a, b)| a + b).collect();
+    let mut thick = vec![false; d.len()];
+    let mut thin = vec![false; d.len()];
+    for (k, &gi) in out.gm.iter().enumerate() {
+        thick[gi as usize] = th[k] > 5.0;
+        thin[gi as usize] = th[k] < 1.0;
+    }
+    let reached = out.gm.len();
+    th.sort_by(|a, b| a.total_cmp(b));
+    let q = |p: f64| th[((th.len() - 1) as f64 * p) as usize];
+    println!("── thickness (LN2_LAYERS d_in + d_out, mm)");
+    println!("  layered {:.2}% of GM; p5 {:.2}  p25 {:.2}  median {:.2}  p75 {:.2}  p95 {:.2}", pct(reached, count[3]), q(0.05), q(0.25), q(0.5), q(0.75), q(0.95));
+    println!("  > 5 mm {:.2}%, < 1 mm {:.2}%", pct(c(&thick), reached), pct(c(&thin), reached));
+
+    // ── topology ──
+    let chi_wm = euler(&g, &|i| d[i] == 2);
+    let chi_brain = euler(&g, &|i| d[i] == 2 || d[i] == 3);
+    println!("── topology (Euler number; a ball is 1, each handle −1, each cavity +1)");
+    println!("  WM {chi_wm}, WM+GM {chi_brain}");
+
+    // ── jaggedness ──
+    let same = |i: usize| N6.iter().filter(|&&o| g.nb(i, o).is_some_and(|j| d[j] == d[i])).count();
+    let spikes: Vec<bool> = (0..d.len()).map(|i| (d[i] == 2 || d[i] == 3) && same(i) <= 1).collect();
+    let holes: Vec<bool> = (0..d.len())
+        .map(|i| {
+            let mut it = N6.iter().filter_map(|&o| g.nb(i, o).map(|j| d[j]));
+            match it.next() {
+                Some(first) => first != d[i] && it.all(|v| v == first),
+                None => false,
+            }
+        })
+        .collect();
+    println!("── jaggedness");
+    println!("  spikes {} ({:.3}% of GM+WM), one-voxel holes {}", c(&spikes), pct(c(&spikes), count[2] + count[3]), c(&holes));
+
+    // ── where ──
+    println!("── largest clusters (voxels@i j k: the member nearest the centre)");
+    for (name, mark) in [
+        ("too thick > 5 mm", &thick),
+        ("GM that looks like WM", &gm_like_wm),
+        ("WM that looks like GM", &wm_like_gm),
+        ("CSF that looks like GM", &csf_like_gm),
+        ("GM that looks like CSF", &gm_like_csf),
+        ("WM touching CSF", &wm_csf),
+    ] {
+        let cl = clusters(&g, mark);
+        let shown: Vec<String> = cl.iter().take(list).map(|(n, p)| format!("{n}@{} {} {}", p[0], p[1], p[2])).collect();
+        println!("  {name} ({} clusters): {}", cl.len(), shown.join(", "));
+    }
+}
+
+/// Three planes through `c` side by side, ×4, boundaries drawn on the edges.
+#[allow(clippy::too_many_arguments)]
+fn crop(g: &G, d: &[u16], img: &[f32], c: [i64; 3], half: i64, win: (f32, f32), out: &str, marks: Option<&[bool]>) {
+    const S: usize = 4;
+    let side = (2 * half + 1) as usize;
+    let (w, h) = (3 * side * S + 2 * 6, side * S);
+    let mut px = vec![0u8; w * h * 3];
+    // plane p: (u axis, v axis); v grows upward on screen
+    let planes = [(0usize, 1usize, 2usize), (0, 2, 1), (1, 2, 0)];
+    for (pi, &(ua, va, na)) in planes.iter().enumerate() {
+        let x0 = pi * (side * S + 6);
+        let at = |u: i64, v: i64| -> Option<usize> {
+            let mut q = [0i64; 3];
+            q[ua] = c[ua] + u;
+            q[va] = c[va] + v;
+            q[na] = c[na];
+            if (0..3).all(|k| q[k] >= 0 && (q[k] as usize) < g.n[k]) { Some(g.idx(q[0] as usize, q[1] as usize, q[2] as usize)) } else { None }
+        };
+        let edge = |a: u16, b: u16| -> Option<[u8; 3]> {
+            match (a.min(b), a.max(b)) {
+                (2, 3) => Some([255, 210, 0]),
+                (1, 3) => Some([0, 220, 255]),
+                (1, 2) => Some([255, 40, 40]),
+                _ => None,
+            }
+        };
+        for v in -half..=half {
+            for u in -half..=half {
+                let Some(i) = at(u, v) else { continue };
+                let gray = ((img[i] - win.0) / (win.1 - win.0)).clamp(0.0, 1.0) * 255.0;
+                // a light tint per label: GM green, WM blue, other labels none
+                let tint = match d[i] {
+                    3 => [0.80, 1.0, 0.80],
+                    2 => [0.85, 0.85, 1.0],
+                    _ => [1.0, 1.0, 1.0],
+                };
+                let mut col: [u8; 3] = std::array::from_fn(|k| (gray * tint[k]) as u8);
+                if marks.is_some_and(|m| m[i]) {
+                    col = [255, 0, 200];
+                }
+                let (sx, sy) = ((u + half) as usize * S, (half - v) as usize * S);
+                for yy in 0..S {
+                    for xx in 0..S {
+                        let o = ((sy + yy) * w + x0 + sx + xx) * 3;
+                        px[o..o + 3].copy_from_slice(&col);
+                    }
+                }
+                // right edge and top edge of this voxel
+                if let Some(j) = at(u + 1, v)
+                    && let Some(col) = edge(d[i], d[j])
+                {
+                    for yy in 0..S {
+                        let o = ((sy + yy) * w + x0 + sx + S - 1) * 3;
+                        px[o..o + 3].copy_from_slice(&col);
+                    }
+                }
+                if let Some(j) = at(u, v + 1)
+                    && let Some(col) = edge(d[i], d[j])
+                {
+                    for xx in 0..S {
+                        let o = (sy * w + x0 + sx + xx) * 3;
+                        px[o..o + 3].copy_from_slice(&col);
+                    }
+                }
+            }
+        }
+        // centre tick
+        let (cx, cy) = (x0 + half as usize * S + S / 2, half as usize * S + S / 2);
+        for t in 0..S {
+            for (x, y) in [(cx + 2 * S + t, cy), (cx - 2 * S - t, cy), (cx, cy + 2 * S + t), (cx, cy - 2 * S - t)] {
+                let o = (y * w + x) * 3;
+                px[o..o + 3].copy_from_slice(&[255, 0, 255]);
+            }
+        }
+    }
+    let f = std::fs::File::create(out).expect("create png");
+    let mut e = png::Encoder::new(std::io::BufWriter::new(f), w as u32, h as u32);
+    e.set_color(png::ColorType::Rgb);
+    e.set_depth(png::BitDepth::Eight);
+    e.write_header().unwrap().write_image_data(&px).unwrap();
+}
+
+/// Local GM/WM cut and gap at each voxel (block medians; `global` where a
+/// block has too few voxels of either).
+fn local_gw(g: &G, d: &[u16], img: &[f32], global: (f32, f32)) -> impl Fn(usize) -> (f32, f32) {
+    const B: usize = 16;
+    let nb = [g.n[0].div_ceil(B), g.n[1].div_ceil(B), g.n[2].div_ceil(B)];
+    let bi = |x: usize, y: usize, z: usize| x + nb[0] * (y + nb[1] * z);
+    let mut gm: Vec<Vec<f32>> = vec![Vec::new(); nb[0] * nb[1] * nb[2]];
+    let mut wm: Vec<Vec<f32>> = vec![Vec::new(); nb[0] * nb[1] * nb[2]];
+    for i in 0..d.len() {
+        let [x, y, z] = g.xyz(i);
+        let b = bi(x / B, y / B, z / B);
+        if d[i] == 3 {
+            gm[b].push(img[i]);
+        } else if d[i] == 2 && N6.iter().all(|&o| g.nb(i, o).is_some_and(|j| d[j] == 2)) {
+            wm[b].push(img[i]);
+        }
+    }
+    let median = |v: &mut Vec<f32>| -> Option<f32> {
+        if v.len() < 200 {
+            return None;
+        }
+        v.sort_by(|a, b| a.total_cmp(b));
+        Some(v[v.len() / 2])
+    };
+    let mut cut = vec![(global.0 + global.1) / 2.0; gm.len()];
+    let mut gap = vec![global.1 - global.0; gm.len()];
+    for z in 0..nb[2] {
+        for y in 0..nb[1] {
+            for x in 0..nb[0] {
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                for dz in -1i64..=1 {
+                    for dy in -1i64..=1 {
+                        for dx in -1i64..=1 {
+                            let (p, q, r) = (x as i64 + dx, y as i64 + dy, z as i64 + dz);
+                            if p < 0 || q < 0 || r < 0 || p >= nb[0] as i64 || q >= nb[1] as i64 || r >= nb[2] as i64 {
+                                continue;
+                            }
+                            let k = bi(p as usize, q as usize, r as usize);
+                            a.extend_from_slice(&gm[k]);
+                            b.extend_from_slice(&wm[k]);
+                        }
+                    }
+                }
+                if let (Some(mg), Some(mw)) = (median(&mut a), median(&mut b))
+                    && mw > mg
+                {
+                    let k = bi(x, y, z);
+                    cut[k] = (mg + mw) / 2.0;
+                    gap[k] = mw - mg;
+                }
+            }
+        }
+    }
+    let n = g.n;
+    move |i: usize| {
+        let (x, y, z) = (i % n[0], (i / n[0]) % n[1], i / (n[0] * n[1]));
+        let k = x / B + nb[0] * (y / B + nb[1] * (z / B));
+        (cut[k], gap[k])
+    }
+}
+
+/// Pieces to merge into the label around them; see the module docs.
+fn islands(g: &G, d: &[u16], img: &[f32], aff: &vb_core::Affine, out: &str, only: Option<u16>) {
+    // CSF/GM cut: halfway between the medians of GM and of CSF next to GM
+    let near = |i: usize, l: u16| N6.iter().any(|&o| g.nb(i, o).is_some_and(|j| d[j] == l));
+    let med = |mut v: Vec<f32>| {
+        v.sort_by(|a, b| a.total_cmp(b));
+        v[v.len() / 2]
+    };
+    let gm_med = med((0..d.len()).filter(|&i| d[i] == 3).map(|i| img[i]).collect());
+    let csf_med = med((0..d.len()).filter(|&i| d[i] == 1 && near(i, 3)).map(|i| img[i]).collect());
+    let t_cg = (gm_med + csf_med) / 2.0;
+    let mut dark_dots = (0usize, 0usize);
+    let mut comp = vec![u32::MAX; d.len()];
+    // (label, size, seed, contacts with labels 0..4)
+    let mut pieces: Vec<(u16, usize, usize, [usize; 4])> = Vec::new();
+    let mut q = VecDeque::new();
+    let mut darkest: Vec<f32> = Vec::new();
+    for s in 0..d.len() {
+        if comp[s] != u32::MAX || !(1..=3).contains(&d[s]) {
+            continue;
+        }
+        let id = pieces.len() as u32;
+        let l = d[s];
+        comp[s] = id;
+        q.push_back(s);
+        let (mut n, mut touch) = (0usize, [0usize; 4]);
+        let mut edge = false;
+        let mut dark = f32::MAX;
+        while let Some(i) = q.pop_front() {
+            n += 1;
+            dark = dark.min(img[i]);
+            for o in N6 {
+                match g.nb(i, o) {
+                    None => edge = true,
+                    Some(j) if d[j] == l => {
+                        if comp[j] == u32::MAX {
+                            comp[j] = id;
+                            q.push_back(j);
+                        }
+                    }
+                    Some(j) => touch[(d[j] as usize).min(3)] += 1,
+                }
+            }
+        }
+        if edge {
+            touch[0] += 1_000_000; // touches the volume edge: never an island
+        }
+        pieces.push((l, n, s, touch));
+        darkest.push(dark);
+    }
+    let mut biggest = [0usize; 4];
+    for p in &pieces {
+        biggest[p.0 as usize] = biggest[p.0 as usize].max(p.1);
+    }
+    let mut plan: [Vec<usize>; 4] = Default::default();
+    let mut kept_pockets = (0usize, 0usize);
+    let mut summary = std::collections::BTreeMap::<(u16, u16), (usize, usize, usize, usize)>::new();
+    for (pi, &(l, n, _, t)) in pieces.iter().enumerate() {
+        if n == biggest[l as usize] || only.is_some_and(|o| o != l) {
+            continue;
+        }
+        let total: usize = t.iter().sum();
+        let (best, &most) = t.iter().enumerate().max_by_key(|&(_, &c)| c).unwrap();
+        let best = best as u16;
+        if best == 0 || best == l {
+            continue;
+        }
+        // A GM piece that touches WM is cortex (cut off from the rest by a
+        // sulcus line): it stays. Only GM touching no WM goes.
+        if l == 3 && t[2] > 0 {
+            continue;
+        }
+        // CSF inside GM: only vessel-sized dots are filled.
+        if l == 1 && best == 3 && n > 3 {
+            kept_pockets.0 += 1;
+            kept_pockets.1 += n;
+            continue;
+        }
+        // A dark dot inside GM is sulcal CSF seen in part: keep it (it marks
+        // where the banks meet); only GM-bright dots (noise, vessels) go.
+        if l == 1 && best == 3 && darkest[pi] < t_cg {
+            dark_dots.0 += 1;
+            dark_dots.1 += n;
+            continue;
+        }
+        // CSF next to WM is filled only when WM all but encloses it.
+        if l == 1 && best == 2 && most * 10 < total * 8 {
+            continue;
+        }
+        plan[best as usize].push(pi);
+        let e = summary.entry((l, best)).or_default();
+        e.0 += 1;
+        e.1 += n;
+        if n > e.2 {
+            e.2 = n;
+            e.3 = pieces[pi].2;
+        }
+    }
+    let mut text = String::new();
+    for target in 1..4u16 {
+        if plan[target as usize].is_empty() {
+            continue;
+        }
+        text += &format!("label set {target}\n");
+        for &pi in &plan[target as usize] {
+            let [x, y, z] = g.xyz(pieces[pi].2);
+            let w = aff.apply([x as f64, y as f64, z as f64]);
+            text += &format!("merge {:.3} {:.3} {:.3}\n", w[0], w[1], w[2]);
+        }
+    }
+    std::fs::write(out, text).expect("write");
+    for ((from, to), (k, n, big, at)) in summary {
+        let [x, y, z] = g.xyz(at);
+        println!("  {from} → {to}: {k} pieces, {n} voxels (largest {big} at voxel {x} {y} {z})");
+    }
+    println!("  CSF pockets inside GM left alone: {} ({} voxels)", kept_pockets.0, kept_pockets.1);
+    println!("  dark CSF dots inside GM kept (sulci, cut {t_cg:.0}): {} ({} voxels)", dark_dots.0, dark_dots.1);
+}
+
+/// Fused banks: GM where two gyri touch with no CSF between. Each GM voxel
+/// takes its nearest WM voxel (26-neighbour Dijkstra through GM, mm); where
+/// two face-neighbours have nearest WM more than 3 mm apart, they sit on
+/// different banks. The darker of the two is marked, if it is darker than
+/// the GM median there (the image shows a valley, not a missing WM core).
+/// Returns (marks, pairs found).
+fn fused(g: &G, d: &[u16], img: &[f32], sp: [f64; 3]) -> (Vec<bool>, usize) {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let mut dist = vec![f32::INFINITY; d.len()];
+    let mut src = vec![u32::MAX; d.len()];
+    let mut heap = BinaryHeap::new();
+    let key = |x: f32| Reverse((x * 1000.0) as u32);
+    for i in 0..d.len() {
+        if d[i] == 2 && N6.iter().any(|&o| g.nb(i, o).is_some_and(|j| d[j] == 3)) {
+            dist[i] = 0.0;
+            src[i] = i as u32;
+            heap.push((key(0.0), i));
+        }
+    }
+    let mut steps = Vec::new();
+    for dz in -1i64..=1 {
+        for dy in -1i64..=1 {
+            for dx in -1i64..=1 {
+                if (dx, dy, dz) != (0, 0, 0) {
+                    let l = ((dx as f64 * sp[0]).powi(2) + (dy as f64 * sp[1]).powi(2) + (dz as f64 * sp[2]).powi(2)).sqrt() as f32;
+                    steps.push(((dx, dy, dz), l));
+                }
+            }
+        }
+    }
+    while let Some((Reverse(k), i)) = heap.pop() {
+        if k > (dist[i] * 1000.0) as u32 {
+            continue;
+        }
+        for &(o, l) in &steps {
+            if let Some(j) = g.nb(i, o)
+                && d[j] == 3
+                && dist[i] + l < dist[j]
+            {
+                dist[j] = dist[i] + l;
+                src[j] = src[i];
+                heap.push((key(dist[j]), j));
+            }
+        }
+    }
+    let far = |a: u32, b: u32| {
+        let (p, q) = (g.xyz(a as usize), g.xyz(b as usize));
+        (0..3).map(|k| ((p[k] as f64 - q[k] as f64) * sp[k]).powi(2)).sum::<f64>().sqrt() > 3.0
+    };
+    // local GM median (16³ blocks over 48³)
+    let gm_med = local_median(g, d, img, 3);
+    let mut mark = vec![false; d.len()];
+    let mut pairs = 0;
+    for i in 0..d.len() {
+        if d[i] != 3 || src[i] == u32::MAX {
+            continue;
+        }
+        for o in [(1, 0, 0), (0, 1, 0), (0, 0, 1)] {
+            if let Some(j) = g.nb(i, o)
+                && d[j] == 3
+                && src[j] != u32::MAX
+                && far(src[i], src[j])
+            {
+                pairs += 1;
+                let k = if img[i] <= img[j] { i } else { j };
+                if img[k] < gm_med(k) {
+                    mark[k] = true;
+                }
+            }
+        }
+    }
+    (mark, pairs)
+}
+
+/// Median of label `l` per 16³ block over the 48³ around it.
+fn local_median(g: &G, d: &[u16], img: &[f32], l: u16) -> impl Fn(usize) -> f32 {
+    const B: usize = 16;
+    let nb = [g.n[0].div_ceil(B), g.n[1].div_ceil(B), g.n[2].div_ceil(B)];
+    let bi = |x: usize, y: usize, z: usize| x + nb[0] * (y + nb[1] * z);
+    let mut vals: Vec<Vec<f32>> = vec![Vec::new(); nb[0] * nb[1] * nb[2]];
+    for i in 0..d.len() {
+        if d[i] == l {
+            let [x, y, z] = g.xyz(i);
+            vals[bi(x / B, y / B, z / B)].push(img[i]);
+        }
+    }
+    let mut all: Vec<f32> = vals.iter().flatten().copied().collect();
+    all.sort_by(|a, b| a.total_cmp(b));
+    let global = all[all.len() / 2];
+    let mut med = vec![global; vals.len()];
+    for z in 0..nb[2] {
+        for y in 0..nb[1] {
+            for x in 0..nb[0] {
+                let mut a = Vec::new();
+                for dz in -1i64..=1 {
+                    for dy in -1i64..=1 {
+                        for dx in -1i64..=1 {
+                            let (p, q, r) = (x as i64 + dx, y as i64 + dy, z as i64 + dz);
+                            if p >= 0 && q >= 0 && r >= 0 && p < nb[0] as i64 && q < nb[1] as i64 && r < nb[2] as i64 {
+                                a.extend_from_slice(&vals[bi(p as usize, q as usize, r as usize)]);
+                            }
+                        }
+                    }
+                }
+                if a.len() >= 200 {
+                    a.sort_by(|p, q| p.total_cmp(q));
+                    med[bi(x, y, z)] = a[a.len() / 2];
+                }
+            }
+        }
+    }
+    let n = g.n;
+    move |i: usize| {
+        let (x, y, z) = (i % n[0], (i / n[0]) % n[1], i / (n[0] * n[1]));
+        med[x / B + nb[0] * (y / B + nb[1] * (z / B))]
+    }
+}
+
+/// ctl lines that paint `mark` with `label`: one-voxel 3D brush, a
+/// stroke per run of marked voxels along x.
+fn write_paint(g: &G, mark: &[bool], aff: &vb_core::Affine, label: u16, out: &str) {
+    let mut text = format!("label set {label}\nbrush 3d\nbrush size 0.3\nbrush range off\nerase off\nprotect off\n");
+    let w = |x: usize, y: usize, z: usize| aff.apply([x as f64, y as f64, z as f64]);
+    for z in 0..g.n[2] {
+        for y in 0..g.n[1] {
+            let mut x = 0;
+            while x < g.n[0] {
+                if !mark[g.idx(x, y, z)] {
+                    x += 1;
+                    continue;
+                }
+                let start = x;
+                while x < g.n[0] && mark[g.idx(x, y, z)] {
+                    x += 1;
+                }
+                let (a, b) = (w(start, y, z), w(x - 1, y, z));
+                text += &format!("stroke {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", a[0], a[1], a[2], b[0], b[1], b[2]);
+            }
+        }
+    }
+    std::fs::write(out, text).expect("write");
+}

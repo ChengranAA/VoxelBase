@@ -1,0 +1,109 @@
+---
+name: rim-segmentation
+description: Segment or improve a LayNii rim (1 CSF, 2 WM, 3 GM) on 7T MP2RAGE to the level of a layer-fMRI expert, using VoxelBase's own tools through `voxelbase ctl` and measuring with the `rimqc` example. Use when asked to segment grey/white matter for layer analysis, to fix, check or continue a rim.
+---
+
+# Rim segmentation for layer analysis
+
+A rim is the label volume LN2_LAYERS reads: 1 = CSF side (outer), 2 = WM
+side (inner), 3 = GM to layer, 0 = ignore. What an expert's rim has:
+
+- one GM piece and one WM piece; no islands, no one-voxel holes;
+- the GM/WM border on the image's GM/WM edge, judged locally (B1 makes
+  the same tissue brighter or darker across the head);
+- CSF between every pair of banks that touch ("kissing" gyri, the two
+  hemispheres at the midline), so no GM is layered across a sulcus;
+- smooth borders (no one-voxel spikes);
+- deep GM (thalamus, basal ganglia), brainstem and ventricles on the WM
+  side (2), cerebellum and everything outside the brain on the CSF side (1);
+- regions with no usable contrast (B1 dropout) marked 1 and reported, not
+  guessed.
+
+The edits are made the way a person makes them: in the running app, with
+its tools, every edit undoable. `rimqc` only measures and plans; the app
+makes every change. Look at the result after every pass (`--crop`); the
+numbers alone have misled before (see the dark dots below).
+
+## Setup
+
+```bash
+cargo build --release -p vb-app && target/release/voxelbase --ctl IMAGE --labels RIM &
+export VOXELBASE_CTL=/path/to/ctl.sock   # if the app was started with its own socket; lsof -p PID shows it
+cargo build --release -p vb-layers --example rimqc
+```
+
+`rimqc RIM T1` (T1 = the MP2RAGE UNI on the same grid) prints the report;
+the other modes are below. All paths in its plans are mm, as ctl wants.
+
+Run a plan from zsh with word splitting, ignoring one failed line rather
+than stopping (`ctl run` stops at the first error):
+
+```zsh
+while read -r line; do voxelbase ctl ${=line} >/dev/null || echo "$line" >> failed; done < plan.ctl
+```
+
+## The loop
+
+Each pass: plan from the file the app has → apply in the app → `save as`
+a new name → QC that file → `--crop` the largest clusters and look.
+
+1. **Report.** `rimqc RIM T1`. Targets reached on ds001168 sub-01 (0.7 mm):
+   GM/WM border voxels that look like the other tissue < 1% each way,
+   spikes < 0.2%, GM thicker than 5 mm ≈ 6% (crowns, fundi and the medial
+   wall cut tangentially keep some), WM and GM in one piece each.
+2. **Islands.** `--islands plan.ctl --from 2`, apply, save; then
+   `--from 1`, apply, save; then `--from 3` after any pass that cuts GM.
+   One source label per pass (see pitfalls). Rules: a piece goes to the
+   label around it; CSF dots inside GM go to GM only when GM-bright (dark
+   dots are sulcal CSF seen in part — keep them); GM pieces touching WM
+   stay (cortex cut off by a sulcus line).
+3. **Fused banks.** `--fused plan.ctl`: where two face-neighbouring GM
+   voxels have their nearest WM more than 3 mm apart they lie on two
+   banks; the darker one, if darker than the local GM median, becomes CSF.
+   Run it twice: the first lines reveal the next ones. Then islands
+   `--from 3`.
+4. **GM/WM border.** `--wm plan.ctl` (writes `plan.ctl` → 2 and
+   `plan.ctl.shrink` → 3): border voxels clearly on the other side of the
+   local cut (past a quarter of the gap). Two passes, then islands
+   `--from 2`. Large dark WM clusters are deep GM kept as 2 on purpose.
+5. **Spikes.** `--spikes plan.ctl` (`plan.ctl.1/2/3`): a GM/WM voxel with
+   ≤ 1 face neighbour of its own label takes its neighbours' label.
+6. **Look.** `--crop I J K out.png [--half 36] [--show-fused]`: axial |
+   coronal | sagittal through a voxel, ×4; yellow GM/WM, cyan GM/CSF, red
+   WM/CSF; GM tinted green, WM blue. Check the largest clusters of each
+   problem the report lists, and the midline.
+
+## Tools in the app, as ctl uses them
+
+- `merge X Y Z`: the connected (6-neighbour) piece under the point takes
+  the current label (`label set L`). It has no size limit.
+- One voxel: `tool brush`, `brush 3d`, `brush size 0.3`, `brush range
+  off`, then `stroke X1 Y1 Z1 X2 Y2 Z2` paints the voxels along the line
+  (one voxel wide). ~35 ms per command.
+- `grow|shrink X Y Z --steps K` moves one label's border inside a sphere of
+  the brush radius, respecting `brush range`.
+
+## Pitfalls (each happened)
+
+- **A merge floods the background.** Merges create their target label,
+  which can join pieces the plan listed as separate: a WM island turned
+  CSF connected a CSF dot to the background, and merging the dot turned
+  the whole background into GM. Plan one source label per pass, from the
+  saved result of the previous pass.
+- **`save` writes where the app thinks, not where you think.** After `seg
+  load`, `save` wrote the default `*_desc-voxelbase_dseg.nii.gz`, not the
+  loaded file; the next plan was made from the stale file. Always `save as`
+  a new name and plan from that name. (`save as` refuses an existing name.)
+- **Undo is not a rollback.** Thousands of undos left the app in a state
+  whose counts matched the saved file but whose voxels did not. To go
+  back, `save as` a scratch name (so nothing is unsaved) and `seg load` the
+  good file.
+- **zsh does not split `$line`**: use `${=line}`, or every command fails.
+- **Dark CSF dots in GM are sulci.** Filling them as "vessel dots" fused
+  the banks they marked (thick GM rose from 7.9% to 9.5%).
+- **A global GM/WM threshold is wrong by B1:** it called 9.7% of the GM
+  border WM-like; local blocks gave 2.4%.
+- **INV2 can add GM, never remove tissue:** in low-B1 temporal lobe a low
+  INV2 cut erased whole gyri (from the first rim).
+- **B1 dropout (inferior temporal at 7T):** UNI, INV1, INV2 and the T1 map
+  all lose GM/WM contrast; mark it 1 and say so.

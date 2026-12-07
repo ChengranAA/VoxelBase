@@ -11,3 +11,4 @@ vb-core.workspace = true
 
 [dev-dependencies]
 vb-seg = { path = "../vb-seg" }
+png = "0.18"

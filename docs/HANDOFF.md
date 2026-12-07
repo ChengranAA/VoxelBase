@@ -2101,3 +2101,22 @@ ds001168 sub-01 的 rim（`derivatives/voxelbase/sub-01/ses-1/anat/rim.nii.gz`�
   - 界面里（视图的分层、表面的厚度着色），编辑在笔画结束后放到后台整体重算，旧结果留在屏幕上直到新的到达。不在后台时（测试）照旧同步计算。`wait_thickness` 会一直等到没有在算的为止。
   - depth 导出的记录里，`max_thickness_mm` 换成了 `"algorithm": "LayNii LN2_LAYERS v2.10.0"`。
 - 验证工具在 scratchpad（`portcheck`：读 rim、LayNii 的 layers/metric，逐体素比较，统计边界上的差别，并用计数分配器量峰值内存）。
+### 7.100 rim 往专家水平修：rimqc 量化检查 + 分割 skill（2026-12-07，用户：“你的segmentation还没有达到人类专家水平……积累一个skill”）
+
+- 新工具 `cargo run --release -p vb-layers --example rimqc -- RIM T1`：只量、不改。报告组织块数、边界是否落在图像上（灰白阈值按 16³ 块局部取，B1 让全局阈值偏 4 倍）、LN2_LAYERS 厚度、Euler 数、毛刺和单体素孔，并列出每类问题最大的簇。`--crop` 画三向局部图（黄 GM/WM、青 GM/CSF、红 WM/CSF），`--islands / --fused / --wm / --spikes` 输出 `voxelbase ctl` 命令（merge 或一体素笔画），在 App 里执行，可撤销。
+- skill：`.claude/skills/rim-segmentation/SKILL.md`，写了流程（孤岛 → 粘连沟 → 灰白边界 → 毛刺 → 看图）、每个 ctl 工具的实际行为和踩过的 8 个坑。
+- ds001168 sub-01 的 rim（`rim.nii.gz` = `rim-v4k`；上一版留作 `rim-v3`，中间每轮存为 `rim-v4a…k`）：
+
+  | | v3 | v4k |
+  |---|---|---|
+  | WM 块数 | 57 | 2 |
+  | 单体素孔 | 4990 | 2714（多是沟里的暗点，留着） |
+  | 灰质边界体素像白质 / 白质像灰质 | 2.4% / 1.0% | 0.8% / 0.9% |
+  | 厚度中位数 | 3.09 mm | 2.90 mm |
+  | 厚于 5 mm | 7.9% | 6.2% |
+  | 毛刺 | 0.69% | 0.15% |
+
+  两半球之间的纵裂现在有连续的 CSF 线。LayNii 本身跑新 rim：100% 灰质分到层，6 层等体积最外 / 最内层 4% / 3.5%（0.7 mm 不上采样的采样极限）。
+- 粘连沟这一步：相邻两个灰质体素最近的白质相距 > 3 mm 就在两岸，较暗的那个（暗于局部灰质中位数）画成 1。是 rimqc 算出体素、App 的笔一体素一体素涂上，不是纯手工判断；已告诉用户。
+- 坑：`seg load` 之后 `save` 写到默认的 `sub-01_ses-1_desc-voxelbase_dseg.nii.gz`（那个文件因此被覆盖），不写回载入的文件——以后一律 `save as`。一轮里混合不同源标签的 merge 会把背景整片灌成灰质（发生两次，都从备份恢复）。
+- 还没到的：右颞下 B1 掉信号区（UNI、INV1、INV2、T1 map 都没有灰白对比）仍标 1；“像灰质的 CSF”6.2%，看过的主要是掉信号区、内侧颞叶（海马、杏仁核，本来不按新皮层分层）和外侧裂血管；没有专家标注可比，“专家水平”只能按上面的指标和看图来判断。

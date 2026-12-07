@@ -6337,6 +6337,7 @@ dependencies = [
 name = "vb-layers"
 version = "0.1.0"
 dependencies = [
+ "png",
  "vb-core",
  "vb-seg",
 ]
