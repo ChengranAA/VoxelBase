@@ -157,6 +157,9 @@ pub fn patch_beside(surface: &Path, h: Hemi) -> Option<PathBuf> {
         format!("{hw}.full.flat.patch.3d"),
         format!("{hw}.cortex.flat.patch.3d"),
         format!("{hw}.flat.patch.3d"),
+        // autoflatten (Gallant lab); its `lh.autoflatten.patch.3d` is the
+        // cut surface before flattening, not a flat map.
+        format!("{hw}.autoflatten.flat.patch.3d"),
     ];
     if let Some(p) = named.iter().map(|n| dir.join(n)).find(|p| p.is_file()) {
         return Some(p);
@@ -167,7 +170,9 @@ pub fn patch_beside(surface: &Path, h: Hemi) -> Option<PathBuf> {
         .map(|e| e.path())
         .filter(|p| {
             let n = crate::source3d::file_name(p).to_ascii_lowercase();
-            n.starts_with(&format!("{hw}.")) && n.contains("flat") && n.contains("patch")
+            // "autoflatten" alone does not make a patch flat.
+            let rest = n.replace("autoflatten", "");
+            n.starts_with(&format!("{hw}.")) && rest.contains("flat") && n.contains("patch")
         })
         .collect();
     found.sort();
@@ -1044,6 +1049,11 @@ impl crate::Viewer {
         self.surface.solo.surface_glide.is_some()
     }
 
+    /// The 3D camera turning to a side or onto FLAT.
+    pub fn camera_gliding(&self) -> bool {
+        self.surface.solo.glide.is_some()
+    }
+
     /// Move a glide along the strip on to now. Returns whether it is
     /// still under way.
     pub fn step_surface_glide(&mut self) -> bool {
@@ -1161,6 +1171,20 @@ mod tests {
             .to_vec();
         let f = vec![[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]];
         (v, f)
+    }
+
+    /// autoflatten writes the cut surface (`lh.autoflatten.patch.3d`)
+    /// beside the flat map: FLAT takes the flat one.
+    #[test]
+    fn autoflattens_flat_map_not_its_cut_surface() {
+        let dir = std::env::temp_dir().join(format!("vb-autoflat-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let white = dir.join("lh.white");
+        std::fs::write(dir.join("lh.autoflatten.patch.3d"), b"").unwrap();
+        assert_eq!(patch_beside(&white, Hemi::Lh), None);
+        std::fs::write(dir.join("lh.autoflatten.flat.patch.3d"), b"").unwrap();
+        assert_eq!(patch_beside(&white, Hemi::Lh), Some(dir.join("lh.autoflatten.flat.patch.3d")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Issue #45: a patch wound either way faces up on FLAT; its vertices

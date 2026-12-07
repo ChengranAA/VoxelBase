@@ -322,7 +322,10 @@ impl VoxelBase {
         // The surface gliding along the SURFACE strip (`3d fs …`), or the
         // panes gliding to a new layout (`layout`, `3d on`): a shot taken
         // meanwhile caught a pane floating over the others.
-        let glide = self.viewer.surface_gliding() || self.swap_gliding();
+        let glide = self.viewer.surface_gliding()
+            || self.swap_gliding()
+            // The 3D camera turning (`3d fs flat`, `3d from …`).
+            || self.viewer.camera_gliding();
         // Every subject side by side: cells still reading their images.
         let grid = self.viewer.subjects_shown().is_some_and(|s| s.busy());
         // Atlases being looked for or read (`atlas put-back`, a name table):

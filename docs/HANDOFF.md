@@ -2004,3 +2004,11 @@ ALIGN 的闪回键已做（按住 `，见下）。
 
 - 路径栏写成 `SUB- / …`：ffs 这类流程把输出写在 `derivatives/<流程>/sub-01/` 下，文件名里没有 `sub-`。BIDS 里被试和会话先看文件名，没有就看路径上的 `sub-XX/`、`ses-XX/` 文件夹（`files::bids_entity`），这些输出也因此归到了 sub-01 下面。还是没有被试时，路径栏就不写这一段。
 - `ctl shot` 紧跟在 `3d on` / `layout` 后面，会拍到视图还在滑动的画面：现在 ctl 的回答会等视图滑到位（`swap_gliding`）再给。
+
+### 7.94 autoflatten 的展平图上看统计（2026-12-07，用户：“跑一下autoflatten，然后测试flatten surface上的stats”）
+
+- autoflatten 1.0.6（Gallant lab，PyPI）装在 `target/explore/afenv`（用户同意的独立 venv，749 MB），对 ds000114 sub-01 的 recon-all 跑完：左右半球都有 `?h.autoflatten.flat.patch.3d`，平均距离误差 14.8%。
+- FLAT 原本靠兜底规则（文件名里有 flat 和 patch）找到它，但 “autoflatten” 本身就含 flat，没展平的 `?h.autoflatten.patch.3d` 也会被匹配上，只是排序碰巧选对了。现在 `?h.autoflatten.flat.patch.3d` 明确列在名字里，兜底规则不再把 autoflatten 这个词当作 flat。
+- 实测：T1 + ffs 的 BOLD 均值图（ffs → T1w），在 FLAT（展平 · PATCH）上两个半球都有图，阈值改了跟着变；在展平图上点一下，十字线落到对应半球的皮层（左 x −39，右 x +47），读数和颜色一致。
+- ctl 的回答也会等 3D 镜头转完（`3d fs flat`、`3d from …`）：之前紧跟着截图会拍到转到一半的画面。
+- 还有一点：在 FLAT 上选“从左/右/前/后看”，镜头会侧对着平面，展平图整个看不见。
