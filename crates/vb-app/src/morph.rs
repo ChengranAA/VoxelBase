@@ -208,31 +208,82 @@ pub fn project_sphere(sphere: &[[f32; 3]], h: Hemi) -> Patch {
     Patch { points }
 }
 
-/// Positions of the vertices on the flat map, placed seen from above:
-/// anterior up the screen, the superior edge towards the midline, each
-/// hemisphere on its own side of it. Vertices off the patch are None.
-pub fn flat_positions(patch: &Patch, vertices: usize, h: Hemi, centre: [f32; 3]) -> Vec<Option<[f32; 3]>> {
+/// Positions of the vertices on the flat map, laid out as flat maps
+/// usually are (pycortex): seen from above, dorsal up the screen, each
+/// hemisphere on its own side as seen from its lateral side, so the two
+/// are mirror images: the occipital poles meet in the middle, frontal
+/// cortex at the outer edges. A patch's own axes mean nothing (mris_flatten
+/// and autoflatten leave the map at any angle), so the directions come from
+/// the folded surface: where anterior and superior lie across the map, by
+/// least squares. Vertices off the patch are None.
+pub fn flat_positions(
+    patch: &Patch,
+    vertices: usize,
+    h: Hemi,
+    centre: [f32; 3],
+    folded: &[[f32; 3]],
+) -> Vec<Option<[f32; 3]>> {
     let mut out = vec![None; vertices];
-    if patch.points.is_empty() {
+    let pts: Vec<(usize, f64, f64)> = patch
+        .points
+        .iter()
+        .filter(|&&(v, _, _)| v < vertices && v < folded.len())
+        .map(|&(v, x, y)| (v, f64::from(x), f64::from(y)))
+        .collect();
+    if pts.is_empty() {
         return out;
     }
-    let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
-    for &(_, x, y) in &patch.points {
+    let n = pts.len() as f64;
+    let mean = |f: &dyn Fn(&(usize, f64, f64)) -> f64| pts.iter().map(f).sum::<f64>() / n;
+    let (mu, mv) = (mean(&|p| p.1), mean(&|p| p.2));
+    let (ma, ms) = (mean(&|p| f64::from(folded[p.0][1])), mean(&|p| f64::from(folded[p.0][2])));
+    // Least squares: anterior ≈ gA · (u, v), superior ≈ gS · (u, v).
+    let (mut suu, mut suv, mut svv, mut ua, mut va, mut us, mut vs) = (0f64, 0f64, 0f64, 0f64, 0f64, 0f64, 0f64);
+    for &(i, x, y) in &pts {
+        let (u, v) = (x - mu, y - mv);
+        let (an, su) = (f64::from(folded[i][1]) - ma, f64::from(folded[i][2]) - ms);
+        suu += u * u;
+        suv += u * v;
+        svv += v * v;
+        ua += u * an;
+        va += v * an;
+        us += u * su;
+        vs += v * su;
+    }
+    let det = suu * svv - suv * suv;
+    let solve = |bu: f64, bv: f64| {
+        if det.abs() < 1e-12 {
+            (0.0, 0.0)
+        } else {
+            ((svv * bu - suv * bv) / det, (suu * bv - suv * bu) / det)
+        }
+    };
+    let (ga, gs) = (solve(ua, va), solve(us, vs));
+    let len = (ga.0 * ga.0 + ga.1 * ga.1).sqrt();
+    let ea = if len > 1e-12 { (ga.0 / len, ga.1 / len) } else { (1.0, 0.0) };
+    // Superior across the map at right angles to anterior, whichever way
+    // round the patch was written (a mirror image is turned back).
+    let perp = (-ea.1, ea.0);
+    let es = if perp.0 * gs.0 + perp.1 * gs.1 < 0.0 { (-perp.0, -perp.1) } else { perp };
+    // Anterior outwards: to the left for the left hemisphere.
+    let out_sign = if h == Hemi::Rh { 1.0 } else { -1.0 };
+    let placed: Vec<(usize, f64, f64)> = pts
+        .iter()
+        .map(|&(i, x, y)| {
+            let (u, v) = (x - mu, y - mv);
+            (i, out_sign * (u * ea.0 + v * ea.1), u * es.0 + v * es.1)
+        })
+        .collect();
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for &(_, x, y) in &placed {
         lo = [lo[0].min(x), lo[1].min(y)];
         hi = [hi[0].max(x), hi[1].max(y)];
     }
-    let mid = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-    let half_w = (hi[1] - lo[1]) / 2.0;
-    // Up the flat map (superior) is towards the midline; the two
-    // hemispheres 8 mm apart.
-    let (sign, cx) = match h {
-        Hemi::Rh => (-1.0, half_w + 4.0),
-        _ => (1.0, -(half_w + 4.0)),
-    };
-    for &(v, x, y) in &patch.points {
-        if v < vertices {
-            out[v] = Some([cx + sign * (y - mid[1]), centre[1] + (x - mid[0]), centre[2]]);
-        }
+    // The inner (posterior) edges 8 mm apart about the midline.
+    let dx = if h == Hemi::Rh { 4.0 - lo[0] } else { -4.0 - hi[0] };
+    let my = (lo[1] + hi[1]) / 2.0;
+    for (i, x, y) in placed {
+        out[i] = Some([(x + dx) as f32, centre[1] + (y - my) as f32, centre[2]]);
     }
     out
 }
@@ -412,7 +463,7 @@ pub fn shapes_from(ins: &[ShapeIn], h: Hemi, patch: Option<&Patch>) -> Option<Sh
     let mut on_flat = vec![false; n];
     let mut flat_from = None;
     if let Some(patch) = patch {
-        let fp = flat_positions(patch, n, h, centre);
+        let fp = flat_positions(patch, n, h, centre, anchor.positions);
         if fp.iter().any(Option::is_some) {
             // Off the map: where the sphere (else the folded one) has it,
             // dropped with its triangles near FLAT.
@@ -1187,8 +1238,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Issue #45: a patch wound either way faces up on FLAT; its vertices
-    /// and their flat positions are the same.
+    /// Issue #45: a patch wound either way faces up on FLAT; a mirrored
+    /// patch is laid out the same (its directions come from the folded
+    /// surface).
     #[test]
     fn a_flat_map_faces_up_whichever_way_it_is_wound() {
         // A square of two triangles, folded and as a patch.
@@ -1199,20 +1251,54 @@ mod tests {
             c.normals.iter().all(|n| n[2] > 0.9)
         };
         let ins = [ShapeIn { kind: FsSurface::Pial, positions: &pial, indices: &indices }];
-        let mut turned = Vec::new();
+        let mut laid = Vec::new();
         for flip in [1.0f32, -1.0] {
             let patch = Patch { points: (0..4).map(|i| (i, pial[i][0], flip * pial[i][1])).collect() };
             let s = shapes_from(&ins, Hemi::Lh, Some(&patch)).unwrap();
             assert_eq!(s.flat_from, Some(FlatFrom::Patch));
             assert!(up(&s), "the map faces the camera above (flip {flip})");
             assert_eq!(s.indices, indices, "the surface's own triangles are kept");
-            // The positions are the patch's own, untouched.
-            let want: Vec<[f32; 3]> =
-                flat_positions(&patch, 4, Hemi::Lh, centroid(&pial)).into_iter().map(Option::unwrap).collect();
+            let want: Vec<[f32; 3]> = flat_positions(&patch, 4, Hemi::Lh, centroid(&pial), &pial)
+                .into_iter()
+                .map(Option::unwrap)
+                .collect();
             assert_eq!(s.stops[Stop::Flat as usize].as_deref(), Some(&want[..]));
-            turned.push(s.flat_turned);
+            laid.push(want);
         }
-        assert_ne!(turned[0], turned[1], "one of the two is turned over to be drawn");
+        assert_eq!(laid[0], laid[1], "a mirrored patch is laid out the same");
+    }
+
+    /// Flat maps as pycortex lays them out, whatever angle the patch was
+    /// written at: dorsal up, anterior outwards (left for the left
+    /// hemisphere), the hemispheres either side of the midline.
+    #[test]
+    fn flat_maps_lie_dorsal_up_and_anterior_outwards() {
+        // A folded grid in the y (anterior), z (superior) plane.
+        let folded: Vec<[f32; 3]> =
+            (0..25).map(|i| [-30.0, (i % 5) as f32 * 10.0, (i / 5) as f32 * 5.0]).collect();
+        for angle in [0.3f32, 2.0, -2.5] {
+            for mirror in [1.0f32, -1.0] {
+                let (c, s) = (angle.cos(), angle.sin());
+                let patch = Patch {
+                    points: folded
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| (i, c * p[1] - s * p[2], mirror * (s * p[1] + c * p[2])))
+                        .collect(),
+                };
+                for h in [Hemi::Lh, Hemi::Rh] {
+                    let f = flat_positions(&patch, 25, h, [0.0; 3], &folded);
+                    let at = |i: usize| f[i].unwrap();
+                    // Vertex 4 is 40 mm anterior of 0; 20 is 20 mm superior.
+                    let ant = at(4)[0] - at(0)[0];
+                    assert!((at(20)[1] - at(0)[1] - 20.0).abs() < 1e-3, "dorsal up");
+                    match h {
+                        Hemi::Lh => assert!((ant + 40.0).abs() < 1e-3 && f.iter().all(|p| p.unwrap()[0] < 0.0)),
+                        _ => assert!((ant - 40.0).abs() < 1e-3 && f.iter().all(|p| p.unwrap()[0] > 0.0)),
+                    }
+                }
+            }
+        }
     }
 
     /// The two hemispheres' INFL and SPHERE keep apart at the midline,
