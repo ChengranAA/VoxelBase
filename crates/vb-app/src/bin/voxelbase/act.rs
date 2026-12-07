@@ -1464,6 +1464,13 @@ impl VoxelBase {
                 }
                 self.save_ui.naming = Some(a.arg(0)?.to_string());
                 self.save_name_take(cx);
+                // Refused (a file of that name, a bad name): the name field
+                // stays open for typing in the window; from ctl it closes
+                // again, or the next plain save would ask for a name.
+                if self.save_ui.naming.take().is_some() {
+                    self.save_ui.name_bad = false;
+                    return Err(CtlError::failed("没有另存：已有同名的文件，或名字不能用", "Not saved: a file of that name exists, or the name cannot be used"));
+                }
                 Ok(Reply::none())
             }
             Verb::LabelNew => {

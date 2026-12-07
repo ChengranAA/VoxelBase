@@ -259,6 +259,16 @@ impl Viewer {
     /// and filled as one drawn by hand.
     pub fn lasso_world(&mut self, layout: &Layout, plane: Plane, points: &[[f64; 3]]) -> Option<StrokeOp> {
         let (_, rect) = layout.panes.iter().copied().find(|(p, _)| *p == plane)?;
+        // The lasso fills the slice its points lie on (their mean, along
+        // the pane's normal), not whichever slice the crosshair is on.
+        if !points.is_empty() {
+            let n = self.plane_normal(plane);
+            let k = points.len() as f64;
+            let mean = [0, 1, 2].map(|a| points.iter().map(|p| p[a]).sum::<f64>() / k);
+            let c = self.cursor;
+            let off = dot([mean[0] - c[0], mean[1] - c[1], mean[2] - c[2]], n);
+            self.cursor = [c[0] + n[0] * off, c[1] + n[1] * off, c[2] + n[2] * off];
+        }
         let view = self.view(plane, rect);
         let o = view.pixel_to_world(-0.5, -0.5);
         let s = view.mm_per_pixel;
@@ -521,6 +531,22 @@ mod tests {
         );
         assert!(v.undo());
         assert_ne!(at(&v, 0.0, 0.0), 9);
+    }
+
+    #[test]
+    fn a_lasso_in_world_points_fills_their_slice_not_the_crosshairs() {
+        let (mut v, l) = setup();
+        v.edit.tool = Tool::Lasso;
+        v.edit.label = 9;
+        let aff = v.image.affine();
+        let c = v.cursor_voxel().unwrap();
+        let k = if c[2] > 10 { c[2] - 8 } else { c[2] + 8 };
+        let w = |x: u32, y: u32| aff.apply([f64::from(x), f64::from(y), f64::from(k)]);
+        let pts = [w(c[0] - 4, c[1] - 4), w(c[0] + 4, c[1] - 4), w(c[0] + 4, c[1] + 4), w(c[0] - 4, c[1] + 4)];
+        let op = v.lasso_world(&l, Plane::Axial, &pts).expect("filled");
+        assert!(op.writes.iter().all(|(p, _)| p[2] == k), "on the points' slice");
+        assert_eq!(v.seg.labels.get([c[0], c[1], k]), 9);
+        assert_ne!(v.seg.labels.get(c), 9);
     }
 
     #[test]
