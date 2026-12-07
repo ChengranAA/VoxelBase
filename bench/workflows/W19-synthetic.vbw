@@ -1,0 +1,76 @@
+# W19 Edge-case files written by the runner (`synth`), each voxel a known
+# function of its index: oblique and radiological orientations, qform and
+# sform that disagree, anisotropic voxels, NaN and Inf, scaled int16, float64,
+# int8, a single slice, 5D, a signed statistic map, gzipped uint8.
+title 边界情况合成数据 / Synthetic edge cases
+
+## orientation
+synth oblique $OUT/oblique.nii
+open $OUT/oblique.nii
+truth $OUT/oblique.nii 5 7 9
+truth $OUT/oblique.nii 39 0 35
+truth $OUT/oblique.nii 20 30 3
+shot 01-oblique
+synth las $OUT/las.nii
+open $OUT/las.nii
+truth $OUT/las.nii 0 10 10
+truth $OUT/las.nii 39 47 35
+synth qs-differ $OUT/qs.nii
+open $OUT/qs.nii
+truth $OUT/qs.nii 10 10 10
+truth $OUT/qs.nii 33 2 30
+synth aniso $OUT/aniso.nii
+open $OUT/aniso.nii
+status
+expect spacing.2 = 3
+truth $OUT/aniso.nii 12 40 30
+shot 02-aniso
+
+## values
+synth slope $OUT/slope.nii
+open $OUT/slope.nii
+truth $OUT/slope.nii 3 4 5
+truth $OUT/slope.nii 30 20 10
+synth f64 $OUT/f64.nii
+open $OUT/f64.nii
+truth $OUT/f64.nii 3 4 5
+synth i8 $OUT/i8.nii
+open $OUT/i8.nii
+truth $OUT/i8.nii 3 4 5
+truth $OUT/i8.nii 1 1 1
+synth u8-gz $OUT/u8.nii.gz
+open $OUT/u8.nii.gz
+truth $OUT/u8.nii.gz 3 4 5
+synth tmap $OUT/tmap.nii
+open $OUT/i8.nii
+layer add $OUT/tmap.nii
+truth $OUT/tmap.nii 3 4 5 --layer 1
+truth $OUT/tmap.nii 30 40 20 --layer 1
+clusters
+shot 03-tmap
+
+## NaN and Inf
+synth nan $OUT/nan.nii
+open $OUT/nan.nii
+status
+expect window.0 != null
+expect window.1 != null
+truth $OUT/nan.nii 1 1 1
+histogram
+window auto
+crosshair 17 0 0 --voxel
+value
+shot 04-nan
+
+## shapes
+synth 2d $OUT/2d.nii
+open $OUT/2d.nii
+status
+expect dims.2 = 1
+truth $OUT/2d.nii 10 50 0
+shot 05-2d
+synth 5d $OUT/5d.nii
+open $OUT/5d.nii
+status
+frame 3
+truth $OUT/5d.nii 3 4 5 --frame 3

@@ -437,7 +437,8 @@ fn side_table(path: &Path) -> Option<(Names, String)> {
 /// (1000 + i left, 2000 + i right; white matter 3000 / 4000).
 pub fn freesurfer_names(path: &Path) -> Option<Names> {
     let n = path.file_name()?.to_string_lossy().to_ascii_lowercase();
-    if !["aseg", "aparc", "wmparc"].iter().any(|k| n.contains(k)) {
+    // ribbon: 2/41 white matter, 3/42 cortex; SynthSeg writes the same LUT.
+    if !["aseg", "aparc", "wmparc", "ribbon", "synthseg"].iter().any(|k| n.contains(k)) {
         return None;
     }
     let mut out: Names = FS_ASEG.iter().map(|&(k, v)| (k, v.to_string())).collect();
@@ -2380,6 +2381,10 @@ mod tests {
         let w = freesurfer_names(Path::new("/s/mri/wmparc.mgz")).unwrap();
         assert_eq!(w[&4024], "wm-rh-precentral");
         assert!(freesurfer_names(Path::new("/s/mri/T1.mgz")).is_none());
+        // ribbon: hemispheres' white matter and cortex, not the rim's names.
+        let r = freesurfer_names(Path::new("/s/mri/ribbon.mgz")).unwrap();
+        assert_eq!(r[&41], "Right-Cerebral-White-Matter");
+        assert_eq!(r[&42], "Right-Cerebral-Cortex");
     }
 
     #[test]

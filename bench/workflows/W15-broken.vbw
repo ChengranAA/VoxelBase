@@ -1,0 +1,47 @@
+# W15 Damaged and odd input: a transfer cut short, an empty file, a text
+# file named .nii.gz, a segmentation from another scan, a path with spaces
+# and Chinese. Each must fail with a sentence a person can act on, leave
+# what was open untouched, and never hang.
+title 损坏与异常输入 / Damaged and odd input
+needs $DATA/sub-01_ses-1_T1w.nii.gz
+needs $TARGET/real-data/rim_auto.nii.gz
+
+## setup
+cut $DATA/sub-01_ses-1_T1w.nii.gz $OUT/cut-mid.nii.gz 2000000
+cut $DATA/sub-01_ses-1_T1w.nii.gz $OUT/cut-header.nii.gz 200
+write $OUT/empty.nii.gz
+write $OUT/notes.nii.gz this is not an image
+copy $DATA/sub-01_ses-1_T1w.nii.gz "$OUT/扫描 一/T1w copy.nii.gz"
+
+## good first
+open $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz
+status
+expect dims.0 = 200
+
+## damaged files
+fail open $OUT/cut-mid.nii.gz
+fail open $OUT/cut-header.nii.gz
+fail open $OUT/empty.nii.gz
+fail open $OUT/notes.nii.gz
+status
+expect file ~ prefrontal_bold
+expect loading = false
+shot 01-after-damaged
+
+## damaged layers
+fail layer add $OUT/cut-mid.nii.gz
+fail layer add $OUT/notes.nii.gz
+layer list
+expect layers.len = 0
+
+## a segmentation from another scan
+fail seg load $TARGET/real-data/rim_auto.nii.gz
+status
+expect unsaved = false
+
+## odd path
+open "$OUT/扫描 一/T1w copy.nii.gz"
+status
+expect file ~ T1w copy
+truth "$OUT/扫描 一/T1w copy.nii.gz" 120 160 160
+shot 02-odd-path

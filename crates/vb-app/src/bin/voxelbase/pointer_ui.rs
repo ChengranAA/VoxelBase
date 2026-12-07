@@ -333,7 +333,7 @@ impl VoxelBase {
     }
 
     /// The open image's space (03 A), read once per file.
-    fn image_space(&mut self) -> (Space, String) {
+    pub(crate) fn image_space(&mut self) -> (Space, String) {
         let Some(path) = self.image_path.clone() else {
             return (Space::Unknown, String::new());
         };
@@ -342,7 +342,9 @@ impl VoxelBase {
         {
             return (*s, why.clone());
         }
-        let c = atlas::check(&path);
+        // The person's own choice of space (the picker, `space`) wins over
+        // what the file says, as for atlases.
+        let c = atlas::settled(atlas::check(&path), &self.regions.settings.file(&path));
         self.regions.image = Some((path, c.space, c.space_from.clone()));
         (c.space, c.space_from)
     }

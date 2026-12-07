@@ -716,6 +716,14 @@ impl VoxelBase {
                 self.save_path = path.with_file_name(format!("{stem}_voxelbase_dseg.nii.gz"));
             }
             self.viewer.show_labels = true;
+            // The atlas's own names (and the person's name table for it),
+            // unless the file has a table of its own beside it.
+            if !vb_app::label_table_path(&path).exists()
+                && let Some(c) = self.regions.checks.iter().find(|c| c.path == path)
+            {
+                let names = c.names.clone().unwrap_or_default();
+                self.viewer.name_labels_as_atlas(&names);
+            }
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())

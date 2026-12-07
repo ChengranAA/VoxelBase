@@ -15,11 +15,26 @@ use vb_app::ctl_wire::{Listener, Pending, Response};
 /// How often the window looks at the socket.
 const POLL: Duration = Duration::from_millis(15);
 
+/// An answer waiting for the screen to settle.
+struct Settling {
+    tx: mpsc::Sender<Response>,
+    r: Response,
+    /// The toast serial when it was asked (a warning shown since rides
+    /// along).
+    since: u64,
+    /// When it was asked, and when the file it opened was ready (the
+    /// image on screen; the header's name may still be arriving): the
+    /// answer's `ready_ms`, the time a person waits.
+    asked: std::time::Instant, // clock: real
+    opening: bool,
+    ready: Option<f64>,
+}
+
 pub(crate) struct CtlState {
     listener: Listener,
     /// Answers held until the screen settles (one frame, and nothing
     /// loading).
-    settling: Vec<(mpsc::Sender<Response>, Response)>,
+    settling: Vec<Settling>,
     /// `wait`: answered when nothing is loading any more.
     waiting: Vec<mpsc::Sender<Response>>,
     /// `watch`: every change, one line each.
@@ -148,7 +163,11 @@ impl VoxelBase {
     /// pane on screen and not drawn yet (at most 15 s): answers wait for
     /// it (R5).
     fn ctl_busy(&mut self) -> bool {
-        let d3 = self.viewer.settling_3d() && self.viewer.subjects_shown().is_none() && self.layout().surface.w > 0;
+        // The 3D view's first frame, and meshes or thickness built in the
+        // background (MESH ••• in the status line): at most 15 s.
+        let d3 = (self.viewer.settling_3d() && self.viewer.subjects_shown().is_none() && self.layout().surface.w > 0)
+            || self.viewer.surface.building()
+            || self.viewer.thickness_building();
         let since = self.ctl.as_mut().map(|s| &mut s.d3_since);
         let d3 = match since {
             Some(t) if d3 => t.get_or_insert_with(std::time::Instant::now).elapsed().as_secs() < 15, // clock: real
@@ -158,15 +177,74 @@ impl VoxelBase {
             }
             None => d3,
         };
-        self.nav.opening.is_some() || d3 || self.viewer.layers_progress().is_some()
+        // The header's file name still arriving or leaving letter by letter,
+        // and drawer pages computed off the window thread (CARPET).
+        let header = motion::Motion::playing(&self.motion.arrive).is_some() || self.motion.leaving().is_some();
+        let drawer = self.fourd.as_ref().is_some_and(|f| f.drawer.working());
+        // The surface gliding along the SURFACE strip (`3d fs …`).
+        let glide = self.viewer.surface_gliding();
+        // Every subject side by side: cells still reading their images.
+        let grid = self.viewer.subjects_shown().is_some_and(|s| s.busy());
+        // Atlases being looked for or read (`atlas put-back`, a name table):
+        // `region` asked next must see them.
+        let atlases = self.regions.scanning || !self.regions.pending.is_empty();
+        self.nav.opening.is_some() || self.nav.exporting.is_some() || d3 || self.viewer.layers_progress().is_some() || header || drawer || glide || grid || atlases
     }
 
     fn ctl_poll(&mut self, cx: &mut Context<Self>) {
         let busy = self.ctl_busy();
+        let opening = self.nav.opening.is_some();
+        if let Some(s) = self.ctl.as_mut() {
+            for w in &mut s.settling {
+                if opening {
+                    w.opening = true;
+                } else if w.opening && w.ready.is_none() {
+                    w.ready = Some(w.asked.elapsed().as_secs_f64() * 1e3);
+                }
+            }
+        }
         let zh = self.lang_zh();
         // Answers held from the last tick: a frame has passed since.
         if !busy && let Some(s) = self.ctl.as_mut() {
-            for (tx, r) in s.settling.drain(..) {
+            let toast = self.toast.clone();
+            for Settling { tx, mut r, since, ready, .. } in s.settling.drain(..) {
+                if let Some(ms) = ready
+                    && let Some(o) = r.json.get_or_insert_with(|| serde_json::json!({})).as_object_mut()
+                {
+                    o.insert("ready_ms".into(), serde_json::json!(ms.round()));
+                }
+                // A warning the app showed meanwhile (a segmentation it
+                // could not use, …): the person at the terminal sees it too.
+                if let Some((text, false, serial)) = &toast
+                    && *serial > since
+                {
+                    if !r.text.is_empty() {
+                        r.text.push('\n');
+                    }
+                    r.text.push_str(&format!("! {text}"));
+                    // A red toast is the thing not happening (an open that
+                    // failed, …): a script must see it as a failure.
+                    if r.code == 0 {
+                        r.code = 2;
+                    }
+                    let mut j = r.json.take().unwrap_or_else(|| serde_json::json!({}));
+                    if let Some(o) = j.as_object_mut() {
+                        o.insert("warning".into(), serde_json::Value::String(text.clone()));
+                    }
+                    r.json = Some(j);
+                } else if let Some((text, true, serial)) = &toast
+                    && *serial > since
+                    && r.text.is_empty()
+                {
+                    // What the command made (an export's file, a new ROI's
+                    // name) when it said nothing itself.
+                    r.text = text.clone();
+                    let mut j = r.json.take().unwrap_or_else(|| serde_json::json!({}));
+                    if let Some(o) = j.as_object_mut() {
+                        o.insert("note".into(), serde_json::Value::String(text.clone()));
+                    }
+                    r.json = Some(j);
+                }
                 let _ = tx.send(r);
             }
             for tx in s.waiting.drain(..) {
@@ -232,6 +310,7 @@ impl VoxelBase {
                 s.log.pop_front();
             }
         }
+        let since = self.toast_serial;
         match a.verb {
             Verb::Watch => {
                 let first = Response {
@@ -269,7 +348,7 @@ impl VoxelBase {
             Verb::Run => {
                 let file = a.path(0).map(|p| p.display().to_string()).unwrap_or_default();
                 let r = self.ctl_run(&file, Some(a.resolve(".")), zh, cx);
-                self.ctl_settle(reply, r);
+                self.ctl_settle(reply, r, since);
             }
             _ => {
                 let r = if a.verb.spec().consent {
@@ -282,15 +361,23 @@ impl VoxelBase {
                 } else {
                     self.perform(a, cx)
                 };
-                self.ctl_settle(reply, answer(r, zh));
+                self.ctl_settle(reply, answer(r, zh), since);
             }
         }
         cx.notify();
     }
 
-    fn ctl_settle(&mut self, tx: mpsc::Sender<Response>, r: Response) {
+    fn ctl_settle(&mut self, tx: mpsc::Sender<Response>, r: Response, since: u64) {
+        let opening = self.nav.opening.is_some();
         if let Some(s) = self.ctl.as_mut() {
-            s.settling.push((tx, r));
+            s.settling.push(Settling {
+                tx,
+                r,
+                since,
+                asked: std::time::Instant::now(), // clock: real
+                opening,
+                ready: None,
+            });
         }
     }
 
@@ -367,7 +454,11 @@ impl VoxelBase {
             "file": self.image_path.as_ref().map(|p| p.display().to_string()),
             "dims": d,
             "spacing": sp,
+            // A run: its frames and TR (s); what is shown is in `value`.
+            "frames": self.fourd.as_ref().map(|f| f.series.frames),
+            "tr": self.fourd.as_ref().map(|f| f.series.tr),
             "crosshair_mm": v.cursor,
+            "space": format!("{:?}", self.image_space_cached()).to_lowercase(),
             "crosshair_voxel": vox,
             "layout": format!("{:?}", self.arrangement).to_lowercase(),
             "main": format!("{:?}", v.active_plane).to_lowercase(),
@@ -386,7 +477,11 @@ impl VoxelBase {
         let mut t = String::new();
         let file = self.image_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "-".into());
         t.push_str(&format!("file       {file}\n"));
-        t.push_str(&format!("dims       {} × {} × {}  ({:.2} × {:.2} × {:.2} mm)\n", d[0], d[1], d[2], sp[0], sp[1], sp[2]));
+        t.push_str(&format!("dims       {} × {} × {}  ({:.2} × {:.2} × {:.2} mm)", d[0], d[1], d[2], sp[0], sp[1], sp[2]));
+        if let Some(f) = &self.fourd {
+            t.push_str(&format!(" × {} frames  (TR {} s)", f.series.frames, f.series.tr));
+        }
+        t.push('\n');
         t.push_str(&format!("crosshair  {:.1} {:.1} {:.1} mm", v.cursor[0], v.cursor[1], v.cursor[2]));
         if let Some(x) = vox {
             t.push_str(&format!("  (voxel {} {} {})", x[0], x[1], x[2]));
@@ -524,6 +619,19 @@ impl VoxelBase {
     }
 
     /// `value`: the readout line, and each value as JSON.
+    /// What a 4D image's number is: one frame or a summary over frames.
+    fn ctl_shown(&self) -> Option<String> {
+        use crate::fourd::Show as S;
+        let f = self.fourd.as_ref()?;
+        Some(match f.show {
+            S::Frame => format!("frame {}", f.frame + 1),
+            S::Mean => "mean".into(),
+            S::Tsnr => "tsnr".into(),
+            S::SampleMean => "sample mean".into(),
+            S::Sbref => "sbref".into(),
+        })
+    }
+
     pub(crate) fn ctl_value(&self) -> Reply {
         let v = &self.viewer;
         let at = v.cursor;
@@ -541,7 +649,7 @@ impl VoxelBase {
         });
         Reply {
             text,
-            json: Some(serde_json::json!({ "mm": at, "voxel": vox, "image": image, "layers": layers })),
+            json: Some(serde_json::json!({ "mm": at, "voxel": vox, "image": image, "shown": self.ctl_shown(), "layers": layers })),
         }
     }
 }

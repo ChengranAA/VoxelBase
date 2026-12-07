@@ -1,0 +1,46 @@
+# W12 4D beyond the basics: sample frames, the GRID drawer, InstaCorr,
+# coverage, segment mode, a course at a point.
+# Data: ds001168 sub-01 BOLD (tools/real-data/fetch_ds001168.sh).
+title 4D 进阶 / 4D, further
+needs $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz
+
+## samples
+open $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz
+sample add 1 2 3 10 20
+sample list
+sample remove 2
+sample list
+underlay sample-mean
+shot 01-sample-mean
+underlay frame
+
+## grid drawer
+drawer grid
+drawer grid 1
+drawer grid 5
+shot 02-grid5
+drawer frame 30
+drawer grid 3
+drawer close
+
+## InstaCorr
+insta seed -2 105 38
+insta radius 6
+insta clean on
+drawer insta
+shot 03-insta
+insta clean off
+insta off
+
+## coverage and segment mode
+# COVERAGE needs an anatomy beside the run: none here.
+fail coverage on
+segment-mode on
+segment-mode off
+course -2 105 38
+expect tsnr > 0
+
+## errors
+fail underlay sbref
+fail insta run next
+fail sample add 9999

@@ -1,0 +1,59 @@
+# W1 Anatomy QC: open a 7T T1w, read its header, check the intensity
+# histogram, set the window, look through slices, a montage and a tilted cut.
+# Data: OpenNeuro ds001168 sub-01 (CC0), tools/real-data/fetch_ds001168.sh
+title 结构像质控 / Anatomy QC
+needs $DATA/sub-01_ses-1_T1w.nii.gz
+
+## open
+open $DATA/sub-01_ses-1_T1w.nii.gz
+status
+expect file ~ sub-01_ses-1_T1w
+expect dims.len = 3
+expect dims.0 > 100
+expect loading = false
+shot 01-open
+
+## header
+header
+expect text ~ T1w
+file info $DATA/sub-01_ses-1_T1w.nii.gz
+
+## window
+histogram --bins 64
+window 100 2500
+status
+expect window.1 > 0
+shot 02-window
+window auto
+
+## navigate
+crosshair 0 0 0
+step 10 0 0
+status
+expect crosshair_voxel.len = 3
+slice go 160
+zoom 2
+pan 20 0
+view reset
+shot 03-navigate
+crosshair 0 0 0
+
+## layouts
+layout quad
+shot 04-quad
+layout montage
+montage step 4
+montage columns 6
+shot 05-montage
+layout single
+oblique tilt yaw 15
+oblique tilt pitch -10
+shot 06-oblique
+oblique reset
+
+## errors
+fail open $DATA/does-not-exist.nii.gz
+fail zoom banana
+fail frobnicate
+status
+expect file ~ sub-01_ses-1_T1w

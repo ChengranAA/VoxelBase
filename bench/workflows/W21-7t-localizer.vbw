@@ -1,0 +1,32 @@
+# W21 Category localizer (OpenNeuro ds005165 sub-01 ses-01, the data
+# fastfuncstuff's benchmark uses): an oblique scanner frame, a T1w stored
+# as int16 × 0.0113 + 372, uncompressed .nii, 268-frame runs with six
+# conditions (fixation, faces bodies objects scenes scrambled), a phase-difference map.
+title 类别定位任务 / Category localizer
+needs $TARGET/real-more/ds005165/sub-01/ses-01/func/sub-01_ses-01_task-localizer_run-1_bold.nii
+
+## anatomy
+open $TARGET/real-more/ds005165/sub-01/ses-01/anat/sub-01_ses-01_T1w.nii
+truth $TARGET/real-more/ds005165/sub-01/ses-01/anat/sub-01_ses-01_T1w.nii 88 128 128
+truth $TARGET/real-more/ds005165/sub-01/ses-01/anat/sub-01_ses-01_T1w.nii 30 200 60
+oblique tilt yaw 5
+oblique reset
+layer add $TARGET/real-more/ds005165/sub-01/ses-01/anat/sub-01_ses-01_T2w.nii
+truth $TARGET/real-more/ds005165/sub-01/ses-01/anat/sub-01_ses-01_T2w.nii 128 128 64 --layer 1
+layer add $TARGET/real-more/ds005165/sub-01/ses-01/fmap/sub-01_ses-01_run-1_phasediff.nii
+truth $TARGET/real-more/ds005165/sub-01/ses-01/fmap/sub-01_ses-01_run-1_phasediff.nii 38 38 27 --layer 2
+shot 01-anat
+
+## localizer
+open $TARGET/real-more/ds005165/sub-01/ses-01/func/sub-01_ses-01_task-localizer_run-1_bold.nii
+truth-course $TARGET/real-more/ds005165/sub-01/ses-01/func/sub-01_ses-01_task-localizer_run-1_bold.nii 38 20 27
+crosshair 38 20 27 --voxel
+trace
+expect conditions.len = 6
+expect betas.len = 6
+drawer trace
+shot 02-trace
+drawer close
+insta seed 0 0 0
+fail insta run next
+insta off

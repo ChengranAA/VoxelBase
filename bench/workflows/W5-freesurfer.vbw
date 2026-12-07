@@ -1,0 +1,72 @@
+# W5 FreeSurfer surfaces: open a FreeSurfer subject folder, the T1, the
+# surfaces in 3D from folded to spherical, colourings, hemispheres, the
+# shapes side by side, and an ROI drawn on the surface.
+# Data: OpenNeuro ds002785 (AOMIC PIOP1, CC0) sub-0001,
+# tools/real-data/fetch_aomic_fs.sh (target/real-fs).
+title FreeSurfer 表面 / FreeSurfer surfaces
+needs $TARGET/real-fs/sub-0001/mri/T1.mgz
+needs $TARGET/real-fs/sub-0001/surf/lh.pial
+
+## open
+open $TARGET/real-fs/sub-0001
+files
+expect text ~ lh.pial
+open $TARGET/real-fs/sub-0001/mri/T1.mgz
+status
+expect file ~ T1.mgz
+layer add $TARGET/real-fs/sub-0001/surf/lh.pial
+shot 01-pial-on-slices
+
+## 3D surfaces
+3d on
+3d source fs
+3d from left
+shot 02-pial
+3d fs white
+3d fs infl
+shot 03-inflated
+3d fs sphere
+3d fs morph 1.5
+3d fs pial
+
+## colour
+3d fs color curv
+3d fs color thick
+shot 04-thickness
+3d fs color annot
+3d fs annot on
+shot 05-annot
+
+## hemispheres
+3d hemi rh
+3d hemi both
+3d shapes on
+shot 06-shapes
+3d shapes off
+
+## ROI
+3d fs infl
+roi stroke 1000 1001 1002 1003 1004 --surface lh
+roi stats
+expect text ~ roi1
+roi select 1
+fail roi select 9
+roi line
+roi stroke 2000 2001 2002 --surface lh
+fail roi fill
+layer add $TARGET/real-fs/sub-0001/surf/lh.white
+roi fill
+roi motion pen
+roi motion off
+roi stats
+shot 07-roi
+fail roi from-cluster 1
+roi from-region
+expect text ~ ROI
+undo
+
+## errors
+fail 3d fs banana
+fail 3d hemi middle
+status
+expect file ~ T1.mgz

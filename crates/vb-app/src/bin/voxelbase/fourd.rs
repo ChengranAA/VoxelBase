@@ -1130,10 +1130,10 @@ impl VoxelBase {
         let tab = |id: &'static str, label: &'static str, mm: f64| {
             ui::segment(id, label, (radius - mm).abs() < 1e-9).on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
-                    if let Some(f) = &mut this.fourd {
-                        f.radius_mm = mm;
+                    let words = ["depth4d".to_string(), "radius".into(), format!("{mm}")];
+                    if let Ok(a) = vb_app::ctl::Action::parse(&words) {
+                        this.perform_ui(a, cx);
                     }
-                    cx.notify();
                 },
             ))
         };

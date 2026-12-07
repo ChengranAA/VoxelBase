@@ -1,0 +1,104 @@
+# W18 The rest of a working day: folders in the sidebar, the recent list,
+# reading a file as labels, laying a suggested layer, colour maps from a
+# file, saving everything, meshes and OpenVDB out, quick ring and pins.
+title 文件与杂项 / Files and the rest
+needs $TARGET/real-data/rim_auto.nii.gz
+needs $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz
+
+## help
+help
+expect text ~ open
+help ring set
+help pin add
+fail help frobnicate
+
+## folders
+copy $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz $OUT/work/sub-01_ses-1_T1w.nii.gz
+copy $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1map.nii.gz $OUT/work/sub-01_ses-1_T1map.nii.gz
+copy $TARGET/real-data/rim_auto.nii.gz $OUT/work/rim.nii.gz
+folder add $OUT/work
+fail folder add $OUT/nowhere
+open $OUT/work/sub-01_ses-1_T1w.nii.gz
+files select all
+recent
+expect text ~ work
+recent forget 1
+fail recent forget 99
+
+## read as labels
+open $OUT/work/rim.nii.gz
+file kind labels
+status
+file kind image
+open $OUT/work/sub-01_ses-1_T1w.nii.gz --labels $OUT/work/rim.nii.gz
+
+## suggested segmentations
+open $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz
+layer candidates
+expect candidates.len > 0
+layer lay 1
+labels
+expect labels.len > 0
+fail layer lay no-such-candidate
+open $OUT/work/sub-01_ses-1_T1w.nii.gz --labels $OUT/work/rim.nii.gz
+layer add $OUT/work/sub-01_ses-1_T1map.nii.gz
+
+## colour maps
+write $OUT/ramp.txt 000000\n2040ff\nffffff
+map import $OUT/ramp.txt
+map list
+expect text ~ ramp
+map edit ramp 000000 ff8000 ffffff
+fail map edit no-such-map 000000 ffffff
+layer set 1 map ramp
+
+## save and export
+tool brush
+stroke 120 160 160 --voxel
+save all
+status
+expect unsaved = false
+3d on
+pane main 3d
+export mesh obj
+export mesh stl
+3d source image
+export vdb
+3d off
+
+## ring and pins
+ring list
+ring set 1 navigate
+ring list
+expect ring.0 = navigate
+expect ring.6 = brush
+fail ring set 99 navigate
+fail ring set 1 banana
+commands
+pin add lasso
+pin remove lasso
+fail pin add banana
+files select all
+
+## palette codes and spaces
+open $OUT/work/sub-01_ses-1_T1w.nii.gz
+do brush
+status
+expect tool = brush
+fail do no-such-code
+space mni
+status
+expect space = mni
+space native
+status
+expect space = native
+fail space banana
+fail image-under $OUT/work/sub-01_ses-1_T1map.nii.gz
+status
+expect file ~ T1w
+layer add $OUT/work/sub-01_ses-1_T1map.nii.gz
+fail layer anyway 9
+open $TARGET/real-fs/sub-0001/surf/lh.pial
+image-under $TARGET/real-fs/sub-0001/mri/T1.mgz
+status
+expect file ~ T1.mgz

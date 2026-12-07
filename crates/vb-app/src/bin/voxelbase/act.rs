@@ -35,7 +35,7 @@ impl VoxelBase {
         let zh = self.lang_zh();
         match a.verb {
             // ---- session
-            Verb::Help => Ok(Reply::text(help(&a, zh))),
+            Verb::Help => help(&a, zh).map(Reply::text),
             Verb::Version => Ok(Reply::text(format!(
                 "VoxelBase {}",
                 env!("CARGO_PKG_VERSION")
@@ -196,7 +196,18 @@ impl VoxelBase {
             // ---- 4D, compare, atlas
             Verb::Coverage => self.set_shell(ShellCmd::Coverage, a.arg(0)? == "on", cx),
             Verb::InstaOff => self.set_shell(ShellCmd::InstaCorr, false, cx),
-            Verb::InstaRunNext => self.run(Cmd::Shell(ShellCmd::InstaCorrRun), cx),
+            Verb::InstaRunNext => {
+                if self.corr.is_none() {
+                    return Err(CtlError::failed("InstaCorr 没开（insta seed X Y Z）", "InstaCorr is off (insta seed X Y Z)"));
+                }
+                if self.fourd.is_some() {
+                    return Err(CtlError::failed("打开的是一个 4D：InstaCorr 只用这一个 run（换 run 用 open）", "One 4D is open: InstaCorr uses this run only (open another run to switch)"));
+                }
+                if self.corr_runs().len() < 2 {
+                    return Err(CtlError::failed("这个被试只有一个 run", "This subject has only one run"));
+                }
+                self.run(Cmd::Shell(ShellCmd::InstaCorrRun), cx)
+            }
             Verb::CompareSubjects => {
                 if a.opt(0).is_some() {
                     return Err(CtlError::NotYet(a.verb));
@@ -210,7 +221,11 @@ impl VoxelBase {
             Verb::Wait | Verb::Watch | Verb::Run | Verb::Shot => Err(CtlError::Usage(a.verb, "only from voxelbase ctl".into())),
 
             // ---- batch ①: session, open, look, read
-            Verb::Status => Ok(self.ctl_status()),
+            Verb::Status => {
+                // The space is read once per file and lazily: read it now.
+                self.image_space();
+                Ok(self.ctl_status())
+            }
             Verb::Open => {
                 let path = a.path(0)?;
                 if !path.exists() {
@@ -277,13 +292,28 @@ impl VoxelBase {
                 Ok(Reply::none())
             }
             Verb::PaneMain => {
+                // As dragging a view into the large frame: that view is the
+                // main one (in SINGLE the one shown), 3D turned on for it.
+                use vb_app::MainView as M;
                 use vb_render::Plane as P;
-                match a.arg(0)? {
-                    "ax" => self.viewer.active_plane = P::Axial,
-                    "cor" => self.viewer.active_plane = P::Coronal,
-                    "sag" => self.viewer.active_plane = P::Sagittal,
-                    _ => return self.set_quick(QuickAction::ToggleSurface, true, cx),
+                let next = match a.arg(0)? {
+                    "ax" => M::Slice(P::Axial),
+                    "cor" => M::Slice(P::Coronal),
+                    "sag" => M::Slice(P::Sagittal),
+                    _ => {
+                        if !self.viewer.surface.shown {
+                            self.set_quick(QuickAction::ToggleSurface, true, cx)?;
+                        }
+                        M::Surface
+                    }
+                };
+                if let Some(p) = next.plane() {
+                    self.viewer.active_plane = p;
                 }
+                self.prev_main = Some(self.main_view);
+                self.main_view = next;
+                self.dirty = true;
+                self.surface_dirty = true;
                 cx.notify();
                 Ok(Reply::none())
             }
@@ -305,19 +335,28 @@ impl VoxelBase {
                 self.viewer.cursor = keep;
                 Ok(r)
             }
-            Verb::Window => {
-                if a.value("--layer").is_some() {
-                    return Err(CtlError::NotYet(a.verb));
+            Verb::Window | Verb::WindowAuto if a.value("--layer").is_some() => {
+                // A layer's window is its colour range (LAYERS card).
+                use vb_app::overlays::Range;
+                let n: usize = a.value("--layer").unwrap_or("").parse().map_err(|_| CtlError::Usage(a.verb, "--layer takes a number".into()))?;
+                let m = self.viewer.overlays.len();
+                if n == 0 || n > m {
+                    return Err(CtlError::failed(format!("没有第 {n} 层（共 {m} 层）"), format!("No layer {n} (there are {m})")));
                 }
+                let l = self.viewer.overlays[n - 1].cutter_mut();
+                let mut look = l.look();
+                look.range = if a.verb == Verb::Window { Range::Fixed(a.num(0)?, a.num(1)?) } else { Range::Auto };
+                l.set_look(&look);
+                self.changed(cx);
+                Ok(Reply::none())
+            }
+            Verb::Window => {
                 let (lo, hi) = (a.num::<f32>(0)?, a.num::<f32>(1)?);
                 self.viewer.set_window_of(false, (lo, hi));
                 cx.notify();
                 Ok(Reply::none())
             }
             Verb::WindowAuto => {
-                if a.value("--layer").is_some() {
-                    return Err(CtlError::NotYet(a.verb));
-                }
                 self.viewer.auto_window_of(false);
                 cx.notify();
                 Ok(Reply::none())
@@ -449,6 +488,8 @@ impl VoxelBase {
                 Ok(Reply::none())
             }
             Verb::Recent => {
+                // Opens write the list to disk; the Start page reads it back.
+                self.recents = Self::recent_entries();
                 let mut text = Vec::new();
                 let mut list = Vec::new();
                 for (i, r) in self.recents.iter().enumerate() {
@@ -458,6 +499,7 @@ impl VoxelBase {
                 Ok(Reply { text: text.join("\n"), json: Some(serde_json::json!({ "recent": list })) })
             }
             Verb::RecentForget => {
+                self.recents = Self::recent_entries();
                 let n: usize = a.num(0)?;
                 if n == 0 || n > self.recents.len() {
                     return Err(CtlError::failed(format!("最近里没有第 {n} 个"), format!("No recent entry {n}")));
@@ -513,7 +555,10 @@ impl VoxelBase {
                 let n = self.viewer.overlays.len();
                 let to = if a.verb == Verb::LayerMoveTo {
                     let t: usize = a.num(1)?;
-                    t.clamp(1, n) - 1
+                    if t < 1 || t > n {
+                        return Err(CtlError::failed(format!("没有第 {t} 个位置（共 {n} 层）"), format!("No place {t} (there are {n} layers)")));
+                    }
+                    t - 1
                 } else if a.arg(1)? == "up" {
                     k.saturating_sub(1)
                 } else {
@@ -581,10 +626,13 @@ impl VoxelBase {
                     Verb::LayerSetGrid => look.grid = a.arg(1)?.to_string(),
                     _ => {
                         let name = a.arg(1)?;
-                        if vb_render::OverlayMap::from_key(name).is_none() {
+                        // A map of the user's is stored as my:NAME; `map list`
+                        // shows it by its name.
+                        let key = [name.to_string(), format!("my:{name}")].into_iter().find(|k| vb_render::OverlayMap::from_key(k).is_some());
+                        let Some(key) = key else {
                             return Err(CtlError::failed(format!("没有这个色带：{name}"), format!("No such colour map: {name}")));
-                        }
-                        look.map = name.to_string();
+                        };
+                        look.map = key;
                         look.reverse = a.flag("--reverse");
                         if let Some(b) = a.value("--bands") {
                             look.bands = b.parse().map_err(|_| CtlError::Usage(a.verb, format!("not a number: {b}")))?;
@@ -771,6 +819,10 @@ impl VoxelBase {
                 if k == 0 {
                     return Err(CtlError::Usage(a.verb, "levels count from 1".into()));
                 }
+                let have = self.viewer.levels_3d().len();
+                if k > have {
+                    return Err(CtlError::failed(format!("没有第 {k} 个 LEVEL（共 {have} 个）"), format!("No LEVEL {k} (there are {have})")));
+                }
                 if a.verb == Verb::D3LevelRemove {
                     self.viewer.remove_level_3d(k - 1);
                 } else {
@@ -791,16 +843,25 @@ impl VoxelBase {
                 Ok(Reply::none())
             }
             Verb::D3Fs => {
-                use vb_app::source3d::FsSurface as F;
-                let k = match a.arg(0)? {
-                    "pial" => F::Pial,
-                    "white" => F::White,
-                    "infl" => F::Inflated,
-                    "sphere" => F::Sphere,
-                    w => return Err(CtlError::failed(format!("这个表面还没有：{w}"), format!("No such surface yet: {w}"))),
+                // As a click on the SURFACE strip: glide there; the answer
+                // waits for the glide (ctl_busy).
+                use vb_app::morph::Stop as S;
+                let w = a.arg(0)?;
+                let k = match w {
+                    "pial" => S::Pial,
+                    "white" => S::White,
+                    "infl" => S::Inflated,
+                    "sphere" => S::Sphere,
+                    _ => S::Flat,
                 };
-                self.viewer.set_fs_surface(k);
-                cx.notify();
+                if !self.viewer.surface_stops().contains(&k) {
+                    return Err(CtlError::failed(
+                        format!("这个被试没有 {w} 表面（SURFACE 条上没有这一档）"),
+                        format!("This subject has no {w} surface (not on the SURFACE strip)"),
+                    ));
+                }
+                self.viewer.glide_surface(k, self.motion.reduced);
+                self.changed(cx);
                 Ok(Reply::none())
             }
             Verb::D3FsMorph => {
@@ -857,7 +918,13 @@ impl VoxelBase {
                 };
                 let (now, n) = (f.frame, f.series.frames);
                 let t = match (a.verb, a.opt(0)) {
-                    (Verb::Frame, _) => a.num::<usize>(0)?.clamp(1, n) - 1,
+                    (Verb::Frame, _) => {
+                        let k = a.num::<usize>(0)?;
+                        if k < 1 || k > n {
+                            return Err(CtlError::Usage(a.verb, format!("frame must be 1–{n}")));
+                        }
+                        k - 1
+                    }
                     (_, Some("next")) => (now + 1).min(n - 1),
                     _ => now.saturating_sub(1),
                 };
@@ -884,7 +951,12 @@ impl VoxelBase {
                     "mean" => S::Mean,
                     "tsnr" => S::Tsnr,
                     "sample-mean" => S::SampleMean,
-                    _ => S::Sbref,
+                    _ => {
+                        if self.fourd.as_ref().is_some_and(|f| f.sbref.is_none()) {
+                            return Err(CtlError::failed("这个 run 旁边没有 _sbref", "This run has no _sbref beside it"));
+                        }
+                        S::Sbref
+                    }
                 };
                 self.fourd_show(s);
                 cx.notify();
@@ -895,9 +967,17 @@ impl VoxelBase {
                     return Err(CtlError::failed("现在打开的不是 4D", "What is open is not 4D"));
                 }
                 let on = a.arg(0)? == "add";
+                let n = self.fourd.as_ref().map_or(0, |f| f.series.frames);
+                let mut frames = Vec::new();
                 for w in a.rest() {
                     let t: usize = w.parse().map_err(|_| CtlError::Usage(a.verb, format!("not a frame: {w}")))?;
-                    self.fourd_toggle_sample(t.saturating_sub(1), Some(on));
+                    if t < 1 || t > n {
+                        return Err(CtlError::Usage(a.verb, format!("frames are 1–{n}")));
+                    }
+                    frames.push(t - 1);
+                }
+                for t in frames {
+                    self.fourd_toggle_sample(t, Some(on));
                 }
                 cx.notify();
                 Ok(Reply::none())
@@ -918,6 +998,10 @@ impl VoxelBase {
             }
             Verb::InstaSeed => {
                 let p = self.ctl_point(&a, 0)?;
+                // A seed means InstaCorr: turn it on rather than drop the seed.
+                if self.corr.is_none() {
+                    self.set_shell(ShellCmd::InstaCorr, true, cx)?;
+                }
                 self.set_corr_seed(p, cx);
                 Ok(Reply::none())
             }
@@ -1112,6 +1196,9 @@ impl VoxelBase {
                 if self.viewer.read_only {
                     return Err(CtlError::failed("这里只能看，不能画", "This is view-only"));
                 }
+                if points.iter().all(|p| self.viewer.voxel_at(*p).is_none()) {
+                    return Err(CtlError::failed("这些点都在影像外面", "Every point is outside the image"));
+                }
                 let keep = self.viewer.edit.tool;
                 let (tool, times) = match a.verb {
                     Verb::Fill => (vb_app::Tool::Fill, 1),
@@ -1206,8 +1293,10 @@ impl VoxelBase {
                 let mut list = Vec::new();
                 for (i, c) in self.regions.checks.iter().enumerate() {
                     let on = shown.contains(&c.path);
-                    text.push(format!("{:>3}  {}  {}  {}", i + 1, if on { "●" } else { "○" }, c.short, c.path.display()));
-                    list.push(serde_json::json!({ "n": i + 1, "name": c.short, "path": c.path, "in_use": on }));
+                    let state = atlas_state(c.verdict);
+                    let why = if c.verdict == vb_app::atlas::Verdict::Atlas { String::new() } else { format!("  ({})", atlas_unusable(c).text(zh)) };
+                    text.push(format!("{:>3}  {}  {}  {}{why}", i + 1, if on { "●" } else { "○" }, c.short, c.path.display()));
+                    list.push(serde_json::json!({ "n": i + 1, "name": c.short, "path": c.path, "in_use": on, "state": state }));
                 }
                 Ok(Reply { text: text.join("\n"), json: Some(serde_json::json!({ "atlases": list })) })
             }
@@ -1215,10 +1304,26 @@ impl VoxelBase {
                 let p = self.ctl_atlas(&a, 0)?;
                 match a.verb {
                     Verb::AtlasTakeOut => self.atlas_take_out(&p, cx),
-                    Verb::AtlasPutBack => self.atlas_put_back(&p, cx),
+                    Verb::AtlasPutBack => {
+                        // One that cannot be used says why, not nothing.
+                        if let Some(c) = self.regions.checks.iter().find(|c| c.path == p)
+                            && c.verdict != vb_app::atlas::Verdict::Atlas
+                        {
+                            return Err(atlas_unusable(c));
+                        }
+                        self.atlas_put_back(&p, cx)
+                    }
                     Verb::AtlasAsSeg => self.open_atlas_as_seg(p, cx),
                     _ => {
                         let before = self.ctl_atlas(&a, 1)?;
+                        // The order is the group's: both must be in it.
+                        let group: Vec<std::path::PathBuf> = self.group_checks().into_iter().map(|c| c.path).collect();
+                        if !group.contains(&p) || !group.contains(&before) {
+                            return Err(CtlError::failed(
+                                "排序只在用着的图谱之间（atlas list 里 ● 的）",
+                                "Only atlases in use can be reordered (● in atlas list)",
+                            ));
+                        }
                         self.move_atlas(&p, &before, cx);
                     }
                 }
@@ -1335,9 +1440,13 @@ impl VoxelBase {
             }
             Verb::D3Labels => {
                 if a.arg(0)? == "one" {
-                    return Err(CtlError::NotYet(a.verb));
+                    // As the key x: the current label alone.
+                    let l = self.viewer.edit.label;
+                    self.viewer.surface.set_labels(vb_app::LabelSet::Only(vec![l]));
+                    cx.notify();
+                    return Ok(Reply::none());
                 }
-                self.viewer.surface.show_all_3d();
+                self.viewer.surface.all_labels_3d();
                 cx.notify();
                 Ok(Reply::none())
             }
@@ -1881,6 +1990,9 @@ impl VoxelBase {
                     return Err(CtlError::failed("没有分割", "No segmentation"));
                 }
                 let present = self.cortex_present();
+                if let Some(l) = labels.iter().find(|&&l| !present.iter().any(|&(k, _)| k == l)) {
+                    return Err(CtlError::failed(format!("分割里没有标签 {l}"), format!("The segmentation has no label {l}")));
+                }
                 self.viewer.layer_labels(&labels, &present);
                 self.changed(cx);
                 Ok(Reply::none())
@@ -1888,7 +2000,11 @@ impl VoxelBase {
             Verb::CortexEquivolume | Verb::CortexLayers => {
                 let mut p = self.viewer.layer_params;
                 if a.verb == Verb::CortexLayers {
-                    p.layers = a.num::<u16>(0)?.clamp(2, 20) as _;
+                    let n = a.num::<u16>(0)?;
+                    if !(2..=20).contains(&n) {
+                        return Err(CtlError::Usage(a.verb, "layers must be 2–20".into()));
+                    }
+                    p.layers = n as _;
                 } else {
                     p.method = if a.arg(0)? == "equivolume" { Method::Equivolume } else { Method::Equidistant };
                 }
@@ -1912,9 +2028,13 @@ impl VoxelBase {
                 for (name, bins) in &series {
                     text.push(name.clone());
                     for b in bins {
-                        text.push(format!("  layer {:>2}  depth {:.2}  mean {:.4}  se {:.4}  n {}", b.layer, b.depth, b.mean, b.se, b.n));
+                        if b.n == 0 {
+                            text.push(format!("  layer {:>2}  depth {:.2}  mean –  se –  n 0", b.layer, b.depth));
+                        } else {
+                            text.push(format!("  layer {:>2}  depth {:.2}  mean {:.4}  se {:.4}  n {}", b.layer, b.depth, b.mean, b.se, b.n));
+                        }
                     }
-                    let bins: Vec<serde_json::Value> = bins.iter().map(|b| serde_json::json!({ "layer": b.layer, "depth": b.depth, "mean": b.mean, "se": b.se, "n": b.n })).collect();
+                    let bins: Vec<serde_json::Value> = bins.iter().map(|b| serde_json::json!({ "layer": b.layer, "depth": b.depth, "mean": (b.n > 0).then_some(b.mean), "se": (b.n > 0).then_some(b.se), "n": b.n })).collect();
                     list.push(serde_json::json!({ "name": name, "bins": bins }));
                 }
                 Ok(Reply { text: text.join("\n"), json: Some(serde_json::json!({ "region": region, "series": list })) })
@@ -1959,7 +2079,7 @@ impl VoxelBase {
                     return Err(CtlError::failed("这个 run 旁边没有 events.tsv", "No events.tsv beside this run"));
                 };
                 let conditions = f.tables.conditions.clone();
-                let xs = vb_app::timecourse::regressors(events, conditions.len().clamp(1, 4), f.series.tr);
+                let xs = vb_app::timecourse::regressors(events, conditions.len().max(1), f.series.tr);
                 let Some(fit) = vb_app::timecourse::fit(&tc, &xs) else {
                     return Err(CtlError::failed("拟合不了（帧太少？）", "Could not fit (too few frames?)"));
                 };
@@ -2018,6 +2138,14 @@ impl VoxelBase {
                     f.hover.set(None);
                 }
                 self.dirty = true;
+                cx.notify();
+                Ok(Reply::none())
+            }
+            Verb::Depth4dRadius => {
+                let Some(f) = self.fourd.as_mut() else {
+                    return Err(CtlError::failed("现在打开的不是 4D", "What is open is not 4D"));
+                };
+                f.radius_mm = a.num(0)?;
                 cx.notify();
                 Ok(Reply::none())
             }
@@ -2084,6 +2212,11 @@ impl VoxelBase {
                 let path = a.path(0)?;
                 if !path.exists() {
                     return Err(CtlError::failed(format!("没有这个文件：{}", path.display()), format!("No such file: {}", path.display())));
+                }
+                // Under a mesh opened alone (MESH card); with an image open
+                // this would replace it, which is `open`.
+                if !self.viewer.mesh_only {
+                    return Err(CtlError::failed("只开了网格时才能垫影像；换影像用 open", "An image goes under a mesh opened alone; to switch images use open"));
                 }
                 self.open_path(&path, cx);
                 Ok(Reply::none())
@@ -2177,6 +2310,12 @@ impl VoxelBase {
                 }
                 let code = a.arg(1)?;
                 let q = QuickAction::parse(code).ok_or_else(|| CtlError::Usage(a.verb, format!("no ring action with code {code} (ring list shows codes)")))?;
+                // An action already on the ring moves: the two slots swap,
+                // so no action shows twice.
+                let old = self.quick.slots[slot - 1];
+                if let Some(j) = self.quick.slots.iter().position(|&x| x == q) {
+                    self.quick.slots[j] = old;
+                }
                 self.quick.slots[slot - 1] = q;
                 let _ = self.quick.save(&self.quick_path);
                 cx.notify();
@@ -2359,6 +2498,11 @@ impl VoxelBase {
     fn set_shell(&mut self, s: ShellCmd, on: bool, cx: &mut Context<Self>) -> Done {
         if self.cmd_on(Cmd::Shell(s)) != on {
             self.run(Cmd::Shell(s), cx)?;
+            // A switch that did not move is not offered here (COVERAGE
+            // with no anatomy, …): say so instead of answering done.
+            if self.cmd_on(Cmd::Shell(s)) != on {
+                return Err(CtlError::failed("这里用不了这一项（⌘K 里它也是灰的）", "Not available here (greyed out in ⌘K too)"));
+            }
         }
         Ok(Reply::none())
     }
@@ -2387,14 +2531,25 @@ fn hex(v: Verb, h: &str) -> Result<[u8; 3], CtlError> {
 }
 
 /// `help`: one command's usage, or all of them by group.
-fn help(a: &Action, zh: bool) -> String {
+fn help(a: &Action, zh: bool) -> Result<String, CtlError> {
     use vb_app::ctl::Group;
     if !a.rest().is_empty() {
-        let want = a.rest().join(" ");
-        let hits: Vec<Verb> = Verb::ALL.iter().copied().filter(|v| v.words().starts_with(&want)).collect();
-        if !hits.is_empty() {
-            return hits.iter().map(|v| line(*v, zh)).collect::<Vec<_>>().join("\n");
+        // Word by word against the pattern; `add|remove` matches either.
+        let want = a.rest();
+        let fits = |v: &Verb| {
+            let pat: Vec<&str> = v.spec().pattern.split_whitespace().collect();
+            want.len() <= pat.len()
+                && want.iter().zip(&pat).enumerate().all(|(i, (w, p))| {
+                    let last = i + 1 == want.len();
+                    p.split('|').any(|alt| alt == w || (last && alt.starts_with(w.as_str())))
+                })
+        };
+        let hits: Vec<Verb> = Verb::ALL.iter().copied().filter(fits).collect();
+        if hits.is_empty() {
+            let w = want.join(" ");
+            return Err(CtlError::failed(format!("没有这条命令：{w}（help 列出全部）"), format!("No such command: {w} (help lists them all)")));
         }
+        return Ok(hits.iter().map(|v| line(*v, zh)).collect::<Vec<_>>().join("\n"));
     }
     let mut out = String::new();
     for &g in Group::ALL {
@@ -2406,10 +2561,40 @@ fn help(a: &Action, zh: bool) -> String {
             out.push('\n');
         }
     }
-    out
+    Ok(out)
 }
 
 fn line(v: Verb, zh: bool) -> String {
     let s = v.spec();
     format!("{}{:<52} {}", if s.consent { "● " } else { "  " }, s.pattern, v.help(zh))
+}
+
+/// An atlas's state for `atlas list`'s JSON.
+fn atlas_state(v: vb_app::atlas::Verdict) -> &'static str {
+    use vb_app::atlas::Verdict;
+    match v {
+        Verdict::Atlas => "atlas",
+        Verdict::NoNames => "no-names",
+        Verdict::SpaceUnknown => "space-unknown",
+        _ => "not-an-atlas",
+    }
+}
+
+/// Why a file found as an atlas cannot be used yet, and what to do.
+fn atlas_unusable(c: &vb_app::atlas::Check) -> CtlError {
+    use vb_app::atlas::Verdict;
+    match c.verdict {
+        Verdict::NoNames => CtlError::failed(
+            "这张图谱没有名字表：先给它一张（atlas names N FILE）",
+            "This atlas has no name table: give it one first (atlas names N FILE)",
+        ),
+        Verdict::SpaceUnknown => CtlError::failed(
+            "不知道这张图谱在哪个空间，用不了",
+            "This atlas's space is not known, so it cannot be used",
+        ),
+        _ => CtlError::failed(
+            format!("这不是图谱：{}", c.reason.0),
+            format!("This is not an atlas: {}", c.reason.1),
+        ),
+    }
 }

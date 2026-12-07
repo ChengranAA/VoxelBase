@@ -1,0 +1,38 @@
+# W20 3T task fMRI (OpenNeuro ds000001 sub-01, balloon analog risk task):
+# radiological (LAS) 3.1 × 3.1 × 4 mm BOLD with 300 frames and events.tsv,
+# a 1 × 1.33 × 1.33 mm T1w, a thick-slice inplane T2.
+# Data: tools/real-data/fetch_more.sh
+title 3T 任务态 / 3T task fMRI
+needs $TARGET/real-more/ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
+
+## anatomy
+open $TARGET/real-more/ds000001/sub-01/anat/sub-01_T1w.nii.gz
+status
+expect spacing.1 > 1.3
+truth $TARGET/real-more/ds000001/sub-01/anat/sub-01_T1w.nii.gz 80 96 96
+truth $TARGET/real-more/ds000001/sub-01/anat/sub-01_T1w.nii.gz 20 150 40
+layer add $TARGET/real-more/ds000001/sub-01/anat/sub-01_inplaneT2.nii.gz
+truth $TARGET/real-more/ds000001/sub-01/anat/sub-01_inplaneT2.nii.gz 64 64 16 --layer 1
+shot 01-t1-inplane
+
+## BOLD and events
+open $TARGET/real-more/ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz
+status
+expect dims.0 = 64
+truth-course $TARGET/real-more/ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz 32 32 16
+truth-course $TARGET/real-more/ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz 5 60 30
+frame 300
+truth $TARGET/real-more/ds000001/sub-01/func/sub-01_task-balloonanalogrisktask_run-01_bold.nii.gz 32 32 16 --frame 300
+crosshair 32 32 16 --voxel
+trace
+expect conditions.len > 0
+expect r2 >= 0
+drawer trace
+shot 02-trace
+carpet
+drawer close
+
+## runs
+insta seed 0 -60 20
+fail fail insta run next
+insta off

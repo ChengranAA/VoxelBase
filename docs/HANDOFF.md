@@ -1707,3 +1707,98 @@ ALIGN 的闪回键已做（按住 `，见下）。
   - `tests/i18n.rs`：认 `CtlError::failed(中文, English)` 为一对（和 `tr(` 一样），并像 `commands.rs` 一样豁免命令表 `ctl.rs`。
   - `cargo test -p vb-app`：只有 `view3d::tests::without_a_segmentation_3d_draws_the_image_and_cuts_it` 失败（`nudge_level_3d(3)` 后 level 没变大）。在最后一次提交 ccd029c 的干净工作树里单独跑它也一样失败，是原来就有的，不是这次改出来的。已修：光照影像的 3D 格子是翻过来的（`flip`），测试改成按影像值（`Grid::shown`）比较。别的包和 UI lint 没跑。
   - 没试到的：要真数据才有的（events.tsv 的 trace、FreeSurfer 表面的 ROI、计算环境的 DATA / TOOLS / RUNS、分享和跟随）只验证了“没有时说清楚”。
+
+### 7.61 工作流基准（2026-12-06，用户：“我想做一个工作流基准测试，用公开数据，验证我们的工作流程，也可以用来检验ui。”方案确认：“可以”）
+
+- 做法：`bench/workflows/*.vbw` 一个文件一个研究流程，每行一条 ctl 命令；`## 名字` 分步，`fail 命令` 要被拒，`expect 键 比较 值` 查上一条回答（JSON 路径，`text` 查文字），`shot 名字` 截图，`needs 路径` 缺数据就跳过并写明。运行器 `cargo run --release -p vb-app --example workflow -- [W1 W3] [--lang zh|en] [--warm] [--accept]`：先编译 App，每个流程每种语言开一个新 App（独立设置、独立 socket、默认全新缓存），逐条计时。报告在 `target/bench/<时间>/report.md`，截图和每条回答（`answers.jsonl`）放在旁边。
+- 和方案不同的一处（自己改的，已告诉用户）：计时基线放在 `target/bench/baseline.json`，不进仓库，因为计时只对一台机器有意义；`--accept` 写入。SLOWER 按步骤（`## …`）合计判断：比基线慢 1.5 倍以上、且多出 300 ms 以上。不逐行判断，因为标题栏文件名逐字出现的约 1.3 秒有时算在 `open` 上、有时算在下一条上。
+- 已有：W1 结构像质控（T1w：header、直方图、窗、导航、四格、胶片、斜切、错误命令）、W3 4D BOLD（帧、播放、MEAN / TSNR、course、TRACE、CARPET、两种导出、超范围的帧）。两个都只用 `target/data/public/` 的 ds001168 sub-01，中英文都过；M4 上每个流程约 2–4 秒（包括启动）。
+- 基准测出来、已修的：
+  - 截图（和别的回答）不等 CARPET 在后台算完、也不等标题栏文件名逐字进出，所以 CARPET 截到的是等待点、TSNR 截到半个标题。`ctl_busy` 现在也等这两件（`Drawer::working`）。
+  - `frame 0`、`frame 99999` 原来悄悄夹到 1 和最后一帧，现在拒绝（退出码 1，“frame must be 1–N”）。
+- 截图里看到、还没处理的：打开 4D 时左下角写 CPU，T1w 是 GPU（不知道是不是有意的）。
+- 第二轮（2026-12-06，用户：“同意下载，但稍微清理一下target folder，占地太大了。”）：
+  - 清理 target/：50 GB → 5.4 GB。删了 debug 编译产物（`cargo clean --profile dev`，32.8 GB，下次 `cargo test` 要全部重编）、解压过的 100 µm 模板 `target/data/full16_100um_2009b_sym.nii`（16 GB，`.gz` 原件留着）、`target/tmp`、旧的基准运行。release、公开数据都留着。
+  - 下载：`tools/real-data/fetch_aomic_fs.sh`（target/real-fs，60 MB）和 `fetch_ds001168.sh`（target/real-bids，485 MB，结构像 rim 在 target/real-data）。BOLD 网格上的 EPI rim 没生成：`epi_rim.py` 要 numpy，本机 Python 没有（没装）。
+  - 新流程：W2 皮层分层与深度剖面（T1w + 自动 rim：分割显示、CORTEX 层数和方法、T1 map 作图层、深度剖面和导出）、W5 FreeSurfer 表面（打开被试文件夹、T1、lh.pial 作图层、3D FS：PIAL → WHITE → INFL → SPHERE、形态停在中间、CURV / THICK / ANNOT、半球、各形态并排、表面 ROI、撤销）。`$TARGET` = target/。四个流程中英文都过，基线已存；W5 约 15 秒（每次换形态等 1.3 秒的变形）。
+  - 基准测出来、已修的：
+    - `3d fs infl|white|sphere` 只开了 lh.pial 时悄悄不变：ctl 用的是旧的 `set_fs_surface`（只认已打开的网格），界面点 SURFACE 条用的是 `glide_surface`（旁边找到的表面也算）。ctl 现在和点条一样走 `glide_surface`，条上没有的那一档拒绝，`flat` 也能用；回答等变形走完（`Viewer::surface_gliding`）。
+    - `cortex layers 0` 悄悄夹到 2，现在拒绝（2–20）。
+    - 深度剖面里没有体素的层（n 0）写成 mean 0、se 0，像是一个真的值：文字写 –，CSV 留空，JSON 为 null。
+- 还要做（方案里的）：W4 分割编辑、W6 两个被试对比；如果有用户真实用到的流程（events.tsv 任务态、DICOM），再找公开数据。SURFACE 条的按钮还没经 `perform_ui`（算在绕过基线里）。
+
+- **标题栏偶尔写“合成 MP2RAGE 体模”**（2026-12-06，用户：“我好像在某些时候还是会看到抬头的phantom data。你检查一下”）：12-03 已不再拿体模占位，但标题栏的兜底还在：文件夹里点开第一张影像、还在载入时（`image_path` 还是空的，`idle()` 因为在载入而为假，`current_entry()` 要靠 `image_path`），标题栏写体模的名字和空体积的 `1.00 mm · 2×2×2`；没有文件夹、从起始页打开单个文件的载入中也一样。改法：`VoxelBase.phantom` 只在 `--phantom` 启动、还没开过别的文件时为真（`install_document` 清掉）；`no_image()` = 没有影像、不是体模、不是只有网格；这时标题栏只写文件夹名和正在载入的文件名，不写网格，`describe` 返回空标题和空网格，LAYERS 里底图写“没有影像”。已 build、clippy、基准 W1 W3 过；载入中的那一刻没截到图（ctl 的截图要等载入完），未在 App 里人工看。
+
+- **第三轮：流程测试 = 压力测试**（2026-12-07，用户：“流程测试是我们的压力测试，我们将使用真实数据，对我们的软件进行全面的，覆盖性测试，从中我们可以获得，UI的bug，或者其他的问题，流程中不顺畅的优化部分，新功能的灵感。现有的还是很少，覆盖不全面，另外也要注意硬盘的容量。”）
+  - 运行器：报告开头有 **Findings**（FAIL；SLOW = 单条超过 2.5 秒；SAME = 一张截图和前一张逐字节相同，即中间的命令在屏幕上没有效果；LOG = App 日志里的 panic / error / warn）和 **Coverage**（流程用到了多少条 ctl 命令，按组列出还没用到的；要点头的 15 条不算）。新指令 `copy FROM TO`（编辑和保存只动复制到 $OUT 的副本，不动下载的数据）、`heavy`（大数据，只在 `--heavy` 时跑）。磁盘：每次跑完只留最近三次运行；缓存每个流程用完就删。
+  - 流程从 5 个到 13 个：W4 分割编辑、W6 BIDS 浏览与对比（被试网格、并排、工作块）、W7 脑区与图谱（FreeSurfer aparc+aseg）、W8 3D 影像路线和分割路线（LEVEL / MIP / GLASS、镜头、光、剖切、标签、清理、拓扑）、W9 图层（三张定量图、顺序、阈值、色带、团、挂层）、W10 视图压力（所有布局、主格、网格、20 次连续移动、斜切、胶片）、W11 记录与设置、W12 4D 进阶（采样帧、GRID、InstaCorr、segment mode）、W13 超大体积（100 µm 模板，`heavy`，没跑）。覆盖 192 / 266 条（72 %）；中英文 24 次全过，Findings 0，基线已存。
+  - 测出来、已修的：
+    - **FreeSurfer 的 .mgz 不能作分割**（`--labels aparc+aseg.mgz` → “not a NIfTI file”）：分割改用和影像同一套读取器（`open::read_labels`，NIfTI 以外的格式都能读）；aseg / aparc+aseg / wmparc 旁边没有标签表时，用 App 自带的 FreeSurfer 名字（`atlas::freesurfer_names`，只取体积里有的编号），并去掉 rim 的默认名（1 CSF 边界 / 2 WM 边界 / 3 灰质，`LabelTable::clear_initial`）。
+    - **`pane main 3d` 不会让 3D 上主格**：只开了 3D，SINGLE 里看到的仍是切片，W8 原来整段 3D 命令都在看不见的地方跑。现在和拖进大格一样改 `main_view`。
+    - ctl 的回答会带上命令执行期间 App 弹出的警告（`! …`，JSON 里 `warning`），原来分割被拒只在 App 的提示里看得到。
+    - 截图前也等：“所有被试并排”载完（`Subjects::busy`）、后台的网格和厚度（状态栏 MESH •••，最多 15 秒）。
+    - 原来悄悄接受、现在拒绝的：`layer move N to K` 超范围、`3d level remove/opacity K` 超范围、没有 _sbref 时 `underlay sbref`、`sample add` 超范围的帧、点全在影像外的 `stroke/fill/line/grow`、只有一个 run 时 `insta run next`；COVERAGE / InstaCorr / 被试网格这类开关执行后状态没变就报“这里用不了”（`set_shell`）。
+    - 接上：`window LO HI --layer N`、`window auto --layer N`（图层的窗 = 色带范围）、`3d labels one`（当前标签单独看；`3d labels all` 现在也能从单独看回到全部，`Surface::all_labels_3d`）。
+  - 看到、没改的（给用户定）：
+    - **任何没有标签表的分割，1–3 号都叫 CSF 边界 / WM 边界 / 灰质**（rim 的默认表）：病灶掩膜的 1 也会叫“CSF 边界”。FreeSurfer 的已处理；别的要不要改，要用户定。
+    - **T1 map 这类定量图被当统计图叠**：卡片写 STAT，自动阈值 999.8 几乎盖满整个脑，色带改了也看不出。灵感：按 BIDS 后缀（T1map、R2starmap、UNIT1…）认出定量图，作连续图叠（半透明、无阈值）。
+    - **挂层后编号会变**：`layer hang 2 on 1` 之后第 2 层从列表里消失，后面的层往前挪，按编号写的下一条就对错了层。
+    - **`region find` 不查分割自己的标签名**：开着 aparc+aseg 也找不到 hippocampus（没有装图谱时）。灵感：分割有名字时，也在它里面找。
+    - **换影像约 2 秒**：其中约 1.3 秒是标题栏文件名逐字出现（ctl 等它走完）；真正载入约 0.7 秒。
+    - **截图里一直有右下角的“已打开 …”提示**（2.4 秒），每张截图都带着；不算 bug。
+  - 还没覆盖的（Coverage 里列着）：分享与跟随（要第二台设备或服务器）、计算（要装约 2 GB 的环境）、导出 NIfTI / 网格 / VDB（写到数据文件夹旁边，会改下载的数据，要先想好写到哪里）、`file reveal` 和 `copy`（会动用户的 Finder 和剪贴板）、图谱下载（要点头）、`trace`（要带 events.tsv 的任务态数据）、`depth4d export`（要 BOLD 网格上的 rim，需要 numpy）、ROI 的 from-region / from-cluster 等。
+
+- **第四轮：递归优化到 1.0**（2026-12-07，用户：“你应该已经能学习到我的设计习惯，你现在也获得了能够程序性测试软件的功能，接下来就是递归式优化……站在一个神经科学研究人员的角度来看，持续递归式优化，直到你认为程序能够达到生产级1.0。”）
+  - **1.0 标准**写在 `bench/README.md`（数值就是文件的数值、4D 的数说清是什么、不悄悄失败、编辑不丢不写回源文件、两种语言、速度、都能脚本化、大数据不崩），每条写明由哪个流程检查。
+  - 运行器新指令：`truth FILE I J K [--layer N] [--frame K]`（运行器自己读 NIfTI / MGH，不和 App 共用代码，比较 App 在同一扫描仪坐标显示的值：大小端、sform、qform、只有 qform 的 float、别的网格上的图层重采样、第一帧和最后一帧、FreeSurfer LIA）；`cut FROM TO BYTES`（截断的副本）、`write TO TEXT`（冒充影像的文本）；`expect … !~`。
+  - 新流程：W14 真值（全过：方位和数值都对）、W15 损坏输入、W16 导出与保存往返（MGZ → 导出 NIfTI → 再读，画一笔保存再读回；有未保存编辑时换影像，回来编辑还在）、W17 FreeSurfer 上的分层（ribbon.mgz）。覆盖 200 / 266；中英文全过，Findings 0，英文基线已更新。
+  - 测出来、已修的：
+    - **ctl 打开坏文件仍返回 0**（App 里有红色提示，脚本看不出）：命令执行期间出现红色提示，回答的退出码改为 2。随之暴露：W4 的 `save as` 一直在往 `real-bids/derivatives/voxelbase/` 里写（影像在 BIDS 树里，另存进 derivatives，这是对的），第二次跑就撞名。流程改为编辑 $OUT 里的副本，基准写下的那个文件夹已删。
+    - **图层读不了时提示是全路径加英文原文**（`io: incomplete deflate stream`）：NIfTI 图层的错误改走和打开影像同一套说法（“文件不完整或已损坏”“不是 NIfTI 文件”），其他格式只写文件名。
+    - **ribbon.mgz 的标签叫 “CSF 边界 / WM 边界 / 灰质 / Label 41 / Label 42”**：FreeSurfer 名字现在也认 ribbon 和 SynthSeg（2/41 白质、3/42 皮层），加了单元测试。
+    - `cortex labels 9999` 悄悄接受，现在拒绝（分割里没有的标签）。
+    - `value` 的 JSON 加 `shown`（4D 时是 mean / tsnr / frame N）：打开 BOLD 默认显示均值，读数原来不说。
+    - ctl 等导出写完再回答（`nav.exporting`）。
+  - 看到、没改的（给用户定）：
+    - **分层数超过皮层厚度的体素数时，最深一层几乎没有体素**：1 mm 的 ribbon 分 4 层等体积，r 10 mm 内各层 150 / 728 / 917 / 36（左右半球一样，不是半球的 bug）。灵感：层数大于皮层平均体素数时提示（或建议先上采样，LAYNII 的做法）。
+    - `region copy-to-seg` 只认图谱；开着 aparc+aseg 的原生被试时指针下“没有图谱分区”，和上面 `region find` 是同一件事。
+    - 打开一张 4D 显示均值、读数不标“均值”：界面上时间线写着，读数行没写。
+  - 循环第 1 轮（`/loop 持续优化`）：W5 的 ROI 段加了 select / line / fill / motion / from-region / from-cluster。fill 要白质和软膜都开着（W5 原来只开了 pial，拒绝是对的，流程里补开 lh.white）。**ctl 回答原来丢掉绿色提示**：`export nifti`、`roi from-region` 做成了，脚本却拿到空回答、不知道写到了哪个文件；现在命令本身没说话时，回答带上期间的绿色提示（JSON `note`）。覆盖 205 / 266，中英文全过，clippy 干净。
+  - 循环第 2 轮：新流程 W18 文件与杂项（help、侧栏文件夹、最近、按标签读、BIDS 分割候选、色带文件、全部保存、导出网格 / VDB、快捷环）。覆盖 216 / 266，中英文全过，clippy 干净。修了：
+    - `help frobnicate` 返回全部命令、退出码 0：现在拒绝；`help pin add` 原来找不到（模式是 `pin add|remove`），现在按词比对、`a|b` 任一都算。
+    - **ctl 的 `recent` 是旧的**：打开时写进磁盘，内存里的单子只在起始页载入时刷新；`recent` / `recent forget` 现在先重读。
+    - **色带文件里一行一个不带 # 的 hex**（`map new` 正是这样写的）读不出：现在每个词都是六位 hex 时按颜色读，加了单元测试。
+    - **`layer set N map 我的色带` 找不到**：我的色带存为 `my:名字`，ctl 只认内置名；现在两种都认。
+    - `export vdb` 在刚切换 `3d source image` 后说“没有影像体积”：3D 还没开始建网格，ctl 就回答了。`settling_3d` 加上“应该画影像但还没有网格”（只有 ctl 用它）。
+  - 循环第 3 轮：覆盖 220 / 266，中英文全过，clippy 干净。运行器加 `expect … % N`（N 的倍数；`% 1` = 整数）。
+    - 验证：**分割作图层叠在别的网格上**（rim 叠在 BOLD 上），12 个不在体素中心的点，值都是整数（最近邻，不会插出 1.5 这种不存在的标签）。
+    - **手选的影像空间（`space mni`、SPACE 选择）被忽略**：记进了设置，但 `image_space()` 只看文件本身，没有像图谱那样 `atlas::settled` 套上手选——说“这张是 MNI”之后，图谱对齐和读数仍按原空间。已修；`status` 的 JSON 加 `space`。
+    - `image-under F` 在已有影像时直接换掉了影像（它就是 `open`）：现在只在只开了网格时可用，否则拒绝并指向 `open`；W18 加了先开 lh.pial 再垫 T1.mgz 的正例。
+  - 循环第 4 轮：覆盖 222 / 266，中英文全过，clippy 干净。
+    - 运行器加 `truth-course FILE I J K`：运行器自己读这个体素的每一帧，和 `course` 逐帧比，再比均值和 tSNR。BOLD 三个体素（含角落）150 帧全对。
+    - **`ring set` 会让同一个动作在快捷环上出现两次**（把 navigate 放到第 1 格，第 7 格还是 navigate）：现在已在环上的动作挪过去，两格互换。界面里没有改环的入口，ctl 是唯一的路。
+  - 循环第 5 轮（用户：“你的测试数据集的多样性好像不是很好，我看你一直用的一个数据集”）：确实，除了 100 µm 模板，全是 ds001168（7T）加一个 AOMIC FreeSurfer 被试。分两步补：
+    - **不用下载的**：运行器加 `synth KIND TO`，按 NIfTI 规范写边界情况文件，每个体素的值是索引的已知函数：斜切（绕 z 20°、绕 x 15°、1.2 mm）、LAS（放射学方向）、qform 和 sform 差 50 mm、0.5×0.5×3 mm、NaN / Inf、带 scl_slope/inter 的 int16、float64、int8、单层 2D、5D、有正有负的统计图、gzip 的 uint8。新流程 W19 用 `truth` 逐个查：**全部数值和方位都对**；5D 的 3 个体积当帧（`frame 3` 正确）；NaN 读数写 NaN，画成黑、Inf 白。真值读取器改为把第 3 维以后都算帧。
+    - **要下载的**（等用户点头）：ds000001（3T 任务态，events.tsv，约 100 MB）、NeuroVault 的 MNI t/z 图（约 20 MB）、dcm_qa DICOM（多厂商，约 150 MB）、nibabel 测试数据（PAR/REC、MINC、AFNI，约 50 MB）、一个 DWI（约 150 MB）。
+  - 循环第 6 轮（用户：“可以下载”“ffs的仓库里有很多example 测试我们可以用”）：`tools/real-data/fetch_more.sh` → `target/real-more/`（556 MB，下载前查了每个文件的大小）：ds000001 sub-01（3T、LAS、300 帧、events）、ds005165 sub-01 ses-01（ffs 基准用的数据；真斜切、T1w 存为 int16 × 0.0113 + 372、未压缩 .nii、两次 localizer、六种条件、phasediff）、ds003427 sub-03（0.31 × 0.31 × 0.8 mm 多回波 GRE 幅度和相位，相位 × 2 − 4096）、ffs 测试里的 AFNI `.HEAD/.BRIK`。ffs 仓库本身只有很少的影像；`tests/laminar_oracle/` 有分层的参考结果（MATLAB 生成的 JSON），之后可拿来对我们的深度。没下 ds003427 534 MB 的相位 BOLD；NeuroVault、dcm_qa、nibabel 测试数据、DWI 还没下（已同意）。新流程 W20 3T 任务态、W21 类别定位任务、W22 相位与 AFNI：所有 `truth` / `truth-course` 都对。测出来、已修的：
+    - **TRACE 只拟合前 4 个条件**（`conditions.len().clamp(1, 4)`，抽屉和 ctl 都是）：定位任务有 6 种 trial_type，后两种的帧被当成基线，β 和 R² 都偏。现在所有条件都进模型。
+    - `insta seed` 在 InstaCorr 没开时什么也不做（返回 0）：现在先打开 InstaCorr 再放种子。
+    - `insta run next` 对着一个原始 4D 说“这个被试只有一个 run”（目录里有 3 个）：设计上原始 4D 只用自己这一个 run，提示改为说清这一点。
+  - 循环第 7 轮：格式与 DICOM。`fetch_more.sh` 加了 nibabel 的格式测试文件和 dcm_qa_nih（西门子 / GE / 飞利浦 DICOM，附 dcm2niix 的参考 NIfTI），合计 581 MB。新流程 W23 格式：DICOM 和参考 NIfTI 逐体素对（`truth`），PAR/REC、MINC1、AFNI、NIfTI-2、MGH。中英文全过，clippy 干净。
+    - **逐张存的 4D DICOM（GE 的 fMRI、每个位置出现多次）当成一个重叠的 3D 拒绝**：现在同一位置重复次数一样时按 4D 打开，每个位置按时间位置 / 采集号 / 实例号排，第 k 张归第 k 帧，缓存同 mosaic；导出写全部帧。GE 两个序列（交错和顺序存放）第 5、10 帧和 dcm2niix 一致。
+    - 已知、没改：MINC2（HDF5）读不了，拒绝时一句话说明；截断的 PAR/REC 不提示少了帧（第 8 轮已修）；GE 151 张的序列第一次打开 2.6 s（转缓存），再开很快。
+  - 循环第 8 轮：**截断的 PAR/REC 不提示**（头里 “Max. number of dynamics” 写 4，表里和 REC 里只有 3）：现在照样打开这 3 帧，同时提示“头信息写着 4 个动态，文件里只有 3 个：扫描可能中途停了”（退出码 2）。运行器加 `warn CMD`：必须成功且带提示。W23 中英文全过，clippy 干净。
+  - 循环第 9 轮：慢项“GE 151 张 DICOM 第一次打开 2.6 s”。拆开计时：扫描文件夹 0.56 s（逐个读头信息），转缓存 0.12 s，其余约 1.8 s 是标题文件名逐字出现的动画（ctl 等它放完才回答）——每个成功的打开都是 1.94 s，连几 KB 的文件也是。
+    - DICOM 头信息改成并行读：151 张从 0.56 s 到 0.04 s（缓存计数仍在调用的线程上记，watch 的单元测试不变）。
+    - ctl 打开的回答加 `ready_ms`：从下命令到影像在屏幕上；运行器按它计时。实际等待：多数 0.1 s，GE 151 张 0.17 s。
+    - fastfuncstuff 的 `tests/laminar_oracle` 看了：是层流 BOLD 动力学模型（DCM 类）的对照值，输入是作者的 .mat，不能检验我们的分层深度，没用。
+  - 循环第 10 轮：分层真值。运行器加 `synth shell-rim` / `shell-bold`（球壳皮层：白质 r < 6 mm、灰质 6–12、外界 12–14；4 帧，值 = 100 + 5·r + 50·t）和 `read FILE`（把导出的 TSV/CSV 当回答给 `expect` 查）。新流程 W24：三层等距层的平均半径 6.9 / 9.04 / 11.09 mm，解析值 7.10 / 9.07 / 11.06；等体积层 7.6 / 9.7 / 11.3，球面上的解析值 7.66 / 9.92 / 11.35（Waehnert 模型假设面积随深度线性变化，球面上是平方，差 0.2 mm 属模型本身）；第 1 层贴白质，帧、TR 都对。中英文都过。
+    - **4D 深度剖面的半径按钮（6 / 10 / 15 MM）不走命令表**：加了 `depth4d radius 6|10|15`，按钮改走 `perform_ui`，fourd.rs 的绕过数 14 → 13。
+    - `status` 加了 4D 的帧数和 TR（JSON `frames`、`tr`；文字在 dims 行后面）。
+    - 运行器加 `--coverage`：不启动应用，只列出没覆盖的命令。现在 225 / 267。没覆盖的：协作（要别的设备）、计算（要 Python 环境）、图谱的拿出 / 放回 / 排序 / 当分割 / 名字表（要一张装好的标准空间图谱，下载要先问用户）、`watch`、`run FILE`、`data check` 等。
+  - 循环第 11 轮（用户：“可以下载”）：`fetch_more.sh` 加了 TemplateFlow 的 Schaefer 2018（100 区、7 网络、MNI152NLin2009cAsym、2 mm，78 KB）。运行器加头部指令 `config NAME TEXT`（启动前写进设置目录，比如图谱路径）。新流程 W25 图谱组，中英文都过；覆盖 230 / 267。
+    - **`atlas put-back` 对没有名字表的图谱什么也不做、也不说**（没有 .tsv 的 Schaefer 被判为“没有名字”，不进图谱组）：现在拒绝并说“这张图谱没有名字表：先给它一张（atlas names N FILE）”；空间不明、不是图谱的也各说原因。`atlas list` 在这种图谱后面写原因，JSON 加 `state`（atlas / no-names / space-unknown / not-an-atlas）。
+    - **`atlas move` 动没在用的图谱也返回 0**：现在只在用着的图谱之间排序，否则拒绝。
+    - **图谱当分割打开（`atlas as-seg`）丢了名字**：标签显示成 rim 的“CSF 边界 / WM 边界 / 灰质”和“标签 N”。现在带上图谱的名字（包括给它的名字表），没名字的写“标签 N”，不再套 rim 的默认名。旁边有自己的标签表时还是用那张。
+    - ctl 等图谱扫描和读取完再回答（`region` 紧跟 `atlas names` 时看得到新名字）。
+  - 看到、没改的（给用户定）：TRACE 抽屉只写第一个 β（“β 5.66 · R² 0.06”），不写是哪个条件；定位任务里第一个条件是 fix（注视），研究者看到的其实是基线的 β。

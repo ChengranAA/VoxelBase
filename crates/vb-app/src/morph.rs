@@ -1039,6 +1039,11 @@ impl crate::Viewer {
         self.set_surface_at(from);
     }
 
+    /// A glide along the strip is under way.
+    pub fn surface_gliding(&self) -> bool {
+        self.surface.solo.surface_glide.is_some()
+    }
+
     /// Move a glide along the strip on to now. Returns whether it is
     /// still under way.
     pub fn step_surface_glide(&mut self) -> bool {

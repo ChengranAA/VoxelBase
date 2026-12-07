@@ -1,0 +1,32 @@
+# W7 Regions and labels from FreeSurfer: aparc+aseg on the T1, region
+# readout, atlases, finding a structure by name, values.
+# Data: AOMIC PIOP1 sub-0001 (tools/real-data/fetch_aomic_fs.sh).
+title 脑区与图谱 / Regions and atlases
+needs $TARGET/real-fs/sub-0001/mri/aparc+aseg.mgz
+
+## open
+open $TARGET/real-fs/sub-0001/mri/T1.mgz --labels $TARGET/real-fs/sub-0001/mri/aparc+aseg.mgz
+labels
+expect text ~ Hippocampus
+shot 01-aparc
+
+## readout
+crosshair 25 -20 -12
+value
+region
+pointer on
+shot 02-pointer
+pointer off
+
+## atlases
+atlas list
+# Region names come from atlases; with none installed the segmentation's
+# own names (Left-Hippocampus) are not searched: an idea, not a bug yet.
+fail region find hippocampus --go
+region threshold 0.5
+seg choose none
+seg show outline
+shot 03-outline
+
+## errors
+fail region find zzzz-not-a-region --go

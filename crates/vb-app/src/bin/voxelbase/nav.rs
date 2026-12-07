@@ -1226,6 +1226,7 @@ impl VoxelBase {
             self.motion.leave(name, seed);
         }
         self.image_path = o.image;
+        self.phantom = false;
         self.labels_path = o.labels;
         if self.viewer.mesh_only {
             // Meshes alone: the 3D page, slices when asked (board MeshAlone 01 A).
@@ -1277,7 +1278,7 @@ impl VoxelBase {
                 vb_app::now_secs(),
             );
         }
-        let (title, geometry) = describe(&self.viewer, self.image_path.as_deref());
+        let (title, geometry) = describe(&self.viewer, self.image_path.as_deref(), self.phantom);
         self.title = self
             .nav
             .ws
@@ -3624,7 +3625,12 @@ impl VoxelBase {
 }
 
 /// Header title and geometry for a viewer.
-pub(crate) fn describe(viewer: &Viewer, image: Option<&Path>) -> (String, String) {
+/// Only the phantom itself (`phantom`) is named as one; nothing open
+/// (the empty stand-in) has no title and no geometry.
+pub(crate) fn describe(viewer: &Viewer, image: Option<&Path>, phantom: bool) -> (String, String) {
+    if image.is_none() && !phantom && !viewer.mesh_only {
+        return (String::new(), String::new());
+    }
     let title = image.and_then(|p| p.file_name()).map_or_else(
         || vb_app::i18n::tr("合成 MP2RAGE 体模", "Synthetic MP2RAGE phantom").to_string(),
         |n| n.to_string_lossy().to_string(),

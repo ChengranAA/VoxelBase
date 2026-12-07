@@ -298,6 +298,7 @@ verbs! {
         InstaRadius = "insta radius MM", "InstaCorr 种子半径", "InstaCorr seed radius";
         Coverage = "coverage on|off", "功能像覆盖", "Functional coverage";
         SegmentMode = "segment-mode on|off", "画分割模式", "Segmentation mode";
+        Depth4dRadius = "depth4d radius 6|10|15", "4D 深度剖面的半径（毫米）", "The 4D depth profile's radius (mm)";
         Depth4dExport = "depth4d export FILE", "导出 4D 深度剖面", "Export the 4D depth profile";
         FourdExport = "fourd export FILE", "导出 4D 表", "Export the 4D table";
     }

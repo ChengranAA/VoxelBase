@@ -83,7 +83,8 @@ fn chinese_text_has_english() {
             let head = head.trim_end();
             // `tr(zh, en)`, and `CtlError::failed(zh, en)` (command-line
             // answers carry both and pick by the app's language).
-            if head.ends_with("tr(") || head.ends_with("failed(") || head.ends_with("failed(format!(") {
+            let tight: String = head.chars().filter(|c| !c.is_whitespace()).collect();
+            if head.ends_with("tr(") || head.ends_with("failed(") || tight.ends_with("failed(format!(") {
                 continue;
             }
             // A language switch just above.

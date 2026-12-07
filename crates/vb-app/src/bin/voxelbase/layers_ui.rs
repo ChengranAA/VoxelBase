@@ -768,7 +768,7 @@ impl VoxelBase {
                 }))
                 .child(ui::mono(kind, 9.0).flex_none().opacity(0.7))
         };
-        let under = if v.mesh_only {
+        let under = if v.mesh_only || self.no_image() {
             self.tr("没有影像", "No image").to_string()
         } else {
             self.image_path

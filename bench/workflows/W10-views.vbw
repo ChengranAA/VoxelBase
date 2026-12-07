@@ -1,0 +1,78 @@
+# W10 Views under stress: every layout and main pane, the slice strip,
+# the voxel grid at high zoom, a long run of crosshair steps (latency),
+# oblique cuts in each pane.
+# Data: ds001168 sub-01 (tools/real-data/fetch_ds001168.sh).
+title 视图压力 / Views under stress
+needs $DATA/sub-01_ses-1_T1w.nii.gz
+
+## layouts
+open $DATA/sub-01_ses-1_T1w.nii.gz
+layout quad
+pane main cor
+layout main
+shot 01-main-cor
+pane main sag
+pane main ax
+layout single
+strip on
+shot 02-strip
+strip off
+
+## zoom and grid
+zoom 12
+grid on
+shot 03-grid
+grid off
+zoom 0.5
+zoom 1
+pan 30 -20
+view reset
+slice 10 --pane ax
+slice -20 --pane ax
+slice go 200 --pane ax
+
+## twenty steps
+crosshair 0 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 0 1 0
+step 0 1 0
+step 0 1 0
+step 0 1 0
+step 0 1 0
+step 0 0 1
+step 0 0 1
+step 0 0 1
+step 0 0 1
+step 0 0 1
+step -5 -5 -5
+step 10 0 0
+step -10 0 0
+step 0 10 0
+step 0 -10 0
+value
+status
+expect crosshair_voxel.len = 3
+
+## oblique in quad
+layout quad
+oblique tilt yaw 20 --pane cor
+oblique tilt pitch 15 --pane sag
+shot 04-oblique-quad
+oblique reset
+
+## montage
+layout montage
+montage step 2
+montage columns 8
+shot 05-montage-8
+montage columns 3
+layout single
+
+## errors
+fail zoom 0
+fail pane main nowhere
+fail slice go 99999

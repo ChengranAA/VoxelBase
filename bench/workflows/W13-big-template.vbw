@@ -1,0 +1,36 @@
+# W13 A very large volume: the MNI 2009b template at 100 µm (17 GB
+# unpacked, 3 GB gz): open (conversion), navigate, zoom, window, montage,
+# 3D image route. Needs disk for the brick cache (removed after the run).
+# Data: the template used for the cache work (HANDOFF §7.x), target/data.
+title 超大体积 / A very large volume
+heavy
+needs $TARGET/data/full16_100um_2009b_sym.nii.gz
+
+## open
+open $TARGET/data/full16_100um_2009b_sym.nii.gz
+status
+expect dims.0 > 1000
+shot 01-open
+
+## navigate
+crosshair 0 0 0
+zoom 8
+step 50 0 0
+step 0 50 0
+slice 100
+view reset
+layout quad
+histogram
+window auto
+shot 02-quad
+
+## montage and 3D
+layout montage
+montage step 40
+shot 03-montage
+layout quad
+3d on
+3d source image
+3d resolution half
+shot 04-3d
+3d off

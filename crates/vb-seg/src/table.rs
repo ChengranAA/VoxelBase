@@ -160,6 +160,13 @@ impl LabelTable {
         }
     }
 
+    /// No name for `id` before any edit (a default that does not apply).
+    pub fn clear_initial(&mut self, id: u16) {
+        if id != 0 && id <= MAX_LABEL {
+            self.defs.insert(id, (OpId::ORIGIN, None));
+        }
+    }
+
     pub fn is_locked(&self, id: u16) -> bool {
         self.get(id).is_some_and(|i| i.locked)
     }

@@ -1,0 +1,83 @@
+# W8 3D: the image route (LEVEL, MIP, GLASS) on a skull-stripped brain,
+# camera, light, cuts, then the segmentation route on aparc+aseg.
+# Data: AOMIC PIOP1 sub-0001 (tools/real-data/fetch_aomic_fs.sh).
+title 3D 影像与分割 / 3D image and segmentation
+needs $TARGET/real-fs/sub-0001/mri/brain.mgz
+
+## image route
+open $TARGET/real-fs/sub-0001/mri/brain.mgz
+layout single
+pane main 3d
+3d on
+3d source image
+3d draw iso
+3d level auto
+3d level add 80
+3d level 1 opacity 0.5
+3d level 2 off
+3d level 2 on
+3d level remove 2
+shot 01-iso
+3d flip
+3d flip
+3d draw mip
+shot 02-mip
+3d draw glass
+3d glass hot 0.2 0.8
+shot 03-glass
+3d draw iso
+
+## camera and light
+3d look line
+3d look dots
+3d look shaded
+3d light soft 0.6 gloss 0.3
+3d light reset
+3d camera 30 20 400
+3d turn 15 0
+3d target 0 0 0
+3d from front
+3d from above
+3d at 0.5 0.5
+3d reset
+3d resolution half
+3d resolution full
+shot 04-camera
+
+## cuts
+3d cut half
+shot 05-half
+3d cut corner
+3d cut sphere --radius 30
+3d cut plane
+3d plane tilt 10 5
+3d plane depth 10
+3d plane reset
+3d cut off
+
+## segmentation route
+seg load $TARGET/real-fs/sub-0001/mri/aparc+aseg.mgz
+3d source seg
+3d labels all
+3d color label
+3d hide 2
+3d show 2
+3d opacity 0.5 --label 17
+3d labels one
+3d labels all
+3d clean largest
+3d clean min 100
+3d clean off
+3d by 17
+3d by all
+shot 06-seg
+3d topology
+3d topology next
+3d topology clear
+3d paint depth skin
+3d lasso through all
+3d off
+
+## errors
+fail 3d level remove 99
+fail 3d camera banana 0

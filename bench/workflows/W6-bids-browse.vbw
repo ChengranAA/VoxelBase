@@ -1,0 +1,58 @@
+# W6 A BIDS dataset: subjects, files, stepping through images and subjects,
+# two images side by side, every subject in a grid, workspace blocks.
+# Data: ds001168 sub-01..03 (tools/real-data/fetch_ds001168.sh).
+title BIDS 浏览与对比 / BIDS browsing and comparing
+needs $TARGET/real-bids/sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz
+
+## folder
+open $TARGET/real-bids
+subjects
+expect text ~ 02
+files
+files --filter T1map
+shot 01-folder
+
+## images and subjects
+open $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz
+image next
+status
+image prev
+subject next
+status
+expect file ~ sub-02
+subject prev
+shot 02-subject
+
+## side by side
+pair $TARGET/real-bids/sub-02/ses-1/anat/sub-02_ses-1_T1w.nii.gz
+pair link on
+crosshair 0 0 0
+shot 03-pair
+pair link off
+pair off
+
+## every subject
+compare subjects
+shot 04-compare
+compare side 2
+compare off
+
+## blocks
+block keep
+block list
+block dup
+block list
+block rename 1 first
+block go 1
+block close 2
+browse keep
+browse off
+
+## files
+files select sub-02_ses-1_T1w.nii.gz
+files place
+header
+file info $TARGET/real-bids/sub-03/ses-1/anat/sub-03_ses-1_T1w.nii.gz
+folder rescan
+recent
+folder unload

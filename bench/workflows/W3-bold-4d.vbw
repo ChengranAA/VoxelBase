@@ -1,0 +1,53 @@
+# W3 4D BOLD: open a 7T resting-state run, step and play through frames,
+# change the underlay, read a voxel's time course, the carpet with DVARS
+# and FD, and export the tables.
+# Data: OpenNeuro ds001168 sub-01 (CC0), tools/real-data/fetch_ds001168.sh
+title 4D BOLD / 4D BOLD
+needs $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz
+
+## open
+open $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz
+status
+expect file ~ prefrontal_bold
+expect loading = false
+shot 01-open
+
+## frames
+frame 10
+expect frame = 10
+expect frames > 100
+frame next
+expect frame = 11
+frame prev
+play
+pause
+frame 1
+shot 02-frame
+
+## underlay
+underlay mean
+shot 03-mean
+underlay tsnr
+shot 04-tsnr
+underlay frame
+
+## time course
+course
+expect voxel.len = 3
+expect tsnr > 0
+drawer trace
+shot 05-trace
+drawer carpet
+carpet
+expect text ~ dvars
+expect dvars.len = 150
+shot 06-carpet
+carpet export $OUT/carpet.tsv
+fourd export $OUT/fourd.tsv
+drawer close
+
+## errors
+fail frame 0
+fail frame 99999
+status
+expect file ~ prefrontal_bold

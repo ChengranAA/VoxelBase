@@ -186,6 +186,50 @@ impl Series {
         Self::load(&dir, first, dims, affine, n, tr).map_err(|e| err(&e))
     }
 
+    /// A run stored as one DICOM file per slice per volume (GE, Philips):
+    /// each volume read as a stack, converted once into the cache.
+    pub fn open_dicom_volumes(
+        series: &crate::dicom::Series,
+        cache_root: Option<&Path>,
+        mut progress: impl FnMut(f64),
+    ) -> Result<Series, String> {
+        let vols = crate::dicom::split_volumes(series)?;
+        let first = &series.files[0];
+        let err = |e: &dyn std::fmt::Display| format!("{}: {e}", first.display());
+        let mut key = 0xcbf2_9ce4_8422_2325u64;
+        for f in &series.files {
+            let canon = std::fs::canonicalize(f).unwrap_or_else(|_| f.clone());
+            key = fnv(canon.to_string_lossy().as_bytes(), key);
+            let len = std::fs::metadata(f).map_or(0, |m| m.len());
+            key = fnv(&len.to_le_bytes(), key);
+        }
+        let root = cache_root
+            .map(Path::to_path_buf)
+            .unwrap_or_else(vb_store::default_cache_dir);
+        let dir = root.join("series").join(format!("{key:016x}"));
+        let head = crate::dicom::read(&vols[0], |_| {})?;
+        let (dims, affine, n) = (head.dims, head.affine, vols.len());
+        let tr = series.tr_ms.map(|t| t as f64 / 1e3).filter(|t| *t > 0.0).unwrap_or(1.0);
+        if !is_done(&dir) {
+            std::fs::create_dir_all(&dir).map_err(|e| err(&e))?;
+            let mut head = Some(head);
+            Self::convert(&dir, n, dims, &mut progress, |i| {
+                let v = match head.take() {
+                    Some(v) if i == 0 => v,
+                    _ => crate::dicom::read(&vols[i], |_| {}).map_err(std::io::Error::other)?,
+                };
+                if v.dims != dims {
+                    return Err(std::io::Error::other("volumes of different sizes"));
+                }
+                Ok(v.data)
+            })
+            .map_err(|e| err(&e))?;
+            std::fs::write(dir.join("done"), b"").map_err(|e| err(&e))?;
+        }
+        progress(1.0);
+        Self::load(&dir, first, dims, affine, n, tr).map_err(|e| err(&e))
+    }
+
     /// A 4D run in another format (MGH, NRRD, AFNI, MRtrix…), converted
     /// once into the cache.
     pub fn open_volumes(

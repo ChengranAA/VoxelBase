@@ -1,0 +1,78 @@
+# W9 Layers under stress: three quantitative maps of one session on the
+# T1w, every layer setting, my colour maps, clusters, hanging.
+# Data: ds001168 sub-01 (tools/real-data/fetch_ds001168.sh).
+title 图层 / Layers
+needs $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_inv-2_mp2rage.nii.gz
+
+## open
+open $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz
+layer candidates
+layer add $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1map.nii.gz
+layer add $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_inv-1_mp2rage.nii.gz
+layer add $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_inv-2_mp2rage.nii.gz
+layer list
+expect text ~ inv-2
+shot 01-three
+
+## order and visibility
+layer current 2
+layer hide 2
+layer show 2
+layer hide all
+layer show all
+layer move 1 down
+layer move 3 to 1
+layer list
+layer under 2
+layer take-under
+shot 02-order
+
+## settings
+layer set 1 threshold 1500
+layer set 1 by z
+layer set 1 by p
+layer set 1 range fixed 1000 3000
+layer set 1 range sym
+layer set 1 range auto
+layer set 1 edge linear
+layer set 1 edge quad
+layer set 1 edge hard
+layer set 1 outline on
+shot 03-outline
+layer set 1 outline off
+layer set 1 min 500
+layer set 1 grid smooth
+layer set 1 grid block
+layer set 1 grid auto
+layer set 1 sign +
+layer set 1 sign ±
+window 0 3000 --layer 1
+window auto --layer 1
+
+## my colour maps
+map list
+map new 000000 ff0000 ffff00
+map list
+layer set 1 map hot --reverse --bands 5 --opacity 0.7
+layer hide 2
+shot 04-map
+
+## clusters and hanging
+layer set 1 threshold 2500
+clusters
+clusters goto 1
+layer show 2
+layer hang 2 on 1 --cut
+layer list
+layer unhang 1
+layer list
+colormap hot
+colormap gray
+value
+layer remove 2
+layer list
+
+## errors
+fail layer set 9 threshold 3
+fail layer move 1 to 99
+fail map delete no-such-map

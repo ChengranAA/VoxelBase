@@ -43,6 +43,13 @@ pub(crate) struct Drawer {
     carpet_job: Option<Receiver<Carpet>>,
 }
 
+impl Drawer {
+    /// A page still being worked out off the window thread (CARPET).
+    pub(crate) fn working(&self) -> bool {
+        self.carpet_job.is_some()
+    }
+}
+
 /// The voxel axes one GRID cell right and down step along, as the plane
 /// is drawn (issues #29, #30).
 fn grid_axes(plane: vb_render::Plane, affine: &vb_core::Affine) -> timecourse::GridAxes {
@@ -95,7 +102,9 @@ impl VoxelBase {
                     let fit = f.tables.events.as_ref().and_then(|ev| {
                         let xs = timecourse::regressors(
                             ev,
-                            f.tables.conditions.len().clamp(1, 4),
+                            // Every condition is modelled: one left out would
+                            // count as baseline and bias the rest.
+                            f.tables.conditions.len().max(1),
                             f.series.tr,
                         );
                         timecourse::fit(&tc, &xs)

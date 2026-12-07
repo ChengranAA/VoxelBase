@@ -77,9 +77,18 @@ pub struct Series {
     /// No orientation or position at all: read on a 1 mm grid that lines
     /// up with nothing else.
     pub unplaced: bool,
+    /// Volumes in a stack of single-slice files: every slice position
+    /// repeats this many times (an fMRI run exported slice by slice, as GE
+    /// and Philips do). 1: one volume.
+    pub volumes: usize,
 }
 
 impl Series {
+    /// A run: a Siemens mosaic, or slices that repeat at every position.
+    pub fn is_4d(&self) -> bool {
+        self.mosaic || self.volumes > 1
+    }
+
     /// Former save location (by series UID in the config directory). Edits
     /// saved there before DICOM edits moved beside the folder still load.
     pub(crate) fn legacy_save_path(&self) -> PathBuf {
@@ -348,16 +357,15 @@ thread_local! {
 }
 
 /// The header of an image file (None: not an image), from the cache when
-/// the file has not changed.
-fn cached_header(path: &Path, bytes: u64) -> Option<Header> {
+/// the file has not changed; `true` when the file had to be read.
+fn cached_header(path: &Path, bytes: u64) -> (Option<Header>, bool) {
     let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     if let Some((len, time, h)) = HEADERS.lock().unwrap().get(path)
         && *len == bytes
         && *time == mtime
     {
-        return h.clone();
+        return (h.clone(), false);
     }
-    HEADER_READS.with(|n| n.set(n.get() + 1));
     let h = OpenFileOptions::new()
         .read_until(tags::PIXEL_DATA)
         .open_file(path)
@@ -368,7 +376,7 @@ fn cached_header(path: &Path, bytes: u64) -> Option<Header> {
         .lock()
         .unwrap()
         .insert(path.to_path_buf(), (bytes, mtime, h.clone()));
-    h
+    (h, true)
 }
 
 /// Group DICOM files into series from their headers alone. Returns the
@@ -392,11 +400,24 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
         orientations: std::collections::BTreeSet<[i64; 6]>,
         positions: std::collections::BTreeSet<[i64; 3]>,
         located: usize,
+        per_position: BTreeMap<[i64; 3], usize>,
     }
+    // Headers side by side: a run of a few hundred files is read in a
+    // fraction of the time one at a time takes.
+    use rayon::prelude::*;
+    let headers: Vec<_> = files
+        .into_par_iter()
+        .map(|(path, bytes)| {
+            let (h, fresh) = cached_header(&path, bytes);
+            (path, bytes, h, fresh)
+        })
+        .collect();
+    let fresh = headers.iter().filter(|h| h.3).count();
+    HEADER_READS.with(|n| n.set(n.get() + fresh));
     let mut read = Vec::new();
     let mut skipped = 0;
-    for (path, bytes) in files {
-        match cached_header(&path, bytes) {
+    for (path, bytes, h, _) in headers {
+        match h {
             Some(h) => read.push((path, bytes, h)),
             None => skipped += 1,
         }
@@ -466,6 +487,7 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
                 orientations: Default::default(),
                 positions: Default::default(),
                 located: 0,
+                per_position: BTreeMap::new(),
             });
             g.files.push(path.clone());
             g.scalar &= h.scalar;
@@ -488,6 +510,7 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
                 if let Some(p) = h.position {
                     g.positions.insert(p);
                     g.located += 1;
+                    *g.per_position.entry(p).or_default() += 1;
                 }
             }
         }
@@ -508,6 +531,21 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
             let echo = g.echo.filter(|_| multi);
             let single = g.frames == g.files.len();
             let unplaced = g.placed == 0 && !h.mosaic;
+            // Every position the same number of times, more than once, in
+            // one plane: volumes of a run, not overlapping slices.
+            let first_count = g.per_position.values().next().copied().unwrap_or(1);
+            let volumes = if single
+                && g.positions.len() > 1
+                && first_count > 1
+                && g.located == g.files.len()
+                && g.orientations.len() <= 1
+                && !g.overlapping
+                && g.per_position.values().all(|&n| n == first_count)
+            {
+                first_count
+            } else {
+                1
+            };
             let issue = if !g.scalar {
                 Some(crate::files::Issue::unsupported_color())
             } else if h.mosaic || unplaced {
@@ -518,7 +556,7 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
                 Some(crate::files::Issue::overlapping())
             } else if single && g.located < g.files.len() {
                 Some(crate::files::Issue::no_geometry())
-            } else if single && g.positions.len() < g.located {
+            } else if single && g.positions.len() < g.located && volumes == 1 {
                 Some(crate::files::Issue::overlapping())
             } else {
                 None
@@ -552,6 +590,7 @@ pub(crate) fn group_files(files: Vec<(PathBuf, u64)>) -> (Vec<Series>, usize) {
                 picks: g.picks,
                 folder: g.folder,
                 unplaced,
+                volumes,
             }
         })
         .collect();
@@ -760,6 +799,62 @@ impl Plane {
 struct Frame {
     plane: Plane,
     pixels: Vec<f32>,
+}
+
+/// Files at one slice position, each with its acquisition order.
+type AtPosition = Vec<((i64, i64, i64), PathBuf)>;
+
+/// A run stored slice by slice ([`Series::volumes`] > 1) as one series per
+/// volume: at every position the files in acquisition order (temporal
+/// position, then acquisition number, then instance number), the k-th of
+/// each forming volume k.
+pub fn split_volumes(series: &Series) -> Result<Vec<Series>, String> {
+    let mut at: BTreeMap<[i64; 3], AtPosition> = BTreeMap::new();
+    for path in &series.files {
+        let obj = OpenFileOptions::new()
+            .read_until(tags::PIXEL_DATA)
+            .open_file(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let Some(p) = numbers::<3>(&obj, tags::IMAGE_POSITION_PATIENT) else {
+            return Err(format!("{}: no slice position", path.display()));
+        };
+        let int = |t: Tag| {
+            string(&obj, t)
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .map_or(i64::MAX, |v| v as i64)
+        };
+        let key = (
+            int(tags::TEMPORAL_POSITION_IDENTIFIER),
+            int(tags::ACQUISITION_NUMBER),
+            int(tags::INSTANCE_NUMBER),
+        );
+        at.entry(p.map(|v| (v * 1e2).round() as i64))
+            .or_default()
+            .push((key, path.clone()));
+    }
+    let n = series.volumes;
+    if at.values().any(|v| v.len() != n) {
+        return Err("slice positions repeat unevenly".into());
+    }
+    let mut out: Vec<Series> = (0..n)
+        .map(|_| Series {
+            files: Vec::new(),
+            volumes: 1,
+            issue: None,
+            mosaic: false,
+            ..series.clone()
+        })
+        .collect();
+    for files in at.values_mut() {
+        files.sort();
+        for (k, (_, f)) in files.iter().enumerate() {
+            out[k].files.push(f.clone());
+        }
+    }
+    for v in &mut out {
+        v.frames = v.files.len();
+    }
+    Ok(out)
 }
 
 /// Decode a conventional slice stack or an enhanced multiframe scalar volume.

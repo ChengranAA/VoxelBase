@@ -206,18 +206,20 @@ pub fn is_mask(v: &Volume<f32>) -> bool {
     distinct.iter().any(|&x| x != 0)
 }
 
-/// `depth,mean,se,n` lines, one per bin, for each named series.
+/// `depth,mean,se,n` lines, one per bin, for each named series. A bin
+/// with no voxels leaves mean and se empty: 0 would read as a value.
 pub fn csv(series: &[(String, Vec<Bin>)]) -> String {
     let mut out = String::from("series,layer,depth,mean,se,n\n");
     for (name, bins) in series {
         for b in bins {
+            let (mean, se) = if b.n == 0 { (String::new(), String::new()) } else { (b.mean.to_string(), b.se.to_string()) };
             out.push_str(&format!(
                 "{},{},{:.4},{},{},{}\n",
                 name.replace(',', ";"),
                 b.layer,
                 b.depth,
-                b.mean,
-                b.se,
+                mean,
+                se,
                 b.n
             ));
         }

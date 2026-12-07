@@ -1,0 +1,24 @@
+# W22 Phase and AFNI: multi-echo GRE magnitude and phase at 0.31 × 0.31 ×
+# 0.8 mm (OpenNeuro ds003427 sub-03; phase stored int16 × 2 − 4096), and
+# AFNI's own .HEAD/.BRIK from fastfuncstuff's tests beside its NIfTI twin.
+title 相位与 AFNI / Phase and AFNI
+needs $TARGET/real-more/ds003427/sub-03/anat/sub-03_part-phase_echo-1_GRE.nii.gz
+
+## phase
+open $TARGET/real-more/ds003427/sub-03/anat/sub-03_part-mag_echo-1_GRE.nii.gz
+truth $TARGET/real-more/ds003427/sub-03/anat/sub-03_part-mag_echo-1_GRE.nii.gz 271 310 16
+layer add $TARGET/real-more/ds003427/sub-03/anat/sub-03_part-phase_echo-1_GRE.nii.gz
+truth $TARGET/real-more/ds003427/sub-03/anat/sub-03_part-phase_echo-1_GRE.nii.gz 271 310 16 --layer 1
+truth $TARGET/real-more/ds003427/sub-03/anat/sub-03_part-phase_echo-1_GRE.nii.gz 100 500 5 --layer 1
+layer list
+shot 01-phase
+layer add $TARGET/real-more/ds003427/sub-03/anat/sub-03_part-mag_echo-2_GRE.nii.gz
+truth $TARGET/real-more/ds003427/sub-03/anat/sub-03_part-mag_echo-2_GRE.nii.gz 271 310 16 --layer 2
+
+## AFNI
+open $TARGET/real-more/ffs-afni/ones+orig.HEAD
+status
+expect dims.0 = 4
+value
+layer add $TARGET/real-more/ffs-afni/ones.nii.gz
+truth $TARGET/real-more/ffs-afni/ones.nii.gz 1 2 3 --layer 1

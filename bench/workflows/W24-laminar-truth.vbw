@@ -1,0 +1,58 @@
+# W24 Laminar truth: a phantom whose depth is known. A shell of grey
+# matter 6–12 mm from the centre (a LAYNII rim: 2 inner, 3 grey, 1 outer)
+# and a 4-frame run whose value is 100 + 5·r + 50·t (r: mm from the
+# centre, t: frame). Three equidistant layers lie near r 6–8, 8–10 and
+# 10–12, so each layer's mean in each frame has a known range: layer 1
+# next to the white matter, frames in order, the TR as written.
+title 分层真值 / Laminar truth
+
+## phantom
+synth shell-rim $OUT/rim.nii
+synth shell-bold $OUT/bold.nii
+open $OUT/bold.nii --labels $OUT/rim.nii
+status
+expect frames = 4
+expect tr = 1
+
+## layers
+cortex on
+cortex equidistant
+cortex layers 3
+crosshair -4 -14 6
+depth4d radius 15
+depth4d export $OUT/depth4d.tsv
+read $OUT/depth4d.tsv
+expect rows.len = 4
+# Volume-weighted mean radius of a shell a–b is ¾(b⁴−a⁴)/(b³−a³):
+# 7.10, 9.07, 11.06 mm, so 135.5, 145.4, 155.3 (± 2) in frame 0.
+expect rows.0.layer_1 > 133.5
+expect rows.0.layer_1 < 137.5
+expect rows.0.layer_2 > 143.4
+expect rows.0.layer_2 < 147.4
+expect rows.0.layer_3 > 153.3
+expect rows.0.layer_3 < 157.3
+# frame 3: the same plus 150, at 3 s
+expect rows.3.layer_1 > 283.5
+expect rows.3.layer_1 < 287.5
+expect rows.3.layer_3 > 303.3
+expect rows.3.layer_3 < 307.3
+expect rows.3.onset = 3
+
+## equivolume on a sphere
+# Equal volumes in a shell 6–12 mm: borders at r³ = 216 + 504·k, so 8.96
+# and 10.70 mm, mean radii 7.66, 9.92, 11.35 (138.3, 149.6, 156.8). The
+# Waehnert model takes area as linear across depth (on a sphere it is
+# quadratic), so ± 2.5; layer 1 must move off its equidistant value.
+cortex equivolume
+depth4d export $OUT/depth4d-ev.tsv
+read $OUT/depth4d-ev.tsv
+expect rows.0.layer_1 > 136.5
+expect rows.0.layer_1 < 140.8
+expect rows.0.layer_2 > 147.1
+expect rows.0.layer_2 < 152.1
+expect rows.0.layer_3 > 154.3
+expect rows.0.layer_3 < 159.3
+
+## errors
+fail depth4d radius 7
+fail depth4d export

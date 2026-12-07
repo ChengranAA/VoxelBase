@@ -1,0 +1,42 @@
+# W17 Laminar analysis on FreeSurfer output: cortical depth from ribbon.mgz
+# (3/42 cortex, 2/41 white matter) instead of a rim, a depth profile of the
+# T1 there, and an atlas region copied into a segmentation.
+title FreeSurfer 上的分层 / Layers on FreeSurfer output
+needs $TARGET/real-fs/sub-0001/mri/T1.mgz
+needs $TARGET/real-fs/sub-0001/mri/ribbon.mgz
+
+## layers from ribbon
+copy $TARGET/real-fs/sub-0001/mri/T1.mgz $OUT/mri/T1.mgz
+copy $TARGET/real-fs/sub-0001/mri/ribbon.mgz $OUT/mri/ribbon.mgz
+copy $TARGET/real-fs/sub-0001/mri/aparc+aseg.mgz $OUT/mri/aparc+aseg.mgz
+open $OUT/mri/T1.mgz
+cortex from $OUT/mri/ribbon.mgz
+labels
+expect text ~ Right-Cerebral-Cortex
+expect text !~ CSF boundary
+cortex labels 3 42
+cortex on
+cortex layers 4
+cortex equivolume
+shot 01-ribbon-layers
+crosshair 30 -20 40
+depth
+expect series.0.bins.len = 4
+expect series.0.bins.0.n > 0
+depth export $OUT/depth.csv
+crosshair -30 -20 40
+depth
+crosshair 30 -20 40
+depth --radius 10
+crosshair -30 -20 40
+depth --radius 10
+fail cortex labels 9999
+fail cortex from $OUT/mri/nothing.mgz
+
+## aparc+aseg region
+open $OUT/mri/T1.mgz --labels $OUT/mri/aparc+aseg.mgz
+atlas list
+crosshair 25 -20 -12
+region
+# no atlas covers a native FreeSurfer subject: refused, not silent
+fail region copy-to-seg

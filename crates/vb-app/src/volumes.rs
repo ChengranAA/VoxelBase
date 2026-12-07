@@ -57,6 +57,24 @@ fn hdf5(path: &Path) -> bool {
 }
 
 /// Number of frames (volumes) in a file of any supported format.
+/// A run with fewer frames than its header promises (a PAR whose scan was
+/// stopped early), in one sentence: the frames that are there still open.
+pub fn stopped_early(path: &Path) -> Option<String> {
+    if !matches!(own(path), Some(Own::ParRec)) {
+        return None;
+    }
+    let h = vb_core::parrec::read_header(path).ok()?;
+    let declared = h.declared.filter(|&d| d > h.frames)?;
+    Some(
+        crate::i18n::tr(
+            "头信息写着 {d} 个动态，文件里只有 {n} 个：扫描可能中途停了，打开的是已有的这些。",
+            "The header promises {d} dynamics, the file holds {n}: the scan was likely stopped early; these are what opens.",
+        )
+        .replace("{d}", &declared.to_string())
+        .replace("{n}", &h.frames.to_string()),
+    )
+}
+
 pub fn frames(path: &Path) -> Option<usize> {
     if mgh(path) {
         return vb_core::mgh::read_header(path)
@@ -105,7 +123,8 @@ pub fn numbered(n: usize) -> Vec<String> {
 
 /// Frame `k` of a file of any supported format.
 pub fn read_frame(path: &Path, k: usize) -> Result<Volume<f32>, String> {
-    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let err = |e: &dyn std::fmt::Display| format!("{name}: {e}");
     if mgh(path) {
         return vb_core::mgh::read_frame(path, k as u32).map_err(|e| err(&e));
     }
@@ -126,7 +145,7 @@ pub fn read_frame(path: &Path, k: usize) -> Result<Volume<f32>, String> {
     }
     vb_core::nifti::read_frame(path, k as u64)
         .map(|(_, v)| v)
-        .map_err(|e| err(&e))
+        .map_err(|e| crate::open::unreadable(path, &e))
 }
 
 /// Format name for the 08 FILE page (NIfTI is named elsewhere).

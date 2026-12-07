@@ -108,12 +108,12 @@ pub fn describe(
     let series = entry.and_then(|e| e.dicom.as_ref());
     let issue = entry.and_then(|e| e.issue().cloned());
     let frames = opened.map_or(1, |o| o.2);
-    let class = match (&issue, series.is_some_and(|s| s.mosaic) || frames > 1) {
+    let class = match (&issue, series.is_some_and(|s| s.is_4d()) || frames > 1) {
         (Some(i), _) => i.word,
         (None, true) => "4D",
         (None, false) => "VOLUME",
     };
-    let kind = if frames > 1 || series.is_some_and(|s| s.mosaic) {
+    let kind = if frames > 1 || series.is_some_and(|s| s.is_4d()) {
         crate::i18n::tr("4D 序列", "4D SERIES")
     } else {
         crate::i18n::tr("体积", "VOLUME")

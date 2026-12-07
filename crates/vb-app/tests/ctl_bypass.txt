@@ -15,7 +15,7 @@ voxelbase/dot_preview.rs 2
 voxelbase/drawer.rs 8
 voxelbase/file_menu.rs 15
 voxelbase/folders.rs 9
-voxelbase/fourd.rs 14
+voxelbase/fourd.rs 13
 voxelbase/idle_column.rs 2
 voxelbase/join_ui.rs 6
 voxelbase/layers_ui.rs 17

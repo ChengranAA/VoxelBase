@@ -1,0 +1,51 @@
+# W2 Laminar fMRI on the anatomy: a 7T T1w with its cortical rim, layers
+# from the rim, the T1 map as a quantitative layer, its depth profile and
+# export. Data: OpenNeuro ds001168 sub-01 (CC0) and the automatic rim,
+# both from tools/real-data/fetch_ds001168.sh (target/real-bids).
+title 皮层分层与深度剖面 / Cortical layers and depth
+needs $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz
+needs $TARGET/real-bids/derivatives/autorim/sub-01/ses-1/anat/sub-01_ses-1_desc-rim_dseg.nii.gz
+
+## open
+open $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz --labels $TARGET/real-bids/derivatives/autorim/sub-01/ses-1/anat/sub-01_ses-1_desc-rim_dseg.nii.gz
+status
+expect file ~ sub-01_ses-1_T1w
+labels
+shot 01-rim
+
+## segmentation display
+seg show outline
+shot 02-outline
+seg show filled
+
+## layers
+cortex on
+cortex layers 6
+cortex equivolume
+shot 03-layers
+cortex equidistant
+cortex layers 3
+cortex equivolume
+
+## quantitative layer
+layer add $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1map.nii.gz
+layer list
+expect text ~ T1map
+layer set 1 map hot --opacity 0.4
+layer set 1 threshold 2000
+shot 04-t1map
+
+## depth profile
+crosshair 0 20 30
+depth
+expect series.0.bins.len = 3
+expect series.0.bins.2.n > 0
+depth --radius 5
+depth export $OUT/depth.csv
+shot 05-depth
+
+## errors
+fail cortex layers 0
+fail layer remove 9
+status
+expect file ~ sub-01_ses-1_T1w

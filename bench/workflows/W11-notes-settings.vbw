@@ -1,0 +1,38 @@
+# W11 Notes, commands, quick ring, settings, back home.
+# Data: ds001168 sub-01 (tools/real-data/fetch_ds001168.sh).
+title 记录与设置 / Notes and settings
+needs $DATA/sub-01_ses-1_T1w.nii.gz
+
+## notes
+open $DATA/sub-01_ses-1_T1w.nii.gz
+crosshair 10 10 10
+note add check the motion here
+crosshair 0 0 0
+note add second look
+notes
+expect text ~ second
+note go 1
+note resolve 1
+notes
+shot 01-notes
+
+## commands and ring
+commands
+commands --group Layers
+ring list
+column rail
+shot 02-rail
+column full
+
+## motion
+motion off
+motion light
+motion full
+
+## status and home
+unsaved
+wait
+status
+home
+status
+shot 03-home

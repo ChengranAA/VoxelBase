@@ -1,0 +1,84 @@
+# W14 Ground truth: every number the app shows must be the file's number at
+# the file's scanner position. The runner reads each file with a NIfTI reader
+# of its own (no shared code) and compares. Covers big-endian int16 with a
+# qform (T1w), sform-only (BOLD), qform-only float (denoised), uint16 labels,
+# and a layer on another grid (BOLD on T1w), where the app resamples.
+title 数值与方位真值 / Values and orientation against the file
+needs $DATA/sub-01_ses-1_T1w.nii.gz
+needs $TARGET/real-bids/derivatives/denoise/sub-01/ses-1/anat/sub-01_ses-1_desc-denoised_T1w.nii.gz
+
+## T1w
+open $DATA/sub-01_ses-1_T1w.nii.gz
+status
+truth $DATA/sub-01_ses-1_T1w.nii.gz 120 160 160
+truth $DATA/sub-01_ses-1_T1w.nii.gz 60 200 100
+truth $DATA/sub-01_ses-1_T1w.nii.gz 200 90 250
+truth $DATA/sub-01_ses-1_T1w.nii.gz 0 0 0
+
+## layers on the same grid
+layer add $DATA/sub-01_ses-1_T1map.nii.gz
+truth $DATA/sub-01_ses-1_T1map.nii.gz 120 160 160 --layer 1
+truth $DATA/sub-01_ses-1_T1map.nii.gz 70 220 140 --layer 1
+layer add $TARGET/real-bids/derivatives/autorim/sub-01/ses-1/anat/sub-01_ses-1_desc-rim_dseg.nii.gz
+truth $TARGET/real-bids/derivatives/autorim/sub-01/ses-1/anat/sub-01_ses-1_desc-rim_dseg.nii.gz 120 160 160 --layer 2
+
+## a layer on another grid
+layer add $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz
+truth $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz 100 30 20 --layer 3
+truth $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz 50 10 35 --layer 3
+layer frame 3 150
+truth $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz 50 10 35 --layer 3 --frame 150
+
+## BOLD itself
+open $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz
+status
+expect dims.0 = 200
+value
+expect shown = mean
+frame 1
+value
+expect shown = frame 1
+truth $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz 100 30 20
+truth $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz 199 59 39
+frame 150
+truth $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz 100 30 20 --frame 150
+
+## qform-only float
+open $TARGET/real-bids/derivatives/denoise/sub-01/ses-1/anat/sub-01_ses-1_desc-denoised_T1w.nii.gz
+status
+truth $TARGET/real-bids/derivatives/denoise/sub-01/ses-1/anat/sub-01_ses-1_desc-denoised_T1w.nii.gz 120 160 160
+truth $TARGET/real-bids/derivatives/denoise/sub-01/ses-1/anat/sub-01_ses-1_desc-denoised_T1w.nii.gz 30 290 300
+
+## labels on another grid stay whole numbers
+open $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz
+layer add $TARGET/real-bids/derivatives/autorim/sub-01/ses-1/anat/sub-01_ses-1_desc-rim_dseg.nii.gz
+value -27.617 101.034 47.783
+expect layers.0.value % 1
+value -52.756 116.435 37.799
+expect layers.0.value % 1
+value -54.200 115.297 26.312
+expect layers.0.value % 1
+value -16.635 97.794 28.175
+expect layers.0.value % 1
+value -17.548 128.074 29.333
+expect layers.0.value % 1
+value -37.676 120.097 58.170
+expect layers.0.value % 1
+value -2.290 110.867 59.169
+expect layers.0.value % 1
+value -55.342 129.339 35.136
+expect layers.0.value % 1
+value -45.574 99.712 35.797
+expect layers.0.value % 1
+value 21.613 102.229 45.356
+expect layers.0.value % 1
+value 3.891 109.896 44.171
+expect layers.0.value % 1
+value -53.721 97.384 32.209
+expect layers.0.value % 1
+
+## time courses
+open $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz
+truth-course $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz 100 30 20
+truth-course $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz 37 51 8
+truth-course $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz 0 0 0

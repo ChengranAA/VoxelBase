@@ -39,6 +39,9 @@ struct Slice {
 pub struct Header {
     pub dims: Dims,
     pub frames: usize,
+    /// Dynamics the general information promises ("Max. number of
+    /// dynamics"); more than `frames` when the scan was stopped early.
+    pub declared: Option<usize>,
     pub affine: Affine,
     slices: Vec<Slice>,
     rec: PathBuf,
@@ -50,6 +53,7 @@ fn parse(path: &Path) -> io::Result<Header> {
     // General information: the midslice angulation and off-centre.
     let mut mid_angulation = None;
     let mut mid_offcentre = None;
+    let mut declared = None;
     for line in text.lines() {
         let l = line.trim();
         if let Some(rest) = l.strip_prefix('.') {
@@ -58,6 +62,9 @@ fn parse(path: &Path) -> io::Result<Header> {
                 .split_whitespace()
                 .filter_map(|t| t.parse().ok())
                 .collect();
+            if v.len() == 1 && key.to_ascii_lowercase().contains("number of dynamics") {
+                declared = Some(v[0] as usize);
+            }
             if v.len() == 3 {
                 let key = key.to_ascii_lowercase();
                 if key.contains("angulation midslice") {
@@ -162,6 +169,7 @@ fn parse(path: &Path) -> io::Result<Header> {
     Ok(Header {
         dims,
         frames,
+        declared,
         affine: a,
         slices,
         rec,

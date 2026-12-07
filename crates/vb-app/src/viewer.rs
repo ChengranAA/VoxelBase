@@ -464,6 +464,20 @@ impl Viewer {
         v
     }
 
+    /// Name the labels as an atlas does (opened as a segmentation): its
+    /// names where it has them, a plain "label N" elsewhere (an atlas is
+    /// not a rim, so 1–3 are not CSF / WM / GM). Colours stay.
+    pub fn name_labels_as_atlas(&mut self, names: &BTreeMap<u32, String>) {
+        let present: Vec<(u16, [u8; 3])> = self.seg.table.iter().map(|(id, i)| (id, i.color)).collect();
+        for (id, color) in present {
+            // "标签 N" is the table's own plain name (shown as "Label N" in
+            // English).
+            let name = names.get(&(id as u32)).cloned().unwrap_or_else(|| format!("标签 {id}")); // i18n: data
+            self.seg.table.set_initial(id, vb_seg::LabelInfo::new(name, color));
+        }
+        self.rebuild_palette();
+    }
+
     /// Put back a segmentation kept in memory with its history (board
     /// SaveKeep 02 A: edits stay with their file while another is open).
     /// Refused (and handed back) when the grid differs.

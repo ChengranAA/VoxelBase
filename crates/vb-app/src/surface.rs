@@ -258,6 +258,13 @@ impl Surface {
         }
     }
 
+    /// Every shown label again, out of one-label-alone too (`3d labels all`).
+    pub fn all_labels_3d(&mut self) {
+        self.hidden_3d.clear();
+        let all = self.all_shown();
+        self.set_labels(all);
+    }
+
     /// The set after a change of what is hidden: all shown labels, or the
     /// one label being looked at alone (back to all when it is hidden).
     fn refresh_set(&mut self) {

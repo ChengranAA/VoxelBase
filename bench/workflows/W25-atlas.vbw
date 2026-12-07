@@ -1,0 +1,70 @@
+# W25 Atlases in a group: an MNI atlas (Schaefer 2018, 100 parcels,
+# TemplateFlow) found where the settings say, taken out and put back,
+# reordered, opened as a segmentation, given a name table.
+# Data: tools/real-data/fetch_more.sh.
+title 图谱组 / The atlas group
+needs $TARGET/real-more/atlas/tpl-MNI152NLin2009cAsym_res-02_atlas-Schaefer2018_desc-100Parcels7Networks_dseg.nii.gz
+config atlases.json {"paths": ["$TARGET/real-more/atlas", "$OUT/atlas2"]}
+
+## found
+open $TARGET/real-more/atlas/tpl-MNI152NLin2009cAsym_res-02_atlas-Schaefer2018_desc-100Parcels7Networks_dseg.nii.gz
+status
+expect space = mni
+atlas list
+expect atlases.len = 1
+crosshair -10 -90 0
+value
+expect image = 5
+# found, not yet in the group: no region named
+region
+expect name = null
+
+## in the group
+# a second copy appears in the second folder while the app runs
+copy $TARGET/real-more/atlas/tpl-MNI152NLin2009cAsym_res-02_atlas-Schaefer2018_desc-100Parcels7Networks_dseg.nii.gz $OUT/atlas2/tpl-MNI152NLin2009cAsym_res-02_atlas-Schaefer2018_desc-100Parcels7Networks_dseg.nii.gz
+# no name table beside it: not used, and putting it in says why
+atlas list
+expect atlases.0.state = no-names
+fail atlas put-back 1
+# the person's own names for it: now it is an atlas, in the group
+write $OUT/schaefer-names.txt 5 LH_Vis_5\n6 LH_Vis_6
+atlas names 1 $OUT/schaefer-names.txt
+atlas list
+expect atlases.0.state = atlas
+expect atlases.0.in_use = true
+region
+expect text ~ LH_Vis_5
+fail atlas names 1 $OUT/no-such-file.txt
+fail atlas names 9 $OUT/schaefer-names.txt
+
+## order
+# the copy (in the second folder, found at the rescan the name table
+# caused), named differently: the first atlas in the group names the region
+atlas list
+expect atlases.len = 2
+fail atlas move 2 before 1
+write $OUT/copy-names.txt 5 COPY_Vis_5
+atlas names 2 $OUT/copy-names.txt
+region
+expect text ~ LH_Vis_5
+atlas move 2 before 1
+region
+expect text ~ COPY_Vis_5
+fail atlas move 1 before 9
+
+## out again
+atlas take-out 2
+region
+expect text ~ LH_Vis_5
+atlas put-back 2
+region
+expect text ~ COPY_Vis_5
+fail atlas take-out 9
+
+## as a segmentation
+atlas as-seg 1
+labels
+expect text ~ LH_Vis_5
+expect text !~ CSF
+status
+expect file ~ Schaefer2018

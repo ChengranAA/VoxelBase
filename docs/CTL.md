@@ -3,9 +3,9 @@
 <!-- Generated from crates/vb-app/src/ctl.rs by
      `cargo run -p vb-app --example ctl_doc`; a test compares it. Do not edit. -->
 
-从命令行控制正在用的 VoxelBase（画板 Ctl）。共 281 条命令；● 15 条要人在 App 里点头。
+从命令行控制正在用的 VoxelBase（画板 Ctl）。共 282 条命令；● 15 条要人在 App 里点头。
 
-Control the running VoxelBase from the command line (board Ctl). 281 commands; ● 15 need a person to agree in the app.
+Control the running VoxelBase from the command line (board Ctl). 282 commands; ● 15 need a person to agree in the app.
 
 ## 会话 · Session
 
@@ -259,6 +259,7 @@ Control the running VoxelBase from the command line (board Ctl). 281 commands; �
 | `insta radius MM` | InstaCorr 种子半径 | InstaCorr seed radius |  |
 | `coverage on\|off` | 功能像覆盖 | Functional coverage |  |
 | `segment-mode on\|off` | 画分割模式 | Segmentation mode |  |
+| `depth4d radius 6\|10\|15` | 4D 深度剖面的半径（毫米） | The 4D depth profile's radius (mm) |  |
 | `depth4d export FILE` | 导出 4D 深度剖面 | Export the 4D depth profile |  |
 | `fourd export FILE` | 导出 4D 表 | Export the 4D table |  |
 

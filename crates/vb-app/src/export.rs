@@ -122,6 +122,17 @@ pub fn export(
             tr = m.tr_seconds();
             write(&out, &frames, tr.unwrap_or(1.0), Default::default())?;
         }
+        Some(s) if s.volumes > 1 => {
+            let vols = crate::dicom::split_volumes(s)?;
+            let n = vols.len();
+            let mut frames = Vec::with_capacity(n);
+            for (k, v) in vols.iter().enumerate() {
+                frames.push(crate::dicom::read(v, |_| {})?);
+                progress(0.95 * (k + 1) as f64 / n as f64);
+            }
+            tr = s.tr_ms.map(|t| t as f64 / 1e3);
+            write(&out, &frames, tr.unwrap_or(1.0), Default::default())?;
+        }
         Some(s) => {
             let v = crate::dicom::read(s, |p| progress(0.9 * p))?;
             write(&out, std::slice::from_ref(&v), 1.0, Default::default())?;

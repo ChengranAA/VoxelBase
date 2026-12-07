@@ -1,0 +1,81 @@
+# W23 Other formats. DICOM from dcm_qa_nih (GE: 15 slices × 10 volumes as
+# 150 files, read as a 10-frame run; Siemens: mosaics, phase encoding AP/PA/RL/LR), each checked
+# against dcm2niix's reference NIfTI at the same scanner position. Then
+# nibabel's test files: PAR/REC (plain, varying scale, truncated), MINC 1
+# and 2 (3D, 4D, a bad dimension), AFNI (4D beside its NIfTI twin, +tlrc
+# with scaling, a bad datatype), NIfTI-2, MGH.
+title 其他格式 / Other formats
+needs $TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/Ref/EPI_PE=AP_3.nii
+
+## DICOM GE
+open $TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/In/20180918GE/mr_0004/axial_epi_fmri_interleaved_i_to_s-00001.dcm
+status
+expect dims.2 = 15
+frame 1
+truth "$TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/Ref/DCM2NIIX_regression_test_4.nii" 32 32 7
+truth "$TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/Ref/DCM2NIIX_regression_test_4.nii" 5 60 0
+truth "$TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/Ref/DCM2NIIX_regression_test_4.nii" 40 20 14
+frame 10
+truth "$TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/Ref/DCM2NIIX_regression_test_4.nii" 32 32 7 --frame 10
+header
+expect text !~ PatientName
+shot 01-ge
+
+## DICOM Siemens mosaic
+open $TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/In/20180918Si/mr_0003
+status
+frame 1
+truth "$TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/Ref/EPI_PE=AP_3.nii" 36 36 2
+truth "$TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/Ref/EPI_PE=AP_3.nii" 10 60 4
+open $TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/In/20180918Si/mr_0006
+frame 2
+truth "$TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/Ref/EPI_PE=LR_6.nii" 36 36 2 --frame 2
+truth "$TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/Ref/EPI_PE=LR_6.nii" 60 12 0 --frame 2
+shot 02-siemens
+
+## PAR/REC
+open $TARGET/real-more/nibabel/phantom_EPI_asc_CLEAR_2_1.PAR
+status
+value
+open $TARGET/real-more/nibabel/phantom_varscale.PAR
+status
+# declares 4 dynamics, holds 3: the 3 that are there, no fourth, and says so
+warn open $TARGET/real-more/nibabel/phantom_truncated.PAR
+expect warning ~ 4
+frame 3
+fail frame 4
+
+## MINC
+# MINC 2 is HDF5: recognised, refused with a sentence (not readable yet)
+fail open $TARGET/real-more/nibabel/small.mnc
+fail open $TARGET/real-more/nibabel/minc2_4d.mnc
+open $TARGET/real-more/nibabel/minc1_4d.mnc
+status
+open $TARGET/real-more/nibabel/minc1_1_scale.mnc
+status
+fail open $TARGET/real-more/nibabel/minc2_baddim.mnc
+
+## AFNI
+open $TARGET/real-more/nibabel/example4d+orig.HEAD
+status
+layer add $TARGET/real-more/nibabel/example4d.nii.gz
+truth $TARGET/real-more/nibabel/example4d.nii.gz 50 60 10 --layer 1
+truth $TARGET/real-more/nibabel/example4d.nii.gz 20 30 5 --layer 1
+open $TARGET/real-more/nibabel/scaled+tlrc.HEAD
+status
+value
+fail open $TARGET/real-more/nibabel/bad_datatype+orig.HEAD
+
+## NIfTI-2 and MGH
+open $TARGET/real-more/nibabel/example_nifti2.nii.gz
+status
+value
+open $TARGET/real-more/nibabel/test.mgz
+status
+frame 1
+truth $TARGET/real-more/nibabel/test.mgz 1 1 1
+
+## other GE runs
+open $TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/In/20180918GE/mr_0007/
+frame 5
+truth "$TARGET/real-more/dcm_qa_nih/dcm_qa_nih-master/Ref/DCM2NIIX_regression_test_7.nii" 20 40 3 --frame 5

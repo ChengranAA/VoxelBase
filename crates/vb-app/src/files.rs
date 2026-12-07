@@ -1061,7 +1061,7 @@ impl Workspace {
                     session: String::new(),
                     group,
                     bytes: series.bytes,
-                    class: if series.mosaic {
+                    class: if series.is_4d() {
                         Class::Series4d
                     } else {
                         Class::Volume
@@ -2314,7 +2314,7 @@ mod tests {
                 },
             );
         }
-        // Two volumes at the same positions.
+        // Two volumes at the same positions: a 4D run stored slice by slice.
         for i in 0..4 {
             write(
                 &root.join(format!("dup_{i}.dcm")),
@@ -2377,7 +2377,9 @@ mod tests {
                 .map(|i| i.word)
         };
         assert_eq!(issue("1 localizer"), Some("MIXED PLANES"));
-        assert_eq!(issue("7 two_volumes"), Some("OVERLAPPING"));
+        assert_eq!(issue("7 two_volumes"), None);
+        let run = ws.images.iter().find(|e| e.name.stem == "7 two_volumes").unwrap();
+        assert_eq!(run.dicom.as_ref().unwrap().volumes, 2);
         assert_eq!(issue("9 screenshot"), Some("UNSUPPORTED"));
         assert_eq!(issue("2 t1_mprage_sag"), None);
         assert_eq!(issue("5 gre_me · E2"), None);

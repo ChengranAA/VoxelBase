@@ -1,0 +1,55 @@
+# W16 Export and save round trips: what leaves the app must hold the same
+# numbers at the same places. FreeSurfer MGZ is checked against the runner's
+# own MGH reader, then exported to NIfTI and the export checked against the
+# file the app still shows. A painted segmentation is saved and read back.
+title 导出与保存往返 / Export and save round trips
+needs $TARGET/real-fs/sub-0001/mri/T1.mgz
+needs $TARGET/real-fs/sub-0001/mri/aparc+aseg.mgz
+needs $DATA/sub-01_ses-1_T1w.nii.gz
+
+## MGZ as read
+copy $TARGET/real-fs/sub-0001/mri/T1.mgz $OUT/fs/mri/T1.mgz
+copy $TARGET/real-fs/sub-0001/mri/aparc+aseg.mgz $OUT/fs/mri/aparc+aseg.mgz
+open $OUT/fs/mri/T1.mgz
+status
+truth $OUT/fs/mri/T1.mgz 128 128 128
+truth $OUT/fs/mri/T1.mgz 90 140 170
+truth $OUT/fs/mri/T1.mgz 160 100 60
+layer add $OUT/fs/mri/aparc+aseg.mgz
+truth $OUT/fs/mri/aparc+aseg.mgz 100 120 128 --layer 1
+truth $OUT/fs/mri/aparc+aseg.mgz 150 110 140 --layer 1
+
+## export to NIfTI
+export nifti
+truth $OUT/fs/mri/T1.nii.gz 128 128 128
+truth $OUT/fs/mri/T1.nii.gz 90 140 170
+truth $OUT/fs/mri/T1.nii.gz 160 100 60
+export nifti
+truth $OUT/fs/mri/T1_export.nii.gz 90 140 170
+
+## save a painted segmentation
+copy $DATA/sub-01_ses-1_T1w.nii.gz $OUT/T1w.nii.gz
+open $OUT/T1w.nii.gz
+label new probe
+expect label > 0
+crosshair 120 160 160 --voxel
+tool brush
+brush size 1
+stroke 120 160 160 --voxel
+save as probe-seg
+status
+expect unsaved = false
+layer add $OUT/probe-seg.nii.gz
+truth $OUT/probe-seg.nii.gz 120 160 160 --layer 1
+expect layers.0.value > 0
+
+## unsaved edits are not dropped
+stroke 121 160 160 --voxel
+unsaved
+expect unsaved = true
+open $DATA/sub-01_ses-1_task-rest_acq-prefrontal_bold.nii.gz
+status
+shot 01-open-with-unsaved
+open $OUT/T1w.nii.gz
+unsaved
+expect unsaved = true

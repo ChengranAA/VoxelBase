@@ -420,6 +420,12 @@ pub fn parse_stops(text: &str) -> Result<Vec<[u8; 3]>, String> {
     if hexes.len() >= 2 {
         return Ok(hexes);
     }
+    // Bare hex, one colour a word (as `map new` takes them): only when
+    // every word is six hex digits, so rows of numbers are not misread.
+    let words: Vec<&str> = t.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()).collect();
+    if words.len() >= 2 && words.iter().all(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_hexdigit())) {
+        return Ok(words.iter().filter_map(|w| u32::from_str_radix(w, 16).ok().map(hex)).collect());
+    }
     // JSON: [[r,g,b], …] or {"stops": [...]}.
     if t.starts_with('[') || t.starts_with('{') {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(t) {
@@ -517,6 +523,8 @@ mod tests {
         let json = r#"{"stops": [[10, 20, 30], [200, 100, 50]]}"#;
         assert_eq!(parse_stops(json).unwrap(), vec![[10, 20, 30], [200, 100, 50]]);
         assert!(parse_stops("hello").is_err());
+        // Bare hex, as `map new` takes it.
+        assert_eq!(parse_stops("000000\n2040ff\nffffff").unwrap(), vec![[0; 3], [0x20, 0x40, 0xff], [255; 3]]);
         // A long LUT keeps at most MAX_STOPS.
         let long: String = (0..256).map(|i| format!("{i} {i} {i}\n")).collect();
         assert_eq!(resample(&parse_stops(&long).unwrap(), MAX_STOPS).len(), MAX_STOPS);

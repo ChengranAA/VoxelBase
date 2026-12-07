@@ -1,0 +1,95 @@
+# W4 Segmentation editing: a copy of the automatic rim on the 7T T1w,
+# every drawing tool, undo / redo, labels and their table, save.
+# Data: ds001168 sub-01 and its automatic rim (tools/real-data/fetch_ds001168.sh).
+title 分割编辑 / Segmentation editing
+needs $TARGET/real-data/rim_auto.nii.gz
+needs $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz
+
+## open
+copy $TARGET/real-data/rim_auto.nii.gz $OUT/rim.nii.gz
+copy $TARGET/real-bids/sub-01/ses-1/anat/sub-01_ses-1_T1w.nii.gz $OUT/T1w.nii.gz
+open $OUT/T1w.nii.gz --labels $OUT/rim.nii.gz
+labels
+expect labels.2.id = 3
+crosshair 0 20 30
+shot 01-open
+
+## brush
+label new lesion --color ff8800
+labels
+expect text ~ lesion
+label set 4
+tool brush
+brush size 3
+brush 2d
+stroke 0 20 30 6 20 30 12 20 30
+unsaved
+expect unsaved = true
+undo
+redo
+brush 3d
+stroke 0 10 30 0 4 30
+shot 02-brush
+
+## line, erase, protect, range
+line -10 20 30 -10 30 30
+erase on
+stroke 0 20 30 3 20 30
+erase off
+protect on
+stroke -6 24 30 -2 24 30
+protect off
+brush range 200 3000
+stroke 4 24 30 8 24 30
+brush range off
+shot 03-tools
+
+## lasso, fill, grow, pick, merge
+tool lasso
+lasso 10 30 30 20 30 30 20 40 30 10 40 30
+tool fill
+fill 15 35 30
+grow 15 35 30 --steps 1
+shrink 15 35 30 --steps 1
+pick 0 20 30
+merge 15 35 30
+tool adaptive
+stroke 20 20 30 24 20 30
+tool geodesic
+stroke 20 26 30 24 26 30
+shot 04-lasso
+
+## interpolate
+label set 4
+tool brush
+stroke 0 0 20 4 0 20
+stroke 0 0 26 4 0 26
+interpolate
+shot 05-interpolate
+
+## label table
+label rename 4 spot
+label color 4 33aaff
+labeltable export $OUT/labels.txt
+label remove 4
+labeltable import $OUT/labels.txt
+labels
+expect text ~ spot
+seg show outline
+seg show hidden
+seg show filled
+
+## save
+save
+unsaved
+save as rim_v2
+fail save as rim
+status
+expect unsaved = false
+undo
+replace-all
+tool navigate
+
+## errors
+fail brush size -1
+fail fill 9999 9999 9999

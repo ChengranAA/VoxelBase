@@ -236,7 +236,11 @@ impl Viewer {
     /// The 3D view is on and not drawn yet: its surfaces are being built,
     /// or no frame has come out (command-line answers wait for it).
     pub fn settling_3d(&self) -> bool {
-        self.surface.shown && (self.surface.vol.building() || self.surface.last.borrow().is_none())
+        self.surface.shown
+            && (self.surface.vol.building()
+                || self.surface.last.borrow().is_none()
+                // The image chosen as the source, its grid not begun yet.
+                || (self.draw_3d() != Draw::Seg && !self.mesh_only && self.surface.vol.grid().is_none()))
     }
 
     /// What the 3D view draws now.

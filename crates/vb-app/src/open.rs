@@ -50,16 +50,22 @@ pub fn open_entry(
     if crate::volumes::is_other_volume(path) && crate::volumes::frames(path).is_some_and(|n| n > 1)
     {
         let run = crate::series::Series::open_volumes(path, cache, progress)?;
-        let mut opened = series_document(run, labels, &mut Vec::new());
+        let mut warnings: Vec<String> = crate::volumes::stopped_early(path).into_iter().collect();
+        let mut opened = series_document(run, labels, &mut warnings);
         opened.image = Some(path.to_path_buf());
         return Ok(opened);
     }
-    // A Siemens mosaic run is 4D: it goes to the timeline like a 4D NIfTI.
+    // A DICOM run (Siemens mosaic, or slices repeating at each position) is
+    // 4D: it goes to the timeline like a 4D NIfTI.
     if let Some(series) = entry
         .and_then(|e| e.dicom.as_ref())
-        .filter(|s| s.mosaic && s.issue.is_none())
+        .filter(|s| s.is_4d() && s.issue.is_none())
     {
-        let run = crate::series::Series::open_mosaic(series, cache, progress)?;
+        let run = if series.mosaic {
+            crate::series::Series::open_mosaic(series, cache, progress)?
+        } else {
+            crate::series::Series::open_dicom_volumes(series, cache, progress)?
+        };
         let mut opened = series_document(run, labels, &mut Vec::new());
         opened.image = entry.map(|e| e.path.clone());
         return Ok(opened);
@@ -96,7 +102,7 @@ pub fn open_entry(
             );
         }
         let mut used = None;
-        let segmentation = labels.and_then(|p| match vb_core::nifti::read_labels(p) {
+        let segmentation = labels.and_then(|p| match read_labels(p) {
             Ok(label) => match fits(&label, image.dims, &image.affine) {
                 Ok(()) => {
                     used = Some(p.to_path_buf());
@@ -108,7 +114,7 @@ pub fn open_entry(
                 }
             },
             Err(e) => {
-                warnings.push(unreadable(p, &e));
+                warnings.push(e);
                 None
             }
         });
@@ -202,7 +208,7 @@ pub fn open(
     let mut used = None;
     let lab = match labels {
         // The same check as picking one in LAYERS (issue #13).
-        Some(p) => match vb_core::nifti::read_labels(p) {
+        Some(p) => match read_labels(p) {
             Ok(l) => match fits(&l, dims, &affine) {
                 Ok(()) => {
                     used = Some(p.to_path_buf());
@@ -214,7 +220,7 @@ pub fn open(
                 }
             },
             Err(e) => {
-                warnings.push(unreadable(p, &e));
+                warnings.push(e);
                 None
             }
         },
@@ -240,10 +246,32 @@ pub fn open(
 fn load_label_table(viewer: &mut Viewer, used: Option<&Path>, warnings: &mut Vec<String>) {
     if let Some(p) = used {
         let table = crate::label_table_path(p);
-        if table.exists()
-            && let Err(e) = viewer.load_initial_label_table(&table)
-        {
-            warnings.push(e.to_string());
+        if table.exists() {
+            if let Err(e) = viewer.load_initial_label_table(&table) {
+                warnings.push(e.to_string());
+            }
+        } else if let Some(names) = crate::atlas::freesurfer_names(p) {
+            // aseg / aparc+aseg / wmparc with no table beside them: the
+            // names FreeSurfer gives those ids, for the ids in the volume.
+            let present = viewer.seg.labels.present();
+            // The rim's default names (1 CSF boundary, 2 WM boundary,
+            // 3 grey matter) mean nothing here.
+            for id in 1..=3u16 {
+                viewer.seg.table.clear_initial(id);
+            }
+            let text: String = names
+                .iter()
+                .filter(|(id, _)| u16::try_from(**id).is_ok_and(|i| present.contains(&i)))
+                .map(|(id, name)| {
+                    let [r, g, b] = vb_seg::table::auto_color(*id as u16);
+                    format!("{id} {name} {r} {g} {b} 0\n")
+                })
+                .collect();
+            if !text.is_empty()
+                && let Err(e) = viewer.load_initial_label_text(&text)
+            {
+                warnings.push(e);
+            }
         }
     }
 }
@@ -253,7 +281,7 @@ fn load_label_table(viewer: &mut Viewer, used: Option<&Path>, warnings: &mut Vec
 /// without moving the view). Its label table comes along when there is one.
 pub fn load_labels_into(viewer: &mut Viewer, path: &Path) -> Result<Vec<String>, String> {
     let labels =
-        vb_core::nifti::read_labels(path).map_err(|e| unreadable(path, &e))?;
+        read_labels(path)?;
     fits(&labels, viewer.image.dims(), &viewer.image.affine())?;
     viewer.replace_labels(Some(labels))?;
     let mut warnings = Vec::new();
@@ -265,7 +293,7 @@ pub fn load_labels_into(viewer: &mut Viewer, path: &Path) -> Result<Vec<String>,
 /// `path` replaces the one shown as one shared op, with its table.
 pub fn swap_labels_shared(viewer: &mut Viewer, path: &Path) -> Result<usize, String> {
     let labels =
-        vb_core::nifti::read_labels(path).map_err(|e| unreadable(path, &e))?;
+        read_labels(path)?;
     fits(&labels, viewer.image.dims(), &viewer.image.affine())?;
     let table = std::fs::read_to_string(crate::label_table_path(path)).ok();
     viewer.swap_labels_shared(&labels, table.as_deref())
@@ -376,7 +404,7 @@ fn labels_for(
     warnings: &mut Vec<String>,
 ) -> (Option<vb_core::Volume<u16>>, Option<PathBuf>) {
     let Some(p) = labels else { return (None, None) };
-    match vb_core::nifti::read_labels(p) {
+    match read_labels(p) {
         Ok(l) => match fits(&l, dims, affine) {
             Ok(()) => (Some(l), Some(p.to_path_buf())),
             Err(e) => {
@@ -385,7 +413,7 @@ fn labels_for(
             }
         },
         Err(e) => {
-            warnings.push(unreadable(p, &e));
+            warnings.push(e);
             (None, None)
         }
     }
@@ -436,6 +464,18 @@ fn series_document(
 /// warning says which file, and the app says what is shown instead).
 /// A file that could not be read, in a short sentence with its name only
 /// (never the whole path or the system's own words, §7.58).
+/// A segmentation from any format an image opens from (NIfTI, and
+/// FreeSurfer MGH / MGZ, MINC, …: aparc+aseg.mgz as it comes), rounded to
+/// label ids.
+pub fn read_labels(p: &Path) -> Result<vb_core::Volume<u16>, String> {
+    if !crate::volumes::is_other_volume(p) {
+        return vb_core::nifti::read_labels(p).map_err(|e| unreadable(p, &e));
+    }
+    let v = crate::volumes::read_frame(p, 0)?;
+    let data = v.data.iter().map(|&x| x.round().clamp(0.0, u16::MAX as f32) as u16).collect();
+    Ok(vb_core::Volume { dims: v.dims, affine: v.affine, data })
+}
+
 pub fn unreadable(p: &Path, e: &vb_core::nifti::NiftiError) -> String {
     use crate::i18n::tr;
     use vb_core::nifti::NiftiError as E;

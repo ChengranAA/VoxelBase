@@ -59,6 +59,13 @@ impl Fade {
 }
 
 impl VoxelBase {
+    /// Nothing to name: the empty stand-in behind the start screen, a
+    /// folder with no image yet, an image still loading. Not meshes alone,
+    /// not the phantom.
+    pub(crate) fn no_image(&self) -> bool {
+        self.image_path.is_none() && !self.phantom && !self.viewer.mesh_only
+    }
+
     /// No image yet, the folder open and nothing loading.
     pub(crate) fn idle(&self) -> bool {
         self.start && self.nav.ws.is_some() && self.nav.opening.is_none()

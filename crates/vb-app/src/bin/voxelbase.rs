@@ -478,6 +478,9 @@ struct VoxelBase {
     /// File name and geometry for the header.
     title: String,
     geometry: String,
+    /// The synthetic phantom is what is open (`--phantom`, tests only):
+    /// the one time the header may name it.
+    phantom: bool,
     /// (undo, redo) depth at the last save: anything else is unsaved.
     saved_at: (usize, usize),
     saved_tip: Option<vb_app::OpId>,
@@ -4600,7 +4603,7 @@ impl VoxelBase {
         }
         let n = parts.len();
         // No image yet: no grid to describe.
-        let mut grid = if self.idle() {
+        let mut grid = if self.idle() || self.no_image() {
             String::new()
         } else {
             self.geometry.clone()
@@ -8741,13 +8744,19 @@ impl VoxelBase {
                     .file_name()
                     .map_or_else(|| ws.title(), |n| n.to_string_lossy().to_string()),
             );
+        } else if self.no_image() {
+            // Nothing open yet (an image on its way, or none): the folder
+            // and what is loading, never the phantom's name.
+            if let Some(ws) = &self.nav.ws {
+                parts.push(ws.root.file_name().map_or_else(|| ws.title(), |n| n.to_string_lossy().to_string()));
+            }
+            if let Some(name) = self.nav.opening.as_ref().and_then(|o| o.path.file_name()) {
+                parts.push(name.to_string_lossy().to_string());
+            }
+        } else if self.image_path.is_none() {
+            parts.push(self.tr("合成 MP2RAGE 体模", "Synthetic MP2RAGE phantom").into());
         } else {
-            parts.push(if self.image_path.is_none() {
-                self.tr("合成 MP2RAGE 体模", "Synthetic MP2RAGE phantom")
-                    .into()
-            } else {
-                self.title.clone()
-            });
+            parts.push(self.title.clone());
         }
         parts
     }
@@ -9596,7 +9605,7 @@ fn main() -> ExitCode {
         };
     }
 
-    let (title, geometry) = nav::describe(&viewer, image_path.as_deref());
+    let (title, geometry) = nav::describe(&viewer, image_path.as_deref(), args.phantom);
     let (w, h) = args.size;
     let save_override = None;
     let initial_save = args.save.clone();
@@ -9691,6 +9700,7 @@ fn main() -> ExitCode {
                             save_path: PathBuf::new(),
                             title,
                             geometry,
+                            phantom: args.phantom && image_path.is_none(),
                             toast: None,
                             renaming: None,
                             composing: None,
