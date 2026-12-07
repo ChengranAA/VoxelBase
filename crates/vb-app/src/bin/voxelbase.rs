@@ -8778,7 +8778,9 @@ impl VoxelBase {
                     .map_or_else(|| ws.title(), |n| n.to_string_lossy().to_string()),
             );
             if ws.is_bids() {
-                parts.push(format!("sub-{}", e.subject));
+                if !e.subject.is_empty() {
+                    parts.push(format!("sub-{}", e.subject));
+                }
                 if !e.session.is_empty() {
                     parts.push(format!("ses-{}", e.session));
                 }

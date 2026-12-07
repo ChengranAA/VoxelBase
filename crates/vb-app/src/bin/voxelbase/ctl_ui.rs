@@ -319,8 +319,10 @@ impl VoxelBase {
         // and drawer pages computed off the window thread (CARPET).
         let header = motion::Motion::playing(&self.motion.arrive).is_some() || self.motion.leaving().is_some();
         let drawer = self.fourd.as_ref().is_some_and(|f| f.drawer.working());
-        // The surface gliding along the SURFACE strip (`3d fs …`).
-        let glide = self.viewer.surface_gliding();
+        // The surface gliding along the SURFACE strip (`3d fs …`), or the
+        // panes gliding to a new layout (`layout`, `3d on`): a shot taken
+        // meanwhile caught a pane floating over the others.
+        let glide = self.viewer.surface_gliding() || self.swap_gliding();
         // Every subject side by side: cells still reading their images.
         let grid = self.viewer.subjects_shown().is_some_and(|s| s.busy());
         // Atlases being looked for or read (`atlas put-back`, a name table):

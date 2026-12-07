@@ -375,6 +375,22 @@ pub struct Segmentation {
     pub score: u32,
 }
 
+/// A BIDS entity (`sub`, `ses`) from the file name, else from a
+/// `sub-01/` (`ses-…/`) folder on its path: pipelines such as ffs write
+/// `derivatives/<pipeline>/sub-01/stage10.final….nii.gz`.
+fn bids_entity(name: &Name, rel: &Path, key: &str) -> String {
+    if let Some(v) = name.get(key) {
+        return v.to_string();
+    }
+    let prefix = format!("{key}-");
+    rel.parent()
+        .into_iter()
+        .flat_map(Path::components)
+        .filter_map(|c| c.as_os_str().to_str()?.strip_prefix(&prefix).map(str::to_string))
+        .find(|v| !v.is_empty() && v.chars().all(|ch| ch.is_ascii_alphanumeric()))
+        .unwrap_or_default()
+}
+
 /// One image in the workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -635,12 +651,12 @@ impl Workspace {
                     .unwrap_or_default();
                 images.push(Entry {
                     subject: if bids {
-                        name.get("sub").unwrap_or("").to_string()
+                        bids_entity(&name, &rel, "sub")
                     } else {
                         String::new()
                     },
                     session: if bids {
-                        name.get("ses").unwrap_or("").to_string()
+                        bids_entity(&name, &rel, "ses")
                     } else {
                         String::new()
                     },
@@ -698,12 +714,12 @@ impl Workspace {
                     .unwrap_or_default();
                 images.push(Entry {
                     subject: if bids {
-                        name.get("sub").unwrap_or("").to_string()
+                        bids_entity(&name, &rel, "sub")
                     } else {
                         String::new()
                     },
                     session: if bids {
-                        name.get("ses").unwrap_or("").to_string()
+                        bids_entity(&name, &rel, "ses")
                     } else {
                         String::new()
                     },
@@ -766,8 +782,8 @@ impl Workspace {
                             .unwrap_or_default();
                         let class = nifti_class(&path, &name, true);
                         images.push(Entry {
-                            subject: name.get("sub").unwrap_or("").to_string(),
-                            session: name.get("ses").unwrap_or("").to_string(),
+                            subject: bids_entity(&name, &rel, "sub"),
+                            session: bids_entity(&name, &rel, "ses"),
                             group: dt,
                             path,
                             rel,
@@ -1924,6 +1940,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
     use super::*;
+
+    #[test]
+    fn a_pipelines_subject_comes_from_its_folder() {
+        let n = Name::parse("stage10.final.ses-test.task-x.nii.gz").unwrap();
+        let rel = Path::new("derivatives/voxelbase-ffs/sub-01/stage10.final.ses-test.task-x.nii.gz");
+        assert_eq!(bids_entity(&n, rel, "sub"), "01");
+        // ffs writes sessions into dotted names, not as entities: none here.
+        assert_eq!(bids_entity(&n, rel, "ses"), "");
+        let own = Name::parse("sub-02_T1w.nii.gz").unwrap();
+        assert_eq!(bids_entity(&own, rel, "sub"), "02");
+        let loose = Name::parse("mean.nii.gz").unwrap();
+        assert_eq!(bids_entity(&loose, Path::new("derivatives/x/mean.nii.gz"), "sub"), "");
+    }
 
     fn touch(p: &Path) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
