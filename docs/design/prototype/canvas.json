@@ -1094,6 +1094,27 @@
       "w": 1440,
       "h": 6850,
       "title": "Ctl · 从命令行控制正在用的 App：00 例子；01 开关（A 默认关、工作区菜单开）；02 全部命令 274 条 16 组（⌘K 100 条用 do 代号，● 15 条要人点头）；02′ 不漏（G1 一张动作表、G2 编译器查、G3 UI lint 查）；03 输出（A 文本 + --json）；04 改东西（A 直接做、进撤销、只存自己的位置）；05 看得见（A 标题栏点阵记号）；06 App 没开（A 报错）；07 R1–R9；08 六个决定用户 2026-12-06 确认都按 A"
+    },
+    "RoiTable.dc.html": {
+      "x": 90000,
+      "y": 18560,
+      "w": 1440,
+      "h": 3000,
+      "title": "RoiTable · 按标签的 ROI 表：00 今天只有体积；01 放在哪（A 检查栏 ROI 页、一个来源）；02 算哪些数（A 页上均值，导出加标准差 / 中位数 / 有效体素）；03 网格不同（A 最近邻）；04 导出；待确认"
+    },
+    "ClusterJoin.dc.html": {
+      "x": 91600,
+      "y": 18560,
+      "w": 1440,
+      "h": 2500,
+      "title": "ClusterJoin · 团怎么连：00 6 / 26 邻接差在哪；01 默认（A 26，同 FSL）；02 能不能换（A 说明里的邻接数可点）；待确认"
+    },
+    "TsnrStart.dc.html": {
+      "x": 93200,
+      "y": 18560,
+      "w": 1440,
+      "h": 2700,
+      "title": "TsnrStart · tSNR 和开头不稳定的帧：00 今天（示意）；01 去不去掉（A 自动找开头连续亮帧，侧车优先）；02 怎么让人知道（A 键名后 −3、时间轴变暗、点一下算进去）；待确认"
     }
   },
   "createdOnFiles": {
@@ -1359,7 +1380,10 @@
     "I3DParc.dc.html",
     "AtlasBack.dc.html",
     "WhiteBg.dc.html",
-    "Ctl.dc.html"
+    "Ctl.dc.html",
+    "RoiTable.dc.html",
+    "ClusterJoin.dc.html",
+    "TsnrStart.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

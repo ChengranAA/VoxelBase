@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ClusterJoin</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.grid{display:grid;grid-template-columns:repeat(6,22px);grid-template-rows:repeat(6,22px);gap:2px}
+.grid i{display:block;border-radius:3px;background:rgba(255,255,255,.05)}
+.grid i.a{background:#E8743B}
+.grid i.b{background:#4C9BE8}
+.t{width:100%;border-collapse:collapse;font-family:'Geist Mono',monospace;font-size:11px;color:#D6D8D8}
+.t th{font-weight:400;font-size:9px;letter-spacing:.08em;color:#6E7070;text-align:left;padding:0 6px 6px}
+.t td{padding:5px 6px;border-top:1px solid rgba(255,255,255,.05)}
+</style>
+</helmet>
+<div style="width:1440px;min-height:2500px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">CLUSTERJOIN · 团怎么连</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">同一张图，在这里和在 FSL 里团的个数不一样</h1>
+  <p class="note" style="max-width:920px;font-size:13px">阈上的体素要先“连”成团。只认共面的邻居（6 邻接），还是共边（18）、共角（26）也算，团的个数和大小就不同。我们今天用 6；FSL 的 cluster 默认 26，SPM 用 18。研究者拿这里的表和论文、和 FSL 的输出对照时会对不上。7.79 起 CLUSTER 页已经写明“只按面相连（6 邻接）”，但没有改。</p>
+</header>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">00 · 差在哪（一层切片，同一组阈上体素）</span>
+  <div style="display:flex;gap:40px;align-items:flex-start">
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="grid">
+        <i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i class="a"></i><i class="a"></i><i></i><i></i><i></i>
+        <i></i><i class="a"></i><i class="a"></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i class="b"></i><i class="b"></i><i></i>
+        <i></i><i></i><i></i><i class="b"></i><i class="b"></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <span class="cap">6 邻接：只碰到角 → 两个团</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="grid">
+        <i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i class="a"></i><i class="a"></i><i></i><i></i><i></i>
+        <i></i><i class="a"></i><i class="a"></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i class="a"></i><i class="a"></i><i></i>
+        <i></i><i></i><i></i><i class="a"></i><i class="a"></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <span class="cap">26 邻接：角也算 → 一个团</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;max-width:520px">
+      <p class="note">平滑过的统计图，团大多是实心的，三种连法差别不大；差别出在<b>细长、斜着走的团</b>（沿皮层的激活、白质束），和<b>阈值刚好卡在边上</b>的时候。这时 6 邻接会把一个团切成几块，最大团变小，按团大小校正（cluster extent）的结果也跟着变。</p>
+      <p class="note">合成 t 图（W19）上：6 邻接 19 个团；同样的图 26 邻接会少几个、大几个（实现时在表上量出准确的数）。</p>
+    </div>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">01 · 默认用哪种</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">默认和 FSL 一样，用 26</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">26 邻接（FSL cluster 的默认）</b>
+    <p class="note">BIDS 数据、fMRIPrep + FSL 的流程最常见，研究者对照最多的是 FSL 的表。斜着连的体素在视觉上本来就是一块，26 和眼睛看到的一致。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">18 邻接（SPM）</b>
+    <p class="note">SPM 用户对得上。介于两者之间。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">保持 6，只写明（今天）</b>
+    <p class="note">最保守，团最“干净”，不会把两个只碰角的激活连在一起；但和主流软件都对不上，每次都要解释。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">02 · 能不能换</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">表下面那句说明里，邻接数可以点</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">说明里的 “26 邻接” 可点，6 / 18 / 26 轮换</b>
+    <p class="note">不多一行。说明本来就写着连法，点一下换，团表立刻重算；悬停写“共面 6 · 共边 18 · 共角 26（FSL 26，SPM 18）”。随图层记进 laid.json，导出的 JSON 跟着写。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">表上方一行 JOIN 6 · 18 · 26</b>
+    <p class="note">一眼看得见能换，但多了一行控件，绝大多数人不会动它。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">只有命令能换</b>
+    <p class="note"><b>layer set N join 26</b>。界面上看不到能换，审稿人问起时研究者不知道去哪改。</p>
+  </div>
+</section>
+
+<section style="display:flex;gap:28px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px;width:360px">
+    <span class="cap">A · CLUSTER 页底部</span>
+    <div class="card" style="gap:10px;padding:14px">
+      <span class="cap" style="color:#D6D8D8">CLUSTER</span>
+      <table class="t">
+        <tr><th>#</th><th>VOX</th><th>PEAK</th><th>XYZ</th></tr>
+        <tr><td>1</td><td>5021</td><td>-5.0</td><td>19 17 -6</td></tr>
+        <tr><td>2</td><td>4966</td><td>+4.9</td><td>19 8 -2</td></tr>
+        <tr><td>3</td><td>4764</td><td>+4.9</td><td>19 6 -8</td></tr>
+      </table>
+      <p class="note" style="font-size:11px;color:#6E7070">按 <span style="color:#F4F4F4;border-bottom:1px solid rgba(244,244,244,.5)">26 邻接</span> 相连，正负分开；一个体素 1 mm³。随阈值重算，点一行跳到峰值。</p>
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;flex:1">
+    <span class="cap">细节</span>
+    <p class="note">可点的只有 “26 邻接” 几个字，下划线和 WhiteBg 的 ≥ / ≤ 同一种样子：平时就是说明的一部分，不像按钮。</p>
+    <p class="note">网格上的团（SurfStats）不受影响：那里本来就沿网格的边相连。</p>
+    <p class="note"><b>clusters</b> 命令的末行和导出的 JSON（Connectivity）写当前的连法；ctl 加 <b>layer set N join 6|18|26</b>。</p>
+    <p class="note">改默认后，已经保存过的 laid.json 没写连法的，按新默认 26 读（之前的表本来就没人存下来对照）。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<section style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">03 · 两个决定</span>
+  <p class="note" style="font-size:13px"><b>1</b>　默认：A 26（FSL）· B 18（SPM）· C 保持 6</p>
+  <p class="note" style="font-size:13px"><b>2</b>　能不能换：A 说明里的邻接数可点 · B 表上一行 JOIN · C 只有命令</p>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2500}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

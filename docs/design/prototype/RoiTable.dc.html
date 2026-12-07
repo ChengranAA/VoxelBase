@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>RoiTable</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.t{width:100%;border-collapse:collapse;font-family:'Geist Mono',monospace;font-size:11px;color:#D6D8D8}
+.t th{font-weight:400;font-size:9px;letter-spacing:.08em;color:#6E7070;text-align:left;padding:0 6px 6px}
+.t td{padding:5px 6px;border-top:1px solid rgba(255,255,255,.05)}
+.t td.r,.t th.r{text-align:right}
+.t tr.here td{background:rgba(255,255,255,.06)}
+.t .z{color:#6E7070}
+.sw{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.mono{font-family:'Geist Mono',monospace;font-size:11px;color:#D6D8D8;white-space:pre;line-height:1.6;margin:0}
+</style>
+</helmet>
+<div style="width:1440px;min-height:3000px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">ROITABLE · 按标签的 ROI 表</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">每个脑区一行：多大、里面的值是多少</h1>
+  <p class="note" style="max-width:920px;font-size:13px">研究者最常做的一步：有了分割或图谱（aparc+aseg、Schaefer、自己画的病灶），想知道每个区的体积，以及底图（FA、T1 值、β 图）在每个区里的平均。今天 <b>labels</b> 命令只给体积；均值只能一个区一个区用 <b>roi stats</b>，界面上没有这张表。</p>
+</header>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">00 · 今天</span>
+  <div style="display:flex;gap:24px;align-items:flex-start">
+    <pre class="mono" style="padding:14px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)">$ voxelbase ctl labels
+   id     voxels          mm3  name
+   17       4102       4102.0  Left-Hippocampus
+   53       4277       4277.0  Right-Hippocampus
+ 1035      11840      11840.0  ctx-lh-insula
+  …</pre>
+    <p class="note" style="max-width:520px">体积有了（7.82）。缺的是<b>每个区里的值</b>：平均 FA、平均 β、平均 T1。用 <b>roi stats</b> 要先把每个区做成 ROI，一百个区就是一百次。导出的标签表是颜色表格式（ITK-SNAP / FreeSurfer LUT），不能放数。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">01 · 放在哪</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">右栏多一页 ROI，只在有标签时出现</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">检查栏一页 ROI（和 CLUSTER 一样，有才出现）</b>
+    <p class="note">页签在 LAYERS 后面。一页只看<b>一个来源</b>的值（底图或某个图层），顶上一行点选；表三列：标签、体积、均值。点一行跳到这个区的中心。导出时所有来源一起写。安静，和 CLUSTER 页同一套样子。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">底部抽屉里一张宽表</b>
+    <p class="note">像时间抽屉那样从底部拉出，所有来源各一列、均值和标准差都放得下。信息最全，但抽屉现在只给 4D 用，多一个用途要管谁先出来；视图会被压矮。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">只有命令和导出</b>
+    <p class="note"><b>roi table</b> 命令和标签面板里一个 EXPORT。最省事，但不看表就导出，研究者不知道算出来的对不对（比如图层没对齐、一半是 0）。</p>
+  </div>
+</section>
+
+<section style="display:flex;gap:28px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px;width:360px">
+    <span class="cap">A · ROI 页（右栏宽度）</span>
+    <div class="card" style="gap:10px;padding:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center"><span class="cap" style="color:#D6D8D8">ROI</span><span class="cap">EXPORT</span></div>
+      <div style="display:flex;gap:6px;align-items:center"><span class="cap" style="width:52px">OF</span><span class="vseg">T1</span><span class="vseg on">FA</span><span class="vseg">β TASK</span></div>
+      <table class="t">
+        <tr><th>LABEL</th><th class="r">mm³</th><th class="r">MEAN</th></tr>
+        <tr><td><span class="sw" style="background:#DCD814"></span>L Hippocampus</td><td class="r">4102</td><td class="r">0.312</td></tr>
+        <tr class="here"><td><span class="sw" style="background:#DCD814"></span>R Hippocampus</td><td class="r">4277</td><td class="r">0.305</td></tr>
+        <tr><td><span class="sw" style="background:#FFC0CB"></span>ctx-lh-insula</td><td class="r">11840</td><td class="r">0.188</td></tr>
+        <tr><td><span class="sw" style="background:#4682B4"></span>L Thalamus</td><td class="r">7915</td><td class="r">0.402</td></tr>
+        <tr><td class="z"><span class="sw" style="background:#663399"></span>L Lesion</td><td class="r z">0</td><td class="r z">—</td></tr>
+      </table>
+      <p class="note" style="font-size:11px;color:#6E7070">104 个标签，按编号。FA 在自己的网格上，按每个体素的位置取最近的值。点一行跳到区的中心。</p>
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;flex:1">
+    <span class="cap">细节</span>
+    <p class="note"><b>名字</b>用 7.42 的规则缩短（L / R 代替 Left- / Right-），全名在悬停里。体积为 0 的标签（表里有、图里没分出来）淡灰排在原位，一眼看出哪个结构缺了。</p>
+    <p class="note"><b>OF</b> 一行只在有图层时出现；只有底图时不写。4D 底图取当前看的那一帧（MEAN / TSNR / 第 N 帧），在 OF 后写明。</p>
+    <p class="note"><b>当前行</b>是十字线所在的标签，十字线动，高亮跟着动；点一行，十字线去这个区里离质心最近的体素（不一定在质心上，C 形结构的质心可能在区外）。</p>
+    <p class="note"><b>超过 40 行</b>时列表在页内滚动，顶上加一个小搜索框（输入名字筛）。不加排序按钮：导出后在表格软件里排。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">02 · 算哪些数</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">页上只放均值；导出的表多给几列</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">页上：体积 + 均值；导出：体积、均值、标准差、中位数、有效体素数</b>
+    <p class="note">均值是论文里最常报的；标准差和中位数给检查用（一个区的均值被几个极端值拉偏时，中位数会差很多）。<b>有效体素数</b>：去掉 NaN、图层没覆盖到的体素后还剩几个，和体积对不上就说明图层没盖住这个区。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">只有均值</b>
+    <p class="note">最简单。但研究者没法判断均值是否可靠，常常还要回别的工具再算一遍。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">全套：最小、最大、分位数</b>
+    <p class="note">像 FSL fslstats 那样什么都给。列太多，大部分人用不上。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">03 · 图层和分割不在同一个网格时</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">按分割的每个体素去图层上取值</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">最近邻：分割体素的世界坐标落在图层哪个体素就取哪个</b>
+    <p class="note">不发明新值，和屏幕上看到的一致（叠加显示也是这样取的）。JSON 写明 <b>"Sampling": "nearest"</b>。图层在另一个空间、没有配准（held）时，这一列写 — 并说明原因，不硬算。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">三线性插值</b>
+    <p class="note">边界上平滑一些；但统计图插值后 p 值的意义变了，小区的均值也会被周围拉偏。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">只在同一网格时算</b>
+    <p class="note">最严格。但 FA 2 mm、T1 1 mm 这种最常见的情形就用不了。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<section style="display:flex;gap:28px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px;width:640px">
+    <span class="cap">04 · 导出（和团表一样：TSV + 旁边的 JSON）</span>
+    <pre class="mono" style="padding:14px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)">sub-01_aparc+aseg_roi.tsv
+label  name               voxels  mm3     source  mean   sd     median  n_valid
+17     Left-Hippocampus   4102    4102.0  FA      0.312  0.071  0.305   4102
+17     Left-Hippocampus   4102    4102.0  T1      1180   96     1172    4102
+…
+
+sub-01_aparc+aseg_roi.json
+{ "Labels": "aparc+aseg.mgz", "Sources": {"FA": "dwi_FA.nii.gz", "T1": "T1.mgz"},
+  "Sampling": "nearest", "VoxelVolumeMm3": 1.0, "Frame": null }</pre>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;flex:1">
+    <span class="cap">ctl</span>
+    <p class="note"><b>roi table [--of N]</b>：页上那张表（--of 选来源）。<b>roi table export FILE</b>：所有来源一起写。页上的 EXPORT 写在分割文件旁边，名字 <b>&lt;分割&gt;_roi.tsv</b>，重名加 -2，和团表一样。</p>
+    <p class="note">长表（每个标签 × 每个来源一行），pandas / R 直接 pivot。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<section style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">05 · 三个决定</span>
+  <p class="note" style="font-size:13px"><b>1</b>　放在哪：A 检查栏 ROI 页（一个来源）· B 底部抽屉宽表 · C 只有命令和导出</p>
+  <p class="note" style="font-size:13px"><b>2</b>　算哪些数：A 页上均值、导出多给标准差 / 中位数 / 有效体素 · B 只有均值 · C 全套</p>
+  <p class="note" style="font-size:13px"><b>3</b>　网格不同时：A 最近邻 · B 三线性 · C 只算同一网格</p>
+  <p class="note">不在这次里：按 ROI 画时间曲线（4D 每个区一条线）、组分析（多个被试一张表）。</p>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":3000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>TsnrStart</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.stat{display:flex;flex-direction:column;gap:2px}
+.stat .k{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:.08em;color:#6E7070}
+.stat .v{font-family:'Doto',monospace;font-weight:700;font-size:18px}
+.chip{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#D6D8D8;padding:3px 8px;border-radius:4px;border:1px solid rgba(255,255,255,.18)}
+</style>
+</helmet>
+<div style="width:1440px;min-height:2700px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">TSNRSTART · tSNR 和开头不稳定的帧</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">前几帧太亮，tSNR 就被压低，数据看起来比实际差</h1>
+  <p class="note" style="max-width:920px;font-size:13px">一次 BOLD 扫描开头的几帧，磁化还没稳定，整体比后面亮（non-steady-state）。今天 MEAN 和 TSNR 用全部帧算。MRIQC、fMRIPrep 算这些量之前都会先找出并去掉这些帧。有的扫描仪自己丢掉了（ds000001 第 1 帧只亮约 3%，影响很小），没丢的数据前几帧能亮两三倍，标准差被拉大，tSNR 明显变低：研究者会以为这次扫描质量差。</p>
+</header>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">00 · 今天（示意）</span>
+  <div style="display:flex;gap:32px;align-items:flex-start">
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <svg width="520" height="150" viewBox="0 0 520 150" style="background:#0A0A0A;border:1px solid rgba(255,255,255,.10);border-radius:8px">
+        <line x1="20" y1="120" x2="500" y2="120" stroke="rgba(255,255,255,.12)"/>
+        <polyline fill="none" stroke="#F4F4F4" stroke-width="1.5" points="20,22 30,48 40,70 50,86 60,90 70,89 80,91 90,88 100,90 110,89 120,92 130,88 140,90 150,91 160,89 170,90 180,88 190,91 200,89 210,90 220,92 230,88 240,90 250,89 260,91 270,88 280,90 290,89 300,91 310,90 320,88 330,90 340,91 350,89 360,90 370,88 380,91 390,90 400,89 410,91 420,88 430,90 440,89 450,91 460,90 470,88 480,90 490,89 500,90"/>
+        <circle cx="20" cy="22" r="3" fill="#C8102E"/><circle cx="30" cy="48" r="3" fill="#C8102E"/><circle cx="40" cy="70" r="3" fill="#C8102E"/>
+        <text x="58" y="30" fill="#9B9D9D" font-family="Geist Mono" font-size="10">前 3 帧：全脑均值高出 2–3 倍</text>
+        <text x="20" y="140" fill="#6E7070" font-family="Geist Mono" font-size="9">FRAME 1</text>
+        <text x="460" y="140" fill="#6E7070" font-family="Geist Mono" font-size="9">FRAME 150</text>
+      </svg>
+      <span class="cap">每帧全脑均值（时间抽屉的 DVARS 行之上）</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;max-width:520px">
+      <div class="card" style="flex-direction:row;gap:24px;padding:12px 16px">
+        <div class="stat"><span class="k">MEAN</span><span class="v">612</span></div>
+        <div class="stat"><span class="k">TSNR</span><span class="v">31.4</span></div>
+        <div class="stat"><span class="k">Δ</span><span class="v">+0.8%</span></div>
+      </div>
+      <p class="note">（示意数字）同一个体素去掉前 3 帧后 tSNR 是 <b>58.2</b>，屏幕上的 31.4 低估了这次扫描。DVARS 已经跳过第 1 帧（7.70），异常帧检测（robust_outliers）能找出这几帧，但 MEAN / TSNR 没有用它。</p>
+    </div>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">01 · 去不去掉、怎么找</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">从开头数，连续几帧明显亮的不算</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">自动找：从第 1 帧起连续的异常亮帧，不算进 MEAN / TSNR</b>
+    <p class="note">用已有的逐帧全脑均值和异常帧检测，只看开头、只认连续的（中间的尖峰是运动，不在这里处理）。最多去掉前 10 帧。BIDS 侧车写了 <b>NumberOfVolumesDiscardedByUser</b> 之类的就按侧车，不再自己找。和 MRIQC / fMRIPrep 的做法一致。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">只按侧车 / 用户给的数</b>
+    <p class="note">不猜。但大多数数据没写，等于不做。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">不去掉，只提醒</b>
+    <p class="note">数值保持“全部帧”的定义，找到亮帧时在 TSNR 旁边标一个小红点，悬停说明。数据不动，但研究者看到的仍是被压低的数。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">02 · 怎么让人知道</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">TSNR 旁边写去掉了几帧，时间轴上这几帧变暗</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">键名后一个小字 “−3”，时间轴前 3 帧淡下去</b>
+    <p class="note">MEAN / TSNR 的键写成 <b>TSNR −3</b>（暗灰小字），悬停：“前 3 帧信号还没稳定，没算进均值和 tSNR · 点一下算进去”。点了就回到全部帧，−3 划掉。时间轴和地毯图上这几帧盖一层暗色，帧本身照样能看。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">显示菜单里多一项 SKIP START</b>
+    <p class="note">和 frame / mean / tsnr 放在一起，开着时 chip 写 “tsnr · skip 3”。清楚，但多一个选项，默认值放在菜单里不显眼。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">界面不出现，只在命令和导出里写</b>
+    <p class="note">最安静，但看屏幕的人不知道数怎么来的，和 MRIQC 报告对不上时无从查起。</p>
+  </div>
+</section>
+
+<section style="display:flex;gap:28px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px;width:460px">
+    <span class="cap">A · 趋势抽屉的读数行 · 时间轴</span>
+    <div class="card" style="gap:12px;padding:14px">
+      <div style="display:flex;gap:24px">
+        <div class="stat"><span class="k">MEAN <span style="color:#4A4C4C">−3</span></span><span class="v">598</span></div>
+        <div class="stat"><span class="k">TSNR <span style="color:#4A4C4C">−3</span></span><span class="v">58.2</span></div>
+        <div class="stat"><span class="k">Δ</span><span class="v">+0.8%</span></div>
+      </div>
+      <svg width="420" height="40" viewBox="0 0 420 40">
+        <rect x="0" y="6" width="24" height="28" fill="rgba(0,0,0,.6)"/>
+        <line x1="0" y1="20" x2="420" y2="20" stroke="rgba(255,255,255,.18)"/>
+        <g fill="rgba(244,244,244,.85)">
+          <circle cx="30" cy="20" r="1.6"/><circle cx="38" cy="20" r="1.6"/><circle cx="46" cy="20" r="1.6"/><circle cx="54" cy="20" r="1.6"/><circle cx="62" cy="20" r="1.6"/><circle cx="70" cy="20" r="1.6"/><circle cx="78" cy="20" r="1.6"/><circle cx="86" cy="20" r="1.6"/><circle cx="94" cy="20" r="1.6"/><circle cx="102" cy="20" r="1.6"/>
+        </g>
+        <g fill="rgba(244,244,244,.25)"><circle cx="6" cy="20" r="1.6"/><circle cx="14" cy="20" r="1.6"/><circle cx="22" cy="20" r="1.6"/></g>
+      </svg>
+      <span class="cap">前 3 帧淡下去；帧本身照样能翻到</span>
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;flex:1">
+    <span class="cap">细节</span>
+    <p class="note">显示菜单里的 <b>mean / tsnr</b> 图也用同一组帧；chip 上写 <b>tsnr</b> 不变，−3 只在读数的键上出现一次，不到处重复。</p>
+    <p class="note"><b>value</b>、<b>trace</b>、<b>fourd export</b> 的 JSON 加 <b>"skipped_start": 3</b>；文字在 tsnr 后写 “(skip 3)”。</p>
+    <p class="note">一帧都没找到时什么都不写，和今天一样。去掉的帧数随文件记进 laid.json（用户点过的“算进去”也记）。</p>
+    <p class="note">β、R² 的拟合不受影响（模型里本来就可以用这些帧；去不去由设计矩阵管，不在这张稿里）。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<section style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">03 · 两个决定</span>
+  <p class="note" style="font-size:13px"><b>1</b>　去不去掉：A 自动找开头连续的亮帧（侧车写了按侧车）· B 只按侧车 · C 不去掉只提醒</p>
+  <p class="note" style="font-size:13px"><b>2</b>　怎么让人知道：A 键名后 −3 + 时间轴变暗，点一下算进去 · B 显示菜单多一项 · C 只在命令和导出里</p>
+  <p class="note">不在这次里：去线性趋势后再算 tSNR（另一个方法选择，以后单独问）。</p>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2700}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
