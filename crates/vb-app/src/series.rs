@@ -33,7 +33,8 @@ pub struct Series {
     pub mean: Volume<f32>,
     /// Temporal SNR: mean / standard deviation over time.
     pub tsnr: Volume<f32>,
-    /// DVARS per frame (frame 0: 0), % of the mean signal.
+    /// DVARS per frame (frame 0: 0): the RMS frame-to-frame change inside
+    /// the brain ([`brain_mask`]), % of the brain's mean signal.
     pub dvars: Vec<f32>,
     /// Frames whose DVARS is an outlier (> median + 3 × 1.4826 MAD).
     pub spikes: Vec<usize>,
@@ -73,6 +74,54 @@ fn is_done(dir: &Path) -> bool {
 }
 
 /// Frames whose value is above median + 3 × 1.4826 × MAD (robust outliers).
+/// The brain in a run's mean: voxels above a quarter of its 98th
+/// percentile (air and the outside of the head fall below).
+pub fn brain_mask(mean: &[f32]) -> Vec<bool> {
+    let mut v: Vec<f32> = mean.iter().copied().filter(|x| x.is_finite() && *x > 0.0).collect();
+    if v.is_empty() {
+        return vec![false; mean.len()];
+    }
+    let k = ((v.len() as f64 * 0.98) as usize).min(v.len() - 1);
+    let (_, &mut p98, _) = v.select_nth_unstable_by(k, f32::total_cmp);
+    mean.iter().map(|&x| x.is_finite() && x > 0.25 * p98).collect()
+}
+
+/// DVARS of `n` frames read by `frame`, inside [`brain_mask`] of `mean`:
+/// per frame the RMS change from the frame before, as % of the earlier
+/// frame's mean in the brain (frame 0: 0).
+pub fn brain_dvars(
+    mean: &[f32],
+    n: usize,
+    mut frame: impl FnMut(usize) -> std::io::Result<Vec<f32>>,
+) -> std::io::Result<Vec<f32>> {
+    let mask = brain_mask(mean);
+    let mut out = Vec::with_capacity(n);
+    let mut prev: Vec<f32> = Vec::new();
+    for f in 0..n {
+        let cur = frame(f)?;
+        out.push(if prev.is_empty() {
+            0.0
+        } else {
+            let (mut d2, mut m, mut k) = (0f64, 0f64, 0usize);
+            for ((a, b), &inside) in cur.iter().zip(&prev).zip(&mask) {
+                if inside && a.is_finite() && b.is_finite() {
+                    d2 += ((a - b) as f64).powi(2);
+                    m += *b as f64;
+                    k += 1;
+                }
+            }
+            if k == 0 {
+                0.0
+            } else {
+                let m = (m / k as f64).abs().max(1e-6);
+                ((d2 / k as f64).sqrt() / m * 100.0) as f32
+            }
+        });
+        prev = cur;
+    }
+    Ok(out)
+}
+
 pub fn robust_outliers(v: &[f32]) -> Vec<usize> {
     if v.len() < 4 {
         return Vec::new();
@@ -289,7 +338,20 @@ impl Series {
                 data: read_f32s(&dir.join(name))?,
             })
         };
-        let dvars = read_f32s(&dir.join("dvars.f32"))?;
+        let mean = vol("mean.f32")?;
+        let data = FrameStore::open(dir)?.ok_or_else(|| std::io::Error::other("no frames in the cache"))?;
+        // In the brain only (a whole-FOV DVARS was mostly air: ~3.6× the
+        // usual number, and it moved with the field of view). Computed
+        // once from the cached frames; older caches get it here too.
+        let file = dir.join("dvars-brain.f32");
+        let dvars = match read_f32s(&file) {
+            Ok(v) if v.len() == n => v,
+            _ => {
+                let v = brain_dvars(&mean.data, n, |f| data.frame(f))?;
+                write_f32s(&file, &v)?;
+                v
+            }
+        };
         let spikes = robust_outliers(&dvars);
         Ok(Series {
             source: source.to_path_buf(),
@@ -297,11 +359,11 @@ impl Series {
             affine,
             frames: n,
             tr,
-            mean: vol("mean.f32")?,
+            mean,
             tsnr: vol("tsnr.f32")?,
             dvars,
             spikes,
-            data: FrameStore::open(dir)?.ok_or_else(|| std::io::Error::other("no frames in the cache"))?,
+            data,
         })
     }
 
@@ -321,8 +383,6 @@ impl Series {
         let mut out = FrameWriter::create(dir, dims)?;
         let mut sum = vec![0f64; len];
         let mut sq = vec![0f64; len];
-        let mut prev: Vec<f32> = Vec::new();
-        let mut dvars = Vec::with_capacity(n);
         for f in 0..n {
             let frame = next(f)?;
             if frame.len() != len {
@@ -332,20 +392,7 @@ impl Series {
                 sum[i] += x as f64;
                 sq[i] += (x as f64) * (x as f64);
             }
-            dvars.push(if prev.is_empty() {
-                0.0
-            } else {
-                let mut d2 = 0f64;
-                let mut m = 0f64;
-                for (a, b) in frame.iter().zip(&prev) {
-                    d2 += ((a - b) as f64).powi(2);
-                    m += *b as f64;
-                }
-                let m = (m / len as f64).abs().max(1e-6);
-                ((d2 / len as f64).sqrt() / m * 100.0) as f32
-            });
             out.push(&frame)?;
-            prev = frame;
             progress((f + 1) as f64 / n as f64 * 0.99);
         }
         let nf = n as f64;
@@ -365,7 +412,6 @@ impl Series {
             .collect();
         write_f32s(&dir.join("mean.f32"), &mean)?;
         write_f32s(&dir.join("tsnr.f32"), &tsnr)?;
-        write_f32s(&dir.join("dvars.f32"), &dvars)?;
         // Last: the frames count as there once this is.
         out.finish()
     }
@@ -640,5 +686,17 @@ mod tests {
         let mut w = v.clone();
         w[20] = 5.0;
         assert_eq!(robust_outliers(&w), vec![20]);
+    }
+
+    #[test]
+    fn dvars_is_read_in_the_brain_not_the_air() {
+        // 10 voxels of brain at 1000, 90 of air at 1; frame 1 changes
+        // the brain by 10 and the air by 1 (noise ×100 % of air).
+        let mean: Vec<f32> = (0..100).map(|i| if i < 10 { 1000.0 } else { 1.0 }).collect();
+        let frames = [mean.clone(), (0..100).map(|i| if i < 10 { 1010.0 } else { 2.0 }).collect::<Vec<f32>>()];
+        let d = brain_dvars(&mean, 2, |f| Ok(frames[f].clone())).unwrap();
+        assert_eq!(d[0], 0.0);
+        // RMS 10 over a mean of 1000: 1 %.
+        assert!((d[1] - 1.0).abs() < 1e-4, "{d:?}");
     }
 }

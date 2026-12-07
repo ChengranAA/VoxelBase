@@ -109,7 +109,7 @@ impl VoxelBase {
                             f.tables.conditions.len().max(1),
                             f.series.tr,
                         );
-                        timecourse::fit(&tc, &xs)
+                        timecourse::fit(&tc, &xs, f.series.tr)
                     });
                     d.trace = Some((v, Arc::new((tc, fit))));
                 }

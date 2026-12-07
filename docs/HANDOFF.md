@@ -250,6 +250,7 @@ let field = m.at(&from, &to, beat.phase(t)); // 纯函数，可逐拍测试
 | RoiTable · 按标签的 ROI 表 | 每个标签一行：体积、底图和各图层在标签内的均值，可导出 TSV + JSON。三个决定：放在哪（A 检查器 ROI 页 / B 底部抽屉 / C 只有命令）、页上显示什么统计量（A 只显示均值，标准差、中位数、有效体素数在导出里）、网格不同时怎么取（A 最近邻） | 用户 2026-12-07 定 01 A、02 A、03 A，已实现 |
 | ClusterJoin · 团怎么连 | 今天按面相连（6 邻接），FSL 默认 26、SPM 用 18，表对不上。两个决定：默认（A 26 / B 18 / C 保持 6）、能不能换（A 说明里的“26 邻接”可点、6/18/26 轮换 / B 表上一行 JOIN / C 只有命令） | 用户 2026-12-07 定 01 A（默认 26）、02 A（说明里的“26 邻接”可点），已实现 |
 | TsnrStart · tSNR 和开头不稳定的帧 | 开头几帧太亮，tSNR 被压低。两个决定：去不去掉（A 自动找开头连续的亮帧，侧车优先 / B 只按侧车 / C 不去掉只提醒）、怎么让人知道（A 键名后写 −3，时间轴上这几帧变暗，点一下算进去 / B 显示菜单里多一项 / C 只在命令和导出里） | 用户 2026-12-07 定：不去掉前几帧，MEAN / TSNR 仍用全部帧；02 不适用。不做 |
+| ComputeQC · 跑完以后看什么 | ffs 在 qc/ 写了 8 张图和 30 多个指标（带 WARN），App 不展示。两个决定：在哪看（A COMPUTE 里被试下面一块 QC，点图在主视图铺开 / B 按钮打开 qc/index.html / C 图放上台面）、一行写什么（A WARN + 每阶段一个关键数 / B 只列 WARN / C 全部指标） | 2026-12-07 出稿，待确认 |
 | Ctl · 从命令行控制正在用的 App | 用户 2026-12-06 问“mcp app 的功能可不可以放在我们的 app 里”“是 mcp 好还是 cli 好”，选先做 CLI（“这个不错”）。今天只有启动参数（开的时候什么样）和 Linux 虚拟屏里按像素点的 `tools/manual/vb.py`。`voxelbase ctl …` 子命令经本机 socket 按意思控制开着的 App。00 例子（20 个被试逐个截图、读值）；01 开关（●A 默认关、工作区菜单“允许命令行控制”、记住，`voxelbase --ctl` 只开一次 / B 一直开 / C 第一次连上时问）；02 全部命令（用户 2026-12-06“统计加上所有命令”：按手册 §2–§19 和附录 A 逐节对过 214 条，再对代码（⌘K 表、按键、38 个界面文件的点击处理）补 60 条，共 274 条 16 组，含画分割的 stroke / fill / lasso、3D、4D、分享、计算；⌘K 的 100 条用 `commands` 列代号、`do 代号` 执行；● 15 条送出本机 / 下载 / 让人进来的要人在 App 里点头，R8；新界面功能必须有命令，R9）；02′ 不漏（用户 2026-12-06“以后增加的操作也要加入，现在的最好不要漏”：G1 vb-app 一张 Action 表、界面和 ctl 都经它 dispatch；G2 穷举 match 给每个 Action 命令名和说明，生成 docs/CTL.md 并比对测试；G3 UI lint 查绕过 Action 的状态改动和没有探针 id 的按钮；G1 做好前新界面操作要先加进 02 表；实现先做 G1–G3，再分三批）；03 输出（●A 文本对齐 + `--json`，退出码 0–3 / B 只 JSON / C 只文本）；04 改东西（●A 直接做、进撤销、save 只写 SaveKeep 的位置 / B 另开允许改动 / C 每次问）；05 看得见（●A 标题栏 3×3 点阵记号、来命令亮一拍、点开最近 20 条可断开 / B 每条一张卡 / C 不显示）；06 App 没开（●A 报错写怎么开 / B 替人开窗口 / C 无窗口，以后）；07 R1–R9（只本机 0600、不出病人信息、不改原始文件、同一套动作进撤销、等画面停稳再返回、界面只多一项菜单一个记号、vb.py 和 UI lint 以后改用它） | 已确认（用户 2026-12-06“都按A就行了”）；G1–G3 骨架和三批都已接上（§7.60），只剩要点头的 15 条（一律拒绝，点头卡片未做）；单元测试过，公开数据上在 App 里试过约 120 条（§7.60 第五步） |
 
 用户在 Rhythm 画板之后回复"可以"，以下四项随之确认：
@@ -1936,3 +1937,18 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - RoiTable：有分割或图谱时检查栏多一页 ROI（页签在 CLUSTER 后）。有图层时顶上一行 OF 选来源（影像或某个图层）；表三列 LABEL · mm³ · MEAN，名字按 7.42 缩短（L / R），全名和编号在悬停里，长名字在 - 后折行、行跟着变高；体积为 0 的标签淡灰留在原位；十字线所在的标签反白；点一行跳到离质心最近的、在区里的体素。图层在别的网格上按最近邻取值；图层在另一个空间（held）时写 — 并说明。EXPORT 写在分割旁 `<分割>_roi.tsv`（重名加 -2），长表 label name voxels mm3 source mean sd median n_valid，所有来源一起写，旁边 JSON 写 Labels、Sources、Sampling nearest、NotRead、VoxelVolumeMm3。ctl：`roi table [--of N]`、`roi table of N`、`roi table goto ID`、`roi table export FILE`。计算在 `vb_app::roi_table`（单元测试两条），页上的表按标签编辑、来源、影像缓存。
 - W7（aparc+aseg + 合成 z 图）加了 ROI 表的检查，中英文都过；导出里 Left-Hippocampus 3504 mm³、T1 均值 62.7，z 图只盖住 577 个体素（n_valid 说出了覆盖不全）。
 - 当天补上了稿里的两处：超过 40 个标签时，表上方有筛选框（按名字或编号，Esc 清空），对应 `roi table filter [TEXT…]`；按名字筛选时说明写“4 / 112 个标签”。点框只是聚焦（ui-only）。底图是 4D 时 OF 后写读的是哪一帧（FRAME 12 / MEAN / TSNR），`roi table` 的 JSON 有 frame，导出的 JSON 有 Frame。只有底图、没有图层时，4D 也显示 OF 这一行（为了写帧）。来源名按屏幕上的规则缩短（去扩展名和 sub-/ses-）。缩不短的长名字（没有 sub-/ses-，或图层名）在 `_` `-` `.` 后折行，不出卡片、不用 …；W7 加了一个长名字图层截图。W3（7T 静息态）画一个标签后检查 frame、筛选和导出，W7 截了筛 hippo 的图；中英文都过。
+
+### 7.87 自由探索与第一批修正（2026-12-07）
+- 用户：“现在进行自由探索阶段……长时间探索后，查看potential bug，potential improvement。”报告在 `docs/explore/2026-12-07.md`（公开数据：ds000114、ds000258、TemplateFlow、NeuroVault；ffs 端到端跑通 ds000114 sub-01），细节在本机 `target/explore/findings.md`（不进仓库）。用户选 A：先修报告第一节。
+- BUG-11 计算环境：`uv venv` 加 `--python-preference only-managed`，不会再落到 FSL 自带的 Python 上（那里 libomp 重复加载，moco 崩）。
+- IMP-4 FreeSurfer：`compute::env::freesurfer_home()` 依次认 FREESURFER_HOME、/Applications/freesurfer 下最新版、/usr/local/freesurfer；PROC 和 TOOLS 的脚本前都 source `SetUpFreeSurfer.sh`（`SHELL_PRELUDE`），从 Finder 启动也能跑 stage09。没做：RUN 前说明哪些阶段要 FreeSurfer。
+- BUG-5 / BUG-4：`--labels` 打开 dseg 时读旁边的 `_dseg.tsv`（带 desc- 的 TemplateFlow 图谱也找得到去掉 desc- 的那张表）；名字含空格时标签表按 ITK-SNAP 带引号写。没有表、又有大于 3 的标签时，不再套默认的 rim 三个名字。
+- BUG-2 / BUG-3：events.tsv 和 bold.json 按 BIDS 继承规则往上找到数据集根（`tables::up_to_root`、`peek::sidecar` 合并，越近越具体的优先）。
+- IMP-27：trace 的 GLM 加 Legendre 漂移项（阶数 floor(时长/150 s)，同 AFNI），R² 是去掉基线后的那份。
+- IMP-28：DVARS 只在脑内算（平均像 > 98 分位 × 0.25），缓存为 `dvars-brain.f32`；ds000114 中位数 7.39 → 2.14，和 ffs 自己的 2.2 % 一致。
+- BUG-12/14：原样没复现；真问题是同一张影像有未保存的改动时 `open X --labels Y` 会悄悄丢掉改动。现在：界面里先问；ctl 带 --labels 报错让先 save / undo，不带时回“已经开着，改动还在”。
+- BUG-25：3D 在主格时 `3d …` 命令后不重画；`perform` 包一层，3d 命令成功后设 surface_dirty。
+- IMP-33 / BUG-28：t / z 默认阈值固定 3.1（F 为 10），不再随峰值降低；切换子块换统计类型时保持 p 不变（t 4.599 ↔ F(1,176) 22.65 同为 p 4e-6）。
+- IMP-31（ffs 的 QC 在 App 里看不到）：先出稿 ComputeQC（01 在哪看、02 一行写什么，推荐都 A），已发到画布，待确认。
+- 报告第二、三节（BUG-22、BUG-27/6、IMP-34 等）还没动，是下一批。
+- 提交前：workspace 测试、clippy 过；UI lint 默认挑中的 15 个里 layers_and_clusters、a_map_on_the_surface 在并行时各丢一次布局条（每次不同），单独跑和 HEAD 上都过，算负载下的偶发。

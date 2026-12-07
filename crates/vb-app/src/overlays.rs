@@ -531,7 +531,8 @@ impl Layer {
         // BY P keeps the p across frames, BY the statistic its value,
         // while both are statistics (board ColorMaps T5 A).
         let (old_stat, old_dof) = (self.stat, self.dof);
-        let keep_p = if self.by == By::P { self.p() } else { None };
+        let old_p = self.p();
+        let keep_p = if self.by == By::P { old_p } else { None };
         let was_stat = self.has_p();
         if self.frames[k].parse::<usize>().is_err() {
             self.stat = Stat::guess(&self.frames[k], self.range);
@@ -542,6 +543,14 @@ impl Layer {
             match keep_p {
                 Some(p) if self.has_p() => {
                     self.type_threshold(Typed::P(p));
+                }
+                // Another kind of statistic (t ↔ F, z ↔ F): a value of
+                // one means nothing in the other — its p carries over
+                // (t ≥ 2.3 at p .01 is F(1, ·) ≥ 5.3, not F ≥ 2.3).
+                _ if was_stat && self.has_p() && self.stat != old_stat && old_p.is_some() => {
+                    let by = self.by;
+                    self.type_threshold(Typed::P(old_p.unwrap_or(0.001)));
+                    self.by = by;
                 }
                 _ if was_stat && self.has_p() => {
                     if self.style.max <= self.style.threshold {
@@ -933,8 +942,11 @@ impl Layer {
             Stat::R => (0.3f32.min(peak * 0.5), 1.0f32.min(peak)),
             Stat::Plain => (peak * 0.25, peak),
             Stat::Count => (0.5, peak),
-            Stat::Z | Stat::T => (3.1f32.min(peak * 0.5), peak.max(3.2)),
-            Stat::F => (10.0f32.min(peak * 0.5), peak.max(10.1)),
+            // A statistic opens at a fixed significance (z / t 3.1, about
+            // p .001; F 10), never lowered to its peak: a weak map shows
+            // nothing rather than a blob at an uncorrected p .01.
+            Stat::Z | Stat::T => (3.1, peak.max(3.2)),
+            Stat::F => (10.0, peak.max(10.1)),
         }
     }
 
@@ -1906,11 +1918,14 @@ mod tests {
         let mut l = Layer::new("zstat1".into(), None, blobs());
         assert_eq!(l.stat, Stat::Z);
         assert_eq!(l.style.sign, Sign::Both);
+        // A fixed significance, not half the peak (6 here).
         assert!(
-            (l.style.threshold - 3.0).abs() < 1e-6,
+            (l.style.threshold - 3.1).abs() < 1e-6,
             "{}",
             l.style.threshold
         );
+        // A weak map is not lowered to show something.
+        assert_eq!(Layer::automatic(Stat::T, (0.0, 4.59)).0, 3.1);
         l.style.threshold = 1.96;
         assert!((l.p().unwrap() - 0.05).abs() < 1e-3);
         l.style.sign = Sign::Positive;

@@ -250,9 +250,10 @@ fn load_label_table(viewer: &mut Viewer, used: Option<&Path>, warnings: &mut Vec
             if let Err(e) = viewer.load_initial_label_table(&table) {
                 warnings.push(e.to_string());
             }
-        } else if let Some(names) = crate::atlas::freesurfer_names(p) {
+        } else if let Some(names) = crate::atlas::freesurfer_names(p).or_else(|| crate::atlas::table_names(p)) {
             // aseg / aparc+aseg / wmparc with no table beside them: the
-            // names FreeSurfer gives those ids, for the ids in the volume.
+            // names FreeSurfer gives those ids; a BIDS / TemplateFlow dseg:
+            // its `_dseg.tsv` (or a LUT) — for the ids in the volume.
             let present = viewer.seg.labels.present();
             // The rim's default names (1 CSF boundary, 2 WM boundary,
             // 3 grey matter) mean nothing here.
@@ -264,13 +265,22 @@ fn load_label_table(viewer: &mut Viewer, used: Option<&Path>, warnings: &mut Vec
                 .filter(|(id, _)| u16::try_from(**id).is_ok_and(|i| present.contains(&i)))
                 .map(|(id, name)| {
                     let [r, g, b] = vb_seg::table::auto_color(*id as u16);
-                    format!("{id} {name} {r} {g} {b} 0\n")
+                    // ITK-SNAP's form: a quoted name may have spaces
+                    // ("Frontal Pole", "Left-Cerebral-White-Matter").
+                    format!("{id} {r} {g} {b} 1 1 1 \"{}\"\n", name.replace('"', "'"))
                 })
                 .collect();
             if !text.is_empty()
                 && let Err(e) = viewer.load_initial_label_text(&text)
             {
                 warnings.push(e);
+            }
+        } else if viewer.seg.labels.present().iter().any(|&id| id > 3) {
+            // No table, and more than a rim's three labels (an atlas, a
+            // parcellation): "Label N" throughout, not CSF / WM / GM for
+            // its first three regions.
+            for id in 1..=3u16 {
+                viewer.seg.table.clear_initial(id);
             }
         }
     }
@@ -442,14 +452,7 @@ fn series_document(
     let window = crate::auto_window(&series.mean);
     let pyramid = Arc::new(MemoryPyramid::from_volume(series.mean.clone()));
     let mut viewer = Viewer::with_source(pyramid.clone(), window, lab);
-    if let Some(p) = &used {
-        let table = crate::label_table_path(p);
-        if table.exists()
-            && let Err(e) = viewer.load_initial_label_table(&table)
-        {
-            warnings.push(e.to_string());
-        }
-    }
+    load_label_table(&mut viewer, used.as_deref(), warnings);
     Opened {
         source: pyramid,
         viewer,

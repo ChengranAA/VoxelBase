@@ -1115,6 +1115,13 @@
       "w": 1440,
       "h": 2700,
       "title": "TsnrStart · tSNR 和开头不稳定的帧：00 今天（示意）；01 去不去掉（A 自动找开头连续亮帧，侧车优先）；02 怎么让人知道（A 键名后 −3、时间轴变暗、点一下算进去）；待确认"
+    },
+    "ComputeQC.dc.html": {
+      "x": 94800,
+      "y": 18560,
+      "w": 1440,
+      "h": 2700,
+      "title": "ComputeQC · 跑完以后看什么：00 ds000114 的 qc_review；01 在哪看（A COMPUTE 里被试下面一块 QC）；02 一行写什么（A WARN + 每阶段一个关键数）；待确认"
     }
   },
   "createdOnFiles": {
@@ -1383,7 +1390,8 @@
     "Ctl.dc.html",
     "RoiTable.dc.html",
     "ClusterJoin.dc.html",
-    "TsnrStart.dc.html"
+    "TsnrStart.dc.html",
+    "ComputeQC.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"

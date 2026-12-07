@@ -408,6 +408,12 @@ fn fsl_names(path: &Path) -> Option<(FslXml, Kind, bool)> {
 
 /// A `.tsv` (BIDS / TemplateFlow `index name`) or LUT `.txt` (`id name r
 /// g b a`) beside the image: same stem, or the dseg / atlas stem.
+/// The names in the table beside a label image (`_dseg.tsv`, a LUT),
+/// as an atlas would read them.
+pub fn table_names(path: &Path) -> Option<Names> {
+    side_table(path).map(|(n, _)| n)
+}
+
 fn side_table(path: &Path) -> Option<(Names, String)> {
     let dir = path.parent()?;
     let file = path.file_name()?.to_string_lossy().into_owned();
@@ -419,6 +425,12 @@ fn side_table(path: &Path) -> Option<(Names, String)> {
         .filter(|p| !p.starts_with("res-") && !p.starts_with("space-"))
         .collect();
     tries.push(format!("{}.tsv", without_res.join("_")));
+    // …and TemplateFlow's one table for every desc- threshold:
+    // tpl-X_res-2_atlas-HOCPA_desc-th25_dseg → tpl-X_atlas-HOCPA_dseg.tsv.
+    let without_desc: Vec<&str> = without_res.iter().copied().filter(|p| !p.starts_with("desc-")).collect();
+    if without_desc.len() < without_res.len() {
+        tries.push(format!("{}.tsv", without_desc.join("_")));
+    }
     for t in tries {
         let p = dir.join(&t);
         let Ok(text) = std::fs::read_to_string(&p) else { continue };
@@ -2470,5 +2482,15 @@ mod tests {
         // Old files without folders still read.
         let old: Settings = serde_json::from_str("{\"paths\":[]}").unwrap();
         assert!(old.folders.is_empty());
+    }
+
+    #[test]
+    fn a_templateflow_desc_threshold_finds_the_one_table() {
+        let d = std::env::temp_dir().join(format!("vb-tf-desc-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("tpl-MNI_atlas-HOCPA_dseg.tsv"), "index\tname\n1\tFrontal Pole\n2\tInsular Cortex\n").unwrap();
+        let names = table_names(&d.join("tpl-MNI_res-02_atlas-HOCPA_desc-th25_dseg.nii.gz")).unwrap();
+        assert_eq!(names[&1], "Frontal Pole");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

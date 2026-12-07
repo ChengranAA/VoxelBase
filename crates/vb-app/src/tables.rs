@@ -273,11 +273,31 @@ pub fn one_per_acquisition<T: Copy>(runs: &[(T, &Path)]) -> Vec<T> {
 /// place and the folders above it. A file applies when every entity it
 /// names is the image's (an echo the events leave out included); the most
 /// specific one wins, and on a tie the nearest.
+/// The folders above `dir`, nearest first, up to and with the BIDS
+/// dataset's root (the first holding dataset_description.json); none
+/// when there is no root above.
+pub fn up_to_root(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if dir.join("dataset_description.json").is_file() {
+        return out;
+    }
+    for a in dir.ancestors().skip(1) {
+        out.push(a.to_path_buf());
+        if a.join("dataset_description.json").is_file() {
+            return out;
+        }
+    }
+    Vec::new()
+}
+
 pub fn events_file(image: &Path) -> Option<std::path::PathBuf> {
     let file = image.file_name()?.to_string_lossy().to_string();
     let want = entities(&file);
     let dir = image.parent()?;
     let mut dirs = vec![dir.to_path_buf()];
+    // BIDS inheritance: the folders above, up to the dataset's root
+    // (`task-X_events.tsv` at the root of ds000114 and many others).
+    dirs.extend(up_to_root(dir));
     // The raw tree: the folder above `derivatives`, with the path below
     // the pipeline's folder.
     let comps: Vec<_> = dir.components().collect();
@@ -835,5 +855,22 @@ mod tests {
         assert_eq!(t.events.unwrap(), [0, 1, 1, 0, 2, 0]);
         assert_eq!(t.fd.unwrap(), [0.0, 0.1, 0.7, 0.2, 0.3, 0.0]);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn raw_events_are_inherited_from_the_dataset_root() {
+        let root = std::env::temp_dir().join(format!("vb-raw-events-{}", std::process::id()));
+        let func = root.join("sub-01/ses-test/func");
+        std::fs::create_dir_all(&func).unwrap();
+        std::fs::write(root.join("dataset_description.json"), "{}").unwrap();
+        std::fs::write(root.join("task-ffl_events.tsv"), "onset\tduration\ttrial_type\n10\t15\tFinger\n").unwrap();
+        std::fs::write(root.join("task-rest_events.tsv"), "onset\tduration\n").unwrap();
+        let img = func.join("sub-01_ses-test_task-ffl_bold.nii.gz");
+        assert_eq!(events_file(&img), Some(root.join("task-ffl_events.tsv")));
+        // A run's own file is the more specific one.
+        let own = func.join("sub-01_ses-test_task-ffl_events.tsv");
+        std::fs::write(&own, "onset\tduration\ttrial_type\n0\t5\tA\n").unwrap();
+        assert_eq!(events_file(&img), Some(own));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

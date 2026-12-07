@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ComputeQC</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.mono{font-family:'Geist Mono',monospace}
+.drawer{width:400px;display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.row{display:grid;grid-template-columns:14px 92px 1fr auto;gap:8px;align-items:center;font-family:'Geist Mono',monospace;font-size:11px;color:#D6D8D8;padding:5px 4px;border-top:1px solid rgba(255,255,255,.05)}
+.row .k{font-size:9px;letter-spacing:.08em;color:#6E7070}
+.row .v{color:#9B9D9D;font-size:10px}
+.dot{width:6px;height:6px;border-radius:50%;background:#F4F4F4;display:block}
+.dot.w{background:#E5484D;box-shadow:0 0 6px rgba(229,72,77,.7)}
+.dot.o{background:rgba(255,255,255,.25)}
+.warn{color:#E5484D}
+.thumb{height:64px;border-radius:4px;background:linear-gradient(90deg,#1a1a1a,#2a2a2a);border:1px solid rgba(255,255,255,.08);display:flex;align-items:flex-end;padding:4px 6px}
+</style>
+</helmet>
+<div style="width:1440px;min-height:2700px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">COMPUTEQC · 跑完以后看什么</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">PROC 跑完了，它写的 QC 在 App 里一张也看不到</h1>
+  <p class="note" style="max-width:940px;font-size:13px">ffs_autoproc 每个被试都在 <b>qc/</b> 里写了 8 张图（头动、tSNR、carpet、配准边缘与闪烁、最终空间、系数）和 30 多个指标（qc_review.tsv），超出常规的标 <b>WARN</b>。研究者跑完的第一件事就是看这些：头动大不大、配准对不对、GLM 设计是否病态。今天 COMPUTE 里只写“完成 · 20:56”，要自己去 Finder 里翻 qc/index.html。（自由探索 IMP-31，ds000114 sub-01 的真实数据如下。）</p>
+</header>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">00 · ds000114 sub-01 的 qc_review（ffs 写的）</span>
+  <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px">
+    <div class="card"><span class="cap">MOCO · 头动</span><p class="note mono">FD 平均 0.23 mm · 最大 3.00 mm<br>tSNR 中位 36.9 · DVARS 2.2 %<br><span class="warn">第 1 帧离群 0.80 &gt; 0.4</span></p></div>
+    <div class="card"><span class="cap">ALLINEATE · EPI → T1</span><p class="note mono">Dice 0.855 · lpc<br><span class="warn">覆盖 84 % &lt; 90 %</span></p></div>
+    <div class="card"><span class="cap">STACK · 最终空间</span><p class="note mono">各 run 均值相关 0.997<br>掩膜一致 0.73</p></div>
+    <div class="card"><span class="cap">REML · GLM</span><p class="note mono">184 帧 · 8 列 · dof 176<br>条件数 1.26 · 任务间 r 0.20</p></div>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">01 · 在哪看</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">就在 COMPUTE 里，跑完的被试下面多一块 QC</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">COMPUTE 抽屉里，被试那一行下面</b>
+    <p class="note">跑完的被试行展开一块 QC：一阶段一行，先列 WARN。点一行，那张图在主视图里铺开（和看影像同一个地方，点外面或 Esc 回去）。不离开 App，不多一个窗口。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">一个按钮打开 qc/index.html</b>
+    <p class="note">最省事，ffs 的网页已经排好版。但跳到浏览器，和 App 里的影像对不上；WARN 也要自己找。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">QC 图作为块放上 WORKSPACE 台面</b>
+    <p class="note">能和影像并排比。但 8 张图一次全上台，台面就满了；跑十个被试更乱。</p>
+  </div>
+</section>
+
+<section style="display:flex;gap:28px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <span class="cap">A · COMPUTE 抽屉，sub-01 跑完</span>
+    <div class="drawer">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span class="mono" style="font-size:12px">SUB-01</span>
+        <span class="cap">完成 · 20:56 · <span class="warn">2 WARN</span></span>
+      </div>
+      <span class="cap" style="margin-top:4px">QC</span>
+      <div class="row"><span class="dot w"></span><span class="k">MOCO</span><span>第 1 帧离群 0.80</span><span class="v">&gt; 0.4</span></div>
+      <div class="row"><span class="dot w"></span><span class="k">EPI → T1</span><span>覆盖 84 %</span><span class="v">&lt; 90 %</span></div>
+      <div class="row"><span class="dot"></span><span class="k">MOCO</span><span>FD 0.23 / 3.00 mm</span><span class="v">均 / 最大</span></div>
+      <div class="row"><span class="dot"></span><span class="k">EPI → T1</span><span>Dice 0.855</span><span class="v">lpc</span></div>
+      <div class="row"><span class="dot"></span><span class="k">最终空间</span><span>run 间 r 0.997</span><span class="v"></span></div>
+      <div class="row"><span class="dot"></span><span class="k">GLM</span><span>dof 176 · 条件数 1.26</span><span class="v"></span></div>
+      <div class="row" style="color:#6E7070"><span class="dot o"></span><span class="k">全部指标</span><span>32 个 ▾</span><span class="v"></span></div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:4px">
+        <div class="thumb"><span class="cap">头动</span></div>
+        <div class="thumb"><span class="cap">tSNR</span></div>
+        <div class="thumb"><span class="cap">边缘</span></div>
+        <div class="thumb"><span class="cap">系数</span></div>
+      </div>
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;flex:1;padding-top:22px">
+    <span class="cap">细节</span>
+    <p class="note"><b>一行一个阶段的一个数</b>：头动看 FD 均 / 最大，配准看 Dice，最终空间看 run 间相关，GLM 看自由度和条件数——研究者判断“能不能用”最先看的那个。其余在“全部指标”里折起。</p>
+    <p class="note"><b>WARN 排最前，红点</b>：ffs 在 qc_review.txt 里标 ** WARN 的，原样写出阈值（&gt; 0.4、&lt; 90 %）。红点用 Dots 的辉光红，和未保存的点同一种。</p>
+    <p class="note"><b>图是缩略块</b>，点一下在主视图铺开，左右键翻下一张；图下写 ffs 的说明（“橙色：底图的边……”）。</p>
+    <p class="note">被试列表里，跑完的被试名后面跟一个点：白 = 没有 WARN，红 = 有，数字是几个。十个被试一眼看出哪个要细看。</p>
+    <p class="note">ctl：<b>proc qc [SUB]</b> 列出指标和 WARN；<b>proc qc show SUB N</b> 铺开第 N 张图。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">02 · 一行写什么</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">WARN 在前，每阶段一个关键数，其余折起</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">WARN + 每阶段一个关键数</b>
+    <p class="note">六七行，读得完。和 01 A 的样子一致。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">只列 WARN</b>
+    <p class="note">最安静；没有 WARN 时只写“QC 无异常 · 8 张图”。但“Dice 0.855”这种没报警的数也常被要写进论文。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">全部 32 个指标的表</b>
+    <p class="note">完整，但大部分人看不懂 pc1_frac、gcor，WARN 淹在里面。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<section style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">03 · 两个决定</span>
+  <p class="note" style="font-size:13px"><b>1</b>　在哪看：A COMPUTE 里被试下面一块 QC · B 打开 qc/index.html · C 图放上台面</p>
+  <p class="note" style="font-size:13px"><b>2</b>　一行写什么：A WARN + 每阶段一个关键数 · B 只列 WARN · C 全部指标</p>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2700}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

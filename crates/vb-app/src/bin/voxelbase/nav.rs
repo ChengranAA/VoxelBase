@@ -621,6 +621,16 @@ impl VoxelBase {
         if self.nav.opening.as_ref().is_some_and(|o| o.path == path) {
             return;
         }
+        // The same image again, with unsaved edits: they would have
+        // nowhere to go (they are kept by image), so the open file stays as
+        // it is, or — another segmentation asked for — the question first.
+        if self.unsaved() && self.image_path.as_deref() == Some(path.as_path()) {
+            if !matches!(seg, SegChoice::Default) {
+                self.ask(Guard::Open(path, seg));
+            }
+            cx.notify();
+            return;
+        }
         // The edits stay with their file (SaveKeep 02 A); only past the
         // number kept in memory is there a question.
         if self.unsaved()

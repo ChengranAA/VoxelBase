@@ -38,12 +38,53 @@ fn data_type(t: vb_core::nifti::DataType) -> &'static str {
     }
 }
 
-/// `sub-01_T1w.nii.gz` → `sub-01_T1w.json` beside it.
+/// `sub-01_T1w.nii.gz` → its sidecar, by BIDS inheritance: every
+/// `.json` beside it or in a folder above (up to the dataset's root) whose
+/// suffix is the file's and whose entities the file has, the farther and
+/// less specific first, the file's own `sub-01_T1w.json` last.
 fn sidecar(path: &Path) -> Option<serde_json::Value> {
     let name = path.file_name()?.to_string_lossy();
-    let stem = crate::names::stem(&name);
-    let text = std::fs::read_to_string(path.with_file_name(format!("{stem}.json"))).ok()?;
-    serde_json::from_str(&text).ok()
+    let stem = crate::names::stem(&name).to_string();
+    let (suffix, mine) = bids_parts(&stem);
+    let dir = path.parent()?;
+    let mut dirs = vec![dir.to_path_buf()];
+    dirs.extend(crate::tables::up_to_root(dir));
+    // (depth: 0 beside, more above; entities matched; file)
+    let mut found: Vec<(usize, usize, std::path::PathBuf)> = Vec::new();
+    for (depth, d) in dirs.iter().enumerate() {
+        let Ok(rd) = std::fs::read_dir(d) else { continue };
+        for p in rd.flatten().map(|e| e.path()) {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let Some(js) = n.strip_suffix(".json") else { continue };
+            let (s, has) = bids_parts(js);
+            if s == suffix && !suffix.is_empty() && has.iter().all(|e| mine.contains(e)) {
+                found.push((depth, has.len(), p));
+            }
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    // Farthest first, then fewest entities: the nearest, most specific
+    // overrides.
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let mut out = serde_json::Map::new();
+    for (_, _, p) in found {
+        if let Some(serde_json::Value::Object(m)) =
+            std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok())
+        {
+            out.extend(m);
+        }
+    }
+    Some(serde_json::Value::Object(out))
+}
+
+/// `sub-01_task-x_bold` → ("bold", ["sub-01", "task-x"]).
+fn bids_parts(stem: &str) -> (String, Vec<String>) {
+    let parts: Vec<&str> = stem.split('_').collect();
+    let suffix = parts.last().filter(|s| !s.contains('-')).map(|s| s.to_string()).unwrap_or_default();
+    let ents = parts.iter().filter(|p| p.contains('-')).map(|s| s.to_string()).collect();
+    (suffix, ents)
 }
 
 fn seconds(s: f64) -> String {
@@ -184,5 +225,25 @@ mod tests {
         });
         assert_eq!(scan(&json).unwrap(), "7 T · MP2RAGE · TR 5.0 S · TE 2.0 MS");
         assert_eq!(scan(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn a_sidecar_inherits_from_the_dataset_root() {
+        let root = std::env::temp_dir().join(format!("vb-peek-inherit-{}", std::process::id()));
+        let func = root.join("sub-01/ses-test/func");
+        std::fs::create_dir_all(&func).unwrap();
+        std::fs::write(root.join("dataset_description.json"), "{}").unwrap();
+        std::fs::write(root.join("task-ffl_bold.json"), r#"{"RepetitionTime": 2.5, "EchoTime": 0.05}"#).unwrap();
+        std::fs::write(root.join("task-other_bold.json"), r#"{"EchoTime": 0.9}"#).unwrap();
+        std::fs::write(func.join("sub-01_ses-test_task-ffl_bold.json"), r#"{"EchoTime": 0.03}"#).unwrap();
+        let img = func.join("sub-01_ses-test_task-ffl_bold.nii.gz");
+        let j = sidecar(&img).unwrap();
+        assert_eq!(j["RepetitionTime"], 2.5);
+        // The run's own file overrides the root's.
+        assert_eq!(j["EchoTime"], 0.03);
+        // Only the root's: still found.
+        std::fs::remove_file(func.join("sub-01_ses-test_task-ffl_bold.json")).unwrap();
+        assert_eq!(sidecar(&img).unwrap()["EchoTime"], 0.05);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

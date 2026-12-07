@@ -100,11 +100,14 @@ pub fn regressors(events: &[u8], conditions: usize, tr: f64) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// A least-squares fit of `y` on an intercept and `xs`.
+/// A least-squares fit of `y` on a baseline (an intercept and slow drift)
+/// and `xs`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fit {
     /// One β per regressor (the intercept left out).
     pub betas: Vec<f64>,
+    /// The share of what the baseline leaves that the conditions explain
+    /// (AFNI's R² of the full model against the baseline alone).
     pub r2: f64,
     pub fitted: Vec<f64>,
 }
@@ -126,20 +129,46 @@ pub fn percent_change(y: &[f32], fit: &Fit, xs: &[Vec<f64>]) -> Vec<Option<f64>>
         .collect()
 }
 
-/// Ordinary least squares by the normal equations (a handful of columns).
-pub fn fit(y: &[f32], xs: &[Vec<f64>]) -> Option<Fit> {
+/// The degree of the drift polynomial for a run of `n` frames at `tr` s:
+/// AFNI's rule, one more per 150 s (3dDeconvolve -polort A).
+pub fn drift_degree(n: usize, tr: f64) -> usize {
+    (n as f64 * tr.max(0.0) / 150.0).floor() as usize
+}
+
+/// Legendre polynomials 1..=`degree` over the run (time scaled to −1…1):
+/// the slow drift that scanners and physiology add to every voxel.
+pub fn drift(n: usize, degree: usize) -> Vec<Vec<f64>> {
+    let x = |t: usize| if n > 1 { 2.0 * t as f64 / (n - 1) as f64 - 1.0 } else { 0.0 };
+    (1..=degree)
+        .map(|d| {
+            (0..n)
+                .map(|t| {
+                    // Bonnet's recursion.
+                    let (mut p0, mut p1) = (1.0, x(t));
+                    for k in 1..d {
+                        let k = k as f64;
+                        let p2 = ((2.0 * k + 1.0) * x(t) * p1 - k * p0) / (k + 1.0);
+                        p0 = p1;
+                        p1 = p2;
+                    }
+                    p1
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Ordinary least squares of `y` on `cols` by the normal equations (a
+/// handful of columns): the coefficients and the fitted values.
+fn ols(y: &[f32], cols: &[&[f64]]) -> Option<(Vec<f64>, Vec<f64>)> {
     let n = y.len();
-    if n < 3 || xs.iter().any(|x| x.len() != n) {
-        return None;
-    }
-    let p = xs.len() + 1;
-    let col = |j: usize, t: usize| if j == 0 { 1.0 } else { xs[j - 1][t] };
+    let p = cols.len();
     let mut a = vec![vec![0.0; p + 1]; p];
     for (r, row) in a.iter_mut().enumerate() {
         for (c, cell) in row.iter_mut().enumerate().take(p) {
-            *cell = (0..n).map(|t| col(r, t) * col(c, t)).sum();
+            *cell = (0..n).map(|t| cols[r][t] * cols[c][t]).sum();
         }
-        row[p] = (0..n).map(|t| col(r, t) * y[t] as f64).sum();
+        row[p] = (0..n).map(|t| cols[r][t] * y[t] as f64).sum();
     }
     // Gaussian elimination with partial pivoting.
     for k in 0..p {
@@ -159,19 +188,34 @@ pub fn fit(y: &[f32], xs: &[Vec<f64>]) -> Option<Fit> {
         }
     }
     let b: Vec<f64> = (0..p).map(|k| a[k][p] / a[k][k]).collect();
-    let fitted: Vec<f64> = (0..n)
-        .map(|t| (0..p).map(|j| b[j] * col(j, t)).sum())
-        .collect();
-    let mean = y.iter().map(|&v| v as f64).sum::<f64>() / n as f64;
-    let sst: f64 = y.iter().map(|&v| (v as f64 - mean).powi(2)).sum();
-    let ssr: f64 = y
-        .iter()
-        .zip(&fitted)
-        .map(|(&v, f)| (v as f64 - f).powi(2))
-        .sum();
+    let fitted = (0..n).map(|t| (0..p).map(|j| b[j] * cols[j][t]).sum()).collect();
+    Some((b, fitted))
+}
+
+/// A fit of `y` (frames `tr` s apart) on the conditions `xs` over a
+/// baseline of an intercept and Legendre drift (degree by
+/// [`drift_degree`]). Without the drift a slow trend lands in the betas
+/// and the R²: on ds000114 one voxel's Lips β went 5.9 → 12.1 with it.
+pub fn fit(y: &[f32], xs: &[Vec<f64>], tr: f64) -> Option<Fit> {
+    let n = y.len();
+    if n < 3 || xs.iter().any(|x| x.len() != n) {
+        return None;
+    }
+    let one = vec![1.0; n];
+    // Never so much drift that the conditions have no frames left.
+    let degree = drift_degree(n, tr).min(n.saturating_sub(xs.len() + 2));
+    let slow = drift(n, degree);
+    let mut base: Vec<&[f64]> = vec![&one];
+    base.extend(slow.iter().map(Vec::as_slice));
+    let mut cols = base.clone();
+    cols.extend(xs.iter().map(Vec::as_slice));
+    let (b, fitted) = ols(y, &cols)?;
+    let ss = |f: &[f64]| -> f64 { y.iter().zip(f).map(|(&v, f)| (v as f64 - f).powi(2)).sum() };
+    let ssr = ss(&fitted);
+    let ss0 = ols(y, &base).map_or(0.0, |(_, f0)| ss(&f0));
     Some(Fit {
-        betas: b[1..].to_vec(),
-        r2: if sst > 0.0 { 1.0 - ssr / sst } else { 0.0 },
+        betas: b[base.len()..].to_vec(),
+        r2: if ss0 > 0.0 { (1.0 - ssr / ss0).max(0.0) } else { 0.0 },
         fitted,
     })
 }
@@ -330,7 +374,7 @@ mod tests {
             .enumerate()
             .map(|(t, v)| (100.0 + 3.0 * v + 0.01 * ((t * 7919) % 13) as f64) as f32)
             .collect();
-        let f = fit(&y, &x).unwrap();
+        let f = fit(&y, &x, 2.0).unwrap();
         assert!((f.betas[0] - 3.0).abs() < 0.05, "{:?}", f.betas);
         assert!(f.r2 > 0.95);
     }
@@ -391,5 +435,22 @@ mod tests {
         assert_eq!(grid_axes(&swapped, u, v), ((0, 1), (2, -1)));
         // Coronal: down is −z.
         assert_eq!(grid_axes(&plain, u, [0.0, 0.0, -1.0]), ((0, 1), (2, -1)));
+    }
+
+    #[test]
+    fn the_fit_takes_slow_drift_out_of_the_betas() {
+        // 200 frames at TR 2: a block design, a β of 2 and a strong
+        // linear drift; the drift must not leak into β.
+        let (n, tr) = (200, 2.0);
+        let ev: Vec<u8> = (0..n).map(|t| ((t / 10) % 2) as u8).collect();
+        let xs = regressors(&ev, 1, tr);
+        let y: Vec<f32> = (0..n).map(|t| (100.0 + 2.0 * xs[0][t] + 0.05 * t as f64) as f32).collect();
+        let f = fit(&y, &xs, tr).unwrap();
+        assert!((f.betas[0] - 2.0).abs() < 1e-6, "{:?}", f.betas);
+        assert!(f.r2 > 0.999, "{}", f.r2);
+        assert_eq!(drift_degree(184, 2.5), 3);
+        // P2 is (3x² − 1) / 2.
+        let d = drift(5, 2);
+        assert!((d[1][0] - 1.0).abs() < 1e-12 && (d[1][2] + 0.5).abs() < 1e-12);
     }
 }

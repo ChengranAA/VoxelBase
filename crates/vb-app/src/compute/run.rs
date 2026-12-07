@@ -291,8 +291,9 @@ pub fn run_subject(
     let mut paths = vec![env::bin(commit, "python").parent().map(Path::to_path_buf).unwrap_or_default()];
     paths.extend(std::env::split_paths(&path));
     let mut cmd = Command::new("bash");
+    env::prelude_env(&mut cmd, commit);
     cmd.arg("-c")
-        .arg("bash \"$1\" 2>&1")
+        .arg(format!("{}bash \"$1\" 2>&1", env::SHELL_PRELUDE))
         .arg("_")
         .arg(&script)
         .current_dir(&work)

@@ -947,8 +947,9 @@ pub fn run_tool(
         return finish(rec);
     }
     let mut c = Command::new("bash");
+    env::prelude_env(&mut c, commit);
     c.arg("-c")
-        .arg("\"$0\" \"$@\" 2>&1")
+        .arg(format!("{}\"$0\" \"$@\" 2>&1", env::SHELL_PRELUDE))
         .arg(env::bin(commit, &format!("ffs_{cmd}")))
         .args(argv)
         .current_dir(out)

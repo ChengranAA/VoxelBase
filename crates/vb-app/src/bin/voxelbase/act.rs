@@ -30,8 +30,21 @@ impl VoxelBase {
         matches!(self.preferences.language, workspace_menu::Language::Chinese)
     }
 
-    /// Carry out one action.
+    /// Carry out one action. A 3D one draws the 3D view again: many of
+    /// them change only what it shows, and the shell redraws it only when
+    /// told (the 3D view in the main pane stayed on the old picture after
+    /// `3d source seg`).
     pub(crate) fn perform(&mut self, a: Action, cx: &mut Context<Self>) -> Done {
+        let three_d = a.verb.spec().pattern.starts_with("3d ");
+        let done = self.perform_verb(a, cx);
+        if three_d && done.is_ok() {
+            self.surface_dirty = true;
+            cx.notify();
+        }
+        done
+    }
+
+    fn perform_verb(&mut self, a: Action, cx: &mut Context<Self>) -> Done {
         let zh = self.lang_zh();
         match a.verb {
             // ---- session
@@ -274,6 +287,17 @@ impl VoxelBase {
                     return Err(CtlError::Usage(a.verb, "--overlay/--mesh: open, wait, then layer add".into()));
                 }
                 let seg = a.value("--labels").map(|l| nav::SegChoice::File(a.resolve(l)));
+                // The same image with unsaved edits: they are not dropped
+                // for another segmentation behind the user's back.
+                if self.unsaved() && self.image_path.as_deref() == Some(path.as_path()) {
+                    if seg.is_some() {
+                        return Err(CtlError::failed(
+                            "这张影像的分割有改动没存：先 save（或 undo 掉），再换分割",
+                            "This image's segmentation has unsaved edits: save (or undo) them before switching segmentation",
+                        ));
+                    }
+                    return Ok(Reply { text: self.tr("已经开着，改动还在", "Already open; the edits are kept").into(), json: None });
+                }
                 self.open_path_with(&path, seg, cx);
                 Ok(Reply::none())
             }
@@ -2291,7 +2315,7 @@ impl VoxelBase {
                 };
                 let conditions = f.tables.conditions.clone();
                 let xs = vb_app::timecourse::regressors(events, conditions.len().max(1), f.series.tr);
-                let Some(fit) = vb_app::timecourse::fit(&tc, &xs) else {
+                let Some(fit) = vb_app::timecourse::fit(&tc, &xs, f.series.tr) else {
                     return Err(CtlError::failed("拟合不了（帧太少？）", "Could not fit (too few frames?)"));
                 };
                 // Percent signal change as the trace shows it.
