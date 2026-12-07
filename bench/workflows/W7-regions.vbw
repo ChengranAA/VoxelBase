@@ -30,7 +30,9 @@ roi table export $OUT/aparc_roi.tsv
 expect sources = 2
 fail roi table of 9
 roi table of 0
+roi table filter hippo
 shot 01b-roi
+roi table filter
 page close
 layer remove 1
 shot 01-aparc

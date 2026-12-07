@@ -29,7 +29,27 @@ underlay mean
 shot 03-mean
 underlay tsnr
 shot 04-tsnr
+# A drawn label on a run: the ROI table says which of the run it read.
+label set 1
+tool brush
+brush size 4
+brush 3d
+stroke 10 10 5 14 10 5 --voxel
+roi table
+expect frame = TSNR
+expect rows.0.n_valid > 0
+page roi
+shot 04b-roi
+roi table filter zzzz-none
+roi table
+expect filter = zzzz-none
+roi table filter
+roi table export $OUT/bold_roi.tsv
+expect sources = 1
+page close
 underlay frame
+roi table
+expect frame ~ FRAME
 
 ## time course
 course

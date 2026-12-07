@@ -2116,6 +2116,12 @@ impl VoxelBase {
                 cx.notify();
                 Ok(Reply::none())
             }
+            Verb::RoiTableFilter => {
+                self.roi.query = a.rest().join(" ");
+                self.roi.filtering = false;
+                cx.notify();
+                Ok(Reply::none())
+            }
             Verb::RoiTableGoto => {
                 let id: u16 = a.num(0)?;
                 self.ctl_roi_goto(id, cx)

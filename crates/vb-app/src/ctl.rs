@@ -281,6 +281,7 @@ verbs! {
         RoiFromCluster = "roi from-cluster K", "团做成 ROI", "Cluster as ROI";
         RoiTable = "roi table [--of N]", "按标签的 ROI 表：体积和均值（N 0 是影像，k 是第 k 层）", "ROI table by label: volume and mean (N 0 is the image, k layer k)";
         RoiTableOf = "roi table of N", "ROI 页看哪个来源的均值", "Which source the ROI page shows";
+        RoiTableFilter = "roi table filter [TEXT…]", "ROI 页按名字或编号筛选（不写就清掉）", "Filter the ROI page by name or number (none clears it)";
         RoiTableGoto = "roi table goto ID", "跳到标签 ID 的中心", "Go to label ID's centre";
         RoiTableExport = "roi table export FILE", "导出 ROI 表（所有来源，TSV + JSON）", "Export the ROI table (every source, TSV + JSON)";
     }

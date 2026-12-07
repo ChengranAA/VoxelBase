@@ -17,6 +17,9 @@ type Key = (u64, u64, usize, u64, usize);
 pub(crate) struct RoiPage {
     /// 0: the image; k: layer k.
     pub of: usize,
+    /// The page's filter (over 40 labels), and whether it is typed in.
+    pub query: String,
+    pub filtering: bool,
     cache: RefCell<Option<(Key, Rows)>>,
 }
 
@@ -32,7 +35,60 @@ fn num(x: f64) -> String {
     }
 }
 
+/// Over this many labels the page offers a filter (01 detail).
+const FILTER_FROM: usize = 40;
+
 impl VoxelBase {
+    /// Which of a 4D image the image source is: what the views show of
+    /// the run (01 detail); None for a 3D image.
+    pub(crate) fn roi_frame(&self) -> Option<String> {
+        use super::fourd::Show;
+        let f = self.fourd.as_ref()?;
+        Some(match f.show {
+            Show::Frame => format!("FRAME {}", f.frame + 1),
+            Show::Mean => "MEAN".into(),
+            Show::Tsnr => "TSNR".into(),
+            Show::SampleMean => "SAMPLE MEAN".into(),
+            Show::Sbref => "SBREF".into(),
+        })
+    }
+
+    /// Keys while the filter is typed in: ↵ keeps it, Esc clears it.
+    pub(crate) fn roi_key(&mut self, e: &KeyDownEvent) -> bool {
+        if !self.roi.filtering {
+            return false;
+        }
+        match e.keystroke.key.as_str() {
+            "enter" => {
+                self.roi.filtering = false;
+                self.preedit.clear();
+            }
+            "escape" => {
+                self.roi.query.clear();
+                self.roi.filtering = false;
+                self.preedit.clear();
+            }
+            "backspace" => {
+                if self.preedit.is_empty() {
+                    self.roi.query.pop();
+                }
+            }
+            _ if e.keystroke.modifiers.control || e.keystroke.modifiers.platform => return false,
+            _ => {}
+        }
+        true
+    }
+
+    /// Whether a label shows under the filter: its name, short or full,
+    /// or its number.
+    fn roi_matches(&self, id: u16, full: &str, short: &str) -> bool {
+        let q = self.roi.query.trim().to_lowercase();
+        q.is_empty()
+            || full.to_lowercase().contains(&q)
+            || short.to_lowercase().contains(&q)
+            || id.to_string() == q
+    }
+
     /// The sources' names: the image, then each layer.
     pub(crate) fn roi_sources(&self) -> Vec<String> {
         let image = self
@@ -41,7 +97,8 @@ impl VoxelBase {
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "image".into());
-        let image = vb_app::names::stem(&image).to_string();
+        // As the screen names files: no extension, no sub-/ses- (H1).
+        let image = vb_app::names::short(&image);
         std::iter::once(image)
             .chain(self.viewer.overlays.iter().map(|l| l.name.clone()))
             .collect()
@@ -152,7 +209,11 @@ impl VoxelBase {
         text.push(format!("source {of}: {}", names[of]));
         Ok(Reply {
             text: text.join("\n"),
-            json: Some(serde_json::json!({ "source": of, "source_name": names[of], "held": self.roi_held(of), "sampling": "nearest", "voxel_mm3": cc, "rows": list })),
+            json: Some(serde_json::json!({
+                "source": of, "source_name": names[of], "frame": (of == 0).then(|| self.roi_frame()).flatten(),
+                "held": self.roi_held(of), "sampling": "nearest", "voxel_mm3": cc,
+                "filter": self.roi.query, "rows": list,
+            })),
         })
     }
 
@@ -215,6 +276,7 @@ impl VoxelBase {
             "NotRead": held,
             "NValid": "voxels with a finite value; fewer than voxels when the source does not cover the label",
             "VoxelVolumeMm3": cc,
+            "Frame": self.roi_frame(),
         });
         let json = path.with_extension("json");
         std::fs::write(&json, serde_json::to_string_pretty(&side).unwrap_or_default() + "\n").map_err(fail)?;
@@ -279,8 +341,10 @@ impl VoxelBase {
                 }))
                 .into_any_element()
         });
-        // OF: which source's mean, only when there is a choice.
-        let of_row = (names.len() > 1).then(|| {
+        // OF: which source's mean, when there is a choice or the image is
+        // a run (which of it: FRAME 12, MEAN…).
+        let frame = self.roi_frame();
+        let of_row = (names.len() > 1 || frame.is_some()).then(|| {
             let mut row = div()
                 .px(px(14.0))
                 .flex()
@@ -291,14 +355,86 @@ impl VoxelBase {
                 .child(ui::mono("OF", 9.0).text_color(c(TEXT_4)));
             for (k, name) in names.iter().enumerate() {
                 row = row.child(
-                    super::compute_ui::word(format!("roi-of-{k}"), name, k == of).on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
+                    super::compute_ui::word(format!("roi-of-{k}"), name, k == of && names.len() > 1).on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.roi_perform(vec!["roi".into(), "table".into(), "of".into(), k.to_string()], cx);
-                        },
-                    )),
+                        }),
+                    ),
                 );
+                if k == 0
+                    && let Some(f) = &frame
+                {
+                    row = row.child(ui::mono(f.clone(), 9.0).text_color(c(TEXT_4)));
+                }
             }
             row
+        });
+        // Over 40 labels, a filter above the table (01 detail).
+        let filter = (ids.len() > FILTER_FROM).then(|| {
+            let typing = self.roi.filtering;
+            let field = ui::probe_button(div(), "roi-filter")
+                .id("roi-filter")
+                .flex_1()
+                .min_w_0()
+                .h(px(26.0))
+                .px(px(8.0))
+                .flex()
+                .items_center()
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(if typing { ca(TEXT, 0.55) } else { line(0.14) })
+                .bg(c(SURFACE))
+                .font_family(ui::MONO)
+                .text_size(px(11.0))
+                .cursor_text()
+                .child(if self.roi.query.is_empty() && (!typing || self.preedit.is_empty()) {
+                    div()
+                        .flex()
+                        .when(typing, |d| d.child(div().text_color(c(TEXT)).child("▏")))
+                        .child(div().text_color(c(TEXT_4)).child(self.tr("名字或编号", "name or number")))
+                } else {
+                    div()
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_color(c(TEXT))
+                        .child(if typing { self.with_caret(&self.roi.query) } else { self.roi.query.clone() })
+                })
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    // ctl: ui-only (focus; the filter itself is `roi table filter`)
+                    this.roi.filtering = true;
+                    this.composing = None;
+                    this.renaming = None;
+                    this.leave_file_filter();
+                    this.preedit.clear();
+                    this.focus.focus(window, cx);
+                    cx.notify();
+                }))
+                .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    // ctl: ui-only (leaving the field)
+                    if this.roi.filtering {
+                        this.roi.filtering = false;
+                        this.preedit.clear();
+                        cx.notify();
+                    }
+                }));
+            let clear = (!self.roi.query.is_empty()).then(|| {
+                ui::probe_button(div(), "roi-filter-clear")
+                    .id("roi-filter-clear")
+                    .size(px(26.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(line(0.08)))
+                    .child(ui::mono("×", 13.0).text_color(c(TEXT_3)))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.roi_perform(vec!["roi".into(), "table".into(), "filter".into()], cx);
+                    }))
+            });
+            div().px(px(14.0)).flex().items_center().gap(px(6.0)).child(field).children(clear)
         });
         fn grid<E: Styled>(d: E) -> E {
             d.grid().grid_cols(12).gap(px(8.0)).items_center().font_family(ui::MONO)
@@ -317,6 +453,7 @@ impl VoxelBase {
             .unwrap_or(0);
         let held = self.roi_held(of);
         let mut list = div().px(px(8.0)).flex().flex_col().gap(px(2.0)).child(head);
+        let mut shown = 0;
         for &id in &ids {
             let full = self.viewer.label_name(id);
             let r = vb_app::names::region(&full);
@@ -324,6 +461,10 @@ impl VoxelBase {
                 Some(s) => format!("{s} {}", r.core),
                 None => r.core.clone(),
             };
+            if !self.roi_matches(id, &full, &short) {
+                continue;
+            }
+            shown += 1;
             let row = rows.get(&id);
             let n = row.map_or(0, |r| r.voxels);
             let mean = if held { None } else { row.and_then(|r| r.stats[0]) };
@@ -352,9 +493,13 @@ impl VoxelBase {
                     }),
             );
         }
-        let mut note = self
-            .tr("{n} 个标签，按编号。", "{n} labels, by number. ")
-            .replace("{n}", &ids.len().to_string());
+        let mut note = if shown < ids.len() {
+            self.tr("{k} / {n} 个标签，按编号。", "{k} of {n} labels, by number. ")
+                .replace("{k}", &shown.to_string())
+        } else {
+            self.tr("{n} 个标签，按编号。", "{n} labels, by number. ").into()
+        }
+        .replace("{n}", &ids.len().to_string());
         if held {
             note.push_str(self.tr(
                 "这张图在另一个空间，没有配准，不在这些标签上取值。",
@@ -384,6 +529,7 @@ impl VoxelBase {
                 .flex_col()
                 .gap(px(8.0))
                 .children(of_row)
+                .children(filter)
                 .child(list)
                 .child(ui::prose(note).px(px(14.0)).text_size(px(11.0)).text_color(c(TEXT_4))),
         )

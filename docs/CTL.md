@@ -3,9 +3,9 @@
 <!-- Generated from crates/vb-app/src/ctl.rs by
      `cargo run -p vb-app --example ctl_doc`; a test compares it. Do not edit. -->
 
-从命令行控制正在用的 VoxelBase（画板 Ctl）。共 297 条命令；● 15 条要人在 App 里点头。
+从命令行控制正在用的 VoxelBase（画板 Ctl）。共 298 条命令；● 15 条要人在 App 里点头。
 
-Control the running VoxelBase from the command line (board Ctl). 297 commands; ● 15 need a person to agree in the app.
+Control the running VoxelBase from the command line (board Ctl). 298 commands; ● 15 need a person to agree in the app.
 
 ## 会话 · Session
 
@@ -239,6 +239,7 @@ Control the running VoxelBase from the command line (board Ctl). 297 commands; �
 | `roi from-cluster K` | 团做成 ROI | Cluster as ROI |  |
 | `roi table [--of N]` | 按标签的 ROI 表：体积和均值（N 0 是影像，k 是第 k 层） | ROI table by label: volume and mean (N 0 is the image, k layer k) |  |
 | `roi table of N` | ROI 页看哪个来源的均值 | Which source the ROI page shows |  |
+| `roi table filter [TEXT…]` | ROI 页按名字或编号筛选（不写就清掉） | Filter the ROI page by name or number (none clears it) |  |
 | `roi table goto ID` | 跳到标签 ID 的中心 | Go to label ID's centre |  |
 | `roi table export FILE` | 导出 ROI 表（所有来源，TSV + JSON） | Export the ROI table (every source, TSV + JSON) |  |
 

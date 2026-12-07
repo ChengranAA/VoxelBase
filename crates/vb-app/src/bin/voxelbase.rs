@@ -1833,6 +1833,7 @@ impl VoxelBase {
             || self.compose_key(e)
             || self.rename_key(e)
             || self.filter_key(e)
+            || self.roi_key(e)
         {
             return true;
         }
@@ -9100,6 +9101,8 @@ impl VoxelBase {
             3
         } else if self.compute.editing.is_some() {
             7
+        } else if self.roi.filtering {
+            12
         } else if self.save_ui.naming.is_some() {
             save_keep::NAME_TYPING
         } else {
@@ -9212,6 +9215,9 @@ impl VoxelBase {
         if let Some((_, t)) = self.compute.editing.as_mut() {
             return Some(t);
         }
+        if self.roi.filtering {
+            return Some(&mut self.roi.query);
+        }
         match (&mut self.composing, &mut self.renaming) {
             (Some(t), _) => Some(t),
             (None, Some((_, t))) => Some(t),
@@ -9234,6 +9240,7 @@ impl VoxelBase {
             && self.num_edit.is_none()
             && self.compute.editing.is_none()
             && self.save_ui.naming.is_none()
+            && !self.roi.filtering
         {
             return None;
         }
@@ -9313,7 +9320,8 @@ impl gpui::EntityInputHandler for VoxelBase {
             .map(|e| &e.text)
             .or(self.composing.as_ref())
             .or(self.renaming.as_ref().map(|(_, t)| t))
-            .or_else(|| self.nav.filtering.then_some(&self.nav.query))?;
+            .or_else(|| self.nav.filtering.then_some(&self.nav.query))
+            .or_else(|| self.roi.filtering.then_some(&self.roi.query))?;
         (!self.preedit.is_empty()).then(|| {
             let at = char_byte(base, base.chars().count().saturating_sub(self.caret_back()));
             let n = utf16_len(&base[..at]);
