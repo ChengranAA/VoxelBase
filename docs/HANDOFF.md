@@ -1960,4 +1960,4 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - ctl：`proc qc [SUB]`（所有被试的 WARN 和关键数；给 SUB 列全部指标和编号的图，--json 有 metrics / figures）、`proc qc show SUB N`、`proc qc close`。按钮和键都走 perform_ui。
 - 在探索实例里用 ds000114 sub-01 试过：5 个 WARN（稿里写 2 个是只数了 moco 和配准；ffs 还给三个 QC 叠合的 corr_min 标了 WARN，照原样显示）、13 张图，翻页、点旁边收起、越界报错都对。
 - 提交前：workspace 测试、clippy 过；UI lint 挑中的 17 个里 layers_and_clusters 并行时又丢一次布局条，单独跑过（同 7.87）。没给 QC 块加 lint 场景（要一份 ffs 的 qc/ 当夹具）。
-
+- 同日用户：“这个下面有点丑不符合我们的设计语言”。图块（带框的格子、高低不齐）改成和上面指标同一种行：阶段名只在每组第一行，ffs 的标题，标题重复时下面写记录名，行尾 ›；铺在视图上的那张前面一个白点。

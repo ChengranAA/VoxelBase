@@ -7,16 +7,6 @@ use super::*;
 use vb_app::compute::qc::{Metric, Review};
 use vb_app::ctl::{CtlError, Reply};
 
-/// Mono text that breaks after `_` `-` `.` inside its box (titles and
-/// names are ffs's).
-fn wrap(text: String, size: f32, colour: u32) -> Div {
-    ui::breakable(&text)
-        .font_family(ui::MONO)
-        .text_size(px(size))
-        .line_height(px(size + 3.0))
-        .text_color(c(colour))
-}
-
 impl VoxelBase {
     fn qc_stage(&self, tool: &str) -> String {
         match tool {
@@ -154,33 +144,38 @@ impl VoxelBase {
                 out = out.child(self.qc_row(None, self.qc_stage(&m.tool), format!("{} {}", m.key, m.value), under, String::new()));
             }
         }
-        let tiles = q.figures.iter().enumerate().map(|(i, f)| {
+        // The figures as rows of the same list (02 A): the stage once per
+        // group, ffs's title, the record when titles repeat; the one on
+        // the views lit, a white dot before it.
+        let rows = q.figures.iter().enumerate().map(|(i, f)| {
             let sub = name.to_string();
             let open = self.compute.figure.as_ref().is_some_and(|(s, k)| s == name && *k == i);
+            let first = i == 0 || q.figures[i - 1].tool != f.tool;
+            let twin = q.figures.iter().filter(|g| g.title == f.title).count() > 1 && !f.label.is_empty();
             ui::hit(SharedId(format!("proc-qc-fig-{name}-{i}")))
-                .w(px(82.0))
-                .min_h(px(34.0))
-                .p(px(4.0))
-                .flex()
-                .flex_col()
-                .justify_end()
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(line(if open { 0.5 } else { 0.08 }))
-                .bg(line(0.03))
+                .rounded(px(3.0))
                 .cursor_pointer()
-                .hover(|h| h.bg(line(0.08)))
-                .child(ui::mono(self.qc_stage(&f.tool), 7.0).text_color(c(TEXT_4)))
-                .child(wrap(f.title.clone(), 8.0, TEXT_2))
-                .children(
-                    (q.figures.iter().filter(|g| g.title == f.title).count() > 1 && !f.label.is_empty())
-                        .then(|| wrap(f.label.clone(), 7.0, TEXT_4)),
-                )
+                .hover(|h| h.bg(line(0.06)))
+                .child(self.qc_row(
+                    open.then_some(TEXT),
+                    if first { self.qc_stage(&f.tool) } else { String::new() },
+                    f.title.clone(),
+                    twin.then(|| f.label.clone()),
+                    "›".into(),
+                ))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.qc_perform(vec!["proc".into(), "qc".into(), "show".into(), sub.clone(), (i + 1).to_string()], cx);
                 }))
         });
-        Some(out.child(div().pt(px(6.0)).flex().flex_wrap().gap(px(4.0)).children(tiles)))
+        Some(
+            out.child(
+                div()
+                    .pt(px(8.0))
+                    .pb(px(2.0))
+                    .child(ui::mono(self.tr("图", "FIGURES"), 8.0).text_color(c(TEXT_4))),
+            )
+            .children(rows),
+        )
     }
 
     pub(crate) fn qc_perform(&mut self, words: Vec<String>, cx: &mut Context<Self>) {
