@@ -38,6 +38,27 @@ fn num(x: f64) -> String {
 /// Over this many labels the page offers a filter (01 detail).
 const FILTER_FROM: usize = 40;
 
+/// A source on the OF line: as `compute_ui::word`, but a name too long
+/// for the line breaks after its `_` `-` `.` (FilesPicks P1 A), never
+/// "…" and never past the card.
+fn of_word(id: String, text: &str, on: bool) -> Stateful<Div> {
+    ui::hit(SharedId(id))
+        .min_w_0()
+        .mx(px(-4.0))
+        .px(px(4.0))
+        .cursor_pointer()
+        .text_color(if on { c(TEXT) } else { c(TEXT_4) })
+        .hover(|s| s.text_color(c(TEXT)))
+        .child(
+            ui::breakable(text)
+                .pb(px(1.0))
+                .border_b_1()
+                .border_color(if on { c(TEXT) } else { gpui::transparent_black().into() })
+                .font_family(ui::MONO)
+                .text_size(px(10.0)),
+        )
+}
+
 impl VoxelBase {
     /// Which of a 4D image the image source is: what the views show of
     /// the run (01 detail); None for a 3D image.
@@ -354,13 +375,11 @@ impl VoxelBase {
                 .gap_y(px(4.0))
                 .child(ui::mono("OF", 9.0).text_color(c(TEXT_4)));
             for (k, name) in names.iter().enumerate() {
-                row = row.child(
-                    super::compute_ui::word(format!("roi-of-{k}"), name, k == of && names.len() > 1).on_click(
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.roi_perform(vec!["roi".into(), "table".into(), "of".into(), k.to_string()], cx);
-                        }),
-                    ),
-                );
+                row = row.child(of_word(format!("roi-of-{k}"), name, k == of && names.len() > 1).on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.roi_perform(vec!["roi".into(), "table".into(), "of".into(), k.to_string()], cx);
+                    }),
+                ));
                 if k == 0
                     && let Some(f) = &frame
                 {

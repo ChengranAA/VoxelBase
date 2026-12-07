@@ -33,6 +33,13 @@ roi table of 0
 roi table filter hippo
 shot 01b-roi
 roi table filter
+# A long name with nothing to shorten wraps after its _ - ., never "…".
+synth tmap $OUT/group_level_onesample_ttest_smoothed6mm_cluster_corrected_zstat.nii
+layer add $OUT/group_level_onesample_ttest_smoothed6mm_cluster_corrected_zstat.nii
+roi table of 2
+shot 01c-roi-long
+roi table of 0
+layer remove 2
 page close
 layer remove 1
 shot 01-aparc
