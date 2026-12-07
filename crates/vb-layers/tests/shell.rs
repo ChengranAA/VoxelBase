@@ -69,7 +69,6 @@ fn params(method: Method) -> LayerParams {
     LayerParams {
         layers: 6,
         method,
-        max_thickness_mm: 12.0,
         ..Default::default()
     }
 }
@@ -132,7 +131,7 @@ fn equivolume_layers_hold_equal_volumes() {
         }
         (c, f)
     };
-    let (ed, _) = counts(Method::Equidistant);
+    let (ed, fd) = counts(Method::Equidistant);
     let (ev, f) = counts(Method::Equivolume);
     eprintln!(
         "voxels per layer, equidistant {ed:?} (cv {:.2}), equivolume {ev:?} (cv {:.2})",
@@ -143,21 +142,26 @@ fn equivolume_layers_hold_equal_volumes() {
         cv(&ed) > 0.3,
         "the shell must actually be curved enough to matter"
     );
+    // LayNii's equivolume evens the layers out a good deal, not fully.
     assert!(
-        cv(&ev) < 0.12,
-        "equivolume layers should hold ~equal volume"
+        cv(&ev) < 0.6 * cv(&ed),
+        "equivolume layers should hold more equal volumes"
     );
 
-    // Depth vs. the exact volume fraction of a spherical shell.
-    let mut sum = 0.0;
-    for &v in &gm {
-        let r = radius(v);
-        let want = (r.powi(3) - R1.powi(3)) / (R2.powi(3) - R1.powi(3));
-        sum += (f.depth(v).unwrap() as f64 - want).abs();
-    }
-    let mean = sum / gm.len() as f64;
-    eprintln!("equivolume depth vs exact shell volume fraction: mean error {mean:.3}");
-    assert!(mean < 0.05, "{mean}");
+    // Depth vs. the exact volume fraction of a spherical shell: closer
+    // than the equidistant depth.
+    let err = |f: &LayerField| {
+        let mut sum = 0.0;
+        for &v in &gm {
+            let r = radius(v);
+            let want = (r.powi(3) - R1.powi(3)) / (R2.powi(3) - R1.powi(3));
+            sum += (f.depth(v).unwrap() as f64 - want).abs();
+        }
+        sum / gm.len() as f64
+    };
+    let (ev_err, ed_err) = (err(&f), err(&fd));
+    eprintln!("depth vs exact shell volume fraction: equivolume {ev_err:.3}, equidistant {ed_err:.3}");
+    assert!(ev_err < 0.6 * ed_err, "{ev_err} vs {ed_err}");
 }
 
 #[test]
@@ -327,5 +331,40 @@ fn any_labels_layer_like_the_rim() {
     b.compute_all(&rim);
     for v in gm_voxels(&rim) {
         assert_eq!(a.layer(v), b.layer(v), "{v:?}");
+    }
+}
+
+/// The shell layered by LayNii itself (`LN2_LAYERS -rim shell_rim.nii.gz
+/// -nr_layers 6 -equivol`, v2.10.0): our layers must be the same voxel for
+/// voxel, except where the depth sits on a layer boundary (we use the real
+/// π in the smoothing weights, LayNii 3.141592: the last bit can differ).
+/// `VB_WRITE_SHELL=path` writes the rim to run LayNii on.
+#[test]
+fn layers_equal_laynii_on_the_shell() {
+    let rim = shell();
+    if let Ok(p) = std::env::var("VB_WRITE_SHELL") {
+        vb_core::nifti::write_volume(&p, &rim).unwrap();
+    }
+    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data");
+    for (method, file) in [
+        (Method::Equidistant, "shell_laynii_layers_equidist.nii.gz"),
+        (Method::Equivolume, "shell_laynii_layers_equivol.nii.gz"),
+    ] {
+        let want = vb_core::nifti::read_labels(format!("{data}/{file}")).unwrap();
+        let mut f = LayerField::new(rim.dims, rim.affine, params(method));
+        f.compute_all(&rim);
+        let mut on_boundary = 0;
+        for v in gm_voxels(&rim) {
+            let (ours, theirs) = (f.layer(v), want.get(v));
+            if ours != theirs {
+                let x = f.depth(v).unwrap() as f64 * 6.0;
+                assert!(
+                    ours.abs_diff(theirs) == 1 && (x - x.round()).abs() < 2e-4,
+                    "{method:?} at {v:?}: layer {ours}, LayNii {theirs}, depth·6 {x}"
+                );
+                on_boundary += 1;
+            }
+        }
+        assert!(on_boundary < 20, "{method:?}: {on_boundary} voxels on a boundary");
     }
 }

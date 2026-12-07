@@ -1,32 +1,25 @@
-//! Cortical depth and layers from a rim segmentation, computed incrementally.
+//! Cortical depth and layers from a rim segmentation, as LayNii's
+//! `LN2_LAYERS` computes them.
 //!
-//! Input is a LAYNII-style rim: `outer` (CSF/pial border), `inner` (WM
-//! border) and `gm` (grey matter between them). For every GM voxel:
-//!
-//! * `d_in`, `d_out`: geodesic distance (mm, 26-neighbourhood, through GM
-//!   only) to the nearest inner / outer border voxel, capped at
-//!   [`LayerParams::max_thickness_mm`];
-//! * equidistant depth `ρ = d_in / (d_in + d_out)`: 0 at the WM border,
-//!   1 at the CSF border;
-//! * equivolume depth (Waehnert et al. 2014, area varying linearly across
-//!   the cortex): `α = (2·a_in·ρ + (a_out − a_in)·ρ²) / (a_in + a_out)`,
-//!   where `a_in`, `a_out` are local inner/outer surface areas. They are
-//!   estimated from territories: the number of GM voxels whose nearest
-//!   inner (outer) border voxel is the same one is inversely proportional
-//!   to the local inner (outer) area, so `a_out / a_in = n_in / n_out`
-//!   (smoothed over neighbouring border voxels).
+//! Input is a LayNii-style rim: `outer` (CSF/pial border), `inner` (WM
+//! border) and `gm` (grey matter between them). The layering is
+//! `LN2_LAYERS` v2.10.0 with its default options (see [`laynii`]): the
+//! same distances, curvature, equivolume weights, smoothing and binning,
+//! in the same `f32` arithmetic, about ten times faster. With LayNii's
+//! 3.141592 every layer and depth is bit for bit LayNii's; with the real π
+//! (used here) depths move by at most ~2·10⁻⁵, so a voxel sitting on a
+//! layer boundary can land in the neighbouring layer.
 //!
 //! Layers are `1..=n`, layer 1 next to the WM border.
 //!
-//! **Incremental**: a voxel's result depends only on data within
-//! `max_thickness` (equidistant) or `2·max_thickness` (equivolume) plus 2 voxels, and ties are broken by source index, so
-//! recomputing a box around edited bricks (with that margin) gives exactly
-//! the same values as a full recompute. [`LayerField::update`] does this.
+//! The layering is global (a distance can run through the whole rim and
+//! the equivolume weights are smoothed 100 times), so an edit means a full
+//! recompute: [`LayerField::update`] recomputes everything.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap, HashMap};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+pub mod laynii;
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::AtomicBool;
 
 use vb_core::{
     Affine, BRICK_SIZE, BRICK_VOXELS, BrickCoord, Dims, LabelSource, SEQUENTIAL_LABEL_BASE, Voxel,
@@ -42,8 +35,6 @@ pub enum Method {
 pub struct LayerParams {
     pub layers: u16,
     pub method: Method,
-    /// Distances beyond this are not followed (thicker "cortex" gets no layers).
-    pub max_thickness_mm: f64,
     pub outer: u16,
     pub inner: u16,
     pub gm: u16,
@@ -99,7 +90,6 @@ impl Default for LayerParams {
         Self {
             layers: 6,
             method: Method::Equivolume,
-            max_thickness_mm: 6.0,
             outer: 1,
             inner: 2,
             gm: 3,
@@ -108,16 +98,6 @@ impl Default for LayerParams {
             outer_rest: false,
         }
     }
-}
-
-/// Per-voxel result for GM voxels reached from both borders.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Depth {
-    pub d_in: f32,
-    pub d_out: f32,
-    pub equidistant: f32,
-    pub equivolume: f32,
-    pub layer: u16,
 }
 
 /// Sparse bricked layer and depth maps.
@@ -133,143 +113,6 @@ pub struct LayerField {
 
 /// A brick's new layers, depth and thickness.
 type BrickResult = (BrickCoord, Box<[u16]>, Box<[f32]>, Box<[f32]>);
-
-const N26: usize = 26;
-
-fn neighbours(spacing: [f64; 3]) -> [([i64; 3], f64); N26] {
-    let mut out = [([0i64; 3], 0.0); N26];
-    let mut i = 0;
-    for dz in -1i64..=1 {
-        for dy in -1i64..=1 {
-            for dx in -1i64..=1 {
-                if (dx, dy, dz) != (0, 0, 0) {
-                    let l = ((dx as f64 * spacing[0]).powi(2)
-                        + (dy as f64 * spacing[1]).powi(2)
-                        + (dz as f64 * spacing[2]).powi(2))
-                    .sqrt();
-                    out[i] = ([dx, dy, dz], l);
-                    i += 1;
-                }
-            }
-        }
-    }
-    out
-}
-
-/// A box of voxels `[lo, hi)` with dense scratch arrays.
-struct Region {
-    lo: [u32; 3],
-    size: [usize; 3],
-}
-
-impl Region {
-    fn len(&self) -> usize {
-        self.size[0] * self.size[1] * self.size[2]
-    }
-    fn index(&self, v: [i64; 3]) -> Option<usize> {
-        let l = [0, 1, 2].map(|a| v[a] - self.lo[a] as i64);
-        if (0..3).all(|a| l[a] >= 0 && (l[a] as usize) < self.size[a]) {
-            Some(l[0] as usize + self.size[0] * (l[1] as usize + self.size[1] * l[2] as usize))
-        } else {
-            None
-        }
-    }
-    fn voxel(&self, i: usize) -> Voxel {
-        let x = i % self.size[0];
-        let y = (i / self.size[0]) % self.size[1];
-        let z = i / (self.size[0] * self.size[1]);
-        [
-            self.lo[0] + x as u32,
-            self.lo[1] + y as u32,
-            self.lo[2] + z as u32,
-        ]
-    }
-}
-
-/// Multi-source geodesic distance through GM from all voxels labelled
-/// `source`, capped. Ties are broken by the source's global index so the
-/// result does not depend on the region.
-fn distances(
-    r: &Region,
-    labels: &[u16],
-    source: u16,
-    gm: u16,
-    cap: f64,
-    nb: &[([i64; 3], f64); N26],
-    dims: Dims,
-) -> (Vec<f64>, Vec<u64>) {
-    let n = r.len();
-    let mut dist = vec![f64::INFINITY; n];
-    let mut src = vec![u64::MAX; n];
-    let mut heap = BinaryHeap::new();
-    for i in 0..n {
-        if labels[i] == source {
-            let g = dims.index(r.voxel(i)) as u64;
-            dist[i] = 0.0;
-            src[i] = g;
-            heap.push(Reverse((0u64, g, i)));
-        }
-    }
-    while let Some(Reverse((dbits, s, i))) = heap.pop() {
-        let d = f64::from_bits(dbits);
-        if d > dist[i] || (d == dist[i] && s > src[i]) {
-            continue;
-        }
-        let v = r.voxel(i).map(|x| x as i64);
-        for &(o, len) in nb {
-            let Some(j) = r.index([v[0] + o[0], v[1] + o[1], v[2] + o[2]]) else {
-                continue;
-            };
-            if labels[j] != gm {
-                continue;
-            }
-            let nd = d + len;
-            if nd > cap {
-                continue;
-            }
-            if nd < dist[j] || (nd == dist[j] && s < src[j]) {
-                dist[j] = nd;
-                src[j] = s;
-                heap.push(Reverse((nd.to_bits(), s, j)));
-            }
-        }
-    }
-    (dist, src)
-}
-
-/// Mean territory size over a border voxel and its border neighbours that
-/// have a territory (smooths voxel-level noise).
-fn smoothed(counts: &HashMap<u64, u32>, g: u64, dims: Dims) -> f64 {
-    let [nx, ny, _] = dims.0.map(|d| d as u64);
-    let v = [g % nx, (g / nx) % ny, g / (nx * ny)].map(|x| x as i64);
-    let (mut sum, mut n) = (0f64, 0u32);
-    for dz in -1i64..=1 {
-        for dy in -1i64..=1 {
-            for dx in -1i64..=1 {
-                let q = [v[0] + dx, v[1] + dy, v[2] + dz];
-                if !dims.contains(q) {
-                    continue;
-                }
-                let k = q[0] as u64 + nx * (q[1] as u64 + ny * q[2] as u64);
-                if let Some(&c) = counts.get(&k) {
-                    sum += c as f64;
-                    n += 1;
-                }
-            }
-        }
-    }
-    if n == 0 { 1.0 } else { sum / n as f64 }
-}
-
-/// Volume fraction below equidistant depth `rho` when the area grows
-/// linearly from `a_in` to `a_out` across the cortex.
-pub fn equivolume(rho: f64, a_in: f64, a_out: f64) -> f64 {
-    let s = a_in + a_out;
-    if s <= 0.0 {
-        return rho;
-    }
-    ((2.0 * a_in * rho + (a_out - a_in) * rho * rho) / s).clamp(0.0, 1.0)
-}
 
 impl LayerField {
     pub fn new(dims: Dims, affine: Affine, params: LayerParams) -> Self {
@@ -342,165 +185,132 @@ impl LayerField {
         Some(*found.select_nth_unstable_by(mid, f32::total_cmp).1)
     }
 
-    /// How far (voxels) a label change can influence results: distances
-    /// reach `max_thickness`; equivolume territories reach twice that, plus
-    /// the one-voxel territory smoothing.
-    fn margin_voxels(&self) -> u32 {
-        let min_sp = self
-            .affine
-            .spacing()
-            .iter()
-            .cloned()
-            .fold(f64::INFINITY, f64::min);
-        let reach = match self.params.method {
-            Method::Equidistant => self.params.max_thickness_mm,
-            Method::Equivolume => 2.0 * self.params.max_thickness_mm,
-        };
-        (reach / min_sp).ceil() as u32 + 2
-    }
-
-    /// Recompute everything, tile by tile (bricks plus the dependency
-    /// margin), so scratch memory stays bounded however large the volume;
-    /// tiles without grey matter are skipped. Tiles run in parallel on all
-    /// cores. Gives the same result as one box over the whole volume.
-    /// Returns the bricks whose layers changed.
-    pub fn compute_all(&mut self, labels: &(dyn LabelSource + Sync)) -> BTreeSet<BrickCoord> {
+    /// Recompute everything. Returns the bricks whose layers changed.
+    pub fn compute_all(&mut self, labels: &dyn LabelSource) -> BTreeSet<BrickCoord> {
         self.compute_all_with(labels, &|_, _| {}, None)
             .expect("not cancelled")
     }
 
-    /// [`LayerField::compute_all`] reporting `(tiles done, tiles)` as it
-    /// goes, from any worker thread. Returns `None`, leaving the field
-    /// unchanged, if `cancel` is set before the end.
+    /// [`LayerField::compute_all`] reporting `(steps done, steps)` as it
+    /// goes. Returns `None`, leaving the field unchanged, if `cancel` is set
+    /// before the end.
     pub fn compute_all_with(
         &mut self,
-        labels: &(dyn LabelSource + Sync),
+        labels: &dyn LabelSource,
         progress: &(dyn Fn(usize, usize) + Sync),
         cancel: Option<&AtomicBool>,
     ) -> Option<BTreeSet<BrickCoord>> {
-        // VOXELBASE_THREADS caps the workers (1 = the old serial path).
-        let threads = std::env::var("VOXELBASE_THREADS")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .filter(|&n| n > 0)
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
-        // Smaller tiles recompute more margin but keep every core busy and
-        // scratch memory per thread small.
-        let tile = if threads > 1 {
-            2 * BRICK_SIZE
-        } else {
-            4 * BRICK_SIZE
-        };
+        let p = self.params;
         let d = self.dims.0;
-        let mut tiles = Vec::new();
-        for tz in (0..d[2]).step_by(tile as usize) {
-            for ty in (0..d[1]).step_by(tile as usize) {
-                for tx in (0..d[0]).step_by(tile as usize) {
-                    tiles.push([tx, ty, tz]);
-                }
-            }
-        }
-        let total = tiles.len();
-        let next = AtomicUsize::new(0);
-        let done = AtomicUsize::new(0);
-        let out: Mutex<Vec<BrickResult>> = Mutex::new(Vec::new());
-        let m = self.margin_voxels();
-        // A fresh field: tiles never read old results.
-        let fresh = LayerField::new(self.dims, self.affine, self.params);
-        let work = || {
-            let mut buf = vec![0u16; BRICK_VOXELS];
-            loop {
-                if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                    return;
-                }
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(&wlo) = tiles.get(i) else { return };
-                let whi = [0, 1, 2].map(|a| (wlo[a] + tile).min(d[a]));
-                if fresh.has_gm(labels, wlo, whi, &mut buf) {
-                    let clo = wlo.map(|x| x.saturating_sub(m));
-                    let chi = [0, 1, 2].map(|a| (whi[a] + m).min(d[a]));
-                    let r = fresh.tile_bricks(labels, clo, chi, wlo, whi);
-                    out.lock().unwrap().extend(r);
-                }
-                progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
-            }
-        };
-        std::thread::scope(|sc| {
-            for _ in 1..threads.min(total.max(1)) {
-                sc.spawn(work);
-            }
-            work();
-        });
-        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-            return None;
-        }
-        let mut changed: BTreeSet<BrickCoord> = self.layers.keys().copied().collect();
-        self.layers.clear();
-        self.depth.clear();
-        self.thickness.clear();
-        changed.extend(self.apply(out.into_inner().unwrap()));
-        Some(changed)
-    }
-
-    /// Whether `[wlo, whi)` holds any grey matter.
-    fn has_gm(
-        &self,
-        labels: &dyn LabelSource,
-        wlo: [u32; 3],
-        whi: [u32; 3],
-        buf: &mut [u16],
-    ) -> bool {
-        for bz in wlo[2] / BRICK_SIZE..whi[2].div_ceil(BRICK_SIZE) {
-            for by in wlo[1] / BRICK_SIZE..whi[1].div_ceil(BRICK_SIZE) {
-                for bx in wlo[0] / BRICK_SIZE..whi[0].div_ceil(BRICK_SIZE) {
-                    labels.copy_brick(BrickCoord([bx, by, bz]), buf);
-                    if buf.iter().any(|&l| self.params.is_gm(l)) {
-                        return true;
+        let [nx, ny, _] = d.map(|x| x as usize);
+        // Labels as LayNii's rim: 1 outer, 2 inner, 3 grey matter; with
+        // `outer_rest` unlabelled voxels are outer too.
+        let mut rim = vec![p.class(0) as u8; self.dims.len()];
+        let mut buf = vec![0u16; BRICK_VOXELS];
+        let mut any_gm = false;
+        let s = BRICK_SIZE as usize;
+        for bz in 0..d[2].div_ceil(BRICK_SIZE) {
+            for by in 0..d[1].div_ceil(BRICK_SIZE) {
+                for bx in 0..d[0].div_ceil(BRICK_SIZE) {
+                    let c = BrickCoord([bx, by, bz]);
+                    labels.copy_brick(c, &mut buf);
+                    let o = c.origin().map(|x| x as usize);
+                    for (li, &l) in buf.iter().enumerate() {
+                        if l == 0 {
+                            continue;
+                        }
+                        let v = [o[0] + li % s, o[1] + (li / s) % s, o[2] + li / (s * s)];
+                        if (0..3).any(|a| v[a] >= d[a] as usize) {
+                            continue;
+                        }
+                        let k = p.class(l) as u8;
+                        any_gm |= k == laynii::GM;
+                        rim[v[0] + nx * (v[1] + ny * v[2])] = k;
                     }
                 }
             }
         }
-        false
+        let mut changed: BTreeSet<BrickCoord> = self.layers.keys().copied().collect();
+        if !any_gm {
+            progress(1, 1);
+            self.layers.clear();
+            self.depth.clear();
+            self.thickness.clear();
+            return Some(changed);
+        }
+        // LayNii's voxel size is the header's pixdim (f32).
+        let pix = self.affine.spacing().map(|x| x as f32);
+        let out = laynii::run(
+            &rim,
+            d,
+            pix,
+            p.layers,
+            p.method == Method::Equivolume,
+            cancel,
+            progress,
+        )?;
+        drop(rim);
+        // Grey matter is in index order: gather it brick by brick.
+        let mut bricks: HashMap<BrickCoord, BrickResult> = HashMap::new();
+        for (t, &i) in out.gm.iter().enumerate() {
+            let i = i as usize;
+            let v = [i % nx, (i / nx) % ny, i / (nx * ny)].map(|x| x as u32);
+            let c = BrickCoord::of(v);
+            let li = BrickCoord::local_index(v);
+            let r = bricks.entry(c).or_insert_with(|| {
+                (
+                    c,
+                    vec![0u16; BRICK_VOXELS].into_boxed_slice(),
+                    vec![f32::NAN; BRICK_VOXELS].into_boxed_slice(),
+                    vec![f32::NAN; BRICK_VOXELS].into_boxed_slice(),
+                )
+            });
+            r.1[li] = out.layers[t];
+            r.2[li] = out.metric[t];
+            r.3[li] = out.d_in[t] + out.d_out[t];
+        }
+        let results: Vec<BrickResult> = bricks.into_values().collect();
+        self.layers.clear();
+        self.depth.clear();
+        self.thickness.clear();
+        changed.extend(self.apply(results));
+        Some(changed)
     }
 
-    /// Reference: everything in one box (unbounded scratch memory).
+    /// Same as [`LayerField::compute_all`] (kept for callers that named the
+    /// one-box reference).
     #[doc(hidden)]
     pub fn compute_all_untiled(&mut self, labels: &dyn LabelSource) -> BTreeSet<BrickCoord> {
-        let [nx, ny, nz] = self.dims.0;
-        let r = self.tile_bricks(labels, [0, 0, 0], [nx, ny, nz], [0, 0, 0], [nx, ny, nz]);
-        self.apply(r)
+        self.compute_all(labels)
     }
 
-    /// Recompute around `dirty` bricks (of the label volume) after an edit.
-    /// Returns the bricks whose layers changed.
+    /// Bring the field up to date after edits in `dirty` bricks: LayNii's
+    /// layering is global, so this recomputes everything. Returns the
+    /// bricks whose layers changed.
     pub fn update(
         &mut self,
         labels: &dyn LabelSource,
         dirty: &BTreeSet<BrickCoord>,
     ) -> BTreeSet<BrickCoord> {
-        let mut changed = BTreeSet::new();
         if dirty.is_empty() {
-            return changed;
+            return BTreeSet::new();
         }
-        // One box around all dirty bricks (strokes are local).
-        let mut lo = [u32::MAX; 3];
-        let mut hi = [0u32; 3];
-        for c in dirty {
-            let o = c.origin();
-            for a in 0..3 {
-                lo[a] = lo[a].min(o[a]);
-                hi[a] = hi[a].max((o[a] + BRICK_SIZE).min(self.dims.0[a]));
+        let before = std::mem::take(&mut self.layers);
+        self.depth.clear();
+        self.thickness.clear();
+        self.compute_all(labels);
+        // Only bricks whose layers differ from before.
+        let mut changed = BTreeSet::new();
+        for (c, b) in &before {
+            if self.layers.get(c) != Some(b) {
+                changed.insert(*c);
             }
         }
-        // Voxels whose result can change: within the dependency radius of an edit.
-        let m = self.margin_voxels();
-        let wlo = lo.map(|x| x.saturating_sub(m));
-        let whi = [0, 1, 2].map(|a| (hi[a] + m).min(self.dims.0[a]));
-        // ...and everything they depend on.
-        let clo = wlo.map(|x| x.saturating_sub(m));
-        let chi = [0, 1, 2].map(|a| (whi[a] + m).min(self.dims.0[a]));
-        let r = self.tile_bricks(labels, clo, chi, wlo, whi);
-        changed.extend(self.apply(r));
+        for c in self.layers.keys() {
+            if !before.contains_key(c) {
+                changed.insert(*c);
+            }
+        }
         changed
     }
 
@@ -516,7 +326,7 @@ impl LayerField {
             if !same {
                 changed.insert(c);
             }
-            if lay.iter().all(|&l| l == 0) {
+            if lay.iter().all(|&l| l == 0) && dep.iter().all(|d| d.is_nan()) {
                 self.layers.remove(&c);
                 self.depth.remove(&c);
                 self.thickness.remove(&c);
@@ -527,143 +337,6 @@ impl LayerField {
             }
         }
         changed
-    }
-
-    /// Compute in `[clo, chi)`; return the new contents of the bricks of
-    /// `[wlo, whi)` (voxels of those bricks outside the box keep their
-    /// current values). Reads `self` only, so tiles can run in parallel.
-    fn tile_bricks(
-        &self,
-        labels: &dyn LabelSource,
-        clo: [u32; 3],
-        chi: [u32; 3],
-        wlo: [u32; 3],
-        whi: [u32; 3],
-    ) -> Vec<BrickResult> {
-        let p = self.params;
-        let r = Region {
-            lo: clo,
-            size: [0, 1, 2].map(|a| (chi[a] - clo[a]) as usize),
-        };
-        let n = r.len();
-        // Labels as the layering sees them; with `outer_rest` unlabelled
-        // voxels are outside too.
-        let mut lab = vec![p.class(0); n];
-        // Read labels brick by brick.
-        let mut buf = vec![0u16; BRICK_VOXELS];
-        let blo = clo.map(|x| x / BRICK_SIZE);
-        let bhi = chi.map(|x| x.div_ceil(BRICK_SIZE));
-        for bz in blo[2]..bhi[2] {
-            for by in blo[1]..bhi[1] {
-                for bx in blo[0]..bhi[0] {
-                    let c = BrickCoord([bx, by, bz]);
-                    labels.copy_brick(c, &mut buf);
-                    let o = c.origin();
-                    for (li, &l) in buf.iter().enumerate() {
-                        if l == 0 {
-                            continue;
-                        }
-                        let s = BRICK_SIZE as usize;
-                        let v = [
-                            o[0] + (li % s) as u32,
-                            o[1] + ((li / s) % s) as u32,
-                            o[2] + (li / (s * s)) as u32,
-                        ];
-                        if let Some(i) = r.index(v.map(|x| x as i64)) {
-                            lab[i] = p.class(l);
-                        }
-                    }
-                }
-            }
-        }
-
-        let nb = neighbours(self.affine.spacing());
-        let cap = p.max_thickness_mm;
-        let (d_in, s_in) = distances(&r, &lab, C_IN, C_GM, cap, &nb, self.dims);
-        let (d_out, s_out) = distances(&r, &lab, C_OUT, C_GM, cap, &nb, self.dims);
-
-        let mut n_in: HashMap<u64, u32> = HashMap::new();
-        let mut n_out: HashMap<u64, u32> = HashMap::new();
-        if p.method == Method::Equivolume {
-            for i in 0..n {
-                if lab[i] == C_GM && d_in[i].is_finite() && d_out[i].is_finite() {
-                    *n_in.entry(s_in[i]).or_default() += 1;
-                    *n_out.entry(s_out[i]).or_default() += 1;
-                }
-            }
-        }
-
-        // Results for the bricks of [wlo, whi).
-        let mut out = Vec::new();
-        let wblo = wlo.map(|x| x / BRICK_SIZE);
-        let wbhi = whi.map(|x| x.div_ceil(BRICK_SIZE));
-        for bz in wblo[2]..wbhi[2] {
-            for by in wblo[1]..wbhi[1] {
-                for bx in wblo[0]..wbhi[0] {
-                    let c = BrickCoord([bx, by, bz]);
-                    let mut lay = self.layers.get(&c).map_or_else(
-                        || vec![0u16; BRICK_VOXELS].into_boxed_slice(),
-                        |b| b.clone(),
-                    );
-                    let mut dep = self.depth.get(&c).map_or_else(
-                        || vec![f32::NAN; BRICK_VOXELS].into_boxed_slice(),
-                        |b| b.clone(),
-                    );
-                    let mut thick = self.thickness.get(&c).map_or_else(
-                        || vec![f32::NAN; BRICK_VOXELS].into_boxed_slice(),
-                        |b| b.clone(),
-                    );
-                    let o = c.origin();
-                    for z in 0..BRICK_SIZE {
-                        for y in 0..BRICK_SIZE {
-                            for x in 0..BRICK_SIZE {
-                                let v = [o[0] + x, o[1] + y, o[2] + z];
-                                if (0..3).any(|a| v[a] < wlo[a] || v[a] >= whi[a]) {
-                                    continue;
-                                }
-                                let li = (x + BRICK_SIZE * (y + BRICK_SIZE * z)) as usize;
-                                let i = r
-                                    .index(v.map(|q| q as i64))
-                                    .expect("write box inside compute box");
-                                thick[li] = if lab[i] == C_GM
-                                    && d_in[i].is_finite()
-                                    && d_out[i].is_finite()
-                                {
-                                    (d_in[i] + d_out[i]) as f32
-                                } else {
-                                    f32::NAN
-                                };
-                                let (layer, depth) = if lab[i] == C_GM
-                                    && d_in[i].is_finite()
-                                    && d_out[i].is_finite()
-                                {
-                                    let rho = d_in[i] / (d_in[i] + d_out[i]);
-                                    let frac = match p.method {
-                                        Method::Equidistant => rho,
-                                        Method::Equivolume => {
-                                            // a_out / a_in = n_in / n_out.
-                                            let a_in = 1.0 / smoothed(&n_in, s_in[i], self.dims);
-                                            let a_out = 1.0 / smoothed(&n_out, s_out[i], self.dims);
-                                            equivolume(rho, a_in, a_out)
-                                        }
-                                    };
-                                    let k = ((frac * p.layers as f64).floor() as u16)
-                                        .min(p.layers - 1)
-                                        + 1;
-                                    (k, frac as f32)
-                                } else {
-                                    (0, f32::NAN)
-                                };
-                                lay[li] = layer;
-                                dep[li] = depth;
-                            }
-                        }
-                    }
-                    out.push((c, lay, dep, thick));
-                }
-            }
-        }
-        out
     }
 }
 
@@ -697,14 +370,35 @@ impl LabelSource for LayerField {
 mod tests {
     use super::*;
 
+    /// A flat slab: WM below, GM 10 voxels thick, CSF above. Every column
+    /// is the same, so depth rises with z and layers are equal thirds.
     #[test]
-    fn equivolume_formula() {
-        // Flat cortex: volume fraction equals depth.
-        assert!((equivolume(0.3, 1.0, 1.0) - 0.3).abs() < 1e-12);
-        // Endpoints are fixed.
-        assert_eq!(equivolume(0.0, 1.0, 3.0), 0.0);
-        assert!((equivolume(1.0, 1.0, 3.0) - 1.0).abs() < 1e-12);
-        // Outer area larger (gyral crown): the outer half holds more volume.
-        assert!(equivolume(0.5, 1.0, 3.0) < 0.5);
+    fn a_flat_slab_layers_evenly() {
+        let (nx, ny, nz) = (8u32, 8u32, 16u32);
+        let mut rim = vec![0u8; (nx * ny * nz) as usize];
+        for z in 0..nz {
+            for i in 0..(nx * ny) as usize {
+                rim[i + (z * nx * ny) as usize] = match z {
+                    0..=2 => laynii::INNER,
+                    3..=12 => laynii::GM,
+                    _ => laynii::OUTER,
+                };
+            }
+        }
+        for equivol in [false, true] {
+            let o = laynii::run(&rim, [nx, ny, nz], [1.0; 3], 5, equivol, None, &|_, _| {})
+                .unwrap();
+            assert_eq!(o.gm.len(), (nx * ny * 10) as usize);
+            let at = |z: u32| {
+                let g = 4 + nx * (4 + ny * z);
+                o.gm.binary_search(&g).expect("grey matter")
+            };
+            let layers: Vec<u16> = (3..=12).map(|z| o.layers[at(z)]).collect();
+            assert_eq!(layers, [1, 1, 2, 2, 3, 3, 4, 4, 5, 5], "equivol {equivol}");
+            for z in 3..12 {
+                assert!(o.metric[at(z)] < o.metric[at(z + 1)]);
+            }
+            assert_eq!(o.d_in[at(3)], 1.0);
+        }
     }
 }

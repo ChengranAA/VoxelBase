@@ -277,7 +277,7 @@ pub fn sidecar(s: &Settings) -> serde_json::Value {
         "layers": {
             "method": method,
             "count": s.params.layers,
-            "max_thickness_mm": s.params.max_thickness_mm,
+            "algorithm": "LayNii LN2_LAYERS v2.10.0",
             "segmentation": path(s.labels),
         },
         "series": s.series.iter().map(|(n, f)| json!({ "name": n, "file": path(f.as_deref()) })).collect::<Vec<_>>(),

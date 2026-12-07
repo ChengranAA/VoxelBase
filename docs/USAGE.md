@@ -19,7 +19,7 @@ The original C99 + raylib viewer lives on the `legacy` branch;
 | `vb-app` | ✅ | UI-free `Viewer` (navigation, editing tools, strokes with live preview, undo/redo, save) + the `voxelbase` GPUI shell |
 | `vb-store` | ✅ | Zarr v3 multiscale brick cache: streaming NIfTI conversion, LRU reader, in-memory pyramid |
 | `vb-sync` | ✅ | Offline-first collaboration: run-length wire protocol, WebSocket server (`voxelbase-server`) numbering ops (authoritative version) with content-keyed rooms and persistent op logs, reconnecting client, local journal |
-| `vb-layers` | ✅ | Cortical depth from a rim: equidistant + equivolume (Waehnert) layers, incremental recompute identical to a full one |
+| `vb-layers` | ✅ | Cortical depth from a rim: LayNii `LN2_LAYERS` (equidistant + equivolume), the same layers as LayNii, about 10× faster |
 | `vb-mesh` | ✅ | Incremental per-brick Surface Nets (seamless, smoothed) + CPU z-buffer renderer with picking, for the 3D QC view |
 
 

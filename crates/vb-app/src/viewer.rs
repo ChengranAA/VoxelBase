@@ -447,10 +447,7 @@ impl Viewer {
             layers: None,
             layers_job: None,
             compute_in_background: false,
-            layer_params: LayerParams {
-                max_thickness_mm: 8.0,
-                ..Default::default()
-            },
+            layer_params: LayerParams::default(),
             display_generation: 0,
             extent: extent * 1.05,
             step,
@@ -1386,6 +1383,16 @@ impl Viewer {
     /// since the last call, for the GPU.
     pub fn take_label_updates(&mut self) -> BTreeSet<BrickCoord> {
         self.collect_dirty();
+        if self.layers.is_some() && self.compute_in_background {
+            // LayNii's layering is global: an edit means a full recompute,
+            // started when the stroke ends; the old layers stay on screen
+            // until the new ones arrive (`poll_layers`).
+            self.label_dirty.clear();
+            if !self.edit_dirty.is_empty() && self.stroke.is_none() {
+                self.start_layers();
+            }
+            return BTreeSet::new();
+        }
         if let Some(f) = &mut self.layers {
             let dirty = std::mem::take(&mut self.edit_dirty);
             self.label_dirty.clear();
@@ -1490,17 +1497,14 @@ impl Viewer {
         };
         let Some(rx) = &job.rx else { return false };
         match rx.try_recv() {
-            Ok(mut f) => {
+            Ok(f) => {
                 self.layers_job = None;
                 self.collect_dirty();
-                let dirty = std::mem::take(&mut self.edit_dirty);
-                let overlay = Overlay {
-                    base: &self.seg.labels,
-                    pending: self.stroke.as_ref().map(|s| &s.pending),
-                    ink: &self.ink,
-                };
-                f.update(&overlay, &dirty);
                 self.layers = Some(f);
+                // Edits made meanwhile: compute again (after the stroke).
+                if !self.edit_dirty.is_empty() && self.stroke.is_none() {
+                    self.start_layers();
+                }
                 self.label_dirty.clear();
                 self.display_generation += 1;
                 true

@@ -278,7 +278,7 @@ GPUI 来自 zed 仓库（2026-12-04 起，不再用 crates.io 的 0.2.2），钉
 | `vb-render` | 无窗口 wgpu 切片渲染（GPU brick 池、页表、多分辨率回退、LRU）；CPU 参考实现与视觉回归（`tests/visual.rs` + goldens）；体素网格 |
 | `vb-store` | Zarr v3 多尺度 brick 缓存 |
 | `vb-sync` | 离线优先协作：服务器序号（权威版本）、断线重连补发、按内容分房间、日志持久化 |
-| `vb-layers` | 等距与等体积（Waehnert）皮层分层；增量重算；并行分块计算 `compute_all_with`（受 `VOXELBASE_THREADS` 控制） |
+| `vb-layers` | LayNii `LN2_LAYERS` 的算法（等距、等体积），结果与 LayNii 相同（π 取真值，只有压在层边界上的个别体素可能差一层），全脑 0.4 s；编辑后整体重算（界面里放后台） |
 | `vb-mesh` | 增量 Surface Nets 与 CPU z-buffer 渲染、拾取；连续相机基 |
 | `vb-app` | 无界面的 `Viewer` + GPUI 外壳 `voxelbase` |
 
@@ -2074,3 +2074,30 @@ ds001168 sub-01 的 rim（`derivatives/voxelbase/sub-01/ses-1/anat/rim.nii.gz`�
   - 按 k 每 20 层一段看，k ≥ 160 都在 97–100%；颞下 k 120–160 是 91–92%，没分到层的是掉信号区切口旁边、厚度超过 6 mm 的地方。
   - 局部厚度大多在 1–4 mm。
   - 6 层时最外和最内两层体积偏小（2.9% / 1.8%），3 层时是 19 / 49 / 32%。这是 0.7 mm 体素上 2–3 mm 皮层的采样极限。LayNii 的常规做法是分层前先把 rim 上采样，不用再改分割。
+
+
+### 7.99 vb-layers 改成 LayNii LN2_LAYERS 的算法：结果与 LayNii 相同，快 11 倍（2026-12-07，用户：“yes，但是我们的算法应该和laynii的结果一模一样”）
+
+- 装了 LayNii v2.10.0（`target/laynii/`，用户同意了下载）。它在 §7.98 的 rim 上把 100% 的灰质分到了层。旧 vb-layers 只分了 98.3%，与 LayNii 比：等体积只有 50% 的体素同层，等距 75%。差别在算法本身：
+  - 旧的是只走 GM 的 Dijkstra，有 6 mm 上限，等体积用 Waehnert 的“领地”公式。
+  - LN2_LAYERS 是按轮生长：WM 侧穿过 3 和 1，CSF 侧穿过 3 和 2，没有上限。等体积用曲率权重，平滑 100 次，再做单纯形扰动；最后带边界在整个 rim 上平滑 3 次，分层用 `ceil`。
+- 先逐步移植 LN2_LAYERS，在 ds001168 sub-01 全脑 rim 上（133 万个 GM 体素）等距、等体积的层、深度、两侧距离场都与 LayNii 逐比特相同。
+- 用户接着说：“we use real pi，然后我们优化这个算法，可以不用原来的算法，达到速度和内存优化的上限。”于是 `crates/vb-layers/src/laynii.rs` 改成同样结果、更快更省的写法（细节见 DESIGN §14）：
+  - GM 周围的带、距离上限。
+  - 两次生长并行，位图存下一轮。
+  - 只从有用的边界体素出发。
+  - 生长后用 GM 紧凑数组。
+  - 平滑无分支，常驻线程。
+  - 用 LayNii 的 3.141592 验证过：改写后仍逐比特相同。
+- 速度：全脑等距 0.35 s，等体积 0.43 s，峰值内存 265 MB。最初的移植是 2.5 / 4.3 s，LayNii 自己是 4.7 s、3.5 GB。
+- 试过没留下的：按“离 GM 至少几格”剪枝生长。生长快了 0.05 s，但算下界要 0.09 s 和 14 MB，不划算。
+- π 用真值：深度最多差 2·10⁻⁵（等体积）。133 万体素里有 2（等距）/ 29（等体积）个正好压在层边界上的换到相邻层，全部核对过是边界上的。
+- 测试：
+  - `layers_equal_laynii_on_the_shell`：LayNii 在球壳上的输出放在 `crates/vb-layers/tests/data/`，逐体素比对，只容许深度·n 离整数 < 2·10⁻⁴ 的差一层。
+  - `a_flat_slab_layers_evenly`。
+  - 球壳的等体积测试改成 LayNii 的性质：比等距更均匀、更接近真实体积分数。LayNii 在球面上的 CV 是 0.20，不是旧公式的 0.10。
+- 算法是全局的，所以：
+  - 增量计算、分块并行、`max_thickness_mm` 都去掉了。`update` 改成整体重算。
+  - 界面里（视图的分层、表面的厚度着色），编辑在笔画结束后放到后台整体重算，旧结果留在屏幕上直到新的到达。不在后台时（测试）照旧同步计算。`wait_thickness` 会一直等到没有在算的为止。
+  - depth 导出的记录里，`max_thickness_mm` 换成了 `"algorithm": "LayNii LN2_LAYERS v2.10.0"`。
+- 验证工具在 scratchpad（`portcheck`：读 rim、LayNii 的 layers/metric，逐体素比较，统计边界上的差别，并用计数分配器量峰值内存）。

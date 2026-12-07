@@ -119,6 +119,13 @@ impl Viewer {
             method: vb_layers::Method::Equidistant,
             ..self.layer_params
         };
+        // LayNii's layering is global: an edit means a full recompute. In
+        // the background that waits for the stroke to end, and the old
+        // field stays on screen until the new one arrives.
+        let restart = s.background
+            && s.field.is_some()
+            && !s.field_pending.is_empty()
+            && self.stroke.is_none();
         match &mut s.field {
             None if s.background => {
                 let snapshot = vb_mesh::LabelSnapshot::of(&overlay);
@@ -139,7 +146,19 @@ impl Viewer {
                 s.field_pending.clear();
                 s.field_gen += 1;
             }
-            Some(f) if !s.field_pending.is_empty() => {
+            Some(_) if restart => {
+                let snapshot = vb_mesh::LabelSnapshot::of(&overlay);
+                let (dims, affine) = (overlay.dims(), self.seg.labels.affine);
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let mut f = LayerField::new(dims, affine, params);
+                    f.compute_all(&snapshot);
+                    let _ = tx.send(f);
+                });
+                s.field_pending.clear();
+                s.field_building = Some(rx);
+            }
+            Some(f) if !s.background && !s.field_pending.is_empty() => {
                 let dirty = std::mem::take(&mut s.field_pending);
                 f.update(&overlay, &dirty);
                 s.field_gen += 1;
@@ -162,13 +181,14 @@ impl Viewer {
 
     /// Block until a background thickness computation is done and applied.
     pub fn wait_thickness(&mut self) {
-        if let Some(rx) = self.surface.field_building.take()
-            && let Ok(f) = rx.recv()
-        {
-            self.surface.field = Some(f);
-            self.surface.field_gen += 1;
+        // Edits made while one build ran start another when it lands.
+        while let Some(rx) = self.surface.field_building.take() {
+            if let Ok(f) = rx.recv() {
+                self.surface.field = Some(f);
+                self.surface.field_gen += 1;
+            }
+            self.update_thickness();
         }
-        self.update_thickness();
     }
 
     /// The thickness field is being computed in the background.
