@@ -198,13 +198,29 @@ pub fn space_of(
     if low.contains("mni") {
         return (Space::Mni, "MNI".into());
     }
+    // The ICBM 2009 templates by their own names (`…_2009b_sym`,
+    // `mni_icbm152_…_09c`, BigBrain's `full16_100um_2009b_sym`).
+    if let Some(i) = low.find("2009").or_else(|| low.contains("icbm").then(|| low.find("_09")).flatten())
+        && low[i..].chars().find(|c| c.is_ascii_alphabetic()).is_some_and(|c| matches!(c, 'a' | 'b' | 'c'))
+        && (low.contains("sym") || low.contains("icbm"))
+    {
+        return (Space::Mni, "ICBM 2009".into());
+    }
+    if low.contains("icbm") || low.contains("colin27") {
+        return (Space::Mni, if low.contains("icbm") { "ICBM" } else { "Colin27" }.into());
+    }
     if low.contains("+tlrc") {
         return (Space::Talairach, "+tlrc".into());
     }
     let sp = affine.spacing();
+    // The common grids, also finer by a whole factor (the 0.5 and 0.1 mm
+    // versions of a 1 mm template).
     for (d, mm) in MNI_GRIDS {
-        if dims.0 == d && sp.iter().all(|s| (s - mm).abs() < 0.01) {
-            return (Space::Mni, format!("{}×{}×{}", d[0], d[1], d[2]));
+        for k in [1u32, 2, 5, 10] {
+            let fine = mm / f64::from(k);
+            if dims.0 == d.map(|n| n * k) && sp.iter().all(|s| (s - fine).abs() < 0.01 * fine) {
+                return (Space::Mni, format!("{}×{}×{}", dims.0[0], dims.0[1], dims.0[2]));
+            }
         }
     }
     if low.contains("+orig") {
@@ -2253,6 +2269,11 @@ mod tests {
         assert_eq!(space_of(&p("x.nii"), None, Some(4), Dims([1; 3]), &a).0, Space::Mni);
         assert_eq!(space_of(&p("lab_rois.nii"), None, Some(1), Dims([91, 109, 91]), &a).0, Space::Mni);
         assert_eq!(space_of(&p("t1.nii"), None, Some(1), Dims([176, 256, 256]), &a).0, Space::Unknown);
+        // The ICBM 2009 templates by name, and a 1 mm grid made finer.
+        let tenth = Affine::from_spacing([0.1; 3]);
+        assert_eq!(space_of(&p("full16_100um_2009b_sym.nii"), None, Some(0), Dims([8; 3]), &a).0, Space::Mni);
+        assert_eq!(space_of(&p("brain.nii"), None, Some(0), Dims([1970, 2330, 1890]), &tenth).0, Space::Mni);
+        assert_eq!(space_of(&p("scan_2009.nii"), None, Some(0), Dims([8; 3]), &a).0, Space::Unknown);
     }
 
     #[test]

@@ -7483,7 +7483,9 @@ impl VoxelBase {
         let size_dev = (MINIMAP as f64 * self.scale).round() as u32;
         let mut out = Vec::new();
         for (plane, image) in &self.minimaps {
-            let Some(&(_, r)) = layout.panes.iter().find(|(p, _)| p == plane) else {
+            // A view the arrangement hides has no room (Single, Pair):
+            // its map would sit off the window's corner.
+            let Some(&(_, r)) = layout.panes.iter().find(|(p, r)| p == plane && r.w > 0 && r.h > 0) else {
                 continue;
             };
             let (x0, y0, x1, y1) = self.viewer.minimap_viewport(*plane, r, size_dev);
@@ -7867,7 +7869,10 @@ impl Render for VoxelBase {
                 let image = Arc::as_ptr(&self.viewer.image) as *const () as usize;
                 let palette = self.viewer.palette_generation;
                 let mut cache = Vec::new();
-                for (plane, _) in layout.panes {
+                for (plane, r) in layout.panes {
+                    if r.w == 0 || r.h == 0 {
+                        continue;
+                    }
                     let view = self.viewer.minimap_view(plane, n);
                     let img = match self
                         .minimap_cache

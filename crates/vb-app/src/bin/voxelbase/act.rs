@@ -353,6 +353,7 @@ impl VoxelBase {
                 }
                 let by = f / self.viewer.zoom;
                 self.viewer.zoom_by(by);
+                self.dirty = true;
                 cx.notify();
                 Ok(Reply::none())
             }

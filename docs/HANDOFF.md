@@ -1982,3 +1982,9 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - 新命令 `layer surface on|off`（层的 SURFACE 开关、表面那行的眼睛都走它）；`status`/`layer list` 在当前层后写 `surface <路>`（读不了是 `surface ✕ <原因>`）。绕过数 depth_ui 6→5、surface_ui 8→7。
 - 实测：拿带 orig.mgz 几何的合成白质/软脑膜面（`target/explore/fakefs`），在 ds000114 sub-01 上验了四种情况：T1 + 统计、T1 + anat_in_epi_fov 都是 `ffs → T1w`；统计当底图是 `same`；原始 BOLD 还是 `✕ 未配准到 T1w`。真的 recon-all 在 `target/explore/fs` 里跑，出来后再用真表面复核。
 
+
+### 7.91 三个界面 bug（2026-12-07，用户截图：“又一些UIbug”）
+
+- 单视图（Single、Pair）下被藏起来的视图仍画了小地图：它们的格子是左上角的零尺寸矩形，小地图落在 (−40, −25)，盖住红绿灯和 logo。藏起的视图不再做、不再画小地图。
+- `voxelbase ctl zoom` 只改倍数不重画（缺 `dirty`），单视图里看着没变；补上。
+- ICBM 2009 模板认不出空间（如 BigBrain 的 `full16_100um_2009b_sym`，REGION 写“空间未知”）：名字里 `2009a/b/c` + sym、`icbm`、`colin27` 认作 MNI；常见 MNI 网格的 1/2、1/5、1/10 细化版（0.5、0.2、0.1 mm）也认。
