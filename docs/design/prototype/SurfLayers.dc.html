@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SurfLayers</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.mono{font-family:'Geist Mono',monospace}
+.warn{color:#E5484D}
+/* the SURFACE strip */
+.strip{display:flex;align-items:center;gap:0;padding:10px 12px;border-radius:6px;background:#000;border:1px solid rgba(255,255,255,.08)}
+.st{display:flex;flex-direction:column;align-items:center;gap:6px;flex:none;width:52px}
+.st i{width:7px;height:7px;border-radius:50%;display:block}
+.st span{font-family:'Geist Mono',monospace;font-size:9px;letter-spacing:.1em}
+.on i{background:#C8102E;box-shadow:0 0 6px rgba(200,16,46,.7)}
+.on span{color:#F4F4F4}
+.have i{background:rgba(244,244,244,.6)}
+.have span{color:#D6D8D8}
+.off i{border:1px solid rgba(244,244,244,.25);box-sizing:border-box}
+.off span{color:#4E5050}
+.run{flex:1;height:3px;min-width:10px;background:radial-gradient(circle,rgba(244,244,244,.22) 1.2px,transparent 1.6px) 0 0/6px 3px;margin-bottom:14px}
+.run.gone{background:none}
+/* layer rows */
+.layers{display:flex;flex-direction:column;border-radius:6px;background:#000;border:1px solid rgba(255,255,255,.08);padding:6px 0}
+.lr{display:grid;grid-template-columns:13px 11px 1fr auto;gap:8px;align-items:center;font-family:'Geist Mono',monospace;font-size:11px;color:#D6D8D8;padding:4px 12px;min-height:17px}
+.lr.sub{padding-left:32px;color:#9B9D9D}
+.lr .k{font-size:9px;letter-spacing:.08em;color:#6E7070}
+.lr .eye{width:6px;height:6px;border-radius:50%;background:#F4F4F4}
+.lr .eye.o{background:transparent;border:1px solid rgba(244,244,244,.3);box-sizing:border-box}
+.lr .pick{width:7px;height:7px;border-radius:50%;border:1px solid rgba(244,244,244,.5);box-sizing:border-box}
+.lr .pick.y{background:#F4F4F4;border-color:#F4F4F4}
+.lr.cand{color:#6E7070}
+.lr .add{font-size:9px;letter-spacing:.1em;color:#F4F4F4;border:1px solid rgba(255,255,255,.25);border-radius:3px;padding:1px 5px}
+.title3d{display:flex;align-items:center;gap:10px;height:22px;padding:0 10px;border-bottom:1px solid rgba(255,255,255,.06);font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#D6D8D8}
+.pane{border-radius:6px;border:1px solid rgba(255,255,255,.08);background:#000;overflow:hidden}
+.tip{padding:8px 10px;border-radius:6px;background:rgba(20,20,20,.92);border:1px solid rgba(255,255,255,.14);font-size:11px;line-height:1.55;color:#D6D8D8}
+.rule{display:grid;grid-template-columns:34px 1fr;gap:10px;font-size:12px;line-height:1.65;color:#B1B3B3}
+.rule .k{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#F4F4F4;padding-top:2px}
+</style>
+</helmet>
+<div style="width:1440px;min-height:3200px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">SURFLAYERS · 表面的几种形态都由图层来定 · 第一版，待确认</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">SURFACE 条只用 LAYERS 里叠上的表面：FLAT 是哪张展平图，由你叠上的那张决定</h1>
+  <p class="note" style="max-width:1000px;font-size:13px">展平图不止一种：FreeSurfer 手剪的 <span class="mono">lh.cortex.patch.flat</span>、<span class="mono">lh.full.flat.patch.3d</span>，autoflatten 的 <span class="mono">lh.autoflatten.flat.patch.3d</span>，以后还会有别的。今天 FLAT 按文件名在一串候选里替你挑一张，挑不到就用 sphere 投影出一张：同一个文件夹里有两张时会“打架”，而且你不知道看的是哪张。这一版把规矩反过来：<b>旁边有什么都不自动读，叠上了才算</b>。pial、white、inflated、sphere 也一样。</p>
+  <p class="note" style="max-width:1000px">这会推翻 FsShapes 01（issue #44：只开 pial 时旁边的 white、inflated、sphere 自动进 SURFACE 条）。当时的抱怨是“要一个个手动加上才出现”，所以这一版的 05 必须让“叠上”只要一下。</p>
+</header>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">00 · 今天（ds000114 sub-01，叠了 lh.white、rh.white）</span>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+    <div class="card">
+      <span class="cap">SURFACE 条</span>
+      <div class="strip">
+        <div class="st have"><i></i><span>PIAL</span></div><div class="run"></div>
+        <div class="st on"><i></i><span>WHITE</span></div><div class="run"></div>
+        <div class="st have"><i></i><span>INFL</span></div><div class="run"></div>
+        <div class="st have"><i></i><span>SPHERE</span></div><div class="run"></div>
+        <div class="st have"><i></i><span>FLAT</span></div>
+      </div>
+      <p class="note">只叠了 white，条上却有五站：pial、inflated、sphere 是从同一个文件夹<b>自己读来的</b>，LAYERS 里看不到它们。</p>
+    </div>
+    <div class="card">
+      <span class="cap">FLAT 用哪张</span>
+      <p class="note mono" style="font-size:11px">cortex.patch.flat → full.flat.patch.3d → cortex.flat.patch.3d → flat.patch.3d → autoflatten.flat.patch.3d → 名字里有 flat 和 patch 的第一个</p>
+      <p class="note">按这个次序挑第一个。surf/ 里同时有 FreeSurfer 手剪的和 autoflatten 的，就总是前者，<b>没法换</b>；标题只写 <span class="mono">展平 · PATCH</span>，不说是哪张。</p>
+    </div>
+    <div class="card">
+      <span class="cap">没有展平图时</span>
+      <p class="note">FLAT 照样在，用 sphere 做等面积投影，标题写 <span class="mono">展平 · 投影</span>（FsShapes 03）。内侧被拉开。没叠 sphere 也会去旁边读。</p>
+      <p class="note">patch 文件本身<b>叠不上</b>：<span class="mono">layer add lh.autoflatten.flat.patch.3d</span> 不认识它。</p>
+    </div>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">01 · 展平图怎么叠上</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">patch 只有顶点的平面坐标、没有三角形：它得挂在同一张皮上</h2>
+  <p class="note" style="max-width:1000px">patch 里每个点写的是“第几个顶点在平面上的哪里”。三角形、在大脑里的位置都要从同一半球、顶点数相同的表面（white、pial…）来。所以它和分割挂在影像上一样，是长在表面上的东西（Interactions P2：长在别人身上的跟着宿主）。</p>
+</header>
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐 · 挂在表面下面</span>
+    <div class="layers">
+      <div class="lr"><span class="eye"></span><span></span><span>lh.white</span><span class="k">WHITE</span></div>
+      <div class="lr sub"><span class="eye"></span><span></span><span>autoflatten.flat</span><span class="k">FLAT</span></div>
+      <div class="lr"><span class="eye"></span><span></span><span>rh.white</span><span class="k">WHITE</span></div>
+      <div class="lr sub"><span class="eye"></span><span></span><span>autoflatten.flat</span><span class="k">FLAT</span></div>
+    </div>
+    <p class="note">叠上 patch 时找同一半球、顶点数相同的已叠表面，挂在它下面一行，名字只写和表面不同的部分（SubRows 03 A）。卸下表面时，挂着的展平图一起走。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B · 自己一行</span>
+    <div class="layers">
+      <div class="lr"><span class="eye"></span><span></span><span>lh.white</span><span class="k">WHITE</span></div>
+      <div class="lr"><span class="eye"></span><span></span><span>rh.white</span><span class="k">WHITE</span></div>
+      <div class="lr"><span class="eye"></span><span></span><span>lh.autoflatten.flat…</span><span class="k">FLAT</span></div>
+      <div class="lr"><span class="eye"></span><span></span><span>rh.autoflatten.flat…</span><span class="k">FLAT</span></div>
+    </div>
+    <p class="note">和别的网格一样排。看不出它离不开哪张表面；卸了 white 以后它还在，却画不出来。</p>
+  </div>
+  <div class="card">
+    <span class="cap">没有宿主时（两种都一样）</span>
+    <div class="tip">叠不上 <span class="mono">lh.autoflatten.flat.patch.3d</span>：它是 98 783 个顶点的左半球展平图，先叠上同一半球、同样顶点数的表面（如 <span class="mono">lh.white</span>）。<br><span style="color:#F4F4F4">叠上 lh.white 和它</span></div>
+    <p class="note">不悄悄丢掉，说清缺什么，并给一键把宿主一起叠上（宿主就在同一文件夹时）。顶点数对不上的写两个数。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">02 · 没叠上的形态，条上怎么显示</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">条上的每一站都对应 LAYERS 里的一行</h2>
+</header>
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐 · 五站都在，没叠的是空心</span>
+    <div class="strip">
+      <div class="st off"><i></i><span>PIAL</span></div><div class="run gone"></div>
+      <div class="st on"><i></i><span>WHITE</span></div><div class="run gone"></div>
+      <div class="st off"><i></i><span>INFL</span></div><div class="run gone"></div>
+      <div class="st off"><i></i><span>SPHERE</span></div><div class="run gone"></div>
+      <div class="st have"><i></i><span>FLAT</span></div>
+    </div>
+    <div class="tip">INFL 还没叠上。同一个文件夹里有 <span class="mono">lh.inflated</span>、<span class="mono">rh.inflated</span>。<br><span style="color:#F4F4F4">叠上</span></div>
+    <p class="note">条的样子不变，位置不跳。点空心的一站：提示旁边有哪个文件，一下叠上，叠好就滑过去。旁边也没有的，提示“没有找到”，不给按钮。两站之间都叠上了才画点线（才能拖着变形）。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B · 只显示叠上的</span>
+    <div class="strip">
+      <div class="st on"><i></i><span>WHITE</span></div><div class="run"></div>
+      <div class="st have"><i></i><span>FLAT</span></div>
+    </div>
+    <p class="note">最干净。但条的长短跟着叠了什么变，看不出还能叠什么，又回到 issue #44 的“没有线索”。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C · 空心但不能点</span>
+    <div class="strip">
+      <div class="st off"><i></i><span>PIAL</span></div><div class="run gone"></div>
+      <div class="st on"><i></i><span>WHITE</span></div><div class="run gone"></div>
+      <div class="st off"><i></i><span>INFL</span></div><div class="run gone"></div>
+      <div class="st off"><i></i><span>SPHERE</span></div><div class="run gone"></div>
+      <div class="st have"><i></i><span>FLAT</span></div>
+    </div>
+    <p class="note">告诉你缺什么，叠上要去 LAYERS 自己找文件。比 A 少一个动作，但多走好几步。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">03 · 同一半球叠了两张展平图</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">FLAT 只画一张：哪张，要看得见、换得了</h2>
+</header>
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐 · 行上的点选一张</span>
+    <div class="layers">
+      <div class="lr"><span class="eye"></span><span></span><span>lh.white</span><span class="k">WHITE</span></div>
+      <div class="lr sub"><span class="eye"></span><span class="pick y"></span><span>autoflatten.flat</span><span class="k">FLAT</span></div>
+      <div class="lr sub"><span class="eye"></span><span class="pick"></span><span>cortex.patch.flat</span><span class="k">FLAT</span></div>
+    </div>
+    <div class="pane"><div class="title3d">3D · 展平 · AUTOFLATTEN</div></div>
+    <p class="note">展平图行前多一个选择点（只在一个半球有两张以上时出现）。新叠上的那张被选中。3D 标题写选中那张的名字（去掉 lh. 和 .flat.patch.3d），不再只写 PATCH。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B · 排在上面的那张</span>
+    <p class="note">像图层叠放一样，最上面的赢；要换就拖行。不用新控件，但“上面的赢”对网格来说没有先例（网格互相不遮）。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C · 在 FLAT 这一站上切换</span>
+    <div class="strip">
+      <div class="st have"><i></i><span>WHITE</span></div><div class="run"></div>
+      <div class="st on"><i></i><span>FLAT ▾</span></div>
+    </div>
+    <p class="note">点 FLAT 弹出两张的名字。就在看的地方换，但条上多了一个下拉，和别的站不一样。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">04 · 没有展平图时，球面投影还要不要</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">投影出来的 FLAT 是我们做的，不是文件：照新规矩，它不能自己冒出来</h2>
+</header>
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐 · 叠了 sphere 才有，FLAT 空心时一下做出来</span>
+    <div class="tip">还没有展平图。同一个文件夹里没有 patch。<br><span style="color:#F4F4F4">从 sphere 投影一张</span> · <span style="color:#9B9D9D">内侧会被拉开</span></div>
+    <p class="note">做出来的投影也成一行挂在表面下面（<span class="mono">sphere 投影</span>），能隐藏、卸下、和真的展平图并列选（03）。sphere 本身要先叠上（按 02，同一提示里一起叠）。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B · 去掉</span>
+    <p class="note">没有展平图就没有 FLAT。最干净；没跑过 autoflatten 的被试就看不了平面图（在平面上画 ROI 也不行）。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C · 保持今天的自动</span>
+    <p class="note">FLAT 空着时自动投影。和“叠上才算”的规矩相反，只为这一处开例外。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">05 · 叠上只要一下（不用决定）</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">旁边找到的不自动读，但列出来</h2>
+</header>
+<section style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px">
+  <div class="card">
+    <span class="cap">LAYERS 底部 · 可叠上的（今天的候选清单）</span>
+    <div class="layers">
+      <div class="lr cand"><span></span><span></span><span>同一个被试的表面 · surf/</span><span class="add">全部形态</span></div>
+      <div class="lr cand"><span></span><span></span><span>lh.pial · rh.pial</span><span class="add">叠上</span></div>
+      <div class="lr cand"><span></span><span></span><span>lh.inflated · rh.inflated</span><span class="add">叠上</span></div>
+      <div class="lr cand"><span></span><span></span><span>lh.sphere · rh.sphere</span><span class="add">叠上</span></div>
+      <div class="lr cand"><span></span><span></span><span>autoflatten.flat · 两个半球</span><span class="add">叠上</span></div>
+      <div class="lr cand"><span></span><span></span><span>cortex.patch.flat · 左</span><span class="add">叠上</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <span class="cap">规则</span>
+    <p class="note">只列和已叠表面顶点数对得上的（只读文件头，FsShapes 02）。左右半球成对的合成一行，一下两个都叠。<b>全部形态</b> 一次叠上 pial、white、inflated、sphere（不含展平图，展平图要自己挑）。</p>
+    <p class="note">命令行：<span class="mono">layer add</span> 认 patch（挂到宿主，没有宿主时报 01 的错）；<span class="mono">layer candidates</span> 列出这些；新增 <span class="mono">layer flat N</span> 选 03 的那一张；<span class="mono">3d fs flat</span> 在没有展平图时报“没有叠上展平图”，不再自己投影。</p>
+  </div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:10px;max-width:1000px">
+  <span class="cap">规矩</span>
+  <div class="rule"><span class="k">R1</span><span>SURFACE 条、FLAT、变形用的每一张皮都在 LAYERS 里有一行。不在 LAYERS 里的文件，界面上看不到它的效果。</span></div>
+  <div class="rule"><span class="k">R2</span><span>旁边的文件只<b style="color:#F4F4F4;font-weight:500">列出</b>，不读进来；列出前只读头核对顶点数。</span></div>
+  <div class="rule"><span class="k">R3</span><span>展平图挂在同一半球、顶点数相同的表面下；宿主卸下，它跟着走。</span></div>
+  <div class="rule"><span class="k">R4</span><span>3D 标题写出正在画的是哪张展平图。</span></div>
+  <div class="rule"><span class="k">R5</span><span>打开保存过的工作（laid.json）时，叠过的表面和展平图照原样回来，选中的那张也一样。</span></div>
+</section>
+
+<section class="card" style="max-width:1000px">
+  <span class="cap">DECIDE · 需要你定的（推荐：01 A · 02 A · 03 A · 04 A）</span>
+  <p class="note"><b>01</b> 展平图挂在表面下面，还是自己一行。<b>02</b> 没叠上的形态在条上是空心可点、只显示叠上的、还是空心不可点。<b>03</b> 一个半球两张展平图时怎么选。<b>04</b> 没有展平图时，球面投影是手动做一张、去掉，还是保持自动。</p>
+</section>
+
+<p class="cap">待确认</p>
+</div>
+</x-dc>
+</body>
+</html>

@@ -1128,7 +1128,14 @@
       "y": 18560,
       "w": 1440,
       "h": 2300,
-      "title": "SurfFfs · ffs 统计图上完整 T1 的 FreeSurfer 表面：00 实测（切片对，表面一处误用头动矩阵、一处错拦）；01 怎么证明同一空间（A 看 ffs 的 stage09 记录）；02 统计图当底图（A 底图也按 01 过）；待确认"
+      "title": "SurfFfs · ffs 统计图上完整 T1 的 FreeSurfer 表面：00 实测（切片对，表面一处误用头动矩阵、一处错拦）；01 怎么证明同一空间（A 看 ffs 的 stage09 记录）；02 统计图当底图（A 底图也按 01 过）；定稿：01 A、02 A，已实现"
+    },
+    "SurfLayers.dc.html": {
+      "x": 98000,
+      "y": 18560,
+      "w": 1440,
+      "h": 3200,
+      "title": "SurfLayers · 表面的几种形态都由图层来定（推翻 FsShapes 01）：00 今天；01 展平图怎么叠上（A 挂在表面下）；02 没叠的形态在条上（A 空心可点、一下叠上）；03 一个半球两张展平图（A 行上的点选）；04 球面投影（A 手动做一张）；05 叠上只要一下；待确认"
     }
   },
   "createdOnFiles": {
@@ -1399,7 +1406,8 @@
     "ClusterJoin.dc.html",
     "TsnrStart.dc.html",
     "ComputeQC.dc.html",
-    "SurfFfs.dc.html"
+    "SurfFfs.dc.html",
+    "SurfLayers.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"
