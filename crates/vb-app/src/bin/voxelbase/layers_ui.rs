@@ -29,6 +29,15 @@ fn fmt_p(p: f64) -> String {
 }
 
 /// Layers for the next subject, installed with its underlay.
+/// What a file is when laid on the open image, as a drop sorts it: a
+/// surface, a per-vertex map, an annotation, else a volume (BUG-31).
+pub(crate) fn layer_class(path: &std::path::Path) -> vb_app::files::Class {
+    vb_app::watch::sort_dropped(&[path.to_path_buf()])
+        .layers
+        .first()
+        .map_or(vb_app::files::Class::Volume, |(_, c)| *c)
+}
+
 pub(crate) struct PendingLayers {
     pub overlays: Vec<Layer>,
     pub meshes: Vec<vb_app::meshes::MeshLayer>,

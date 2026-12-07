@@ -1496,6 +1496,7 @@ impl VoxelBase {
     fn restore_drafts(&mut self, cx: &mut Context<Self>) {
         let offer = std::mem::take(&mut self.save_ui.drafts_offer);
         let mut failed = 0;
+        let mut switched: Option<String> = None;
         for d in offer {
             let read = vb_core::nifti::read_labels(&d.labels).map_err(|e| e.to_string());
             let Ok(vol) = read else {
@@ -1512,8 +1513,14 @@ impl VoxelBase {
             }
             let m = d.meta;
             if self.image_path.as_deref() == Some(m.image.as_path()) {
+                // The open image has another segmentation than the draft's
+                // (BUG-30): say that it is the draft's now.
+                let other = self.labels_path != m.labels_path;
                 match self.viewer.put_seg(seg) {
                     Ok(_) => {
+                        if other {
+                            switched = Some(self.draft_seg_name(m.labels_path.as_deref()));
+                        }
                         self.labels_path = m.labels_path;
                         self.save_path = m.save_path;
                         self.saved_at = RESTORED;
@@ -1540,6 +1547,11 @@ impl VoxelBase {
         if failed > 0 {
             let msg = self.tr("有草稿读不回来", "Some drafts could not be read");
             self.show_toast(format!("{msg} · {failed}"), false, cx);
+        } else if let Some(name) = switched {
+            let msg = self
+                .tr("草稿是在 {name} 上改的，分割换成了它", "The draft was drawn on {name}; that is the segmentation now")
+                .replace("{name}", &name);
+            self.show_toast(msg, true, cx);
         }
         self.changed(cx);
     }
@@ -1573,7 +1585,14 @@ impl VoxelBase {
                 format!("Unsaved edits to {n} files were kept as drafts last time. Restore them?")
             }
         };
-        let names: Vec<String> = self.save_ui.drafts_offer.iter().take(4).map(|d| stem(&d.meta.image)).collect();
+        // Each image with the segmentation its draft is on (BUG-30).
+        let names: Vec<(String, String)> = self
+            .save_ui
+            .drafts_offer
+            .iter()
+            .take(4)
+            .map(|d| (stem(&d.meta.image), self.draft_seg_name(d.meta.labels_path.as_deref())))
+            .collect();
         Some(
             div()
                 .absolute()
@@ -1597,7 +1616,15 @@ impl VoxelBase {
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.0))
-                                .children(names.into_iter().map(|n| plain(n, 10.0).opacity(0.6))),
+                                .children(names.into_iter().map(|(image, seg)| {
+                                    let on = self.tr("分割 {seg}", "on {seg}").replace("{seg}", &seg);
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .opacity(0.6)
+                                        .child(plain(image, 10.0))
+                                        .child(ui::breakable(&on).font_family(ui::MONO).text_size(px(9.0)))
+                                })),
                         )
                         .child(
                             div()
@@ -1642,3 +1669,12 @@ const ROW_H: f32 = 30.0;
 pub(crate) const NAME_TYPING: u32 = 8;
 /// The name field's width (03′).
 const NAME_W: f32 = 280.0;
+
+
+impl VoxelBase {
+    /// The segmentation a draft was drawn on, by name; a new one when it
+    /// was not loaded from a file.
+    fn draft_seg_name(&self, labels: Option<&Path>) -> String {
+        labels.map_or_else(|| self.tr("新分割", "a new segmentation").into(), stem)
+    }
+}

@@ -312,7 +312,8 @@ verbs! {
         InstaSeed = "insta seed X Y Z", "InstaCorr 种子", "InstaCorr seed";
         InstaRunNext = "insta run next", "InstaCorr 换下一个 run", "InstaCorr from the next run";
         InstaOff = "insta off", "关掉 InstaCorr", "InstaCorr off";
-        InstaClean = "insta clean on|off", "InstaCorr 清理", "InstaCorr cleaning";
+        InstaClean = "insta clean on|off", "InstaCorr 清理（全脑信号、带通、运动一起开关）", "InstaCorr cleaning (global, band and motion together)";
+        InstaCleanOne = "insta clean gs|band|motion on|off", "InstaCorr 的一种清理", "One InstaCorr cleaning";
         InstaRadius = "insta radius MM", "InstaCorr 种子半径", "InstaCorr seed radius";
         Coverage = "coverage on|off", "功能像覆盖", "Functional coverage";
         SegmentMode = "segment-mode on|off", "画分割模式", "Segmentation mode";

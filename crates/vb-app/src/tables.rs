@@ -292,9 +292,27 @@ pub fn up_to_root(dir: &Path) -> Vec<std::path::PathBuf> {
 
 pub fn events_file(image: &Path) -> Option<std::path::PathBuf> {
     let file = image.file_name()?.to_string_lossy().to_string();
-    let want = entities(&file);
+    let mut want = entities(&file);
     let dir = image.parent()?;
     let mut dirs = vec![dir.to_path_buf()];
+    // ffs names its outputs with dots (`stage10.final.ses-test.task-x`)
+    // in the subject's folder: the run is those entities, the subject the
+    // folder, and its events are the raw run's (IMP-43).
+    let mut sub_func: Option<std::path::PathBuf> = None;
+    if want.is_empty() {
+        want = entities(&file.replace('.', "_"));
+        let sub = dir
+            .components()
+            .rev()
+            .find_map(|c| c.as_os_str().to_str()?.strip_prefix("sub-").map(str::to_string));
+        if let Some(sub) = sub {
+            let ses = want.iter().find(|(k, _)| k == "ses").map(|(_, v)| format!("ses-{v}"));
+            let mut rel = std::path::PathBuf::from(format!("sub-{sub}"));
+            rel.extend(ses);
+            sub_func = Some(rel.join("func"));
+            want.push(("sub".into(), sub));
+        }
+    }
     // BIDS inheritance: the folders above, up to the dataset's root
     // (`task-X_events.tsv` at the root of ds000114 and many others).
     dirs.extend(up_to_root(dir));
@@ -305,6 +323,9 @@ pub fn events_file(image: &Path) -> Option<std::path::PathBuf> {
         && d + 1 < comps.len()
     {
         let raw: std::path::PathBuf = comps[..d].iter().collect();
+        if let Some(f) = &sub_func {
+            dirs.push(raw.join(f));
+        }
         let rel: std::path::PathBuf = comps[d + 2..].iter().collect();
         let mut at = raw.join(&rel);
         loop {
@@ -372,9 +393,9 @@ pub fn for_run(image: &Path, frames: usize, tr: f64) -> RunTables {
     let Some(file) = image.file_name().map(|n| n.to_string_lossy().to_string()) else {
         return out;
     };
-    let Some(key) = run_key(&file) else {
-        return out;
-    };
+    // Not a BIDS run name (ffs's `stage10.final.ses-x.task-y`): no
+    // confounds match it, but its events are still found (IMP-43).
+    let key = run_key(&file).unwrap_or_default();
     let same = |p: &Path| {
         p.file_name()
             .and_then(|n| run_key(&n.to_string_lossy()))
@@ -870,7 +891,14 @@ mod tests {
         // A run's own file is the more specific one.
         let own = func.join("sub-01_ses-test_task-ffl_events.tsv");
         std::fs::write(&own, "onset\tduration\ttrial_type\n0\t5\tA\n").unwrap();
-        assert_eq!(events_file(&img), Some(own));
+        assert_eq!(events_file(&img), Some(own.clone()));
+        // ffs's preprocessed run in derivatives takes the raw run's events.
+        let ffs = root.join("derivatives/voxelbase-ffs/sub-01");
+        std::fs::create_dir_all(&ffs).unwrap();
+        let fin = ffs.join("stage10.final.ses-test.task-ffl.nii.gz");
+        assert_eq!(events_file(&fin), Some(own));
+        let other = ffs.join("stage10.final.ses-test.task-rest.nii.gz");
+        assert_eq!(events_file(&other), Some(root.join("task-rest_events.tsv")));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

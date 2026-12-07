@@ -27,7 +27,7 @@ pub(crate) struct Corr {
     pub label: String,
     series: Option<Arc<Series>>,
     opening: Option<Receiver<Result<Series, String>>>,
-    motion: Vec<Vec<f32>>,
+    pub(crate) motion: Vec<Vec<f32>>,
     pub clean: Clean,
     pub radius_mm: f64,
     prep: Option<Arc<Prepared>>,
@@ -566,19 +566,13 @@ impl VoxelBase {
                 "corr-clean-gs",
                 self.tr("全脑信号", "GLOBAL"),
                 now.global,
-                Clean {
-                    global: !now.global,
-                    ..now
-                },
+                "gs",
             ),
             (
                 "corr-clean-band",
                 self.tr("带通", "BAND"),
                 now.bandpass,
-                Clean {
-                    bandpass: !now.bandpass,
-                    ..now
-                },
+                "band",
             ),
         ];
         if has_motion {
@@ -586,16 +580,16 @@ impl VoxelBase {
                 "corr-clean-motion",
                 self.tr("运动", "MOTION"),
                 now.motion,
-                Clean {
-                    motion: !now.motion,
-                    ..now
-                },
+                "motion",
             ));
         }
-        for (id, t, on, next) in options {
-            clean = clean.child(ui::segment(id, t, on).on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.set_corr_clean(next, cx)),
-            ));
+        for (id, t, on, word) in options {
+            clean = clean.child(ui::segment(id, t, on).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let to = if on { "off" } else { "on" };
+                if let Ok(a) = vb_app::ctl::Action::parse(&["insta", "clean", word, to]) {
+                    this.perform_ui(a, cx);
+                }
+            })));
         }
         let status = c.status().or_else(|| c.error.clone());
         Some(

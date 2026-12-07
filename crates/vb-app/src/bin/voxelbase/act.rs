@@ -282,9 +282,11 @@ impl VoxelBase {
                 if !path.exists() {
                     return Err(CtlError::failed(format!("没有这个文件：{}", path.display()), format!("No such file: {}", path.display())));
                 }
-                if !a.values("--overlay").is_empty() || a.value("--mesh").is_some() {
-                    // Layers once the image is in: `layer add` after `wait`.
-                    return Err(CtlError::Usage(a.verb, "--overlay/--mesh: open, wait, then layer add".into()));
+                // Layers to lay on once it is in (BUG-32).
+                let mut extra: Vec<PathBuf> = a.values("--overlay").into_iter().map(|f| a.resolve(f)).collect();
+                extra.extend(a.value("--mesh").map(|f| a.resolve(f)));
+                if let Some(f) = extra.iter().find(|f| !f.exists()) {
+                    return Err(CtlError::failed(format!("没有这个文件：{}", f.display()), format!("No such file: {}", f.display())));
                 }
                 let seg = a.value("--labels").map(|l| nav::SegChoice::File(a.resolve(l)));
                 // The same image with unsaved edits: they are not dropped
@@ -298,6 +300,7 @@ impl VoxelBase {
                     }
                     return Ok(Reply { text: self.tr("已经开着，改动还在", "Already open; the edits are kept").into(), json: None });
                 }
+                self.nav.layers_after_open = (!extra.is_empty()).then(|| (path.clone(), extra));
                 self.open_path_with(&path, seg, cx);
                 Ok(Reply::none())
             }
@@ -441,12 +444,7 @@ impl VoxelBase {
                 if !path.exists() {
                     return Err(CtlError::failed(format!("没有这个文件：{}", path.display()), format!("No such file: {}", path.display())));
                 }
-                let class = if vb_app::watch::is_mesh_file(&path) {
-                    vb_app::files::Class::Mesh
-                } else {
-                    vb_app::files::Class::Volume
-                };
-                if self.add_layer_file(&path, class, cx) {
+                if self.add_layer_file(&path, super::layers_ui::layer_class(&path), cx) {
                     Ok(Reply::none())
                 } else {
                     Err(CtlError::failed("没能叠上（看 App 里的提示）", "Could not lay it on (see the app's message)"))
@@ -807,7 +805,8 @@ impl VoxelBase {
                         c.at[0],
                         c.at[1],
                         c.at[2],
-                        at_label.as_ref().map_or_else(String::new, |n| format!("  {n}"))
+                        // A peak on no label says so, as the readouts do.
+                        if named { format!("  {}", at_label.as_deref().unwrap_or("—")) } else { String::new() }
                     ));
                     list.push(serde_json::json!({ "n": i + 1, "voxels": c.voxels, "mm3": mm3, "peak": c.peak, "at": c.at, "area": c.area, "hemi": c.hemi, "label": at_label }));
                 }
@@ -837,7 +836,8 @@ impl VoxelBase {
                     let side = serde_json::json!({
                         "Source": l.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()),
                         "Statistic": super::ctl_ui::stat_word(l.cutter()),
-                        "Threshold": threshold,
+                        // As typed, not the f32 printed as f64 (3.0999999…).
+                        "Threshold": threshold.to_string().parse::<f64>().unwrap_or(threshold as f64),
                         "P": l.cutter().has_p().then(|| l.cutter().p()).flatten(),
                         "PEstimated": l.cutter().p_estimated(),
                         "Sign": format!("{:?}", l.cutter().style.sign),
@@ -1634,6 +1634,25 @@ impl VoxelBase {
             Verb::InstaClean => {
                 let on = a.arg(0)? == "on";
                 self.set_corr_clean(vb_app::corr::Clean { global: on, bandpass: on, motion: on }, cx);
+                Ok(Reply::none())
+            }
+            Verb::InstaCleanOne => {
+                let Some(c) = self.corr.as_ref() else {
+                    return Err(CtlError::failed("InstaCorr 没开（insta seed）", "InstaCorr is off (insta seed)"));
+                };
+                let mut clean = c.clean;
+                let on = a.arg(1)? == "on";
+                match a.arg(0)? {
+                    "gs" => clean.global = on,
+                    "band" => clean.bandpass = on,
+                    _ => {
+                        if on && c.motion.is_empty() {
+                            return Err(CtlError::failed("这个 run 没有运动参数", "This run has no motion parameters"));
+                        }
+                        clean.motion = on;
+                    }
+                }
+                self.set_corr_clean(clean, cx);
                 Ok(Reply::none())
             }
 

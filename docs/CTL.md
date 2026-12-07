@@ -3,9 +3,9 @@
 <!-- Generated from crates/vb-app/src/ctl.rs by
      `cargo run -p vb-app --example ctl_doc`; a test compares it. Do not edit. -->
 
-从命令行控制正在用的 VoxelBase（画板 Ctl）。共 301 条命令；● 15 条要人在 App 里点头。
+从命令行控制正在用的 VoxelBase（画板 Ctl）。共 302 条命令；● 15 条要人在 App 里点头。
 
-Control the running VoxelBase from the command line (board Ctl). 301 commands; ● 15 need a person to agree in the app.
+Control the running VoxelBase from the command line (board Ctl). 302 commands; ● 15 need a person to agree in the app.
 
 ## 会话 · Session
 
@@ -276,7 +276,8 @@ Control the running VoxelBase from the command line (board Ctl). 301 commands; �
 | `insta seed X Y Z` | InstaCorr 种子 | InstaCorr seed |  |
 | `insta run next` | InstaCorr 换下一个 run | InstaCorr from the next run |  |
 | `insta off` | 关掉 InstaCorr | InstaCorr off |  |
-| `insta clean on\|off` | InstaCorr 清理 | InstaCorr cleaning |  |
+| `insta clean on\|off` | InstaCorr 清理（全脑信号、带通、运动一起开关） | InstaCorr cleaning (global, band and motion together) |  |
+| `insta clean gs\|band\|motion on\|off` | InstaCorr 的一种清理 | One InstaCorr cleaning |  |
 | `insta radius MM` | InstaCorr 种子半径 | InstaCorr seed radius |  |
 | `coverage on\|off` | 功能像覆盖 | Functional coverage |  |
 | `segment-mode on\|off` | 画分割模式 | Segmentation mode |  |

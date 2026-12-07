@@ -1961,3 +1961,12 @@ ALIGN 的闪回键已做（按住 `，见下）。
 - 在探索实例里用 ds000114 sub-01 试过：5 个 WARN（稿里写 2 个是只数了 moco 和配准；ffs 还给三个 QC 叠合的 corr_min 标了 WARN，照原样显示）、13 张图，翻页、点旁边收起、越界报错都对。
 - 提交前：workspace 测试、clippy 过；UI lint 挑中的 17 个里 layers_and_clusters 并行时又丢一次布局条，单独跑过（同 7.87）。没给 QC 块加 lint 场景（要一份 ffs 的 qc/ 当夹具）。
 - 同日用户：“这个下面有点丑不符合我们的设计语言”。图块（带框的格子、高低不齐）改成和上面指标同一种行：阶段名只在每组第一行，ffs 的标题，标题重复时下面写记录名，行尾 ›；铺在视图上的那张前面一个白点。
+
+### 7.89 第二轮探索的五个先修（2026-12-07，用户：“处理一下bug”）
+- BUG-30 草稿：卡片每个文件下写“分割 X”（草稿当时的分割，没从文件读的写“新分割”）；恢复到一张开着别的分割的影像上时，toast 说“草稿是在 X 上改的，分割换成了它”。草稿本来就记着 labels_path，之前没用。
+- BUG-31 `layer add` 按拖进来的同一套分类（`layers_ui::layer_class` = `watch::sort_dropped`）：.shape.gii / .func.gii / annot / 每顶点的 .mgh 挂到表面上。
+- BUG-32 `open PATH --overlay F… --mesh F` 实现了：打开后（install_document 末尾）逐个叠上，`nav.layers_after_open`。
+- BUG-29 新命令 `insta clean gs|band|motion on|off`（没有运动参数时开 motion 报错）；页上三个开关改走它，corr_ui 的绕过数 5 → 4。
+- IMP-43 ffs 的输出（`stage10.final.ses-test.task-x`）按点分的实体加上所在 sub- 文件夹找 events：先找原始 run 的 `sub/ses/func`，再按继承往上；`tables::for_run` 遇到非 BIDS 名不再提前返回。trace 在 ffs final BOLD 上能出 β。
+- 顺手：团导出 JSON 的 Threshold 写 3.1（不再是 3.0999999046325684）；`clusters` 文字里峰值不在标签上写 —。
+- 在探索实例里逐条试过；workspace 测试、clippy 过；UI lint 挑中的 16 个里 a_map_on_the_surface、layers_and_clusters 并行时又各丢一次布局条，单独跑都过（同 7.87，已第三次出现，值得查）。

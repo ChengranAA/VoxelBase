@@ -58,6 +58,8 @@ pub(crate) struct Nav {
     /// A run opened to show one frame (PROC's FD peak, board MaskFD 04):
     /// that frame once it is open.
     pub frame_after_open: Option<(PathBuf, usize)>,
+    /// `open PATH --overlay F… --mesh F`: these go on once PATH is in.
+    pub layers_after_open: Option<(PathBuf, Vec<PathBuf>)>,
     /// A run opened from PROC's QC: its FD is PROC's, and where it came
     /// from (board FDSource F4).
     pub fd_prov_after_open: Option<(PathBuf, super::fourd::FdProv)>,
@@ -1369,6 +1371,13 @@ impl VoxelBase {
             }
         } else {
             self.ensure_watch(cx);
+        }
+        if let Some((p, files)) = self.nav.layers_after_open.take()
+            && self.image_path.as_ref() == Some(&p)
+        {
+            for f in files {
+                self.add_layer_file(&f, super::layers_ui::layer_class(&f), cx);
+            }
         }
         cx.notify();
     }
