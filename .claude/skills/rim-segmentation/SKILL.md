@@ -17,8 +17,9 @@ side (inner), 3 = GM to layer, 0 = ignore. What an expert's rim has:
 - smooth borders (no one-voxel spikes);
 - deep GM (thalamus, basal ganglia), brainstem and ventricles on the WM
   side (2), cerebellum and everything outside the brain on the CSF side (1);
-- regions with no usable contrast (B1 dropout) marked 1 and reported, not
-  guessed.
+- where the image cannot decide (B1 dropout, a structure with no
+  contrast), an expert's best guess from anatomy, said to be a guess (see
+  "When computation cannot decide").
 
 Only VoxelBase's own code: never FreeSurfer, SynthSeg or other tools
 installed on the machine, not even for a starting point.
@@ -146,6 +147,35 @@ Each pass: plan from the current file → apply → new file → report →
    In noisy places add `--smooth 1`; `--hist` gives a box's values per
    label.
 
+## When computation cannot decide
+
+Some places no rule can settle: B1 dropout, a border with no contrast in
+any image, a cluster that a number cannot classify (a nucleus or a seam?
+cortex or dura?). Do what a human expert does: look, and use anatomy.
+
+- **Look first.** `--crop` in all three planes, `--plain` beside the
+  labels, a narrow `--win` for low contrast, `--smooth 1` for noise; follow
+  the structure across slices from where it is clear to where it is not.
+- **Bring the priors.** Where sulci and gyri run and how they continue
+  from the neighbouring slices and the other hemisphere; cortex 1.5–4.5
+  mm thick, thinner in the calcarine and on the banks of the central
+  sulcus; GM always between WM and CSF; which nuclei lie where (thalamus,
+  basal ganglia, amygdala, hippocampus) and which are not six-layer
+  cortex; dura, falx, tentorium and sinuses as sheets; vessels in the
+  sulci; the usual dropout sites (inferior and anterior temporal,
+  orbitofrontal).
+- **Draw the best guess** with the app's tools (stroke, brush with a
+  range, lasso, grow/shrink) or name clusters for a rimqc mode (`--deep`).
+  Continue what is clear into what is not, rather than inventing shapes:
+  carry a gyrus's WM core and GM thickness from the slices where it is
+  visible, and keep the left/right symmetry where the image gives none.
+- **Say it is a guess.** List the region (voxel box), what was guessed
+  and from what; keep it apart where it matters (a separate label or file
+  named "estimate", or a note in the report) so whoever analyses layers
+  there can mask it.
+- **A guess is still checked.** It keeps the topology and the thickness
+  rules, and passes the report like every other edit.
+
 ## Validating
 
 Against an independent reference, never only against the report.
@@ -196,8 +226,9 @@ from the start to the end.
 - **B1 dropout (inferior and anterior temporal at 7T):** UNI, INV1, INV2
   and the T1 map all lose GM/WM contrast, and UNI's noise outside the
   brain takes tissue values. Growing GM there with local cuts on a
-  smoothed image filled sulcal dots instead. Mark it 1 and report it;
-  whoever analyses layers there should mask it.
+  smoothed image filled sulcal dots instead: computation cannot decide
+  there, so make the best guess by eye and anatomy (above) and report
+  the region as estimated.
 - **Bright GM with no WM core outside the brain** (beside the orbit, the
   temporal pole) is extracranial tissue. Remove it after looking, not by
   number.
