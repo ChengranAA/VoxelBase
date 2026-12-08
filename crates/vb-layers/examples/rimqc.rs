@@ -394,26 +394,6 @@ fn main() {
         vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
         return;
     }
-    if let Some(k) = args.iter().position(|a| a == "--from-synthseg") {
-        // `--from-synthseg OUT`: RIM is a SynthSeg label volume (FreeSurfer
-        // numbers) on the T1 grid; writes a starting rim with the same
-        // conventions as the hand-made one: cortex 3, cerebral WM 2, deep
-        // grey matter, brainstem, ventricles and choroid plexus 2 (no layer
-        // runs there, and no WM touches CSF); cerebellum, hippocampus,
-        // amygdala, CSF and outside 1.
-        let lab: Vec<u16> = d
-            .iter()
-            .map(|&l| match l {
-                3 | 42 => 3,
-                2 | 41 | 4 | 43 | 5 | 44 | 14 | 15 | 10 | 49 | 11 | 50 | 12 | 51 | 13 | 52 | 26 | 58 | 28 | 60 | 16 | 31 | 63 => 2,
-                _ => 1,
-            })
-            .collect();
-        let mut out = rim.clone();
-        out.data = lab;
-        vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
-        return;
-    }
     if let Some(k) = args.iter().position(|a| a == "--far") {
         // Anatomy by thickness: cortex is at most ~4.5 mm thick, so every
         // GM voxel lies within ~5 mm of WM along GM. GM farther than
@@ -529,6 +509,164 @@ fn main() {
         write_paint(&g, &flat, &rim.affine, 3, &format!("{}.gm", args[k + 1]));
         return;
     }
+    if let Some(k) = args.iter().position(|a| a == "--compare") {
+        // `--compare MASK… `: hand-drawn region masks on the same grid
+        // (CEREBRUM-7T: 1 GM, 3 WM). For each, what the rim says on the
+        // mask's GM and WM voxels, and the Dice of GM, of WM and of GM+WM
+        // inside the mask's bounding box. Their GM fills the sulci (sulcal
+        // CSF is GM there), so GM+WM and WM are the fair ones.
+        for path in args[k + 1..].iter().take_while(|a| !a.starts_with("--")) {
+            let m = vb_core::nifti::read_labels(path).expect("read mask").data;
+            assert_eq!(m.len(), d.len(), "mask must share the grid");
+            let mut c = [[0usize; 4]; 4];
+            let (mut lo, mut hi) = ([usize::MAX; 3], [0usize; 3]);
+            for i in 0..d.len() {
+                if m[i] == 1 || m[i] == 3 {
+                    c[m[i] as usize][d[i].min(3) as usize] += 1;
+                    let p = g.xyz(i);
+                    for a in 0..3 {
+                        lo[a] = lo[a].min(p[a]);
+                        hi[a] = hi[a].max(p[a]);
+                    }
+                }
+            }
+            let dice = |mine: &dyn Fn(u16) -> bool, theirs: &dyn Fn(u16) -> bool| {
+                let (mut both, mut a, mut b) = (0usize, 0usize, 0usize);
+                for z in lo[2]..=hi[2] {
+                    for y in lo[1]..=hi[1] {
+                        for x in lo[0]..=hi[0] {
+                            let i = g.idx(x, y, z);
+                            let (p, q) = (mine(d[i]), theirs(m[i]));
+                            both += (p && q) as usize;
+                            a += p as usize;
+                            b += q as usize;
+                        }
+                    }
+                }
+                200.0 * both as f64 / (a + b).max(1) as f64
+            };
+            let pc = |r: [usize; 4], j: usize| 100.0 * r[j] as f64 / r.iter().sum::<usize>().max(1) as f64;
+            let name = path.rsplit('/').next().unwrap_or(path);
+            println!(
+                "  {name}: their GM → ours CSF {:.1}% GM {:.1}% WM {:.1}%; their WM → ours CSF {:.1}% GM {:.1}% WM {:.1}%; Dice in box GM {:.1} WM {:.1} GM+WM {:.1}",
+                pc(c[1], 1), pc(c[1], 3), pc(c[1], 2), pc(c[3], 1), pc(c[3], 3), pc(c[3], 2),
+                dice(&|l| l == 3, &|l| l == 1), dice(&|l| l == 2, &|l| l == 3), dice(&|l| l == 2 || l == 3, &|l| l == 1 || l == 3)
+            );
+        }
+        return;
+    }
+    if let Some(k) = args.iter().position(|a| a == "--init") {
+        // `--init OUT --inv2 INV2`: a starting rim from the image alone (RIM
+        // only gives the grid; the T1 itself will do). INV2 above its noise
+        // is the head; three UNI classes in it give the CSF/GM and GM/WM
+        // cuts. WM is the largest bright piece after an opening of 2 voxels
+        // (it lets go of scalp fat); GM is tissue reached from WM through
+        // tissue within 4.5 mm; the ventricles (large CSF that survives an
+        // erosion of 2 voxels and does not reach the volume's edge) → 2, and
+        // GM farther than 6 mm from the outer CSF (thalamus, basal ganglia)
+        // → 2. Cerebellum and brainstem are left for the person to cut.
+        let inv2_path = args.iter().position(|a| a == "--inv2").map(|i| &args[i + 1]).expect("--init needs --inv2 INV2");
+        let inv2 = vb_core::nifti::read_volume(inv2_path).expect("read INV2").data;
+        assert_eq!(inv2.len(), d.len(), "INV2 must share the grid");
+        let n = d.len();
+        let vox = |mm: f64| (mm / sp[0]).round() as u8;
+        let mut s2: Vec<f32> = inv2.iter().step_by(7).copied().collect();
+        let m2 = kmeans3(&mut s2);
+        let head: Vec<bool> = inv2.iter().map(|&v| v > (m2[0] + m2[1]) / 2.0).collect();
+        let mut s: Vec<f32> = (0..n).filter(|&i| head[i]).step_by(3).map(|i| img[i]).collect();
+        let m = kmeans3(&mut s);
+        let (t_cg, t_gw) = ((m[0] + m[1]) / 2.0, (m[1] + m[2]) / 2.0);
+        let largest = |mark: &[bool]| -> Vec<bool> {
+            let mut comp = vec![u32::MAX; n];
+            let mut sizes = Vec::new();
+            for s in 0..n {
+                if !mark[s] || comp[s] != u32::MAX {
+                    continue;
+                }
+                let id = sizes.len() as u32;
+                let mut q = vec![s];
+                comp[s] = id;
+                let mut k = 0;
+                while k < q.len() {
+                    let i = q[k];
+                    k += 1;
+                    for &o in &N6 {
+                        if let Some(j) = g.nb(i, o).filter(|&j| mark[j] && comp[j] == u32::MAX) {
+                            comp[j] = id;
+                            q.push(j);
+                        }
+                    }
+                }
+                sizes.push(q);
+            }
+            let mut out = vec![false; n];
+            if let Some(big) = sizes.iter().max_by_key(|q| q.len()) {
+                big.iter().for_each(|&i| out[i] = true);
+            }
+            out
+        };
+        let wm0: Vec<bool> = (0..n).map(|i| head[i] && img[i] > t_gw).collect();
+        let r = vox(1.3);
+        let out_d = bfs_dist(&g, |i| !wm0[i], r);
+        let eroded: Vec<bool> = (0..n).map(|i| out_d[i] > r).collect();
+        let core = largest(&eroded);
+        let back = bfs_dist(&g, |i| core[i], r);
+        let wm: Vec<bool> = (0..n).map(|i| wm0[i] && back[i] <= r).collect();
+        // GM: tissue reached from WM through tissue.
+        let cap = vox(4.5);
+        let mut dist = vec![u8::MAX; n];
+        let mut q: std::collections::VecDeque<usize> = (0..n).filter(|&i| wm[i]).collect();
+        q.iter().for_each(|&i| dist[i] = 0);
+        while let Some(i) = q.pop_front() {
+            if dist[i] >= cap {
+                continue;
+            }
+            for &o in &N6 {
+                if let Some(j) = g.nb(i, o).filter(|&j| dist[j] == u8::MAX && head[j] && img[j] > t_cg) {
+                    dist[j] = dist[i] + 1;
+                    q.push_back(j);
+                }
+            }
+        }
+        let mut lab: Vec<u16> = (0..n).map(|i| if wm[i] { 2 } else if dist[i] != u8::MAX { 3 } else { 1 }).collect();
+        // Deep grey matter (caudate, putamen, thalamus) is thick and deep;
+        // cortex is at most ~4.5 mm thick. GM more than 3 mm from any
+        // non-GM and more than 15 mm inside the brain's closed outline (a
+        // closing of 12 voxels) is the core of a nucleus: it and the GM
+        // within 5 mm of it along GM → 2.
+        let h = 12u8;
+        let brain = bfs_dist(&g, |i| lab[i] != 1, h);
+        let shut = bfs_dist(&g, |i| brain[i] > h, h);
+        let inside = bfs_dist(&g, |i| shut[i] <= h, vox(15.0));
+        let thick = bfs_dist(&g, |i| lab[i] != 3, vox(3.0));
+        let seed: Vec<bool> = (0..n).map(|i| lab[i] == 3 && thick[i] >= vox(3.0) && inside[i] >= vox(15.0)).collect();
+        let r = vox(5.0);
+        let mut dist = vec![u8::MAX; n];
+        let mut q: std::collections::VecDeque<usize> = (0..n).filter(|&i| seed[i]).collect();
+        q.iter().for_each(|&i| dist[i] = 0);
+        while let Some(i) = q.pop_front() {
+            for &o in &N6 {
+                if let Some(j) = g.nb(i, o).filter(|&j| dist[j] == u8::MAX && lab[j] == 3 && dist[i] < r) {
+                    dist[j] = dist[i] + 1;
+                    q.push_back(j);
+                }
+            }
+        }
+        let mut nd = 0;
+        for i in 0..n {
+            if dist[i] != u8::MAX {
+                lab[i] = 2;
+                nd += 1;
+            }
+        }
+        let ml = |l: u16| lab.iter().filter(|&&v| v == l).count() as f64 * sp[0] * sp[1] * sp[2] / 1000.0;
+        println!("  INV2 head cut {:.0}; UNI CSF {:.0} GM {:.0} WM {:.0}; deep GM {nd} voxels", (m2[0] + m2[1]) / 2.0, m[0], m[1], m[2]);
+        println!("  WM {:.0} mL, GM {:.0} mL", ml(2), ml(3));
+        let mut out = rim.clone();
+        out.data = lab;
+        vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
+        return;
+    }
     if let Some(k) = args.iter().position(|a| a == "--mrf") {
         // Not a person's method: every boundary voxel at once, from two
         // contrasts, keeping the topology. `--mrf OUT.nii.gz --inv2 INV2
@@ -639,12 +777,12 @@ fn main() {
     if let Some(k) = args.iter().position(|a| a == "--pial") {
         // The GM/CSF border, the counterpart of `--wm`: GM touching CSF (and
         // not WM) clearly darker than halfway from CSF to the local GM →
-        // CSF. A start drawn at a coarser grid (SynthSeg's 1 mm) spills
-        // cortex into the sulci. Darkest first, each only if it is a simple
+        // CSF. A start not drawn on this image can spill cortex into the
+        // sulci. Darkest first, each only if it is a simple
         // point of GM+WM at the time, so no handle or hole is made.
         // CSF level from k-means over tissue plus the CSF beside GM (as the
         // report's), not over tissue alone, where the darkest class is GM.
-        let by_gm = |i: usize| (-1..=1).any(|z| (-1..=1).any(|y| (-1..=1).any(|x| g.nb(i, (x, y, z)).is_some_and(|j| d[j] == 3))));
+        let by_gm = |i: usize| (-2..=2).any(|z| (-2..=2).any(|y| (-2..=2).any(|x| g.nb(i, (x, y, z)).is_some_and(|j| d[j] == 3))));
         let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3 || (d[i] == 1 && by_gm(i))).map(|i| img[i]).collect();
         let m = kmeans3(&mut sample);
         let gm_med = local_median(&g, d, img, 3);

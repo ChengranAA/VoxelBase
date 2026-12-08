@@ -49,12 +49,15 @@ while read -r line; do voxelbase ctl ${=line} >/dev/null || echo "$line" >> fail
 voxel to the app on sub-01. Use it to chain a whole run (sub-02 took 52
 steps), one file per step, and look at the crops in between.
 
-No rim yet: `mri_synthseg --i T1w --o seg --robust` (FreeSurfer), then
-`mri_convert -rl T1w -rt nearest seg seg07` onto the T1 grid, then
-`rimqc seg07 T1 --from-synthseg rim-s0.nii.gz` (cortex → 3; WM,
-ventricles, deep GM, brainstem, ventral DC, choroid plexus → 2;
-cerebellum, hippocampus, amygdala, CSF → 1). Its 1 mm cortex spills into
-the sulci: run step 4b (pial) after step 9.
+No rim yet: `rimqc T1 T1 --init rim-s0.nii.gz --inv2 INV2` (only our own
+code; never FreeSurfer or other installed tools). INV2 above noise is the
+head; three UNI classes give the cuts; WM is the largest bright piece
+after a 2-voxel opening (lets go of scalp fat and most of the
+cerebellum); GM is tissue within 4.5 mm of WM through tissue; thick
+(> 3 mm from non-GM) GM more than 15 mm inside the brain's closing, plus
+GM within 5 mm of it along GM, is deep GM → 2. Not handled: brainstem GM,
+bits of cerebellum, B1 dropout (anterior temporal at 7T: the global cut
+misses it).
 
 ## The loop
 
@@ -89,15 +92,12 @@ a new name → QC that file → `--crop` the largest clusters and look.
    `--from 2`. Large dark WM clusters are deep GM kept as 2 on purpose.
 4b. **GM/CSF border.** `--pial plan.ctl` (→ 1): GM touching CSF and not
    WM, darker than a quarter of the way from CSF to the local GM median,
-   darkest first, each only if it is a simple point of GM+WM. The CSF
-   level is k-means over tissue plus the CSF beside GM; over tissue alone
-   the darkest class is GM and it peels the cortex away (150 mL in three
-   passes). Do not smooth: sulcal CSF blurs up to GM. Three passes
-   converge (sub-02: 87k → 32k → 13k). It leaves one-voxel GM tips, and
-   spikes removes them without a topology check (Euler −5 → −304), so
-   follow with spikes, islands 3, topology 2, topology 23, islands 3,
-   islands 2. Not needed when the start was drawn on this image (sub-01:
-   5.4k voxels, 0.5% of GM).
+   darkest first, each only if it is a simple point of GM+WM. CSF level
+   from k-means over tissue plus CSF within 2 voxels of GM (as the
+   report); tissue alone makes GM the darkest class and peels the cortex.
+   Do not smooth. Afterwards spikes, then topology again (spikes breaks
+   it). Growing GM the other way failed: where UNI's subarachnoid CSF is
+   grey (ds003642) it grows up to the skull.
 5. **Spikes.** `--spikes plan.ctl` (`plan.ctl.1/2/3`): a GM/WM voxel with
    ≤ 1 face neighbour of its own label takes its neighbours' label.
 6. **Topology.** Cortex is a sheet with the topology of a sphere: every
@@ -218,19 +218,15 @@ a new name → QC that file → `--crop` the largest clusters and look.
 - **Plans need `tool brush` first:** after `open` the app's tool resets
   and every `stroke` fails ("先选一支笔"). `write_paint` now writes it.
 
-## Second subject (ds001168 sub-02, SynthSeg start, no INV2)
+## Second subject (ds003642 sub-025, CEREBRUM-7T, `--init` start)
 
-The same steps, with the T1map as `--inv2` for the MRF and `--pial` after
-step 9. Order: islands 2/1/3 → fused ×2 → islands 3 → wm ×2 → islands 2
-→ spikes → topology (fill, 2, 23) → islands → spikes → topology → fused
-×2 → topology → spikes → MRF → cleanup → topology → ridge → islands 3 →
-spikes → far → islands 3 → topology 23 → spikes → topology 2 → islands
-2 → pial ×3 → spikes → islands 3 → topology 2, 23 → islands 3, 2.
-Result next to sub-01 v7: GM/WM look-alike 0.64 / 1.06% (1.82 / 0.91),
-GM look-alike CSF 1.28% (0.09), WM−GM step 659 (577), GM−CSF 393 (494),
-WM Euler 1 (−29), GM+WM −5 (−122), holes 0 (49), > 5 mm 0.53% (0.40),
-thickness median 2.68 (2.68), p95 4.11 (4.08), spikes 0.034% (0.012).
-The method carries over; the pial side was the gap.
+Same steps, `--mrf --inv2 INV2`, `--far --deep` on the medulla. Result:
+WM Euler −41, GM+WM −17, holes 36, spikes 0.008%, thickness median 2.50
+p95 3.91, > 5 mm 0.29%. `--compare MASK…` against the authors'
+hand-drawn masks (1 GM, 3 WM; their GM fills the sulci, so judge WM and
+GM+WM): WM Dice EVC 82, MCX 83, EAC 75, HVC 59 (anterior temporal
+dropout the start missed); each rose from the start (78, 76, 72).
+The method carries over; the start is the weak part.
 
 ## Small deep nuclei (tried: LGN, ds001168 sub-01)
 
