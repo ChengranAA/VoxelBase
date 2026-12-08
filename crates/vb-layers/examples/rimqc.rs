@@ -298,13 +298,82 @@ fn main() {
         let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3).map(|i| img[i]).collect();
         sample.sort_by(|a, b| a.total_cmp(b));
         let (lo, hi) = (0.0f32, sample[sample.len() * 99 / 100] * 1.1);
-        let marks: Option<Vec<bool>> = args.iter().any(|a| a == "--show-fused").then(|| fused(&g, d, img, sp).0);
+        let marks: Option<Vec<bool>> = if let Some(t) = args.iter().position(|a| a == "--show-topo") {
+            let both = args.get(t + 1).is_some_and(|a| a == "23");
+            let mask: Vec<bool> = (0..d.len()).map(|i| d[i] == 2 || (both && d[i] == 3)).collect();
+            let prio: Vec<f32> = (0..d.len()).map(|i| img[i].max(0.0) + if both && d[i] == 2 { 1e6 } else { 0.0 }).collect();
+            Some(topo_cut(&g, &mask, &prio, false))
+        } else {
+            args.iter().any(|a| a == "--show-fused").then(|| fused(&g, d, img, sp).0)
+        };
         for (k, a) in args.iter().enumerate() {
             if a == "--crop" {
                 let p: Vec<i64> = (1..4).map(|o| args[k + o].parse().unwrap()).collect();
                 crop(&g, d, img, [p[0], p[1], p[2]], half, (lo, hi), &args[k + 4], marks.as_deref());
             }
         }
+        return;
+    }
+    if let Some(k) = args.iter().position(|a| a == "--topo") {
+        // Handles: grow the tissue from its brightest deep voxel, brightest
+        // first, adding a voxel only when that keeps the topology of a
+        // ball. What is never added closes a loop at its darkest point: the
+        // cut an expert makes. `--topo OUT 2`: WM, cuts become GM.
+        // `--topo OUT 23`: GM+WM (WM first), cuts become CSF.
+        let both = args.get(k + 2).is_some_and(|a| a == "23");
+        let mask: Vec<bool> = (0..d.len()).map(|i| d[i] == 2 || (both && d[i] == 3)).collect();
+        let prio: Vec<f32> = (0..d.len()).map(|i| img[i].max(0.0) + if both && d[i] == 2 { 1e6 } else { 0.0 }).collect();
+        let before = euler(&g, &|i| mask[i]);
+        if args.iter().any(|a| a == "--fill") {
+            // The other way to close a handle: fill the hole. Grow the
+            // outside (darkest first); the CSF it cannot reach in small
+            // clusters that are all GM-bright gets filled with GM.
+            let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3).map(|i| img[i]).collect();
+            let m = kmeans3(&mut sample);
+            let cut_cg = 0.5 * (m[0] + m[1]);
+            let out: Vec<bool> = mask.iter().map(|&b| !b).collect();
+            let dark: Vec<f32> = (0..d.len()).map(|i| (1e5 - img[i]).max(0.0)).collect();
+            let mut fill = topo_cut(&g, &out, &dark, true);
+            keep_clusters(&g, &mut fill, |m| m.len() <= 8 && m.iter().all(|&i| img[i] >= cut_cg && N6.iter().any(|&o| g.nb(i, o).is_some_and(|j| mask[j]))));
+            let after = euler(&g, &|i| mask[i] || fill[i]);
+            println!("  fill: Euler {before} -> {after} with {} voxels", fill.iter().filter(|&&b| b).count());
+            write_paint(&g, &fill, &rim.affine, if both { 3 } else { 2 }, &args[k + 1]);
+            return;
+        }
+        let mut cut = topo_cut(&g, &mask, &prio, false);
+        // Only handles of the cortex matter to layering: cuts touching GM
+        // (or, for GM+WM, touching CSF) and small. Large cut sheets are deep
+        // structures drawn as boxes (brainstem, basal ganglia), left alone.
+        let outer = if both { 1 } else { 3 };
+        let gm_med = local_median(&g, d, img, 3);
+        let (big, inner) = (std::cell::Cell::new((0, 0)), std::cell::Cell::new((0, 0)));
+        let mut biggest: Vec<(usize, [usize; 3])> = Vec::new();
+        keep_clusters(&g, &mut cut, |m| {
+            let touches = m.iter().any(|&i| N6.iter().any(|&o| g.nb(i, o).is_some_and(|j| d[j] == outer)));
+            let add = |c: &std::cell::Cell<(usize, usize)>| c.set((c.get().0 + 1, c.get().1 + m.len()));
+            // and dark: on average darker than the GM around it.
+            let dark = m.iter().map(|&i| img[i] - gm_med(i)).sum::<f32>() < 0.0;
+            let sheet = both && dark && m.iter().filter(|&&i| d[i] == 3).count() * 10 >= m.len() * 9;
+            if !touches {
+                add(&inner);
+            } else if m.len() > 200 && !sheet {
+                add(&big);
+            }
+            if m.len() > 200 {
+                biggest.push((m.len(), g.xyz(m[0])));
+            }
+            // A long sheet of GM, darker than the GM around it, is two
+            // banks or two hemispheres touching (the occipital poles at the
+            // midline): cut whatever its size.
+            touches && (m.len() <= 200 || sheet)
+        });
+        biggest.sort_by_key(|c| std::cmp::Reverse(c.0));
+        println!("  left alone: {:?} (clusters, voxels) larger than 200, {:?} touching no {}; largest {:?}", big.get(), inner.get(), if both { "CSF" } else { "GM" }, &biggest[..biggest.len().min(5)]);
+        let after = euler(&g, &|i| mask[i] && !cut[i]);
+        let cl = clusters(&g, &cut);
+        let shown: Vec<String> = cl.iter().take(8).map(|(n, p)| format!("{n}@{} {} {}", p[0], p[1], p[2])).collect();
+        println!("  Euler {before} -> {after}; cut {} voxels in {} clusters: {}", cut.iter().filter(|&&b| b).count(), cl.len(), shown.join(", "));
+        write_paint(&g, &cut, &rim.affine, if both { 1 } else { 3 }, &args[k + 1]);
         return;
     }
     if let Some(k) = args.iter().position(|a| a == "--fused") {
@@ -898,6 +967,118 @@ fn local_median(g: &G, d: &[u16], img: &[f32], l: u16) -> impl Fn(usize) -> f32 
     move |i: usize| {
         let (x, y, z) = (i % n[0], (i / n[0]) % n[1], i / (n[0] * n[1]));
         med[x / B + nb[0] * (y / B + nb[1] * (z / B))]
+    }
+}
+
+/// Adding voxel `i` to `fg` keeps its topology ((26, 6) connectivity):
+/// one foreground 26-component around it and one background 6-component
+/// (within the 18-neighbourhood) touching it.
+fn simple(g: &G, fg: &[bool], i: usize, six: bool) -> bool {
+    let [x, y, z] = g.xyz(i);
+    let mut c = [false; 27];
+    for (s, v) in c.iter_mut().enumerate() {
+        let (a, b, e) = (x as i64 + (s % 3) as i64 - 1, y as i64 + (s / 3 % 3) as i64 - 1, z as i64 + (s / 9) as i64 - 1);
+        *v = a >= 0 && b >= 0 && e >= 0 && a < g.n[0] as i64 && b < g.n[1] as i64 && e < g.n[2] as i64 && fg[g.idx(a as usize, b as usize, e as usize)];
+    }
+    c[13] = false;
+    let at = |s: usize| [(s % 3) as i64, (s / 3 % 3) as i64, (s / 9) as i64];
+    let off = |s: usize| at(s).iter().filter(|&&v| v != 1).count();
+    let count = |inside: &dyn Fn(usize) -> bool, adj: &dyn Fn(usize, usize) -> bool, starts: &[usize]| -> usize {
+        let mut seen = [false; 27];
+        let mut n = 0;
+        for &s in starts {
+            if !inside(s) || seen[s] {
+                continue;
+            }
+            n += 1;
+            let mut st = vec![s];
+            seen[s] = true;
+            while let Some(p) = st.pop() {
+                for (q, sq) in seen.iter_mut().enumerate() {
+                    if !*sq && inside(q) && adj(p, q) {
+                        *sq = true;
+                        st.push(q);
+                    }
+                }
+            }
+        }
+        n
+    };
+    let dist = |p: usize, q: usize| -> (i64, i64) {
+        let (a, b) = (at(p), at(q));
+        let d: Vec<i64> = (0..3).map(|k| (a[k] - b[k]).abs()).collect();
+        (d.iter().copied().max().unwrap(), d.iter().sum())
+    };
+    let all: Vec<usize> = (0..27).collect();
+    let faces = [4, 10, 12, 14, 16, 22];
+    let thin = |inside: &dyn Fn(usize) -> bool| count(&|s| s != 13 && inside(s) && off(s) <= 2, &|p, q| dist(p, q).1 == 1, &faces);
+    let thick = |inside: &dyn Fn(usize) -> bool| count(&|s| s != 13 && inside(s), &|p, q| dist(p, q).0 == 1, &all);
+    if six {
+        thin(&|s| c[s]) == 1 && thick(&|s| !c[s]) == 1
+    } else {
+        thick(&|s| c[s]) == 1 && thin(&|s| !c[s]) == 1
+    }
+}
+
+/// The voxels of `mask` that homotopic growth from its highest-`prio` deep
+/// voxel (highest first) cannot add. `six`: grow with 6-connectivity
+/// (the background of a (26, 6) foreground).
+fn topo_cut(g: &G, mask: &[bool], prio: &[f32], six: bool) -> Vec<bool> {
+    use std::collections::BinaryHeap;
+    let n26: Vec<(i64, i64, i64)> = (0..27).filter(|&s| s != 13).map(|s| ((s % 3) as i64 - 1, (s / 3 % 3) as i64 - 1, (s / 9) as i64 - 1)).collect();
+    let deep = |i: usize| n26.iter().all(|&o| g.nb(i, o).is_some_and(|j| mask[j]));
+    // The outside grows from the corner of the volume, not from a dark
+    // voxel that may lie in a ventricle.
+    let seed = if six && mask[0] { 0 } else { (0..mask.len()).filter(|&i| mask[i] && deep(i)).max_by(|&a, &b| prio[a].total_cmp(&prio[b])).expect("no deep voxel") };
+    let mut fg = vec![false; mask.len()];
+    let mut queued = vec![false; mask.len()];
+    let mut heap = BinaryHeap::new();
+    fg[seed] = true;
+    let push = |i: usize, heap: &mut BinaryHeap<(u32, usize)>, queued: &mut Vec<bool>, fg: &Vec<bool>| {
+        for &o in &n26 {
+            if let Some(j) = g.nb(i, o).filter(|&j| mask[j] && !fg[j] && !queued[j]) {
+                queued[j] = true;
+                heap.push((prio[j].to_bits(), j));
+            }
+        }
+    };
+    push(seed, &mut heap, &mut queued, &fg);
+    while let Some((_, i)) = heap.pop() {
+        queued[i] = false;
+        if fg[i] || !simple(g, &fg, i, six) {
+            continue;
+        }
+        fg[i] = true;
+        push(i, &mut heap, &mut queued, &fg);
+    }
+    (0..mask.len()).map(|i| mask[i] && !fg[i]).collect()
+}
+
+/// Unmarks every 26-connected cluster of `mark` that `keep` refuses.
+fn keep_clusters(g: &G, mark: &mut [bool], mut keep: impl FnMut(&[usize]) -> bool) {
+    let mut seen = vec![false; mark.len()];
+    for s0 in 0..mark.len() {
+        if !mark[s0] || seen[s0] {
+            continue;
+        }
+        let mut members = vec![s0];
+        seen[s0] = true;
+        let mut q = 0;
+        while q < members.len() {
+            let i = members[q];
+            q += 1;
+            for o in (0..27).filter(|&s| s != 13).map(|s| ((s % 3) as i64 - 1, (s / 3 % 3) as i64 - 1, (s / 9) as i64 - 1)) {
+                if let Some(j) = g.nb(i, o).filter(|&j| mark[j] && !seen[j]) {
+                    seen[j] = true;
+                    members.push(j);
+                }
+            }
+        }
+        if !keep(&members) {
+            for &i in &members {
+                mark[i] = false;
+            }
+        }
     }
 }
 

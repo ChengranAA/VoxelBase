@@ -48,9 +48,16 @@ Each pass: plan from the file the app has → apply in the app → `save as`
 a new name → QC that file → `--crop` the largest clusters and look.
 
 1. **Report.** `rimqc RIM T1`. Targets reached on ds001168 sub-01 (0.7 mm):
-   GM/WM border voxels that look like the other tissue < 1% each way,
-   spikes < 0.2%, GM thicker than 5 mm ≈ 6% (crowns, fundi and the medial
-   wall cut tangentially keep some), WM and GM in one piece each.
+   GM/WM border voxels that look like the other tissue ≈ 1% each way,
+   spikes 0.013%, one-voxel holes 170, GM thicker than 5 mm 4.9% (crowns,
+   fundi and tangential cuts keep some), WM in one piece, Euler number of
+   WM −45 and of GM+WM −366 (the rest is in the brainstem and basal
+   ganglia boxes, which no layer uses).
+
+   Order that got there: islands → fused ×2 → wm ×2 → spikes (v4k), then
+   topology (below) → islands 3 → islands 2 → spikes → topology again →
+   fused ×2 → islands 3 → topology → islands 3 → spikes. Each topology
+   round lets the next fused pass see the banks it opened.
 2. **Islands.** `--islands plan.ctl --from 2`, apply, save; then
    `--from 1`, apply, save; then `--from 3` after any pass that cuts GM.
    One source label per pass (see pitfalls). Rules: a piece goes to the
@@ -68,7 +75,26 @@ a new name → QC that file → `--crop` the largest clusters and look.
    `--from 2`. Large dark WM clusters are deep GM kept as 2 on purpose.
 5. **Spikes.** `--spikes plan.ctl` (`plan.ctl.1/2/3`): a GM/WM voxel with
    ≤ 1 face neighbour of its own label takes its neighbours' label.
-6. **Look.** `--crop I J K out.png [--half 36] [--show-fused]`: axial |
+6. **Topology.** Cortex is a sheet with the topology of a sphere: every
+   handle (Euler number below 1) lets layers run through where they
+   should not. `--topo plan.ctl 23 --fill` first: the outside grows
+   from the volume corner, darkest first; what it cannot reach in small
+   (≤ 8), all GM-bright clusters is a bright dot closing a handle → GM.
+   Then `--topo plan.ctl 2` (WM grows from its brightest deep voxel,
+   brightest first; what it cannot add without making a handle is the
+   darkest point of each loop → GM) and `--topo plan.ctl 23` (GM+WM, WM
+   first; the leftovers → CSF: this is the sulcal line an expert draws,
+   from a dark dot out to the sulcus along the darkest path). Only cut
+   clusters ≤ 200 voxels touching GM (resp. CSF) are kept: big sheets are
+   the brainstem and basal ganglia drawn as boxes, which no layer uses.
+   Large cuts are kept only when they are sheets of GM (≥ 90%) darker on
+   average than the GM around them: two hemispheres or two banks touching
+   (the occipital poles at the midline were the largest). Cuts split off
+   bits: run islands `--from 3` and `--from 2` after. Cutting WM handles
+   moves some bright voxels to GM (GM that looks like WM 0.77 → 1.0%): the
+   sheet topology wins over a voxel of contrast, as an expert would choose.
+   `--show-topo 2|23` marks the cuts in magenta in `--crop`.
+7. **Look.** `--crop I J K out.png [--half 36] [--show-fused]`: axial |
    coronal | sagittal through a voxel, ×4; yellow GM/WM, cyan GM/CSF, red
    WM/CSF; GM tinted green, WM blue. Check the largest clusters of each
    problem the report lists, and the midline. In noisy places add
@@ -115,5 +141,9 @@ a new name → QC that file → `--crop` the largest clusters and look.
   time with local cuts on the smoothed image barely advanced, filled
   sulcal dots instead and raised thick GM (6.15 → 6.31%): dropped.
   Report the region; whoever analyses layers there should mask it.
+- **GM with no WM core outside the brain:** the thickest leftover
+  clusters (anterior temporal, beside the orbit) are strips of
+  extracranial tissue as bright as GM in UNI. Islands keep them when they
+  touch WM somewhere; remove them by hand after looking, not by number.
 - **Plans need `tool brush` first:** after `open` the app's tool resets
   and every `stroke` fails ("先选一支笔"). `write_paint` now writes it.
