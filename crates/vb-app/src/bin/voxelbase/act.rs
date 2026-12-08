@@ -1001,8 +1001,23 @@ impl VoxelBase {
                 cx.notify();
                 Ok(Reply::none())
             }
-            Verb::D3Resolution => {
-                self.viewer.surface.set_full_detail(a.arg(0)? == "full");
+            Verb::D3Resolution | Verb::D3Detail => {
+                let w = a.arg(0)?;
+                let v = &mut self.viewer;
+                let steps = v.detail_row_3d().map(|r| r.steps).unwrap_or_default();
+                let factor = match (a.verb, w) {
+                    (_, "auto") => None,
+                    (_, "native" | "full") => Some(1),
+                    (Verb::D3Resolution, "half") => Some(2),
+                    _ => {
+                        let mm: f64 = w.trim_end_matches("mm").parse().map_err(|_| CtlError::failed(format!("不认得的精度：{w}"), format!("Not a detail: {w}")))?;
+                        steps
+                            .iter()
+                            .min_by(|x, y| (x.mm - mm).abs().total_cmp(&(y.mm - mm).abs()))
+                            .map(|s| s.factor)
+                    }
+                };
+                v.set_detail_3d(factor);
                 cx.notify();
                 Ok(Reply::none())
             }

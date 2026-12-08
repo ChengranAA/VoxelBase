@@ -603,9 +603,9 @@ pub fn all() -> Vec<Command> {
         c(
             s(S::ToggleDetail),
             "3D",
-            "3D：全分辨率 / 半分辨率",
-            "3D: Full / half resolution",
-            "surface detail resolution",
+            "3D：精度 · 下一档",
+            "3D: Detail · next step",
+            "surface detail resolution full half millimetre",
             "W",
         ),
         c(

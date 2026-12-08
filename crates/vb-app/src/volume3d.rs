@@ -122,7 +122,50 @@ impl Grid {
             .rev()
             .find(|&l| 2 * fit(l).2 >= full)
             .unwrap_or(0);
-        let (d, s, _) = fit(level);
+        let (_, s, _) = fit(level);
+        Grid::sample_on(image, level, s, [0; 3], None)
+    }
+
+    /// Sample `image` every `factor` voxels (board Detail3D): on the
+    /// pyramid level that pools as much of `factor` as there is, each
+    /// value the mean of the voxels it stands for. `region` (voxels,
+    /// `lo..hi` on the full image) limits it to a box.
+    pub fn sample_detail(
+        image: &dyn IntensitySource,
+        factor: u32,
+        region: Option<([u32; 3], [u32; 3])>,
+    ) -> Grid {
+        let factor = factor.max(1);
+        let level = factor.ilog2().min(image.levels().saturating_sub(1));
+        let s = (factor >> level).max(1);
+        let lo = region.map_or([0; 3], |(lo, _)| lo.map(|x| x >> level));
+        let hi = region.map(|(_, hi)| hi.map(|x| x.div_ceil(1 << level)));
+        Grid::sample_on(image, level, s, lo, hi)
+    }
+
+    /// The automatic level, range and background of `whole` (a box of an
+    /// image takes them from the whole image, so the LEVEL does not jump
+    /// when the box changes).
+    pub fn with_stats_of(mut self, whole: &Grid) -> Grid {
+        self.auto_level = whole.auto_level;
+        self.range = whole.range;
+        self.light = whole.light;
+        self
+    }
+
+    /// Every `s` voxels of pyramid `level`, from `lo` to `hi` (None: the
+    /// whole image).
+    fn sample_on(
+        image: &dyn IntensitySource,
+        level: u32,
+        s: u32,
+        lo: [u32; 3],
+        hi: Option<[u32; 3]>,
+    ) -> Grid {
+        let full = vb_core::level_dims(image.dims(), level).0;
+        let hi = hi.map_or(full, |h| [0, 1, 2].map(|a| h[a].min(full[a])));
+        let lo = [0, 1, 2].map(|a| lo[a].min(hi[a].saturating_sub(1)));
+        let d = [0, 1, 2].map(|a| (hi[a] - lo[a]).max(1));
         let g = [d[0].div_ceil(s), d[1].div_ceil(s), d[2].div_ceil(s)];
         let (gx, gy) = (g[0] as usize, g[1] as usize);
         let mut data = vec![0f32; gx * gy * g[2] as usize];
@@ -132,14 +175,17 @@ impl Grid {
                 for y in 0..gy {
                     for x in 0..gx {
                         let v = [x as u32 * s, y as u32 * s, z as u32 * s];
-                        let v = [v[0].min(d[0] - 1), v[1].min(d[1] - 1), v[2].min(d[2] - 1)];
+                        let v = [0, 1, 2].map(|a| lo[a] + v[a].min(d[a] - 1));
                         let val = image.level_value(level, v);
                         plane[y * gx + x] = if val.is_finite() { val } else { 0.0 };
                     }
                 }
             });
-        let affine = vb_core::level_affine(&image.affine(), level)
-            .compose(Affine::from_spacing([s as f64; 3]));
+        let mut shift = Affine::from_spacing([s as f64; 3]);
+        for a in 0..3 {
+            shift.0[a][3] = lo[a] as f64;
+        }
+        let affine = vb_core::level_affine(&image.affine(), level).compose(shift);
         let inv = affine.inverse().unwrap_or(Affine::IDENTITY);
         let smooth = box3(&data, g);
         let (auto_level, range) = levels(&smooth);
@@ -255,6 +301,18 @@ impl Grid {
             .cloned()
             .fold(f64::INFINITY, f64::min)
     }
+}
+
+/// Grid points of sampling `dims` every `factor` voxels within `region`
+/// (None: all of it).
+pub fn detail_points(dims: [u32; 3], factor: u32, region: Option<([u32; 3], [u32; 3])>) -> u64 {
+    let f = factor.max(1);
+    (0..3)
+        .map(|a| {
+            let n = region.map_or(dims[a], |(lo, hi)| hi[a].min(dims[a]).saturating_sub(lo[a]));
+            u64::from(n.max(1).div_ceil(f))
+        })
+        .product()
 }
 
 /// A 3×3×3 box average (separable; edges average what is there).
@@ -1029,6 +1087,30 @@ mod tests {
             affine: Affine::IDENTITY,
             data,
         }
+    }
+
+    #[test]
+    fn a_box_sampled_finely_lands_where_the_image_is() {
+        // A shifted, scaled image: a grid point of the box sits on the
+        // world position of the voxel it took its value from.
+        let mut vol = ball();
+        vol.affine = Affine::from_spacing([0.5; 3]);
+        vol.affine.0[0][3] = -7.0;
+        let lo = [12, 14, 16];
+        let g = Grid::sample_detail(&vol, 1, Some((lo, [28, 26, 24])));
+        assert_eq!(g.dims.0, [16, 12, 8]);
+        let p = g.affine.apply([3.0, 2.0, 1.0]);
+        let want = vol.affine.apply([15.0, 16.0, 17.0]);
+        assert!((0..3).all(|a| (p[a] - want[a]).abs() < 1e-9), "{p:?} {want:?}");
+        assert_eq!(g.data[3 + 16 * (2 + 12)], vol.data[15 + 40 * (16 + 40 * 17)]);
+        // Every 4 voxels: a quarter the points along each axis.
+        let c = Grid::sample_detail(&vol, 4, None);
+        assert_eq!(c.dims.0, [10, 10, 10]);
+        assert_eq!(detail_points([40; 3], 4, None), 1000);
+        assert_eq!(detail_points([40; 3], 1, Some((lo, [28, 26, 24]))), 16 * 12 * 8);
+        // A box takes the whole image's level and range.
+        let b = g.with_stats_of(&c);
+        assert_eq!((b.auto_level, b.range), (c.auto_level, c.range));
     }
 
     #[test]

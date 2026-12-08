@@ -40,6 +40,13 @@ pub(crate) fn row(name: &'static str) -> Div {
         .child(ui::caption(name).w(px(NAME_W)).flex_none())
 }
 
+/// A DETAIL step in millimetres: at most two decimals, no trailing zeros.
+pub(crate) fn detail_mm(mm: f64) -> String {
+    let s = format!("{mm:.2}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    s.to_string()
+}
+
 /// One choice of a row: a word, the chosen one on paper.
 fn seg(id: SharedString, word: &str, on: bool) -> Stateful<Div> {
     let base = ui::probe_button(div(), id.to_string())
@@ -553,6 +560,7 @@ impl VoxelBase {
                 d.child(row(self.tr("来源", "SOURCE")).child(source_row))
             })
             .when(sources.has(Source::Image), |d| d.child(row("DRAW").child(draws)))
+            .children(self.detail_control(cx))
             .children(fs_rows)
             .children(mesh_files);
         if matches!(draw, Draw::Surface | Draw::Glass) {
@@ -879,6 +887,65 @@ impl VoxelBase {
     /// One LEVEL: its swatch (a click takes it in or out of 3D; only with
     /// more than one), its strip (a double click: the first back to the
     /// automatic value, another taken away).
+    /// DETAIL: the 3D grid's spacing in millimetres, coarse to fine
+    /// (board Detail3D 01 A); a step only a cut makes possible is dashed
+    /// until there is one (02 A); the step being built breathes (03 A).
+    fn detail_control(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let d = self.viewer.detail_row_3d()?;
+        let mut r = div().flex().items_center().gap(px(4.0));
+        for st in &d.steps {
+            let word = detail_mm(st.mm);
+            let on = st.factor == d.factor;
+            let size = |n: u64| {
+                let b = n as f64 * 8.0;
+                if b >= 1e9 { format!("{:.1} GB", b / 1e9) } else { format!("{:.0} MB", (b / 1e6).max(1.0)) }
+            };
+            let tip = if !st.usable {
+                format!(
+                    "{} mm · {} {} · {}",
+                    word,
+                    self.tr("整幅约", "whole image about"),
+                    size(st.points),
+                    self.tr("SPHERE 只留里面、球小一点就能用", "SPHERE keeping its inside, small enough, makes it possible"),
+                )
+            } else if let Some(n) = st.cut_points {
+                format!("{} mm · {} · {} {}", word, self.tr("只算切开的那一块", "only the part the cut keeps"), self.tr("约", "about"), size(n))
+            } else if d.seg {
+                format!("{} mm · {}", word, if st.factor == 1 { self.tr("每个体素", "every voxel") } else { self.tr("每 2×2×2 个体素一格", "one cell per 2×2×2 voxels") })
+            } else {
+                format!("{} mm · {} {}", word, self.tr("约", "about"), size(st.points))
+            };
+            let id = SharedString::from(format!("d3-detail-{}", st.factor));
+            let mut b = ui::probe_button(div(), id.to_string())
+                .id(id)
+                .px(px(3.0))
+                .border_b_1()
+                .child(ui::tracked(&word, ui::DOT, 13.0, 0.0));
+            b = if on {
+                let b = b.text_color(c(TEXT)).border_color(line(0.6));
+                if d.building && !self.motion.reduced { b.opacity(crate::compute_ui::breath()) } else { b }
+            } else if st.usable {
+                b.text_color(c(TEXT_3)).border_color(gpui::transparent_black()).cursor_pointer().hover(|s| s.text_color(c(TEXT)))
+            } else {
+                b.text_color(c(TEXT_4)).border_color(line(0.25)).border_dashed()
+            };
+            let b = b.tooltip(move |_, cx| cx.new(|_| ui::Tip(tip.clone().into(), "".into())).into());
+            let b = if st.usable && !on {
+                let arg = if st.factor == 1 { "native".to_string() } else { word.clone() };
+                b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Ok(a) = vb_app::ctl::Action::parse(&["3d", "detail", &arg]) {
+                        this.perform_ui(a, cx);
+                    }
+                }))
+            } else {
+                b
+            };
+            r = r.child(b);
+        }
+        r = r.child(ui::tracked("mm", ui::MONO, 10.0, 0.08).text_color(c(TEXT_4)));
+        Some(row("DETAIL").child(r))
+    }
+
     fn level_row(&self, i: usize, l: vb_app::view3d::Level3d, n: usize, cx: &mut Context<Self>) -> Div {
         let Some(g) = self.viewer.grid_3d() else {
             return div();

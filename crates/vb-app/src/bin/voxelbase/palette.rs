@@ -174,8 +174,7 @@ impl VoxelBase {
                     v.set_surface_coloring(next);
                 }
                 ShellCmd::ToggleDetail => {
-                    let full = v.surface.full_detail();
-                    v.surface.set_full_detail(!full);
+                    v.cycle_detail_3d();
                 }
                 ShellCmd::CycleSurfaceLabels => {
                     let ids: Vec<u16> = v.label_table().iter().map(|(id, _)| id).collect();

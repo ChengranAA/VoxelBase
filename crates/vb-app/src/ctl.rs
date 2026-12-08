@@ -253,7 +253,8 @@ verbs! {
         D3Hide = "3d hide N", "藏一个标签", "Hide a label";
         D3Show = "3d show N", "显示一个标签", "Show a label";
         D3Labels = "3d labels all|one", "全部标签或一个", "All labels or one";
-        D3Resolution = "3d resolution full|half", "分辨率", "Resolution";
+        D3Resolution = "3d resolution full|half", "分辨率（同 3d detail native / 第二细的一档）", "Resolution (as 3d detail native / the second finest)";
+        D3Detail = "3d detail MM|native|auto", "精度：3D 里一格多少毫米（最接近的一档）", "Detail: millimetres per 3D cell (the nearest step)";
         D3Color = "3d color gray|label|N", "IMAGE 表面的颜色：灰、标签色或第 N 层", "IMAGE surface colour: grey, the labels' or layer N";
         D3Draw = "3d draw iso|mip|glass", "IMAGE 来源怎么画", "How IMAGE is drawn";
         D3LevelAdd = "3d level add V", "多一层 LEVEL", "Add a LEVEL";

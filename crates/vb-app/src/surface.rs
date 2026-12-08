@@ -63,6 +63,10 @@ pub struct Surface {
     /// Full builds run on a worker thread for large volumes.
     pub(crate) background: bool,
     building: Option<std::sync::mpsc::Receiver<SurfaceMesher>>,
+    /// The level the next build meshes at (DETAIL changed).
+    next_level: Option<u32>,
+    /// The level the build running now meshes at, when it changes it.
+    building_level: Option<u32>,
     /// Label bricks changed since the mesh was last updated.
     pending: BTreeSet<BrickCoord>,
     /// Pointer press in the pane.
@@ -137,6 +141,8 @@ impl Surface {
             built: false,
             background: large,
             building: None,
+            next_level: None,
+            building_level: None,
             pending: BTreeSet::new(),
             drag: None,
             drag_rect: Rect::default(),
@@ -170,18 +176,36 @@ impl Surface {
         self.building.is_some() || self.vol.building()
     }
 
-    /// Whether the surface is meshed at full resolution.
+    /// Whether the surface is meshed (or being meshed) at full resolution.
     pub fn full_detail(&self) -> bool {
-        self.mesher.level() == 0
+        self.next_level.or(self.building_level).unwrap_or(self.mesher.level()) == 0
     }
 
-    /// Switch between full and half resolution (rebuilds).
+    /// Switch between full and half resolution. Built on a worker; the
+    /// surface there now stays until the new one is done (board Detail3D
+    /// 03 A).
     pub fn set_full_detail(&mut self, full: bool) {
         if self.full_detail() != full {
-            self.mesher.set_level(if full { 0 } else { 1 });
+            let level = if full { 0 } else { 1 };
+            // Back to the level drawn: the build of the other is dropped
+            // (and the drawn one brought up to date).
+            self.next_level = (self.mesher.level() != level).then_some(level);
             self.built = false;
             self.building = None;
+            self.building_level = None;
         }
+    }
+
+    /// Drop the build running (a level it was changing to is kept for
+    /// the next).
+    fn drop_build(&mut self) {
+        self.building = None;
+        self.next_level = self.next_level.or(self.building_level.take());
+    }
+
+    /// The segmentation's surface is being built on a worker.
+    pub fn seg_building(&self) -> bool {
+        self.building.is_some()
     }
 
     /// Build full surfaces on a worker thread (default for large volumes).
@@ -196,7 +220,7 @@ impl Surface {
     /// The label data changed wholesale: mesh it again from scratch.
     pub fn rebuild(&mut self) {
         self.built = false;
-        self.building = None;
+        self.drop_build();
     }
 
     /// Which labels the surface encloses.
@@ -204,7 +228,7 @@ impl Surface {
         if self.mesher.set != set {
             self.mesher.set = set;
             self.built = false;
-            self.building = None;
+            self.drop_build();
         }
     }
 
@@ -399,18 +423,23 @@ impl Viewer {
                 Ok(m) => {
                     s.mesher = m;
                     s.building = None;
+                    s.building_level = None;
                     s.built = true;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => return 0,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => s.building = None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => s.drop_build(),
             }
         }
         if !s.built {
             s.pending.clear();
-            if s.background {
+            if s.background || s.next_level.is_some() {
                 // Mesh a snapshot on a worker; the UI keeps going.
                 let snapshot = LabelSnapshot::of(&overlay);
                 let mut m = s.mesher.empty_like();
+                s.building_level = s.next_level.take();
+                if let Some(l) = s.building_level {
+                    m.set_level(l);
+                }
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
                     m.rebuild(&snapshot);
@@ -443,6 +472,7 @@ impl Viewer {
         {
             self.surface.mesher = m;
             self.surface.built = true;
+            self.surface.building_level = None;
         }
         self.update_surface();
     }
@@ -1849,10 +1879,15 @@ mod tests {
         let full = v.surface.triangle_count();
         v.surface.set_full_detail(false);
         v.update_surface();
+        // Built on a worker: the full surface stays until it is done.
+        assert_eq!(v.surface.triangle_count(), full);
+        assert!(!v.surface.full_detail());
+        v.wait_surface();
         let half = v.surface.triangle_count();
         assert!(half * 2 < full && half > 0, "{half} vs {full}");
         v.surface.set_full_detail(true);
         v.update_surface();
+        v.wait_surface();
         assert_eq!(v.surface.triangle_count(), full);
     }
 

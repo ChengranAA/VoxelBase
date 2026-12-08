@@ -677,6 +677,9 @@ pub struct Memory3d {
     /// set by hand (board WhiteBg 01 A).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dark: Option<bool>,
+    /// DETAIL chosen by hand: every this many voxels (board Detail3D).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -764,6 +767,7 @@ impl Viewer {
         m.glass = v.glass;
         m.glass_map = v.glass_map.map(|m| m.name());
         m.dark = v.dark;
+        m.detail = v.detail;
         (m != Memory3d::default()).then_some(m)
     }
 
@@ -852,6 +856,7 @@ impl Viewer {
                 self.set_dark_3d(m.dark);
             }
             let v = &mut self.surface.vol;
+            v.detail = m.detail;
             v.sphere = m.sphere.unwrap_or((32.0, false));
             v.first = (m.first_opacity.unwrap_or(1.0), true);
             v.extra = m

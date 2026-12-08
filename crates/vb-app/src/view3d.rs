@@ -59,6 +59,40 @@ pub struct Level3d {
 /// The image grid's budget (voxels): ~128³.
 pub const GRID_VOXELS: usize = 2 << 20;
 
+/// DETAIL (board Detail3D 01 A): by default the finest step within this
+/// many grid points…
+pub const DETAIL_AUTO: u64 = 32 << 20;
+/// …and the finest that can be chosen at all (about 8 bytes a point).
+pub const DETAIL_MAX: u64 = 192 << 20;
+/// The steps stop at the first this coarse, five at most.
+const DETAIL_COARSE: u64 = 2 << 20;
+const DETAIL_STEPS: usize = 5;
+
+/// One step of DETAIL: every `factor` voxels, `mm` apart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DetailStep {
+    pub factor: u32,
+    pub mm: f64,
+    /// Grid points for the whole image.
+    pub points: u64,
+    /// Can be drawn now: the whole image fits, or the box of the kept
+    /// part of a cut does (board Detail3D 02 A).
+    pub usable: bool,
+    /// Usable only because of the cut: the grid points of its box.
+    pub cut_points: Option<u64>,
+}
+
+/// The DETAIL row: steps coarse to fine, the one drawn, and whether a new
+/// one is being built.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetailRow {
+    pub steps: Vec<DetailStep>,
+    pub factor: u32,
+    pub building: bool,
+    /// The steps are the segmentation's (else the image's).
+    pub seg: bool,
+}
+
 /// Grey of an iso-surface without a layer on it.
 const ISO_GREY: [u8; 3] = [200, 200, 196];
 
@@ -110,6 +144,8 @@ pub struct Vol3d {
     extra_job: Option<(u64, Receiver<SurfaceMesher>)>,
     /// The clean the iso was built with.
     iso_clean: Clean,
+    /// DETAIL chosen by hand: every this many voxels (None: automatic).
+    pub detail: Option<u32>,
     /// Something else the 3D pane waits for (subjects loading).
     pub(crate) waiting: bool,
     /// Bumped whenever the grid or the iso-surface changes.
@@ -139,6 +175,7 @@ impl Default for Vol3d {
             dark: None,
             flip_grid: None,
             grid_job: None,
+            detail: None,
             iso: None,
             iso_job: None,
             extra_iso: Vec::new(),
@@ -208,6 +245,18 @@ impl Vol3d {
         self.base().cloned()
     }
 
+    /// A number standing for the grid in surface keys (a finer grid
+    /// builds its surfaces again).
+    fn grid_tag(&self) -> u32 {
+        self.grid.as_ref().map_or(0, |(k, _)| (*k as u64 ^ (*k as u64 >> 32)) as u32)
+    }
+
+    /// What an extra LEVEL's key carries besides its level: BY and the
+    /// grid.
+    fn extra_tag(&self) -> u64 {
+        u64::from(self.by_key()) << 50 ^ u64::from(self.grid_tag()) << 20
+    }
+
     /// A number standing for BY in surface keys.
     fn by_key(&self) -> u32 {
         self.by.map_or(0, |l| u32::from(l) + 1)
@@ -216,6 +265,47 @@ impl Vol3d {
     pub fn building(&self) -> bool {
         self.grid_job.is_some() || self.iso_job.is_some() || self.extra_job.is_some() || self.waiting
     }
+}
+
+/// Every how many voxels an image of `dims` is sampled, and within which
+/// box: `chosen` when it can be drawn (whole, or the box `region` gives);
+/// else the finest that can. None: the finest within [`DETAIL_AUTO`].
+fn detail_plan(
+    dims: [u32; 3],
+    chosen: Option<u32>,
+    region: impl Fn(u32) -> Option<VoxelBox>,
+) -> (u32, Option<VoxelBox>) {
+    use crate::volume3d::detail_points;
+    let finest = |cap: u64| {
+        let mut f = 1u32;
+        while detail_points(dims, f, None) > cap && f < 1 << 12 {
+            f *= 2;
+        }
+        f
+    };
+    let Some(f) = chosen else {
+        return (finest(DETAIL_AUTO), None);
+    };
+    if detail_points(dims, f, None) <= DETAIL_MAX {
+        return (f, None);
+    }
+    if let Some(r) = region(f)
+        && detail_points(dims, f, Some(r)) <= DETAIL_MAX
+    {
+        return (f, Some(r));
+    }
+    (finest(DETAIL_MAX).max(f), None)
+}
+
+/// A box of voxels, `lo..hi`.
+type VoxelBox = ([u32; 3], [u32; 3]);
+
+/// The grid's key: the image, its DETAIL and the box.
+fn detail_key(image: usize, factor: u32, region: Option<VoxelBox>) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (image, factor, region).hash(&mut h);
+    h.finish() as usize
 }
 
 /// The image's grid: a 4D run's frames share one 3D (sampled once, not
@@ -542,6 +632,132 @@ impl Viewer {
         self.surface.vol.clean = c;
     }
 
+    /// The image's size in voxels and its coarsest spacing (mm).
+    fn detail_dims(&self) -> ([u32; 3], f64) {
+        let sp = self.image.affine().spacing();
+        (self.image.dims().0, sp.iter().cloned().fold(0.0, f64::max))
+    }
+
+    /// The box (voxels) of what a cut keeps, sampled every `factor`
+    /// voxels: SPHERE keeping its inside (board Detail3D 02 A). On a grid
+    /// of 16 steps, so a small move of the crosshair keeps the box.
+    fn detail_region_3d(&self, factor: u32) -> Option<VoxelBox> {
+        let (radius, inside) = self.surface.vol.sphere;
+        if self.surface.vol.cut != Cut::Sphere || !inside {
+            return None;
+        }
+        let inv = self.image.affine().inverse()?;
+        let (dims, _) = self.detail_dims();
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for c in 0..8 {
+            let p = [0, 1, 2].map(|a| self.cursor[a] + if c >> a & 1 == 1 { radius } else { -radius });
+            let v = inv.apply(p);
+            for a in 0..3 {
+                lo[a] = lo[a].min(v[a]);
+                hi[a] = hi[a].max(v[a]);
+            }
+        }
+        let q = f64::from(16 * factor.max(1));
+        let lo = [0, 1, 2].map(|a| ((lo[a] / q).floor() * q).clamp(0.0, f64::from(dims[a])) as u32);
+        let hi = [0, 1, 2].map(|a| ((hi[a] / q).ceil() * q).clamp(0.0, f64::from(dims[a])) as u32);
+        (0..3).all(|a| hi[a] > lo[a]).then_some((lo, hi))
+    }
+
+    /// The image's DETAIL steps, coarse to fine.
+    fn image_detail_steps(&self) -> Vec<DetailStep> {
+        use crate::volume3d::detail_points;
+        let (dims, mm) = self.detail_dims();
+        let mut out = Vec::new();
+        let mut f = 1u32;
+        loop {
+            let points = detail_points(dims, f, None);
+            let cut_points = (points > DETAIL_MAX)
+                .then(|| self.detail_region_3d(f).map(|r| detail_points(dims, f, Some(r))))
+                .flatten()
+                .filter(|&n| n <= DETAIL_MAX);
+            out.push(DetailStep {
+                factor: f,
+                mm: mm * f64::from(f),
+                points,
+                usable: points <= DETAIL_MAX || cut_points.is_some(),
+                cut_points,
+            });
+            if points <= DETAIL_COARSE || f >= 1 << 12 {
+                break;
+            }
+            f *= 2;
+        }
+        out.truncate(DETAIL_STEPS);
+        out.reverse();
+        out
+    }
+
+    /// The image is sampled every this many voxels, and within this box
+    /// (None: all of it): as chosen, when it can be drawn; else the finest
+    /// that can.
+    pub(crate) fn detail_plan_3d(&self) -> (u32, Option<VoxelBox>) {
+        detail_plan(self.detail_dims().0, self.surface.vol.detail, |f| self.detail_region_3d(f))
+    }
+
+    /// The DETAIL row (None: one step only, nothing to choose): the
+    /// image's when 3D draws the image, else the segmentation's.
+    pub fn detail_row_3d(&self) -> Option<DetailRow> {
+        let row = if self.draw_3d().from_image() {
+            DetailRow {
+                steps: self.image_detail_steps(),
+                factor: self.detail_plan_3d().0,
+                building: self.surface.vol.grid_job.is_some() || self.surface.vol.iso_job.is_some(),
+                seg: false,
+            }
+        } else {
+            let dims = self.seg.labels.dims().0;
+            let points = crate::volume3d::detail_points(dims, 1, None);
+            let mm = self.seg.labels.affine.spacing().iter().cloned().fold(0.0, f64::max);
+            let step = |factor: u32| DetailStep {
+                factor,
+                mm: mm * f64::from(factor),
+                points: crate::volume3d::detail_points(dims, factor, None),
+                usable: true,
+                cut_points: None,
+            };
+            let steps = if points > DETAIL_COARSE { vec![step(2), step(1)] } else { vec![step(1)] };
+            DetailRow {
+                steps,
+                factor: if self.surface.full_detail() { 1 } else { 2 },
+                building: self.surface.seg_building(),
+                seg: true,
+            }
+        };
+        (row.steps.len() > 1).then_some(row)
+    }
+
+    /// Choose DETAIL: every `factor` voxels (None: automatic).
+    pub fn set_detail_3d(&mut self, factor: Option<u32>) {
+        if self.draw_3d().from_image() {
+            self.surface.vol.detail = factor.map(|f| f.max(1));
+        } else {
+            let large = crate::volume3d::detail_points(self.seg.labels.dims().0, 1, None)
+                > crate::surface::LARGE_VOLUME;
+            self.surface.set_full_detail(factor.map_or(!large, |f| f <= 1));
+        }
+    }
+
+    /// The next finer DETAIL step, back to the coarsest after the finest
+    /// that can be drawn (⌘K, W).
+    pub fn cycle_detail_3d(&mut self) {
+        let Some(row) = self.detail_row_3d() else {
+            return;
+        };
+        let usable: Vec<u32> = row.steps.iter().filter(|s| s.usable).map(|s| s.factor).collect();
+        let next = usable
+            .iter()
+            .position(|&f| f == row.factor)
+            .and_then(|i| usable.get(i + 1))
+            .or(usable.first())
+            .copied();
+        self.set_detail_3d(next);
+    }
+
     /// Whether the image grid is needed: drawing from the image, or cut.
     fn needs_grid(&self) -> bool {
         self.draw_3d().from_image() || self.surface.vol.cut != Cut::Off
@@ -554,7 +770,8 @@ impl Viewer {
             return false;
         }
         let mut changed = false;
-        let key = image_key(&self.image);
+        let (factor, region) = self.detail_plan_3d();
+        let key = detail_key(image_key(&self.image), factor, region);
         let v = &mut self.surface.vol;
         if let Some((k, rx)) = &v.grid_job {
             match rx.try_recv() {
@@ -580,18 +797,27 @@ impl Viewer {
             changed = true;
         }
         let fresh = v.grid.as_ref().is_some_and(|(k, _)| *k == key);
-        let running = v.grid_job.as_ref().is_some_and(|(k, _)| *k == key);
-        if !fresh && !running {
+        // One grid at a time: the newest is started when it is done (the
+        // surfaces of the last one stay meanwhile, board Detail3D 03 A).
+        if !fresh && v.grid_job.is_none() {
             let image = self.image.clone();
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let _ = tx.send(Grid::sample(&*image, GRID_VOXELS));
+                let g = Grid::sample_detail(&*image, factor, region);
+                let g = match region {
+                    Some(_) => g.with_stats_of(&Grid::sample(&*image, GRID_VOXELS)),
+                    None => g,
+                };
+                let _ = tx.send(g);
             });
             v.grid_job = Some((key, rx));
         }
+        // While a finer grid is sampled the last one is used.
+        let fresh = fresh || (v.grid.is_some() && v.grid_job.is_some());
+        let have = v.grid.as_ref().map_or(0, |(k, _)| *k);
         // BY: the grid within the label, rebuilt when the labels change.
         if fresh && let Some(by) = self.surface.vol.by {
-            let key = (key, by, self.seg.undo_depth());
+            let key = (have, by, self.seg.undo_depth());
             if self.surface.vol.by_grid.as_ref().is_none_or(|(k, _)| *k != key) {
                 let Some(base) = self.surface.vol.base().cloned() else {
                     return changed;
@@ -629,7 +855,10 @@ impl Viewer {
             }
         }
         // The level's bits with the clean folded in (one key).
-        let bits = level.to_bits() ^ (v.clean.key() as u32).rotate_left(7) ^ v.by_key().rotate_left(19);
+        let bits = level.to_bits()
+            ^ (v.clean.key() as u32).rotate_left(7)
+            ^ v.by_key().rotate_left(19)
+            ^ v.grid_tag().rotate_left(3);
         let have = v.iso.as_ref().is_some_and(|(l, _)| *l == bits);
         // One job at a time; the newest level is started when it is done.
         if !have && v.iso_job.is_none() {
@@ -656,7 +885,7 @@ impl Viewer {
             }
         }
         let clean = v.clean;
-        let by = u64::from(v.by_key()) << 50;
+        let by = v.extra_tag();
         let wanted: Vec<u64> = v.extra.iter().map(|l| extra_key(l.level, clean) ^ by).collect();
         v.extra_iso.retain(|(k, _)| wanted.contains(k));
         if v.extra_job.is_none()
@@ -746,7 +975,7 @@ impl Viewer {
         {
             out.push((iso.clone(), ISO_GREY, v.first.0, l));
         }
-        let by = u64::from(v.by_key()) << 50;
+        let by = v.extra_tag();
         for l in v.extra.iter().filter(|l| l.shown) {
             if let Some((_, m)) = v.extra_iso.iter().find(|(k, _)| *k == extra_key(l.level, v.clean) ^ by) {
                 out.push((m.clone(), l.color, l.opacity, l.level));
@@ -942,7 +1171,7 @@ impl Viewer {
                     let first = v.first;
                     let n0 = if first.1 { cols.len() } else { 0 };
                     let clean = v.clean;
-                    let by = u64::from(v.by_key()) << 50;
+                    let by = v.extra_tag();
                     let mut spans: Vec<(usize, [u8; 3], f32)> = Vec::new();
                     let mut chunks: Vec<&vb_mesh::Chunk> = Vec::new();
                     if first.1 {
@@ -1094,6 +1323,68 @@ mod tests {
     use super::ColorBy;
     use crate::layout::Layout;
     use crate::volume3d::{Cut, Draw};
+
+    #[test]
+    fn detail_is_in_millimetres_and_a_finer_step_rebuilds_the_surface() {
+        let mut v = crate::viewer::tests::viewer();
+        v.replace_labels(None).unwrap();
+        v.update_surface();
+        v.wait_volume3d();
+        // The phantom (96×96×80) fits within 2 million points: one step,
+        // nothing to choose, every voxel.
+        assert!(v.detail_row_3d().is_none());
+        assert_eq!(v.detail_plan_3d(), (1, None));
+        let tris = |v: &crate::viewer::Viewer| v.image_surfaces().iter().map(|s| s.0.triangle_count()).sum::<usize>();
+        let fine = tris(&v);
+        // Every 4 voxels by hand: the surface is built again, coarser.
+        v.set_detail_3d(Some(4));
+        v.wait_volume3d();
+        assert_eq!(v.detail_plan_3d(), (4, None));
+        let coarse = tris(&v);
+        assert!(coarse * 4 < fine && coarse > 0, "{coarse} vs {fine}");
+        // The choice is remembered with the file.
+        assert_eq!(v.memory_3d().and_then(|m| m.detail), Some(4));
+        // Steps of a big image: coarse to fine, in millimetres.
+        let steps = v.image_detail_steps();
+        assert_eq!(steps.last().map(|s| s.factor), Some(1));
+        assert!(steps.windows(2).all(|w| w[0].mm > w[1].mm));
+    }
+
+    #[test]
+    fn a_large_image_is_drawn_coarser_whole_and_finest_inside_a_sphere() {
+        // A 0.1 mm whole-brain template.
+        let dims = [1970, 2330, 1890];
+        let none = |_| None;
+        // By default every 8 voxels (0.8 mm, ~17 million points).
+        assert_eq!(super::detail_plan(dims, None, none), (8, None));
+        // Every 4 can be chosen for the whole image; every voxel cannot…
+        assert_eq!(super::detail_plan(dims, Some(4), none), (4, None));
+        assert_eq!(super::detail_plan(dims, Some(1), none), (4, None));
+        // …except within the box of a kept sphere.
+        let r = ([900, 1000, 900], [1100, 1200, 1100]);
+        assert_eq!(super::detail_plan(dims, Some(1), |_| Some(r)), (1, Some(r)));
+        // A box too big for it: the finest the whole image allows.
+        let big = ([0, 0, 0], [1970, 2330, 1000]);
+        assert_eq!(super::detail_plan(dims, Some(1), |_| Some(big)), (4, None));
+    }
+
+    #[test]
+    fn a_kept_sphere_makes_a_step_possible_only_inside_it() {
+        let mut v = crate::viewer::tests::viewer();
+        v.replace_labels(None).unwrap();
+        v.update_surface();
+        v.set_cut_3d(Cut::Sphere);
+        v.set_sphere_inside_3d(true);
+        v.set_sphere_radius_3d(5.0);
+        let r = v.detail_region_3d(1).expect("a box around the sphere");
+        let dims = v.image.dims().0;
+        assert!((0..3).all(|a| r.0[a] < r.1[a] && r.1[a] <= dims[a]));
+        let inv = v.image.affine().inverse().unwrap();
+        let c = inv.apply(v.cursor);
+        assert!((0..3).all(|a| f64::from(r.0[a]) <= c[a] && c[a] <= f64::from(r.1[a])), "{r:?} {c:?}");
+        v.set_sphere_inside_3d(false);
+        assert!(v.detail_region_3d(1).is_none(), "keeping the outside keeps nearly all");
+    }
 
     #[test]
     fn without_a_segmentation_3d_draws_the_image_and_cuts_it() {

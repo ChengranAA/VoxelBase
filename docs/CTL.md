@@ -3,9 +3,9 @@
 <!-- Generated from crates/vb-app/src/ctl.rs by
      `cargo run -p vb-app --example ctl_doc`; a test compares it. Do not edit. -->
 
-从命令行控制正在用的 VoxelBase（画板 Ctl）。共 307 条命令；● 15 条要人在 App 里点头。
+从命令行控制正在用的 VoxelBase（画板 Ctl）。共 308 条命令；● 15 条要人在 App 里点头。
 
-Control the running VoxelBase from the command line (board Ctl). 307 commands; ● 15 need a person to agree in the app.
+Control the running VoxelBase from the command line (board Ctl). 308 commands; ● 15 need a person to agree in the app.
 
 ## 会话 · Session
 
@@ -211,7 +211,8 @@ Control the running VoxelBase from the command line (board Ctl). 307 commands; �
 | `3d hide N` | 藏一个标签 | Hide a label |  |
 | `3d show N` | 显示一个标签 | Show a label |  |
 | `3d labels all\|one` | 全部标签或一个 | All labels or one |  |
-| `3d resolution full\|half` | 分辨率 | Resolution |  |
+| `3d resolution full\|half` | 分辨率（同 3d detail native / 第二细的一档） | Resolution (as 3d detail native / the second finest) |  |
+| `3d detail MM\|native\|auto` | 精度：3D 里一格多少毫米（最接近的一档） | Detail: millimetres per 3D cell (the nearest step) |  |
 | `3d color gray\|label\|N` | IMAGE 表面的颜色：灰、标签色或第 N 层 | IMAGE surface colour: grey, the labels' or layer N |  |
 | `3d draw iso\|mip\|glass` | IMAGE 来源怎么画 | How IMAGE is drawn |  |
 | `3d level add V` | 多一层 LEVEL | Add a LEVEL |  |
