@@ -2154,3 +2154,12 @@ ds001168 sub-01 的 rim（`derivatives/voxelbase/sub-01/ses-1/anat/rim.nii.gz`�
 - rimqc 的 `--crop` 加了 `--plain`、`--win LO HI` 和 `RIMQC_SCALE`。
 - 要分 LGN 需要 PD/T2* 像、更高分辨率，或者配准到被试的概率图谱（要下载，需用户同意）。
 - 用户要“最佳估计”（2026-12-08）：`derivatives/.../lgn-estimate.nii.gz`，标签 4 “LGN-R estimate” 134.8 mm³（中心体素 96 153 169）、5 “LGN-L estimate” 125.9 mm³（143 152 173）。在 app 里用 3D 笔（半径 2.5 mm、强度范围 2000–4300）沿前后方向画的胶囊形，位置按解剖定，边界不是图像上看出来的。左侧第一次中心落在环池上只画进 76 mm³，撤销后上移 2 体素重画。离中线（i≈120）各约 16–17 mm，比文献 MNI 的 ~22 mm 偏内，没核实。rimqc `--crop` 加了 `--show-other`（标签 > 3 画成品红）。
+
+### 7.106 换一个被试验证 WM/GM 思路：sub-02（2026-12-08，用户：“现在还是wmgm 你可以下载 ds001168 的另一个 session来验证你之前的思路”，选了 run sub-02）
+
+- sub-01 的 ses-2 没有解剖像，所以用 sub-02 ses-1（只有 UNI 和 T1map，没有 INV2）。起点：用户装好的 FreeSurfer 8.1 `mri_synthseg --robust`（1 mm），`mri_convert -rl T1w -rt nearest` 重采到 0.7 mm，rimqc `--from-synthseg` 转成 rim（皮层 → 3；WM、脑室、深部核团、脑干、腹侧间脑、脉络丛 → 2；小脑、海马、杏仁核、CSF → 1）。
+- 新的工作流（我自己改的，报备）：rimqc `--apply OUT PLAN…` 直接在文件上执行 `label set`/`stroke`/`merge`，在 sub-01 v7 上和 app 的结果逐体素相同（0 差），所以 sub-02 的 50 多步不再经 app 画，用文件串起来跑。
+- 原流程（islands、fused、wm、spikes、topology、MRF 用 T1map 当第二对比度、ridge、far）原样能用：WM−GM 台阶 449 → 659，GM/WM 边界两侧“像另一种组织”0.64% / 1.06%，WM Euler 1，GM+WM −5，单体素洞 0，> 5 mm 0.53%，厚度中位 2.68 mm（和 sub-01 一样），p95 4.11。far 最大的几块是枕叶沿小脑幕和中线粘连、眶额、外侧裂血管，海马杏仁核 SynthSeg 已排除，不用 `--deep`。
+- 发现的缺口：没有软脑膜侧的步骤。sub-01 的起点软脑膜侧本来就干净，SynthSeg 1 mm 的皮层却铺进沟里（GM 像 CSF 11.8%，GM−CSF 台阶 267）。新加 rimqc `--pial`：贴 CSF、不贴 WM、比“CSF 到局部 GM 的四分之一”还暗的 GM → CSF，由暗到亮，每个都要是 GM+WM 的简单点（不改拓扑）。CSF 水平要用含 GM 旁 CSF 的 k-means，只用组织会把 GM 当成最暗的一类（第一次就这样削掉了 150 mL）；也不能先平滑（沟里的 CSF 被 GM 抬亮）。三遍 87k → 32k → 13k 收敛；之后 spikes 会去掉它留下的单体素尖（5.4k），不查拓扑，必须紧接着再做 topology 2/23。结果 GM 像 CSF 1.3%，GM−CSF 台阶 390，GM 380 mL。在 sub-01 v7 上它只会动 5.4k 体素（0.5% GM），没改 sub-01。
+- 文件：`derivatives/voxelbase/sub-02/ses-1/anat/`：`rim.nii.gz`（最终）、`rim-s0.nii.gz`（SynthSeg 起点）、`synthseg*.nii.gz`。
+- 没做：剩 883 个毛刺（0.034%，sub-01 0.012%），再跑 spikes 会破拓扑；外侧裂、岛叶血管间还有零碎 GM；没有人工金标准，只是同一套指标。

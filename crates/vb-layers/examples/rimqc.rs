@@ -329,6 +329,91 @@ fn main() {
         }
         return;
     }
+    if let Some(k) = args.iter().position(|a| a == "--apply") {
+        // `--apply OUT PLAN…`: what the app does with these plans, straight
+        // on the file: `label set L`, `stroke X1 Y1 Z1 X2 Y2 Z2` (one-voxel
+        // brush, voxels along the line), `merge X Y Z` (the 6-connected
+        // piece under the point takes the label). Other lines are settings.
+        let inv = rim.affine.inverse().expect("affine");
+        let vox = |p: [f64; 3]| -> Option<usize> {
+            let v = inv.apply(p);
+            let c: Vec<i64> = v.iter().map(|x| (x + 0.5).floor() as i64).collect();
+            (c.iter().zip(g.n).all(|(&a, n)| a >= 0 && (a as usize) < n)).then(|| g.idx(c[0] as usize, c[1] as usize, c[2] as usize))
+        };
+        let mut lab = d.to_vec();
+        let mut cur = 0u16;
+        let (mut strokes, mut merges) = (0usize, 0usize);
+        for plan in &args[k + 2..] {
+            if plan.starts_with("--") {
+                break;
+            }
+            for line in std::fs::read_to_string(plan).expect("read plan").lines() {
+                let w: Vec<&str> = line.split_whitespace().collect();
+                let num = |a: &[&str]| -> Vec<f64> { a.iter().map(|x| x.parse().unwrap()).collect() };
+                match w.as_slice() {
+                    ["label", "set", l] => cur = l.parse().unwrap(),
+                    ["stroke", rest @ ..] if rest.len() == 6 => {
+                        let v = num(rest);
+                        let (a, b) = ([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
+                        let len = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+                        let steps = (len / (0.25 * sp[0])).ceil().max(1.0) as usize;
+                        for t in 0..=steps {
+                            let f = t as f64 / steps as f64;
+                            if let Some(i) = vox([a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2])]) {
+                                lab[i] = cur;
+                            }
+                        }
+                        strokes += 1;
+                    }
+                    ["merge", rest @ ..] if rest.len() == 3 => {
+                        let v = num(rest);
+                        if let Some(s0) = vox([v[0], v[1], v[2]]) {
+                            let from = lab[s0];
+                            if from != cur {
+                                let mut st = vec![s0];
+                                lab[s0] = cur;
+                                while let Some(i) = st.pop() {
+                                    for &o in &N6 {
+                                        if let Some(j) = g.nb(i, o).filter(|&j| lab[j] == from) {
+                                            lab[j] = cur;
+                                            st.push(j);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        merges += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        println!("  applied {strokes} strokes, {merges} merges");
+        let mut out = rim.clone();
+        out.data = lab;
+        vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
+        return;
+    }
+    if let Some(k) = args.iter().position(|a| a == "--from-synthseg") {
+        // `--from-synthseg OUT`: RIM is a SynthSeg label volume (FreeSurfer
+        // numbers) on the T1 grid; writes a starting rim with the same
+        // conventions as the hand-made one: cortex 3, cerebral WM 2, deep
+        // grey matter, brainstem, ventricles and choroid plexus 2 (no layer
+        // runs there, and no WM touches CSF); cerebellum, hippocampus,
+        // amygdala, CSF and outside 1.
+        let lab: Vec<u16> = d
+            .iter()
+            .map(|&l| match l {
+                3 | 42 => 3,
+                2 | 41 | 4 | 43 | 5 | 44 | 14 | 15 | 10 | 49 | 11 | 50 | 12 | 51 | 13 | 52 | 26 | 58 | 28 | 60 | 16 | 31 | 63 => 2,
+                _ => 1,
+            })
+            .collect();
+        let mut out = rim.clone();
+        out.data = lab;
+        vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
+        return;
+    }
     if let Some(k) = args.iter().position(|a| a == "--far") {
         // Anatomy by thickness: cortex is at most ~4.5 mm thick, so every
         // GM voxel lies within ~5 mm of WM along GM. GM farther than
@@ -549,6 +634,41 @@ fn main() {
         let shown: Vec<String> = cl.iter().take(8).map(|(n, p)| format!("{n}@{} {} {}", p[0], p[1], p[2])).collect();
         println!("  {} clusters: {}", cl.len(), shown.join(", "));
         write_paint(&g, &paint, &rim.affine, 1, &args[k + 1]);
+        return;
+    }
+    if let Some(k) = args.iter().position(|a| a == "--pial") {
+        // The GM/CSF border, the counterpart of `--wm`: GM touching CSF (and
+        // not WM) clearly darker than halfway from CSF to the local GM →
+        // CSF. A start drawn at a coarser grid (SynthSeg's 1 mm) spills
+        // cortex into the sulci. Darkest first, each only if it is a simple
+        // point of GM+WM at the time, so no handle or hole is made.
+        // CSF level from k-means over tissue plus the CSF beside GM (as the
+        // report's), not over tissue alone, where the darkest class is GM.
+        let by_gm = |i: usize| (-1..=1).any(|z| (-1..=1).any(|y| (-1..=1).any(|x| g.nb(i, (x, y, z)).is_some_and(|j| d[j] == 3))));
+        let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3 || (d[i] == 1 && by_gm(i))).map(|i| img[i]).collect();
+        let m = kmeans3(&mut sample);
+        let gm_med = local_median(&g, d, img, 3);
+        let near = |i: usize, l: u16| N6.iter().any(|&o| g.nb(i, o).is_some_and(|j| d[j] == l));
+        let mut cand: Vec<usize> = (0..d.len())
+            .filter(|&i| d[i] == 3 && near(i, 1) && !near(i, 2) && {
+                let gm = gm_med(i).max(m[0] + 1.0);
+                img[i] < m[0] + 0.25 * (gm - m[0])
+            })
+            .collect();
+        cand.sort_by(|&a, &b| img[a].total_cmp(&img[b]));
+        let mut tis: Vec<bool> = d.iter().map(|&l| l == 2 || l == 3).collect();
+        let mut out = vec![false; d.len()];
+        for &i in &cand {
+            tis[i] = false;
+            if simple(&g, &tis, i, false) && simple(&g, &tis, i, true) {
+                out[i] = true;
+            } else {
+                tis[i] = true;
+            }
+        }
+        let n = out.iter().filter(|&&b| b).count();
+        println!("  GM → CSF {n} voxels of {} candidates (CSF level {:.0}, GM median {:.0})", cand.len(), m[0], gm_med(d.len() / 2));
+        write_paint(&g, &out, &rim.affine, 1, &args[k + 1]);
         return;
     }
     if let Some(k) = args.iter().position(|a| a == "--wm") {

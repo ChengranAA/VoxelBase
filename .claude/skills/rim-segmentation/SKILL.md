@@ -42,6 +42,20 @@ than stopping (`ctl run` stops at the first error):
 while read -r line; do voxelbase ctl ${=line} >/dev/null || echo "$line" >> failed; done < plan.ctl
 ```
 
+### Without the app, and from another start
+
+`rimqc RIM T1 --apply OUT PLAN…` does what the app does with a plan
+(`label set`, `stroke`, `merge`) straight on the file: equal voxel for
+voxel to the app on sub-01. Use it to chain a whole run (sub-02 took 52
+steps), one file per step, and look at the crops in between.
+
+No rim yet: `mri_synthseg --i T1w --o seg --robust` (FreeSurfer), then
+`mri_convert -rl T1w -rt nearest seg seg07` onto the T1 grid, then
+`rimqc seg07 T1 --from-synthseg rim-s0.nii.gz` (cortex → 3; WM,
+ventricles, deep GM, brainstem, ventral DC, choroid plexus → 2;
+cerebellum, hippocampus, amygdala, CSF → 1). Its 1 mm cortex spills into
+the sulci: run step 4b (pial) after step 9.
+
 ## The loop
 
 Each pass: plan from the file the app has → apply in the app → `save as`
@@ -73,6 +87,17 @@ a new name → QC that file → `--crop` the largest clusters and look.
    `plan.ctl.shrink` → 3): border voxels clearly on the other side of the
    local cut (past a quarter of the gap). Two passes, then islands
    `--from 2`. Large dark WM clusters are deep GM kept as 2 on purpose.
+4b. **GM/CSF border.** `--pial plan.ctl` (→ 1): GM touching CSF and not
+   WM, darker than a quarter of the way from CSF to the local GM median,
+   darkest first, each only if it is a simple point of GM+WM. The CSF
+   level is k-means over tissue plus the CSF beside GM; over tissue alone
+   the darkest class is GM and it peels the cortex away (150 mL in three
+   passes). Do not smooth: sulcal CSF blurs up to GM. Three passes
+   converge (sub-02: 87k → 32k → 13k). It leaves one-voxel GM tips, and
+   spikes removes them without a topology check (Euler −5 → −304), so
+   follow with spikes, islands 3, topology 2, topology 23, islands 3,
+   islands 2. Not needed when the start was drawn on this image (sub-01:
+   5.4k voxels, 0.5% of GM).
 5. **Spikes.** `--spikes plan.ctl` (`plan.ctl.1/2/3`): a GM/WM voxel with
    ≤ 1 face neighbour of its own label takes its neighbours' label.
 6. **Topology.** Cortex is a sheet with the topology of a sphere: every
@@ -192,6 +217,20 @@ a new name → QC that file → `--crop` the largest clusters and look.
   the result to move before believing any run.
 - **Plans need `tool brush` first:** after `open` the app's tool resets
   and every `stroke` fails ("先选一支笔"). `write_paint` now writes it.
+
+## Second subject (ds001168 sub-02, SynthSeg start, no INV2)
+
+The same steps, with the T1map as `--inv2` for the MRF and `--pial` after
+step 9. Order: islands 2/1/3 → fused ×2 → islands 3 → wm ×2 → islands 2
+→ spikes → topology (fill, 2, 23) → islands → spikes → topology → fused
+×2 → topology → spikes → MRF → cleanup → topology → ridge → islands 3 →
+spikes → far → islands 3 → topology 23 → spikes → topology 2 → islands
+2 → pial ×3 → spikes → islands 3 → topology 2, 23 → islands 3, 2.
+Result next to sub-01 v7: GM/WM look-alike 0.64 / 1.06% (1.82 / 0.91),
+GM look-alike CSF 1.28% (0.09), WM−GM step 659 (577), GM−CSF 393 (494),
+WM Euler 1 (−29), GM+WM −5 (−122), holes 0 (49), > 5 mm 0.53% (0.40),
+thickness median 2.68 (2.68), p95 4.11 (4.08), spikes 0.034% (0.012).
+The method carries over; the pial side was the gap.
 
 ## Small deep nuclei (tried: LGN, ds001168 sub-01)
 
