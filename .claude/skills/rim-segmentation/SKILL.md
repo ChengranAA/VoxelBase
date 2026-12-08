@@ -71,7 +71,8 @@ a new name → QC that file → `--crop` the largest clusters and look.
 6. **Look.** `--crop I J K out.png [--half 36] [--show-fused]`: axial |
    coronal | sagittal through a voxel, ×4; yellow GM/WM, cyan GM/CSF, red
    WM/CSF; GM tinted green, WM blue. Check the largest clusters of each
-   problem the report lists, and the midline.
+   problem the report lists, and the midline. In noisy places add
+   `--smooth 1`; `--hist` gives a box's values per label.
 
 ## Tools in the app, as ctl uses them
 
@@ -106,4 +107,13 @@ a new name → QC that file → `--crop` the largest clusters and look.
 - **INV2 can add GM, never remove tissue:** in low-B1 temporal lobe a low
   INV2 cut erased whole gyri (from the first rim).
 - **B1 dropout (inferior temporal at 7T):** UNI, INV1, INV2 and the T1 map
-  all lose GM/WM contrast; mark it 1 and say so.
+  all lose GM/WM contrast; mark it 1 and say so. Tried on ds001168 sub-01
+  (right inferior temporal, k ≈ 115–140): smoothed 1 mm (`--smooth 1
+  --crop`), gyri show faintly, but `--hist` shows the UNI noise outside
+  the brain has the same values as the tissue (≈ 2000–2800) and INV2
+  falls to a third of the cortex above. Growing GM a voxel layer at a
+  time with local cuts on the smoothed image barely advanced, filled
+  sulcal dots instead and raised thick GM (6.15 → 6.31%): dropped.
+  Report the region; whoever analyses layers there should mask it.
+- **Plans need `tool brush` first:** after `open` the app's tool resets
+  and every `stroke` fails ("先选一支笔"). `write_paint` now writes it.

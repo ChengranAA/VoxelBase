@@ -19,6 +19,11 @@
 //! boundaries on T1: yellow GM/WM, cyan GM/CSF, red WM/CSF; GM is tinted
 //! green and WM blue.
 //!
+//! `--smooth S` blurs T1 (Gaussian, S mm) before anything else and
+//! `--write-t1 OUT` saves it: noisy places (B1 dropout) are easier to read
+//! smoothed. `--hist I0 I1 J0 J1 K0 K1` prints the image values of each
+//! label inside a box, to set a brush range for that part of the head.
+//!
 //! It only measures; it never changes the rim. The checks are the ones a
 //! layer-fMRI expert makes by eye, turned into numbers:
 //!
@@ -218,19 +223,76 @@ fn kmeans3(v: &mut [f32]) -> [f32; 3] {
     m
 }
 
+/// Separable Gaussian blur, sigma in voxels per axis, edges clamped.
+fn smooth(v: &mut [f32], n: [usize; 3], sigma: [f32; 3]) {
+    let stride = [1, n[0], n[0] * n[1]];
+    for ax in 0..3 {
+        let r = (3.0 * sigma[ax]).ceil() as i64;
+        let w: Vec<f32> = (-r..=r).map(|k| (-(k * k) as f32 / (2.0 * sigma[ax] * sigma[ax])).exp()).collect();
+        let tot: f32 = w.iter().sum();
+        let src = v.to_vec();
+        for i in 0..v.len() {
+            let c = (i / stride[ax] % n[ax]) as i64;
+            let mut acc = 0.0;
+            for (t, wk) in w.iter().enumerate() {
+                let p = (c + t as i64 - r).clamp(0, n[ax] as i64 - 1);
+                acc += wk * src[(i as i64 + (p - c) * stride[ax] as i64) as usize];
+            }
+            v[i] = acc / tot;
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let rim_path = args.get(1).expect("usage: rimqc RIM T1 [--list N]");
     let t1_path = args.get(2).expect("usage: rimqc RIM T1 [--list N]");
     let list: usize = args.iter().position(|a| a == "--list").and_then(|i| args.get(i + 1)).map_or(8, |s| s.parse().unwrap());
     let rim = vb_core::nifti::read_labels(rim_path).expect("read rim");
-    let t1 = vb_core::nifti::read_volume(t1_path).expect("read T1");
+    let mut t1 = vb_core::nifti::read_volume(t1_path).expect("read T1");
+    // Noisy regions (B1 dropout) keep their tissue contrast on average:
+    // `--smooth S` blurs the image (Gaussian, S mm) before anything else,
+    // `--write-t1 OUT` saves it to load in the app as the underlay.
+    if let Some(s) = args.iter().position(|a| a == "--smooth").and_then(|i| args.get(i + 1)) {
+        let sigma: f32 = s.parse().unwrap();
+        let sp = t1.spacing();
+        let n = [t1.dims.0[0] as usize, t1.dims.0[1] as usize, t1.dims.0[2] as usize];
+        smooth(&mut t1.data, n, [sigma / sp[0] as f32, sigma / sp[1] as f32, sigma / sp[2] as f32]);
+    }
+    if let Some(out) = args.iter().position(|a| a == "--write-t1").and_then(|i| args.get(i + 1)) {
+        vb_core::nifti::write_volume(out, &t1).expect("write T1");
+    }
     let dims = rim.dims.0;
     assert_eq!(dims, t1.dims.0, "rim and T1 must share the grid");
     let g = G { n: [dims[0] as usize, dims[1] as usize, dims[2] as usize] };
     let d: &[u16] = &rim.data;
     let img: &[f32] = &t1.data;
     let sp = rim.spacing();
+    if let Some(k) = args.iter().position(|a| a == "--hist") {
+        // Image values per label in a box (I0 I1 J0 J1 K0 K1, inclusive):
+        // what a brush range should be in that part of the head.
+        let b: Vec<usize> = (1..7).map(|o| args[k + o].parse().unwrap()).collect();
+        for l in [1u16, 2, 3] {
+            let mut v: Vec<f32> = Vec::new();
+            for z in b[4]..=b[5] {
+                for y in b[2]..=b[3] {
+                    for x in b[0]..=b[1] {
+                        let i = g.idx(x, y, z);
+                        if d[i] == l {
+                            v.push(img[i]);
+                        }
+                    }
+                }
+            }
+            if v.is_empty() {
+                continue;
+            }
+            v.sort_by(|a, b| a.total_cmp(b));
+            let q = |p: usize| v[(v.len() - 1) * p / 100];
+            println!("  label {l}: {} voxels, p5 {:.0} p25 {:.0} p50 {:.0} p75 {:.0} p95 {:.0}", v.len(), q(5), q(25), q(50), q(75), q(95));
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--crop") {
         let half: i64 = args.iter().position(|a| a == "--half").and_then(|i| args.get(i + 1)).map_or(24, |s| s.parse().unwrap());
         let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3).map(|i| img[i]).collect();
@@ -842,7 +904,7 @@ fn local_median(g: &G, d: &[u16], img: &[f32], l: u16) -> impl Fn(usize) -> f32 
 /// ctl lines that paint `mark` with `label`: one-voxel 3D brush, a
 /// stroke per run of marked voxels along x.
 fn write_paint(g: &G, mark: &[bool], aff: &vb_core::Affine, label: u16, out: &str) {
-    let mut text = format!("label set {label}\nbrush 3d\nbrush size 0.3\nbrush range off\nerase off\nprotect off\n");
+    let mut text = format!("tool brush\nlabel set {label}\nbrush 3d\nbrush size 0.3\nbrush range off\nerase off\nprotect off\n");
     let w = |x: usize, y: usize, z: usize| aff.apply([x as f64, y as f64, z as f64]);
     for z in 0..g.n[2] {
         for y in 0..g.n[1] {
