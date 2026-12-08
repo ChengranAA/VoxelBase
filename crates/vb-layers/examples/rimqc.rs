@@ -672,14 +672,55 @@ fn main() {
         // erosion of 2 voxels and does not reach the volume's edge) → 2, and
         // GM farther than 6 mm from the outer CSF (thalamus, basal ganglia)
         // → 2. Cerebellum and brainstem are left for the person to cut.
-        let inv2_path = args.iter().position(|a| a == "--inv2").map(|i| &args[i + 1]).expect("--init needs --inv2 INV2");
-        let inv2 = vb_core::nifti::read_volume(inv2_path).expect("read INV2").data;
-        assert_eq!(inv2.len(), d.len(), "INV2 must share the grid");
+        //
+        // Without `--inv2` (only UNI published): the head is where UNI is
+        // smooth. The background is zero or MP2RAGE noise, which jumps by a
+        // third of the range from voxel to voxel; tissue does not. The brain
+        // is then what lies within 15 mm of the WM core.
         let n = d.len();
         let vox = |mm: f64| (mm / sp[0]).round() as u8;
-        let mut s2: Vec<f32> = inv2.iter().step_by(7).copied().collect();
-        let m2 = kmeans3(&mut s2);
-        let head: Vec<bool> = inv2.iter().map(|&v| v > (m2[0] + m2[1]) / 2.0).collect();
+        let inv2: Option<Vec<f32>> = args.iter().position(|a| a == "--inv2").map(|i| {
+            let v = vb_core::nifti::read_volume(&args[i + 1]).expect("read INV2").data;
+            assert_eq!(v.len(), d.len(), "INV2 must share the grid");
+            v
+        });
+        let (head, head_cut): (Vec<bool>, f32) = match &inv2 {
+            Some(inv2) => {
+                let mut s2: Vec<f32> = inv2.iter().step_by(7).copied().collect();
+                let m2 = kmeans3(&mut s2);
+                let cut = (m2[0] + m2[1]) / 2.0;
+                (inv2.iter().map(|&v| v > cut).collect(), cut)
+            }
+            None => {
+                // the jumps of the image as read, before any `--smooth`
+                let raw = vb_core::nifti::read_volume(t1_path).expect("read T1").data;
+                let img = &raw[..];
+                // Noise has no spatial correlation: its step to the next
+                // voxel is as large as its step two voxels on. Tissue,
+                // edges included, changes less over one voxel than over
+                // two. The ratio of the two, averaged 2 voxels wide, is ~1
+                // in noise and well below in the head.
+                let mut d1 = vec![0f32; n];
+                let mut d2 = vec![0f32; n];
+                for i in 0..n {
+                    for &o in &[(1, 0, 0), (0, 1, 0), (0, 0, 1)] {
+                        if let (Some(j), Some(k2)) = (g.nb(i, o), g.nb(i, (2 * o.0, 2 * o.1, 2 * o.2))) {
+                            d1[i] += (img[j] - img[i]).abs();
+                            d2[i] += (img[k2] - img[i]).abs();
+                        }
+                    }
+                }
+                smooth(&mut d1, g.n, [2.0, 2.0, 2.0]);
+                smooth(&mut d2, g.n, [2.0, 2.0, 2.0]);
+                let jump: Vec<f32> = (0..n).map(|i| if d2[i] > 0.0 { d1[i] / d2[i] } else { 1.0 }).collect();
+                let cut = std::env::var("RIMQC_JUMP").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.85);
+                let mut js: Vec<f32> = (0..n).step_by(5).filter(|&i| img[i] > 0.0).map(|i| jump[i]).collect();
+                js.sort_by(|a, b| a.total_cmp(b));
+                let pq = |q: usize| js[(js.len() - 1) * q / 100];
+                println!("  step ratio: p5 {:.2} p25 {:.2} p50 {:.2} p75 {:.2} p95 {:.2}", pq(5), pq(25), pq(50), pq(75), pq(95));
+                (( 0..n).map(|i| img[i] > 0.0 && jump[i] < cut).collect(), cut)
+            }
+        };
         let mut s: Vec<f32> = (0..n).filter(|&i| head[i]).step_by(3).map(|i| img[i]).collect();
         let m = kmeans3(&mut s);
         let (t_cg, t_gw) = ((m[0] + m[1]) / 2.0, (m[1] + m[2]) / 2.0);
@@ -719,15 +760,32 @@ fn main() {
             }
             out
         };
-        // The brain apart from the scalp: in INV2 the skull is dark, so an
-        // opening of 3 mm of the head leaves the brain (with its CSF) as the
-        // largest piece.
-        let rb = vox(3.0);
-        let hd = bfs_dist(&g, |i| !head[i], rb);
-        let core_h: Vec<bool> = (0..n).map(|i| hd[i] > rb).collect();
-        let brain_core = largest(&core_h);
-        let bd = bfs_dist(&g, |i| brain_core[i], rb);
-        let brain: Vec<bool> = (0..n).map(|i| head[i] && bd[i] <= rb).collect();
+        // `--flat MM`: B1 dims whole regions (the top of the head, the
+        // temporal lobes) below any global cut. Divide UNI by its slow WM
+        // level first: the WM above the cut, averaged MM wide (normalized
+        // convolution, so it reaches where no WM is found yet), twice.
+        let mut u: Vec<f32> = img.to_vec();
+        let (mut m, mut t_cg, mut t_gw) = (m, t_cg, t_gw);
+        if let Some(fl) = args.iter().position(|a| a == "--flat").map(|t| args[t + 1].parse::<f32>().unwrap()) {
+            let level = m[2];
+            let sg = [fl / sp[0] as f32, fl / sp[1] as f32, fl / sp[2] as f32];
+            for _ in 0..2 {
+                let mut num: Vec<f32> = (0..n).map(|i| if head[i] && u[i] > t_gw { img[i] } else { 0.0 }).collect();
+                let mut den: Vec<f32> = (0..n).map(|i| if head[i] && u[i] > t_gw { 1.0 } else { 0.0 }).collect();
+                smooth(&mut num, g.n, sg);
+                smooth(&mut den, g.n, sg);
+                for i in 0..n {
+                    if den[i] > 1e-3 && num[i] > 0.0 {
+                        u[i] = img[i] * level * den[i] / num[i];
+                    }
+                }
+                let mut s: Vec<f32> = (0..n).filter(|&i| head[i]).step_by(3).map(|i| u[i]).collect();
+                m = kmeans3(&mut s);
+                (t_cg, t_gw) = ((m[0] + m[1]) / 2.0, (m[1] + m[2]) / 2.0);
+            }
+            println!("  flattened ({fl} mm): UNI CSF {:.0} GM {:.0} WM {:.0}", m[0], m[1], m[2]);
+        }
+        let img = &u[..];
         let wm0: Vec<bool> = (0..n).map(|i| head[i] && img[i] > t_gw).collect();
         let r = vox(1.3);
         let out_d = bfs_dist(&g, |i| !wm0[i], r);
@@ -735,6 +793,33 @@ fn main() {
         let core = largest(&eroded);
         let back = bfs_dist(&g, |i| core[i], r);
         let mut wm: Vec<bool> = (0..n).map(|i| wm0[i] && back[i] <= r).collect();
+        // The brain apart from the scalp: in INV2 the skull is dark, so an
+        // opening of 3 mm of the head leaves the brain (with its CSF) as the
+        // largest piece. Without INV2, what lies within 15 mm of the WM.
+        let brain: Vec<bool> = if inv2.is_some() {
+            let rb = vox(3.0);
+            let hd = bfs_dist(&g, |i| !head[i], rb);
+            let core_h: Vec<bool> = (0..n).map(|i| hd[i] > rb).collect();
+            let brain_core = largest(&core_h);
+            let bd = bfs_dist(&g, |i| brain_core[i], rb);
+            (0..n).map(|i| head[i] && bd[i] <= rb).collect()
+        } else {
+            // In UNI the skull and CSF are dark: an opening of 2.5 mm of the
+            // tissue (above the CSF/GM cut) lets go of the scalp; the
+            // largest piece, dilated back and 2 mm more for the CSF, is the
+            // brain,
+            let rb = vox(2.5);
+            let td = bfs_dist(&g, |i| !(head[i] && img[i] > t_cg), rb);
+            let tcore: Vec<bool> = (0..n).map(|i| td[i] > rb).collect();
+            let big = largest(&tcore);
+            let r2 = rb + vox(2.0);
+            let bd = bfs_dist(&g, |i| big[i], r2);
+            // and within 15 mm of the WM core (bone marrow and scalp can
+            // stay joined to the cortex at high field)
+            let r3 = vox(15.0);
+            let wd = bfs_dist(&g, |i| wm[i], r3);
+            (0..n).map(|i| head[i] && bd[i] <= r2 && wd[i] <= r3).collect()
+        };
         // Hysteresis: B1 dims whole lobes (temporal at 7T) below the global
         // cut; grow the WM through voxels above a lower cut, 30% of the way
         // from GM to WM, joined to it (the skull keeps the scalp out).
@@ -761,7 +846,7 @@ fn main() {
                 continue;
             }
             for &o in &N6 {
-                if let Some(j) = g.nb(i, o).filter(|&j| dist[j] == u8::MAX && head[j] && img[j] > t_cg) {
+                if let Some(j) = g.nb(i, o).filter(|&j| dist[j] == u8::MAX && (if inv2.is_some() { head[j] } else { brain[j] }) && img[j] > t_cg) {
                     dist[j] = dist[i] + 1;
                     q.push_back(j);
                 }
@@ -773,7 +858,7 @@ fn main() {
         // non-GM and more than 15 mm inside the brain's closed outline (a
         // closing of 12 voxels) is the core of a nucleus: it and the GM
         // within 5 mm of it along GM → 2. Seeds stay > 5 mm off the midline
-        // (assumes the grid's first axis is left–right).
+        // (left–right is the voxel axis that points most along scanner x).
         let h = 12u8;
         let brain = bfs_dist(&g, |i| lab[i] != 1, h);
         let shut = bfs_dist(&g, |i| brain[i] > h, h);
@@ -782,15 +867,17 @@ fn main() {
         // Nuclei come in pairs off the midline; GM thick on the midline is
         // the two hemispheres' medial cortex touching (cingulate, medial
         // frontal), not a nucleus.
+        let a = &rim.affine.0;
+        let lr = (0..3).max_by(|&p, &q| a[0][p].abs().total_cmp(&a[0][q].abs())).unwrap_or(0);
         let (mut sx, mut nb) = (0.0f64, 0.0f64);
         for (i, &l) in lab.iter().enumerate() {
             if l != 1 {
-                sx += g.xyz(i)[0] as f64;
+                sx += g.xyz(i)[lr] as f64;
                 nb += 1.0;
             }
         }
         let mid = sx / nb.max(1.0);
-        let off_mid = |i: usize| (g.xyz(i)[0] as f64 - mid).abs() * sp[0] > 5.0;
+        let off_mid = |i: usize| (g.xyz(i)[lr] as f64 - mid).abs() * sp[lr] > 5.0;
         let seed: Vec<bool> = (0..n).map(|i| lab[i] == 3 && thick[i] >= vox(3.0) && inside[i] >= vox(15.0) && off_mid(i)).collect();
         let r = vox(5.0);
         let mut dist = vec![u8::MAX; n];
@@ -812,7 +899,7 @@ fn main() {
             }
         }
         let ml = |l: u16| lab.iter().filter(|&&v| v == l).count() as f64 * sp[0] * sp[1] * sp[2] / 1000.0;
-        println!("  INV2 head cut {:.0}; UNI CSF {:.0} GM {:.0} WM {:.0}; deep GM {nd} voxels", (m2[0] + m2[1]) / 2.0, m[0], m[1], m[2]);
+        println!("  head cut {head_cut:.0} ({}); left–right axis {lr}; UNI CSF {:.0} GM {:.0} WM {:.0}; deep GM {nd} voxels", if inv2.is_some() { "INV2" } else { "UNI step ratio" }, m[0], m[1], m[2]);
         println!("  WM {:.0} mL, GM {:.0} mL", ml(2), ml(3));
         let mut out = rim.clone();
         out.data = lab;
