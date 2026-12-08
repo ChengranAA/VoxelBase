@@ -192,3 +192,19 @@ a new name → QC that file → `--crop` the largest clusters and look.
   the result to move before believing any run.
 - **Plans need `tool brush` first:** after `open` the app's tool resets
   and every `stroke` fails ("先选一支笔"). `write_paint` now writes it.
+
+## Small deep nuclei (tried: LGN, ds001168 sub-01)
+
+Not reliably possible from 0.7 mm MP2RAGE alone. Found the right LGN by
+anatomy (follow the optic tract from behind the chiasm, coronal, back
+around the cerebral peduncle; on sagittal slices ~ 20 mm off the midline
+it is the oval cap on the underside of the posterior thalamus, above the
+ambient cistern, with the posterior cerebral artery just below), but its
+UNI value (~3500) equals the white matter around it (myelinated optic
+fibres run through it), and INV2 there is dominated by the inferior
+receive/B1 fall-off. No border to draw: report the position, not a mask.
+LGN needs PD- or T2*-weighted images, higher resolution, or a
+probabilistic atlas registered to the subject. Viewing aids:
+`--plain --win LO HI` and `RIMQC_SCALE=8` for `--crop`; `montage` (ImageMagick)
+to put several slices in one image.
+

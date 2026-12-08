@@ -19,6 +19,10 @@
 //! boundaries on T1: yellow GM/WM, cyan GM/CSF, red WM/CSF; GM is tinted
 //! green and WM blue.
 //!
+//! `--plain` draws the image without labels, `--win LO HI` sets the
+//! display window (deep grey matter needs a narrow one) and the
+//! environment variable `RIMQC_SCALE` the zoom (default ×4).
+//!
 //! `--smooth S` blurs T1 (Gaussian, S mm) before anything else and
 //! `--write-t1 OUT` saves it: noisy places (B1 dropout) are easier to read
 //! smoothed. `--hist I0 I1 J0 J1 K0 K1` prints the image values of each
@@ -297,7 +301,12 @@ fn main() {
         let half: i64 = args.iter().position(|a| a == "--half").and_then(|i| args.get(i + 1)).map_or(24, |s| s.parse().unwrap());
         let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3).map(|i| img[i]).collect();
         sample.sort_by(|a, b| a.total_cmp(b));
-        let (lo, hi) = (0.0f32, sample[sample.len() * 99 / 100] * 1.1);
+        let (mut lo, mut hi) = (0.0f32, sample[sample.len() * 99 / 100] * 1.1);
+        // `--win LO HI`: a display window (deep grey matter needs a narrow one).
+        if let Some(t) = args.iter().position(|a| a == "--win") {
+            lo = args[t + 1].parse().unwrap();
+            hi = args[t + 2].parse().unwrap();
+        }
         let marks: Option<Vec<bool>> = if let Some(t) = args.iter().position(|a| a == "--show-topo") {
             let both = args.get(t + 1).is_some_and(|a| a == "23");
             let mask: Vec<bool> = (0..d.len()).map(|i| d[i] == 2 || (both && d[i] == 3)).collect();
@@ -309,7 +318,10 @@ fn main() {
         for (k, a) in args.iter().enumerate() {
             if a == "--crop" {
                 let p: Vec<i64> = (1..4).map(|o| args[k + o].parse().unwrap()).collect();
-                crop(&g, d, img, [p[0], p[1], p[2]], half, (lo, hi), &args[k + 4], marks.as_deref());
+                // `--plain`: the image alone, no labels drawn.
+                let none = vec![0u16; if args.iter().any(|a| a == "--plain") { d.len() } else { 0 }];
+                let shown = if none.is_empty() { d } else { &none[..] };
+                crop(&g, shown, img, [p[0], p[1], p[2]], half, (lo, hi), &args[k + 4], marks.as_deref());
             }
         }
         return;
@@ -763,7 +775,8 @@ fn main() {
 /// Three planes through `c` side by side, ×4, boundaries drawn on the edges.
 #[allow(clippy::too_many_arguments)]
 fn crop(g: &G, d: &[u16], img: &[f32], c: [i64; 3], half: i64, win: (f32, f32), out: &str, marks: Option<&[bool]>) {
-    const S: usize = 4;
+    #[allow(non_snake_case)]
+    let S: usize = std::env::var("RIMQC_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
     let side = (2 * half + 1) as usize;
     let (w, h) = (3 * side * S + 2 * 6, side * S);
     let mut px = vec![0u8; w * h * 3];
