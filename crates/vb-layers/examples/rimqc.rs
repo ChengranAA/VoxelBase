@@ -314,6 +314,121 @@ fn main() {
         }
         return;
     }
+    if let Some(k) = args.iter().position(|a| a == "--far") {
+        // Anatomy by thickness: cortex is at most ~4.5 mm thick, so every
+        // GM voxel lies within ~5 mm of WM along GM. GM farther than
+        // `--mm` (default 5) along GM is fused banks or not brain. Lists
+        // the clusters and writes OUT painting the far voxels CSF.
+        let mm = args.iter().position(|a| a == "--mm").and_then(|i| args.get(i + 1)).map_or(5.0, |s| s.parse::<f64>().unwrap());
+        let cap = (mm / sp[0]).round() as u16;
+        let mut dist = vec![u16::MAX; d.len()];
+        let mut q = VecDeque::new();
+        for i in 0..d.len() {
+            if d[i] == 2 {
+                dist[i] = 0;
+                q.push_back(i);
+            }
+        }
+        while let Some(i) = q.pop_front() {
+            for &o in &N6 {
+                if let Some(j) = g.nb(i, o).filter(|&j| d[j] == 3 && dist[j] == u16::MAX) {
+                    dist[j] = dist[i] + 1;
+                    q.push_back(j);
+                }
+            }
+        }
+        let mut far: Vec<bool> = (0..d.len()).map(|i| d[i] == 3 && dist[i] > cap).collect();
+        // `--deep I J K …`: far clusters through these voxels are nuclei
+        // (amygdala, hippocampus), not cortex: they go to 2 like the basal
+        // ganglia, in OUT.deep, instead of CSF.
+        let mut deep = vec![false; d.len()];
+        if let Some(t) = args.iter().position(|a| a == "--deep") {
+            let seeds: Vec<usize> = args[t + 1..].iter().map_while(|a| a.parse::<usize>().ok()).collect::<Vec<_>>().chunks(3).map(|c| g.idx(c[0], c[1], c[2])).collect();
+            for s0 in seeds {
+                if !far[s0] {
+                    println!("  --deep {:?} is not in a far cluster", g.xyz(s0));
+                    continue;
+                }
+                let mut st = vec![s0];
+                deep[s0] = true;
+                while let Some(i) = st.pop() {
+                    for o in (0..27).filter(|&s| s != 13).map(|s| ((s % 3) as i64 - 1, (s / 3 % 3) as i64 - 1, (s / 9) as i64 - 1)) {
+                        if let Some(j) = g.nb(i, o).filter(|&j| far[j] && !deep[j]) {
+                            deep[j] = true;
+                            st.push(j);
+                        }
+                    }
+                }
+            }
+            for i in 0..d.len() {
+                if deep[i] {
+                    far[i] = false;
+                }
+            }
+            println!("  deep (→ 2): {} voxels", deep.iter().filter(|&&b| b).count());
+            write_paint(&g, &deep, &rim.affine, 2, &format!("{}.deep", args[k + 1]));
+        }
+        let cl = clusters(&g, &far);
+        let n = far.iter().filter(|&&b| b).count();
+        let shown: Vec<String> = cl.iter().take(10).map(|(n, p)| format!("{n}@{} {} {}", p[0], p[1], p[2])).collect();
+        println!("  GM farther than {mm} mm from WM along GM: {n} voxels in {} clusters: {}", cl.len(), shown.join(", "));
+        write_paint(&g, &far, &rim.affine, 1, &args[k + 1]);
+        return;
+    }
+    if let Some(k) = args.iter().position(|a| a == "--ridge") {
+        // Anatomy by shape. Vessels are bright tubes and dura / sinuses
+        // bright sheets, each with dark CSF on both sides: the Hessian of
+        // the smoothed image has one (sheet) or two (tube) strongly
+        // negative eigenvalues there. Cortex is not a ridge (dark CSF on
+        // one side, bright WM on the other). So GM-bright voxels on the
+        // pial side split into ridges (vessel, dura: CSF is right) and
+        // flat (missed cortex). Writes OUT (GM on a ridge, not touching
+        // WM → 1) and OUT.gm (flat GM-bright CSF touching GM → 3).
+        let mut f = img.to_vec();
+        let sg = args.iter().position(|a| a == "--sigma").and_then(|i| args.get(i + 1)).map_or(0.7, |s| s.parse().unwrap());
+        smooth(&mut f, g.n, [sg / sp[0] as f32, sg / sp[1] as f32, sg / sp[2] as f32]);
+        let lam = |i: usize| -> Option<[f32; 3]> { hessian_eig(&g, &f, i) };
+        let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3).map(|i| img[i]).collect();
+        let m = kmeans3(&mut sample);
+        let cut_cg = 0.5 * (m[0] + m[1]);
+        let near = |i: usize, l: u16| N6.iter().any(|&o| g.nb(i, o).is_some_and(|j| d[j] == l));
+        // ridge strength threshold: the 95th percentile over interior GM
+        let mut gmr: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 3 && N6.iter().all(|&o| g.nb(i, o).is_some_and(|j| d[j] == 3))).step_by(7).filter_map(|i| lam(i).map(|l| -l[2])).collect();
+        gmr.sort_by(|a, b| a.total_cmp(b));
+        let t = gmr[gmr.len() * 95 / 100];
+        let ridge = |i: usize| lam(i).is_some_and(|l| -l[2] > t);
+        let tube = |i: usize| lam(i).is_some_and(|l| -l[2] > t && -l[1] > 0.5 * -l[2]);
+        let csf_bright: Vec<usize> = (0..d.len()).filter(|&i| d[i] == 1 && near(i, 3) && img[i] >= cut_cg).collect();
+        let (mut cr, mut ct) = (0, 0);
+        let mut flat = vec![false; d.len()];
+        for &i in &csf_bright {
+            if ridge(i) {
+                cr += 1;
+                if tube(i) {
+                    ct += 1;
+                }
+            } else {
+                flat[i] = true;
+            }
+        }
+        // Brighter than halfway to the local WM: no cortex is that bright,
+        // a thin gyral crown (also a ridge between two CSF) is not.
+        let gw = local_gw(&g, d, img, (m[1], m[2]));
+        let gm_ridge: Vec<bool> = (0..d.len()).map(|i| d[i] == 3 && near(i, 1) && !near(i, 2) && img[i] >= gw(i).0 && ridge(i)).collect();
+        let n = |v: &[bool]| v.iter().filter(|&&b| b).count();
+        println!("  ridge threshold −λ3 > {t:.0} (95th percentile in GM)");
+        println!("  CSF next to GM, GM-bright: {}; on a ridge {} ({} tubes: vessels; the rest sheets: dura, sinus); flat {}", csf_bright.len(), cr, ct, n(&flat));
+        println!("  GM on the pial side on a bright ridge, not touching WM: {}", n(&gm_ridge));
+        let cl = clusters(&g, &flat);
+        let shown: Vec<String> = cl.iter().take(6).map(|(n, p)| format!("{n}@{} {} {}", p[0], p[1], p[2])).collect();
+        println!("  flat GM-bright CSF clusters: {}", shown.join(", "));
+        let cl = clusters(&g, &gm_ridge);
+        let shown: Vec<String> = cl.iter().take(6).map(|(n, p)| format!("{n}@{} {} {}", p[0], p[1], p[2])).collect();
+        println!("  GM-on-ridge clusters: {}", shown.join(", "));
+        write_paint(&g, &gm_ridge, &rim.affine, 1, &args[k + 1]);
+        write_paint(&g, &flat, &rim.affine, 3, &format!("{}.gm", args[k + 1]));
+        return;
+    }
     if let Some(k) = args.iter().position(|a| a == "--mrf") {
         // Not a person's method: every boundary voxel at once, from two
         // contrasts, keeping the topology. `--mrf OUT.nii.gz --inv2 INV2
@@ -1108,6 +1223,51 @@ fn topo_cut(g: &G, mask: &[bool], prio: &[f32], six: bool) -> Vec<bool> {
         push(i, &mut heap, &mut queued, &fg);
     }
     (0..mask.len()).map(|i| mask[i] && !fg[i]).collect()
+}
+
+/// Eigenvalues (ascending: λ3 most negative last… sorted by value
+/// descending, so [0] ≥ [1] ≥ [2]) of the Hessian of `f` at `i` by central
+/// differences; None at the volume's edge.
+fn hessian_eig(g: &G, f: &[f32], i: usize) -> Option<[f32; 3]> {
+    let [x, y, z] = g.xyz(i);
+    if x == 0 || y == 0 || z == 0 || x + 1 >= g.n[0] || y + 1 >= g.n[1] || z + 1 >= g.n[2] {
+        return None;
+    }
+    let s = [1usize, g.n[0], g.n[0] * g.n[1]];
+    let v = |o: [i64; 3]| f[(i as i64 + o[0] * s[0] as i64 + o[1] * s[1] as i64 + o[2] * s[2] as i64) as usize] as f64;
+    let c = v([0, 0, 0]);
+    let mut h = [[0f64; 3]; 3];
+    for a in 0..3 {
+        let mut e = [0i64; 3];
+        e[a] = 1;
+        h[a][a] = v(e) - 2.0 * c + v([-e[0], -e[1], -e[2]]);
+        for b in a + 1..3 {
+            let mut p = [0i64; 3];
+            p[a] = 1;
+            p[b] = 1;
+            let mut q = [0i64; 3];
+            q[a] = 1;
+            q[b] = -1;
+            let x = 0.25 * (v(p) - v(q) - v([-q[0], -q[1], -q[2]]) + v([-p[0], -p[1], -p[2]]));
+            h[a][b] = x;
+            h[b][a] = x;
+        }
+    }
+    // closed form for a symmetric 3×3
+    let p1 = h[0][1] * h[0][1] + h[0][2] * h[0][2] + h[1][2] * h[1][2];
+    let q = (h[0][0] + h[1][1] + h[2][2]) / 3.0;
+    let p2 = (h[0][0] - q).powi(2) + (h[1][1] - q).powi(2) + (h[2][2] - q).powi(2) + 2.0 * p1;
+    let p = (p2 / 6.0).sqrt();
+    if p < 1e-12 {
+        return Some([q as f32; 3]);
+    }
+    let b: Vec<Vec<f64>> = (0..3).map(|r| (0..3).map(|c| (h[r][c] - if r == c { q } else { 0.0 }) / p).collect()).collect();
+    let det = b[0][0] * (b[1][1] * b[2][2] - b[1][2] * b[2][1]) - b[0][1] * (b[1][0] * b[2][2] - b[1][2] * b[2][0]) + b[0][2] * (b[1][0] * b[2][1] - b[1][1] * b[2][0]);
+    let phi = (det / 2.0).clamp(-1.0, 1.0).acos() / 3.0;
+    let e1 = q + 2.0 * p * phi.cos();
+    let e3 = q + 2.0 * p * (phi + 2.0 * std::f64::consts::PI / 3.0).cos();
+    let e2 = 3.0 * q - e1 - e3;
+    Some([e1 as f32, e2 as f32, e3 as f32])
 }
 
 /// 6-neighbour distance (in voxels, capped at `cap`) to the voxels `from`.

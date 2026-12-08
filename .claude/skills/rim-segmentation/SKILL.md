@@ -111,7 +111,30 @@ a new name → QC that file → `--crop` the largest clusters and look.
    the border on UNI), so the gain is INV2's, and it shows on UNI's own
    step. Not on the CSF side: the CSF class (two voxels out from GM)
    holds dura and vessels, and the GM−CSF step fell 532 → 485.
-8. **Look.** `--crop I J K out.png [--half 36] [--show-fused]`: axial |
+8. **Anatomy by shape: vessels and dura.** `--ridge plan.ctl`: Hessian
+   eigenvalues of UNI smoothed 0.7 mm. Vessels are bright tubes, dura,
+   falx and sinuses bright sheets, each with dark CSF on both sides
+   (−λ3 above the 95th percentile of interior GM). GM on the pial side,
+   on a ridge, brighter than halfway to the local WM and not touching WM
+   → CSF (`plan.ctl`; 10 418 voxels on sub-01: the falx at the posterior
+   midline, vessels lying in sulci). Run with `PLANS_EXTRA=/dev/null` so
+   `plan.ctl.gm` (flat GM-bright CSF: possible missed cortex, but also
+   sulcal partial volume) is not painted. Then islands 3 (it frees GM
+   strips of dura and tentorium), spikes.
+9. **Anatomy by thickness.** `--far plan.ctl [--mm 5] [--deep I J K …]`:
+   cortex is ≤ ~4.5 mm thick, so GM farther than 5 mm from WM along GM is
+   not cortex: the seam of fused banks or hemispheres, sinus in the
+   fissure, GM in the Sylvian cistern, extracranial strips → CSF. Look at
+   the largest clusters first; the medial temporal ones (amygdala,
+   hippocampus, both sides) are nuclei, not six-layer cortex: name them
+   with `--deep` (→ 2 in `plan.ctl.deep`). Then islands 3, topology 23,
+   islands 3, spikes, topology 2, islands 2. On sub-01: > 5 mm 4.5 →
+   0.4%, thickness p95 4.8 → 4.1 mm, holes 110 → 49. Islands 2 then
+   turned the deep nuclei (cut off from the WM) into 1: both exclude them
+   from layering.
+   Do not judge steps 8–9 by the GM−CSF step: vessels made CSF are
+   bright, so the step falls (536 → 494) while the labels get righter.
+10. **Look.** `--crop I J K out.png [--half 36] [--show-fused]`: axial |
    coronal | sagittal through a voxel, ×4; yellow GM/WM, cyan GM/CSF, red
    WM/CSF; GM tinted green, WM blue. Check the largest clusters of each
    problem the report lists, and the midline. In noisy places add
