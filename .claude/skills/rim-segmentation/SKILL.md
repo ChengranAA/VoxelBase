@@ -51,14 +51,29 @@ Two ways to apply a plan; they give the same voxels:
 ## Starting point
 
 If there is no rim: `rimqc T1 T1 --init rim-s0.nii.gz --inv2 INV2`. INV2
-above its noise is the head; three UNI classes in it give the CSF/GM and
-GM/WM cuts; WM is the largest bright piece after a 2-voxel opening (lets
-go of scalp fat and most of the cerebellum); GM is tissue within 4.5 mm
-of WM through tissue; GM thicker than 3 mm from any non-GM and more than
-15 mm inside the brain's closing, plus GM within 5 mm of it along GM, is
-deep GM → 2. Not handled, so check them: brainstem GM, bits of
-cerebellum, and B1 dropout (one global cut misses tissue there, typically
-the anterior and inferior temporal lobe at 7T).
+above its noise is the head; an opening of 3 mm of it leaves the brain
+apart from the scalp (the skull is dark in INV2). Three UNI classes give
+the cuts. WM is the largest bright piece after a 2-voxel opening, grown
+(hysteresis) through brain voxels above a lower cut, 30% of the way from
+GM to WM: B1 dims whole lobes (temporal at 7T) below one global cut, and
+without the growth they go missing. GM is tissue within 4.5 mm of WM
+through tissue. Deep GM → 2: GM more than 3 mm from any non-GM, more
+than 15 mm inside the brain's closing and more than 5 mm off the midline
+(nuclei come in pairs; thick GM on the midline is the medial cortex of
+both hemispheres touching), plus GM within 5 mm of it along GM.
+
+Then by eye and anatomy (see "When computation cannot decide"), with
+`--box OUT FROM TO I0 I1 J0 J1 K0 K1` (a lasso on the file):
+- brainstem GM → 2: a box around midbrain, pons and medulla, placed on a
+  midline sagittal and a coronal slice;
+- cerebellum → 1: it touches the occipital and temporal lobes across a
+  tentorium thinner than the voxels, so no connectivity rule separates it
+  (`--flood … --wall … --core R` leaked into the cerebrum every time).
+  Follow the tentorium's tent shape, high over the vermis and low at the
+  sides, with a few boxes read off coronal slices; keep the inferior
+  temporal lobe, which lies lateral to the cerebellum and as low.
+Check every box on slices in all three planes; a straight edge left in
+cortex is a box placed wrong.
 
 Most of the remaining error of a finished rim comes from the start, not
 from the steps below: look at the whole brain in three planes before

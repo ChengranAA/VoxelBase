@@ -509,6 +509,76 @@ fn main() {
         write_paint(&g, &flat, &rim.affine, 3, &format!("{}.gm", args[k + 1]));
         return;
     }
+    if let Some(k) = args.iter().position(|a| a == "--flood") {
+        // `--flood OUT TO I J K [--wall I0 I1 J0 J1 K0 K1]`: the tissue (2
+        // and 3) joined to the seed, not entering the wall box → TO. For a
+        // part joined to the rest only through a known place (the
+        // cerebellum through the brainstem: wall = the brainstem).
+        let v: Vec<usize> = (2..6).map(|o| args[k + o].parse().unwrap()).collect();
+        let wall: Option<Vec<usize>> = args.iter().position(|a| a == "--wall").map(|w| (1..7).map(|o| args[w + o].parse().unwrap()).collect());
+        let in_wall = |i: usize| {
+            let p = g.xyz(i);
+            wall.as_ref().is_some_and(|w| p[0] >= w[0] && p[0] <= w[1] && p[1] >= w[2] && p[1] <= w[3] && p[2] >= w[4] && p[2] <= w[5])
+        };
+        // `--core R`: flood only tissue more than R voxels from CSF (thin
+        // contacts across a membrane break), then grow back R voxels.
+        let r: u8 = args.iter().position(|a| a == "--core").map_or(0, |c| args[c + 1].parse().unwrap());
+        let td = bfs_dist(&g, |i| d[i] < 2, r + 1);
+        let s0 = g.idx(v[1], v[2], v[3]);
+        let mut seen = vec![false; d.len()];
+        let mut q = vec![s0];
+        seen[s0] = true;
+        while let Some(i) = q.pop() {
+            for &o in &N6 {
+                if let Some(j) = g.nb(i, o).filter(|&j| !seen[j] && (d[j] == 2 || d[j] == 3) && td[j] > r && !in_wall(j)) {
+                    seen[j] = true;
+                    q.push(j);
+                }
+            }
+        }
+        if r > 0 {
+            let back = bfs_dist(&g, |i| seen[i], r);
+            for i in 0..d.len() {
+                if back[i] <= r && (d[i] == 2 || d[i] == 3) && !in_wall(i) {
+                    seen[i] = true;
+                }
+            }
+        }
+        let mut out = rim.clone();
+        let mut c = 0usize;
+        for i in 0..d.len() {
+            if seen[i] && d[i] >= 2 {
+                out.data[i] = v[0] as u16;
+                c += 1;
+            }
+        }
+        println!("  flood → {}: {c} voxels, {:.0} mL", v[0], c as f64 * sp[0] * sp[1] * sp[2] / 1000.0);
+        vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
+        return;
+    }
+    if let Some(k) = args.iter().position(|a| a == "--box") {
+        // `--box OUT FROM TO I0 I1 J0 J1 K0 K1`: what a lasso does by hand,
+        // on the file: inside the voxel box, label FROM → TO. For regions an
+        // expert places by eye and anatomy (brainstem, a dropout region).
+        let a: Vec<usize> = (2..10).map(|o| args[k + o].parse().unwrap()).collect();
+        let (from, to) = (a[0] as u16, a[1] as u16);
+        let mut out = rim.clone();
+        let mut c = 0;
+        for z in a[6]..=a[7].min(g.n[2] - 1) {
+            for y in a[4]..=a[5].min(g.n[1] - 1) {
+                for x in a[2]..=a[3].min(g.n[0] - 1) {
+                    let i = g.idx(x, y, z);
+                    if out.data[i] == from {
+                        out.data[i] = to;
+                        c += 1;
+                    }
+                }
+            }
+        }
+        println!("  {from} → {to}: {c} voxels");
+        vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
+        return;
+    }
     if let Some(k) = args.iter().position(|a| a == "--compare") {
         // `--compare MASK… `: hand-drawn region masks on the same grid
         // (CEREBRUM-7T: 1 GM, 3 WM). For each, what the rim says on the
@@ -600,18 +670,50 @@ fn main() {
                 sizes.push(q);
             }
             let mut out = vec![false; n];
+            if std::env::var("RIMQC_DEBUG").is_ok() {
+                let mut by: Vec<&Vec<usize>> = sizes.iter().collect();
+                by.sort_by_key(|q| std::cmp::Reverse(q.len()));
+                for q in by.iter().take(8) {
+                    println!("    piece {} at {:?}", q.len(), g.xyz(q[q.len() / 2]));
+                }
+            }
             if let Some(big) = sizes.iter().max_by_key(|q| q.len()) {
                 big.iter().for_each(|&i| out[i] = true);
             }
             out
         };
+        // The brain apart from the scalp: in INV2 the skull is dark, so an
+        // opening of 3 mm of the head leaves the brain (with its CSF) as the
+        // largest piece.
+        let rb = vox(3.0);
+        let hd = bfs_dist(&g, |i| !head[i], rb);
+        let core_h: Vec<bool> = (0..n).map(|i| hd[i] > rb).collect();
+        let brain_core = largest(&core_h);
+        let bd = bfs_dist(&g, |i| brain_core[i], rb);
+        let brain: Vec<bool> = (0..n).map(|i| head[i] && bd[i] <= rb).collect();
         let wm0: Vec<bool> = (0..n).map(|i| head[i] && img[i] > t_gw).collect();
         let r = vox(1.3);
         let out_d = bfs_dist(&g, |i| !wm0[i], r);
         let eroded: Vec<bool> = (0..n).map(|i| out_d[i] > r).collect();
         let core = largest(&eroded);
         let back = bfs_dist(&g, |i| core[i], r);
-        let wm: Vec<bool> = (0..n).map(|i| wm0[i] && back[i] <= r).collect();
+        let mut wm: Vec<bool> = (0..n).map(|i| wm0[i] && back[i] <= r).collect();
+        // Hysteresis: B1 dims whole lobes (temporal at 7T) below the global
+        // cut; grow the WM through voxels above a lower cut, 30% of the way
+        // from GM to WM, joined to it (the skull keeps the scalp out).
+        let low = m[1] + 0.3 * (m[2] - m[1]);
+        let mut q: Vec<usize> = (0..n).filter(|&i| wm[i]).collect();
+        let before = q.len();
+        while let Some(i) = q.pop() {
+            for &o in &N6 {
+                if let Some(j) = g.nb(i, o).filter(|&j| !wm[j] && brain[j] && img[j] > low) {
+                    wm[j] = true;
+                    q.push(j);
+                }
+            }
+        }
+        let grown = wm.iter().filter(|&&b| b).count() - before;
+        println!("  WM grown below the cut ({low:.0}): {grown} voxels");
         // GM: tissue reached from WM through tissue.
         let cap = vox(4.5);
         let mut dist = vec![u8::MAX; n];
@@ -633,13 +735,26 @@ fn main() {
         // cortex is at most ~4.5 mm thick. GM more than 3 mm from any
         // non-GM and more than 15 mm inside the brain's closed outline (a
         // closing of 12 voxels) is the core of a nucleus: it and the GM
-        // within 5 mm of it along GM → 2.
+        // within 5 mm of it along GM → 2. Seeds stay > 5 mm off the midline
+        // (assumes the grid's first axis is left–right).
         let h = 12u8;
         let brain = bfs_dist(&g, |i| lab[i] != 1, h);
         let shut = bfs_dist(&g, |i| brain[i] > h, h);
         let inside = bfs_dist(&g, |i| shut[i] <= h, vox(15.0));
         let thick = bfs_dist(&g, |i| lab[i] != 3, vox(3.0));
-        let seed: Vec<bool> = (0..n).map(|i| lab[i] == 3 && thick[i] >= vox(3.0) && inside[i] >= vox(15.0)).collect();
+        // Nuclei come in pairs off the midline; GM thick on the midline is
+        // the two hemispheres' medial cortex touching (cingulate, medial
+        // frontal), not a nucleus.
+        let (mut sx, mut nb) = (0.0f64, 0.0f64);
+        for (i, &l) in lab.iter().enumerate() {
+            if l != 1 {
+                sx += g.xyz(i)[0] as f64;
+                nb += 1.0;
+            }
+        }
+        let mid = sx / nb.max(1.0);
+        let off_mid = |i: usize| (g.xyz(i)[0] as f64 - mid).abs() * sp[0] > 5.0;
+        let seed: Vec<bool> = (0..n).map(|i| lab[i] == 3 && thick[i] >= vox(3.0) && inside[i] >= vox(15.0) && off_mid(i)).collect();
         let r = vox(5.0);
         let mut dist = vec![u8::MAX; n];
         let mut q: std::collections::VecDeque<usize> = (0..n).filter(|&i| seed[i]).collect();

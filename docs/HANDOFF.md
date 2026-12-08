@@ -2155,15 +2155,13 @@ ds001168 sub-01 的 rim（`derivatives/voxelbase/sub-01/ses-1/anat/rim.nii.gz`�
 - 要分 LGN 需要 PD/T2* 像、更高分辨率，或者配准到被试的概率图谱（要下载，需用户同意）。
 - 用户要“最佳估计”（2026-12-08）：`derivatives/.../lgn-estimate.nii.gz`，标签 4 “LGN-R estimate” 134.8 mm³（中心体素 96 153 169）、5 “LGN-L estimate” 125.9 mm³（143 152 173）。在 app 里用 3D 笔（半径 2.5 mm、强度范围 2000–4300）沿前后方向画的胶囊形，位置按解剖定，边界不是图像上看出来的。左侧第一次中心落在环池上只画进 76 mm³，撤销后上移 2 体素重画。离中线（i≈120）各约 16–17 mm，比文献 MNI 的 ~22 mm 偏内，没核实。rimqc `--crop` 加了 `--show-other`（标签 > 3 画成品红）。
 
-### 7.106 换一个被试验证 WM/GM 思路：ds003642 sub-025（2026-12-08，用户：“现在还是wmgm 你可以下载 ds001168 的另一个 session来验证你之前的思路”；之后“不允许使用的外部工具”“重找一个有inv2的”）
+### 7.106 换一个被试验证 WM/GM 思路：ds003642 sub-045（2026-12-08，用户：“现在还是wmgm 你可以下载 ds001168 的另一个 session来验证你之前的思路”；之后“不允许使用的外部工具”“重找一个有inv2的”“你不能在我们尝试期间查看已有的mask”“所以我们删掉刚刚那个，换一个新被试，来走一遍流程”）
 
-- 先在 ds001168 sub-02 上用 FreeSurfer SynthSeg 做了起点，用户不允许用外部工具：sub-02 的结果和 rimqc `--from-synthseg` 都删了，记成规矩（只用我们自己的代码）。ds001168 只有 sub-01 有 INV1/INV2，sub-02…22 只有 UNI 和 T1map。
-- 换成 OpenNeuro ds003642（CEREBRUM-7T，格拉斯哥，CC0，用户同意下载）：sub-025 ses-003 的 T1w（UNI）、INV1、INV2（0.63 mm，256×352×224），以及作者手画的 8 个区域掩模（EVC、HVC、MCX、EAC、CER、HIP、BST、BGA；1 = GM、3 = WM，只画在少数层上）。放在 `target/explore/ds003642/`。
-- 起点用我们自己的代码：rimqc `--init OUT --inv2 INV2`：INV2 高于噪声 = 头；头里 UNI 三类给 CSF/GM、GM/WM 两个切点；WM = 开运算 2 体素后最大的亮块（放掉头皮脂肪，小脑 WM 也因此大半不连进来）；GM = 从 WM 经组织 4.5 mm 内能到的；离任何非 GM 超过 3 mm 且在脑闭包里超过 15 mm 深的 GM 是核团的芯，它和沿 GM 5 mm 内的 GM → 2（尾状核、壳核、丘脑）。试过的坑：脑室当 CSF 大块找（这个年轻被试脑室只是窄缝，侵蚀后全连在一起）；核团沿“深处”无限长（闭包把大脑纵裂也封上，扣带回被吃掉）。脑干的 GM 和小脑的零星部分没处理（sub-01 是手画套索）。
-- 新的工作流（我自己改的，报备）：rimqc `--apply OUT PLAN…` 直接在文件上执行 `label set`/`stroke`/`merge`，在 sub-01 v7 上和 app 逐体素相同，所以 58 步用文件串起来跑，不再经 app 画。
-- 原流程（islands、fused、wm、spikes、topology、MRF 用 INV2、ridge、far，最大的厚块是延髓中线，用 `--deep` 给 2）原样能用：WM Euler −41，GM+WM −17，单体素洞 36，毛刺 0.008%，厚度中位 2.50、p95 3.91 mm，> 5 mm 0.29%，GM 267 mL、WM 330 mL（不含小脑）。WM−GM 台阶 291 → 312（这份 UNI 的 GM/WM 对比本来就小：GM 1750、WM 2565）。
-- 和手画掩模比（在它们画了的体素上；它们的 GM 把沟里的 CSF 也算成 GM，所以看 WM 和 GM+WM）：WM Dice EVC 82、MCX 83、EAC 75、HVC 59；GM+WM Dice 76 / 82 / 66 / 55。起点到最终 WM Dice 每个都升（EVC 78 → 82、MCX 76 → 83、EAC 72 → 75）。HVC 差是因为前颞叶 7T 掉信号，起点没够到（它们的 WM 有 20% 在我们这里是 CSF），和 sub-01 右颞下是同一类问题，更大。
-- 新加 rimqc `--pial`（GM/CSF 边，`--wm` 的对面）：贴 CSF 不贴 WM、比“CSF 到局部 GM 的四分之一”还暗的 GM → CSF，由暗到亮，只取 GM+WM 的简单点。CSF 水平用组织加 GM 两体素内 CSF 的 k-means（和报告一样；只用组织会把 GM 当最暗类）。sub-025 上找到 0 个，sub-01 v7 上 674 个。试过反过来长 GM（CSF 亮到 GM 四分之三 → GM）：这份 UNI 颅下的 CSF 是灰的，一路长到颅骨，删了。
-- `--compare MASK…` 打印每个掩模上的混淆和 Dice。
-- 文件：`target/explore/ds003642/derivatives/voxelbase/sub-025/ses-003/anat/`：`rim.nii.gz`（最终）、`rim-s0.nii.gz`（`--init` 起点）。
-- 没做：前颞叶掉信号区（需要局部切点的起点）、脑干和小脑的排除、HIP/CER/BST/BGA 掩模没比（不是皮层）。GM 本身没有可比的金标准（手画 GM 含沟）。
+- 规矩（用户定）：只用我们自己的代码，不用本机装的 FreeSurfer/SynthSeg 等；做分割期间不看数据自带的掩模，做完后只比一次，比的结果不回头改。ds001168 sub-02（SynthSeg 起点）和 ds003642 sub-025（中途看了掩模）的结果都删了。
+- 数据：OpenNeuro ds003642（CEREBRUM-7T，CC0），sub-045 ses-002 的 UNI、INV1、INV2（0.63 mm，网格斜 ~20°）。做完后才下载作者手画的 EVC、HVC、MCX、EAC 掩模（1 GM、3 WM；它们的 GM 把沟里的 CSF 也算进去）。
+- 起点 rimqc `--init`（见 skill）：头 → INV2 开运算 3 mm 的脑；WM 先取全局切点以上最大块，再滞后生长到 GM→WM 30% 处（第一次没有这一步，两侧颞叶整片丢了，B1 让颞叶 WM 低于全局切点；只限头不限脑时漏到 729 mL）；深部核团要离中线 5 mm 以上（否则扣带回/内侧额叶被当成核团）。
+- 用眼和解剖做的：脑干 GM → 2（`--box`），小脑 → 1（`--flood --wall --core` 从蚓部灌，三种深度都漏进大脑，小脑幕薄于体素；改成按冠状面读出的帐篷形分几块 `--box`，保住两侧颞下）。
+- 流程原样跑（islands、fused、wm、spikes、topology、MRF 用 INV2、ridge、far、pial；far 最大的几块是眶额、岛叶/屏状核、上中线两半球粘连，都不是核团）。最终 `derivatives/voxelbase/sub-045/ses-002/anat/rim.nii.gz`（起点 `rim-s0.nii.gz`）：GM 354 mL、WM 418 mL；GM/WM 边界像另一种组织 1.00% / 1.14%；厚度中位 2.50、p95 3.91 mm，> 5 mm 0.31%；毛刺 0.010%；WM Euler −137、GM+WM −163、单体素洞 595（剩下的拓扑切割都是 > 200 体素的大片，在脑干、深部核团一带；再跑一轮 fused 反而到 −264，所以停在这一版）。
+- 做完后比一次（`--compare`，起点 → 最终）：WM Dice EVC 88.9 → 89.7、MCX 85.0 → 87.0、EAC 84.5 → 84.3、HVC 56.3 → 55.6；GM+WM Dice 91.2 → 89.6、89.0 → 88.7、82.2 → 80.7、65.2 → 64.1（流程把沟里的 CSF 分出来，按它们“GM 含沟”的约定会降）。HVC 差：它们的 WM 有 37% 在我们这里是 GM，原因没查（按规矩不回头改这次）。
+- 新 rimqc 模式：`--init`、`--box`、`--flood`、`--compare`、`--pial`（只削不长）、`--apply`。新的工作流（我自己改的，报备）：整个流程在文件上串起来跑（`--apply` 与 app 逐体素相同），不经 app 画。
+- 没做：剩下的大拓扑柄（脑干/深部）、HVC 的差别、CER/HIP/BST/BGA 掩模没比。
