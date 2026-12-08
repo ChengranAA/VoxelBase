@@ -134,7 +134,12 @@ Each pass: plan from the current file → apply → new file → report →
    smoothed 0.5 mm, z-scored. Each label gets a Gaussian per 16³ block
    from confident voxels in the 48³ around (B1 taken out), one covariance
    pooled from GM and WM; ICM over voxels ≤ 3 from GM, a change only if it
-   is a simple point of WM and of GM+WM. Then islands 3, 2, spikes,
+   is a simple point of WM and of GM+WM, and not against UNI: a voxel
+   clearly on one side of the local UNI GM/WM cut (past 0.1 of the gap,
+   `--veto`, −1 turns it off) does not move to the other class. INV2
+   fades at the bottom of the brain (orbitofrontal, inferior temporal),
+   and without the veto the MRF thins WM there; a fade correction of
+   INV2 (`--bias MM`) did not help. Then islands 3, 2, spikes,
    topology, islands. It raises the WM−GM step; UNI alone changes
    nothing, so the gain is INV2's. Not on the CSF side (the CSF class
    holds dura and vessels). Without INV2, the T1 map can be the second

@@ -798,6 +798,35 @@ fn main() {
             *v = (v.max(0.0) + 1.0).ln();
         }
         smooth(&mut f2, g.n, sv);
+        // INV2 fades smoothly with the receive and B1 fields, steeply at
+        // the bottom of the brain, faster than the 48³ class windows follow:
+        // WM there looks like GM. Take out the fade first: the level of
+        // INV2 in deep WM (6-neighbour WM all round), averaged with a
+        // Gaussian of `--bias` mm (normalized convolution), is subtracted
+        // in log. Off by default (`--bias 10` to try): on ds003642 sub-045
+        // it changed nothing, the 48³ windows already follow the fade.
+        let bias_mm = opt("--bias", 0.0);
+        if bias_mm > 0.0 {
+            let deep: Vec<f32> = (0..d.len()).map(|i| (d[i] == 2 && N6.iter().all(|&o| g.nb(i, o).is_some_and(|j| d[j] == 2))) as u8 as f32).collect();
+            let mut num: Vec<f32> = (0..d.len()).map(|i| f2[i] * deep[i]).collect();
+            let mut den = deep.clone();
+            let bv = [bias_mm / sp[0] as f32, bias_mm / sp[1] as f32, bias_mm / sp[2] as f32];
+            smooth(&mut num, g.n, bv);
+            smooth(&mut den, g.n, bv);
+            let mut fallback = 0.0f64;
+            let mut c = 0.0f64;
+            for i in 0..d.len() {
+                if deep[i] > 0.0 {
+                    fallback += f2[i] as f64;
+                    c += 1.0;
+                }
+            }
+            let fallback = (fallback / c.max(1.0)) as f32;
+            for i in 0..d.len() {
+                let level = if den[i] > 1e-3 { num[i] / den[i] } else { fallback };
+                f2[i] -= level;
+            }
+        }
         if args.iter().any(|a| a == "--uni-only") {
             f2.iter_mut().for_each(|v| *v = 0.0);
             f2[0] = 1.0; // a non-zero spread so the z-score below is defined
@@ -811,7 +840,36 @@ fn main() {
                 *x = ((*x as f64 - m) / sd) as f32;
             }
         }
-        let lab = mrf(&g, d, &f1, &f2, opt("--beta", 1.0), opt("--iters", 10.0) as usize, args.iter().any(|a| a == "--only-gw"));
+        // UNI veto: UNI is the contrast the border is read on; INV2 only
+        // settles voxels UNI leaves open. A voxel clearly on one side of the
+        // local UNI GM/WM cut (past `--veto` of the gap, default 0.1) is not
+        // moved to the other class (`--veto -1` turns it off). Without it,
+        // at the bottom of the brain INV2 pulled voxels UNI puts two thirds
+        // of the way to WM into GM and thinned the thin WM cores.
+        let veto_at = opt("--veto", 0.1);
+        let side: Vec<i8> = if veto_at >= 0.0 {
+            let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3).map(|i| img[i]).collect();
+            let m = kmeans3(&mut sample);
+            let cut = local_gw(&g, d, img, (m[1], m[2]));
+            (0..d.len())
+                .map(|i| {
+                    if d[i] != 2 && d[i] != 3 {
+                        return 0;
+                    }
+                    let (c, gap) = cut(i);
+                    if img[i] > c + veto_at * gap {
+                        1
+                    } else if img[i] < c - veto_at * gap {
+                        -1
+                    } else {
+                        0
+                    }
+                })
+                .collect()
+        } else {
+            vec![0; d.len()]
+        };
+        let lab = mrf(&g, d, (&f1, &f2), opt("--beta", 1.0), opt("--iters", 10.0) as usize, args.iter().any(|a| a == "--only-gw"), &side);
         let mut out = rim.clone();
         out.data = lab;
         vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
@@ -1692,7 +1750,7 @@ fn bfs_dist(g: &G, from: impl Fn(usize) -> bool, cap: u8) -> Vec<u8> {
 /// energy: −log likelihood + `beta` per face neighbour of another label
 /// (+ a large cost for WM touching CSF), but only when the change is a
 /// simple point of WM and of GM+WM, so no handle or hole is ever made.
-fn mrf(g: &G, d: &[u16], f1: &[f32], f2: &[f32], beta: f32, iters: usize, only_gw: bool) -> Vec<u16> {
+fn mrf(g: &G, d: &[u16], (f1, f2): (&[f32], &[f32]), beta: f32, iters: usize, only_gw: bool, side: &[i8]) -> Vec<u16> {
     const B: usize = 16;
     let n = d.len();
     let near_gm = bfs_dist(g, |i| d[i] == 3, 6);
@@ -1822,6 +1880,10 @@ fn mrf(g: &G, d: &[u16], f1: &[f32], f2: &[f32], beta: f32, iters: usize, only_g
                 }
             }
             if best == cur {
+                continue;
+            }
+            // UNI says clearly WM (side 1) or clearly GM (−1): no move across.
+            if (side[i] == 1 && cur == 2 && best == 3) || (side[i] == -1 && cur == 3 && best == 2) {
                 continue;
             }
             // WM keeps its topology in both senses (26 and 6 connected),

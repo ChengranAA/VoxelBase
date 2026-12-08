@@ -2162,6 +2162,8 @@ ds001168 sub-01 的 rim（`derivatives/voxelbase/sub-01/ses-1/anat/rim.nii.gz`�
 - 起点 rimqc `--init`（见 skill）：头 → INV2 开运算 3 mm 的脑；WM 先取全局切点以上最大块，再滞后生长到 GM→WM 30% 处（第一次没有这一步，两侧颞叶整片丢了，B1 让颞叶 WM 低于全局切点；只限头不限脑时漏到 729 mL）；深部核团要离中线 5 mm 以上（否则扣带回/内侧额叶被当成核团）。
 - 用眼和解剖做的：脑干 GM → 2（`--box`），小脑 → 1（`--flood --wall --core` 从蚓部灌，三种深度都漏进大脑，小脑幕薄于体素；改成按冠状面读出的帐篷形分几块 `--box`，保住两侧颞下）。
 - 流程原样跑（islands、fused、wm、spikes、topology、MRF 用 INV2、ridge、far、pial；far 最大的几块是眶额、岛叶/屏状核、上中线两半球粘连，都不是核团）。最终 `derivatives/voxelbase/sub-045/ses-002/anat/rim.nii.gz`（起点 `rim-s0.nii.gz`）：GM 354 mL、WM 418 mL；GM/WM 边界像另一种组织 1.00% / 1.14%；厚度中位 2.50、p95 3.91 mm，> 5 mm 0.31%；毛刺 0.010%；WM Euler −137、GM+WM −163、单体素洞 595（剩下的拓扑切割都是 > 200 体素的大片，在脑干、深部核团一带；再跑一轮 fused 反而到 −264，所以停在这一版）。
-- 做完后比一次（`--compare`，起点 → 最终）：WM Dice EVC 88.9 → 89.7、MCX 85.0 → 87.0、EAC 84.5 → 84.3、HVC 56.3 → 55.6；GM+WM Dice 91.2 → 89.6、89.0 → 88.7、82.2 → 80.7、65.2 → 64.1（流程把沟里的 CSF 分出来，按它们“GM 含沟”的约定会降）。HVC 差：它们的 WM 有 37% 在我们这里是 GM，原因没查（按规矩不回头改这次）。
+- 做完后比一次（`--compare`，起点 → 最终）：WM Dice EVC 88.9 → 89.7、MCX 85.0 → 87.0、EAC 84.5 → 84.3、HVC 56.3 → 55.6；GM+WM Dice 91.2 → 89.6、89.0 → 88.7、82.2 → 80.7、65.2 → 64.1（流程把沟里的 CSF 分出来，按它们“GM 含沟”的约定会降）。HVC 差：它们的 WM 有 37% 在我们这里是 GM。
+- 查 HVC（用户：“investigate HVC is low”）：一是约定（它们的 GM 落在我们 CSF 的体素都很暗，是沟）；二是 HVC 掩模在脑底（眶额、颞下，回薄）；三是 MRF 在脑底把 WM 削成 GM（MRF 前后 HVC WM Dice 59.6 → 55.7，别处都升）——那里 INV2 衰减，UNI 说被移的体素约 66% 偏 WM，INV2 只 25%。
+- 修 MRF（用户同意）：加 UNI 否决 `--veto 0.1`（默认开）——在局部 UNI GM/WM 切点一侧超过 0.1 个间隔的体素不许被移到另一类；试过 INV2 衰减校正 `--bias`，没用，默认关。sub-01（rim-v5s）上 WM−GM 台阶 573 → 597，没伤到。sub-045 从 s26 重跑 MRF 之后：GM 355 / WM 421 mL；GM/WM 边界像另一种 0.12% / 0.76%；WM−GM 台阶 350 → 370；WM Dice EVC 89.7 → 90.6、MCX 87.0 → 87.2、EAC 84.3 → 84.6、HVC 55.6 → 57.0（它们的 WM 被我们算成 GM 从 37.0% 降到 31.6%）。derivative 的 rim.nii.gz 已换成这一版。
 - 新 rimqc 模式：`--init`、`--box`、`--flood`、`--compare`、`--pial`（只削不长）、`--apply`。新的工作流（我自己改的，报备）：整个流程在文件上串起来跑（`--apply` 与 app 逐体素相同），不经 app 画。
-- 没做：剩下的大拓扑柄（脑干/深部）、HVC 的差别、CER/HIP/BST/BGA 掩模没比。
+- 没做：剩下的大拓扑柄（脑干/深部）、HVC 余下的差（多半是约定和脑底的薄回）、CER/HIP/BST/BGA 掩模没比。
