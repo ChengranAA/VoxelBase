@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Detail3D</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@500;700&amp;family=Geist+Mono:wght@400;500&amp;family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#040404}
+.cap{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.1em;color:#9B9D9D}
+.card{display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:8px;background:#0A0A0A;border:1px solid rgba(255,255,255,.10)}
+.card.rec{border-color:rgba(255,255,255,.38)}
+.note{font-size:12px;line-height:1.65;color:#B1B3B3;margin:0}
+.note b{color:#F4F4F4;font-weight:500}
+.num{font-family:'Doto',monospace;font-weight:700}
+.vseg{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D;padding:2px 6px;border-radius:3px}
+.vseg.on{background:#F4F4F4;color:#040404}
+.vseg.off{color:#4A4C4C}
+.vrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#D6D8D8;min-height:26px}
+.vrk{font-family:'Geist Mono',monospace;font-size:10px;color:#9B9D9D;width:62px;flex:none}
+.view{position:relative;border:1px solid rgba(255,255,255,.10);border-radius:6px;overflow:hidden;width:260px;height:200px;background:#040404}
+.mm{font-family:'Doto',monospace;font-weight:700;font-size:13px;color:#6E7070;padding:0 3px;border-bottom:1px solid transparent;line-height:16px}
+.mm.on{color:#F4F4F4;border-bottom-color:rgba(244,244,244,.6)}
+.mm.cut{color:#4A4C4C;border-bottom:1px dashed rgba(244,244,244,.25)}
+.dim{color:#6E7070;font-family:'Geist Mono',monospace;font-size:10px}
+table.t{border-collapse:collapse;font-size:12px;color:#D6D8D8}
+table.t td,table.t th{padding:6px 14px 6px 0;border-bottom:1px solid rgba(255,255,255,.08);text-align:left;font-weight:400}
+table.t th{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08em;color:#9B9D9D}
+.red{color:#C8102E}
+</style>
+</helmet>
+<div style="width:1440px;min-height:2600px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">DETAIL3D · 3D 的精度由人来选</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">3D 先降采样再重建；降到多粗，应该看得见、选得了</h1>
+  <p class="note" style="max-width:940px;font-size:13px">IMAGE 来源进 3D 前，整幅图先被压到最多约 200 万个点，再盒式平滑、取等值面、松弛两步。SEG 来源超过约 800 万体素时默认每 2×2×2 并成一格。今天唯一的开关（⌘K“3D：全分辨率 / 半分辨率”）只管 SEG，IMAGE 没有任何办法变细，界面上也看不出 3D 现在是多少毫米。</p>
+</header>
+
+<section style="display:flex;flex-direction:column;gap:14px">
+  <span class="cap">00 · 今天，3D 实际是多少毫米</span>
+  <table class="t">
+    <tr><th>数据</th><th>体素</th><th>大小</th><th>来源</th><th>3D 里一格</th><th>粗了</th></tr>
+    <tr><td>BigBrain 一类的模板</td><td class="num">0.1 mm</td><td>1970×2330×1890</td><td>IMAGE</td><td class="num red">1.6 mm</td><td>×16</td></tr>
+    <tr><td>7T MP2RAGE</td><td class="num">0.7 mm</td><td>240×320×320</td><td>IMAGE</td><td class="num red">2.1 mm</td><td>×3</td></tr>
+    <tr><td>3T T1w</td><td class="num">1.0 mm</td><td>176×256×256</td><td>IMAGE</td><td class="num">2.0 mm</td><td>×2</td></tr>
+    <tr><td>7T 的 rim</td><td class="num">0.7 mm</td><td>240×320×320</td><td>SEG</td><td class="num">1.4 mm</td><td>×2（⌘K 可回到 ×1）</td></tr>
+  </table>
+  <p class="note" style="max-width:940px">做皮层分层的人看 3D，就是要看一两个体素厚的东西：脑回里细的白质、V1 的条纹、海马的层。在 7T 上，IMAGE 3D 比原图还粗三倍，这些都被平掉了，而用户不知道是 3D 粗了，还会以为是图不好。</p>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">01 · 在哪选、选什么</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">一行 DETAIL：直接写毫米</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">一排毫米数：原图体素的 ×1、×2、×4……</b>
+    <p class="note">卡里多一行 <b>DETAIL</b>，写的是 3D 里一格的真实大小，不是“高 / 中 / 低”。当前的那个白字带下划线；整幅放不下的那一档是暗字、虚线（只在切开后能用，见 02）。悬停一档：“0.4 mm · 约 1.1 GB · 第一次约 6 秒”。神经科学的人想的是毫米，不是档位。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">三个词 FAST · FINE · NATIVE</b>
+    <p class="note">看起来更安静，但“FINE”在 0.1 mm 和 1 mm 的图上意思完全不同，还得悬停才知道是多少毫米。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">没有行：先粗后细，空闲时自己变细</b>
+    <p class="note">最省事，但变细到哪一步停，机器替人定了；大图会一直在后台吃内存。可以和 A 一起用（见 03），不单独用。</p>
+  </div>
+</section>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px;width:340px">
+    <span class="cap">3D 卡 · 7T MP2RAGE（0.7 mm）</span>
+    <div class="card" style="gap:6px;padding:14px">
+      <div class="vrow"><span class="vrk">DRAW</span><span class="vseg on">ISO</span><span class="vseg">MIP</span><span class="vseg">GLASS</span></div>
+      <div class="vrow"><span class="vrk">DETAIL</span><span class="mm">2.8</span><span class="mm">1.4</span><span class="mm on">0.7</span><span class="dim">mm</span></div>
+      <div class="vrow"><span class="vrk">LEVEL</span><span class="num" style="font-size:13px">312</span></div>
+    </div>
+    <p class="note">0.7 mm 整幅放得下（约 2460 万点，约 200 MB）：一打开就是原图的分辨率。</p>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;width:340px">
+    <span class="cap">3D 卡 · 0.1 mm 模板</span>
+    <div class="card" style="gap:6px;padding:14px">
+      <div class="vrow"><span class="vrk">DRAW</span><span class="vseg on">ISO</span><span class="vseg">MIP</span><span class="vseg">GLASS</span></div>
+      <div class="vrow"><span class="vrk">DETAIL</span><span class="mm">1.6</span><span class="mm on">0.8</span><span class="mm">0.4</span><span class="mm cut">0.2</span><span class="mm cut">0.1</span><span class="dim">mm</span></div>
+      <div class="vrow"><span class="vrk">LEVEL</span><span class="num" style="font-size:13px">18167</span></div>
+    </div>
+    <p class="note">默认 0.8（约 1700 万点）；0.4 能选，悬停写约 1.1 GB。0.2、0.1 是虚线：整幅要 9–70 GB，切开后才亮起来。</p>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;flex:1">
+    <span class="cap">细节</span>
+    <p class="note">档位是原图体素的 ×1、×2、×4、×8、×16，最多五档，从粗到细，左粗右细（和 LEVEL 条一样，往右是“更多”）。原图各向异性时写最大的那个轴。</p>
+    <p class="note"><b>默认</b>：约 3200 万点以内最细的一档（今天是 200 万）。大多数 3T / 7T 的图默认就是 ×1。<b>能选</b>的整幅档到约 1.5 GB 为止，更细的是虚线。</p>
+    <p class="note"><b>SEG 来源同一行</b>：今天的“全分辨率 / 半分辨率”就是 ×1 / ×2 两档，⌘K 的那一项改名“3D：精度”。</p>
+    <p class="note">选过的档随文件记进 <b>laid.json</b> 的 3d 对象。ctl：<b>3d detail MM|native|auto</b>，原来的 3d resolution full|half 留作别名。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">02 · 最细的档：只算切开的那一块</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">整幅放不下的精度，切开以后就放得下</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">SPHERE / PLANE / CORNER 切开时，留下的部分按选的毫米重新取样</b>
+    <p class="note">切出一个半径 10 mm 的球，0.1 mm 只要约 420 万点，一两秒就好。外面被切掉的部分不画，不用算。虚线档在切开后变成普通暗字；留下的部分太大时，那一档仍是虚线，悬停写“球再小一点（半径 ≤ 19 mm）就能用 0.1”。</p>
+    <div style="display:flex;gap:10px">
+      <div class="view" style="width:150px;height:120px"><div style="position:absolute;left:30px;top:16px;width:90px;height:88px;border-radius:46%;background:radial-gradient(circle at 40% 35%,#bdbdbd,#4a4a4a)"></div><div style="position:absolute;left:66px;top:38px;width:40px;height:40px;border-radius:50%;background:#040404;border:1px solid rgba(244,244,244,.3)"></div></div>
+      <div class="view" style="width:150px;height:120px"><div style="position:absolute;left:30px;top:16px;width:90px;height:88px;border-radius:46%;background:radial-gradient(circle at 40% 35%,#bdbdbd,#4a4a4a)"></div><div style="position:absolute;left:66px;top:38px;width:40px;height:40px;border-radius:50%;background:repeating-radial-gradient(circle at 45% 40%,#d0d0d0 0 1px,#6a6a6a 1px 3px)"></div></div>
+    </div>
+    <span class="cap">0.8 mm 整幅 · 切开处 0.1 mm</span>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">另一种刀：ZOOM，只为看细节</b>
+    <p class="note">意思清楚，但 CUT 里多一种刀，和 SPHERE 做的是同一件事。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">按镜头远近自动变细（LOD）</b>
+    <p class="note">游戏里的做法。近看时变细，但要分块按远近重建，工作量大；而且看到的精度在变，量东西时不可靠。</p>
+  </div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:8px;max-width:940px">
+  <span class="cap">切开处细、外面粗，两块怎么接</span>
+  <p class="note">A 的做法：外面那一圈仍是整幅的粗网格（被刀剪掉中间），切开处换成细网格；接缝就在刀面上，刀面本来就有一圈切口，看不出两种精度的交界。移动刀时先用粗的跟手，放手后再算细的（和今天拖动时用半分辨率一样）。</p>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">03 · 等它算的时候</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">旧的表面留着，新的算好再换</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">选的那一档字在呼吸，算好就换上</b>
+    <p class="note">换档以后 3D 格里不空白：旧的表面继续能转、能点；DETAIL 里新选的那一档用今天 LEVEL 等待时的点阵呼吸，算好以后一帧换上。再点别的档就取消没算完的那次。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">3D 格角上一条进度</b>
+    <p class="note">更明白，但 3D 格里多了一样东西；大多数换档几秒就好，用不着进度条。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">先粗后细一路自动变到选的档</b>
+    <p class="note">0.1 mm 模板上先 1.6、再 0.8、再 0.4，每一步都能看见变化。多算了几次，但第一眼来得最快。可以叠在 A 上。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<section style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">04 · 三个决定</span>
+  <p class="note" style="font-size:13px"><b>1</b>　在哪选：A 一行 DETAIL 写毫米 · B 三个词 · C 只自动</p>
+  <p class="note" style="font-size:13px"><b>2</b>　最细的档：A 切开处重新取样 · B 新刀 ZOOM · C 按远近自动</p>
+  <p class="note" style="font-size:13px"><b>3</b>　等的时候：A 旧表面留着、档位呼吸 · B 进度条 · C 先粗后细（可叠在 A 上）</p>
+  <p class="note">不在这次里：等值面前的 3×3×3 平滑和松弛两步。它们在细档上也会把一个体素的东西磨圆，要不要在最细一档关掉，等先看到 A 的效果再定。</p>
+</section>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2600}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1136,6 +1136,13 @@
       "w": 1440,
       "h": 3200,
       "title": "SurfLayers · 表面的几种形态都由图层来定（推翻 FsShapes 01）：00 今天；01 展平图怎么叠上（A 挂在表面下）；02 没叠的形态在条上（A 空心可点、一下叠上）；03 一个半球两张展平图（A 行上的点选）；04 球面投影（A 手动做一张）；05 叠上只要一下；定稿：01–04 A，已实现"
+    },
+    "Detail3D.dc.html": {
+      "x": 99520,
+      "y": 18560,
+      "w": 1440,
+      "h": 2600,
+      "title": "Detail3D · 3D 的精度由人来选：00 今天 3D 实际多少毫米；01 在哪选（A 一行 DETAIL 写毫米）；02 最细的档（A 切开处重新取样）；03 等的时候（A 旧表面留着、档位呼吸）；04 三个决定；待确认"
     }
   },
   "createdOnFiles": {
@@ -1407,7 +1414,8 @@
     "TsnrStart.dc.html",
     "ComputeQC.dc.html",
     "SurfFfs.dc.html",
-    "SurfLayers.dc.html"
+    "SurfLayers.dc.html",
+    "Detail3D.dc.html"
   ],
   "pages": [],
   "title": "VoxelBase · Design language"
