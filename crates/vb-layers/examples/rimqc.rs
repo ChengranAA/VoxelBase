@@ -301,7 +301,7 @@ fn main() {
         let half: i64 = args.iter().position(|a| a == "--half").and_then(|i| args.get(i + 1)).map_or(24, |s| s.parse().unwrap());
         let mut sample: Vec<f32> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3).map(|i| img[i]).collect();
         sample.sort_by(|a, b| a.total_cmp(b));
-        let (mut lo, mut hi) = (0.0f32, sample[sample.len() * 99 / 100] * 1.1);
+        let (mut lo, mut hi) = (0.0f32, sample.get(sample.len() * 99 / 100).map_or(4000.0, |v| v * 1.1));
         // `--win LO HI`: a display window (deep grey matter needs a narrow one).
         if let Some(t) = args.iter().position(|a| a == "--win") {
             lo = args[t + 1].parse().unwrap();
@@ -312,6 +312,9 @@ fn main() {
             let mask: Vec<bool> = (0..d.len()).map(|i| d[i] == 2 || (both && d[i] == 3)).collect();
             let prio: Vec<f32> = (0..d.len()).map(|i| img[i].max(0.0) + if both && d[i] == 2 { 1e6 } else { 0.0 }).collect();
             Some(topo_cut(&g, &mask, &prio, false))
+        } else if args.iter().any(|a| a == "--show-other") {
+            // labels beyond the rim's 1–3 (a structure drawn on its own) in magenta
+            Some(d.iter().map(|&l| l > 3).collect())
         } else {
             args.iter().any(|a| a == "--show-fused").then(|| fused(&g, d, img, sp).0)
         };

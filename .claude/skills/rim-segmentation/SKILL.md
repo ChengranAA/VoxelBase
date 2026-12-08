@@ -202,7 +202,15 @@ it is the oval cap on the underside of the posterior thalamus, above the
 ambient cistern, with the posterior cerebral artery just below), but its
 UNI value (~3500) equals the white matter around it (myelinated optic
 fibres run through it), and INV2 there is dominated by the inferior
-receive/B1 fall-off. No border to draw: report the position, not a mask.
+receive/B1 fall-off. No border to draw: report the position, not a mask — unless the user
+asks for a best guess. Then: a new segmentation (`seg choose none`, `open
+T1`, `label new "LGN-R estimate"`), a 3D brush of radius 2.5 mm with
+`brush range 2000 4300` (keeps it out of the cistern's CSF and the bright
+arteries) stroked 7 voxels front to back through the centre: a capsule of
+~10 × 5 × 5 mm, 125–135 mm³ (histology: 90–160 mm³). If the range cuts a
+side to a sliver, the centre is on the cistern: undo, move it 2 voxels up,
+redraw. Check with `--crop … --show-other` (labels > 3 in magenta). Name
+the labels and the file "estimate".
 LGN needs PD- or T2*-weighted images, higher resolution, or a
 probabilistic atlas registered to the subject. Viewing aids:
 `--plain --win LO HI` and `RIMQC_SCALE=8` for `--crop`; `montage` (ImageMagick)
