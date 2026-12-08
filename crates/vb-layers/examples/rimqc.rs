@@ -1025,7 +1025,10 @@ fn main() {
         let m = kmeans3(&mut sample);
         let cut = local_gw(&g, d, img, (m[1], m[2]));
         let near = |i: usize, l: u16| N6.iter().any(|&o| g.nb(i, o).is_some_and(|j| d[j] == l));
-        let grow: Vec<bool> = (0..d.len()).map(|i| d[i] == 3 && near(i, 2) && { let (c, gap) = cut(i); img[i] > c + 0.25 * gap }).collect();
+        // `--at F` (default 0.25): grow GM brighter than the local cut by F
+        // of the gap.
+        let at: f32 = args.iter().position(|a| a == "--at").map_or(0.25, |t| args[t + 1].parse().unwrap());
+        let grow: Vec<bool> = (0..d.len()).map(|i| d[i] == 3 && near(i, 2) && { let (c, gap) = cut(i); img[i] > c + at * gap }).collect();
         let shrink: Vec<bool> = (0..d.len()).map(|i| d[i] == 2 && near(i, 3) && { let (c, gap) = cut(i); img[i] < c - 0.25 * gap }).collect();
         // Large dark WM clusters are deep GM (thalamus, putamen) kept as 2
         // on purpose: only small ones are boundary errors.
@@ -1153,6 +1156,10 @@ fn main() {
     // clearly-wrong boundary voxels (past a quarter of the gap)
     let gm_like_wm: Vec<bool> = (0..d.len()).map(|i| d[i] == 3 && near(i, 2) && { let (c, gap) = lcut(i); img[i] > c + 0.25 * gap }).collect();
     let wm_like_gm: Vec<bool> = (0..d.len()).map(|i| d[i] == 2 && near(i, 3) && { let (c, gap) = lcut(i); img[i] < c - 0.25 * gap }).collect();
+    // WM-bright GM that does not touch WM: the core of a thin gyrus left
+    // as GM. The boundary counts above cannot see it.
+    let lost_wm: Vec<bool> = (0..d.len()).map(|i| d[i] == 3 && !near(i, 2) && { let (c, gap) = lcut(i); img[i] > c + 0.25 * gap }).collect();
+    println!("  WM-bright GM not touching WM (lost gyral WM): {}", lost_wm.iter().filter(|&&b| b).count());
     let _ = (t_gw, gap_gw);
     let csf_like_gm: Vec<bool> = (0..d.len()).map(|i| d[i] == 1 && near(i, 3) && img[i] > t_cg + 0.25 * gap_cg && img[i] < t_gw).collect();
     let gm_like_csf: Vec<bool> = (0..d.len()).map(|i| d[i] == 3 && near(i, 1) && img[i] < t_cg - 0.25 * gap_cg).collect();
@@ -1232,6 +1239,7 @@ fn main() {
     for (name, mark) in [
         ("too thick > 5 mm", &thick),
         ("GM that looks like WM", &gm_like_wm),
+        ("lost gyral WM", &lost_wm),
         ("WM that looks like GM", &wm_like_gm),
         ("CSF that looks like GM", &csf_like_gm),
         ("GM that looks like CSF", &gm_like_csf),

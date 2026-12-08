@@ -116,7 +116,13 @@ Each pass: plan from the current file → apply → new file → report →
 4. **GM/WM border.** `--wm plan.ctl` (`plan.ctl` → 2, `plan.ctl.shrink` →
    3): border voxels past a quarter of the gap on the other side of the
    local cut. Twice, then islands 2. Large dark WM clusters are deep GM
-   kept as 2 on purpose.
+   kept as 2 on purpose. At the end, after the pial passes, grow once
+   more with `--at 0` (GM brighter than the local cut itself, three
+   passes, then spikes, islands, topology twice): the core of a thin
+   gyrus is partial volume, a little above the cut, and the quarter-gap
+   margin leaves it GM, so gyri look WM-less near the crown. The report
+   cannot see this (GM that looks like WM counts only far-past-the-cut
+   voxels); look at thin gyri on sagittal slices.
 5. **GM/CSF border.** `--pial plan.ctl` (→ 1): GM touching CSF and not
    WM, darker than a quarter of the way from CSF to the local GM, darkest
    first, each only if it is a simple point of GM+WM. Needed when the
