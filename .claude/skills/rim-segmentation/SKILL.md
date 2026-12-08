@@ -196,6 +196,32 @@ cortex or dura?). Do what a human expert does: look, and use anatomy.
 - **A guess is still checked.** It keeps the topology and the thickness
   rules, and passes the report like every other edit.
 
+### The expert loop
+
+The system is the algorithms and you together: the algorithms say where
+they are unsure and check every change; you look, name the anatomy and
+decide. One round:
+
+1. **Where to look.** The report's "largest clusters" list is the queue,
+   biggest first, plus every place drawn by eye. Topology cuts merge into
+   one sheet (many small handles touching), so their cluster size is not
+   the size of one fault: look with `--show-topo` instead of ranking.
+2. **Look wide, then close.** `RIMQC_SCALE=2 --half 80` labelled and
+   `--plain` side by side to know where you are (name the structure
+   before judging it), then `--half 30` on the doubt.
+3. **Verdict per place**: right, wrong (what it should be and why), or a
+   convention question (a choice of what to call the tissue, not an
+   error of the image: hippocampus and amygdala, deep nuclei, brainstem).
+   Convention questions go to the user; do not settle them by guessing.
+4. **A fix is a hypothesis.** Say what number it should change (Euler,
+   a cluster, a step) and test it on a copy before applying. If the
+   number does not move, or gets worse, the hypothesis was wrong: drop
+   the change, do not keep its code. Filling the ventricles with WM and
+   cutting the brainstem below the midbrain were both tried for the deep
+   GM+WM handles and neither removed them.
+5. **Apply, re-run the report, write down** what was decided, from what,
+   and which places are guesses.
+
 ## Validating
 
 Against an independent reference, never only against the report.
