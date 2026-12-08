@@ -579,6 +579,43 @@ fn main() {
         vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
         return;
     }
+    if let Some(k) = args.iter().position(|a| a == "--tube") {
+        // `--tube OUT FROM TO R I J K I J K … [--min V]`: a box for a curved
+        // structure (hippocampus, amygdala): within R voxels of the polyline
+        // through the points read off the slices, label FROM → TO; with
+        // `--min V`, only voxels brighter than V (a dark band inside the
+        // structure, not the CSF beside it).
+        let (from, to): (u16, u16) = (args[k + 2].parse().unwrap(), args[k + 3].parse().unwrap());
+        let r: f32 = args[k + 4].parse().unwrap();
+        let nums: Vec<f32> = args[k + 5..].iter().take_while(|a| !a.starts_with("--")).map(|a| a.parse().unwrap()).collect();
+        assert!(nums.len() >= 6 && nums.len().is_multiple_of(3), "--tube needs two or more points I J K");
+        let pts: Vec<[f32; 3]> = nums.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
+        let min = args.iter().position(|a| a == "--min").map_or(f32::MIN, |t| args[t + 1].parse().unwrap());
+        let near = |p: [f32; 3]| {
+            pts.windows(2).any(|s| {
+                let (a, b) = (s[0], s[1]);
+                let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+                let l2 = ab.iter().map(|v| v * v).sum::<f32>().max(1e-6);
+                let t = ((0..3).map(|q| ab[q] * ap[q]).sum::<f32>() / l2).clamp(0.0, 1.0);
+                (0..3).map(|q| (ap[q] - t * ab[q]).powi(2)).sum::<f32>() <= r * r
+            })
+        };
+        let mut out = rim.clone();
+        let mut c = 0;
+        for i in 0..d.len() {
+            if d[i] == from && img[i] > min {
+                let p = g.xyz(i);
+                if near([p[0] as f32, p[1] as f32, p[2] as f32]) {
+                    out.data[i] = to;
+                    c += 1;
+                }
+            }
+        }
+        println!("  {from} → {to}: {c} voxels");
+        vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
+        return;
+    }
     if let Some(k) = args.iter().position(|a| a == "--compare") {
         // `--compare MASK… `: hand-drawn region masks on the same grid
         // (CEREBRUM-7T: 1 GM, 3 WM). For each, what the rim says on the

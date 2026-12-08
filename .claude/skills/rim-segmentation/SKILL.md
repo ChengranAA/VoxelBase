@@ -72,8 +72,20 @@ Then by eye and anatomy (see "When computation cannot decide"), with
   Follow the tentorium's tent shape, high over the vermis and low at the
   sides, with a few boxes read off coronal slices; keep the inferior
   temporal lobe, which lies lateral to the cerebellum and as low.
-Check every box on slices in all three planes; a straight edge left in
-cortex is a box placed wrong.
+- hippocampus and amygdala → 2, like the deep nuclei (archicortex and
+  nuclei, not six-layer cortex; inside, the hippocampus has a dark band
+  that the pial step takes for CSF). They are curved and oblique, so a
+  box does not fit: `--tube OUT FROM TO R I J K I J K … [--min V]`
+  labels FROM → TO within R voxels of a polyline. Read the long axis on
+  a sagittal slice (tail by the atrium, head forward and down), check
+  each point on coronal slices, and use two tubes a few voxels apart
+  left–right (the body is wider than tall). Run it for GM → 2 and for
+  CSF brighter than the CSF/GM cut → 2 (the dark band; the temporal
+  horn and cistern stay CSF). Keep the parahippocampal cortex below it
+  GM. Then spikes, islands, topology, islands. This is a convention:
+  masks drawn by others may call the hippocampus GM.
+Check every box and tube on slices in all three planes; a straight edge
+left in cortex is a box placed wrong.
 
 Most of the remaining error of a finished rim comes from the start, not
 from the steps below: look at the whole brain in three planes before
@@ -213,6 +225,8 @@ decide. One round:
    convention question (a choice of what to call the tissue, not an
    error of the image: hippocampus and amygdala, deep nuclei, brainstem).
    Convention questions go to the user; do not settle them by guessing.
+   Filling the enclosed CSF pockets a relabel leaves behind made the WM
+   topology much worse; leave them.
 4. **A fix is a hypothesis.** Say what number it should change (Euler,
    a cluster, a step) and test it on a copy before applying. If the
    number does not move, or gets worse, the hypothesis was wrong: drop
