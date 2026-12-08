@@ -314,6 +314,41 @@ fn main() {
         }
         return;
     }
+    if let Some(k) = args.iter().position(|a| a == "--mrf") {
+        // Not a person's method: every boundary voxel at once, from two
+        // contrasts, keeping the topology. `--mrf OUT.nii.gz --inv2 INV2
+        // [--beta B] [--iters N]` writes the new rim itself.
+        let opt = |name: &str, def: f32| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map_or(def, |s| s.parse().unwrap());
+        let inv2_path = args.iter().position(|a| a == "--inv2").map(|i| &args[i + 1]).expect("--mrf needs --inv2 INV2");
+        let mut f2 = vb_core::nifti::read_volume(inv2_path).expect("read INV2").data;
+        assert_eq!(f2.len(), d.len(), "INV2 must share the grid");
+        let mut f1 = img.to_vec();
+        let s = opt("--sigma", 0.5);
+        let sv = [s / sp[0] as f32, s / sp[1] as f32, s / sp[2] as f32];
+        smooth(&mut f1, g.n, sv);
+        for v in f2.iter_mut() {
+            *v = (v.max(0.0) + 1.0).ln();
+        }
+        smooth(&mut f2, g.n, sv);
+        if args.iter().any(|a| a == "--uni-only") {
+            f2.iter_mut().for_each(|v| *v = 0.0);
+            f2[0] = 1.0; // a non-zero spread so the z-score below is defined
+        }
+        // Both features in z units over the brain, so neither dominates.
+        for f in [&mut f1, &mut f2] {
+            let v: Vec<f64> = (0..d.len()).filter(|&i| d[i] == 2 || d[i] == 3).map(|i| f[i] as f64).collect();
+            let m = v.iter().sum::<f64>() / v.len() as f64;
+            let sd = (v.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / v.len() as f64).sqrt();
+            for x in f.iter_mut() {
+                *x = ((*x as f64 - m) / sd) as f32;
+            }
+        }
+        let lab = mrf(&g, d, &f1, &f2, opt("--beta", 1.0), opt("--iters", 10.0) as usize, args.iter().any(|a| a == "--only-gw"));
+        let mut out = rim.clone();
+        out.data = lab;
+        vb_core::nifti::write_volume(&args[k + 1], &out).expect("write rim");
+        return;
+    }
     if let Some(k) = args.iter().position(|a| a == "--topo") {
         // Handles: grow the tissue from its brightest deep voxel, brightest
         // first, adding a voxel only when that keeps the topology of a
@@ -533,6 +568,27 @@ fn main() {
         s / n.max(1) as f64
     };
     println!("  mean T1: CSF next to GM {:.0}, GM {:.0}, WM {:.0}", mean(1), mean(3), mean(2));
+    // Contrast across the border, from the image alone: the mean step over
+    // every face between two labels. A border on the image's edge makes
+    // the step largest; no threshold is involved.
+    let mut step = [(0f64, 0usize); 2];
+    for i in 0..d.len() {
+        for &o in &[(1, 0, 0), (0, 1, 0), (0, 0, 1)] {
+            if let Some(j) = g.nb(i, o) {
+                let (a, b) = (d[i].min(d[j]), d[i].max(d[j]));
+                let k = match (a, b) {
+                    (2, 3) => 0,
+                    (1, 3) => 1,
+                    _ => continue,
+                };
+                let (lo, hi) = if d[i] == a { (i, j) } else { (j, i) };
+                let v = if k == 0 { img[lo] - img[hi] } else { img[hi] - img[lo] };
+                step[k].0 += v as f64;
+                step[k].1 += 1;
+            }
+        }
+    }
+    println!("  mean step across the border: WM−GM {:.0}, GM−CSF {:.0}", step[0].0 / step[0].1 as f64, step[1].0 / step[1].1 as f64);
 
     // ── thickness ──
     let rim8: Vec<u8> = d.iter().map(|&v| if v < 4 { v as u8 } else { 0 }).collect();
@@ -1052,6 +1108,193 @@ fn topo_cut(g: &G, mask: &[bool], prio: &[f32], six: bool) -> Vec<bool> {
         push(i, &mut heap, &mut queued, &fg);
     }
     (0..mask.len()).map(|i| mask[i] && !fg[i]).collect()
+}
+
+/// 6-neighbour distance (in voxels, capped at `cap`) to the voxels `from`.
+fn bfs_dist(g: &G, from: impl Fn(usize) -> bool, cap: u8) -> Vec<u8> {
+    let n = g.n[0] * g.n[1] * g.n[2];
+    let mut dist = vec![u8::MAX; n];
+    let mut q = VecDeque::new();
+    for (i, v) in dist.iter_mut().enumerate() {
+        if from(i) {
+            *v = 0;
+            q.push_back(i);
+        }
+    }
+    while let Some(i) = q.pop_front() {
+        if dist[i] >= cap {
+            continue;
+        }
+        for &o in &N6 {
+            if let Some(j) = g.nb(i, o).filter(|&j| dist[j] == u8::MAX) {
+                dist[j] = dist[i] + 1;
+                q.push_back(j);
+            }
+        }
+    }
+    dist
+}
+
+/// Topology-preserving relabelling of the cortical boundary (ICM on a
+/// Markov random field). Each label (1 CSF, 2 WM, 3 GM) gets a Gaussian
+/// over the two features (UNI, log INV2) estimated per 16³ block from its
+/// confident voxels in the 48³ around, which takes B1 out. A boundary
+/// voxel near the cortex (≤ 3 voxels from GM) takes the label of lowest
+/// energy: −log likelihood + `beta` per face neighbour of another label
+/// (+ a large cost for WM touching CSF), but only when the change is a
+/// simple point of WM and of GM+WM, so no handle or hole is ever made.
+fn mrf(g: &G, d: &[u16], f1: &[f32], f2: &[f32], beta: f32, iters: usize, only_gw: bool) -> Vec<u16> {
+    const B: usize = 16;
+    let n = d.len();
+    let near_gm = bfs_dist(g, |i| d[i] == 3, 6);
+    let interior = |i: usize| N6.iter().all(|&o| g.nb(i, o).is_some_and(|j| d[j] == d[i]));
+    // Training classes: CSF two voxels out from GM, interior WM of the
+    // cortex (not the deep boxes), interior GM.
+    let class = |i: usize| -> Option<usize> {
+        match d[i] {
+            1 if near_gm[i] == 2 => Some(0),
+            2 if near_gm[i] <= 4 && interior(i) => Some(1),
+            3 if interior(i) => Some(2),
+            _ => None,
+        }
+    };
+    let nb = [g.n[0].div_ceil(B), g.n[1].div_ceil(B), g.n[2].div_ceil(B)];
+    let nblk = nb[0] * nb[1] * nb[2];
+    let blk = |i: usize| {
+        let [x, y, z] = g.xyz(i);
+        x / B + nb[0] * (y / B + nb[1] * (z / B))
+    };
+    // per block, per class: n, s1, s2, s11, s12, s22
+    let mut acc = vec![[[0f64; 6]; 3]; nblk];
+    for i in 0..n {
+        if let Some(c) = class(i) {
+            let (a, b) = (f1[i] as f64, f2[i] as f64);
+            let t = &mut acc[blk(i)][c];
+            t[0] += 1.0;
+            t[1] += a;
+            t[2] += b;
+            t[3] += a * a;
+            t[4] += a * b;
+            t[5] += b * b;
+        }
+    }
+    let mut glob = [[0f64; 6]; 3];
+    for a in &acc {
+        for c in 0..3 {
+            for k in 0..6 {
+                glob[c][k] += a[c][k];
+            }
+        }
+    }
+    // Gaussian (mean, inverse covariance, log determinant) from sums.
+    let gauss = |t: &[f64; 6]| -> [f64; 6] {
+        let m1 = t[1] / t[0];
+        let m2 = t[2] / t[0];
+        let c11 = t[3] / t[0] - m1 * m1 + 0.05;
+        let c12 = t[4] / t[0] - m1 * m2;
+        let c22 = t[5] / t[0] - m2 * m2 + 0.05;
+        let det = (c11 * c22 - c12 * c12).max(1e-12);
+        [m1, m2, c22 / det, -c12 / det, c11 / det, det.ln()]
+    };
+    let gl: Vec<[f64; 6]> = glob.iter().map(gauss).collect();
+    let mut model = vec![[[0f64; 6]; 3]; nblk];
+    for z in 0..nb[2] {
+        for y in 0..nb[1] {
+            for x in 0..nb[0] {
+                let mut sum = [[0f64; 6]; 3];
+                for dz in -1i64..=1 {
+                    for dy in -1i64..=1 {
+                        for dx in -1i64..=1 {
+                            let (p, q, r) = (x as i64 + dx, y as i64 + dy, z as i64 + dz);
+                            if p >= 0 && q >= 0 && r >= 0 && p < nb[0] as i64 && q < nb[1] as i64 && r < nb[2] as i64 {
+                                let a = &acc[p as usize + nb[0] * (q as usize + nb[1] * r as usize)];
+                                for c in 0..3 {
+                                    for k in 0..6 {
+                                        sum[c][k] += a[c][k];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut m: Vec<[f64; 6]> = (0..3).map(|c| if sum[c][0] >= 50.0 { gauss(&sum[c]) } else { gl[c] }).collect();
+                // One covariance for all (that of GM and WM pooled): with a
+                // class's own, the broad GM wins every partial-volume voxel
+                // and the border slides into WM.
+                let inv = |t: &[f64; 6]| {
+                    let det = t[5].exp();
+                    [t[4] * det, -t[3] * det, t[2] * det] // back to c11, c12, c22
+                };
+                let (a, b) = (inv(&m[1]), inv(&m[2]));
+                let (c11, c12, c22) = (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2]));
+                let det = (c11 * c22 - c12 * c12).max(1e-12);
+                for t in m.iter_mut() {
+                    t[2] = c22 / det;
+                    t[3] = -c12 / det;
+                    t[4] = c11 / det;
+                    t[5] = det.ln();
+                }
+                model[x + nb[0] * (y + nb[1] * z)].copy_from_slice(&m[..3]);
+            }
+        }
+    }
+    let data = |i: usize, l: u16| -> f32 {
+        let m = &model[blk(i)][(l - 1) as usize];
+        let (a, b) = (f1[i] as f64 - m[0], f2[i] as f64 - m[1]);
+        (0.5 * (a * a * m[2] + 2.0 * a * b * m[3] + b * b * m[4]) + 0.5 * m[5]) as f32
+    };
+    let mut lab = d.to_vec();
+    let mut wm: Vec<bool> = lab.iter().map(|&l| l == 2).collect();
+    let mut tis: Vec<bool> = lab.iter().map(|&l| l == 2 || l == 3).collect();
+    let cand: Vec<usize> = (0..n).filter(|&i| near_gm[i] <= 3 && !(d[i] == 2 && near_gm[i] > 3)).collect();
+    for sweep in 0..iters {
+        let mut changes = [0usize; 6];
+        for &i in &cand {
+            let cur = lab[i];
+            let nbl: Vec<u16> = N6.iter().filter_map(|&o| g.nb(i, o).map(|j| lab[j])).collect();
+            if !(1..=3).contains(&cur) || nbl.iter().all(|&l| l == cur) || (only_gw && cur == 1) {
+                continue;
+            }
+            let energy = |l: u16| {
+                let other = nbl.iter().filter(|&&m| m != l).count() as f32;
+                let clash = (l == 2 && nbl.contains(&1)) || (l == 1 && nbl.contains(&2));
+                data(i, l) + beta * other + if clash { 20.0 } else { 0.0 }
+            };
+            let ecur = energy(cur);
+            let mut best = cur;
+            let mut eb = ecur - 1e-3;
+            for &l in &[1u16, 2, 3] {
+                if l != cur && nbl.contains(&l) && !(only_gw && l == 1) {
+                    let e = energy(l);
+                    if e < eb {
+                        eb = e;
+                        best = l;
+                    }
+                }
+            }
+            if best == cur {
+                continue;
+            }
+            // WM keeps its topology in both senses (26 and 6 connected),
+            // so it never splits into face-connected pieces.
+            if (cur == 2) != (best == 2) && !(simple(g, &wm, i, false) && simple(g, &wm, i, true)) {
+                continue;
+            }
+            if (cur != 1) != (best != 1) && !simple(g, &tis, i, false) {
+                continue;
+            }
+            lab[i] = best;
+            wm[i] = best == 2;
+            tis[i] = best != 1;
+            changes[((cur - 1) * 2 + if best > cur { best - 2 } else { best - 1 }) as usize] += 1;
+        }
+        let total: usize = changes.iter().sum();
+        println!("  sweep {sweep}: {total} changes (1→2 {}, 1→3 {}, 2→1 {}, 2→3 {}, 3→1 {}, 3→2 {})", changes[0], changes[1], changes[2], changes[3], changes[4], changes[5]);
+        if total == 0 {
+            break;
+        }
+    }
+    lab
 }
 
 /// Unmarks every 26-connected cluster of `mark` that `keep` refuses.

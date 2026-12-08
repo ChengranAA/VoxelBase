@@ -94,7 +94,24 @@ a new name → QC that file → `--crop` the largest clusters and look.
    moves some bright voxels to GM (GM that looks like WM 0.77 → 1.0%): the
    sheet topology wins over a voxel of contrast, as an expert would choose.
    `--show-topo 2|23` marks the cuts in magenta in `--crop`.
-7. **Look.** `--crop I J K out.png [--half 36] [--show-fused]`: axial |
+7. **Beyond a person: two contrasts, every border voxel at once.**
+   `--mrf OUT.nii.gz --inv2 INV2 --only-gw --beta 0.5` writes a new rim
+   itself (not through the app). Features: UNI and log INV2, smoothed
+   0.5 mm, z-scored over the brain. Each label gets a Gaussian per 16³
+   block from its confident voxels in the 48³ around (B1 taken out), one
+   covariance pooled from GM and WM (a class's own lets broad GM win
+   every partial-volume voxel). ICM over voxels ≤ 3 from GM; a change is
+   made only if it is a simple point of WM (26 and 6) and of GM+WM, so
+   the topology from step 6 survives. Then load it (`seg load`) and run
+   islands 3, islands 2, spikes, topology, islands 3 in the app.
+   Judge it by the threshold-free `mean step across the border`
+   (mean image step over every WM|GM and GM|CSF face): on sub-01 the
+   WM−GM step rose 537 → 576, GM > 5 mm 4.87 → 4.5%, median thickness
+   2.80 → 2.68 mm. UNI alone changes nothing (the wm passes already put
+   the border on UNI), so the gain is INV2's, and it shows on UNI's own
+   step. Not on the CSF side: the CSF class (two voxels out from GM)
+   holds dura and vessels, and the GM−CSF step fell 532 → 485.
+8. **Look.** `--crop I J K out.png [--half 36] [--show-fused]`: axial |
    coronal | sagittal through a voxel, ×4; yellow GM/WM, cyan GM/CSF, red
    WM/CSF; GM tinted green, WM blue. Check the largest clusters of each
    problem the report lists, and the midline. In noisy places add
@@ -145,5 +162,10 @@ a new name → QC that file → `--crop` the largest clusters and look.
   clusters (anterior temporal, beside the orbit) are strips of
   extracranial tissue as bright as GM in UNI. Islands keep them when they
   touch WM somewhere; remove them by hand after looking, not by number.
+- **Check that a parameter acts.** The first MRF runs gave the same
+  voxels for β from 0.3 to 100: the covariance was rebuilt from its
+  inverse with e^(−ln det) instead of e^(ln det), so the data term was
+  flat and the "MRF" was a majority vote. Sweep one parameter and expect
+  the result to move before believing any run.
 - **Plans need `tool brush` first:** after `open` the app's tool resets
   and every `stroke` fails ("先选一支笔"). `write_paint` now writes it.
