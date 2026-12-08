@@ -33,7 +33,7 @@ table.t th{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08e
 .red{color:#C8102E}
 </style>
 </helmet>
-<div style="width:1440px;min-height:2600px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
+<div style="width:1440px;min-height:4700px;box-sizing:border-box;padding:48px 56px;background-color:#040404;background-image:radial-gradient(circle,rgba(255,255,255,.07) 1px,transparent 1.2px);background-size:24px 24px;color:#F4F4F4;font-family:'Geist','PingFang SC',sans-serif;display:flex;flex-direction:column;gap:36px">
 
 <header style="display:flex;flex-direction:column;gap:10px">
   <span class="cap">DETAIL3D · 3D 的精度由人来选</span>
@@ -176,9 +176,132 @@ table.t th{font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:.08e
   <p class="note">不在这次里：等值面前的 3×3×3 平滑和松弛两步。它们在细档上也会把一个体素的东西磨圆，要不要在最细一档关掉，等先看到 A 的效果再定。</p>
 </section>
 
+<div style="height:2px;background:rgba(255,255,255,.22)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">第二版 · 2026-12-08 · 用户：“我们看不到的就不画，从内存中出去”</span>
+  <h1 style="margin:0;font-size:34px;font-weight:500">精度跟着看的地方走：内存只装屏幕上看得见的</h1>
+  <p class="note" style="max-width:940px;font-size:13px">第一版里 3D 先把整幅图取样进内存，0.1 mm 模板整幅要 70 GB，所以 0.2、0.1 只能切小球才用得上。可 3D 格只有约 100 万个像素：看全脑时一个像素约 0.3 mm，比它小的格子画了也看不见；拉近到一个脑回，屏上只剩几厘米的脑，0.1 mm 也装得下。内存该跟屏幕走，不该跟图的大小走。</p>
+  <table class="t">
+    <tr><th>看的地方</th><th>屏上一个像素</th><th>画到</th><th>要读的块</th><th>内存</th></tr>
+    <tr><td>全脑，转着看</td><td class="num">≈ 0.3 mm</td><td class="num">0.4 mm</td><td>全部，粗的一层</td><td>≈ 1 GB</td></tr>
+    <tr><td>一个脑叶</td><td class="num">≈ 0.1 mm</td><td class="num">0.1 mm</td><td>视野里的</td><td>≈ 1.5 GB</td></tr>
+    <tr><td>一个脑回 / 海马</td><td class="num">&lt; 0.05 mm</td><td class="num">0.1 mm（原图）</td><td>几十块</td><td>几百 MB</td></tr>
+  </table>
+  <p class="note">数是估的：内存主要是表面的三角形，LEVEL 切在灰白质交界时比切在头皮外多得多。</p>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">05 · A · 推荐</span>
+    <b style="font-weight:500">每块的格子约等于它在屏上一个像素：远粗近细，最细到原图</b>
+    <p class="note">图分成块，块再分层（每层粗一倍）。画一帧时，每块按它离镜头多远、在屏上多大，挑格子刚好比一个像素小的那一层。DETAIL 的意思变成<b>“最细到”</b>：默认是原图（白字带下划线的那档就是上限），想转得快就调粗。行尾一个暗灰的读数写屏上实际是多少，量东西时知道看到的是几毫米。</p>
+  </div>
+  <div class="card">
+    <span class="cap">05 · B</span>
+    <b style="font-weight:500">精度仍由人定，只是看不到的块不读</b>
+    <p class="note">选 0.1 再看全脑，屏上的块全都要 0.1，还是 70 GB。只在拉近时有用。</p>
+  </div>
+  <div class="card">
+    <span class="cap">05 · C</span>
+    <b style="font-weight:500">全自动，DETAIL 行去掉</b>
+    <p class="note">最安静，但没法为了转得快而调粗，也看不出现在是几毫米。</p>
+  </div>
+</section>
+
+<section style="display:flex;gap:24px;align-items:flex-start">
+  <div style="display:flex;flex-direction:column;gap:10px;width:360px">
+    <span class="cap">3D 卡 · 0.1 mm 模板 · 看全脑</span>
+    <div class="card" style="gap:6px;padding:14px">
+      <div class="vrow"><span class="vrk">DRAW</span><span class="vseg on">ISO</span><span class="vseg">MIP</span><span class="vseg">GLASS</span></div>
+      <div class="vrow"><span class="vrk">DETAIL</span><span class="mm">1.6</span><span class="mm">0.8</span><span class="mm">0.4</span><span class="mm">0.2</span><span class="mm on">0.1</span><span class="dim">mm</span></div>
+      <div class="vrow"><span class="vrk"></span><span class="dim">屏上 0.4 mm</span></div>
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;width:360px">
+    <span class="cap">同一张图 · 拉近到一个脑回</span>
+    <div class="card" style="gap:6px;padding:14px">
+      <div class="vrow"><span class="vrk">DRAW</span><span class="vseg on">ISO</span><span class="vseg">MIP</span><span class="vseg">GLASS</span></div>
+      <div class="vrow"><span class="vrk">DETAIL</span><span class="mm">1.6</span><span class="mm">0.8</span><span class="mm">0.4</span><span class="mm">0.2</span><span class="mm on">0.1</span><span class="dim">mm</span></div>
+      <div class="vrow"><span class="vrk"></span><span class="dim">屏上 0.1 mm · 原图</span></div>
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:10px;flex:1">
+    <span class="cap">细节</span>
+    <p class="note">没有虚线档了：哪一档都能选，因为屏上要的永远装得下。第一版的“切小球才能用”一节（02）就不需要了；SPHERE 照旧是切开看里面的刀。</p>
+    <p class="note">“屏上”读数取视野中央那块的精度；视野里粗细不一时写范围，比如“屏上 0.2–0.4 mm”。</p>
+    <p class="note">分割（SEG 来源）也照这个走；量厚度等用的是分割本身，不受 3D 画得粗细影响。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">06 · 看不到的块</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">视野外、被刀切掉的不读不建；离开了就从内存出去</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">视野和刀决定读哪些块；内存有定额，久不看的先走</b>
+    <p class="note">镜头看不到的块、CUT 切掉的块都不读也不建。最粗的一层（全脑几 MB）一直留着，转回来时先有个样子。细的块有一个定额（约 2 GB，按本机内存定），超了就把最久没出现在屏上的扔掉，下次看到再从磁盘读。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">再加上：被外层挡住的内层也不画</b>
+    <p class="note">ISO 不透明时，脑里面的等值面全被头皮挡着。能省很多，但要先画一遍深度才知道谁被挡；透明的 LEVEL 又不能省。放在 A 之后再做。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">读过的块留到换文件</b>
+    <p class="note">转回来不用再读，但拉近看过几处以后内存只增不减。</p>
+  </div>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">07 · 转动和拉近时</span>
+  <h2 style="margin:0;font-size:28px;font-weight:500">动的时候用手上有的，停下来从屏幕中央往外变细</h2>
+</header>
+
+<section style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px">
+  <div class="card rec">
+    <span class="cap">A · 推荐</span>
+    <b style="font-weight:500">跟手不等；停下后中央先细，一块块铺开</b>
+    <p class="note">转、拉近时只画内存里已有的块（不够细也画），帧率不掉。停下 0.2 s 后开始读要的块，屏幕中央的先、边上的后，每好一块换一块（03 A 的“旧表面留着”照旧）。粗细两块的交界补一圈边，不留裂缝。行尾读数在变细时呼吸。</p>
+  </div>
+  <div class="card">
+    <span class="cap">B</span>
+    <b style="font-weight:500">停下后整屏一起换</b>
+    <p class="note">不会看到一块块变细，但要等最慢的那块，拉近后要多等几秒才有变化。</p>
+  </div>
+  <div class="card">
+    <span class="cap">C</span>
+    <b style="font-weight:500">动的时候也读</b>
+    <p class="note">停下时已经细了，但转动时磁盘和 CPU 都在忙，跟手会卡。</p>
+  </div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:8px;max-width:940px">
+  <span class="cap">MIP / GLASS</span>
+  <p class="note">这两种要沿光线穿过整个体积，同一条原则：体积分块上显卡（2D 已经这样做，显卡里有分块缓存），每条光线在它走到的地方挑够细的那层。比 ISO 多一步，放在 ISO 之后；在那之前 MIP / GLASS 仍用第一版整幅放得下的档。</p>
+</section>
+
+<div style="height:1px;background:rgba(255,255,255,.10)"></div>
+
+<section style="display:flex;flex-direction:column;gap:10px">
+  <span class="cap">08 · 第二版的三个决定</span>
+  <p class="note" style="font-size:13px"><b>4</b>　精度怎么定：A 跟着屏幕走、DETAIL 是“最细到”、行尾写屏上多少 · B 人定、只是不读看不到的 · C 全自动</p>
+  <p class="note" style="font-size:13px"><b>5</b>　看不到的块：A 视野和刀决定读哪些、内存定额、久不看的先走 · B 再加遮挡剔除 · C 留到换文件</p>
+  <p class="note" style="font-size:13px"><b>6</b>　动的时候：A 跟手不等、停下后中央先细 · B 整屏一起换 · C 动的时候也读</p>
+  <p class="note">选 4 A 时，第一版的 02（切小球才能用最细档）就被这一版代替；01、03 照旧。</p>
+</section>
+
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2600}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":4700}}'>
 class Component extends DCLogic {
   renderVals() {
     return {};
